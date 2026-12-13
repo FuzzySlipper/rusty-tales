@@ -115,8 +115,8 @@ What the view window draws is made by renderers chosen by kind, in
   top of `Place`. `BoxFigure` stands in where there is no art.
 - `RendererRegistry` holds the factories by kind; `BuiltIn()` registers
   `edge_walls`, `tilemap`, `billboard`, `vdtm`, `rigged_glb` and
-  `directional_stills`, and `voxels`, `terrain` and `mesh_kit`, which the
-  built-in `VoxelDomain`, `TerrainDomain` and `MeshKitDomain` declare, and
+  `directional_stills`, and `voxels`, `terrain`, `mesh_kit` and `continuous`, which the
+  built-in `VoxelDomain`, `TerrainDomain`, `MeshKitDomain` and `ContinuousWorldDomain` declare, and
   `Open` makes one scene's
   `SceneRenderers` over `SceneServices` (the Engine, the scene's `SceneIds`,
   its `SceneArt`, and its `SceneEye`: where the camera stands, which
@@ -406,8 +406,11 @@ or operation, world), and flattens what they added. `TalesDomains`
 `terrain` block), `MeshKitDomain` (the `mesh_kit` area renderer kind, the
 reusable `mesh_kit` definition type and the checks on an area's `mesh_kit`
 block), `TacticsDomain` (tactics on the grid, real-time or stepped, below),
-`GridWorldDomain` (after tactics, whose plain movement verbs take the words
-in a tactical area), `ScriptsDomain` (the
+`ContinuousWorldDomain` (continuous 3D spatial areas over `ISpatialBackend`,
+`continuous_position` save section, `continuous` area renderer kind, free-look
+and held-input movement, surface/fall/leap/flight rules),
+`GridWorldDomain` (after tactics and continuous, whose plain movement verbs take the words
+in a tactical or continuous area), `ScriptsDomain` (the
 script tier's save section, facts and timer step), `PanelsDomain` (module UI
 panels) and `RpgScriptsDomain`
 (campaign events, variables and behavior hooks), and `Build(added)`
@@ -1134,9 +1137,29 @@ generator step and the `volley_rank` figure kind (drawn in `native/game/`).
 ### The spatial seam
 
 `ISpatialWorld` speaks in points (`WorldPoint`: a space and continuous X, Y,
-Z), poses (a point and a yaw in degrees, clockwise from north) and proposed
+Z), poses (a point, yaw in degrees clockwise from north, and pitch in degrees) and proposed
 moves that come back reached or blocked. It assumes no grid, no party and no
-turn. The built-in `GridWorld` reads a space as an area's qualified ID, a
+turn.
+
+`ContinuousWorldDomain` (`Domains/Continuous/`) provides the built-in
+continuous 3D world for areas that declare a `continuous` block (with optional
+inline `geometry` or `terrain` collision, `surfaces`, `fall` rules, and
+`flight` rules). `ContinuousWorld` implements `ISpatialWorld` over the Sdk's
+pure-.NET `ISpatialBackend` contract, which `EngineSpatialBackend`
+(`src/RustyTales.Presentation/Spatial/EngineSpatialBackend.cs`) fills using
+the Engine's `ISpatialService` (`CreateSession`, `ReplaceCollision`,
+`ProposeCharacterStep`, `CastSegment`) in both `RustyTales.Game`
+(`GameSession`) and `RustyTales.Cli` (`PlayCommand`, via `EngineTestHost` when
+a module set has continuous areas). `ContinuousWorldDomain` registers the
+`continuous` renderer kind (`ContinuousAreaRenderer`), the
+`continuous_position` save section (omitted for grid-only saves), the
+`continuous.movement` clock step for held inputs, and deterministic CLI
+commands (`move`, `turn`, `pitch`, `jump`, `leap`, `fly`, `goto`, `pose`, and
+continuous-aware `look`/`forward`/`back`/`left`/`right`). `SceneView` drives a
+free-look first-person camera (`Yaw`, `Pitch`, `EyeHeight`) without
+cell-snapping when a continuous area is active.
+
+The built-in `GridWorld` reads a space as an area's qualified ID, a
 point as a whole cell, a step as one cell across an open edge, and answers
 sight with `GridSearch.CanSee` over the area's live doors and sight-blocking
 cells; area actors' chase and tactics sight checks go through it.

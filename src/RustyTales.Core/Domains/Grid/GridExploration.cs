@@ -708,7 +708,9 @@ public sealed class GridExploration(CampaignRunner runner)
         }
 
         CampaignContext domains = new(runner, null, []);
-        bool Visible(int x, int y) => runner.Lighting.IsCellVisible(x, y, lighting) && mapVisibility.IsVisible(x, y);
+        bool Visible(WorldPoint point) =>
+            runner.Lighting.IsCellVisible((int)Math.Floor(point.X), (int)Math.Floor(point.Y), lighting)
+            && mapVisibility.IsVisible((int)Math.Floor(point.X), (int)Math.Floor(point.Y));
         foreach (Sight sight in Rules.Domains.Sights)
         {
             if (sight.Look(domains, Visible) is string line)
@@ -799,7 +801,7 @@ public sealed class GridExploration(CampaignRunner runner)
 
         IReadOnlyList<ActiveActor> occupants = runner.Actors.At(State.Area, x, y);
         CampaignContext domains = new(runner, null, []);
-        List<string> standing = Rules.Domains.Sights.SelectMany(sight => sight.Inspect(domains, x, y)).ToList();
+        List<string> standing = Rules.Domains.Sights.SelectMany(sight => sight.Inspect(domains, GridWorld.Point(State.Area, x, y))).ToList();
         if (occupants.Count == 0 && standing.Count == 0)
         {
             if (Rules.AreaTilemaps.TryGetValue(State.Area, out ResolvedTilemap? inspectTilemap))
@@ -995,5 +997,6 @@ public sealed class GridExploration(CampaignRunner runner)
         state.Y = entry.GetProperty("at")[1].GetInt32();
         Facings.TryParse(entry.GetProperty("facing").GetString()!, out Facing facing);
         state.Facing = facing;
+        ContinuousWorldDomain.SyncOnPlace(state, area, entry);
     }
 }

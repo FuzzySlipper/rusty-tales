@@ -304,6 +304,32 @@ export function mountProductUi(root, context) {
     }
   };
 
+  const continuousKeyMap = {
+    KeyW: 'forward',
+    ArrowUp: 'forward',
+    KeyS: 'back',
+    ArrowDown: 'back',
+    KeyA: 'strafe_left',
+    KeyD: 'strafe_right',
+    KeyQ: 'turn_left',
+    ArrowLeft: 'turn_left',
+    KeyE: 'turn_right',
+    ArrowRight: 'turn_right',
+    PageUp: 'look_up',
+    PageDown: 'look_down',
+    Space: 'jump',
+    KeyR: 'fly_up',
+    KeyF: 'fly_down',
+  };
+  const heldContinuousKeys = new Set();
+
+  const isContinuousRealTime = () =>
+    open === null
+    && !overlay.hasModulePanel()
+    && lastView?.screen === 'play'
+    && lastView?.position?.continuous === true
+    && lastView?.clock?.mode === 'real_time';
+
   const onKeyDown = (ev) => {
     if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) {
       return;
@@ -313,20 +339,47 @@ export function mountProductUi(root, context) {
       send({ action: 'skip-video' });
       return;
     }
+    const tag = ev.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || ev.target?.isContentEditable) {
+      return;
+    }
+    if (isContinuousRealTime() && continuousKeyMap[ev.code]) {
+      ev.preventDefault();
+      const input = continuousKeyMap[ev.code];
+      if (!heldContinuousKeys.has(ev.code)) {
+        heldContinuousKeys.add(ev.code);
+        send({ action: 'play', command: `hold ${input}` });
+      }
+      return;
+    }
     if (ev.code !== 'Space') {
       return;
     }
     if (open !== null || overlay.hasModulePanel() || lastView?.screen !== 'play' || lastView?.clock?.mode !== 'real_time') {
       return;
     }
-    const tag = ev.target?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || ev.target?.isContentEditable) {
-      return;
-    }
     ev.preventDefault();
     send({ action: 'pause' });
   };
+  const onKeyUp = (ev) => {
+    if (!heldContinuousKeys.has(ev.code)) {
+      return;
+    }
+    heldContinuousKeys.delete(ev.code);
+    const input = continuousKeyMap[ev.code];
+    if (input) {
+      send({ action: 'play', command: `release ${input}` });
+    }
+  };
+  const onBlur = () => {
+    if (heldContinuousKeys.size > 0) {
+      heldContinuousKeys.clear();
+      send({ action: 'play', command: 'release' });
+    }
+  };
   window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', onBlur);
 
   let unsubscribe;
   const projection = context?.projection;
@@ -341,6 +394,8 @@ export function mountProductUi(root, context) {
   return Object.freeze({
     dispose: () => {
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
       unsubscribe?.();
       resized.disconnect();
       removeAnchor?.();

@@ -104,6 +104,10 @@ public sealed partial class CampaignRunner
     private readonly CampaignState _state;
     private RuleSet _rules;
     private ISpatialWorld? _world;
+    private ContinuousWorld? _continuous;
+
+    /// <summary>Optional Engine-backed spatial collision host for continuous 3D areas.</summary>
+    public ISpatialBackend? SpatialBackend { get; set; }
 
     /// <summary>
     /// The default controller for party combatants created by this runner.
@@ -395,7 +399,8 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if (verb == "move" && words.Length == 2
+        if (!ContinuousWorldDomain.IsActive(_state)
+            && verb == "move" && words.Length == 2
             && words[1].ToLowerInvariant() is "north" or "south" or "east" or "west" or "forward" or "back" or "left" or "right" or "around")
         {
             words = [words[1]];
@@ -587,7 +592,34 @@ public sealed partial class CampaignRunner
         return result;
     }
 
-    internal ISpatialWorld World => _world ??= (_rules.Domains.World ?? throw new InvalidOperationException("No spatial world is registered.")).Open(new CampaignContext(this, null, []));
+    internal ContinuousWorld Continuous => _continuous ??= new ContinuousWorld(this, new GridWorld(this));
+
+    /// <summary>The active spatial world (continuous 3D over Engine <see cref="ISpatialBackend"/> for continuous areas, grid otherwise).</summary>
+    public ISpatialWorld World => _world ??= OpenWorld();
+
+    private ISpatialWorld OpenWorld()
+    {
+        SpatialWorld registered = _rules.Domains.World ?? throw new InvalidOperationException("No spatial world is registered.");
+        if (registered.Id == GridWorldDomain.WorldId)
+        {
+            return Continuous;
+        }
+
+        return registered.Open(new CampaignContext(this, null, []));
+    }
+
+    /// <summary>Releases any Engine-backed spatial collision session held by this runner.</summary>
+    public void DisposeSpatial()
+    {
+        _continuous?.Dispose();
+        _continuous = null;
+        if (_world is IDisposable disposable)
+        {
+            disposable.Dispose();
+        }
+
+        _world = null;
+    }
 
     /// <summary>The registered domain gate (a vault) holding the party, if one is open.</summary>
     internal CommandGate? OpenGate() => _rules.Domains.OpenGate(_state.Domains)?.Gate;

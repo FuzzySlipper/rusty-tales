@@ -606,6 +606,12 @@ public static class AutoTiler
             return tilemap.SynthesizeAreaMap(wrap, allowConditional: true, openN, openE, openS, openW);
         }
 
-        throw new InvalidOperationException($"Area '{area.QualifiedId}' has neither a map nor a compiled tilemap.");
+        if (area.Json.TryGetProperty("continuous", out JsonElement continuous))
+        {
+            (int cw, int ch) = Domains.ContinuousAreaConfig.GridExtentOf(continuous);
+            return AreaMap.FromPassabilityLive(cw, ch, (_, _) => true, (_, _) => false, wrap);
+        }
+
+        throw new InvalidOperationException($"Area '{area.QualifiedId}' has neither a map, a compiled tilemap, nor a continuous block.");
     }
 }

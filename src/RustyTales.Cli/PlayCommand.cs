@@ -11,6 +11,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Presentation.Spatial;
 using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
@@ -127,7 +128,8 @@ internal static class PlayCommand
         runner.DefaultCombatControl = control;
         runner.CollectCombatBehaviorTraces = parsed.Has("--trace");
         bool invalidScript = false;
-        try
+
+        void ExecuteScript()
         {
             ITalesRandom random = DeterministicRandom.Shared;
             if (!loading)
@@ -177,6 +179,30 @@ internal static class PlayCommand
                         set.Root!.Id,
                         "Use `combat inspect` to see the active actor, legal actions, target IDs, and paths, then retry with a valid combat choice.");
                 }
+            }
+        }
+
+        try
+        {
+            if (rules.HasContinuousAreas)
+            {
+                using EngineTestHost host = EngineTestHost.Create();
+                host.Call(engine =>
+                {
+                    runner.SpatialBackend = new EngineSpatialBackend(engine.Spatial);
+                    try
+                    {
+                        ExecuteScript();
+                    }
+                    finally
+                    {
+                        runner.DisposeSpatial();
+                    }
+                });
+            }
+            else
+            {
+                ExecuteScript();
             }
         }
         catch (RuleFailure failure)

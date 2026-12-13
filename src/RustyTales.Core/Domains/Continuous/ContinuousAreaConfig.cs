@@ -1,0 +1,506 @@
+using System.Globalization;
+using System.Text.Json;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Domains;
+
+/// <summary>Flight tuning and guard for a continuous 3D area.</summary>
+public sealed record ContinuousFlightConfig(
+    string? WhenPath,
+    double Speed,
+    double Acceleration,
+    double Drag,
+    double Ceiling);
+
+/// <summary>Falling-height threshold and landing event hook for a continuous 3D area.</summary>
+public sealed record ContinuousFallConfig(
+    double SafeHeight,
+    string? EventPath,
+    string? HeightVar);
+
+/// <summary>Surface rule classifying ground/fluid/hazard/slippery terrain with movement multipliers and an optional enter hook.</summary>
+public sealed record ContinuousSurfaceRule(
+    string Id,
+    string Kind,
+    double SpeedScale,
+    double JumpScale,
+    string? OnEnterEventPath,
+    SpatialVec3? Min,
+    SpatialVec3? Max);
+
+/// <summary>Inline solid axis-aligned 3D box in a continuous area's geometry block.</summary>
+public sealed record ContinuousBox(
+    SpatialVec3 Min,
+    SpatialVec3 Max,
+    string? SurfaceId,
+    string? Color);
+
+/// <summary>Inline sloped 3D wedge ramp in a continuous area's geometry block.</summary>
+public sealed record ContinuousRamp(
+    SpatialVec3 Min,
+    SpatialVec3 Max,
+    Facing RiseToward,
+    string? SurfaceId,
+    string? Color);
+
+/// <summary>Inline 3D collision &amp; preview geometry declared under <c>area.continuous.geometry</c>.</summary>
+public sealed record ContinuousGeometry(
+    double? FloorZ,
+    string? FloorSurfaceId,
+    IReadOnlyList<ContinuousBox> Boxes,
+    IReadOnlyList<ContinuousRamp> Ramps);
+
+/// <summary>Compiled continuous 3D area configuration read from <c>area.continuous</c>.</summary>
+public sealed record ContinuousAreaConfig(
+    SpatialVec3 BoundsMin,
+    SpatialVec3 BoundsMax,
+    double EyeHeight,
+    double BodyRadius,
+    double BodyHeight,
+    double WalkSpeed,
+    double StrafeSpeed,
+    double TurnSpeed,
+    double PitchSpeed,
+    double PitchMin,
+    double PitchMax,
+    double MaxSlopeDegrees,
+    double StepHeight,
+    double JumpSpeed,
+    double Gravity,
+    double AirControl,
+    bool Indoor,
+    ContinuousFlightConfig? Flight,
+    ContinuousFallConfig? Fall,
+    IReadOnlyList<ContinuousSurfaceRule> Surfaces,
+    ContinuousGeometry? Geometry)
+{
+    public double BodyCenterHeight => BodyHeight * 0.5;
+
+    public SpatialSessionOptions ToSessionOptions() => new(
+        ChunkSize: 32f,
+        VoxelSize: 0.25f,
+        Radius: (float)BodyRadius,
+        Height: (float)BodyHeight,
+        MaxSlopeDegrees: (float)MaxSlopeDegrees,
+        StepHeight: (float)StepHeight,
+        WalkSpeed: (float)WalkSpeed,
+        StrafeSpeed: (float)StrafeSpeed,
+        JumpSpeed: (float)JumpSpeed,
+        Gravity: (float)Gravity,
+        AirControl: (float)AirControl,
+        MaxSpeed: (float)Math.Max(WalkSpeed, StrafeSpeed) * 1.25f);
+
+    /// <summary>Returns integer grid dimensions covering a continuous area's horizontal bounds.</summary>
+    public static (int Width, int Height) GridExtentOf(JsonElement continuous)
+    {
+        if (continuous.TryGetProperty("bounds", out JsonElement bounds)
+            && bounds.TryGetProperty("max", out JsonElement maxEl)
+            && maxEl.ValueKind == JsonValueKind.Array
+            && maxEl.GetArrayLength() >= 2)
+        {
+            int w = Math.Max(1, (int)Math.Ceiling(maxEl[0].GetDouble()));
+            int h = Math.Max(1, (int)Math.Ceiling(maxEl[1].GetDouble()));
+            return (w, h);
+        }
+
+        return (32, 32);
+    }
+
+    public static bool IsContinuous(Definition? area) =>
+        area is not null && area.Json.TryGetProperty("continuous", out _);
+
+    /// <summary>Reads <c>area.continuous</c> into a typed configuration.</summary>
+    public static ContinuousAreaConfig Read(Definition area)
+    {
+        JsonElement cont = area.Json.GetProperty("continuous");
+        (SpatialVec3 min, SpatialVec3 max) = ReadBounds(area, cont);
+        double eyeHeight = DoubleOr(cont, "eye_height", 1.5);
+        double bodyRadius = DoubleOr(cont, "body_radius", 0.4);
+        double bodyHeight = DoubleOr(cont, "body_height", 1.8);
+        double walkSpeed = DoubleOr(cont, "walk_speed", 5.0);
+        double strafeSpeed = DoubleOr(cont, "strafe_speed", 4.5);
+        double turnSpeed = DoubleOr(cont, "turn_speed", 120.0);
+        double pitchSpeed = DoubleOr(cont, "pitch_speed", 90.0);
+        double pitchMin = DoubleOr(cont, "pitch_min", -70.0);
+        double pitchMax = DoubleOr(cont, "pitch_max", 70.0);
+        double maxSlope = DoubleOr(cont, "max_slope", 45.0);
+        double stepHeight = DoubleOr(cont, "step_height", 0.5);
+        double jumpSpeed = DoubleOr(cont, "jump_speed", 6.5);
+        double gravity = DoubleOr(cont, "gravity", 18.0);
+        double airControl = DoubleOr(cont, "air_control", 0.35);
+        bool indoor = cont.TryGetProperty("indoor", out JsonElement indoorEl) && indoorEl.GetBoolean();
+
+        ContinuousFlightConfig? flight = null;
+        if (cont.TryGetProperty("flight", out JsonElement flightEl))
+        {
+            flight = new ContinuousFlightConfig(
+                WhenPath: flightEl.TryGetProperty("when", out _) ? "$.continuous.flight.when" : null,
+                Speed: DoubleOr(flightEl, "speed", 6.0),
+                Acceleration: DoubleOr(flightEl, "acceleration", 24.0),
+                Drag: DoubleOr(flightEl, "drag", 8.0),
+                Ceiling: DoubleOr(flightEl, "ceiling", 16.0));
+        }
+
+        ContinuousFallConfig? fall = null;
+        if (cont.TryGetProperty("fall", out JsonElement fallEl))
+        {
+            fall = new ContinuousFallConfig(
+                SafeHeight: DoubleOr(fallEl, "safe_height", 3.0),
+                EventPath: fallEl.TryGetProperty("event", out _) ? "$.continuous.fall.event" : null,
+                HeightVar: fallEl.TryGetProperty("height_var", out JsonElement hv) ? hv.GetString() : null);
+        }
+
+        List<ContinuousSurfaceRule> surfaces = [];
+        if (cont.TryGetProperty("surfaces", out JsonElement surfacesEl))
+        {
+            int idx = 0;
+            foreach (JsonElement sEl in surfacesEl.EnumerateArray())
+            {
+                surfaces.Add(new ContinuousSurfaceRule(
+                    Id: sEl.GetProperty("id").GetString()!,
+                    Kind: sEl.TryGetProperty("kind", out JsonElement kEl) ? kEl.GetString()! : "ground",
+                    SpeedScale: DoubleOr(sEl, "speed_scale", 1.0),
+                    JumpScale: DoubleOr(sEl, "jump_scale", 1.0),
+                    OnEnterEventPath: sEl.TryGetProperty("on_enter", out _) ? $"$.continuous.surfaces[{idx}].on_enter" : null,
+                    Min: sEl.TryGetProperty("min", out JsonElement sMin) ? ReadVec3(sMin) : null,
+                    Max: sEl.TryGetProperty("max", out JsonElement sMax) ? ReadVec3(sMax) : null));
+                idx++;
+            }
+        }
+
+        ContinuousGeometry? geometry = null;
+        if (cont.TryGetProperty("geometry", out JsonElement geoEl))
+        {
+            double? floorZ = geoEl.TryGetProperty("floor_z", out JsonElement fzEl) ? fzEl.GetDouble() : null;
+            string? floorSurface = geoEl.TryGetProperty("floor_surface", out JsonElement fsEl) ? fsEl.GetString() : null;
+            List<ContinuousBox> boxes = [];
+            if (geoEl.TryGetProperty("boxes", out JsonElement boxesEl))
+            {
+                foreach (JsonElement bEl in boxesEl.EnumerateArray())
+                {
+                    boxes.Add(new ContinuousBox(
+                        ReadVec3(bEl.GetProperty("min")),
+                        ReadVec3(bEl.GetProperty("max")),
+                        bEl.TryGetProperty("surface", out JsonElement s) ? s.GetString() : null,
+                        bEl.TryGetProperty("color", out JsonElement c) ? c.GetString() : null));
+                }
+            }
+
+            List<ContinuousRamp> ramps = [];
+            if (geoEl.TryGetProperty("ramps", out JsonElement rampsEl))
+            {
+                foreach (JsonElement rEl in rampsEl.EnumerateArray())
+                {
+                    Facings.TryParse(rEl.GetProperty("rise_toward").GetString()!, out Facing rise);
+                    ramps.Add(new ContinuousRamp(
+                        ReadVec3(rEl.GetProperty("min")),
+                        ReadVec3(rEl.GetProperty("max")),
+                        rise,
+                        rEl.TryGetProperty("surface", out JsonElement s) ? s.GetString() : null,
+                        rEl.TryGetProperty("color", out JsonElement c) ? c.GetString() : null));
+                }
+            }
+
+            geometry = new ContinuousGeometry(floorZ, floorSurface, boxes, ramps);
+        }
+
+        return new ContinuousAreaConfig(
+            min, max, eyeHeight, bodyRadius, bodyHeight,
+            walkSpeed, strafeSpeed, turnSpeed, pitchSpeed, pitchMin, pitchMax,
+            maxSlope, stepHeight, jumpSpeed, gravity, airControl, indoor,
+            flight, fall, surfaces, geometry);
+    }
+
+    /// <summary>Resolves a continuous arrival <see cref="WorldPose"/> from an area's named entry.</summary>
+    public WorldPose EntryPose(Definition area, JsonElement entry)
+    {
+        double x;
+        double y;
+        double z;
+        if (entry.TryGetProperty("pos", out JsonElement posEl))
+        {
+            x = posEl[0].GetDouble();
+            y = posEl[1].GetDouble();
+            z = posEl[2].GetDouble();
+        }
+        else
+        {
+            JsonElement at = entry.GetProperty("at");
+            x = at[0].GetInt32() + 0.5;
+            y = at[1].GetInt32() + 0.5;
+            z = Geometry?.FloorZ ?? 0.0;
+        }
+
+        double yaw;
+        if (entry.TryGetProperty("yaw", out JsonElement yawEl))
+        {
+            yaw = NormalizeYaw(yawEl.GetDouble());
+        }
+        else
+        {
+            Facings.TryParse(entry.GetProperty("facing").GetString()!, out Facing facing);
+            yaw = (int)facing * 90.0;
+        }
+
+        double pitch = entry.TryGetProperty("pitch", out JsonElement pitchEl)
+            ? Math.Clamp(pitchEl.GetDouble(), PitchMin, PitchMax)
+            : 0.0;
+
+        return new WorldPose(new WorldPoint(area.QualifiedId, x, y, z), yaw, pitch);
+    }
+
+    /// <summary>Classifies the surface at a ground point (in Tales axes: X east, Y south, Z up) and/or collision part surface ID.</summary>
+    public ContinuousSurfaceRule? ClassifySurface(double x, double y, double z, string? hitSurfaceId)
+    {
+        for (int i = 0; i < Surfaces.Count; i++)
+        {
+            ContinuousSurfaceRule rule = Surfaces[i];
+            if (rule.Min is SpatialVec3 min && rule.Max is SpatialVec3 max
+                && x >= min.X && x <= max.X
+                && y >= min.Y && y <= max.Y
+                && z >= min.Z && z <= max.Z)
+            {
+                return rule;
+            }
+        }
+
+        if (!string.IsNullOrEmpty(hitSurfaceId))
+        {
+            for (int i = 0; i < Surfaces.Count; i++)
+            {
+                if (string.Equals(Surfaces[i].Id, hitSurfaceId, StringComparison.Ordinal))
+                {
+                    return Surfaces[i];
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Builds static 3D Engine-axis collision triangles (X east, Y up, Z south) for this continuous area.</summary>
+    public SpatialCollisionMesh BuildCollisionMesh(Definition area, RuleSet rules, CampaignRunner? runner = null)
+    {
+        List<SpatialVec3> vertices = [];
+        List<SpatialTriangle> triangles = [];
+        List<SpatialCollisionPart> parts = [];
+
+        void AddPart(string? surfaceId, Action<List<SpatialVec3>, List<SpatialTriangle>> emit)
+        {
+            uint vStart = (uint)vertices.Count;
+            uint tStart = (uint)triangles.Count;
+            emit(vertices, triangles);
+            uint vCount = (uint)vertices.Count - vStart;
+            uint tCount = (uint)triangles.Count - tStart;
+            if (vCount > 0 && tCount > 0)
+            {
+                parts.Add(new SpatialCollisionPart(vStart, vCount, tStart, tCount, surfaceId));
+            }
+        }
+
+        // 1. Optional Terrain heightfield ground mesh when paired with renderer: "terrain".
+        if (runner is not null && area.Json.TryGetProperty("terrain", out _))
+        {
+            AreaTerrain terrain = AreaTerrain.Of(rules, runner, area);
+            AddPart("terrain", (verts, tris) => EmitTerrainGrid(verts, tris, terrain));
+        }
+
+        // 2. Inline geometry: flat floor plane, solid axis-aligned boxes, and sloped wedge ramps.
+        ContinuousGeometry? geo = Geometry;
+        bool hasFloor = geo?.FloorZ is not null || (geo is null && !area.Json.TryGetProperty("terrain", out _));
+        if (hasFloor)
+        {
+            double fz = geo?.FloorZ ?? 0.0;
+            AddPart(geo?.FloorSurfaceId, (verts, tris) =>
+            {
+                // Upward-facing quad at Engine Y = fz across Tales [BoundsMin.X..BoundsMax.X] x [BoundsMin.Y..BoundsMax.Y].
+                EmitQuad(
+                    verts, tris,
+                    new SpatialVec3(BoundsMin.X, fz, BoundsMin.Y),
+                    new SpatialVec3(BoundsMin.X, fz, BoundsMax.Y),
+                    new SpatialVec3(BoundsMax.X, fz, BoundsMax.Y),
+                    new SpatialVec3(BoundsMax.X, fz, BoundsMin.Y));
+            });
+        }
+
+        if (geo is not null)
+        {
+            foreach (ContinuousBox box in geo.Boxes)
+            {
+                AddPart(box.SurfaceId, (verts, tris) => EmitBox(verts, tris, box));
+            }
+
+            foreach (ContinuousRamp ramp in geo.Ramps)
+            {
+                AddPart(ramp.SurfaceId, (verts, tris) => EmitRamp(verts, tris, ramp));
+            }
+        }
+
+        return new SpatialCollisionMesh(vertices, triangles, parts);
+    }
+
+    public static double NormalizeYaw(double yaw)
+    {
+        double normalized = yaw % 360.0;
+        return normalized < 0 ? normalized + 360.0 : normalized;
+    }
+
+    public static Facing NearestFacing(double yaw)
+    {
+        double normalized = NormalizeYaw(yaw);
+        int sector = (int)Math.Floor((normalized + 45.0) / 90.0) % 4;
+        return (Facing)sector;
+    }
+
+    private static void EmitTerrainGrid(List<SpatialVec3> verts, List<SpatialTriangle> tris, AreaTerrain terrain)
+    {
+        int w = terrain.Width;
+        int h = terrain.Height;
+        uint baseIdx = (uint)verts.Count;
+        for (int y = 0; y <= h; y++)
+        {
+            for (int x = 0; x <= w; x++)
+            {
+                double height = terrain.GroundAt(x, y);
+                verts.Add(new SpatialVec3(x, height, y));
+            }
+        }
+
+        int stride = w + 1;
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                uint tl = baseIdx + (uint)(y * stride + x);
+                uint tr = tl + 1;
+                uint bl = tl + (uint)stride;
+                uint br = bl + 1;
+                tris.Add(new SpatialTriangle(tl, bl, br));
+                tris.Add(new SpatialTriangle(tl, br, tr));
+            }
+        }
+    }
+
+    private static void EmitBox(List<SpatialVec3> verts, List<SpatialTriangle> tris, ContinuousBox box)
+    {
+        // Tales (X, Y, Z) -> Engine (X, Y=Z, Z=Y)
+        double x0 = box.Min.X, x1 = box.Max.X;
+        double y0 = box.Min.Z, y1 = box.Max.Z; // Engine vertical height
+        double z0 = box.Min.Y, z1 = box.Max.Y; // Engine depth (Tales south)
+
+        // Top (+Y)
+        EmitQuad(verts, tris, new(x0, y1, z0), new(x0, y1, z1), new(x1, y1, z1), new(x1, y1, z0));
+        // Bottom (-Y)
+        EmitQuad(verts, tris, new(x0, y0, z0), new(x1, y0, z0), new(x1, y0, z1), new(x0, y0, z1));
+        // North (-Z)
+        EmitQuad(verts, tris, new(x0, y0, z0), new(x0, y1, z0), new(x1, y1, z0), new(x1, y0, z0));
+        // South (+Z)
+        EmitQuad(verts, tris, new(x1, y0, z1), new(x1, y1, z1), new(x0, y1, z1), new(x0, y0, z1));
+        // West (-X)
+        EmitQuad(verts, tris, new(x0, y0, z1), new(x0, y1, z1), new(x0, y1, z0), new(x0, y0, z0));
+        // East (+X)
+        EmitQuad(verts, tris, new(x1, y0, z0), new(x1, y1, z0), new(x1, y1, z1), new(x1, y0, z1));
+    }
+
+    private static void EmitRamp(List<SpatialVec3> verts, List<SpatialTriangle> tris, ContinuousRamp ramp)
+    {
+        double x0 = ramp.Min.X, x1 = ramp.Max.X;
+        double y0 = ramp.Min.Z, y1 = ramp.Max.Z;
+        double z0 = ramp.Min.Y, z1 = ramp.Max.Y;
+
+        // Four ground corners + two elevated corners on the high side.
+        SpatialVec3 nw0 = new(x0, y0, z0), ne0 = new(x1, y0, z0), sw0 = new(x0, y0, z1), se0 = new(x1, y0, z1);
+        SpatialVec3 nw1 = new(x0, y1, z0), ne1 = new(x1, y1, z0), sw1 = new(x0, y1, z1), se1 = new(x1, y1, z1);
+
+        // Bottom (-Y)
+        EmitQuad(verts, tris, nw0, ne0, se0, sw0);
+
+        switch (ramp.RiseToward)
+        {
+            case Facing.East:
+                // Sloped top rising toward +X
+                EmitQuad(verts, tris, nw0, sw0, se1, ne1);
+                // High east back wall (+X)
+                EmitQuad(verts, tris, ne0, ne1, se1, se0);
+                // North side triangle (-Z)
+                EmitTri(verts, tris, nw0, ne1, ne0);
+                // South side triangle (+Z)
+                EmitTri(verts, tris, se0, se1, sw0);
+                break;
+            case Facing.West:
+                // Sloped top rising toward -X
+                EmitQuad(verts, tris, nw1, sw1, se0, ne0);
+                // High west back wall (-X)
+                EmitQuad(verts, tris, sw0, sw1, nw1, nw0);
+                // North side triangle (-Z)
+                EmitTri(verts, tris, nw0, nw1, ne0);
+                // South side triangle (+Z)
+                EmitTri(verts, tris, se0, sw1, sw0);
+                break;
+            case Facing.South:
+                // Sloped top rising toward +Z
+                EmitQuad(verts, tris, nw0, sw1, se1, ne0);
+                // High south back wall (+Z)
+                EmitQuad(verts, tris, se0, se1, sw1, sw0);
+                // West side triangle (-X)
+                EmitTri(verts, tris, sw0, sw1, nw0);
+                // East side triangle (+X)
+                EmitTri(verts, tris, ne0, se1, se0);
+                break;
+            default: // Facing.North
+                // Sloped top rising toward -Z
+                EmitQuad(verts, tris, nw1, sw0, se0, ne1);
+                // High north back wall (-Z)
+                EmitQuad(verts, tris, nw0, nw1, ne1, ne0);
+                // West side triangle (-X)
+                EmitTri(verts, tris, sw0, nw1, nw0);
+                // East side triangle (+X)
+                EmitTri(verts, tris, ne0, ne1, se0);
+                break;
+        }
+    }
+
+    private static void EmitQuad(List<SpatialVec3> verts, List<SpatialTriangle> tris, SpatialVec3 a, SpatialVec3 b, SpatialVec3 c, SpatialVec3 d)
+    {
+        uint i = (uint)verts.Count;
+        verts.Add(a);
+        verts.Add(b);
+        verts.Add(c);
+        verts.Add(d);
+        tris.Add(new SpatialTriangle(i, i + 1, i + 2));
+        tris.Add(new SpatialTriangle(i, i + 2, i + 3));
+    }
+
+    private static void EmitTri(List<SpatialVec3> verts, List<SpatialTriangle> tris, SpatialVec3 a, SpatialVec3 b, SpatialVec3 c)
+    {
+        uint i = (uint)verts.Count;
+        verts.Add(a);
+        verts.Add(b);
+        verts.Add(c);
+        tris.Add(new SpatialTriangle(i, i + 1, i + 2));
+    }
+
+    private static (SpatialVec3 Min, SpatialVec3 Max) ReadBounds(Definition area, JsonElement cont)
+    {
+        if (cont.TryGetProperty("bounds", out JsonElement bounds))
+        {
+            return (ReadVec3(bounds.GetProperty("min")), ReadVec3(bounds.GetProperty("max")));
+        }
+
+        if (area.Json.TryGetProperty("terrain", out JsonElement terrain) && terrain.TryGetProperty("size", out JsonElement tSize))
+        {
+            return (new SpatialVec3(0, 0, -16), new SpatialVec3(tSize[0].GetDouble(), tSize[1].GetDouble(), 64));
+        }
+
+        return (new SpatialVec3(0, 0, -10), new SpatialVec3(32, 32, 32));
+    }
+
+    private static SpatialVec3 ReadVec3(JsonElement arr) =>
+        new(arr[0].GetDouble(), arr[1].GetDouble(), arr[2].GetDouble());
+
+    private static double DoubleOr(JsonElement obj, string name, double fallback) =>
+        obj.TryGetProperty(name, out JsonElement el) ? el.GetDouble() : fallback;
+}

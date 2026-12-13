@@ -12,6 +12,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Modules;
 using RustyTales.Presentation;
 using RustyTales.Presentation.Scene;
+using RustyTales.Sdk;
 
 namespace RustyTales.Game.Presentation;
 
@@ -351,7 +352,18 @@ internal sealed class SceneView : IDisposable
                 int partyX = party?.X ?? state.X;
                 int partyY = party?.Y ?? state.Y;
                 Facing partyFacing = party?.Facing ?? state.Facing;
-                if (isOverhead)
+                WorldPose? continuousPose = ContinuousWorldDomain.ActivePose(state);
+                if (continuousPose is WorldPose cPose)
+                {
+                    RetirePartyLeader();
+                    _eyeOverGround = null;
+                    float eyeHeight = (float)ContinuousAreaConfig.Read(state.Area).EyeHeight;
+                    Vector3 continuousEye = new((float)cPose.Point.X, (float)(cPose.Point.Z + eyeHeight), (float)cPose.Point.Y);
+                    SetContinuousCamera(state.Area.QualifiedId, continuousEye, cPose.Yaw, cPose.Pitch, state.Clock.StepMs / 1000.0);
+                    (Vector3 fpEye, double fpYaw, _) = CameraAt(_worldSeconds);
+                    _formationView.Sync(new AreaScene(rules, session.Set, runner, state.Area, AreaViewMode.FirstPerson, dark, lighting), news, eyeHeight, fpEye, fpYaw, Gliding);
+                }
+                else if (isOverhead)
                 {
                     _eyeOverGround = null;
                     SetOverheadCamera(state.Area.QualifiedId, new Vector3(partyX + 0.5f, 0f, partyY + 0.5f), partyFacing, party);
@@ -362,7 +374,7 @@ internal sealed class SceneView : IDisposable
                     RetirePartyLeader();
                     _eyeOverGround = layout.SmoothGround ? layout.EyeHeight : null;
                     SetFirstPersonCamera(state.Area.QualifiedId, new Vector3(partyX + 0.5f, Floor(partyX, partyY) + layout.EyeHeight, partyY + 0.5f), (int)partyFacing * 90, party);
-                    (Vector3 fpEye, double fpYaw) = CameraAt(_worldSeconds);
+                    (Vector3 fpEye, double fpYaw, _) = CameraAt(_worldSeconds);
                     _formationView.Sync(new AreaScene(rules, session.Set, runner, state.Area, AreaViewMode.FirstPerson, dark, lighting), news, layout.EyeHeight, fpEye, fpYaw, Gliding);
                 }
 
@@ -547,7 +559,7 @@ internal sealed class SceneView : IDisposable
                 changed |= _tactical.Tick((float)_admittedSeconds, _frames, out emitTactical);
                 if (!_showingOverhead)
                 {
-                    (Vector3 fpEye, double fpYaw) = CameraAt(_worldSeconds);
+                    (Vector3 fpEye, double fpYaw, _) = CameraAt(_worldSeconds);
                     changed |= _formationView.Tick(fpEye, fpYaw, Gliding, _frames, _admittedSeconds, out emitFormation);
                 }
             }
@@ -618,7 +630,40 @@ internal sealed class SceneView : IDisposable
     /// </summary>
     private void SetFirstPersonCamera(string areaId, Vector3 targetEye, double targetYaw, TacticalFigures.PartyMove? move)
     {
-        AimCamera(areaId, targetEye, targetYaw, 1.5f, move);
+        AimCamera(areaId, targetEye, targetYaw, 0, 1.5f, move);
+    }
+
+    private void SetContinuousCamera(string areaId, Vector3 targetEye, double targetYaw, double targetPitch, double trackSeconds)
+    {
+        (Vector3 eye, double currentYaw, double currentPitch) = CameraAt(_worldSeconds);
+        if (_glide is not CameraGlide glide || _cameraAreaId != areaId || Vector3.Distance(eye, targetEye) > 4.0f)
+        {
+            _cameraAreaId = areaId;
+            _glide = new CameraGlide(targetEye, targetEye, targetYaw, targetYaw, targetPitch, targetPitch, _worldSeconds, 0, true, null);
+            _cameraCut = true;
+            return;
+        }
+
+        bool sameTarget = Vector3.DistanceSquared(glide.To, targetEye) < 1e-6f
+            && Math.Abs(ShortestAngleDelta(glide.ToYaw, targetYaw)) < 1e-4
+            && Math.Abs(glide.ToPitch - targetPitch) < 1e-4;
+        if (sameTarget)
+        {
+            return;
+        }
+
+        double seconds = Math.Clamp(trackSeconds, 0.016, 0.12);
+        _glide = new CameraGlide(
+            eye,
+            targetEye,
+            currentYaw,
+            currentYaw + ShortestAngleDelta(currentYaw, targetYaw),
+            currentPitch,
+            targetPitch,
+            _worldSeconds,
+            seconds,
+            Linear: true,
+            Key: null);
     }
 
     private void SetOverheadCamera(string areaId, Vector3 targetGround, Facing facing, TacticalFigures.PartyMove? move)
@@ -634,7 +679,7 @@ internal sealed class SceneView : IDisposable
         }
 
         CameraGlide? before = _glide;
-        AimCamera(areaId, targetGround, 0, 1.6f, move);
+        AimCamera(areaId, targetGround, 0, 0, 1.6f, move);
         _leaderTweenPending |= _glide != before && !_cameraCut;
     }
 
@@ -642,25 +687,27 @@ internal sealed class SceneView : IDisposable
     /// Starts a glide to <paramref name="target"/>, or keeps the one under way when it already
     /// goes there. A glide the party's own move times lasts what is left of the move.
     /// </summary>
-    private void AimCamera(string areaId, Vector3 target, double yaw, float teleport, TacticalFigures.PartyMove? move)
+    private void AimCamera(string areaId, Vector3 target, double yaw, double pitch, float teleport, TacticalFigures.PartyMove? move)
     {
-        (Vector3 eye, double currentYaw) = CameraAt(_worldSeconds);
+        (Vector3 eye, double currentYaw, double currentPitch) = CameraAt(_worldSeconds);
         if (_glide is not CameraGlide glide || _cameraAreaId != areaId || Vector3.Distance(eye, target) > teleport + 0.01f)
         {
             _cameraAreaId = areaId;
-            _glide = new CameraGlide(target, target, yaw, yaw, _worldSeconds, 0, false, null);
+            _glide = new CameraGlide(target, target, yaw, yaw, pitch, pitch, _worldSeconds, 0, false, null);
             _cameraCut = true;
             return;
         }
 
-        bool sameTarget = Vector3.DistanceSquared(glide.To, target) < 1e-6f && Math.Abs(ShortestAngleDelta(glide.ToYaw, yaw)) < 1e-4;
+        bool sameTarget = Vector3.DistanceSquared(glide.To, target) < 1e-6f
+            && Math.Abs(ShortestAngleDelta(glide.ToYaw, yaw)) < 1e-4
+            && Math.Abs(glide.ToPitch - pitch) < 1e-4;
         if (move is not null ? glide.Key == move.Key : sameTarget)
         {
             return;
         }
 
         double seconds = move is null ? CameraGlideSeconds : Math.Max(0, move.Seconds - move.Elapsed);
-        _glide = new CameraGlide(eye, target, currentYaw, currentYaw + ShortestAngleDelta(currentYaw, yaw), _worldSeconds, seconds, move is not null, move?.Key);
+        _glide = new CameraGlide(eye, target, currentYaw, currentYaw + ShortestAngleDelta(currentYaw, yaw), currentPitch, pitch, _worldSeconds, seconds, move is not null, move?.Key);
     }
 
     /// <summary>The area camera starts over: the next area it shows, it cuts to.</summary>
@@ -687,7 +734,7 @@ internal sealed class SceneView : IDisposable
             return;
         }
 
-        (Vector3 eye, double yaw) = CameraAt(_worldSeconds);
+        (Vector3 eye, double yaw, double pitch) = CameraAt(_worldSeconds);
         CameraDescriptor descriptor;
         if (_overheadLayout is AreaLayout tilemap)
         {
@@ -697,7 +744,7 @@ internal sealed class SceneView : IDisposable
         }
         else
         {
-            descriptor = Camera(new CameraPose(eye, 0, yaw));
+            descriptor = Camera(new CameraPose(eye, pitch, yaw));
             _sceneEye.Position = eye;
         }
 
@@ -820,12 +867,12 @@ internal sealed class SceneView : IDisposable
         _partyLeaderKey = null;
     }
 
-    /// <summary>Where the area camera's glide has it at world time <paramref name="time"/>: its eye (or overhead focus) and yaw in degrees.</summary>
-    private (Vector3 Eye, double Yaw) CameraAt(double time)
+    /// <summary>Where the area camera's glide has it at world time <paramref name="time"/>: its eye (or overhead focus), yaw, and pitch in degrees.</summary>
+    private (Vector3 Eye, double Yaw, double Pitch) CameraAt(double time)
     {
         if (_glide is not CameraGlide glide)
         {
-            return (Vector3.Zero, 0);
+            return (Vector3.Zero, 0, 0);
         }
 
         float t = glide.Seconds > 0 ? (float)Math.Clamp((time - glide.Start) / glide.Seconds, 0, 1) : 1f;
@@ -834,14 +881,14 @@ internal sealed class SceneView : IDisposable
 
         // Over a smooth ground the eye walks on it, rather than cutting through a rise between two cells.
         eye = _eyeOverGround is float above ? eye with { Y = GroundUnder(eye.X, eye.Z) + above } : eye;
-        return (eye, glide.FromYaw + ((glide.ToYaw - glide.FromYaw) * eased));
+        return (eye, glide.FromYaw + ((glide.ToYaw - glide.FromYaw) * eased), glide.FromPitch + ((glide.ToPitch - glide.FromPitch) * eased));
     }
 
     /// <summary>
     /// The area camera's glide from one pose to the next, on world time: an eased one for a
     /// turn-based step, a linear one over a timed move (<paramref name="Key"/> names the move).
     /// </summary>
-    private readonly record struct CameraGlide(Vector3 From, Vector3 To, double FromYaw, double ToYaw, double Start, double Seconds, bool Linear, string? Key);
+    private readonly record struct CameraGlide(Vector3 From, Vector3 To, double FromYaw, double ToYaw, double FromPitch, double ToPitch, double Start, double Seconds, bool Linear, string? Key);
 
     private static float EaseOutCubic(float t)
     {

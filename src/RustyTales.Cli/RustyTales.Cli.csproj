@@ -43,6 +43,7 @@
     <AssemblyMetadata Include="RustyEnginePairRusty" Value="$(RustyEngineCache)/pairs/$(RustyEnginePackageVersion)/runtime-pack/bin/rusty" />
     <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
     <ProjectReference Include="../RustyTales.Core/RustyTales.Core.csproj" />
+    <ProjectReference Include="../RustyTales.Presentation/RustyTales.Presentation.csproj" />
     <!-- The native module domains this build bakes in (none unless TalesWorkspaces is set). -->
     <ProjectReference Include="../RustyTales.Baked/RustyTales.Baked.csproj" />
   </ItemGroup>

@@ -85,6 +85,12 @@ public sealed class EquipmentDomain : ITalesDomain
                 return false;
             }
 
+            if (ContinuousWorldDomain.IsActive(CampaignContext.Of(context).Campaign)
+                && ContinuousWorldDomain.IsMoveDirection(words[1]))
+            {
+                return false;
+            }
+
             payload = (words[1], words[2]);
             return true;
         }

@@ -7,8 +7,8 @@ namespace RustyTales.Sdk;
 /// </summary>
 public readonly record struct WorldPoint(string Space, double X, double Y, double Z = 0);
 
-/// <summary>A point and a heading, in degrees clockwise from north (a grid's facings are 0, 90, 180 and 270).</summary>
-public readonly record struct WorldPose(WorldPoint Point, double Yaw);
+/// <summary>A point and orientation: heading (<paramref name="Yaw"/>, degrees clockwise from north; grid facings are 0, 90, 180 and 270) and vertical look angle (<paramref name="Pitch"/>, degrees, positive looking up).</summary>
+public readonly record struct WorldPose(WorldPoint Point, double Yaw, double Pitch = 0);
 
 /// <summary>Something that occupies the world: the party, an avatar, an actor. The world doesn't assume a party.</summary>
 public sealed record WorldOccupant(string Id, WorldPose Pose);

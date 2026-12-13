@@ -45,7 +45,7 @@ public static class RendererKinds
     public static RendererKind? Find(RendererSubject subject, string name, DomainRegistry domains) =>
         All(domains).FirstOrDefault(kind => kind.Subject == subject && kind.Name == name);
 
-    /// <summary>The kind that draws <paramref name="area"/>: its "renderer", else tilemap for a tilemap area, else edge walls.</summary>
+    /// <summary>The kind that draws <paramref name="area"/>: its "renderer", else tilemap for a tilemap area, else continuous for a mapless continuous area, else edge walls.</summary>
     public static string AreaKindOf(Definition area)
     {
         if (area.Json.TryGetProperty("renderer", out JsonElement renderer))
@@ -53,7 +53,17 @@ public static class RendererKinds
             return renderer.GetString()!;
         }
 
-        return area.Json.TryGetProperty("tilemap", out _) ? Tilemap : EdgeWalls;
+        if (area.Json.TryGetProperty("tilemap", out _))
+        {
+            return Tilemap;
+        }
+
+        if (!area.Json.TryGetProperty("map", out _) && area.Json.TryGetProperty("continuous", out _))
+        {
+            return RustyTales.Core.Domains.ContinuousWorldDomain.Kind;
+        }
+
+        return EdgeWalls;
     }
 
     /// <summary>The kind that draws the figure asset: its "figure.kind", else VDTM for a sheet naming one, else billboard.</summary>

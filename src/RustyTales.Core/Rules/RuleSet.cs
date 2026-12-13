@@ -261,6 +261,9 @@ public sealed class RuleSet : IDefinitionLookup
     /// <summary>Compiled multi-layer auto-tiled tilemaps for combat encounters that declare <c>tilemap</c>.</summary>
     public Dictionary<Definition, Campaigns.ResolvedTilemap> EncounterTilemaps { get; } = [];
 
+    /// <summary>Whether any area in this module set declares a <c>continuous</c> 3D spatial block.</summary>
+    public bool HasContinuousAreas => OfType(DefinitionTypes.Area).Any(RustyTales.Core.Domains.ContinuousAreaConfig.IsContinuous);
+
     /// <summary>The set's advancement definition, if it has one; without one each class has its own experience.</summary>
     public Definition? Advancement { get; internal set; }
 

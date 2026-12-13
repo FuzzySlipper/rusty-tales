@@ -154,7 +154,7 @@ internal static partial class SessionProjection
             CampaignState state = runner.State;
             RuleSet playRules = session.Rules!;
             Definition? partySprite = runner.Grid.ActivePartySprite();
-            projection["position"] = new JsonObject
+            JsonObject positionObj = new()
             {
                 ["area"] = state.Area.QualifiedId,
                 ["name"] = state.Area.Name,
@@ -167,6 +167,20 @@ internal static partial class SessionProjection
                 ["partySprite"] = partySprite is not null ? Picture(playRules, partySprite, imageUrl) : null,
                 ["partySpriteId"] = partySprite?.QualifiedId,
             };
+            if (ContinuousWorldDomain.Find(state.Domains) is { Active: true } contPose && contPose.Area == state.Area)
+            {
+                positionObj["continuous"] = true;
+                positionObj["x"] = contPose.X;
+                positionObj["y"] = contPose.Y;
+                positionObj["z"] = contPose.Z;
+                positionObj["yaw"] = contPose.Yaw;
+                positionObj["pitch"] = contPose.Pitch;
+                positionObj["grounded"] = contPose.Grounded;
+                positionObj["flying"] = contPose.Flying;
+                positionObj["surface"] = contPose.SurfaceId;
+            }
+
+            projection["position"] = positionObj;
             AreaLighting lighting = runner.Lighting.EvaluateLighting();
             AreaMapVisibility mapVisibility = runner.Lighting.EvaluateMapVisibility(state.Area, lighting);
             AreaClock clock = runner.EvaluateClock(state.Area);

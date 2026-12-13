@@ -2119,6 +2119,12 @@ public sealed partial class RuleSetBuilder
             return true;
         }
 
+        if (area.Json.TryGetProperty("continuous", out JsonElement continuous))
+        {
+            (width, height) = Domains.ContinuousAreaConfig.GridExtentOf(continuous);
+            return true;
+        }
+
         width = 0;
         height = 0;
         return false;
@@ -2377,6 +2383,13 @@ public sealed partial class RuleSetBuilder
         {
             bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.GetBoolean();
             return tilemap.SynthesizeAreaMap(wrap, allowConditional: true);
+        }
+
+        if (area.Json.TryGetProperty("continuous", out JsonElement continuous))
+        {
+            bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.GetBoolean();
+            (int cw, int ch) = Domains.ContinuousAreaConfig.GridExtentOf(continuous);
+            return AreaMap.FromPassabilityLive(cw, ch, (_, _) => true, (_, _) => false, wrap);
         }
 
         return null;

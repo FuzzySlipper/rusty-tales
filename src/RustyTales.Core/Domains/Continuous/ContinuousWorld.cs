@@ -1,0 +1,235 @@
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Domains;
+
+/// <summary>
+/// Built-in continuous 3D <see cref="ISpatialWorld"/> backed by Engine <see cref="ISpatialBackend"/>
+/// (<c>ISpatialService</c> in Game and <c>EngineTestHost</c> in CLI) for areas declaring
+/// <c>area.continuous</c>, while delegating traditional grid/tilemap areas to <see cref="GridWorld"/>.
+/// </summary>
+public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallback) : ISpatialWorld, IDisposable
+{
+    private readonly Dictionary<Definition, ContinuousAreaConfig> _configs = [];
+    private Definition? _sessionArea;
+    private ISpatialSession? _session;
+
+    public ContinuousAreaConfig ConfigOf(Definition area)
+    {
+        if (!_configs.TryGetValue(area, out ContinuousAreaConfig? config))
+        {
+            config = ContinuousAreaConfig.Read(area);
+            _configs[area] = config;
+        }
+
+        return config;
+    }
+
+    /// <summary>Opens (or reuses) the live Engine <see cref="ISpatialSession"/> for <paramref name="area"/>.</summary>
+    public ISpatialSession SessionFor(Definition area)
+    {
+        if (_session is not null && _sessionArea == area)
+        {
+            return _session;
+        }
+
+        _session?.Dispose();
+        _session = null;
+        _sessionArea = null;
+
+        ISpatialBackend backend = runner.SpatialBackend
+            ?? throw new InvalidOperationException(
+                $"Continuous 3D area '{area.QualifiedId}' requires an Engine ISpatialBackend (attach EngineSpatialBackend in GameSession or EngineTestHost in CLI).");
+
+        ContinuousAreaConfig config = ConfigOf(area);
+        ISpatialSession session = backend.OpenSession(config.ToSessionOptions());
+        SpatialCollisionMesh mesh = config.BuildCollisionMesh(area, runner.Rules, runner);
+        session.ReplaceCollision(mesh);
+        _session = session;
+        _sessionArea = area;
+        return session;
+    }
+
+    public bool Contains(WorldPoint point)
+    {
+        if (Area(point.Space) is not Definition area || !ContinuousAreaConfig.IsContinuous(area))
+        {
+            return gridFallback.Contains(point);
+        }
+
+        ContinuousAreaConfig c = ConfigOf(area);
+        return point.X >= c.BoundsMin.X && point.X <= c.BoundsMax.X
+            && point.Y >= c.BoundsMin.Y && point.Y <= c.BoundsMax.Y
+            && point.Z >= c.BoundsMin.Z && point.Z <= c.BoundsMax.Z;
+    }
+
+    public double Distance(WorldPoint from, WorldPoint to)
+    {
+        if (Area(from.Space) is not Definition area || !ContinuousAreaConfig.IsContinuous(area))
+        {
+            return gridFallback.Distance(from, to);
+        }
+
+        double dx = to.X - from.X;
+        double dy = to.Y - from.Y;
+        double dz = to.Z - from.Z;
+        return Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+    }
+
+    public bool InSight(WorldPoint from, WorldPoint to)
+    {
+        if (from.Space != to.Space || Area(from.Space) is not Definition area)
+        {
+            return false;
+        }
+
+        if (!ContinuousAreaConfig.IsContinuous(area))
+        {
+            return gridFallback.InSight(from, to);
+        }
+
+        ISpatialSession session = SessionFor(area);
+        SpatialSegmentHit hit = session.CastSegment(ToEnginePoint(from), ToEnginePoint(to));
+        return !hit.Hit;
+    }
+
+    public SightLine Trace(WorldPoint from, WorldPoint to)
+    {
+        if (from.Space != to.Space || Area(from.Space) is not Definition area)
+        {
+            return new SightLine([], true);
+        }
+
+        if (!ContinuousAreaConfig.IsContinuous(area))
+        {
+            return gridFallback.Trace(from, to);
+        }
+
+        ISpatialSession session = SessionFor(area);
+        SpatialSegmentHit hit = session.CastSegment(ToEnginePoint(from), ToEnginePoint(to));
+        if (!hit.Hit)
+        {
+            return new SightLine([to], false);
+        }
+
+        return new SightLine([FromEnginePoint(area.QualifiedId, hit.Point)], true);
+    }
+
+    public MoveResult Propose(string mover, WorldPose from, WorldPose to)
+    {
+        if (from.Point.Space != to.Point.Space || Area(from.Point.Space) is not Definition area)
+        {
+            return new MoveResult(from, true, "another space");
+        }
+
+        if (!ContinuousAreaConfig.IsContinuous(area))
+        {
+            return gridFallback.Propose(mover, from, to);
+        }
+
+        ContinuousAreaConfig config = ConfigOf(area);
+        ISpatialSession session = SessionFor(area);
+        double dx = to.Point.X - from.Point.X;
+        double dy = to.Point.Y - from.Point.Y;
+        double dist = Math.Sqrt((dx * dx) + (dy * dy));
+        if (dist <= 1e-6)
+        {
+            return new MoveResult(to, false);
+        }
+
+        // Heading toward (dx, dy) in Tales axes (0 = -Y north, +90 = +X east).
+        double headingRad = Math.Atan2(dx, -dy);
+        double stepSeconds = Math.Max(0.016, dist / Math.Max(0.1, config.WalkSpeed));
+        SpatialVec3 bodyCenter = ToEngineBodyCenter(from.Point, config.BodyCenterHeight);
+        SpatialStepCommand cmd = new(
+            Forward: 1.0,
+            Strafe: 0.0,
+            HeadingYawRadians: headingRad,
+            Vertical: 0.0,
+            JumpPressed: false,
+            JumpHeld: false,
+            Crouch: false,
+            Flying: false,
+            FlightSpeed: 0.0,
+            FlightAcceleration: 0.0,
+            FlightDrag: 0.0,
+            StepSeconds: stepSeconds);
+        SpatialStepResult result = session.ProposeCharacterStep(bodyCenter, default, cmd, config.ToSessionOptions());
+        WorldPoint reached = FromEngineBodyCenter(area.QualifiedId, result.PositionAfter, config.BodyCenterHeight);
+        return new MoveResult(new WorldPose(reached, to.Yaw, to.Pitch), result.BlockedHorizontal, result.BlockedHorizontal ? "collision" : null);
+    }
+
+    public IReadOnlyList<WorldOccupant> Occupants(string space)
+    {
+        if (Area(space) is not Definition area || !ContinuousAreaConfig.IsContinuous(area))
+        {
+            return gridFallback.Occupants(space);
+        }
+
+        List<WorldOccupant> occupants = [];
+        CampaignState state = runner.State;
+        ContinuousPoseState? pose = ContinuousWorldDomain.Find(state.Domains);
+        if (pose is { Active: true } && pose.Area == area && state.Party.Count > 0)
+        {
+            occupants.Add(new WorldOccupant(GridWorld.Party, pose.Pose));
+        }
+
+        foreach (ActiveActor actor in runner.Actors.InArea(area))
+        {
+            double z = Ground(new WorldPoint(area.QualifiedId, actor.X + 0.5, actor.Y + 0.5));
+            occupants.Add(new WorldOccupant(actor.Id, new WorldPose(new WorldPoint(area.QualifiedId, actor.X + 0.5, actor.Y + 0.5, z), 0)));
+        }
+
+        return occupants;
+    }
+
+    public double Ground(WorldPoint point)
+    {
+        if (Area(point.Space) is not Definition area || !ContinuousAreaConfig.IsContinuous(area))
+        {
+            return gridFallback.Ground(point);
+        }
+
+        ContinuousAreaConfig config = ConfigOf(area);
+        if (runner.SpatialBackend is not null)
+        {
+            ISpatialSession session = SessionFor(area);
+            double topY = Math.Max(point.Z + config.BodyHeight, config.BoundsMax.Z + 1.0);
+            double bottomY = config.BoundsMin.Z - 2.0;
+            SpatialSegmentHit hit = session.CastSegment(
+                new SpatialVec3(point.X, topY, point.Y),
+                new SpatialVec3(point.X, bottomY, point.Y));
+            if (hit.Hit)
+            {
+                return hit.Point.Y;
+            }
+        }
+
+        return config.Geometry?.FloorZ ?? 0.0;
+    }
+
+    /// <summary>Converts a Tales <see cref="WorldPoint"/> (X east, Y south, Z up) into Engine coordinates (X east, Y up, Z south).</summary>
+    public static SpatialVec3 ToEnginePoint(WorldPoint point) => new(point.X, point.Z, point.Y);
+
+    /// <summary>Converts an Engine point (X east, Y up, Z south) back into a Tales <see cref="WorldPoint"/> (X east, Y south, Z up).</summary>
+    public static WorldPoint FromEnginePoint(string space, SpatialVec3 point) => new(space, point.X, point.Z, point.Y);
+
+    /// <summary>Converts feet pose to Engine capsule center (lifted by half body height).</summary>
+    public static SpatialVec3 ToEngineBodyCenter(WorldPoint feet, double bodyCenterHeight) =>
+        new(feet.X, feet.Z + bodyCenterHeight, feet.Y);
+
+    /// <summary>Converts Engine capsule center back to Tales feet pose.</summary>
+    public static WorldPoint FromEngineBodyCenter(string space, SpatialVec3 center, double bodyCenterHeight) =>
+        new(space, center.X, center.Z, center.Y - bodyCenterHeight);
+
+    public void Dispose()
+    {
+        _session?.Dispose();
+        _session = null;
+        _sessionArea = null;
+    }
+
+    private Definition? Area(string space) => ((IDefinitionLookup)runner.Rules).Find(DefinitionTypes.Area.Name, space) as Definition;
+}

@@ -45,6 +45,7 @@ public static class TalesDomains
         new Tactics.TacticsDomain(),
 
         // After tactics, whose plain movement verbs take the words in a tactical area.
+        new ContinuousWorldDomain(),
         new GridWorldDomain(),
         new ScriptsDomain(),
         new PanelsDomain(),

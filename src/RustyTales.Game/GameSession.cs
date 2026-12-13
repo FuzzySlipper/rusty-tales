@@ -13,6 +13,7 @@ using RustyTales.Kernel.Clock;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Presentation.Spatial;
 using RustyTales.Sdk;
 
 namespace RustyTales.Game;
@@ -968,6 +969,7 @@ internal sealed class GameSession(ModuleLibrary library)
             Party.AddRange(fixedParty);
         }
 
+        Runner?.DisposeSpatial();
         Runner = null;
         _completedCombat = null;
         _completedCombatMetadata = null;
@@ -1498,7 +1500,11 @@ internal sealed class GameSession(ModuleLibrary library)
             List<string>? initialPartyJson = !HasFixedStartingParty
                 ? Party.Select(CharacterFile.ToJson).ToList()
                 : null;
-            Runner = new CampaignRunner(rules, CampaignRunner.NewState(rules, campaign, Party, Seed));
+            Runner?.DisposeSpatial();
+            Runner = new CampaignRunner(rules, CampaignRunner.NewState(rules, campaign, Party, Seed))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
             // The Game is the ordinary player-facing host, so party actors
             // wait for a visible choice. Core still owns every rule and
             // automatically advances eligible non-party actors.
@@ -1926,7 +1932,11 @@ internal sealed class GameSession(ModuleLibrary library)
         CampaignBundle = bundle;
         Campaign = state.Campaign;
         Seed = state.Seed;
-        Runner = new CampaignRunner(set.Rules!, state);
+        Runner?.DisposeSpatial();
+        Runner = new CampaignRunner(set.Rules!, state)
+        {
+            SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+        };
         Runner.DefaultCombatControl = CombatControlMode.Manual;
         Log.Clear();
         Log.Add($"Loaded {SaveSlots.Location(slot)}.");
@@ -2171,6 +2181,7 @@ internal sealed class GameSession(ModuleLibrary library)
         _skipVideoRequested = false;
         SetOverlayOpen(false);
         Screen = Screen.Title;
+        Runner?.DisposeSpatial();
         Runner = null;
         Set = null;
         CampaignBundle = null;

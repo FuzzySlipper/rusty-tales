@@ -556,6 +556,82 @@ public static partial class DefinitionTypes
         new("encounters", new ListKind(WanderingEncounterEntryKind), false, "Weighted encounter pool picked deterministically when a wandering check triggers."),
     ];
 
+    private static readonly ObjectKind ContinuousFlightFieldKind = new(
+    [
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Boolean guard allowing flight while true (for example \"campaign.var.fly_active\"). Omit to allow flight whenever not indoor."),
+        new("speed", new NumberKind(), false, "Flight travel speed in world units per second (default 6.0)."),
+        new("acceleration", new NumberKind(), false, "Flight acceleration in world units per second squared (default 24.0)."),
+        new("drag", new NumberKind(), false, "Flight damping drag coefficient (default 8.0)."),
+        new("ceiling", new NumberKind(), false, "Maximum Z height reachable while flying (default 16.0)."),
+    ]);
+
+    private static readonly ObjectKind ContinuousFallFieldKind = new(
+    [
+        new("safe_height", new NumberKind(), false, "Drop height in world units that lands safely without triggering the fall event (default 3.0)."),
+        new("event", new ReferenceKind("event"), false, "Optional event run when landing from a fall greater than safe_height (skipped for leaps)."),
+        new("height_var", new TextKind(), false, "Optional campaign variable ID updated with the landing fall height before running the fall event."),
+    ]);
+
+    private static readonly ObjectKind ContinuousSurfaceFieldKind = new(
+    [
+        new("id", new TextKind(), true, "Surface identifier (for example \"water\", \"lava\", \"mud\", \"road\")."),
+        new("kind", new EnumKind(["ground", "fluid", "hazard", "slippery"]), false, "Broad surface classification: \"ground\" (default), \"fluid\", \"hazard\", or \"slippery\"."),
+        new("speed_scale", new NumberKind(), false, "Horizontal movement speed multiplier on this surface (default 1.0)."),
+        new("jump_scale", new NumberKind(), false, "Jump speed multiplier on this surface (default 1.0)."),
+        new("on_enter", new ReferenceKind("event"), false, "Optional event run when stepping onto this surface from another surface."),
+        new("min", new ListKind(new NumberKind(), 3), false, "Optional [x, y, z] lower corner of a world-space surface volume matching ground contact."),
+        new("max", new ListKind(new NumberKind(), 3), false, "Optional [x, y, z] upper corner of a world-space surface volume matching ground contact."),
+    ]);
+
+    private static readonly ObjectKind ContinuousGeometryFieldKind = new(
+    [
+        new("floor_z", new NumberKind(), false, "Optional flat ground plane height Z spanning the area bounds (default 0.0 when omitted and no terrain/map floor exists)."),
+        new("floor_surface", new TextKind(), false, "Optional surface ID assigned to the flat floor plane."),
+        new("boxes", new ListKind(new ObjectKind(
+        [
+            new("min", new ListKind(new NumberKind(), 3), true, "[x, y, z] lower corner of the solid axis-aligned box."),
+            new("max", new ListKind(new NumberKind(), 3), true, "[x, y, z] upper corner of the solid axis-aligned box."),
+            new("surface", new TextKind(), false, "Optional surface ID for this solid box."),
+            new("color", new TextKind(), false, "Optional hex color (#rrggbb) for the built-in continuous renderer."),
+        ])), false, "Optional solid axis-aligned 3D boxes (walls, platforms, ledges, pillars) admitted into Engine collision."),
+        new("ramps", new ListKind(new ObjectKind(
+        [
+            new("min", new ListKind(new NumberKind(), 3), true, "[x, y, z] lower corner of the sloped wedge ramp."),
+            new("max", new ListKind(new NumberKind(), 3), true, "[x, y, z] upper corner of the sloped wedge ramp."),
+            new("rise_toward", new EnumKind(["north", "east", "south", "west"]), true, "Direction in which the ramp rises from min.z to max.z."),
+            new("surface", new TextKind(), false, "Optional surface ID for this ramp."),
+            new("color", new TextKind(), false, "Optional hex color (#rrggbb) for the built-in continuous renderer."),
+        ])), false, "Optional sloped 3D wedge ramps admitted into Engine collision."),
+    ]);
+
+    private static readonly ObjectKind ContinuousAreaFieldKind = new(
+    [
+        new("bounds", new ObjectKind(
+        [
+            new("min", new ListKind(new NumberKind(), 3), true, "[x, y, z] minimum corner of the continuous area."),
+            new("max", new ListKind(new NumberKind(), 3), true, "[x, y, z] maximum corner of the continuous area."),
+        ]), false, "World-space bounding box of this continuous area; defaults to the map/tilemap/terrain size or [0,0,-10]..[32,32,32]."),
+        new("eye_height", new NumberKind(), false, "Camera height above feet in world units (default 1.5)."),
+        new("body_radius", new NumberKind(), false, "Character collision capsule radius in world units (default 0.4)."),
+        new("body_height", new NumberKind(), false, "Character collision capsule total height in world units (default 1.8)."),
+        new("walk_speed", new NumberKind(), false, "Forward/back walk speed in world units per second (default 5.0)."),
+        new("strafe_speed", new NumberKind(), false, "Strafe speed in world units per second (default 4.5)."),
+        new("turn_speed", new NumberKind(), false, "Yaw turn rate in degrees per second when holding turn_left/turn_right (default 120.0)."),
+        new("pitch_speed", new NumberKind(), false, "Pitch look rate in degrees per second when holding look_up/look_down (default 90.0)."),
+        new("pitch_min", new NumberKind(), false, "Minimum downward pitch angle in degrees (default -70.0)."),
+        new("pitch_max", new NumberKind(), false, "Maximum upward pitch angle in degrees (default 70.0)."),
+        new("max_slope", new NumberKind(), false, "Steepest walkable slope in degrees (default 45.0)."),
+        new("step_height", new NumberKind(), false, "Maximum automatic step-up ledge height in world units (default 0.5)."),
+        new("jump_speed", new NumberKind(), false, "Initial upward jump speed in world units per second (default 6.5)."),
+        new("gravity", new NumberKind(), false, "Downward gravity acceleration in world units per second squared (default 18.0)."),
+        new("air_control", new NumberKind(), false, "Airborne horizontal control factor 0..1 (default 0.35)."),
+        new("indoor", new BooleanKind(), false, "If true, flight is disallowed inside this area even when flight.when holds."),
+        new("flight", ContinuousFlightFieldKind, false, "Optional flight tuning and guard expression."),
+        new("fall", ContinuousFallFieldKind, false, "Optional falling-height threshold, variable, and landing event hook."),
+        new("surfaces", new ListKind(ContinuousSurfaceFieldKind), false, "Optional named surface rules (ground, fluid, hazard, slippery) with speed/jump multipliers and on_enter hooks."),
+        new("geometry", ContinuousGeometryFieldKind, false, "Optional inline 3D collision & preview geometry (floor plane, solid boxes, sloped ramps)."),
+    ]);
+
     public static DefinitionType Area { get; } = new(
         "area",
         "A map: either a first-person edge-wall grid (\"map\") or an Ultima-style 2D overhead tilemap (\"view\": \"overhead\" with \"tilemap\", and optional \"map\"), plus cell features, optional step wandering policy and named entry points.",
@@ -570,7 +646,8 @@ public static partial class DefinitionTypes
                 new("instance", new TextKind(), false, "The instance key (default \"main\"): lowercase letters, digits and underscores."),
                 new("params", new MapKind(new TextKind(), new NumberKind()), false, "Values for the generator's params, such as { \"depth\": 2 }."),
             ]), false, "Make this area with a generator while the module loads, in place of map or tilemap. The area's own fields are written over what the generator makes: entries by name, cells by position, other fields whole. `tales module inspect` shows the result."),
-            new("map", new ListKind(new TextKind()), false, "The edge-wall grid as " + Campaigns.AreaMap.FormatDescription + " Optional when tilemap or generate is provided."),
+            new("map", new ListKind(new TextKind()), false, "The edge-wall grid as " + Campaigns.AreaMap.FormatDescription + " Optional when tilemap, continuous, or generate is provided."),
+            new("continuous", ContinuousAreaFieldKind, false, "Optional continuous 3D spatial world settings (Engine ISpatialService collision, free-look yaw/pitch camera, held movement, slopes, gravity, falling, surfaces, and flight)."),
             new("wrap", new BooleanKind(), false, "If true, stepping across a passable outer border edge wraps toroidally to the opposite edge of the map."),
             new("exits", AreaExitsFieldKind, false, "Optional seamless border exits (north/east/south/west) for multi-sector worlds, preserving the orthogonal coordinate across borders."),
             new("tilemap", TilemapFieldKind, false, "Multi-layer 2D auto-tiled tilemap. Required when map is omitted; also renders the ground plane (and extruded blocks_sight boundaries) in first_person outdoor sectors."),
@@ -659,6 +736,9 @@ public static partial class DefinitionTypes
             [
                 new("at", new ListKind(new IntegerKind(), 2), true, "[x, y] of the cell."),
                 new("facing", new EnumKind(["north", "east", "south", "west"]), true, "Which way the party faces on arrival."),
+                new("pos", new ListKind(new NumberKind(), 3), false, "Optional exact continuous 3D arrival point [x, y, z] (overrides at when standing in a continuous area)."),
+                new("yaw", new NumberKind(), false, "Optional continuous arrival heading in degrees clockwise from north (overrides facing in continuous areas)."),
+                new("pitch", new NumberKind(), false, "Optional continuous arrival look pitch in degrees (positive looking up; default 0)."),
             ])), true, "Named places the party can arrive at (by starting or by teleport); arriving doesn't run the cell's event."),
         ],
         """

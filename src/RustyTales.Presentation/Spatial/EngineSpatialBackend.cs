@@ -1,0 +1,311 @@
+using System.Numerics;
+using Rusty.Engine;
+using RustyTales.Sdk;
+
+namespace RustyTales.Presentation.Spatial;
+
+/// <summary>
+/// Engine-backed <see cref="ISpatialBackend"/> over <see cref="ISpatialService"/>
+/// (<c>CreateSession</c>, <c>ReplaceCollision</c>, <c>ProposeCharacterStep</c>, <c>CastSegment</c>).
+/// Shared by both <c>RustyTales.Game</c> and headless <c>tales play</c> (<c>EngineTestHost</c>)
+/// so desktop play and CLI transcripts resolve identical 3D slopes, walls, gravity, and flight.
+/// </summary>
+public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBackend
+{
+    public ISpatialSession OpenSession(SpatialSessionOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        SpatialSession session = spatial.CreateSession(new SpatialSessionConfig(
+            CollisionVoxelSize: options.VoxelSize,
+            CollisionChunkSize: Math.Max(4u, (uint)Math.Round(options.ChunkSize)),
+            VoxelSurfaceMode: VoxelSurfaceMode.GreedyCubes));
+        return new EngineSpatialSession(spatial, session);
+    }
+
+    private sealed class EngineSpatialSession(ISpatialService spatial, SpatialSession session) : ISpatialSession
+    {
+        private readonly Dictionary<ulong, string> _partSurfaces = [];
+        private bool _disposed;
+
+        public void ReplaceCollision(SpatialCollisionMesh mesh)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            ArgumentNullException.ThrowIfNull(mesh);
+            _partSurfaces.Clear();
+
+            if (mesh.Vertices.Count == 0 || mesh.Triangles.Count == 0)
+            {
+                spatial.ReplaceCollision(new CollisionReplaceRequest(
+                    session,
+                    ReadOnlyMemory<StaticMeshAsset>.Empty,
+                    ReadOnlyMemory<Vector3>.Empty,
+                    ReadOnlyMemory<Triangle>.Empty,
+                    ReadOnlyMemory<StaticMeshInstance>.Empty));
+                return;
+            }
+
+            Vector3[] positions = new Vector3[mesh.Vertices.Count];
+            for (int i = 0; i < mesh.Vertices.Count; i++)
+            {
+                SpatialVec3 v = mesh.Vertices[i];
+                positions[i] = new Vector3((float)v.X, (float)v.Y, (float)v.Z);
+            }
+
+            Triangle[] localTriangles = new Triangle[mesh.Triangles.Count];
+            for (int i = 0; i < mesh.Triangles.Count; i++)
+            {
+                SpatialTriangle t = mesh.Triangles[i];
+                localTriangles[i] = new Triangle(t.A, t.B, t.C);
+            }
+
+            IReadOnlyList<SpatialCollisionPart> parts = mesh.Parts.Count > 0
+                ? mesh.Parts
+                : [new SpatialCollisionPart(0, (uint)mesh.Vertices.Count, 0, (uint)mesh.Triangles.Count)];
+
+            StaticMeshAsset[] assets = new StaticMeshAsset[parts.Count];
+            StaticMeshInstance[] instances = new StaticMeshInstance[parts.Count];
+            Transform identity = new(Vector3.Zero, Quaternion.Identity, Vector3.One);
+
+            for (int i = 0; i < parts.Count; i++)
+            {
+                SpatialCollisionPart part = parts[i];
+                ulong id = (ulong)(i + 1);
+                assets[i] = new StaticMeshAsset(id, part.VertexStart, part.VertexCount, part.TriangleStart, part.TriangleCount);
+                instances[i] = new StaticMeshInstance(id, id, identity);
+                if (!string.IsNullOrEmpty(part.SurfaceId))
+                {
+                    _partSurfaces[id] = part.SurfaceId;
+                }
+
+                uint end = part.TriangleStart + part.TriangleCount;
+                for (uint ti = part.TriangleStart; ti < end; ti++)
+                {
+                    Triangle t = localTriangles[ti];
+                    localTriangles[ti] = new Triangle(t.A - part.VertexStart, t.B - part.VertexStart, t.C - part.VertexStart);
+                }
+            }
+
+            spatial.ReplaceCollision(new CollisionReplaceRequest(session, assets, positions, localTriangles, instances));
+        }
+
+        public SpatialStepResult ProposeCharacterStep(
+            SpatialVec3 bodyCenter,
+            SpatialContinuation continuation,
+            SpatialStepCommand command,
+            SpatialSessionOptions options)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+
+            CharacterControllerConfig engine = spatial.DefaultCharacterControllerConfig();
+            float scale = options.Height / Math.Max(0.1f, engine.Shape.StandingHeight);
+            float L(float v) => v * scale;
+
+            CharacterControllerConfig controller = engine with
+            {
+                Shape = engine.Shape with
+                {
+                    StandingHeight = options.Height,
+                    CrouchedHeight = L(engine.Shape.CrouchedHeight),
+                    Radius = options.Radius,
+                    ContactSkin = L(engine.Shape.ContactSkin),
+                    ClearancePadding = L(engine.Shape.ClearancePadding),
+                },
+                Ground = engine.Ground with
+                {
+                    ForwardSpeed = (float)(options.WalkSpeed * command.SpeedScale),
+                    BackwardSpeed = (float)(options.WalkSpeed * command.SpeedScale),
+                    StrafeSpeed = (float)(options.StrafeSpeed * command.SpeedScale),
+                    Acceleration = L(engine.Ground.Acceleration),
+                    Braking = L(engine.Ground.Braking),
+                    Friction = L(engine.Ground.Friction),
+                    StopSpeed = L(engine.Ground.StopSpeed),
+                },
+                Air = engine.Air with
+                {
+                    MaximumSpeed = (float)(options.MaxSpeed * Math.Max(0.25, command.SpeedScale)),
+                    Acceleration = L(engine.Air.Acceleration) * Math.Max(0.1f, options.AirControl / 0.35f),
+                    Braking = L(engine.Air.Braking),
+                    WishSpeedCap = L(engine.Air.WishSpeedCap),
+                },
+                Vertical = engine.Vertical with
+                {
+                    Gravity = options.Gravity,
+                    TerminalRiseSpeed = L(engine.Vertical.TerminalRiseSpeed),
+                    TerminalFallSpeed = L(engine.Vertical.TerminalFallSpeed),
+                    JumpSpeed = (float)(options.JumpSpeed * command.JumpScale),
+                },
+                Surface = engine.Surface with
+                {
+                    SteepSlideAcceleration = L(engine.Surface.SteepSlideAcceleration),
+                    SteepSlideSpeed = L(engine.Surface.SteepSlideSpeed),
+                    MaximumStepHeight = options.StepHeight,
+                    MinimumStepWidth = L(engine.Surface.MinimumStepWidth),
+                    FloorSnapDistance = L(engine.Surface.FloorSnapDistance),
+                    FloorSnapSpeedLimit = L(engine.Surface.FloorSnapSpeedLimit),
+                },
+                Recovery = engine.Recovery with
+                {
+                    MaximumDistance = L(engine.Recovery.MaximumDistance),
+                    MaximumSpeed = L(engine.Recovery.MaximumSpeed),
+                    NormalNudge = L(engine.Recovery.NormalNudge),
+                    UnresolvedTolerance = L(engine.Recovery.UnresolvedTolerance),
+                },
+                Platform = engine.Platform with
+                {
+                    CrushTolerance = L(engine.Platform.CrushTolerance),
+                },
+                Solver = engine.Solver with
+                {
+                    MaximumDisplacementPerStep = Math.Max(L(engine.Solver.MaximumDisplacementPerStep), options.MaxSpeed * (float)command.StepSeconds * 2f),
+                },
+            };
+
+            CharacterMotion motion = continuation.HostState is CharacterMotion hostMotion
+                ? hostMotion with { PeakY = continuation.PeakY, FallOriginY = continuation.FallOriginY }
+                : default;
+
+            CharacterMovementRequest movement = default;
+            if (command.Flying)
+            {
+                movement = new CharacterMovementRequest(
+                    CharacterMovementMode.Flying,
+                    (float)command.Vertical,
+                    (float)command.FlightSpeed,
+                    (float)command.FlightAcceleration,
+                    (float)command.FlightDrag,
+                    Vector3.Zero,
+                    Vector3.Zero,
+                    GravityScale: 0,
+                    Buoyancy: 0,
+                    ClimbReach: 0);
+            }
+
+            CharacterControllerCommand ctrlCmd = new(
+                Movement: movement,
+                PlanarIntent: new Vector2((float)command.Strafe, (float)command.Forward),
+                HeadingYawRadians: (float)command.HeadingYawRadians,
+                JumpPressed: command.JumpPressed,
+                JumpHeld: command.JumpHeld,
+                CrouchRequested: command.Crouch,
+                ExternalVelocity: Vector3.Zero,
+                ExternalImpulse: Vector3.Zero,
+                StepSeconds: (float)command.StepSeconds,
+                Sequence: command.Sequence);
+
+            CharacterStepReceipt receipt = spatial.ProposeCharacterStep(new CharacterStepRequest(
+                session,
+                new Vector3((float)bodyCenter.X, (float)bodyCenter.Y, (float)bodyCenter.Z),
+                motion,
+                default,
+                ReadOnlyMemory<CharacterObstacle>.Empty,
+                ReadOnlyMemory<CharacterMeshInstance>.Empty,
+                controller,
+                ctrlCmd));
+
+            string? surfaceId = null;
+            SpatialVec3? groundPoint = null;
+            Vector3? probePoint = receipt.Ground.Present
+                ? receipt.Ground.Point
+                : receipt.Motion.Grounded
+                    ? receipt.Transform.Translation - new Vector3(0f, options.Height * 0.5f, 0f)
+                    : null;
+            if (probePoint is Vector3 gp)
+            {
+                groundPoint = new SpatialVec3(gp.X, gp.Y, gp.Z);
+                if (_partSurfaces.Count > 0)
+                {
+                    SpatialHit groundHit = spatial.CastSegment(new SpatialSegmentCastRequest(
+                        session,
+                        gp + new Vector3(0f, 0.12f, 0f),
+                        gp - new Vector3(0f, 0.12f, 0f),
+                        new SpatialQueryFilter(0, 0),
+                        ReadOnlyMemory<SpatialEntityCollider>.Empty,
+                        ReadOnlyMemory<ulong>.Empty,
+                        ReadOnlyMemory<SpatialEntityCollider>.Empty));
+                    if (groundHit.Present && groundHit.Kind == SpatialHitKind.StaticMesh && _partSurfaces.TryGetValue(groundHit.Instance, out string? foundSurface))
+                    {
+                        surfaceId = foundSurface;
+                    }
+                }
+            }
+
+            CharacterMotion nextMotion = receipt.Motion;
+            float invDt = 1f / (float)Math.Max(1e-5, command.StepSeconds);
+            Vector3 stepVelocity = receipt.Displacement * invDt;
+            SpatialContinuation nextCont = new(
+                stepVelocity.X,
+                stepVelocity.Y,
+                stepVelocity.Z,
+                nextMotion.Grounded,
+                nextMotion.PeakY,
+                nextMotion.FallOriginY,
+                HasData: true,
+                HostState: nextMotion);
+
+            bool groundContact = receipt.Contact is { Present: true, Kind: CharacterContactKind.Ground };
+            bool stepUp = receipt.Step is { Present: true, Attempted: true, Accepted: true, Rise: > 0 };
+            bool blockedHoriz = (receipt.BlockFlags & CharacterBlockFlags.Wall) != 0;
+            bool blockedCeil = (receipt.BlockFlags & CharacterBlockFlags.Ceiling) != 0;
+
+            return new SpatialStepResult(
+                PositionBefore: ToVec3(receipt.TransformBefore.Translation),
+                PositionAfter: ToVec3(receipt.Transform.Translation),
+                Displacement: ToVec3(receipt.Displacement),
+                Grounded: nextMotion.Grounded,
+                GroundContact: groundContact,
+                StepUp: stepUp,
+                BlockedHorizontal: blockedHoriz,
+                BlockedCeiling: blockedCeil,
+                GroundPoint: groundPoint,
+                SurfaceId: surfaceId,
+                Continuation: nextCont);
+        }
+
+        public SpatialSegmentHit CastSegment(SpatialVec3 from, SpatialVec3 to)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            Vector3 a = new((float)from.X, (float)from.Y, (float)from.Z);
+            Vector3 b = new((float)to.X, (float)to.Y, (float)to.Z);
+            if (Vector3.DistanceSquared(a, b) < 1e-10f)
+            {
+                return new SpatialSegmentHit(false, to, new SpatialVec3(0, 1, 0), 0);
+            }
+
+            SpatialHit hit = spatial.CastSegment(new SpatialSegmentCastRequest(
+                session,
+                a,
+                b,
+                new SpatialQueryFilter(0, 0),
+                ReadOnlyMemory<SpatialEntityCollider>.Empty,
+                ReadOnlyMemory<ulong>.Empty,
+                ReadOnlyMemory<SpatialEntityCollider>.Empty));
+            if (!hit.Present)
+            {
+                return new SpatialSegmentHit(false, to, new SpatialVec3(0, 1, 0), Vector3.Distance(a, b));
+            }
+
+            string? surfaceId = hit.Kind == SpatialHitKind.StaticMesh && _partSurfaces.TryGetValue(hit.Instance, out string? found)
+                ? found
+                : null;
+            return new SpatialSegmentHit(
+                true,
+                ToVec3(hit.Point),
+                ToVec3(hit.Normal),
+                hit.Distance,
+                surfaceId);
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            session.Dispose();
+        }
+
+        private static SpatialVec3 ToVec3(Vector3 v) => new(v.X, v.Y, v.Z);
+    }
+}

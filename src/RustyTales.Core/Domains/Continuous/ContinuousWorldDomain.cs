@@ -1,0 +1,1017 @@
+using System.Globalization;
+using System.Text.Json;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
+using RustyTales.Sdk.Presentation;
+
+namespace RustyTales.Core.Domains;
+
+/// <summary>Play fact emitted when the party moves or turns in a continuous 3D area.</summary>
+public sealed record ContinuousMovedFact(
+    string AreaId,
+    double X,
+    double Y,
+    double Z,
+    double Yaw,
+    double Pitch,
+    bool Grounded,
+    bool Flying,
+    string? SurfaceId) : PlayFact
+{
+    public override string Kind => "continuous_moved";
+
+    public override string Describe()
+    {
+        string mode = Flying ? ", flying" : Grounded ? "" : ", airborne";
+        string surface = string.IsNullOrEmpty(SurfaceId) ? "" : $", on {SurfaceId}";
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"Pose [{X:F2}, {Y:F2}, {Z:F2}] yaw {Yaw:F1}° pitch {Pitch:F1}°{mode}{surface}.");
+    }
+}
+
+/// <summary>
+/// Built-in continuous 3D spatial world domain: Engine-backed <c>ISpatialService</c> movement,
+/// slopes, step-up, wall-sliding, gravity, falling hooks, jump/leap multipliers, surface rules,
+/// flight mode (ceiling + indoor restriction), free-look yaw/pitch pose, held inputs, and
+/// deterministic CLI commands (<c>move</c>, <c>turn</c>, <c>pitch</c>, <c>jump</c>, <c>leap</c>,
+/// <c>fly</c>, <c>goto</c>, <c>pose</c>).
+/// </summary>
+public sealed class ContinuousWorldDomain : ITalesDomain
+{
+    public const string Kind = "continuous";
+
+    private static readonly ContinuousPositionSection Section = new();
+
+    public static IReadOnlyList<string> HeldInputNames { get; } =
+    [
+        "forward",
+        "back",
+        "strafe_left",
+        "strafe-left",
+        "strafe_right",
+        "strafe-right",
+        "turn_left",
+        "turn_right",
+        "look_up",
+        "look_down",
+        "jump",
+        "fly_up",
+        "fly_down",
+    ];
+
+    public string Id => "continuous";
+
+    public string Description => "Continuous 3D spatial world over Engine ISpatialService: smooth pose movement, slopes, collision, gravity, falling, surfaces, flight, and free-look camera.";
+
+    public static ContinuousPoseState? Find(DomainState state) => state.Find(Section);
+
+    public static ContinuousPoseState StateOf(DomainState state) => state.Get(Section);
+
+    public static bool IsIn(DomainRegistry domains) => domains.Sections.Contains(Section);
+
+    public static bool IsActive(CampaignState state) =>
+        Find(state.Domains) is { Active: true } pose && pose.Area == state.Area && ContinuousAreaConfig.IsContinuous(state.Area);
+
+    public static bool IsMoveDirection(string word) =>
+        word.ToLowerInvariant().Replace('-', '_') is "forward" or "back" or "strafe_left" or "strafe_right" or "up" or "down";
+
+    /// <summary>Returns the party's live continuous pose when in a continuous area, else null.</summary>
+    public static WorldPose? ActivePose(CampaignState state) =>
+        Find(state.Domains) is { Active: true } pose && pose.Area == state.Area ? pose.Pose : null;
+
+    /// <summary>Initializes or updates continuous pose whenever the party starts in or teleports to an area.</summary>
+    public static void SyncOnPlace(CampaignState state, Definition area, JsonElement entry)
+    {
+        if (Find(state.Domains) is not ContinuousPoseState poseState)
+        {
+            return;
+        }
+
+        if (!ContinuousAreaConfig.IsContinuous(area))
+        {
+            poseState.Deactivate();
+            return;
+        }
+
+        ContinuousAreaConfig config = ContinuousAreaConfig.Read(area);
+        WorldPose entryPose = config.EntryPose(area, entry);
+        poseState.Place(area, entryPose);
+        SyncGridPosition(state, area, poseState);
+    }
+
+    public void Register(DomainRegistration domain)
+    {
+        domain.StateSection(Section);
+        domain.SetCheck("area.continuous", CheckAreas);
+        domain.RendererKind(new RendererKind(
+            Kind,
+            RendererSubject.Area,
+            "Draws a continuous 3D area's inline \"continuous.geometry\" (floor plane, solid boxes, sloped ramps) for fixtures and prototypes."));
+        domain.ClockStep(new ClockStep(ClockPhase.Movement, "continuous.movement", RunClockStep));
+
+        domain.Command(new MoveCommand());
+        domain.Command(new TurnCommand());
+        domain.Command(new PitchCommand());
+        domain.Command(new JumpCommand());
+        domain.Command(new LeapCommand());
+        domain.Command(new FlyCommand());
+        domain.Command(new GotoCommand());
+        domain.Command(new PoseCommand());
+        domain.Command(new ContinuousLookCommand());
+        foreach (string verb in new[] { "forward", "back", "left", "right" })
+        {
+            domain.Command(new ContinuousStepAliasCommand(verb));
+        }
+
+        domain.Fact("continuous_moved", "The party's continuous 3D pose after a movement, turn, pitch, jump, or flight step.");
+    }
+
+    internal static void SyncGridPosition(CampaignState state, Definition area, ContinuousPoseState pose)
+    {
+        state.Area = area;
+        state.X = (int)Math.Floor(pose.X);
+        state.Y = (int)Math.Floor(pose.Y);
+        state.Facing = ContinuousAreaConfig.NearestFacing(pose.Yaw);
+    }
+
+    /// <summary>Runs one fixed-step Engine spatial step from held/explicit intent.</summary>
+    internal static void StepOnce(
+        CampaignRunner runner,
+        double forward,
+        double strafe,
+        double turnDeltaDegrees,
+        double pitchDeltaDegrees,
+        double vertical,
+        bool jumpPressed,
+        bool jumpHeld,
+        double stepSeconds,
+        DiceRoller dice,
+        List<PlayFact> facts,
+        bool emitMovedFact = true)
+    {
+        CampaignState state = runner.State;
+        Definition area = state.Area;
+        if (!ContinuousAreaConfig.IsContinuous(area))
+        {
+            return;
+        }
+
+        ContinuousPoseState pose = StateOf(state.Domains);
+        if (!pose.Active || pose.Area != area)
+        {
+            ContinuousAreaConfig initCfg = runner.Continuous.ConfigOf(area);
+            pose.Place(area, new WorldPose(new WorldPoint(area.QualifiedId, state.X + 0.5, state.Y + 0.5, initCfg.Geometry?.FloorZ ?? 0.0), (int)state.Facing * 90.0));
+        }
+
+        ContinuousAreaConfig config = runner.Continuous.ConfigOf(area);
+        ISpatialSession session = runner.Continuous.SessionFor(area);
+
+        // Apply turning and pitch before solving horizontal movement so the solver receives the new heading.
+        if (turnDeltaDegrees != 0)
+        {
+            pose.Yaw = ContinuousAreaConfig.NormalizeYaw(pose.Yaw + turnDeltaDegrees);
+        }
+
+        if (pitchDeltaDegrees != 0)
+        {
+            pose.Pitch = Math.Clamp(pose.Pitch + pitchDeltaDegrees, config.PitchMin, config.PitchMax);
+        }
+
+        // Check flight eligibility every step (mirrors PartyMotion: indoor areas forbid flight, guard may expire mid-air).
+        bool mayFly = CanFlyNow(runner, area, config);
+        if (!mayFly)
+        {
+            pose.Flying = false;
+        }
+        else if (!pose.Flying && (vertical > 0 || (vertical < 0 && !pose.Grounded)))
+        {
+            pose.Flying = true;
+        }
+
+        double commandedVertical = 0;
+        bool commandedFlight = pose.Flying && config.Flight is not null;
+        if (commandedFlight)
+        {
+            commandedVertical = vertical > 0 && pose.Z >= config.Flight!.Ceiling ? 0 : vertical;
+        }
+
+        // Surface multipliers from current surface (honest order: resolved surface governs the following step).
+        ContinuousSurfaceRule? currentSurface = config.ClassifySurface(pose.X, pose.Y, pose.Z, pose.SurfaceId);
+        double speedScale = currentSurface?.SpeedScale ?? 1.0;
+        double surfaceJumpScale = currentSurface?.JumpScale ?? 1.0;
+        double jumpScale = surfaceJumpScale * (pose.PendingLeapScale ?? 1.0);
+        bool wantJump = !commandedFlight && (jumpPressed || pose.PendingLeapScale is not null);
+
+        SpatialVec3 bodyCenter = ContinuousWorld.ToEngineBodyCenter(pose.Pose.Point, config.BodyCenterHeight);
+        double headingRad = pose.Yaw * Math.PI / 180.0;
+        SpatialStepCommand command = new(
+            Forward: forward,
+            Strafe: strafe,
+            HeadingYawRadians: headingRad,
+            Vertical: commandedVertical,
+            JumpPressed: wantJump,
+            JumpHeld: jumpHeld,
+            Crouch: false,
+            Flying: commandedFlight,
+            FlightSpeed: config.Flight?.Speed ?? 0.0,
+            FlightAcceleration: config.Flight?.Acceleration ?? 0.0,
+            FlightDrag: config.Flight?.Drag ?? 0.0,
+            StepSeconds: stepSeconds,
+            SpeedScale: speedScale,
+            JumpScale: jumpScale,
+            Sequence: ++pose.Sequence);
+
+        SpatialContinuation priorContinuation = pose.Continuation;
+        int priorSteps = pose.StepsAdmitted;
+        SpatialStepResult result = session.ProposeCharacterStep(bodyCenter, priorContinuation, command, config.ToSessionOptions());
+
+        // Compute displacement from resolved Engine transform.
+        WorldPoint before = ContinuousWorld.FromEngineBodyCenter(area.QualifiedId, result.PositionBefore, config.BodyCenterHeight);
+        WorldPoint after = ContinuousWorld.FromEngineBodyCenter(area.QualifiedId, result.PositionAfter, config.BodyCenterHeight);
+        pose.X = Math.Clamp(after.X, config.BoundsMin.X, config.BoundsMax.X);
+        pose.Y = Math.Clamp(after.Y, config.BoundsMin.Y, config.BoundsMax.Y);
+        pose.Z = Math.Clamp(after.Z, config.BoundsMin.Z, config.BoundsMax.Z);
+
+        // Clamp flying ceiling cleanly if overshoot occurred.
+        if (commandedFlight && config.Flight is not null && pose.Z > config.Flight.Ceiling)
+        {
+            pose.Z = config.Flight.Ceiling;
+        }
+
+        // Check fall landing before overwriting continuation.
+        double landedFallHeight = 0;
+        if (priorSteps > 0 && !priorContinuation.Grounded && result.Grounded)
+        {
+            if (pose.Leaping)
+            {
+                pose.Leaping = false;
+            }
+            else
+            {
+                double drop = priorContinuation.PeakY - result.PositionAfter.Y;
+                if (drop > 0)
+                {
+                    landedFallHeight = drop;
+                }
+            }
+        }
+
+        SpatialContinuation nextContinuation = result.Continuation;
+        if (commandedFlight)
+        {
+            float currentY = (float)(pose.Z + config.BodyCenterHeight);
+            nextContinuation = nextContinuation with { PeakY = currentY, FallOriginY = currentY };
+            if (commandedVertical <= 0 && result.GroundContact)
+            {
+                pose.Flying = false;
+            }
+        }
+
+        if (pose.PendingLeapScale is not null)
+        {
+            pose.PendingLeapScale = null;
+            pose.Leaping = !result.Grounded;
+        }
+
+        pose.Continuation = nextContinuation;
+        pose.StepsAdmitted++;
+
+        // Classify resolved surface (keep previous surface while airborne).
+        string? previousSurface = pose.SurfaceId;
+        ContinuousSurfaceRule? resolvedSurface = null;
+        if (result.GroundPoint is SpatialVec3 gp)
+        {
+            WorldPoint groundTales = ContinuousWorld.FromEnginePoint(area.QualifiedId, gp);
+            resolvedSurface = config.ClassifySurface(groundTales.X, groundTales.Y, groundTales.Z, result.SurfaceId);
+            pose.SurfaceId = resolvedSurface?.Id ?? result.SurfaceId;
+        }
+
+        SyncGridPosition(state, area, pose);
+
+        bool changed = Math.Abs(after.X - before.X) > 1e-5
+            || Math.Abs(after.Y - before.Y) > 1e-5
+            || Math.Abs(after.Z - before.Z) > 1e-5
+            || Math.Abs(turnDeltaDegrees) > 1e-5
+            || Math.Abs(pitchDeltaDegrees) > 1e-5;
+        if (emitMovedFact && changed)
+        {
+            facts.Add(new ContinuousMovedFact(area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, pose.SurfaceId));
+        }
+
+        // Trigger fall event if drop exceeded safe_height.
+        if (landedFallHeight > 0 && config.Fall is ContinuousFallConfig fall && landedFallHeight > fall.SafeHeight)
+        {
+            pose.LastFallHeight = landedFallHeight;
+            if (!string.IsNullOrEmpty(fall.HeightVar))
+            {
+                state.Variables[fall.HeightVar] = Value.Of((decimal)Math.Round(landedFallHeight, 3));
+            }
+
+            if (fall.EventPath is not null && runner.Rules.References.TryGetValue((area, fall.EventPath), out Definition? fallEvent))
+            {
+                runner.Chain.Run(fallEvent, dice, facts);
+            }
+        }
+
+        // Trigger surface on_enter event when stepping onto a different named surface.
+        if (resolvedSurface is not null
+            && !string.Equals(previousSurface, resolvedSurface.Id, StringComparison.Ordinal)
+            && resolvedSurface.OnEnterEventPath is not null
+            && runner.Rules.References.TryGetValue((area, resolvedSurface.OnEnterEventPath), out Definition? surfaceEvent))
+        {
+            runner.Chain.Run(surfaceEvent, dice, facts);
+        }
+    }
+
+    internal static bool CanFlyNow(CampaignRunner runner, Definition area, ContinuousAreaConfig config)
+    {
+        if (config.Indoor || config.Flight is null)
+        {
+            return false;
+        }
+
+        return config.Flight.WhenPath is null || runner.IsTrue(area, config.Flight.WhenPath);
+    }
+
+    private static void RunClockStep(DomainContext context, ClockTick tick)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        CampaignRunner runner = campaign.Runner;
+        if (!ContinuousAreaConfig.IsContinuous(runner.State.Area))
+        {
+            return;
+        }
+
+        ContinuousAreaConfig config = runner.Continuous.ConfigOf(runner.State.Area);
+        IReadOnlySet<string> held = tick.Held;
+        double forward = (held.Contains("forward") ? 1.0 : 0.0) - (held.Contains("back") ? 1.0 : 0.0);
+        double strafe = ((held.Contains("strafe_right") || held.Contains("strafe-right")) ? 1.0 : 0.0)
+            - ((held.Contains("strafe_left") || held.Contains("strafe-left")) ? 1.0 : 0.0);
+        double turnDir = (held.Contains("turn_right") ? 1.0 : 0.0) - (held.Contains("turn_left") ? 1.0 : 0.0);
+        double pitchDir = (held.Contains("look_up") ? 1.0 : 0.0) - (held.Contains("look_down") ? 1.0 : 0.0);
+        double vertical = (held.Contains("fly_up") ? 1.0 : 0.0) - (held.Contains("fly_down") ? 1.0 : 0.0);
+        bool jump = held.Contains("jump");
+
+        ContinuousPoseState pose = StateOf(runner.State.Domains);
+        bool idle = forward == 0 && strafe == 0 && turnDir == 0 && pitchDir == 0 && vertical == 0 && !jump
+            && pose.PendingLeapScale is null && pose.Grounded && !pose.Flying;
+        if (idle)
+        {
+            return;
+        }
+
+        double stepSeconds = tick.StepMs / 1000.0;
+        StepOnce(
+            runner,
+            forward,
+            strafe,
+            turnDir * config.TurnSpeed * stepSeconds,
+            pitchDir * config.PitchSpeed * stepSeconds,
+            vertical,
+            jumpPressed: jump,
+            jumpHeld: jump,
+            stepSeconds: stepSeconds,
+            dice: context.Dice,
+            facts: campaign.FactSink,
+            emitMovedFact: true);
+    }
+
+    private static void CheckAreas(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
+    {
+        foreach (Definition area in definitions.OfType("area").Cast<Definition>())
+        {
+            if (!area.Json.TryGetProperty("continuous", out JsonElement cont))
+            {
+                continue;
+            }
+
+            void Problem(string path, string message)
+            {
+                (string module, string file, string jsonPath) = area.DiagnosticLocation(path);
+                report(new ModuleDiagnostic("area.continuous", message, module, file, jsonPath));
+            }
+
+            if (cont.TryGetProperty("bounds", out JsonElement bounds))
+            {
+                JsonElement min = bounds.GetProperty("min");
+                JsonElement max = bounds.GetProperty("max");
+                if (min[0].GetDouble() >= max[0].GetDouble()
+                    || min[1].GetDouble() >= max[1].GetDouble()
+                    || min[2].GetDouble() >= max[2].GetDouble())
+                {
+                    Problem("$.continuous.bounds", "continuous.bounds min must be strictly less than max on all three axes [x, y, z].");
+                }
+            }
+
+            if (cont.TryGetProperty("body_radius", out JsonElement br) && br.GetDouble() <= 0)
+            {
+                Problem("$.continuous.body_radius", "body_radius must be positive.");
+            }
+
+            if (cont.TryGetProperty("body_height", out JsonElement bh) && bh.GetDouble() <= 0)
+            {
+                Problem("$.continuous.body_height", "body_height must be positive.");
+            }
+
+            double pMin = cont.TryGetProperty("pitch_min", out JsonElement pMinEl) ? pMinEl.GetDouble() : -70.0;
+            double pMax = cont.TryGetProperty("pitch_max", out JsonElement pMaxEl) ? pMaxEl.GetDouble() : 70.0;
+            if (pMin >= pMax)
+            {
+                Problem("$.continuous.pitch_min", "pitch_min must be strictly less than pitch_max.");
+            }
+
+            if (cont.TryGetProperty("geometry", out JsonElement geo))
+            {
+                if (geo.TryGetProperty("boxes", out JsonElement boxes))
+                {
+                    int idx = 0;
+                    foreach (JsonElement box in boxes.EnumerateArray())
+                    {
+                        JsonElement bMin = box.GetProperty("min");
+                        JsonElement bMax = box.GetProperty("max");
+                        if (bMin[0].GetDouble() >= bMax[0].GetDouble()
+                            || bMin[1].GetDouble() >= bMax[1].GetDouble()
+                            || bMin[2].GetDouble() >= bMax[2].GetDouble())
+                        {
+                            Problem($"$.continuous.geometry.boxes[{idx}]", "Box min must be strictly less than max on all three axes.");
+                        }
+
+                        idx++;
+                    }
+                }
+
+                if (geo.TryGetProperty("ramps", out JsonElement ramps))
+                {
+                    int idx = 0;
+                    foreach (JsonElement ramp in ramps.EnumerateArray())
+                    {
+                        JsonElement rMin = ramp.GetProperty("min");
+                        JsonElement rMax = ramp.GetProperty("max");
+                        if (rMin[0].GetDouble() >= rMax[0].GetDouble()
+                            || rMin[1].GetDouble() >= rMax[1].GetDouble()
+                            || rMin[2].GetDouble() >= rMax[2].GetDouble())
+                        {
+                            Problem($"$.continuous.geometry.ramps[{idx}]", "Ramp min must be strictly less than max on all three axes.");
+                        }
+
+                        idx++;
+                    }
+                }
+            }
+
+            if (cont.TryGetProperty("fall", out JsonElement fallEl)
+                && fallEl.TryGetProperty("height_var", out JsonElement hvEl))
+            {
+                string varId = hvEl.GetString()!;
+                if (definitions.Find("variable", varId) is null
+                    && definitions.Find("variable", $"{area.Module}:{varId}") is null)
+                {
+                    Problem("$.continuous.fall.height_var", $"Variable '{varId}' is not declared.");
+                }
+            }
+        }
+    }
+
+    private static int ParseStepCount(string? durationToken, int stepMs, int defaultMs = 200)
+    {
+        int ms = defaultMs;
+        if (durationToken is not null)
+        {
+            if (CampaignRunner.ParseDuration(durationToken) is int parsedMs)
+            {
+                ms = parsedMs;
+            }
+            else if (double.TryParse(durationToken, NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) && seconds > 0)
+            {
+                ms = (int)Math.Round(seconds * 1000.0);
+            }
+        }
+
+        return Math.Max(1, (int)Math.Ceiling((double)ms / Math.Max(1, stepMs)));
+    }
+
+    private static bool TryParseDurationArg(string text, out int ms)
+    {
+        if (CampaignRunner.ParseDuration(text) is int parsed && parsed > 0)
+        {
+            ms = parsed;
+            return true;
+        }
+
+        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) && seconds > 0)
+        {
+            ms = Math.Max(1, (int)Math.Round(seconds * 1000.0));
+            return true;
+        }
+
+        ms = 0;
+        return false;
+    }
+
+    private sealed class MoveCommand : Command<(string Direction, int DurationMs)>
+    {
+        public override string Verb => "move";
+
+        public override IReadOnlyList<string> Syntax => ["move <forward|back|strafe_left|strafe_right|up|down> [duration]"];
+
+        public override string Description => "Moves continuously in a 3D area for the given duration (default 200ms) using fixed-step Engine collision.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string Direction, int DurationMs) payload)
+        {
+            payload = default;
+            if (!IsActive(CampaignContext.Of(context).Campaign) || words.Count is < 2 or > 3)
+            {
+                return false;
+            }
+
+            string dir = words[1].ToLowerInvariant().Replace('-', '_');
+            if (dir is not ("forward" or "back" or "strafe_left" or "strafe_right" or "up" or "down"))
+            {
+                return false;
+            }
+
+            int ms = 200;
+            if (words.Count == 3 && !TryParseDurationArg(words[2], out ms))
+            {
+                return false;
+            }
+
+            payload = (dir, ms);
+            return true;
+        }
+
+        public override void Run(DomainContext context, (string Direction, int DurationMs) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignRunner runner = campaign.Runner;
+            int stepMs = runner.State.Clock.StepMs;
+            int steps = Math.Max(1, (int)Math.Ceiling((double)payload.DurationMs / Math.Max(1, stepMs)));
+            double stepSeconds = stepMs / 1000.0;
+
+            double forward = payload.Direction == "forward" ? 1 : payload.Direction == "back" ? -1 : 0;
+            double strafe = payload.Direction == "strafe_right" ? 1 : payload.Direction == "strafe_left" ? -1 : 0;
+            double vertical = payload.Direction == "up" ? 1 : payload.Direction == "down" ? -1 : 0;
+
+            for (int i = 0; i < steps; i++)
+            {
+                StepOnce(runner, forward, strafe, 0, 0, vertical, false, false, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: i == steps - 1);
+            }
+        }
+    }
+
+    private sealed class TurnCommand : Command<double>
+    {
+        public override string Verb => "turn";
+
+        public override IReadOnlyList<string> Syntax => ["turn <degrees>", "turn <left|right> [degrees]"];
+
+        public override string Description => "Rotates continuous yaw by degrees (positive clockwise) or turns left/right.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out double payload)
+        {
+            payload = 0;
+            if (!IsActive(CampaignContext.Of(context).Campaign) || words.Count is < 2 or > 3)
+            {
+                return false;
+            }
+
+            string second = words[1].ToLowerInvariant();
+            if (second is "left" or "right")
+            {
+                double amount = 45.0;
+                if (words.Count == 3 && !double.TryParse(words[2], NumberStyles.Float, CultureInfo.InvariantCulture, out amount))
+                {
+                    return false;
+                }
+
+                payload = second == "left" ? -amount : amount;
+                return true;
+            }
+
+            if (words.Count == 2 && double.TryParse(words[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double deg))
+            {
+                payload = deg;
+                return true;
+            }
+
+            return false;
+        }
+
+        public override void Run(DomainContext context, double payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignRunner runner = campaign.Runner;
+            ContinuousPoseState pose = StateOf(runner.State.Domains);
+            pose.Yaw = ContinuousAreaConfig.NormalizeYaw(pose.Yaw + payload);
+            SyncGridPosition(runner.State, runner.State.Area, pose);
+            campaign.FactSink.Add(new ContinuousMovedFact(runner.State.Area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, pose.SurfaceId));
+        }
+    }
+
+    private sealed class PitchCommand : Command<(bool Reset, double Delta)>
+    {
+        public override string Verb => "pitch";
+
+        public override IReadOnlyList<string> Syntax => ["pitch <degrees|level>", "pitch <up|down> [degrees]"];
+
+        public override string Description => "Adjusts vertical look pitch in degrees (positive up) or resets to level.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (bool Reset, double Delta) payload)
+        {
+            payload = default;
+            if (!IsActive(CampaignContext.Of(context).Campaign) || words.Count is < 2 or > 3)
+            {
+                return false;
+            }
+
+            string second = words[1].ToLowerInvariant();
+            if (second == "level" && words.Count == 2)
+            {
+                payload = (true, 0);
+                return true;
+            }
+
+            if (second is "up" or "down")
+            {
+                double amount = 15.0;
+                if (words.Count == 3 && !double.TryParse(words[2], NumberStyles.Float, CultureInfo.InvariantCulture, out amount))
+                {
+                    return false;
+                }
+
+                payload = (false, second == "up" ? amount : -amount);
+                return true;
+            }
+
+            if (words.Count == 2 && double.TryParse(words[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double deg))
+            {
+                payload = (false, deg);
+                return true;
+            }
+
+            return false;
+        }
+
+        public override void Run(DomainContext context, (bool Reset, double Delta) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignRunner runner = campaign.Runner;
+            ContinuousAreaConfig config = runner.Continuous.ConfigOf(runner.State.Area);
+            ContinuousPoseState pose = StateOf(runner.State.Domains);
+            pose.Pitch = payload.Reset ? 0.0 : Math.Clamp(pose.Pitch + payload.Delta, config.PitchMin, config.PitchMax);
+            campaign.FactSink.Add(new ContinuousMovedFact(runner.State.Area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, pose.SurfaceId));
+        }
+    }
+
+    private sealed class JumpCommand : Command<double?>
+    {
+        public override string Verb => "jump";
+
+        public override IReadOnlyList<string> Syntax => ["jump", "jump <scale>"];
+
+        public override string Description => "Jumps (or leaps at a scale multiplier) in a continuous 3D area.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out double? payload)
+        {
+            payload = null;
+            if (!IsActive(CampaignContext.Of(context).Campaign) || words.Count > 2)
+            {
+                return false;
+            }
+
+            if (words.Count == 2)
+            {
+                if (!double.TryParse(words[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double scale) || scale <= 0)
+                {
+                    return false;
+                }
+
+                payload = scale;
+            }
+
+            return true;
+        }
+
+        public override void Run(DomainContext context, double? payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignRunner runner = campaign.Runner;
+            ContinuousPoseState pose = StateOf(runner.State.Domains);
+            if (payload is double scale)
+            {
+                pose.PendingLeapScale = scale;
+            }
+
+            double stepSeconds = runner.State.Clock.StepMs / 1000.0;
+            StepOnce(runner, 0, 0, 0, 0, 0, jumpPressed: true, jumpHeld: true, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: true);
+        }
+    }
+
+    private sealed class LeapCommand : Command<double>
+    {
+        public override string Verb => "leap";
+
+        public override IReadOnlyList<string> Syntax => ["leap <multiple>"];
+
+        public override string Description => "Performs a scaled leap exempt from fall damage on landing (requires being grounded).";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out double payload)
+        {
+            payload = 0;
+            return IsActive(CampaignContext.Of(context).Campaign)
+                && words.Count == 2
+                && double.TryParse(words[1], NumberStyles.Float, CultureInfo.InvariantCulture, out payload)
+                && payload > 0;
+        }
+
+        public override void Run(DomainContext context, double payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignRunner runner = campaign.Runner;
+            ContinuousPoseState pose = StateOf(runner.State.Domains);
+            double stepSeconds = runner.State.Clock.StepMs / 1000.0;
+            if (pose.StepsAdmitted == 0)
+            {
+                // Settle onto the ground first so initial stance knows Grounded accurately.
+                StepOnce(runner, 0, 0, 0, 0, 0, false, false, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: false);
+            }
+
+            if (!pose.Grounded)
+            {
+                campaign.FactSink.Add(new RefusedFact("You can only leap while standing on the ground."));
+                return;
+            }
+
+            pose.PendingLeapScale = payload;
+            StepOnce(runner, 0, 0, 0, 0, 0, jumpPressed: true, jumpHeld: true, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: true);
+        }
+    }
+
+    private sealed class FlyCommand : Command<(string Mode, int DurationMs)>
+    {
+        public override string Verb => "fly";
+
+        public override IReadOnlyList<string> Syntax => ["fly <up|down|off> [duration]"];
+
+        public override string Description => "Rises, sinks, or cancels flight in a continuous 3D area (respecting indoor restrictions and ceiling).";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string Mode, int DurationMs) payload)
+        {
+            payload = default;
+            if (!IsActive(CampaignContext.Of(context).Campaign) || words.Count is < 2 or > 3)
+            {
+                return false;
+            }
+
+            string mode = words[1].ToLowerInvariant();
+            if (mode is not ("up" or "down" or "off"))
+            {
+                return false;
+            }
+
+            int ms = 250;
+            if (words.Count == 3 && !TryParseDurationArg(words[2], out ms))
+            {
+                return false;
+            }
+
+            payload = (mode, ms);
+            return true;
+        }
+
+        public override void Run(DomainContext context, (string Mode, int DurationMs) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignRunner runner = campaign.Runner;
+            Definition area = runner.State.Area;
+            ContinuousAreaConfig config = runner.Continuous.ConfigOf(area);
+            ContinuousPoseState pose = StateOf(runner.State.Domains);
+
+            if (payload.Mode == "off")
+            {
+                pose.Flying = false;
+                campaign.FactSink.Add(new ContinuousMovedFact(area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, pose.SurfaceId));
+                return;
+            }
+
+            if (config.Indoor)
+            {
+                campaign.FactSink.Add(new RefusedFact("You cannot fly indoors."));
+                return;
+            }
+
+            if (!CanFlyNow(runner, area, config))
+            {
+                campaign.FactSink.Add(new RefusedFact("Flight is not active right now."));
+                return;
+            }
+
+            int stepMs = runner.State.Clock.StepMs;
+            int steps = Math.Max(1, (int)Math.Ceiling((double)payload.DurationMs / Math.Max(1, stepMs)));
+            double stepSeconds = stepMs / 1000.0;
+            double vertical = payload.Mode == "up" ? 1.0 : -1.0;
+
+            for (int i = 0; i < steps; i++)
+            {
+                StepOnce(runner, 0, 0, 0, 0, vertical, false, false, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: i == steps - 1);
+            }
+        }
+    }
+
+    private sealed class GotoCommand : Command<(double X, double Y, double? Z)>
+    {
+        public override string Verb => "goto";
+
+        public override IReadOnlyList<string> Syntax => ["goto <x> <y> [z]"];
+
+        public override string Description => "Walks continuously toward world point (x, y) using fixed-step Engine collision until reaching it or hitting an obstacle.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (double X, double Y, double? Z) payload)
+        {
+            payload = default;
+            if (!IsActive(CampaignContext.Of(context).Campaign) || words.Count is < 3 or > 4)
+            {
+                return false;
+            }
+
+            if (!double.TryParse(words[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double x)
+                || !double.TryParse(words[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double y))
+            {
+                return false;
+            }
+
+            double? z = null;
+            if (words.Count == 4)
+            {
+                if (!double.TryParse(words[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedZ))
+                {
+                    return false;
+                }
+
+                z = parsedZ;
+            }
+
+            payload = (x, y, z);
+            return true;
+        }
+
+        public override void Run(DomainContext context, (double X, double Y, double? Z) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignRunner runner = campaign.Runner;
+            Definition area = runner.State.Area;
+            ContinuousPoseState pose = StateOf(runner.State.Domains);
+            int stepMs = runner.State.Clock.StepMs;
+            double stepSeconds = stepMs / 1000.0;
+            const int maxSteps = 400;
+            int stalledSteps = 0;
+
+            for (int i = 0; i < maxSteps; i++)
+            {
+                double dx = payload.X - pose.X;
+                double dy = payload.Y - pose.Y;
+                double dist = Math.Sqrt((dx * dx) + (dy * dy));
+                if (dist <= 0.15)
+                {
+                    break;
+                }
+
+                double targetYaw = ContinuousAreaConfig.NormalizeYaw(Math.Atan2(dx, -dy) * 180.0 / Math.PI);
+                double prevX = pose.X;
+                double prevY = pose.Y;
+                double prevZ = pose.Z;
+                double vertical = payload.Z is double tz && pose.Flying ? Math.Sign(tz - pose.Z) : 0.0;
+
+                pose.Yaw = targetYaw;
+                StepOnce(runner, 1.0, 0.0, 0, 0, vertical, false, false, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: false);
+
+                double moved = Math.Sqrt(((pose.X - prevX) * (pose.X - prevX)) + ((pose.Y - prevY) * (pose.Y - prevY)) + ((pose.Z - prevZ) * (pose.Z - prevZ)));
+                if (moved < 1e-4)
+                {
+                    if (++stalledSteps >= 4)
+                    {
+                        break;
+                    }
+                }
+                else
+                {
+                    stalledSteps = 0;
+                }
+            }
+
+            campaign.FactSink.Add(new ContinuousMovedFact(area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, pose.SurfaceId));
+        }
+    }
+
+    private sealed class PoseCommand : Command<bool>
+    {
+        public override string Verb => "pose";
+
+        public override IReadOnlyList<string> Syntax => ["pose"];
+
+        public override string Description => "Reports the party's current continuous 3D position, yaw, pitch, grounded/flying state, and surface.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out bool payload)
+        {
+            payload = true;
+            return IsActive(CampaignContext.Of(context).Campaign) && words.Count == 1;
+        }
+
+        public override void Run(DomainContext context, bool payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignRunner runner = campaign.Runner;
+            ContinuousPoseState pose = StateOf(runner.State.Domains);
+            campaign.FactSink.Add(new ContinuousMovedFact(runner.State.Area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, pose.SurfaceId));
+        }
+    }
+
+    private sealed class ContinuousLookCommand : Command<bool>
+    {
+        public override string Verb => "look";
+
+        public override IReadOnlyList<string> Syntax => ["look"];
+
+        public override string Description => "Describes the party's continuous 3D pose, surface, flight state, and visible sights.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out bool payload)
+        {
+            payload = true;
+            return IsActive(CampaignContext.Of(context).Campaign) && words.Count == 1;
+        }
+
+        public override void Run(DomainContext context, bool payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignRunner runner = campaign.Runner;
+            ContinuousPoseState pose = StateOf(runner.State.Domains);
+            ContinuousAreaConfig config = runner.Continuous.ConfigOf(runner.State.Area);
+            WorldPoint eye = new(runner.State.Area.QualifiedId, pose.X, pose.Y, pose.Z + config.EyeHeight);
+
+            List<string> parts =
+            [
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{runner.State.Area.Name} [{pose.X:F2}, {pose.Y:F2}, {pose.Z:F2}], yaw {pose.Yaw:F1}°, pitch {pose.Pitch:F1}° ({(pose.Flying ? "flying" : pose.Grounded ? "grounded" : "airborne")}{(string.IsNullOrEmpty(pose.SurfaceId) ? "" : $", {pose.SurfaceId}")})."),
+            ];
+
+            CampaignContext domains = new(runner, null, []);
+            bool Visible(WorldPoint target) => runner.World.InSight(eye, target);
+            foreach (Sight sight in runner.Rules.Domains.Sights)
+            {
+                if (sight.Look(domains, Visible) is string line && line.Length > 0)
+                {
+                    parts.Add(line);
+                }
+            }
+
+            campaign.FactSink.Add(new TextFact(string.Join(" ", parts)));
+        }
+    }
+
+    private sealed class ContinuousStepAliasCommand(string verb) : Command<bool>
+    {
+        public override string Verb => verb;
+
+        public override IReadOnlyList<string> Syntax => [verb];
+
+        public override string Description => $"Takes a continuous 3D {verb} step or turn when standing in a continuous area.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out bool payload)
+        {
+            payload = true;
+            return IsActive(CampaignContext.Of(context).Campaign) && words.Count == 1;
+        }
+
+        public override void Run(DomainContext context, bool payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignRunner runner = campaign.Runner;
+            int stepMs = runner.State.Clock.StepMs;
+            double stepSeconds = stepMs / 1000.0;
+            if (verb is "left" or "right")
+            {
+                ContinuousPoseState pose = StateOf(runner.State.Domains);
+                pose.Yaw = ContinuousAreaConfig.NormalizeYaw(pose.Yaw + (verb == "left" ? -15.0 : 15.0));
+                SyncGridPosition(runner.State, runner.State.Area, pose);
+                campaign.FactSink.Add(new ContinuousMovedFact(runner.State.Area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, pose.SurfaceId));
+                return;
+            }
+
+            int steps = Math.Max(1, (int)Math.Ceiling(200.0 / Math.Max(1, stepMs)));
+            double forward = verb == "forward" ? 1.0 : -1.0;
+            for (int i = 0; i < steps; i++)
+            {
+                StepOnce(runner, forward, 0, 0, 0, 0, false, false, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: i == steps - 1);
+            }
+        }
+    }
+}

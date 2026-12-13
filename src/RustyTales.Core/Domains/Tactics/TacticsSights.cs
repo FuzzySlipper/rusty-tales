@@ -12,7 +12,7 @@ internal static class TacticsSights
 {
     public static void Register(DomainRegistration domain)
     {
-        domain.Sight(new Sight(
+        domain.Sight(Sight.Grid(
             "tactics",
             (context, visible) => Look(CampaignContext.Of(context), visible),
             (context, x, y) => Inspect(CampaignContext.Of(context), x, y)));
