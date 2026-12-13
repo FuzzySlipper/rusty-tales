@@ -32,7 +32,8 @@ public sealed class SceneOperations(CampaignRunner runner)
         int? casterMember = null,
         long? durationSteps = null,
         bool quietBasic = false,
-        HeldItem? item = null)
+        HeldItem? item = null,
+        Domains.WorldSpellTarget? worldTarget = null)
     {
         Creature creature = character.ToCreature();
         bool hasCaster = casterCharacter is not null;
@@ -63,7 +64,8 @@ public sealed class SceneOperations(CampaignRunner runner)
             check: null,
             outer: null,
             quietBasic: quietBasic,
-            item: item);
+            item: item,
+            worldTarget: worldTarget);
         Sync(character, creature);
         if (hasCaster && !sameCharacter)
         {
@@ -102,7 +104,8 @@ public sealed class SceneOperations(CampaignRunner runner)
         CheckResult? check,
         CheckResult? outer,
         bool quietBasic,
-        HeldItem? item = null)
+        HeldItem? item = null,
+        Domains.WorldSpellTarget? worldTarget = null)
     {
         Scope CurrentScope() => Scope(self, target) with { Check = check, Outer = outer, Item = item?.Seen };
 
@@ -327,6 +330,32 @@ public sealed class SceneOperations(CampaignRunner runner)
                     facts.Add(new TextFact($"{effectLabel} takes effect."));
                     break;
                 }
+                case "set_lock":
+                case "detect_trap":
+                case "set_trap":
+                case "disarm_trap":
+                case "set_object_state":
+                case "move_object":
+                case "set_object_visibility":
+                case "transfer_item":
+                case "copy_item":
+                case "enchant_item":
+                {
+                    Domains.WorldSpellOperations.ApplyWorldOperation(
+                        runner,
+                        owner,
+                        operation,
+                        path,
+                        worldTarget,
+                        selfCharacter,
+                        selfMember,
+                        self,
+                        evaluator,
+                        CurrentScope(),
+                        dice,
+                        facts);
+                    break;
+                }
                 case "set_item_state":
                 {
                     if (item?.Copy is not ItemCopy held)
@@ -422,7 +451,8 @@ public sealed class SceneOperations(CampaignRunner runner)
                             check,
                             outer,
                             quietBasic: false,
-                            item: item);
+                            item: item,
+                            worldTarget: worldTarget);
                     }
 
                     break;
@@ -473,7 +503,8 @@ public sealed class SceneOperations(CampaignRunner runner)
                                 check: result,
                                 outer: check,
                                 quietBasic: false,
-                                item: item);
+                                item: item,
+                                worldTarget: worldTarget);
                         }
                     }
 

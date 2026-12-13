@@ -261,6 +261,18 @@ public static partial class DefinitionTypes
         new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; this object is visible and interactable only while true."),
         new("description", new TextKind(), false, "Default narration for `look at <object>` / `examine <object>` when no explicit `look` verb rule overrides it."),
         new("sprite", new ReferenceKind("asset", "figure"), false, "Optional visual figure or image sprite rendered on this cell."),
+        new("locked", new BooleanKind(), false, "Optional initial lock state for chests, cabinets, or sealed objects."),
+        new("lit", new BooleanKind(), false, "Optional initial lit/burning state (for example torches, braziers, campfires)."),
+        new("hidden", new BooleanKind(), false, "If true, this object is concealed until revealed by a spell or search."),
+        new("movable", new BooleanKind(), false, "Whether move_object (telekinesis) may move this object (default true)."),
+        new("trap", new ObjectKind(
+        [
+            new("damage", new TextKind(), false, "Damage expression rolled when the trap springs (default \"1d6\")."),
+            new("track", new ReferenceKind("track"), false, "Optional track lowered by trap damage."),
+            new("text", new TextKind(), false, "Optional narration when the trap springs."),
+            new("disarm_dc", new IntegerKind(), false, "Optional disarm difficulty hint."),
+        ]), false, "Optional initial trap on this object."),
+        new("states", new MapKind(new TextKind(), new TextKind()), false, "Optional initial key/value states on this object."),
         new("verbs", new ListKind(new ObjectKind(
         [
             new("verb", new TextKind(), true, "Canonical lowercase verb (for example \"look\", \"climb\", \"throw\", \"use\", \"give\", \"cast\", \"pick\", \"force\", \"open\", \"take\", \"read\", \"sneak\")."),
@@ -729,6 +741,7 @@ public static partial class DefinitionTypes
                 new("event", new ReferenceKind("event"), false, "Event (or lowered scene ID) run when the party talks to this actor (give exactly one of event or scene)."),
                 new("scene", new ReferenceKind("event"), false, "Scene ID run when the party talks to this actor (alias for event; give exactly one of event or scene)."),
                 new("schedule", new ListKind(ActorScheduleEntryKind), false, "Optional conditional schedule slots evaluated in order (first matching when wins). Slots snap on area enter and walk 1 cell per step while the party is present."),
+                new("items", new ListKind(new ReferenceKind("item")), false, "Optional items carried by this actor that may be transferred (for example pickpocketed)."),
             ])), false, "Interactive named NPCs standing, wandering, patrolling, chasing or following schedules in this area, talked to with `talk [direction|name]`. They don't fight: creatures that fight are the bodies of the area's tactics definition. Turn-based areas only: a real-time or stepped area's creatures are all tactics bodies."),
             new("search", new ReferenceKind("check"), false, "The ruleset check used by the search command to discover secret doors around the party; when omitted, a check named search is used if the ruleset provides one."),
             new("doors", new ListKind(new ObjectKind(
@@ -742,6 +755,13 @@ public static partial class DefinitionTypes
                 new("force", new ReferenceKind("check"), false, "A check any party member may succeed at to force the door."),
                 new("event", new ReferenceKind("event"), false, "An event chain that may unlock the door; an open event names this door."),
                 new("opening_hours", Domains.ClockDomain.OpeningHoursFieldKind, false, "Optional calendar schedule gating this door or residence."),
+                new("trap", new ObjectKind(
+                [
+                    new("damage", new TextKind(), false, "Damage expression rolled when the trap springs (default \"1d6\")."),
+                    new("track", new ReferenceKind("track"), false, "Optional track lowered by trap damage."),
+                    new("text", new TextKind(), false, "Optional narration when the trap springs."),
+                    new("disarm_dc", new IntegerKind(), false, "Optional disarm difficulty hint."),
+                ]), false, "Optional initial trap armed on this door."),
             ])), false, "Locked door declarations. Each one names a DD map edge and at least one key, pick, force or event mechanism when locked."),
             new("entries", new MapKind(new TextKind(), new ObjectKind(
             [

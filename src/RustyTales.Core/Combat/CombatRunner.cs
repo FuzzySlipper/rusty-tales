@@ -1810,6 +1810,27 @@ public sealed partial class CombatRunner
                 break;
             }
 
+            case "transfer_item":
+            {
+                CombatItemCopy? stolen = who.Items.FirstOrDefault(item => !item.Consumed
+                    && (!operation.TryGetProperty("item", out _) || item.Item == _rules.Reference(owner, $"{path}.item")));
+                if (stolen is not null)
+                {
+                    stolen.Consumed = true;
+                    actor.Items.Add(new CombatItemCopy
+                    {
+                        Key = $"stolen:{stolen.Key}:{_facts.Count}",
+                        Copy = new Characters.ItemCopy(stolen.Copy.Item, stolen.Copy.State),
+                        IsEquipped = false,
+                        SlotIndex = -1,
+                        IsSharedPack = true,
+                    });
+                    Record(new ItemTransferredFact(actor.DisplayName, who.DisplayName, stolen.DisplayName), before, actor, [who]);
+                }
+
+                break;
+            }
+
             default:
             {
                 Definition condition = _rules.Reference(owner, $"{path}.condition");

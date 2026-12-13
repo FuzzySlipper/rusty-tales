@@ -64,6 +64,14 @@ public sealed class Doors(CampaignRunner runner)
 
         if (!door.HasDescriptor)
         {
+            if (State.Features.LockedDoors.Contains(key))
+            {
+                facts.Add(new DoorFact(direction, method, false));
+                return false;
+            }
+
+            SpringDoorTrapIfArmed(key, default, dice, facts);
+            MarkOpen(door, "unlocked", facts);
             return true;
         }
 
@@ -85,6 +93,7 @@ public sealed class Doors(CampaignRunner runner)
 
         if (!Locked(door))
         {
+            SpringDoorTrapIfArmed(key, door.Descriptor, dice, facts);
             MarkOpen(door, "unlocked", facts);
             return true;
         }
@@ -170,9 +179,58 @@ public sealed class Doors(CampaignRunner runner)
         return State.CarriedItems.Contains(key);
     }
 
-    private bool Locked(DoorInfo door)
+    private bool Locked(DoorInfo door) => IsDoorLocked(State.EdgeKey(State.Area, door.Edge), door.HasDescriptor ? door.Descriptor : default);
+
+    internal bool IsDoorLocked(string edgeKey, JsonElement descriptor)
     {
-        return !door.Descriptor.TryGetProperty("locked", out JsonElement locked) || locked.GetBoolean();
+        if (State.Features.LockedDoors.Contains(edgeKey))
+        {
+            return true;
+        }
+
+        if (State.Features.UnlockedDoors.Contains(edgeKey))
+        {
+            return false;
+        }
+
+        if (descriptor.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        return !descriptor.TryGetProperty("locked", out JsonElement locked) || locked.GetBoolean();
+    }
+
+    internal WorldTrapState? EffectiveDoorTrap(string edgeKey, JsonElement descriptor)
+    {
+        if (State.Features.DoorTraps.TryGetValue(edgeKey, out WorldTrapState? runtime))
+        {
+            return runtime.Armed ? runtime : null;
+        }
+
+        if (descriptor.ValueKind == JsonValueKind.Object
+            && descriptor.TryGetProperty("trap", out JsonElement trapEl)
+            && trapEl.ValueKind == JsonValueKind.Object)
+        {
+            string? damage = trapEl.TryGetProperty("damage", out JsonElement dmg) && dmg.ValueKind == JsonValueKind.String ? dmg.GetString() : "1d6";
+            string? track = trapEl.TryGetProperty("track", out JsonElement tr) && tr.ValueKind == JsonValueKind.String ? tr.GetString() : null;
+            string? text = trapEl.TryGetProperty("text", out JsonElement tx) && tx.ValueKind == JsonValueKind.String ? tx.GetString() : null;
+            int? dc = trapEl.TryGetProperty("disarm_dc", out JsonElement dcEl) && dcEl.ValueKind == JsonValueKind.Number ? dcEl.GetInt32() : null;
+            return new WorldTrapState(Armed: true, Detected: false, damage, track, text, dc);
+        }
+
+        return null;
+    }
+
+    internal void SpringDoorTrapIfArmed(string edgeKey, JsonElement descriptor, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (EffectiveDoorTrap(edgeKey, descriptor) is not WorldTrapState trap || !trap.Armed)
+        {
+            return;
+        }
+
+        State.Features.DoorTraps[edgeKey] = trap with { Armed = false, Detected = true };
+        WorldSpellOperations.SpringTrapOnParty(runner, trap, "the door", dice, facts);
     }
 
     private void MarkOpen(DoorInfo door, string method, List<PlayFact> facts)

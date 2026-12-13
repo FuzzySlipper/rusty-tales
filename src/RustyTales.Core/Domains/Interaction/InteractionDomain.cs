@@ -236,14 +236,64 @@ public sealed class InteractionDomain : ITalesDomain
 
         public override void Run(DomainContext context, string payload)
         {
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (verb == "cast" && !campaign.Runner.AreaObjects.HasExplicitCastRule(payload)
+                && TryCastAimedFieldSpell(campaign, context, payload))
+            {
+                return;
+            }
+
             if (VerbNoun(context, payload))
             {
                 return;
             }
 
-            CampaignContext campaign = CampaignContext.Of(context);
             campaign.FactSink.Add(new RefusedFact(refusal));
             campaign.Runner.PartyStatus.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
+        }
+
+        private static bool TryCastAimedFieldSpell(CampaignContext campaign, DomainContext context, string payload)
+        {
+            if (campaign.Runner.AreaObjects.ParseVerbCommand(payload) is not { Verb: "cast", SpellToken: string spellToken } parsed)
+            {
+                return false;
+            }
+
+            RuleSet rules = campaign.Rules;
+            Definition? spell = rules.Find(DefinitionTypes.Spell, spellToken, out _)
+                ?? rules.OfType(DefinitionTypes.Spell).FirstOrDefault(s => s.Name.Equals(spellToken, StringComparison.OrdinalIgnoreCase));
+            if (spell is null
+                || !spell.Json.TryGetProperty("field", out System.Text.Json.JsonElement field)
+                || !field.TryGetProperty("target", out System.Text.Json.JsonElement targetEl)
+                || !WorldSpellOperations.IsWorldTargetKind(targetEl.GetString()!))
+            {
+                return false;
+            }
+
+            int member;
+            if (parsed.Member is int explicitMember)
+            {
+                member = explicitMember;
+            }
+            else
+            {
+                int found = -1;
+                for (int i = 0; i < campaign.Campaign.Party.Count; i++)
+                {
+                    Characters.Character ch = campaign.Campaign.Party[i];
+                    if (ch.Spells.Contains(spell))
+                    {
+                        found = i + 1;
+                        break;
+                    }
+                }
+
+                member = found > 0 ? found : 1;
+            }
+
+            campaign.Runner.Spells.Cast(member, spell.QualifiedId, null, context.Dice, campaign.FactSink, parsed.ObjectToken);
+            campaign.Runner.PartyStatus.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
+            return true;
         }
     }
 

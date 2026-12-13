@@ -65,6 +65,35 @@ public sealed class FeaturesDomain : ITalesDomain
     }
 }
 
+/// <summary>Persisted runtime state of a trap on a door or map object.</summary>
+public sealed record WorldTrapState(
+    bool Armed,
+    bool Detected,
+    string? Damage = null,
+    string? Track = null,
+    string? Text = null,
+    int? DisarmDc = null);
+
+/// <summary>Persisted runtime overrides for one <c>area.objects</c> entry.</summary>
+public sealed class WorldObjectState
+{
+    public bool? Locked { get; set; }
+
+    public bool? Lit { get; set; }
+
+    public bool? Hidden { get; set; }
+
+    public bool Removed { get; set; }
+
+    public int? X { get; set; }
+
+    public int? Y { get; set; }
+
+    public WorldTrapState? Trap { get; set; }
+
+    public Dictionary<string, string> Values { get; } = new(StringComparer.Ordinal);
+}
+
 /// <summary>An active global lighting override (for example Eclipse or magical darkness) in exploration.</summary>
 public sealed record GlobalLightingOverride(
     string? Name,
@@ -89,6 +118,21 @@ public sealed class FeatureState
 
     /// <summary>Doors opened by a key, a check or an event, as canonical edge keys.</summary>
     public HashSet<string> OpenedDoors { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Doors explicitly locked by spells/operations, as canonical edge keys.</summary>
+    public HashSet<string> LockedDoors { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Doors explicitly unlocked by spells/operations without opening, as canonical edge keys.</summary>
+    public HashSet<string> UnlockedDoors { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Runtime trap state on doors, keyed by canonical edge key.</summary>
+    public Dictionary<string, WorldTrapState> DoorTraps { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Runtime overrides for area objects, keyed by "module:area@objectId".</summary>
+    public Dictionary<string, WorldObjectState> ObjectStates { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Items already taken/pickpocketed from area actors, keyed by "module:area@actorId:index".</summary>
+    public HashSet<string> ActorTakenItems { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Weighted pressure-plate triggers held down, as "module:area@trigger:index".</summary>
     public HashSet<string> PressedTriggers { get; } = new(StringComparer.Ordinal);
@@ -180,7 +224,7 @@ public sealed class FeatureState
 public sealed class FeaturesSection : StateSection<FeatureState>
 {
     private static readonly string[] Fields =
-        ["found_secrets", "found_illusions", "opened_doors", "pressed_triggers", "opened_cells", "closed_cells", "explored_cells", "floor_items", "lighting_override"];
+        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "door_traps", "object_states", "actor_taken_items", "pressed_triggers", "opened_cells", "closed_cells", "explored_cells", "floor_items", "lighting_override"];
 
     public override string Id => "features";
 
@@ -193,6 +237,11 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         WriteKeys(writer, "found_secrets", state.FoundSecrets);
         WriteKeys(writer, "found_illusions", state.FoundIllusions);
         WriteKeys(writer, "opened_doors", state.OpenedDoors);
+        WriteKeys(writer, "locked_doors", state.LockedDoors);
+        WriteKeys(writer, "unlocked_doors", state.UnlockedDoors);
+        WriteDoorTraps(writer, state.DoorTraps);
+        WriteObjectStates(writer, state.ObjectStates);
+        WriteKeys(writer, "actor_taken_items", state.ActorTakenItems);
         WriteKeys(writer, "pressed_triggers", state.PressedTriggers);
         WriteKeys(writer, "opened_cells", state.OpenedCells);
         WriteKeys(writer, "closed_cells", state.ClosedCells);
@@ -280,6 +329,11 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         ReadEdges(json, "found_secrets", Edge.Secret, state.FoundSecrets, rules, context);
         ReadEdges(json, "found_illusions", Edge.Illusory, state.FoundIllusions, rules, context);
         ReadEdges(json, "opened_doors", Edge.Door, state.OpenedDoors, rules, context);
+        ReadEdges(json, "locked_doors", Edge.Door, state.LockedDoors, rules, context);
+        ReadEdges(json, "unlocked_doors", Edge.Door, state.UnlockedDoors, rules, context);
+        ReadDoorTraps(json, state.DoorTraps, context);
+        ReadObjectStates(json, state.ObjectStates, context);
+        ReadKeys(json, "actor_taken_items", rules, state.ActorTakenItems, context);
         ReadKeys(json, "pressed_triggers", rules, state.PressedTriggers, context);
         ReadKeys(json, "opened_cells", rules, state.OpenedCells, context);
         ReadKeys(json, "closed_cells", rules, state.ClosedCells, context);
@@ -311,6 +365,225 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         long? expiresStep = ov.TryGetProperty("expires_at_step", out JsonElement es) && es.ValueKind == JsonValueKind.Number ? es.GetInt64() : null;
         long? expiresMs = ov.TryGetProperty("expires_at_ms", out JsonElement em) && em.ValueKind == JsonValueKind.Number ? em.GetInt64() : null;
         state.LightingOverride = new GlobalLightingOverride(name, ambient, tint, darkness, radius, sun, expiresStep, expiresMs);
+    }
+
+    private static void WriteTrap(Utf8JsonWriter writer, WorldTrapState trap)
+    {
+        writer.WriteStartObject();
+        writer.WriteBoolean("armed", trap.Armed);
+        writer.WriteBoolean("detected", trap.Detected);
+        if (trap.Damage is not null)
+        {
+            writer.WriteString("damage", trap.Damage);
+        }
+
+        if (trap.Track is not null)
+        {
+            writer.WriteString("track", trap.Track);
+        }
+
+        if (trap.Text is not null)
+        {
+            writer.WriteString("text", trap.Text);
+        }
+
+        if (trap.DisarmDc is int dc)
+        {
+            writer.WriteNumber("disarm_dc", dc);
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static WorldTrapState? ReadTrap(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        bool armed = element.TryGetProperty("armed", out JsonElement a) && a.ValueKind == JsonValueKind.True;
+        bool detected = element.TryGetProperty("detected", out JsonElement d) && d.ValueKind == JsonValueKind.True;
+        string? damage = element.TryGetProperty("damage", out JsonElement dmg) && dmg.ValueKind == JsonValueKind.String ? dmg.GetString() : null;
+        string? track = element.TryGetProperty("track", out JsonElement tr) && tr.ValueKind == JsonValueKind.String ? tr.GetString() : null;
+        string? text = element.TryGetProperty("text", out JsonElement tx) && tx.ValueKind == JsonValueKind.String ? tx.GetString() : null;
+        int? dc = element.TryGetProperty("disarm_dc", out JsonElement dcEl) && dcEl.ValueKind == JsonValueKind.Number ? dcEl.GetInt32() : null;
+        return new WorldTrapState(armed, detected, damage, track, text, dc);
+    }
+
+    private static void WriteDoorTraps(Utf8JsonWriter writer, Dictionary<string, WorldTrapState> traps)
+    {
+        if (traps.Count == 0)
+        {
+            return;
+        }
+
+        writer.WriteStartObject("door_traps");
+        foreach ((string key, WorldTrapState trap) in traps.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+        {
+            writer.WritePropertyName(key);
+            WriteTrap(writer, trap);
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void ReadDoorTraps(JsonElement json, Dictionary<string, WorldTrapState> traps, StateReadContext context)
+    {
+        if (!json.TryGetProperty("door_traps", out JsonElement element) || element.ValueKind == JsonValueKind.Null)
+        {
+            return;
+        }
+
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            context.Dropped("$.door_traps", "door_traps must be an object.");
+            return;
+        }
+
+        foreach (JsonProperty entry in element.EnumerateObject())
+        {
+            if (ReadTrap(entry.Value) is WorldTrapState trap)
+            {
+                traps[entry.Name] = trap;
+            }
+        }
+    }
+
+    private static void WriteObjectStates(Utf8JsonWriter writer, Dictionary<string, WorldObjectState> states)
+    {
+        if (states.Count == 0)
+        {
+            return;
+        }
+
+        writer.WriteStartObject("object_states");
+        foreach ((string key, WorldObjectState obj) in states.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+        {
+            writer.WritePropertyName(key);
+            writer.WriteStartObject();
+            if (obj.Locked is bool locked)
+            {
+                writer.WriteBoolean("locked", locked);
+            }
+
+            if (obj.Lit is bool lit)
+            {
+                writer.WriteBoolean("lit", lit);
+            }
+
+            if (obj.Hidden is bool hidden)
+            {
+                writer.WriteBoolean("hidden", hidden);
+            }
+
+            if (obj.Removed)
+            {
+                writer.WriteBoolean("removed", true);
+            }
+
+            if (obj.X is int x)
+            {
+                writer.WriteNumber("x", x);
+            }
+
+            if (obj.Y is int y)
+            {
+                writer.WriteNumber("y", y);
+            }
+
+            if (obj.Trap is WorldTrapState trap)
+            {
+                writer.WritePropertyName("trap");
+                WriteTrap(writer, trap);
+            }
+
+            if (obj.Values.Count > 0)
+            {
+                writer.WriteStartObject("values");
+                foreach ((string k, string v) in obj.Values.OrderBy(e => e.Key, StringComparer.Ordinal))
+                {
+                    writer.WriteString(k, v);
+                }
+
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void ReadObjectStates(JsonElement json, Dictionary<string, WorldObjectState> states, StateReadContext context)
+    {
+        if (!json.TryGetProperty("object_states", out JsonElement element) || element.ValueKind == JsonValueKind.Null)
+        {
+            return;
+        }
+
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            context.Dropped("$.object_states", "object_states must be an object.");
+            return;
+        }
+
+        foreach (JsonProperty entry in element.EnumerateObject())
+        {
+            if (entry.Value.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            WorldObjectState obj = new();
+            if (entry.Value.TryGetProperty("locked", out JsonElement l) && l.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                obj.Locked = l.GetBoolean();
+            }
+
+            if (entry.Value.TryGetProperty("lit", out JsonElement lit) && lit.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                obj.Lit = lit.GetBoolean();
+            }
+
+            if (entry.Value.TryGetProperty("hidden", out JsonElement h) && h.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                obj.Hidden = h.GetBoolean();
+            }
+
+            if (entry.Value.TryGetProperty("removed", out JsonElement rem) && rem.ValueKind == JsonValueKind.True)
+            {
+                obj.Removed = true;
+            }
+
+            if (entry.Value.TryGetProperty("x", out JsonElement xEl) && xEl.ValueKind == JsonValueKind.Number)
+            {
+                obj.X = xEl.GetInt32();
+            }
+
+            if (entry.Value.TryGetProperty("y", out JsonElement yEl) && yEl.ValueKind == JsonValueKind.Number)
+            {
+                obj.Y = yEl.GetInt32();
+            }
+
+            if (entry.Value.TryGetProperty("trap", out JsonElement tEl))
+            {
+                obj.Trap = ReadTrap(tEl);
+            }
+
+            if (entry.Value.TryGetProperty("values", out JsonElement vals) && vals.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty kv in vals.EnumerateObject())
+                {
+                    if (kv.Value.ValueKind == JsonValueKind.String)
+                    {
+                        obj.Values[kv.Name] = kv.Value.GetString()!;
+                    }
+                }
+            }
+
+            states[entry.Name] = obj;
+        }
     }
 
     private static void WriteKeys(Utf8JsonWriter writer, string name, HashSet<string> keys)

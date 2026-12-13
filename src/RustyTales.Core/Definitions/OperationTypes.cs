@@ -297,7 +297,96 @@ public static class OperationTypes
         ],
         """{ "op": "set_lighting", "name": "Eclipse", "ambient": "0.05", "tint": "#1a1030", "darkness": true, "sun": "0", "rounds": "4" }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting];
+    public static DefinitionType SetLock { get; } = new(
+        "set_lock",
+        "Locks or unlocks a targeted door, container, or map object (persisted in saves).",
+        [
+            new("locked", new BooleanKind(), true, "True to lock the target, false to unlock it."),
+        ],
+        """{ "op": "set_lock", "locked": false }""");
+
+    public static DefinitionType DetectTrap { get; } = new(
+        "detect_trap",
+        "Reveals armed traps on a targeted door/object or across nearby doors and objects within a radius.",
+        [
+            new("radius", new ExpressionKind(ExprType.Number, ActionRoots), false, "Search radius in grid cells when scanning around the party (default 2)."),
+        ],
+        """{ "op": "detect_trap", "radius": "3" }""");
+
+    public static DefinitionType SetTrap { get; } = new(
+        "set_trap",
+        "Arms a trap on a targeted door or map object that triggers when opened or disturbed.",
+        [
+            new("damage", new ExpressionKind(ExprType.Number, ActionRoots), false, "Optional damage expression dealt when the trap springs (default \"1d6\")."),
+            new("track", new ReferenceKind("track"), false, "Optional track lowered by trap damage (defaults to the first hit-point/primary track)."),
+            new("text", new TextKind(), false, "Optional narration emitted when the trap springs."),
+            new("disarm_dc", new IntegerKind(), false, "Optional disarm difficulty hint."),
+        ],
+        """{ "op": "set_trap", "damage": "2d4", "text": "A magical snare snaps shut!" }""");
+
+    public static DefinitionType DisarmTrap { get; } = new(
+        "disarm_trap",
+        "Disarms an armed trap on a targeted door or map object, optionally gated by a skill check.",
+        [
+            new("check", new ReferenceKind("check"), false, "Optional check required to disarm; without it, disarms automatically (for example magic Untrap)."),
+        ],
+        """{ "op": "disarm_trap" }""");
+
+    public static DefinitionType SetObjectState { get; } = new(
+        "set_object_state",
+        "Sets or clears a named state on a targeted map object or light (for example \"lit\": true for Ignite or false for Douse).",
+        [
+            new("state", new TextKind(), true, "State key to set (for example \"lit\", \"burning\", or a custom key)."),
+            new("value", new ExpressionKind(null, ActionRoots), true, "New boolean, numeric, or string value."),
+        ],
+        """{ "op": "set_object_state", "state": "lit", "value": "true" }""");
+
+    public static DefinitionType MoveObject { get; } = new(
+        "move_object",
+        "Moves a movable map object by one or more cells (for example Telekinesis), respecting walls and map bounds.",
+        [
+            new("direction", new EnumKind(["toward", "away", "north", "south", "east", "west"]), false, "Direction to move the object: \"toward\" caster (the default), \"away\", or a cardinal direction."),
+            new("steps", new ExpressionKind(ExprType.Number, ActionRoots), false, "Number of cells to move (default 1)."),
+        ],
+        """{ "op": "move_object", "direction": "toward", "steps": "1" }""");
+
+    public static DefinitionType SetObjectVisibility { get; } = new(
+        "set_object_visibility",
+        "Removes, hides, or reveals a targeted map object (for example Vanish or Reappear).",
+        [
+            new("action", new EnumKind(["remove", "hide", "reveal"]), true, "Visibility change: \"remove\" (vanish permanently), \"hide\" (conceal), or \"reveal\" (reappear)."),
+        ],
+        """{ "op": "set_object_visibility", "action": "hide" }""");
+
+    public static DefinitionType TransferItem { get; } = new(
+        "transfer_item",
+        "Transfers a carried item from a targeted map actor or combatant into the caster's/party's pack (for example Pickpocket).",
+        [
+            new("item", new ReferenceKind("item"), false, "Optional specific item ID to transfer; without it, takes the first available carried item."),
+            new("check", new ReferenceKind("check"), false, "Optional check required to succeed."),
+        ],
+        """{ "op": "transfer_item" }""");
+
+    public static DefinitionType CopyItem { get; } = new(
+        "copy_item",
+        "Clones a targeted carried item (preserving its state) and stows the new copy in the party's pack.",
+        [
+            new("count", new ExpressionKind(ExprType.Number, ActionRoots), false, "Number of copies to create (default 1)."),
+        ],
+        """{ "op": "copy_item", "count": "1" }""");
+
+    public static DefinitionType EnchantItem { get; } = new(
+        "enchant_item",
+        "Enchants a targeted carried item by updating a state key, adding charges, or transforming it into another item definition.",
+        [
+            new("state", new TextKind(), false, "Optional item state key to set (for example \"charges\" or a declared item_state)."),
+            new("value", new ExpressionKind(null, ActionRoots | Roots.Item), false, "Value to assign when state is specified."),
+            new("charges_delta", new ExpressionKind(ExprType.Number, ActionRoots | Roots.Item), false, "Optional whole-number delta added to the item's charges."),
+            new("to_item", new ReferenceKind("item"), false, "Optional replacement item definition to upgrade the carried copy into."),
+        ],
+        """{ "op": "enchant_item", "charges_delta": "3" }""");
+
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

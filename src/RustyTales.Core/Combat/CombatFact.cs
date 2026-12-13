@@ -417,6 +417,14 @@ public sealed record CombatLightingFact(string? Name, bool Active, int? Rounds) 
             : $"{(string.IsNullOrWhiteSpace(Name) ? "Lighting override" : Name)} takes effect.";
 }
 
+/// <summary>An item was transferred from one combatant to another (for example pickpocket).</summary>
+public sealed record ItemTransferredFact(string Actor, string From, string ItemName) : CombatFact
+{
+    public override string Kind => "item_transferred";
+
+    public override string Describe() => $"{Actor} lifts {ItemName} from {From}.";
+}
+
 public sealed record EndFact(string? Winner, int Rounds) : CombatFact
 {
     public override string Kind => "end";

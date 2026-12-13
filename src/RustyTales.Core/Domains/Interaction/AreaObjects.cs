@@ -74,7 +74,44 @@ public sealed class AreaObjects(CampaignRunner runner)
         }
 
         JsonElement obj = objects[objectIndex];
-        return !obj.TryGetProperty("when", out _) || runner.IsTrue(area, $"$.objects[{objectIndex}].when");
+        if (obj.TryGetProperty("when", out _) && !runner.IsTrue(area, $"$.objects[{objectIndex}].when"))
+        {
+            return false;
+        }
+
+        string id = obj.GetProperty("id").GetString()!;
+        return !IsObjectConcealed(area, id, obj);
+    }
+
+    internal bool IsObjectConcealed(Definition area, string id, JsonElement obj)
+    {
+        string key = $"{area.QualifiedId}@{id}";
+        if (State.Features.ObjectStates.TryGetValue(key, out WorldObjectState? state))
+        {
+            if (state.Removed)
+            {
+                return true;
+            }
+
+            if (state.Hidden is bool hiddenOverride)
+            {
+                return hiddenOverride;
+            }
+        }
+
+        return obj.TryGetProperty("hidden", out JsonElement hiddenEl) && hiddenEl.GetBoolean();
+    }
+
+    internal (int X, int Y) EffectiveObjectCell(Definition area, string id, JsonElement obj)
+    {
+        string key = $"{area.QualifiedId}@{id}";
+        if (State.Features.ObjectStates.TryGetValue(key, out WorldObjectState? state) && state.X is int ox && state.Y is int oy)
+        {
+            return (ox, oy);
+        }
+
+        JsonElement at = obj.GetProperty("at");
+        return (at[0].GetInt32(), at[1].GetInt32());
     }
 
     /// <summary>
@@ -151,7 +188,7 @@ public sealed class AreaObjects(CampaignRunner runner)
         return result;
     }
 
-    internal List<AreaObjectEntry> ActiveObjectsInArea(Definition area, bool reachableOnly)
+    internal List<AreaObjectEntry> ActiveObjectsInArea(Definition area, bool reachableOnly, bool includeConcealed = false)
     {
         if (!area.Json.TryGetProperty("objects", out JsonElement objects))
         {
@@ -170,9 +207,14 @@ public sealed class AreaObjects(CampaignRunner runner)
                 continue;
             }
 
-            JsonElement at = obj.GetProperty("at");
-            int ox = at[0].GetInt32();
-            int oy = at[1].GetInt32();
+            string id = obj.GetProperty("id").GetString()!;
+            if (!includeConcealed && IsObjectConcealed(area, id, obj))
+            {
+                index++;
+                continue;
+            }
+
+            (int ox, int oy) = EffectiveObjectCell(area, id, obj);
             Facing? direction = null;
             bool inReach = ox == State.X && oy == State.Y;
             if (!inReach && AreaActors.Distance(ox, oy, State.X, State.Y) == 1)
@@ -191,7 +233,6 @@ public sealed class AreaObjects(CampaignRunner runner)
                 continue;
             }
 
-            string id = obj.GetProperty("id").GetString()!;
             string name = obj.GetProperty("name").GetString()!;
             Definition? sprite = obj.TryGetProperty("sprite", out _)
                 ? Rules.Reference(area, $"{path}.sprite")
@@ -514,6 +555,40 @@ public sealed class AreaObjects(CampaignRunner runner)
     /// <c>area.objects</c> entries in reach. Returns <see langword="true"/> when the
     /// command was handled (executed or emitted an object-specific refusal).
     /// </summary>
+    internal bool HasExplicitCastRule(string rawCommand)
+    {
+        if (runner.IsAwaitingInput() || State.Party.Count == 0 || runner.Grid.IsDarkAtParty())
+        {
+            return false;
+        }
+
+        if (ParseVerbCommand(rawCommand) is not { Verb: "cast" } parsed)
+        {
+            return false;
+        }
+
+        List<AreaObjectEntry> reachable = ActiveObjectsInArea(State.Area, reachableOnly: true);
+        if (FindMatchingObject(reachable, parsed) is not AreaObjectEntry matched
+            || !matched.Json.TryGetProperty("verbs", out JsonElement verbs))
+        {
+            return false;
+        }
+
+        int idx = 0;
+        foreach (JsonElement rule in verbs.EnumerateArray())
+        {
+            string rulePath = $"$.objects[{matched.Index}].verbs[{idx}]";
+            if (IsVerbRuleActive(State.Area, matched, idx, rule, rulePath) && RuleMatchesVerb(rule, "cast"))
+            {
+                return true;
+            }
+
+            idx++;
+        }
+
+        return false;
+    }
+
     internal bool TryExecuteVerbNoun(string rawCommand, DiceRoller dice, List<PlayFact> facts, bool reportNearMiss)
     {
         if (runner.IsAwaitingInput() || State.Party.Count == 0 || runner.Grid.IsDarkAtParty())

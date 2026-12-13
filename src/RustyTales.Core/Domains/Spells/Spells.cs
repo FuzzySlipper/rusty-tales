@@ -122,6 +122,7 @@ public sealed class Spells(CampaignRunner runner)
         List<(Character Character, int Member)> recipients = [];
         int? recordedTargetMember = null;
         string? recordedTargetName = null;
+        WorldSpellTarget? worldTarget = null;
 
         switch (targetMode)
         {
@@ -176,6 +177,29 @@ public sealed class Spells(CampaignRunner runner)
                     return;
                 }
 
+                break;
+            }
+            case "object":
+            case "door":
+            case "actor":
+            case "item":
+            case "world":
+            {
+                Creature previewCaster = caster.ToCreature();
+                Evaluator previewEval = new(Rules, dice);
+                int range = field.TryGetProperty("range", out _)
+                    ? Math.Max(0, (int)decimal.Truncate(CampaignRunner.Located(spell, "$.field.range", () => previewEval.Evaluate(
+                        Rules.Expression(spell, "$.field.range"), runner.Operations.Scope(previewCaster)).Number)))
+                    : 1;
+                bool requiresLos = !field.TryGetProperty("requires_los", out JsonElement losEl) || losEl.GetBoolean();
+                if (!WorldSpellOperations.TryResolveTarget(runner, spell, targetMode, targetToken, caster, member, range, requiresLos, out WorldSpellTarget resolvedWorld, out string targetRefusal))
+                {
+                    facts.Add(new RefusedFact(targetRefusal));
+                    return;
+                }
+
+                worldTarget = resolvedWorld;
+                recordedTargetName = string.IsNullOrWhiteSpace(resolvedWorld.Label) ? null : resolvedWorld.Label;
                 break;
             }
         }
@@ -290,13 +314,13 @@ public sealed class Spells(CampaignRunner runner)
 
             if (recipients.Count == 0)
             {
-                runner.Operations.Apply(spell, "$.field.operations", operations, caster, member, dice, facts, durationDays, caster, member, durationSteps);
+                runner.Operations.Apply(spell, "$.field.operations", operations, caster, member, dice, facts, durationDays, caster, member, durationSteps, worldTarget: worldTarget);
             }
             else
             {
                 foreach ((Character recipient, int recipientMember) in recipients)
                 {
-                    runner.Operations.Apply(spell, "$.field.operations", operations, recipient, recipientMember, dice, facts, durationDays, caster, member, durationSteps);
+                    runner.Operations.Apply(spell, "$.field.operations", operations, recipient, recipientMember, dice, facts, durationDays, caster, member, durationSteps, worldTarget: worldTarget);
                 }
             }
         }

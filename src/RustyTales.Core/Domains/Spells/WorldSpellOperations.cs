@@ -1,0 +1,1212 @@
+using System.Globalization;
+using System.Text.Json;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Grids;
+using RustyTales.Kernel.Random;
+
+namespace RustyTales.Core.Domains;
+
+internal enum WorldTargetKind
+{
+    None,
+    Object,
+    Door,
+    Actor,
+    Item,
+}
+
+internal sealed record WorldSpellTarget(
+    WorldTargetKind Kind,
+    string Label,
+    string? Key = null,
+    int X = 0,
+    int Y = 0,
+    int Index = -1,
+    JsonElement Descriptor = default,
+    AreaEdge? DoorEdge = null,
+    Facing? DoorDirection = null,
+    Items.Held? HeldItem = null);
+
+/// <summary>
+/// Generic world/object/door/trap/actor/item operations usable from field spells, events, and items (#11687).
+/// </summary>
+internal static class WorldSpellOperations
+{
+    public static bool IsWorldTargetKind(string targetKind) =>
+        targetKind is "object" or "door" or "actor" or "item" or "world";
+
+    public static bool TryResolveTarget(
+        CampaignRunner runner,
+        Definition spell,
+        string targetKind,
+        string? targetToken,
+        Character caster,
+        int member,
+        int range,
+        bool requiresLos,
+        out WorldSpellTarget target,
+        out string refusal)
+    {
+        target = new WorldSpellTarget(WorldTargetKind.None, "");
+        refusal = "";
+        CampaignState state = runner.State;
+        string? token = string.IsNullOrWhiteSpace(targetToken) ? null : targetToken.Trim();
+        bool allowsConcealed = SpellHasRevealVisibility(spell);
+
+        if (targetKind == "item")
+        {
+            return TryResolveItemTarget(runner, caster, token, out target, out refusal);
+        }
+
+        if (targetKind == "door")
+        {
+            return TryResolveDoorTarget(runner, token, range, requiresLos, out target, out refusal);
+        }
+
+        if (targetKind == "object")
+        {
+            return TryResolveObjectTarget(runner, token, range, requiresLos, allowsConcealed, out target, out refusal);
+        }
+
+        if (targetKind == "actor")
+        {
+            return TryResolveActorTarget(runner, token, range, requiresLos, out target, out refusal);
+        }
+
+        // targetKind == "world": try matching in order (door, object, actor, item), or None if no token given.
+        if (token is null)
+        {
+            if (TryResolveDoorTarget(runner, null, range, requiresLos, out target, out _))
+            {
+                return true;
+            }
+
+            if (TryResolveObjectTarget(runner, null, range, requiresLos, allowsConcealed, out target, out _))
+            {
+                return true;
+            }
+
+            if (TryResolveActorTarget(runner, null, range, requiresLos, out target, out _))
+            {
+                return true;
+            }
+
+            target = new WorldSpellTarget(WorldTargetKind.None, state.Area.Name, X: state.X, Y: state.Y);
+            return true;
+        }
+
+        if (TryResolveObjectTarget(runner, token, range, requiresLos, allowsConcealed, out target, out string objRefusal))
+        {
+            return true;
+        }
+
+        if (TryResolveDoorTarget(runner, token, range, requiresLos, out target, out string doorRefusal))
+        {
+            return true;
+        }
+
+        if (TryResolveActorTarget(runner, token, range, requiresLos, out target, out string actorRefusal))
+        {
+            return true;
+        }
+
+        if (TryResolveItemTarget(runner, caster, token, out target, out _))
+        {
+            return true;
+        }
+
+        // Prefer a specific range/LOS refusal over a generic "not found".
+        refusal = PreferSpecificRefusal(objRefusal, doorRefusal, actorRefusal)
+            ?? $"no target matching '{token}' is available here.";
+        return false;
+    }
+
+    private static string? PreferSpecificRefusal(params string[] reasons)
+    {
+        foreach (string reason in reasons)
+        {
+            if (reason.Contains("out of range", StringComparison.OrdinalIgnoreCase)
+                || reason.Contains("line of sight", StringComparison.OrdinalIgnoreCase))
+            {
+                return reason;
+            }
+        }
+
+        return reasons.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r));
+    }
+
+    private static bool SpellHasRevealVisibility(Definition spell)
+    {
+        if (!spell.Json.TryGetProperty("field", out JsonElement field)
+            || !field.TryGetProperty("operations", out JsonElement ops)
+            || ops.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
+
+        foreach (JsonElement op in ops.EnumerateArray())
+        {
+            if (op.TryGetProperty("op", out JsonElement opName)
+                && opName.GetString() == "set_object_visibility"
+                && op.TryGetProperty("action", out JsonElement actionEl)
+                && actionEl.GetString() == "reveal")
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryResolveItemTarget(
+        CampaignRunner runner,
+        Character caster,
+        string? token,
+        out WorldSpellTarget target,
+        out string refusal)
+    {
+        target = new WorldSpellTarget(WorldTargetKind.None, "");
+        refusal = "";
+        List<Items.Held> holdings = runner.Items.Holdings().ToList();
+        if (holdings.Count == 0)
+        {
+            refusal = "the party carries no items to target.";
+            return false;
+        }
+
+        if (token is null)
+        {
+            Items.Held first = holdings.FirstOrDefault(h => ReferenceEquals(h.Holder, caster)) ?? holdings[0];
+            target = new WorldSpellTarget(WorldTargetKind.Item, first.Copy.DisplayName, HeldItem: first);
+            return true;
+        }
+
+        Items.Held? matched = holdings.FirstOrDefault(h => ReferenceEquals(h.Holder, caster) && MatchesItemToken(h.Copy, token))
+            ?? holdings.FirstOrDefault(h => MatchesItemToken(h.Copy, token));
+        if (matched is null)
+        {
+            refusal = $"no carried item matches '{token}'.";
+            return false;
+        }
+
+        target = new WorldSpellTarget(WorldTargetKind.Item, matched.Copy.DisplayName, HeldItem: matched);
+        return true;
+    }
+
+    private static bool MatchesItemToken(ItemCopy copy, string token) =>
+        copy.Item.Id.Equals(token, StringComparison.OrdinalIgnoreCase)
+        || copy.Item.QualifiedId.Equals(token, StringComparison.OrdinalIgnoreCase)
+        || copy.DisplayName.Equals(token, StringComparison.OrdinalIgnoreCase)
+        || copy.DisplayName.Contains(token, StringComparison.OrdinalIgnoreCase);
+
+    private static bool TryResolveDoorTarget(
+        CampaignRunner runner,
+        string? token,
+        int range,
+        bool requiresLos,
+        out WorldSpellTarget target,
+        out string refusal)
+    {
+        target = new WorldSpellTarget(WorldTargetKind.None, "");
+        refusal = "";
+        CampaignState state = runner.State;
+        AreaMap rawMap = runner.Grid.Map(state.Area);
+        AreaMap viewMap = runner.Grid.PlayerMap(state.Area);
+
+        // 1. Directional door (e.g. "east" or null facing or "door")
+        if (token is null || token.Equals("door", StringComparison.OrdinalIgnoreCase) || Facings.TryParse(token, out _))
+        {
+            Facing? explicitFacing = token is not null && Facings.TryParse(token, out Facing parsed) ? parsed : null;
+            List<Facing> candidates = explicitFacing is Facing f
+                ? [f]
+                : [state.Facing, Facing.North, Facing.East, Facing.South, Facing.West];
+
+            foreach (Facing dir in candidates.Distinct())
+            {
+                if (rawMap.EdgeOf(state.X, state.Y, dir) == Edge.Door)
+                {
+                    AreaEdge edge = new AreaEdge(state.X, state.Y, dir).Canonical;
+                    string edgeKey = state.EdgeKey(state.Area, edge);
+                    (int index, JsonElement desc) = FindDoorDescriptor(state.Area, edge);
+                    string label = desc.ValueKind == JsonValueKind.Object && desc.TryGetProperty("id", out JsonElement idEl)
+                        ? idEl.GetString()!
+                        : $"door {Facings.Name(dir)}";
+                    target = new WorldSpellTarget(WorldTargetKind.Door, label, edgeKey, state.X, state.Y, index, desc, edge, dir);
+                    return true;
+                }
+            }
+        }
+
+        // 2. Named door from area.doors[] (supports ranged targeting!)
+        if (state.Area.Json.TryGetProperty("doors", out JsonElement doors) && doors.ValueKind == JsonValueKind.Array)
+        {
+            int idx = 0;
+            foreach (JsonElement descriptor in doors.EnumerateArray())
+            {
+                string id = descriptor.GetProperty("id").GetString()!;
+                bool matches = token is null || id.Equals(token, StringComparison.OrdinalIgnoreCase);
+                if (matches)
+                {
+                    JsonElement at = descriptor.GetProperty("at");
+                    int dx = at[0].GetInt32();
+                    int dy = at[1].GetInt32();
+                    Facings.TryParse(descriptor.GetProperty("facing").GetString()!, out Facing facing);
+                    AreaEdge edge = new AreaEdge(dx, dy, facing).Canonical;
+                    (int ox, int oy) = StepCell(dx, dy, facing);
+                    (int nearX, int nearY, int dist) = NearestEndpoint(state.X, state.Y, dx, dy, ox, oy, rawMap);
+                    if (dist > range)
+                    {
+                        refusal = $"door '{id}' is out of range ({dist} cells away, max {range}).";
+                        if (token is not null)
+                        {
+                            return false;
+                        }
+
+                        idx++;
+                        continue;
+                    }
+
+                    if (requiresLos && !HasGridLos(viewMap, state.X, state.Y, nearX, nearY))
+                    {
+                        refusal = $"you have no line of sight to door '{id}'.";
+                        if (token is not null)
+                        {
+                            return false;
+                        }
+
+                        idx++;
+                        continue;
+                    }
+
+                    string edgeKey = state.EdgeKey(state.Area, edge);
+                    target = new WorldSpellTarget(WorldTargetKind.Door, id, edgeKey, nearX, nearY, idx, descriptor, edge, facing);
+                    return true;
+                }
+
+                idx++;
+            }
+        }
+
+        refusal = token is null ? "there is no door within range." : $"there is no door matching '{token}' here.";
+        return false;
+    }
+
+    private static (int Index, JsonElement Descriptor) FindDoorDescriptor(Definition area, AreaEdge edge)
+    {
+        if (area.Json.TryGetProperty("doors", out JsonElement doors) && doors.ValueKind == JsonValueKind.Array)
+        {
+            int index = 0;
+            foreach (JsonElement descriptor in doors.EnumerateArray())
+            {
+                JsonElement at = descriptor.GetProperty("at");
+                Facings.TryParse(descriptor.GetProperty("facing").GetString()!, out Facing facing);
+                if (new AreaEdge(at[0].GetInt32(), at[1].GetInt32(), facing).Canonical == edge)
+                {
+                    return (index, descriptor);
+                }
+
+                index++;
+            }
+        }
+
+        return (-1, default);
+    }
+
+    private static bool TryResolveObjectTarget(
+        CampaignRunner runner,
+        string? token,
+        int range,
+        bool requiresLos,
+        bool includeConcealed,
+        out WorldSpellTarget target,
+        out string refusal)
+    {
+        target = new WorldSpellTarget(WorldTargetKind.None, "");
+        refusal = "";
+        CampaignState state = runner.State;
+        AreaMap viewMap = runner.Grid.PlayerMap(state.Area);
+        List<AreaObjects.AreaObjectEntry> all = runner.AreaObjects.ActiveObjectsInArea(state.Area, reachableOnly: false, includeConcealed: includeConcealed);
+
+        List<AreaObjects.AreaObjectEntry> matching = token is null
+            ? all
+            : all.Where(entry => MatchesObjectToken(entry, token)).ToList();
+
+        if (matching.Count == 0)
+        {
+            refusal = token is null ? "there is no object here." : $"there is no object matching '{token}' here.";
+            return false;
+        }
+
+        AreaObjects.AreaObjectEntry closest = matching
+            .OrderBy(entry => Chebyshev(state.X, state.Y, entry.X, entry.Y))
+            .First();
+        int dist = Chebyshev(state.X, state.Y, closest.X, closest.Y);
+        if (dist > range)
+        {
+            refusal = $"{closest.Name} is out of range ({dist} cells away, max {range}).";
+            return false;
+        }
+
+        if (requiresLos && !HasGridLos(viewMap, state.X, state.Y, closest.X, closest.Y))
+        {
+            refusal = $"you have no line of sight to {closest.Name}.";
+            return false;
+        }
+
+        string key = $"{state.Area.QualifiedId}@{closest.Id}";
+        target = new WorldSpellTarget(WorldTargetKind.Object, closest.Name, key, closest.X, closest.Y, closest.Index, closest.Json);
+        return true;
+    }
+
+    private static bool MatchesObjectToken(AreaObjects.AreaObjectEntry entry, string token)
+    {
+        if (entry.Id.Equals(token, StringComparison.OrdinalIgnoreCase)
+            || entry.Name.Equals(token, StringComparison.OrdinalIgnoreCase)
+            || entry.Name.Contains(token, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (entry.Json.TryGetProperty("aliases", out JsonElement aliases) && aliases.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement alias in aliases.EnumerateArray())
+            {
+                if (alias.GetString()?.Equals(token, StringComparison.OrdinalIgnoreCase) == true)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryResolveActorTarget(
+        CampaignRunner runner,
+        string? token,
+        int range,
+        bool requiresLos,
+        out WorldSpellTarget target,
+        out string refusal)
+    {
+        target = new WorldSpellTarget(WorldTargetKind.None, "");
+        refusal = "";
+        CampaignState state = runner.State;
+        if (!state.Area.Json.TryGetProperty("actors", out JsonElement actors) || actors.ValueKind != JsonValueKind.Array)
+        {
+            refusal = "there is no creature to target here.";
+            return false;
+        }
+
+        AreaMap viewMap = runner.Grid.PlayerMap(state.Area);
+        List<(int Index, string Id, string Name, int X, int Y, JsonElement Json)> matching = [];
+        int idx = 0;
+        foreach (JsonElement actor in actors.EnumerateArray())
+        {
+            if (actor.TryGetProperty("when", out _) && !runner.IsTrue(state.Area, $"$.actors[{idx}].when"))
+            {
+                idx++;
+                continue;
+            }
+
+            string id = actor.GetProperty("id").GetString()!;
+            string name = actor.GetProperty("name").GetString()!;
+            if (token is null
+                || id.Equals(token, StringComparison.OrdinalIgnoreCase)
+                || name.Equals(token, StringComparison.OrdinalIgnoreCase)
+                || name.Contains(token, StringComparison.OrdinalIgnoreCase))
+            {
+                JsonElement at = actor.GetProperty("at");
+                (int ax, int ay) = ActorsDomain.StateOf(state.Domains).PositionOf(state.Area, id, (at[0].GetInt32(), at[1].GetInt32()));
+                matching.Add((idx, id, name, ax, ay, actor));
+            }
+
+            idx++;
+        }
+
+        if (matching.Count == 0)
+        {
+            refusal = token is null ? "there is no creature to target here." : $"there is no creature matching '{token}' here.";
+            return false;
+        }
+
+        (int mIdx, string mId, string mName, int mX, int mY, JsonElement mJson) = matching
+            .OrderBy(entry => Chebyshev(state.X, state.Y, entry.X, entry.Y))
+            .First();
+        int dist = Chebyshev(state.X, state.Y, mX, mY);
+        if (dist > range)
+        {
+            refusal = $"{mName} is out of range ({dist} cells away, max {range}).";
+            return false;
+        }
+
+        if (requiresLos && !HasGridLos(viewMap, state.X, state.Y, mX, mY))
+        {
+            refusal = $"you have no line of sight to {mName}.";
+            return false;
+        }
+
+        string key = $"{state.Area.QualifiedId}@{mId}";
+        target = new WorldSpellTarget(WorldTargetKind.Actor, mName, key, mX, mY, mIdx, mJson);
+        return true;
+    }
+
+    public static bool ApplyWorldOperation(
+        CampaignRunner runner,
+        Definition owner,
+        JsonElement operation,
+        string path,
+        WorldSpellTarget? worldTarget,
+        Character? selfCharacter,
+        int? selfMember,
+        Creature selfCreature,
+        Evaluator evaluator,
+        Scope scope,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        string op = operation.GetProperty("op").GetString()!;
+        switch (op)
+        {
+            case "set_lock":
+                ApplySetLock(runner, operation, worldTarget, facts);
+                return true;
+            case "detect_trap":
+                ApplyDetectTrap(runner, owner, operation, path, worldTarget, evaluator, scope, facts);
+                return true;
+            case "set_trap":
+                ApplySetTrap(runner, owner, operation, path, worldTarget, evaluator, scope, facts);
+                return true;
+            case "disarm_trap":
+                ApplyDisarmTrap(runner, owner, operation, path, worldTarget, selfCharacter, selfMember, selfCreature, evaluator, dice, facts);
+                return true;
+            case "set_object_state":
+                ApplySetObjectState(runner, owner, operation, path, worldTarget, evaluator, scope, facts);
+                return true;
+            case "move_object":
+                ApplyMoveObject(runner, owner, operation, path, worldTarget, evaluator, scope, facts);
+                return true;
+            case "set_object_visibility":
+                ApplySetObjectVisibility(runner, operation, worldTarget, facts);
+                return true;
+            case "transfer_item":
+                ApplyTransferItem(runner, owner, operation, path, worldTarget, selfCharacter, selfMember, selfCreature, evaluator, dice, facts);
+                return true;
+            case "copy_item":
+                ApplyCopyItem(runner, owner, operation, path, worldTarget, selfCharacter, evaluator, scope, facts);
+                return true;
+            case "enchant_item":
+                ApplyEnchantItem(runner, owner, operation, path, worldTarget, selfCharacter, evaluator, scope, facts);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static void ApplySetLock(CampaignRunner runner, JsonElement operation, WorldSpellTarget? target, List<PlayFact> facts)
+    {
+        bool locked = operation.GetProperty("locked").GetBoolean();
+        if (target is null || target.Key is null || target.Kind is not (WorldTargetKind.Door or WorldTargetKind.Object))
+        {
+            facts.Add(new RefusedFact("there is no lockable door or object targeted."));
+            return;
+        }
+
+        FeatureState features = runner.State.Features;
+        if (target.Kind == WorldTargetKind.Door)
+        {
+            if (locked)
+            {
+                features.OpenedDoors.Remove(target.Key);
+                features.UnlockedDoors.Remove(target.Key);
+                features.LockedDoors.Add(target.Key);
+                facts.Add(new TextFact($"The {target.Label} locks tightly."));
+            }
+            else
+            {
+                features.LockedDoors.Remove(target.Key);
+                features.UnlockedDoors.Add(target.Key);
+                facts.Add(new TextFact($"The lock on {target.Label} clicks open."));
+            }
+
+            return;
+        }
+
+        WorldObjectState objState = GetOrCreateObjectState(features, target.Key);
+        objState.Locked = locked;
+        facts.Add(new TextFact(locked ? $"{target.Label} is now locked." : $"{target.Label} unlocks with a click."));
+    }
+
+    private static void ApplyDetectTrap(
+        CampaignRunner runner,
+        Definition owner,
+        JsonElement operation,
+        string path,
+        WorldSpellTarget? target,
+        Evaluator evaluator,
+        Scope scope,
+        List<PlayFact> facts)
+    {
+        CampaignState state = runner.State;
+        List<string> detected = [];
+
+        if (target is { Kind: WorldTargetKind.Door, Key: string doorKey })
+        {
+            if (runner.Doors.EffectiveDoorTrap(doorKey, target.Descriptor) is WorldTrapState trap && trap.Armed)
+            {
+                state.Features.DoorTraps[doorKey] = trap with { Detected = true };
+                detected.Add(target.Label);
+            }
+        }
+        else if (target is { Kind: WorldTargetKind.Object, Key: string objKey })
+        {
+            if (EffectiveObjectTrap(state.Features, objKey, target.Descriptor) is WorldTrapState trap && trap.Armed)
+            {
+                WorldObjectState objState = GetOrCreateObjectState(state.Features, objKey);
+                objState.Trap = trap with { Detected = true };
+                detected.Add(target.Label);
+            }
+        }
+        else
+        {
+            int radius = operation.TryGetProperty("radius", out _)
+                ? Math.Max(0, (int)decimal.Truncate(CampaignRunner.Located(owner, $"{path}.radius", () => evaluator.Evaluate(runner.Rules.Expression(owner, $"{path}.radius"), scope).Number)))
+                : 2;
+
+            // Scan doors within radius
+            AreaMap map = runner.Grid.Map(state.Area);
+            if (state.Area.Json.TryGetProperty("doors", out JsonElement doors) && doors.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement descriptor in doors.EnumerateArray())
+                {
+                    JsonElement at = descriptor.GetProperty("at");
+                    int dx = at[0].GetInt32();
+                    int dy = at[1].GetInt32();
+                    Facings.TryParse(descriptor.GetProperty("facing").GetString()!, out Facing facing);
+                    (int ox, int oy) = StepCell(dx, dy, facing);
+                    (_, _, int dist) = NearestEndpoint(state.X, state.Y, dx, dy, ox, oy, map);
+                    if (dist > radius)
+                    {
+                        continue;
+                    }
+
+                    string edgeKey = state.EdgeKey(state.Area, new AreaEdge(dx, dy, facing));
+                    if (runner.Doors.EffectiveDoorTrap(edgeKey, descriptor) is WorldTrapState trap && trap.Armed)
+                    {
+                        state.Features.DoorTraps[edgeKey] = trap with { Detected = true };
+                        detected.Add(descriptor.GetProperty("id").GetString()!);
+                    }
+                }
+            }
+
+            // Scan runtime door traps without descriptors within radius
+            foreach ((string edgeKey, WorldTrapState trap) in state.Features.DoorTraps.ToList())
+            {
+                if (!trap.Armed || !edgeKey.StartsWith($"{state.Area.QualifiedId}|", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                string label = edgeKey[(state.Area.QualifiedId.Length + 1)..];
+                state.Features.DoorTraps[edgeKey] = trap with { Detected = true };
+                if (!detected.Contains(label, StringComparer.Ordinal))
+                {
+                    detected.Add($"door at {label}");
+                }
+            }
+
+            // Scan area.objects within radius
+            foreach (AreaObjects.AreaObjectEntry entry in runner.AreaObjects.ActiveObjectsInArea(state.Area, reachableOnly: false))
+            {
+                if (Chebyshev(state.X, state.Y, entry.X, entry.Y) > radius)
+                {
+                    continue;
+                }
+
+                string entryKey = $"{state.Area.QualifiedId}@{entry.Id}";
+                if (EffectiveObjectTrap(state.Features, entryKey, entry.Json) is WorldTrapState trap && trap.Armed)
+                {
+                    WorldObjectState objState = GetOrCreateObjectState(state.Features, entryKey);
+                    objState.Trap = trap with { Detected = true };
+                    detected.Add(entry.Name);
+                }
+            }
+        }
+
+        facts.Add(new TextFact(detected.Count > 0
+            ? $"Traps detected on: {string.Join(", ", detected)}."
+            : "No armed traps are detected."));
+    }
+
+    private static void ApplySetTrap(
+        CampaignRunner runner,
+        Definition owner,
+        JsonElement operation,
+        string path,
+        WorldSpellTarget? target,
+        Evaluator evaluator,
+        Scope scope,
+        List<PlayFact> facts)
+    {
+        if (target is null || target.Key is null || target.Kind is not (WorldTargetKind.Door or WorldTargetKind.Object))
+        {
+            facts.Add(new RefusedFact("there is no door or object targeted to trap."));
+            return;
+        }
+
+        string damage = "1d6";
+        if (operation.TryGetProperty("damage", out JsonElement dmgEl))
+        {
+            damage = dmgEl.ValueKind == JsonValueKind.String
+                ? dmgEl.GetString()!
+                : CampaignRunner.Located(owner, $"{path}.damage", () => evaluator.Evaluate(runner.Rules.Expression(owner, $"{path}.damage"), scope).Number).ToString(CultureInfo.InvariantCulture);
+        }
+
+        string? track = operation.TryGetProperty("track", out _)
+            ? runner.Rules.Reference(owner, $"{path}.track").QualifiedId
+            : null;
+        string? text = operation.TryGetProperty("text", out JsonElement textEl) && textEl.ValueKind == JsonValueKind.String
+            ? textEl.GetString()
+            : null;
+        int? dc = operation.TryGetProperty("disarm_dc", out JsonElement dcEl) && dcEl.ValueKind == JsonValueKind.Number
+            ? dcEl.GetInt32()
+            : null;
+
+        WorldTrapState trap = new(Armed: true, Detected: true, damage, track, text, dc);
+        if (target.Kind == WorldTargetKind.Door)
+        {
+            runner.State.Features.DoorTraps[target.Key] = trap;
+        }
+        else
+        {
+            WorldObjectState objState = GetOrCreateObjectState(runner.State.Features, target.Key);
+            objState.Trap = trap;
+        }
+
+        facts.Add(new TextFact($"A trap is armed on {target.Label}."));
+    }
+
+    private static void ApplyDisarmTrap(
+        CampaignRunner runner,
+        Definition owner,
+        JsonElement operation,
+        string path,
+        WorldSpellTarget? target,
+        Character? selfCharacter,
+        int? selfMember,
+        Creature selfCreature,
+        Evaluator evaluator,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        if (target is null || target.Key is null || target.Kind is not (WorldTargetKind.Door or WorldTargetKind.Object))
+        {
+            facts.Add(new RefusedFact("there is no door or object targeted to disarm."));
+            return;
+        }
+
+        WorldTrapState? trap = target.Kind == WorldTargetKind.Door
+            ? runner.Doors.EffectiveDoorTrap(target.Key, target.Descriptor)
+            : EffectiveObjectTrap(runner.State.Features, target.Key, target.Descriptor);
+        if (trap is null || !trap.Armed)
+        {
+            facts.Add(new TextFact($"There is no armed trap on {target.Label}."));
+            return;
+        }
+
+        if (operation.TryGetProperty("check", out _))
+        {
+            Definition check = runner.Rules.Reference(owner, $"{path}.check");
+            CheckResult result = evaluator.Check(check, selfCreature, null);
+            if (!result.Success)
+            {
+                facts.Add(new TextFact($"Failed to disarm the trap on {target.Label}."));
+                return;
+            }
+        }
+
+        WorldTrapState disarmed = trap with { Armed = false, Detected = true };
+        if (target.Kind == WorldTargetKind.Door)
+        {
+            runner.State.Features.DoorTraps[target.Key] = disarmed;
+        }
+        else
+        {
+            WorldObjectState objState = GetOrCreateObjectState(runner.State.Features, target.Key);
+            objState.Trap = disarmed;
+        }
+
+        facts.Add(new TextFact($"The trap on {target.Label} is safely disarmed."));
+    }
+
+    private static void ApplySetObjectState(
+        CampaignRunner runner,
+        Definition owner,
+        JsonElement operation,
+        string path,
+        WorldSpellTarget? target,
+        Evaluator evaluator,
+        Scope scope,
+        List<PlayFact> facts)
+    {
+        if (target is null || target.Key is null || target.Kind != WorldTargetKind.Object)
+        {
+            facts.Add(new RefusedFact("there is no map object targeted."));
+            return;
+        }
+
+        string key = operation.GetProperty("state").GetString()!;
+        Value value = CampaignRunner.Located(owner, $"{path}.value", () => evaluator.Evaluate(runner.Rules.Expression(owner, $"{path}.value"), scope));
+        WorldObjectState objState = GetOrCreateObjectState(runner.State.Features, target.Key);
+
+        string strVal = value.Type switch
+        {
+            ExprType.Boolean => value.Boolean ? "true" : "false",
+            ExprType.Number => value.Number.ToString(CultureInfo.InvariantCulture),
+            _ => value.Text,
+        };
+        objState.Values[key] = strVal;
+
+        if (key.Equals("lit", StringComparison.OrdinalIgnoreCase) || key.Equals("burning", StringComparison.OrdinalIgnoreCase))
+        {
+            bool lit = value.Type == ExprType.Boolean
+                ? value.Boolean
+                : value.Type == ExprType.Number ? value.Number != 0 : string.Equals(value.Text, "true", StringComparison.OrdinalIgnoreCase);
+            objState.Lit = lit;
+            facts.Add(new TextFact(lit ? $"{target.Label} bursts into flame." : $"{target.Label} is extinguished."));
+        }
+        else if (key.Equals("locked", StringComparison.OrdinalIgnoreCase) && value.Type == ExprType.Boolean)
+        {
+            objState.Locked = value.Boolean;
+            facts.Add(new TextFact(value.Boolean ? $"{target.Label} locks tightly." : $"{target.Label} unlocks."));
+        }
+        else
+        {
+            facts.Add(new TextFact($"{target.Label}'s {key} becomes {strVal}."));
+        }
+    }
+
+    private static void ApplyMoveObject(
+        CampaignRunner runner,
+        Definition owner,
+        JsonElement operation,
+        string path,
+        WorldSpellTarget? target,
+        Evaluator evaluator,
+        Scope scope,
+        List<PlayFact> facts)
+    {
+        if (target is null || target.Key is null || target.Kind != WorldTargetKind.Object)
+        {
+            facts.Add(new RefusedFact("there is no map object targeted to move."));
+            return;
+        }
+
+        if (target.Descriptor.ValueKind == JsonValueKind.Object
+            && target.Descriptor.TryGetProperty("movable", out JsonElement movEl)
+            && !movEl.GetBoolean())
+        {
+            facts.Add(new RefusedFact($"{target.Label} cannot be moved."));
+            return;
+        }
+
+        string dirMode = operation.TryGetProperty("direction", out JsonElement dirEl) && dirEl.ValueKind == JsonValueKind.String
+            ? dirEl.GetString()!
+            : "toward";
+        int steps = operation.TryGetProperty("steps", out _)
+            ? Math.Max(1, (int)decimal.Truncate(CampaignRunner.Located(owner, $"{path}.steps", () => evaluator.Evaluate(runner.Rules.Expression(owner, $"{path}.steps"), scope).Number)))
+            : 1;
+
+        CampaignState state = runner.State;
+        AreaMap map = runner.Grid.PlayerMap(state.Area);
+        int cx = target.X;
+        int cy = target.Y;
+        int moved = 0;
+
+        for (int s = 0; s < steps; s++)
+        {
+            Facing? stepDir = ResolveMoveDirection(dirMode, cx, cy, state.X, state.Y);
+            if (stepDir is not Facing facing)
+            {
+                break;
+            }
+
+            if (runner.Grid.EdgeFor(map, cx, cy, facing) != Edge.Open)
+            {
+                break;
+            }
+
+            (int nx, int ny) = StepCell(cx, cy, facing);
+            if (!map.Contains(new GridCell(nx, ny)))
+            {
+                break;
+            }
+
+            cx = nx;
+            cy = ny;
+            moved++;
+        }
+
+        if (moved == 0)
+        {
+            facts.Add(new RefusedFact($"{target.Label} cannot move any further in that direction."));
+            return;
+        }
+
+        WorldObjectState objState = GetOrCreateObjectState(state.Features, target.Key);
+        objState.X = cx;
+        objState.Y = cy;
+        facts.Add(new TextFact($"{target.Label} shifts to ({cx}, {cy})."));
+    }
+
+    private static Facing? ResolveMoveDirection(string dirMode, int fromX, int fromY, int partyX, int partyY)
+    {
+        if (Facings.TryParse(dirMode, out Facing explicitDir))
+        {
+            return explicitDir;
+        }
+
+        int dx = partyX - fromX;
+        int dy = partyY - fromY;
+        if (dx == 0 && dy == 0)
+        {
+            return null;
+        }
+
+        if (dirMode == "away")
+        {
+            dx = -dx;
+            dy = -dy;
+        }
+
+        if (Math.Abs(dx) >= Math.Abs(dy))
+        {
+            return dx > 0 ? Facing.East : Facing.West;
+        }
+
+        return dy > 0 ? Facing.South : Facing.North;
+    }
+
+    private static void ApplySetObjectVisibility(CampaignRunner runner, JsonElement operation, WorldSpellTarget? target, List<PlayFact> facts)
+    {
+        if (target is null || target.Key is null || target.Kind != WorldTargetKind.Object)
+        {
+            facts.Add(new RefusedFact("there is no map object targeted."));
+            return;
+        }
+
+        string action = operation.GetProperty("action").GetString()!;
+        WorldObjectState objState = GetOrCreateObjectState(runner.State.Features, target.Key);
+        switch (action)
+        {
+            case "remove":
+                objState.Removed = true;
+                objState.Hidden = true;
+                facts.Add(new TextFact($"{target.Label} vanishes from the world."));
+                break;
+            case "hide":
+                objState.Hidden = true;
+                facts.Add(new TextFact($"{target.Label} fades from sight."));
+                break;
+            case "reveal":
+                objState.Removed = false;
+                objState.Hidden = false;
+                facts.Add(new TextFact($"{target.Label} reappears."));
+                break;
+        }
+    }
+
+    private static void ApplyTransferItem(
+        CampaignRunner runner,
+        Definition owner,
+        JsonElement operation,
+        string path,
+        WorldSpellTarget? target,
+        Character? selfCharacter,
+        int? selfMember,
+        Creature selfCreature,
+        Evaluator evaluator,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        if (target is null || target.Key is null || target.Kind != WorldTargetKind.Actor)
+        {
+            facts.Add(new RefusedFact("there is no creature targeted to transfer an item from."));
+            return;
+        }
+
+        if (operation.TryGetProperty("check", out _))
+        {
+            Definition check = runner.Rules.Reference(owner, $"{path}.check");
+            CheckResult result = evaluator.Check(check, selfCreature, null);
+            if (!result.Success)
+            {
+                facts.Add(new TextFact($"Failed to lift an item from {target.Label}."));
+                return;
+            }
+        }
+
+        if (target.Descriptor.ValueKind != JsonValueKind.Object
+            || !target.Descriptor.TryGetProperty("items", out JsonElement itemsEl)
+            || itemsEl.ValueKind != JsonValueKind.Array)
+        {
+            facts.Add(new TextFact($"{target.Label} carries nothing to take."));
+            return;
+        }
+
+        Definition? requestedItem = operation.TryGetProperty("item", out _)
+            ? runner.Rules.Reference(owner, $"{path}.item")
+            : null;
+
+        int count = itemsEl.GetArrayLength();
+        for (int i = 0; i < count; i++)
+        {
+            string takenKey = $"{target.Key}:{i.ToString(CultureInfo.InvariantCulture)}";
+            if (runner.State.Features.ActorTakenItems.Contains(takenKey))
+            {
+                continue;
+            }
+
+            Definition itemDef = runner.Rules.Reference(runner.State.Area, $"$.actors[{target.Index}].items[{i}]");
+            if (requestedItem is not null && itemDef != requestedItem)
+            {
+                continue;
+            }
+
+            runner.State.Features.ActorTakenItems.Add(takenKey);
+            ItemCopy copy = ItemCopy.Default(itemDef);
+            runner.Packs.Stow(runner.State, copy);
+
+            facts.Add(new TextFact($"Transferred {copy.DisplayName} from {target.Label}."));
+            return;
+        }
+
+        facts.Add(new TextFact($"{target.Label} has no matching item left to take."));
+    }
+
+    private static void ApplyCopyItem(
+        CampaignRunner runner,
+        Definition owner,
+        JsonElement operation,
+        string path,
+        WorldSpellTarget? target,
+        Character? selfCharacter,
+        Evaluator evaluator,
+        Scope scope,
+        List<PlayFact> facts)
+    {
+        if (target is not { Kind: WorldTargetKind.Item, HeldItem: Items.Held held })
+        {
+            facts.Add(new RefusedFact("there is no carried item targeted to copy."));
+            return;
+        }
+
+        int count = operation.TryGetProperty("count", out _)
+            ? Math.Max(1, (int)decimal.Truncate(CampaignRunner.Located(owner, $"{path}.count", () => evaluator.Evaluate(runner.Rules.Expression(owner, $"{path}.count"), scope).Number)))
+            : 1;
+
+        for (int i = 0; i < count; i++)
+        {
+            ItemCopy clone = new(held.Copy.Item, held.Copy.State);
+            runner.Packs.Stow(runner.State, clone);
+        }
+
+        facts.Add(new TextFact(count == 1
+            ? $"Created a copy of {held.Copy.DisplayName}."
+            : $"Created {count} copies of {held.Copy.DisplayName}."));
+    }
+
+    private static void ApplyEnchantItem(
+        CampaignRunner runner,
+        Definition owner,
+        JsonElement operation,
+        string path,
+        WorldSpellTarget? target,
+        Character? selfCharacter,
+        Evaluator evaluator,
+        Scope scope,
+        List<PlayFact> facts)
+    {
+        if (target is not { Kind: WorldTargetKind.Item, HeldItem: Items.Held held })
+        {
+            facts.Add(new RefusedFact("there is no carried item targeted to enchant."));
+            return;
+        }
+
+        ItemCopy updated = held.Copy;
+        bool changed = false;
+
+        if (operation.TryGetProperty("to_item", out _))
+        {
+            Definition upgraded = runner.Rules.Reference(owner, $"{path}.to_item");
+            updated = ItemCopy.Default(upgraded);
+            changed = true;
+        }
+
+        if (operation.TryGetProperty("charges_delta", out _))
+        {
+            Scope itemScope = scope with { Item = updated };
+            decimal delta = CampaignRunner.Located(owner, $"{path}.charges_delta", () => evaluator.Evaluate(runner.Rules.Expression(owner, $"{path}.charges_delta"), itemScope).Number);
+            decimal currentCharges = updated.State.TryGetValue(ItemStates.Charges, out Value curVal) && curVal.Type == ExprType.Number
+                ? curVal.Number
+                : 0m;
+            int nextCharges = Math.Max(0, (int)decimal.Truncate(currentCharges + delta));
+            updated = updated.WithCharges(nextCharges);
+            changed = true;
+        }
+
+        if (operation.TryGetProperty("state", out JsonElement stateEl) && stateEl.ValueKind == JsonValueKind.String
+            && operation.TryGetProperty("value", out _))
+        {
+            string key = stateEl.GetString()!;
+            Scope itemScope = scope with { Item = updated };
+            Value val = CampaignRunner.Located(owner, $"{path}.value", () => evaluator.Evaluate(runner.Rules.Expression(owner, $"{path}.value"), itemScope));
+            if (updated.Carries(key))
+            {
+                updated = updated.With(key, val);
+                changed = true;
+            }
+        }
+
+        if (!changed)
+        {
+            facts.Add(new TextFact($"{held.Copy.DisplayName} is unaffected by the enchantment."));
+            return;
+        }
+
+        held.Replace(updated);
+        facts.Add(new TextFact($"{held.Copy.DisplayName} is enchanted (now {updated.DisplayName})."));
+    }
+
+    internal static WorldTrapState? EffectiveObjectTrap(FeatureState features, string objectKey, JsonElement descriptor)
+    {
+        if (features.ObjectStates.TryGetValue(objectKey, out WorldObjectState? state) && state.Trap is not null)
+        {
+            return state.Trap.Armed ? state.Trap : null;
+        }
+
+        if (descriptor.ValueKind == JsonValueKind.Object
+            && descriptor.TryGetProperty("trap", out JsonElement trapEl)
+            && trapEl.ValueKind == JsonValueKind.Object)
+        {
+            string? damage = trapEl.TryGetProperty("damage", out JsonElement dmg) && dmg.ValueKind == JsonValueKind.String ? dmg.GetString() : "1d6";
+            string? track = trapEl.TryGetProperty("track", out JsonElement tr) && tr.ValueKind == JsonValueKind.String ? tr.GetString() : null;
+            string? text = trapEl.TryGetProperty("text", out JsonElement tx) && tx.ValueKind == JsonValueKind.String ? tx.GetString() : null;
+            int? dc = trapEl.TryGetProperty("disarm_dc", out JsonElement dcEl) && dcEl.ValueKind == JsonValueKind.Number ? dcEl.GetInt32() : null;
+            return new WorldTrapState(Armed: true, Detected: false, damage, track, text, dc);
+        }
+
+        return null;
+    }
+
+    internal static void SpringTrapOnParty(CampaignRunner runner, WorldTrapState trap, string sourceLabel, DiceRoller dice, List<PlayFact> facts)
+    {
+        string narration = string.IsNullOrWhiteSpace(trap.Text) ? $"A trap on {sourceLabel} springs!" : trap.Text;
+        facts.Add(new TextFact(narration));
+
+        Character? lead = runner.State.Party.FirstOrDefault();
+        if (lead is null)
+        {
+            return;
+        }
+
+        Definition? trackDef = !string.IsNullOrWhiteSpace(trap.Track)
+            ? runner.Rules.Find(DefinitionTypes.Track, trap.Track, out _)
+            : runner.Rules.Tracks.Values.FirstOrDefault();
+        if (trackDef is null)
+        {
+            return;
+        }
+
+        decimal amount = EvaluateTrapDamage(trap.Damage, dice);
+        if (amount > 0)
+        {
+            Creature c = lead.ToCreature();
+            Evaluator eval = new(runner.Rules, dice);
+            decimal current = eval.TrackCurrent(c, trackDef);
+            decimal lowered = Math.Max(eval.TrackMin(c, trackDef) ?? 0m, current - amount);
+            if (!lead.Tracks.TryGetValue(trackDef.Id, out TrackValue? tv))
+            {
+                tv = new TrackValue();
+                lead.Tracks[trackDef.Id] = tv;
+            }
+
+            tv.Current = lowered;
+            facts.Add(new TextFact($"{lead.Name} takes {amount.ToString(CultureInfo.InvariantCulture)} damage from the trap."));
+        }
+    }
+
+    private static decimal EvaluateTrapDamage(string? spec, DiceRoller dice)
+    {
+        if (string.IsNullOrWhiteSpace(spec))
+        {
+            return 1m;
+        }
+
+        string trimmed = spec.Trim();
+        if (decimal.TryParse(trimmed, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal flat))
+        {
+            return Math.Max(0m, flat);
+        }
+
+        int dIdx = trimmed.IndexOf('d', StringComparison.OrdinalIgnoreCase);
+        if (dIdx > 0 && dIdx < trimmed.Length - 1
+            && int.TryParse(trimmed[..dIdx], out int count) && count > 0
+            && int.TryParse(trimmed[(dIdx + 1)..], out int faces) && faces > 0)
+        {
+            return dice.Roll(count, faces);
+        }
+
+        return 1m;
+    }
+
+    private static WorldObjectState GetOrCreateObjectState(FeatureState features, string key)
+    {
+        if (!features.ObjectStates.TryGetValue(key, out WorldObjectState? state))
+        {
+            state = new WorldObjectState();
+            features.ObjectStates[key] = state;
+        }
+
+        return state;
+    }
+
+    private static int Chebyshev(int x1, int y1, int x2, int y2) => Math.Max(Math.Abs(x1 - x2), Math.Abs(y1 - y2));
+
+    private static bool HasGridLos(AreaMap map, int fromX, int fromY, int toX, int toY)
+    {
+        if (fromX == toX && fromY == toY)
+        {
+            return true;
+        }
+
+        return GridSearch.CanSee(map, new GridCell(fromX, fromY), new GridCell(toX, toY));
+    }
+
+    private static (int X, int Y) StepCell(int x, int y, Facing facing) => facing switch
+    {
+        Facing.North => (x, y - 1),
+        Facing.East => (x + 1, y),
+        Facing.South => (x, y + 1),
+        _ => (x - 1, y),
+    };
+
+    private static (int X, int Y, int Dist) NearestEndpoint(int px, int py, int x1, int y1, int x2, int y2, AreaMap map)
+    {
+        int d1 = Chebyshev(px, py, x1, y1);
+        if (!map.Contains(new GridCell(x2, y2)))
+        {
+            return (x1, y1, d1);
+        }
+
+        int d2 = Chebyshev(px, py, x2, y2);
+        return d2 < d1 ? (x2, y2, d2) : (x1, y1, d1);
+    }
+}
