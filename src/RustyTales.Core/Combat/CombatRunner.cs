@@ -2469,12 +2469,17 @@ public sealed partial class CombatRunner
         return values;
     }
 
-    /// <summary>Whether the caster's tracks can pay already evaluated spell costs.</summary>
+    /// <summary>Whether the caster's tracks and carried items can pay every cost of the spell.</summary>
     private bool SpellAffordable(
         Combatant caster,
         Definition spell,
         IReadOnlyDictionary<string, decimal>? committedCosts = null)
     {
+        if (!RustyTales.Core.Domains.SpellItemCosts.CanPayCombat(_rules, caster, _sides[caster.Side].Members, spell, out _))
+        {
+            return false;
+        }
+
         if (!spell.Json.TryGetProperty("cost", out JsonElement cost))
         {
             return true;
@@ -2577,6 +2582,11 @@ public sealed partial class CombatRunner
         Definition spell,
         IReadOnlyDictionary<string, decimal> committedCosts)
     {
+        if (!RustyTales.Core.Domains.SpellItemCosts.CanPayCombat(_rules, actor, _sides[actor.Side].Members, spell, out string? itemReason))
+        {
+            return itemReason!;
+        }
+
         List<string> amounts = [];
         foreach ((string trackId, decimal amount) in committedCosts)
         {
@@ -2623,12 +2633,19 @@ public sealed partial class CombatRunner
         };
     }
 
-    /// <summary>Spends the already evaluated spell cost from the caster's tracks.</summary>
+    /// <summary>Spends the already evaluated spell cost from the caster's tracks and required casting items.</summary>
     private void PaySpell(
         Combatant caster,
         Definition spell,
         IReadOnlyDictionary<string, decimal>? committedCosts = null)
     {
+        List<(Combatant Owner, CombatItemCopy Copy)> consumedItems =
+            RustyTales.Core.Domains.SpellItemCosts.SpendCombat(_rules, caster, _sides[caster.Side].Members, spell);
+        foreach ((Combatant owner, CombatItemCopy copy) in consumedItems)
+        {
+            RefreshUsesForItemChange(owner, copy);
+        }
+
         if (!spell.Json.TryGetProperty("cost", out JsonElement cost))
         {
             return;

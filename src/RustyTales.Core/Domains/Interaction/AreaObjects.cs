@@ -1181,6 +1181,12 @@ public sealed class AreaObjects(CampaignRunner runner)
             return false;
         }
 
+        if (!SpellItemCosts.CanPay(Rules, State, caster, spell, out string? itemReason))
+        {
+            facts.Add(new RefusedFact(itemReason!));
+            return false;
+        }
+
         Creature casterCreature = caster.ToCreature();
         Evaluator evaluator = new(Rules, dice);
         List<(Definition Track, decimal Amount)> prices = [];
@@ -1226,6 +1232,8 @@ public sealed class AreaObjects(CampaignRunner runner)
             preparedLeft.Remove(spell);
             caster.Prepared = preparedLeft;
         }
+
+        SpellItemCosts.Spend(Rules, State, caster, spell);
 
         facts.Add(new SpellCastFact(memberNumber, caster.Name, spell, null, targetName, spent));
         runner.PartyStatus.RecordSpellSkillPractice(caster, spell, dice, facts);

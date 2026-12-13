@@ -52,6 +52,11 @@ public sealed class Spells(CampaignRunner runner)
             return $"{character.Name} has no prepared copy of {spell.Name} left.";
         }
 
+        if (!SpellItemCosts.CanPay(Rules, State, character, spell, out string? itemReason))
+        {
+            return itemReason;
+        }
+
         if (!spell.Json.TryGetProperty("cost", out JsonElement cost))
         {
             return null;
@@ -183,6 +188,12 @@ public sealed class Spells(CampaignRunner runner)
             return;
         }
 
+        if (!SpellItemCosts.CanPay(Rules, State, caster, spell, out string? itemReason))
+        {
+            facts.Add(new RefusedFact(itemReason!));
+            return;
+        }
+
         Creature casterCreature = caster.ToCreature();
         Evaluator evaluator = new(Rules, dice);
         List<(Definition Track, decimal Amount)> prices = [];
@@ -228,6 +239,8 @@ public sealed class Spells(CampaignRunner runner)
             preparedLeft.Remove(spell);
             caster.Prepared = preparedLeft;
         }
+
+        SpellItemCosts.Spend(Rules, State, caster, spell);
 
         facts.Add(new SpellCastFact(member, caster.Name, spell, recordedTargetMember, recordedTargetName, spent));
         runner.PartyStatus.RecordSpellSkillPractice(caster, spell, dice, facts);

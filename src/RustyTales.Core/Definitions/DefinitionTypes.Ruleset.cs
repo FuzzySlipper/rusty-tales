@@ -455,6 +455,11 @@ public static partial class DefinitionTypes
                 new("text", new TextKind(), false, "Optional narration printed when the spell is cast outside combat."),
             ]), false, "Out-of-combat casting via cast <member> <spell-id> [target]. Reuses the spell's cost, known list and preparation rules."),
             new("cost", new MapKind(new ReferenceKind("track"), Shared.SelfNumber), false, "What casting spends from the caster's tracks, for example { \"spells_1\": \"1\" } for a spell slot or { \"power_points\": \"3\" }. A spell is offered only while every track can pay; tracks are restored by rest events."),
+            new("item_costs", new ListKind(new ObjectKind(
+            [
+                new("item", new ReferenceKind("item"), true, "Item consumed from the caster's or party's pack per cast (for example a spell reagent or material component)."),
+                new("count", new IntegerKind(), false, "How many copies to consume per cast; positive whole number (defaults to 1)."),
+            ])), false, "Optional per-cast item costs (reagents or material components). Casting in combat or the field refuses when any required item is missing, and consumes the required copies when cast."),
             new("skill", new StatKind(false), false, "Optional skill practiced when this spell is cast (for rulesets with improvement advancement)."),
             new("description", new TextKind(), true, "What the spell does."),
         ],

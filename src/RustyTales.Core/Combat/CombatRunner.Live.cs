@@ -1518,6 +1518,11 @@ public sealed partial class CombatRunner
 
     private bool PreviewSpellAffordable(Combatant caster, Definition spell)
     {
+        if (!RustyTales.Core.Domains.SpellItemCosts.CanPayCombat(_rules, caster, _sides[caster.Side].Members, spell, out _))
+        {
+            return false;
+        }
+
         if (!spell.Json.TryGetProperty("cost", out JsonElement cost))
         {
             return true;

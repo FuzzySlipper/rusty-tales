@@ -43,6 +43,7 @@ public sealed class SpellsDomain : ITalesDomain
         domain.Command(new MemoriseCommand());
         domain.Fact("spell_reward", "A spell reward teaches a member a spell, or explains why it can't.");
         domain.Fact("memorised", "A member's daily list of memorised copies, prepared at the next rest that prepares spells.");
+        domain.ReadCheck("spell", null, "spell.item-costs", CheckSpellItemCosts);
         domain.SetCheck("event.spell-reward", Check);
     }
 
@@ -50,6 +51,22 @@ public sealed class SpellsDomain : ITalesDomain
     {
         CampaignContext campaign = CampaignContext.Of(context);
         return campaign.Runner.SpellRewards.SpellReward((Definition)evt, context.Dice, campaign.FactSink);
+    }
+
+    private static void CheckSpellItemCosts(IDefinition definition, Action<string, string> report)
+    {
+        if (!definition.Json.TryGetProperty("item_costs", out JsonElement list) || list.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        for (int i = 0; i < list.GetArrayLength(); i++)
+        {
+            if (list[i].TryGetProperty("count", out JsonElement countEl) && countEl.GetInt32() < 1)
+            {
+                report($"$.item_costs[{i}].count", "A spell item_costs count must be at least 1.");
+            }
+        }
     }
 
     private static void Check(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
