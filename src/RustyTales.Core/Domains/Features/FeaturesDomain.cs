@@ -65,9 +65,22 @@ public sealed class FeaturesDomain : ITalesDomain
     }
 }
 
+/// <summary>An active global lighting override (for example Eclipse or magical darkness) in exploration.</summary>
+public sealed record GlobalLightingOverride(
+    string? Name,
+    float? Ambient,
+    string? Tint,
+    bool Darkness,
+    int? LightRadius,
+    float? Sun,
+    long? ExpiresAtStep,
+    long? ExpiresAtMs);
+
 /// <summary>What the party has changed or found in the grid world, across areas.</summary>
 public sealed class FeatureState
 {
+    /// <summary>Active campaign-wide lighting override (for example Eclipse), persisted in saves.</summary>
+    public GlobalLightingOverride? LightingOverride { get; set; }
     /// <summary>Secret doors found by searching, as "module:area|x,y,facing" canonical edge keys.</summary>
     public HashSet<string> FoundSecrets { get; } = new(StringComparer.Ordinal);
 
@@ -167,7 +180,7 @@ public sealed class FeatureState
 public sealed class FeaturesSection : StateSection<FeatureState>
 {
     private static readonly string[] Fields =
-        ["found_secrets", "found_illusions", "opened_doors", "pressed_triggers", "opened_cells", "closed_cells", "explored_cells", "floor_items"];
+        ["found_secrets", "found_illusions", "opened_doors", "pressed_triggers", "opened_cells", "closed_cells", "explored_cells", "floor_items", "lighting_override"];
 
     public override string Id => "features";
 
@@ -201,6 +214,52 @@ public sealed class FeaturesSection : StateSection<FeatureState>
 
             writer.WriteEndArray();
         }
+
+        if (state.LightingOverride is GlobalLightingOverride lighting)
+        {
+            writer.WriteStartObject("lighting_override");
+            if (lighting.Name is not null)
+            {
+                writer.WriteString("name", lighting.Name);
+            }
+
+            if (lighting.Ambient is float ambient)
+            {
+                writer.WriteNumber("ambient", ambient);
+            }
+
+            if (lighting.Tint is not null)
+            {
+                writer.WriteString("tint", lighting.Tint);
+            }
+
+            if (lighting.Darkness)
+            {
+                writer.WriteBoolean("darkness", true);
+            }
+
+            if (lighting.LightRadius is int radius)
+            {
+                writer.WriteNumber("light_radius", radius);
+            }
+
+            if (lighting.Sun is float sun)
+            {
+                writer.WriteNumber("sun", sun);
+            }
+
+            if (lighting.ExpiresAtStep is long expiresStep)
+            {
+                writer.WriteNumber("expires_at_step", expiresStep);
+            }
+
+            if (lighting.ExpiresAtMs is long expiresMs)
+            {
+                writer.WriteNumber("expires_at_ms", expiresMs);
+            }
+
+            writer.WriteEndObject();
+        }
     }
 
     public override FeatureState Read(JsonElement json, StateReadContext context)
@@ -226,7 +285,32 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         ReadKeys(json, "closed_cells", rules, state.ClosedCells, context);
         ReadKeys(json, "explored_cells", rules, state.ExploredCells, context);
         ReadFloorItems(json, state.FloorItems, rules, context);
+        ReadLightingOverride(json, state, context);
         return state;
+    }
+
+    private static void ReadLightingOverride(JsonElement json, FeatureState state, StateReadContext context)
+    {
+        if (!json.TryGetProperty("lighting_override", out JsonElement ov) || ov.ValueKind == JsonValueKind.Null)
+        {
+            return;
+        }
+
+        if (ov.ValueKind != JsonValueKind.Object)
+        {
+            context.Dropped("$.lighting_override", "lighting_override must be an object.");
+            return;
+        }
+
+        string? name = ov.TryGetProperty("name", out JsonElement n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
+        float? ambient = ov.TryGetProperty("ambient", out JsonElement a) && a.ValueKind == JsonValueKind.Number ? Math.Clamp((float)a.GetDouble(), 0f, 1f) : null;
+        string? tint = ov.TryGetProperty("tint", out JsonElement t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+        bool darkness = ov.TryGetProperty("darkness", out JsonElement d) && d.ValueKind == JsonValueKind.True;
+        int? radius = ov.TryGetProperty("light_radius", out JsonElement r) && r.ValueKind == JsonValueKind.Number ? Math.Max(0, r.GetInt32()) : null;
+        float? sun = ov.TryGetProperty("sun", out JsonElement s) && s.ValueKind == JsonValueKind.Number ? Math.Max(0f, (float)s.GetDouble()) : null;
+        long? expiresStep = ov.TryGetProperty("expires_at_step", out JsonElement es) && es.ValueKind == JsonValueKind.Number ? es.GetInt64() : null;
+        long? expiresMs = ov.TryGetProperty("expires_at_ms", out JsonElement em) && em.ValueKind == JsonValueKind.Number ? em.GetInt64() : null;
+        state.LightingOverride = new GlobalLightingOverride(name, ambient, tint, darkness, radius, sun, expiresStep, expiresMs);
     }
 
     private static void WriteKeys(Utf8JsonWriter writer, string name, HashSet<string> keys)

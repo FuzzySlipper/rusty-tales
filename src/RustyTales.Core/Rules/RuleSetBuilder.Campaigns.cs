@@ -2621,9 +2621,9 @@ public sealed partial class RuleSetBuilder
             Error(definition, "spell.field", "$.field", "A field spell needs at least one effect: operations, locate, locate_stranded, return_to_start, or text.");
         }
 
-        if (target == "none" && hasOperations)
+        if (target == "none" && hasOperations && !AllOperationsAreWorldScoped(operations))
         {
-            Error(definition, "spell.field", "$.field.target", "Field spell operations need a target of \"self\", \"ally\" or \"party\", not \"none\".");
+            Error(definition, "spell.field", "$.field.target", "Field spell operations that act on a creature need a target of \"self\", \"ally\" or \"party\", not \"none\".");
         }
 
         bool hasCondition = hasOperations && CheckNonCombatOperations(definition, "spell.field", "$.field.operations", operations, "field spells");
@@ -2641,6 +2641,37 @@ public sealed partial class RuleSetBuilder
         {
             Error(definition, "spell.field", "$.field.duration_steps", "duration_steps applies to an apply_condition operation; omit it when the field spell applies no condition.");
         }
+    }
+
+    private static bool AllOperationsAreWorldScoped(JsonElement operations)
+    {
+        foreach (JsonElement operation in operations.EnumerateArray())
+        {
+            string? op = operation.TryGetProperty("op", out JsonElement opEl) ? opEl.GetString() : null;
+            if (op is "advance_time" or "journal_entry" or "set_lighting")
+            {
+                continue;
+            }
+
+            if (op == "if")
+            {
+                if (!AllOperationsAreWorldScoped(operation.GetProperty("then")))
+                {
+                    return false;
+                }
+
+                if (operation.TryGetProperty("else", out JsonElement elseOps) && !AllOperationsAreWorldScoped(elseOps))
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
+            return false;
+        }
+
+        return true;
     }
 
     private void CheckDurableCondition(Definition owner, string rule, string path, string context)

@@ -288,9 +288,16 @@ public sealed class Spells(CampaignRunner runner)
                 });
             }
 
-            foreach ((Character recipient, int recipientMember) in recipients)
+            if (recipients.Count == 0)
             {
-                runner.Operations.Apply(spell, "$.field.operations", operations, recipient, recipientMember, dice, facts, durationDays, caster, member, durationSteps);
+                runner.Operations.Apply(spell, "$.field.operations", operations, caster, member, dice, facts, durationDays, caster, member, durationSteps);
+            }
+            else
+            {
+                foreach ((Character recipient, int recipientMember) in recipients)
+                {
+                    runner.Operations.Apply(spell, "$.field.operations", operations, recipient, recipientMember, dice, facts, durationDays, caster, member, durationSteps);
+                }
             }
         }
 

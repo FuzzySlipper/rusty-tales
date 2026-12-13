@@ -246,7 +246,58 @@ public static class OperationTypes
         ],
         """{ "op": "dispel_field", "radius": "2" }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField];
+    public static DefinitionType SwitchSide { get; } = new(
+        "switch_side",
+        "Temporarily or permanently switches a combatant's active side in combat (for example mind control / charm), updating targeting and AI behavior while preserving original side membership for rewards and party sync.",
+        [
+            new("side", new EnumKind(["actor", "opposite", "original"]), false, "Target side: the caster's current side (\"actor\", the default), the opposing side (\"opposite\"), or the combatant's original side (\"original\")."),
+            new("rounds", new ExpressionKind(ExprType.Number, ActionRoots), false, "Number of the target's turns the switch lasts before reverting; without it, persists until reverted or combat ends."),
+            new("controller", new EnumKind(["automatic", "manual", "inherit"]), false, "Controller mode while side-switched: \"automatic\" (the default), \"manual\", or \"inherit\" (keep current)."),
+            To,
+        ],
+        """{ "op": "switch_side", "side": "actor", "rounds": "3" }""");
+
+    public static DefinitionType Transform { get; } = new(
+        "transform",
+        "Transforms a combatant into another monster definition (replacing actions, reactions, and stats according to the chosen track mode), optionally reverting after a number of rounds or when revert is true.",
+        [
+            new("monster", new ReferenceKind("monster"), false, "The monster definition to transform into. Required unless revert is true."),
+            new("revert", new BooleanKind(), false, "When true, reverts an active transformation back to the combatant's original form (default false)."),
+            new("rounds", new ExpressionKind(ExprType.Number, ActionRoots), false, "Number of the target's turns the transformation lasts before reverting; without it, persists for the rest of combat."),
+            new("tracks", new EnumKind(["replace", "keep", "scale"]), false, "How tracks (such as hit points) transfer: \"replace\" adopts the new form's tracks (default), \"keep\" keeps current values, \"scale\" preserves the current/max ratio."),
+            new("keep_conditions", new BooleanKind(), false, "Whether existing conditions remain on the transformed combatant (default true)."),
+            To,
+        ],
+        """{ "op": "transform", "monster": "slime", "rounds": "4", "tracks": "replace" }""");
+
+    public static DefinitionType TimeStop { get; } = new(
+        "time_stop",
+        "Freezes other combatants in combat for a number of rounds so their turns and turn-based condition ticks are skipped without corrupting turn order.",
+        [
+            new("rounds", new ExpressionKind(ExprType.Number, ActionRoots), false, "Number of turn cycles time remains stopped (whole number >= 1). Required unless clear is true."),
+            new("affects", new EnumKind(["others", "enemies"]), false, "Who is frozen: everyone except the caster (\"others\", the default) or only opposing sides (\"enemies\")."),
+            new("clear", new BooleanKind(), false, "When true, ends an active time stop immediately (default false)."),
+        ],
+        """{ "op": "time_stop", "rounds": "2", "affects": "others" }""");
+
+    public static DefinitionType SetLighting { get; } = new(
+        "set_lighting",
+        "Applies or clears a global lighting override (for example magical darkness, eclipse, or bright illumination) in combat or exploration, with duration and save/load support.",
+        [
+            new("name", new TextKind(), false, "Optional label for combat/exploration logs and UI (for example \"Eclipse\")."),
+            new("ambient", new ExpressionKind(ExprType.Number, ActionRoots), false, "Ambient light level from 0 to 1."),
+            new("tint", new TextKind(), false, "Optional CSS hex color tint (for example \"#1a1030\")."),
+            new("darkness", new BooleanKind(), false, "When true, forces darkness (requiring light or infravision to see)."),
+            new("light_radius", new ExpressionKind(ExprType.Number, ActionRoots), false, "Optional visibility radius override in grid cells."),
+            new("sun", new ExpressionKind(ExprType.Number, ActionRoots), false, "Optional sun intensity override (for example 0 during an eclipse)."),
+            new("rounds", new ExpressionKind(ExprType.Number, ActionRoots), false, "Duration in combat rounds (combat only); omit to last until cleared or combat ends."),
+            new("duration_steps", new ExpressionKind(ExprType.Number, ActionRoots), false, "Duration in exploration steps (non-combat)."),
+            new("duration_ms", new ExpressionKind(ExprType.Number, ActionRoots), false, "Duration in game-clock milliseconds (non-combat)."),
+            new("clear", new BooleanKind(), false, "When true, removes any active global lighting override and restores normal lighting (default false)."),
+        ],
+        """{ "op": "set_lighting", "name": "Eclipse", "ambient": "0.05", "tint": "#1a1030", "darkness": true, "sun": "0", "rounds": "4" }""");
+
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

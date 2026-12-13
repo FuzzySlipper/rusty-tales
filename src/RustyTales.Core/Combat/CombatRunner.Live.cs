@@ -98,6 +98,7 @@ public sealed partial class CombatRunner
             return;
         }
 
+        InitializeOriginalSides();
         foreach (Combatant combatant in Everyone)
         {
             CheckDefeated(combatant);
@@ -186,12 +187,16 @@ public sealed partial class CombatRunner
                     : member.Creature.Conditions.Select(condition => condition.QualifiedId).ToList(),
                 member.Depth,
                 member.Board,
-                _evaluator.AllLocationDefenses(member.Creature, _combat))).ToList(),
+                _evaluator.AllLocationDefenses(member.Creature, _combat),
+                member.OriginalSide >= 0 ? member.OriginalSide : member.Side,
+                member.ActiveTransform?.TransformedMonsterId)).ToList(),
             _lastBehaviorTrace is null || !CollectBehaviorTraces ? null : _lastBehaviorTrace) with
         {
             BehaviorTraces = CollectBehaviorTraces ? _behaviorTraces.ToArray() : [],
             OpenedCells = _openedCells.ToArray(),
             ActiveFields = ObserveActiveFields(),
+            TimeStop = _timeStop,
+            Lighting = _combatLighting,
         };
     }
 
@@ -1731,6 +1736,13 @@ public sealed partial class CombatRunner
             return;
         }
 
+        if (IsFrozenByTimeStop(actor))
+        {
+            Record(new TurnSkippedFact(actor.DisplayName, "time stopped"), subject: actor);
+            FinishCurrentTurn();
+            return;
+        }
+
         _turnPrepared = true;
         if (!RolledByRound)
         {
@@ -1914,6 +1926,7 @@ public sealed partial class CombatRunner
     {
         RunDownedTurnsForLiveRound();
         TickCellFieldsAtRoundEnd();
+        TickCombatLightingAtRoundEnd();
         _roundOpen = false;
         _order = ElectiveInitiative ? [] : _order;
         _tookTurns.Clear();
@@ -1949,6 +1962,7 @@ public sealed partial class CombatRunner
             return;
         }
 
+        RevertPartyTemporaryEffectsOnCombatEnd();
         _pendingDecision = null;
         _turn = null;
         _activeActor = null;

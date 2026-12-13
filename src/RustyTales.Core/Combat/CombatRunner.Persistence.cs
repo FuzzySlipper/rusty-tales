@@ -48,6 +48,8 @@ public sealed partial class CombatRunner
             TriggerEventIds = _triggerEventIds.ToList(),
             NextFieldSequence = _nextFieldSequence,
             ActiveFields = CaptureActiveFields(),
+            TimeStop = _timeStop,
+            Lighting = _combatLighting,
             RandomScope = _dice.RandomScope,
             NextRandomKey = _dice.NextRandomKey,
             Facts = _facts.Select(fact => new CombatFactState(fact.Kind, fact.Describe(), fact.Rolls, fact.SubjectIds, fact.TargetIds)).ToList(),
@@ -212,6 +214,9 @@ public sealed partial class CombatRunner
         _triggerEventIds.Clear();
         _triggerEventIds.AddRange(state.TriggerEventIds);
         RestoreActiveFields(state);
+        _timeStop = state.TimeStop;
+        _combatLighting = state.Lighting;
+        InitializeOriginalSides();
         _pendingDecision = state.PendingDecision;
         _activeActor = FindSaved(members, state.ActiveActorId);
         _turn = _activeActor;
@@ -349,6 +354,21 @@ public sealed partial class CombatRunner
             Name = member.Name,
             MonsterId = member.Creature.Monster?.QualifiedId,
             Side = member.Side,
+            OriginalSide = member.OriginalSide >= 0 ? member.OriginalSide : member.Side,
+            OriginalController = member.OriginalController,
+            SideOverrideRounds = member.SideOverrideRounds,
+            SideOverrideAppliedThisTurn = member.SideOverrideAppliedThisTurn,
+            Transform = member.ActiveTransform is CombatTransformRecord activeTransform
+                ? new CombatTransformState(
+                    activeTransform.TransformedMonsterId,
+                    activeTransform.DisplayName,
+                    activeTransform.OriginalMonsterId,
+                    new Dictionary<string, decimal>(activeTransform.OriginalValues, StringComparer.Ordinal),
+                    new Dictionary<string, decimal?>(activeTransform.OriginalTrackMaximums, StringComparer.Ordinal),
+                    activeTransform.TracksMode,
+                    activeTransform.RemainingRounds,
+                    activeTransform.AppliedThisTurn)
+                : null,
             Group = member.Group,
             Row = member.Row,
             ExplicitRow = member.ExplicitRow,
@@ -419,6 +439,18 @@ public sealed partial class CombatRunner
         }
 
         member.Side = state.Side;
+        member.OriginalSide = state.OriginalSide ?? state.Side;
+        member.OriginalController = state.OriginalController;
+        member.SideOverrideRounds = state.SideOverrideRounds;
+        member.SideOverrideAppliedThisTurn = state.SideOverrideAppliedThisTurn;
+        if (state.Transform is CombatTransformState savedTransform)
+        {
+            RestoreTransformForCombatant(member, savedTransform);
+        }
+        else
+        {
+            member.ActiveTransform = null;
+        }
         member.Group = state.Group;
         member.Row = state.Row > 0 ? state.Row : 1;
         member.ExplicitRow = state.ExplicitRow;

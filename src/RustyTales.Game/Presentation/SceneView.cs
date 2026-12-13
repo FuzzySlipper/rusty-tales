@@ -287,12 +287,14 @@ internal sealed class SceneView : IDisposable
             return;
         }
 
+        CombatLightingState? combatLighting = null;
         if (session.Runner is CampaignRunner runner && session.Set is not null && session.Rules is RuleSet rules)
         {
             CampaignState state = runner.State;
             if (session.Screen == Screen.Combat && session.Combat is CombatObservation live && session.CombatMetadata is PendingCombatState pending)
             {
                 _showingCombat = true;
+                combatLighting = live.Lighting;
                 RustyTales.Core.Grids.ProjectedBattlefield? projected = runner.Fights.ProjectedBattlefieldFor(pending);
                 CombatField? field = CombatField.ForPending(rules, pending, projected);
                 string presentation = session.CombatPresentation(pending.Combat);
@@ -485,7 +487,15 @@ internal sealed class SceneView : IDisposable
 
         if (!_showingArea)
         {
-            _lights.ShowNeutral();
+            if (_showingCombat && combatLighting is not null)
+            {
+                _lights.ShowCombatLighting((float)(combatLighting.Ambient ?? (combatLighting.Darkness ? 0.05m : 0.65m)), combatLighting.Tint, combatLighting.Darkness);
+            }
+            else
+            {
+                _lights.ShowNeutral();
+            }
+
             StopPicture();
             _vignette.Stop();
             RetirePartyLeader();
@@ -1513,6 +1523,13 @@ internal sealed class SceneView : IDisposable
     /// </summary>
     private CombatLook? LiveLook(RuleSet rules, ModuleSet set, CampaignState state, PendingCombatState pending, CombatObservation observation, string id)
     {
+        CombatantObservation? observed = observation.Combatants.FirstOrDefault(member => member.Id == id);
+        if (observed?.TransformedMonsterId is string transformedId
+            && rules.Find(DefinitionTypes.Monster, transformedId, out _) is Definition transformedMonster)
+        {
+            return FigureFor(rules, set, transformedMonster);
+        }
+
         PendingCombatantSource? source = pending.Participants.FirstOrDefault(participant => participant.Id == id);
         if (source?.PartyIndex is int partyIndex && partyIndex < state.Party.Count)
         {
@@ -1521,7 +1538,6 @@ internal sealed class SceneView : IDisposable
                 : null;
         }
 
-        CombatantObservation? observed = observation.Combatants.FirstOrDefault(member => member.Id == id);
         Definition? kind = observed?.MonsterId is string summonedMonster
             ? rules.Find(DefinitionTypes.Monster, summonedMonster, out _)
             : LiveKind(rules, pending, id);

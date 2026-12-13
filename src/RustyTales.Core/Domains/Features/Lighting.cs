@@ -183,16 +183,34 @@ public sealed class Lighting(CampaignRunner runner)
     {
         Definition targetArea = area ?? State.Area;
         bool hasTorch = runner.PartyStatus.HasPartyTag("light");
+        GlobalLightingOverride? globalOverride = State.Features.LightingOverride;
         if (!targetArea.Json.TryGetProperty("lighting", out JsonElement lighting))
         {
+            if (globalOverride is null)
+            {
+                return new AreaLighting(
+                    HasLighting: false,
+                    Ambient: 1f,
+                    Tint: null,
+                    EffectiveRadius: 0,
+                    HasTorch: hasTorch,
+                    LineOfSight: false,
+                    VisibleCells: null);
+            }
+
+            float ovAmbient = globalOverride.Ambient ?? (globalOverride.Darkness ? 0.05f : 1f);
+            int ovRadius = globalOverride.LightRadius ?? 0;
+            IReadOnlySet<(int X, int Y)>? ovVisible = targetArea == State.Area && ovRadius > 0
+                ? ComputeVisibleCells(targetArea, ovRadius, los: true)
+                : null;
             return new AreaLighting(
-                HasLighting: false,
-                Ambient: 1f,
-                Tint: null,
-                EffectiveRadius: 0,
+                HasLighting: true,
+                Ambient: ovAmbient,
+                Tint: globalOverride.Tint,
+                EffectiveRadius: ovRadius,
                 HasTorch: hasTorch,
-                LineOfSight: false,
-                VisibleCells: null);
+                LineOfSight: ovRadius > 0,
+                VisibleCells: ovVisible);
         }
 
         float ambient = 1f;
@@ -232,6 +250,34 @@ public sealed class Lighting(CampaignRunner runner)
         }
 
         bool los = lighting.TryGetProperty("los", out JsonElement losEl) && losEl.GetBoolean();
+        AreaSun? areaSun = EvaluateSun(targetArea, lighting);
+        if (globalOverride is not null)
+        {
+            if (globalOverride.Ambient is float overrideAmbient)
+            {
+                ambient = overrideAmbient;
+            }
+            else if (globalOverride.Darkness)
+            {
+                ambient = Math.Min(ambient, 0.05f);
+            }
+
+            if (globalOverride.Tint is not null)
+            {
+                tint = globalOverride.Tint;
+            }
+
+            if (globalOverride.LightRadius is int overrideRadius)
+            {
+                effectiveRadius = overrideRadius;
+            }
+
+            if (globalOverride.Sun is float overrideSun)
+            {
+                areaSun = overrideSun <= 0f ? null : areaSun is not null ? areaSun with { Intensity = overrideSun } : null;
+            }
+        }
+
         IReadOnlySet<(int X, int Y)>? visibleCells = null;
         if (targetArea == State.Area && (los || effectiveRadius > 0))
         {
@@ -246,7 +292,7 @@ public sealed class Lighting(CampaignRunner runner)
             HasTorch: hasTorch,
             LineOfSight: los,
             VisibleCells: visibleCells,
-            Sun: EvaluateSun(targetArea, lighting),
+            Sun: areaSun,
             Carried: EvaluateCarried(targetArea, lighting));
     }
 

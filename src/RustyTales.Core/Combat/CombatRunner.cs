@@ -607,8 +607,12 @@ public sealed partial class CombatRunner
         }
 
         CountDown(combatant, atStart: false);
+        TickSideSwitchAtTurnEnd(combatant);
+        TickTransformAtTurnEnd(combatant);
+        TickTimeStopAtTurnEnd(combatant);
         combatant.AppliedThisTurn.Clear();
         CheckDefeated(combatant);
+        ClearTimeStopIfCasterDefeated();
     }
 
     /// <summary>
@@ -1782,6 +1786,30 @@ public sealed partial class CombatRunner
                 break;
             }
 
+            case "switch_side":
+            {
+                ApplySwitchSide(owner, operation, path, scope, actor, who, before);
+                break;
+            }
+
+            case "transform":
+            {
+                ApplyTransform(owner, operation, path, scope, actor, who, before);
+                break;
+            }
+
+            case "time_stop":
+            {
+                ApplyTimeStop(owner, operation, path, scope, actor, before);
+                break;
+            }
+
+            case "set_lighting":
+            {
+                ApplySetCombatLighting(owner, operation, path, scope, actor, before);
+                break;
+            }
+
             default:
             {
                 Definition condition = _rules.Reference(owner, $"{path}.condition");
@@ -2693,12 +2721,51 @@ public sealed partial class CombatRunner
         }
     }
 
-    private int StandingSides() => _sides.Count(side => side.Members.Any(member => !member.Defeated));
+    private int StandingSides()
+    {
+        HashSet<int> standing = [];
+        for (int sideIndex = 0; sideIndex < _sides.Count; sideIndex++)
+        {
+            foreach (Combatant member in _sides[sideIndex].Members)
+            {
+                if (member.Defeated)
+                {
+                    continue;
+                }
+
+                // Temporary charm keeps the combatant's original side standing so combat
+                // doesn't prematurely end before the charm expires; permanent mind control
+                // counts under its new side.
+                int effective = member.SideOverrideRounds is not null && member.OriginalSide >= 0
+                    ? member.OriginalSide
+                    : member.Side;
+                standing.Add(effective);
+            }
+        }
+
+        return standing.Count;
+    }
 
     private int? Winner()
     {
-        List<int> standing = Enumerable.Range(0, _sides.Count).Where(side => _sides[side].Members.Any(member => !member.Defeated)).ToList();
-        return standing.Count == 1 ? standing[0] : null;
+        HashSet<int> standing = [];
+        for (int sideIndex = 0; sideIndex < _sides.Count; sideIndex++)
+        {
+            foreach (Combatant member in _sides[sideIndex].Members)
+            {
+                if (member.Defeated)
+                {
+                    continue;
+                }
+
+                int effective = member.SideOverrideRounds is not null && member.OriginalSide >= 0
+                    ? member.OriginalSide
+                    : member.Side;
+                standing.Add(effective);
+            }
+        }
+
+        return standing.Count == 1 ? standing.First() : null;
     }
 
     private void Record(

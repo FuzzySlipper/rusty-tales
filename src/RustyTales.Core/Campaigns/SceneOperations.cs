@@ -267,6 +267,66 @@ public sealed class SceneOperations(CampaignRunner runner)
                     runner.RecordHistory(text, category, title, facts);
                     break;
                 }
+                case "set_lighting":
+                {
+                    bool clear = operation.TryGetProperty("clear", out JsonElement clearEl) && clearEl.GetBoolean();
+                    if (clear)
+                    {
+                        if (State.Features.LightingOverride is Domains.GlobalLightingOverride prev)
+                        {
+                            State.Features.LightingOverride = null;
+                            string label = string.IsNullOrWhiteSpace(prev.Name) ? "Magical lighting" : prev.Name;
+                            facts.Add(new TextFact($"{label} fades and normal light returns."));
+                        }
+
+                        break;
+                    }
+
+                    string? name = operation.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String
+                        ? nameEl.GetString()
+                        : null;
+                    float? ambient = operation.TryGetProperty("ambient", out _)
+                        ? Math.Clamp((float)CampaignRunner.Located(owner, $"{path}.ambient", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.ambient"), CurrentScope()).Number), 0f, 1f)
+                        : null;
+                    string? tint = operation.TryGetProperty("tint", out JsonElement tintEl) && tintEl.ValueKind == JsonValueKind.String
+                        ? tintEl.GetString()
+                        : null;
+                    bool darkness = operation.TryGetProperty("darkness", out JsonElement darkEl) && darkEl.GetBoolean();
+                    int? lightRadius = operation.TryGetProperty("light_radius", out _)
+                        ? Math.Max(0, (int)decimal.Truncate(CampaignRunner.Located(owner, $"{path}.light_radius", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.light_radius"), CurrentScope()).Number)))
+                        : null;
+                    float? sun = operation.TryGetProperty("sun", out _)
+                        ? Math.Max(0f, (float)CampaignRunner.Located(owner, $"{path}.sun", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.sun"), CurrentScope()).Number))
+                        : null;
+                    long? expiresStep = null;
+                    if (operation.TryGetProperty("duration_steps", out _))
+                    {
+                        long steps = (long)decimal.Truncate(CampaignRunner.Located(owner, $"{path}.duration_steps", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.duration_steps"), CurrentScope()).Number));
+                        if (steps > 0)
+                        {
+                            expiresStep = checked(State.ElapsedSteps + steps);
+                        }
+                    }
+                    else if (durationSteps is long spellSteps && spellSteps > 0)
+                    {
+                        expiresStep = checked(State.ElapsedSteps + spellSteps);
+                    }
+
+                    long? expiresMs = null;
+                    if (operation.TryGetProperty("duration_ms", out _))
+                    {
+                        long ms = (long)decimal.Truncate(CampaignRunner.Located(owner, $"{path}.duration_ms", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.duration_ms"), CurrentScope()).Number));
+                        if (ms > 0)
+                        {
+                            expiresMs = checked(State.Clock.ElapsedMs + ms);
+                        }
+                    }
+
+                    State.Features.LightingOverride = new Domains.GlobalLightingOverride(name, ambient, tint, darkness, lightRadius, sun, expiresStep, expiresMs);
+                    string effectLabel = string.IsNullOrWhiteSpace(name) ? "Lighting override" : name;
+                    facts.Add(new TextFact($"{effectLabel} takes effect."));
+                    break;
+                }
                 case "set_item_state":
                 {
                     if (item?.Copy is not ItemCopy held)

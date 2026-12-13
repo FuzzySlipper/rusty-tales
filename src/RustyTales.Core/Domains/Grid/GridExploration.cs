@@ -28,8 +28,10 @@ public sealed class GridExploration(CampaignRunner runner)
 
     private RuleSet Rules => runner.Rules;
 
-    /// <summary>Whether the party's current cell is pitch dark and no party member has a "light"-tagged condition or equipped item.</summary>
-    public bool IsDarkAtParty() => CellFlag(State.Area, State.X, State.Y, "darkness") && !runner.PartyStatus.HasPartyTag("light");
+    /// <summary>Whether the party's current cell is pitch dark (from cell flag or global lighting override) and no party member has a "light"-tagged condition or equipped item.</summary>
+    public bool IsDarkAtParty() =>
+        (State.Features.LightingOverride?.Darkness == true || CellFlag(State.Area, State.X, State.Y, "darkness"))
+        && !runner.PartyStatus.HasPartyTag("light");
 
     /// <summary>Whether the party's current cell is an anti-magic zone.</summary>
     public bool IsAntiMagicAtParty() => CellFlag(State.Area, State.X, State.Y, "antimagic");

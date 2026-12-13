@@ -53,6 +53,26 @@ public sealed class CombatItemCopy
     public ItemCopy ToItemCopy() => Copy;
 }
 
+/// <summary>Runtime backup kept on a <see cref="Combatant"/> while transformed into another monster definition.</summary>
+internal sealed class CombatTransformRecord
+{
+    public required string TransformedMonsterId { get; init; }
+
+    public required string DisplayName { get; init; }
+
+    public string? OriginalMonsterId { get; init; }
+
+    public required Dictionary<string, decimal> OriginalValues { get; init; }
+
+    public required Dictionary<string, decimal?> OriginalTrackMaximums { get; init; }
+
+    public required string TracksMode { get; init; }
+
+    public int? RemainingRounds { get; set; }
+
+    public bool AppliedThisTurn { get; set; }
+}
+
 /// <summary>A creature in a fight: its side, state for this combat, and the actions it can take.</summary>
 public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseOption> uses, string? id = null)
 {
@@ -80,6 +100,21 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
     public List<(Definition Reaction, UseOption Use)> Reactions { get; } = [];
 
     public int Side { get; set; }
+
+    /// <summary>Original side at the start of combat, kept stable while mind control / charm temporarily changes <see cref="Side"/>.</summary>
+    public int OriginalSide { get; internal set; } = -1;
+
+    /// <summary>Controller saved before a temporary side switch changed <see cref="Controller"/>.</summary>
+    public CombatControlMode? OriginalController { get; internal set; }
+
+    /// <summary>Turns left for a temporary side switch; null means no timed expiry.</summary>
+    public int? SideOverrideRounds { get; internal set; }
+
+    /// <summary>Whether the side switch was applied during this combatant's own current turn.</summary>
+    public bool SideOverrideAppliedThisTurn { get; internal set; }
+
+    /// <summary>Active polymorph/transformation snapshot when this combatant has been transformed mid-combat.</summary>
+    internal CombatTransformRecord? ActiveTransform { get; set; }
 
     /// <summary>Encounter group index on its side (0, 1, ...), synced to <see cref="Creature.Group"/>.</summary>
     public int Group
@@ -121,7 +156,9 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
     public bool Summoned { get; set; }
 
     /// <summary>Player-facing name: true name once identified, otherwise <see cref="UnknownName"/>.</summary>
-    public string DisplayName => Identified || string.IsNullOrWhiteSpace(UnknownName) ? Name : UnknownName;
+    public string DisplayName => ActiveTransform is { } transform
+        ? transform.DisplayName
+        : Identified || string.IsNullOrWhiteSpace(UnknownName) ? Name : UnknownName;
 
     /// <summary>Optional authored unknown name on a monster definition.</summary>
     public static string? MonsterUnknownName(Definition monster) =>
@@ -415,6 +452,29 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
         Uses.AddRange(rebuilt);
         Reactions.Clear();
         AddReactions(rules, Creature.ClassLevels.Keys.Concat(Creature.Features.Distinct()));
+    }
+
+    /// <summary>Replaces this combatant's uses and reactions with those of <paramref name="monster"/> plus combat-wide actions.</summary>
+    internal void ApplyMonsterUsesAndReactions(RuleSet rules, Definition combat, Definition monster)
+    {
+        List<UseOption> rebuilt = [];
+        if (monster.Json.TryGetProperty("spells", out JsonElement spells))
+        {
+            for (int index = 0; index < spells.GetArrayLength(); index++)
+            {
+                Definition spell = rules.Reference(monster, $"$.spells[{index}].spell");
+                rebuilt.AddRange(ReadUse(rules, spell, spell.Json.GetProperty("effect"), "$.effect", [])
+                    .Select(use => use with { Name = spell.Name, Spell = spell }));
+            }
+        }
+
+        rebuilt.AddRange(ReadUses(rules, monster, "$.actions", []));
+        rebuilt.AddRange(ReadUses(rules, combat, "$.actions", [])
+            .Where(common => !rebuilt.Any(own => own.Action == common.Action && own.Name == common.Name)));
+        Uses.Clear();
+        Uses.AddRange(rebuilt);
+        Reactions.Clear();
+        AddReactions(rules, [monster]);
     }
 
     private static List<UseOption> ReadItemCombatUse(RuleSet rules, CombatItemCopy copy) =>

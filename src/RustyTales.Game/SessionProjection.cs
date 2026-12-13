@@ -739,6 +739,27 @@ internal static partial class SessionProjection
             ["trackId"] = track.QualifiedId,
             ["phase"] = observation.Phase.ToString().ToLowerInvariant(),
             ["round"] = observation.Round,
+            ["timeStop"] = observation.TimeStop is CombatTimeStopState ts
+                ? new JsonObject
+                {
+                    ["actorId"] = ts.ActorId,
+                    ["actorSide"] = ts.ActorSide,
+                    ["remainingRounds"] = ts.RemainingRounds,
+                    ["affects"] = ts.Affects,
+                }
+                : null,
+            ["lighting"] = observation.Lighting is CombatLightingState cl
+                ? new JsonObject
+                {
+                    ["name"] = cl.Name,
+                    ["ambient"] = cl.Ambient,
+                    ["tint"] = cl.Tint,
+                    ["darkness"] = cl.Darkness,
+                    ["lightRadius"] = cl.LightRadius,
+                    ["sun"] = cl.Sun,
+                    ["remainingRounds"] = cl.RemainingRounds,
+                }
+                : null,
             ["activeActorId"] = highlightedActorId,
             ["decisionActorId"] = decisionActorId,
             ["turnActorId"] = turnActorId,
@@ -975,7 +996,7 @@ internal static partial class SessionProjection
         decimal? value = member.Tracks.TryGetValue(track.Id, out decimal? current)
             ? current
             : member.Tracks.TryGetValue(track.QualifiedId, out decimal? qualifiedCurrent) ? qualifiedCurrent : null;
-        string? monsterId = member.MonsterId ?? (hasMeta ? info.Member?.MonsterId : null);
+        string? monsterId = member.TransformedMonsterId ?? member.MonsterId ?? (hasMeta ? info.Member?.MonsterId : null);
         Definition? kind = monsterId is not null
             ? rules.Find(DefinitionTypes.Monster, monsterId, out _)
             : hasMeta && info.Member?.ClassId is string classId ? rules.Find(DefinitionTypes.Class, classId, out _) : null;
@@ -985,7 +1006,7 @@ internal static partial class SessionProjection
                 ? unknownIcon
                 : rules.Icons.TryGetValue(kind, out Definition? shown) ? shown : null;
         int? partyIndex = hasMeta ? info.Source.PartyIndex : null;
-        Character? partyCharacter = partyIndex is int pi && pi < session.Runner!.State.Party.Count
+        Character? partyCharacter = member.TransformedMonsterId is null && partyIndex is int pi && pi < session.Runner!.State.Party.Count
             ? session.Runner.State.Party[pi]
             : null;
         decimal? maxVital = hasMeta && info.Member?.Max is decimal maxNum ? maxNum : null;

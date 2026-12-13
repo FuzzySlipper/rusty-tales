@@ -430,12 +430,21 @@ internal sealed class FightSave(StateReadContext context)
                 CombatantState combatant = continuation.Combatants[index];
                 if (combatant is not null
                     && !string.IsNullOrWhiteSpace(combatant.Id)
-                    && sources.TryGetValue(combatant.Id, out PendingCombatantSource? source)
-                    && combatant.Side != source.Side)
+                    && sources.TryGetValue(combatant.Id, out PendingCombatantSource? source))
                 {
-                    Error(
-                        $"$.pending.continuation.Combatants[{index}].Side",
-                        $"Combatant '{combatant.Id}' has continuation side {combatant.Side}, but its participant source is on side {source.Side}.");
+                    int originalSide = combatant.OriginalSide ?? combatant.Side;
+                    if (originalSide != source.Side)
+                    {
+                        Error(
+                            $"$.pending.continuation.Combatants[{index}].Side",
+                            $"Combatant '{combatant.Id}' has continuation original side {originalSide}, but its participant source is on side {source.Side}.");
+                    }
+                    else if (combatant.Side is not (0 or 1))
+                    {
+                        Error(
+                            $"$.pending.continuation.Combatants[{index}].Side",
+                            $"Combatant '{combatant.Id}' has invalid active side {combatant.Side}.");
+                    }
                 }
             }
         }
@@ -583,6 +592,8 @@ internal sealed class FightSave(StateReadContext context)
 
         ValidateCombatants(continuation.Combatants, $"{root}.Combatants");
         ValidateActiveFields(continuation.ActiveFields, participantIds, $"{root}.ActiveFields");
+        ValidateTimeStop(continuation.TimeStop, participantIds, $"{root}.TimeStop");
+        ValidateCombatLighting(continuation.Lighting, $"{root}.Lighting");
         ValidateBehaviorContinuation(continuation, participantIds, root);
         ValidateDecision(continuation.PendingDecision, participantIds, $"{root}.PendingDecision");
         ValidateContinuationFrames(continuation, participantIds, root);
@@ -640,6 +651,43 @@ internal sealed class FightSave(StateReadContext context)
             {
                 Error($"{fieldAt}.SourceDefinitionId", $"Unknown field source definition '{field.SourceDefinitionId}'.");
             }
+        }
+    }
+
+    private void ValidateTimeStop(CombatTimeStopState? timeStop, IReadOnlySet<string> participantIds, string at)
+    {
+        if (timeStop is null)
+        {
+            return;
+        }
+
+        KnownParticipant(timeStop.ActorId, $"{at}.ActorId", participantIds);
+        if (timeStop.ActorSide is not (0 or 1))
+        {
+            Error($"{at}.ActorSide", "ActorSide must be 0 or 1.");
+        }
+
+        if (timeStop.RemainingRounds < 1)
+        {
+            Error($"{at}.RemainingRounds", "RemainingRounds must be at least 1.");
+        }
+    }
+
+    private void ValidateCombatLighting(CombatLightingState? lighting, string at)
+    {
+        if (lighting is null)
+        {
+            return;
+        }
+
+        if (lighting.RemainingRounds is int left && left < 1)
+        {
+            Error($"{at}.RemainingRounds", "RemainingRounds must be at least 1 when set.");
+        }
+
+        if (lighting.Ambient is decimal ambient && (ambient < 0m || ambient > 1m))
+        {
+            Error($"{at}.Ambient", "Ambient must be between 0 and 1.");
         }
     }
 
@@ -735,6 +783,30 @@ internal sealed class FightSave(StateReadContext context)
             if (!Enum.IsDefined(combatant.Controller))
             {
                 Error($"{combatantAt}.Controller", $"Controller value {(int)combatant.Controller} is not valid.");
+            }
+
+            if (combatant.OriginalSide is int origSide && origSide is not (0 or 1))
+            {
+                Error($"{combatantAt}.OriginalSide", "OriginalSide must be 0 or 1.");
+            }
+
+            if (combatant.SideOverrideRounds is int sideRounds && sideRounds < 1)
+            {
+                Error($"{combatantAt}.SideOverrideRounds", "SideOverrideRounds must be at least 1 when set.");
+            }
+
+            if (combatant.Transform is CombatTransformState transform)
+            {
+                ResolveReference(transform.TransformedMonsterId, $"{combatantAt}.Transform.TransformedMonsterId", DefinitionTypes.Monster);
+                if (transform.OriginalMonsterId is string origMonsterId)
+                {
+                    ResolveReference(origMonsterId, $"{combatantAt}.Transform.OriginalMonsterId", DefinitionTypes.Monster);
+                }
+
+                if (transform.RemainingRounds is int tRounds && tRounds < 1)
+                {
+                    Error($"{combatantAt}.Transform.RemainingRounds", "Transform RemainingRounds must be at least 1 when set.");
+                }
             }
 
             ValidateTrackMap(combatant.Tracks, $"{combatantAt}.Tracks");

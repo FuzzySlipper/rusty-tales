@@ -1,0 +1,532 @@
+using System.Text.Json;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
+
+namespace RustyTales.Core.Combat;
+
+/// <summary>
+/// Advanced combat spell semantics (#11686):
+/// side-switching (charm/mind control), creature transformation (polymorph/slime),
+/// time stop (turn freezing), and global combat lighting overrides (eclipse/darkness).
+/// </summary>
+public sealed partial class CombatRunner
+{
+    private CombatTimeStopState? _timeStop;
+    private CombatLightingState? _combatLighting;
+
+    private void InitializeOriginalSides()
+    {
+        foreach (Combatant member in Everyone)
+        {
+            if (member.OriginalSide < 0)
+            {
+                member.OriginalSide = member.Side;
+            }
+        }
+    }
+
+    private void ApplySwitchSide(Definition owner, JsonElement operation, string path, Scope scope, Combatant actor, Combatant who, int before)
+    {
+        if (who.Defeated)
+        {
+            return;
+        }
+
+        if (who.OriginalSide < 0)
+        {
+            who.OriginalSide = who.Side;
+        }
+
+        string sideMode = operation.TryGetProperty("side", out JsonElement sideEl) && sideEl.ValueKind == JsonValueKind.String
+            ? sideEl.GetString()!
+            : "actor";
+
+        if (sideMode == "original")
+        {
+            RevertSideSwitch(who, before, actor);
+            return;
+        }
+
+        int newSide = sideMode == "opposite"
+            ? (who.Side == 0 ? 1 : 0)
+            : actor.Side;
+
+        int? rounds = null;
+        if (operation.TryGetProperty("rounds", out _))
+        {
+            int evaluated = (int)decimal.Truncate(Number(owner, $"{path}.rounds", scope));
+            if (evaluated <= 0)
+            {
+                return;
+            }
+
+            rounds = evaluated;
+        }
+
+        if (who.Side == who.OriginalSide && who.OriginalController is null)
+        {
+            who.OriginalController = who.Controller;
+        }
+
+        string controllerMode = operation.TryGetProperty("controller", out JsonElement ctrlEl) && ctrlEl.ValueKind == JsonValueKind.String
+            ? ctrlEl.GetString()!
+            : "automatic";
+
+        who.Side = newSide;
+        who.SideOverrideRounds = newSide == who.OriginalSide ? null : rounds;
+        who.SideOverrideAppliedThisTurn = newSide != who.OriginalSide && ReferenceEquals(who, _activeActor);
+
+        if (newSide != who.OriginalSide)
+        {
+            who.Controller = controllerMode switch
+            {
+                "manual" => CombatControlMode.Manual,
+                "inherit" => who.Controller,
+                _ => CombatControlMode.Automatic,
+            };
+        }
+        else if (who.OriginalController is CombatControlMode restored)
+        {
+            who.Controller = restored;
+            who.OriginalController = null;
+        }
+
+        Record(new SideSwitchedFact(who.DisplayName, newSide, who.SideOverrideRounds, Reverted: newSide == who.OriginalSide), before, actor, [who]);
+    }
+
+    private void RevertSideSwitch(Combatant who, int? before = null, Combatant? source = null)
+    {
+        if (who.OriginalSide < 0 || (who.Side == who.OriginalSide && who.SideOverrideRounds is null))
+        {
+            return;
+        }
+
+        who.Side = who.OriginalSide;
+        who.SideOverrideRounds = null;
+        who.SideOverrideAppliedThisTurn = false;
+        if (who.OriginalController is CombatControlMode restored)
+        {
+            who.Controller = restored;
+            who.OriginalController = null;
+        }
+
+        Record(new SideSwitchedFact(who.DisplayName, who.Side, null, Reverted: true), before, source ?? who, [who]);
+    }
+
+    private void TickSideSwitchAtTurnEnd(Combatant who)
+    {
+        if (who.SideOverrideRounds is not int left)
+        {
+            who.SideOverrideAppliedThisTurn = false;
+            return;
+        }
+
+        if (who.SideOverrideAppliedThisTurn)
+        {
+            who.SideOverrideAppliedThisTurn = false;
+            return;
+        }
+
+        left--;
+        if (left > 0)
+        {
+            who.SideOverrideRounds = left;
+            return;
+        }
+
+        RevertSideSwitch(who);
+    }
+
+    private void ApplyTransform(Definition owner, JsonElement operation, string path, Scope scope, Combatant actor, Combatant who, int before)
+    {
+        if (who.Defeated)
+        {
+            return;
+        }
+
+        bool revert = operation.TryGetProperty("revert", out JsonElement revertEl) && revertEl.GetBoolean();
+        if (revert)
+        {
+            RevertTransform(who, before, actor);
+            return;
+        }
+
+        if (!operation.TryGetProperty("monster", out _))
+        {
+            return;
+        }
+
+        Definition monster = _rules.Reference(owner, $"{path}.monster");
+        string tracksMode = operation.TryGetProperty("tracks", out JsonElement tracksEl) && tracksEl.ValueKind == JsonValueKind.String
+            ? tracksEl.GetString()!
+            : "replace";
+        bool keepConditions = !operation.TryGetProperty("keep_conditions", out JsonElement keepEl) || keepEl.GetBoolean();
+
+        int? rounds = null;
+        if (operation.TryGetProperty("rounds", out _))
+        {
+            int evaluated = (int)decimal.Truncate(Number(owner, $"{path}.rounds", scope));
+            if (evaluated <= 0)
+            {
+                return;
+            }
+
+            rounds = evaluated;
+        }
+
+        string? originalMonsterId = who.ActiveTransform is not null
+            ? who.ActiveTransform.OriginalMonsterId
+            : who.Creature.Monster?.QualifiedId;
+        Dictionary<string, decimal> originalValues = who.ActiveTransform is not null
+            ? who.ActiveTransform.OriginalValues
+            : new Dictionary<string, decimal>(who.Creature.Values, StringComparer.Ordinal);
+        Dictionary<string, decimal?> originalTrackMaximums = who.ActiveTransform is not null
+            ? who.ActiveTransform.OriginalTrackMaximums
+            : who.Creature.Tracks.ToDictionary(entry => entry.Key, entry => entry.Value.Max, StringComparer.Ordinal);
+
+        string previousDisplayName = who.DisplayName;
+
+        // Swap monster definition and stats.
+        who.Creature.Monster = monster;
+        if (monster.Json.TryGetProperty("stats", out JsonElement statsEl) && statsEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty stat in statsEl.EnumerateObject())
+            {
+                if (stat.Value.ValueKind == JsonValueKind.Number)
+                {
+                    who.Creature.Values[stat.Name] = stat.Value.GetDecimal();
+                }
+            }
+        }
+
+        // Apply monster tracks per tracksMode ("replace" | "keep" | "scale").
+        if (monster.Json.TryGetProperty("tracks", out JsonElement tracksJson) && tracksJson.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty entry in tracksJson.EnumerateObject())
+            {
+                Definition track = _rules.Reference(monster, $"$.tracks.{entry.Name}");
+                decimal oldCurrent = _evaluator.TrackCurrent(who.Creature, track);
+                decimal oldMax = _evaluator.TrackMax(who.Creature, track);
+                decimal newMax = _evaluator.Evaluate(_rules.Expression(monster, $"$.tracks.{entry.Name}"), who.Creature, null).Number;
+                TrackValue trackVal = who.Creature.Track(track.Id);
+                trackVal.Max = newMax;
+                trackVal.Current = tracksMode switch
+                {
+                    "keep" => Math.Min(oldCurrent, newMax),
+                    "scale" => oldMax > 0 ? Math.Clamp(Math.Round((oldCurrent / oldMax) * newMax, 0, MidpointRounding.AwayFromZero), 0, newMax) : newMax,
+                    _ => newMax,
+                };
+            }
+        }
+
+        if (!keepConditions)
+        {
+            who.Creature.Conditions.Clear();
+            who.ConditionRounds.Clear();
+            who.Creature.ConditionValues.Clear();
+        }
+
+        who.ApplyMonsterUsesAndReactions(_rules, _combat, monster);
+        who.ActiveTransform = new CombatTransformRecord
+        {
+            TransformedMonsterId = monster.QualifiedId,
+            DisplayName = monster.Name,
+            OriginalMonsterId = originalMonsterId,
+            OriginalValues = originalValues,
+            OriginalTrackMaximums = originalTrackMaximums,
+            TracksMode = tracksMode,
+            RemainingRounds = rounds,
+            AppliedThisTurn = ReferenceEquals(who, _activeActor),
+        };
+
+        Record(new TransformedFact(previousDisplayName, monster.Name, rounds, Reverted: false), before, actor, [who]);
+        CheckDefeated(who);
+    }
+
+    private void RevertTransform(Combatant who, int? before = null, Combatant? source = null, bool recordFact = true)
+    {
+        if (who.ActiveTransform is not CombatTransformRecord active)
+        {
+            return;
+        }
+
+        string formName = active.DisplayName;
+        who.ActiveTransform = null;
+
+        Definition? originalMonster = active.OriginalMonsterId is string origId
+            ? _rules.Find(DefinitionTypes.Monster, origId, out _)
+            : null;
+        who.Creature.Monster = originalMonster;
+
+        who.Creature.Values.Clear();
+        foreach ((string key, decimal value) in active.OriginalValues)
+        {
+            who.Creature.Values[key] = value;
+        }
+
+        foreach ((string trackId, decimal? origMax) in active.OriginalTrackMaximums)
+        {
+            TrackValue trackVal = who.Creature.Track(trackId);
+            decimal? currentBefore = trackVal.Current;
+            decimal? maxBefore = trackVal.Max;
+            trackVal.Max = origMax;
+            if (currentBefore is decimal cur && origMax is decimal restoredMax)
+            {
+                if (active.TracksMode == "scale" && maxBefore is decimal prevMax && prevMax > 0)
+                {
+                    trackVal.Current = Math.Clamp(Math.Round((cur / prevMax) * restoredMax, 0, MidpointRounding.AwayFromZero), 0, restoredMax);
+                }
+                else if (cur > restoredMax)
+                {
+                    trackVal.Current = restoredMax;
+                }
+            }
+        }
+
+        if (originalMonster is not null)
+        {
+            who.ApplyMonsterUsesAndReactions(_rules, _combat, originalMonster);
+        }
+        else
+        {
+            who.RefreshUsesAndReactions(_rules, _combat);
+        }
+
+        if (recordFact)
+        {
+            Record(new TransformedFact(who.DisplayName, formName, null, Reverted: true), before, source ?? who, [who]);
+        }
+    }
+
+    private void TickTransformAtTurnEnd(Combatant who)
+    {
+        if (who.ActiveTransform is not { RemainingRounds: int left } active)
+        {
+            if (who.ActiveTransform is not null)
+            {
+                who.ActiveTransform.AppliedThisTurn = false;
+            }
+
+            return;
+        }
+
+        if (active.AppliedThisTurn)
+        {
+            active.AppliedThisTurn = false;
+            return;
+        }
+
+        left--;
+        if (left > 0)
+        {
+            active.RemainingRounds = left;
+            return;
+        }
+
+        RevertTransform(who);
+    }
+
+    private void RestoreTransformForCombatant(Combatant member, CombatTransformState saved)
+    {
+        Definition? monster = _rules.Find(DefinitionTypes.Monster, saved.TransformedMonsterId, out _);
+        if (monster is null)
+        {
+            return;
+        }
+
+        member.Creature.Monster = monster;
+        member.ApplyMonsterUsesAndReactions(_rules, _combat, monster);
+        member.ActiveTransform = new CombatTransformRecord
+        {
+            TransformedMonsterId = saved.TransformedMonsterId,
+            DisplayName = saved.DisplayName,
+            OriginalMonsterId = saved.OriginalMonsterId,
+            OriginalValues = new Dictionary<string, decimal>(saved.OriginalValues, StringComparer.Ordinal),
+            OriginalTrackMaximums = new Dictionary<string, decimal?>(saved.OriginalTrackMaximums, StringComparer.Ordinal),
+            TracksMode = saved.TracksMode,
+            RemainingRounds = saved.RemainingRounds,
+            AppliedThisTurn = saved.AppliedThisTurn,
+        };
+    }
+
+    private void ApplyTimeStop(Definition owner, JsonElement operation, string path, Scope scope, Combatant actor, int before)
+    {
+        bool clear = operation.TryGetProperty("clear", out JsonElement clearEl) && clearEl.GetBoolean();
+        if (clear)
+        {
+            if (_timeStop is not null)
+            {
+                _timeStop = null;
+                Record(new TimeStopFact(actor.DisplayName, null, null, Active: false), before, actor);
+            }
+
+            return;
+        }
+
+        int rounds = operation.TryGetProperty("rounds", out _)
+            ? (int)decimal.Truncate(Number(owner, $"{path}.rounds", scope))
+            : 1;
+        if (rounds < 1)
+        {
+            return;
+        }
+
+        string affects = operation.TryGetProperty("affects", out JsonElement affectsEl) && affectsEl.ValueKind == JsonValueKind.String
+            ? affectsEl.GetString()!
+            : "others";
+
+        _timeStop = new CombatTimeStopState(
+            actor.Id,
+            actor.Side,
+            rounds,
+            affects,
+            AppliedThisTurn: ReferenceEquals(actor, _activeActor));
+        Record(new TimeStopFact(actor.DisplayName, rounds, affects, Active: true), before, actor);
+    }
+
+    private bool IsFrozenByTimeStop(Combatant actor)
+    {
+        if (_timeStop is null)
+        {
+            return false;
+        }
+
+        return _timeStop.Affects switch
+        {
+            "enemies" => actor.Side != _timeStop.ActorSide,
+            _ => !string.Equals(actor.Id, _timeStop.ActorId, StringComparison.Ordinal),
+        };
+    }
+
+    private void TickTimeStopAtTurnEnd(Combatant actor)
+    {
+        if (_timeStop is null || !string.Equals(actor.Id, _timeStop.ActorId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (_timeStop.AppliedThisTurn)
+        {
+            _timeStop = _timeStop with { AppliedThisTurn = false };
+            return;
+        }
+
+        int left = _timeStop.RemainingRounds - 1;
+        if (left > 0)
+        {
+            _timeStop = _timeStop with { RemainingRounds = left };
+            return;
+        }
+
+        _timeStop = null;
+        Record(new TimeStopFact(actor.DisplayName, null, null, Active: false), subject: actor);
+    }
+
+    private void ClearTimeStopIfCasterDefeated()
+    {
+        if (_timeStop is null)
+        {
+            return;
+        }
+
+        Combatant? caster = Find(_timeStop.ActorId);
+        if (caster is null || caster.Defeated)
+        {
+            _timeStop = null;
+            Record(new TimeStopFact(caster?.DisplayName, null, null, Active: false));
+        }
+    }
+
+    private void ApplySetCombatLighting(Definition owner, JsonElement operation, string path, Scope scope, Combatant actor, int before)
+    {
+        bool clear = operation.TryGetProperty("clear", out JsonElement clearEl) && clearEl.GetBoolean();
+        if (clear)
+        {
+            if (_combatLighting is CombatLightingState prev)
+            {
+                _combatLighting = null;
+                Record(new CombatLightingFact(prev.Name, Active: false, null), before, actor);
+            }
+
+            return;
+        }
+
+        string? name = operation.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String
+            ? nameEl.GetString()
+            : null;
+        decimal? ambient = operation.TryGetProperty("ambient", out _)
+            ? Math.Clamp(Number(owner, $"{path}.ambient", scope), 0m, 1m)
+            : null;
+        string? tint = operation.TryGetProperty("tint", out JsonElement tintEl) && tintEl.ValueKind == JsonValueKind.String
+            ? tintEl.GetString()
+            : null;
+        bool darkness = operation.TryGetProperty("darkness", out JsonElement darkEl) && darkEl.GetBoolean();
+        int? lightRadius = operation.TryGetProperty("light_radius", out _)
+            ? Math.Max(0, (int)decimal.Truncate(Number(owner, $"{path}.light_radius", scope)))
+            : null;
+        decimal? sun = operation.TryGetProperty("sun", out _)
+            ? Math.Max(0m, Number(owner, $"{path}.sun", scope))
+            : null;
+        int? rounds = null;
+        if (operation.TryGetProperty("rounds", out _))
+        {
+            int evaluated = (int)decimal.Truncate(Number(owner, $"{path}.rounds", scope));
+            if (evaluated < 1)
+            {
+                return;
+            }
+
+            rounds = evaluated;
+        }
+
+        _combatLighting = new CombatLightingState(name, ambient, tint, darkness, lightRadius, sun, rounds, _round);
+        Record(new CombatLightingFact(name, Active: true, rounds), before, actor);
+    }
+
+    private void TickCombatLightingAtRoundEnd()
+    {
+        if (_combatLighting is not { RemainingRounds: int left } lighting)
+        {
+            return;
+        }
+
+        if (lighting.AppliedRound >= _round)
+        {
+            return;
+        }
+
+        left--;
+        if (left > 0)
+        {
+            _combatLighting = lighting with { RemainingRounds = left };
+            return;
+        }
+
+        _combatLighting = null;
+        Record(new CombatLightingFact(lighting.Name, Active: false, null));
+    }
+
+    private void RevertPartyTemporaryEffectsOnCombatEnd()
+    {
+        foreach (Combatant member in _sides[0].Members)
+        {
+            if (member.ActiveTransform is not null)
+            {
+                RevertTransform(member, recordFact: false);
+            }
+
+            if (member.OriginalSide >= 0 && member.Side != member.OriginalSide)
+            {
+                member.Side = member.OriginalSide;
+                member.SideOverrideRounds = null;
+                member.SideOverrideAppliedThisTurn = false;
+                if (member.OriginalController is CombatControlMode restored)
+                {
+                    member.Controller = restored;
+                    member.OriginalController = null;
+                }
+            }
+        }
+    }
+}

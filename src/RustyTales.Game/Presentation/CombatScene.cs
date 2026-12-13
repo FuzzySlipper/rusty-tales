@@ -380,7 +380,7 @@ public sealed class CombatScene : IDisposable
         RuleSet? rules = null,
         ModuleSet? set = null)
     {
-        string rosterSignature = string.Join(",", observation.Combatants.Select(member => $"{member.Id}:{(member.Identified ? 1 : 0)}:{member.Row}"));
+        string rosterSignature = string.Join(",", observation.Combatants.Select(member => $"{member.Id}:{(member.Identified ? 1 : 0)}:{member.Row}:{member.Side}:{member.MonsterId ?? ""}"));
         string openedSignature = string.Join(",", observation.OpenedCells.OrderBy(c => c.X).ThenBy(c => c.Y).Select(c => $"{c.X}:{c.Y}"));
         string sceneKey = $"{fightKey}@{presentation}#{rosterSignature}@{openedSignature}";
         if (sceneKey != _fightKey)

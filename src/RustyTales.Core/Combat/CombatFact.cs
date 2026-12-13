@@ -371,6 +371,52 @@ public sealed record CellFieldExpiredFact(string FieldId, string FieldKind, stri
     public override string Describe() => $"{FieldName} fades away.";
 }
 
+/// <summary>A combatant switched allegiance (charm/mind control) or reverted to its original side.</summary>
+public sealed record SideSwitchedFact(string Who, int NewSide, int? Rounds, bool Reverted) : CombatFact
+{
+    public override string Kind => "side_switched";
+
+    public override string Describe() => Reverted
+        ? $"{Who} shakes off mind control and returns to side {NewSide}."
+        : Rounds is int duration
+            ? $"{Who} switches to side {NewSide} for {duration} turn{(duration == 1 ? "" : "s")}."
+            : $"{Who} switches to side {NewSide}.";
+}
+
+/// <summary>A combatant transformed into another monster definition or reverted to its original form.</summary>
+public sealed record TransformedFact(string Who, string FormName, int? Rounds, bool Reverted) : CombatFact
+{
+    public override string Kind => "transformed";
+
+    public override string Describe() => Reverted
+        ? $"{Who} reverts to its true form."
+        : Rounds is int duration
+            ? $"{Who} transforms into {FormName} for {duration} turn{(duration == 1 ? "" : "s")}."
+            : $"{Who} transforms into {FormName}.";
+}
+
+/// <summary>Time was stopped or resumed during combat.</summary>
+public sealed record TimeStopFact(string? Actor, int? Rounds, string? Affects, bool Active) : CombatFact
+{
+    public override string Kind => "time_stop";
+
+    public override string Describe() => !Active
+        ? "Time resumes its normal flow."
+        : $"{Actor} stops time for {Rounds} round{(Rounds == 1 ? "" : "s")}.";
+}
+
+/// <summary>Global battlefield lighting changed or was restored.</summary>
+public sealed record CombatLightingFact(string? Name, bool Active, int? Rounds) : CombatFact
+{
+    public override string Kind => "combat_lighting";
+
+    public override string Describe() => !Active
+        ? $"{(string.IsNullOrWhiteSpace(Name) ? "Magical lighting" : Name)} fades and normal light returns."
+        : Rounds is int duration
+            ? $"{(string.IsNullOrWhiteSpace(Name) ? "Lighting override" : Name)} takes effect for {duration} round{(duration == 1 ? "" : "s")}."
+            : $"{(string.IsNullOrWhiteSpace(Name) ? "Lighting override" : Name)} takes effect.";
+}
+
 public sealed record EndFact(string? Winner, int Rounds) : CombatFact
 {
     public override string Kind => "end";

@@ -288,7 +288,43 @@ public sealed record CombatObservation(
 
     /// <summary>Active persistent combat fields placed on grid cells.</summary>
     public IReadOnlyList<CellFieldObservation> ActiveFields { get; init; } = [];
+
+    /// <summary>Active time-stop state freezing other combatants, or null when time flows normally.</summary>
+    public CombatTimeStopState? TimeStop { get; init; }
+
+    /// <summary>Active global lighting override (for example Eclipse), or null under normal lighting.</summary>
+    public CombatLightingState? Lighting { get; init; }
 }
+
+/// <summary>Serializable snapshot of an active combat time stop.</summary>
+public sealed record CombatTimeStopState(
+    string ActorId,
+    int ActorSide,
+    int RemainingRounds,
+    string Affects,
+    bool AppliedThisTurn = false);
+
+/// <summary>Serializable snapshot of a global combat lighting override.</summary>
+public sealed record CombatLightingState(
+    string? Name,
+    decimal? Ambient,
+    string? Tint,
+    bool Darkness,
+    int? LightRadius,
+    decimal? Sun,
+    int? RemainingRounds,
+    int AppliedRound);
+
+/// <summary>Serializable snapshot of an active mid-combat transformation on one combatant.</summary>
+public sealed record CombatTransformState(
+    string TransformedMonsterId,
+    string DisplayName,
+    string? OriginalMonsterId,
+    Dictionary<string, decimal> OriginalValues,
+    Dictionary<string, decimal?> OriginalTrackMaximums,
+    string TracksMode,
+    int? RemainingRounds,
+    bool AppliedThisTurn = false);
 
 /// <summary>Read-only projection of one active persistent combat field on the tactical grid.</summary>
 public sealed record CellFieldObservation(
@@ -360,7 +396,9 @@ public sealed record CombatantObservation(
     IReadOnlyList<string>? Conditions = null,
     int Depth = 0,
     (int X, int Y)? Board = null,
-    IReadOnlyDictionary<string, decimal>? LocationDefense = null);
+    IReadOnlyDictionary<string, decimal>? LocationDefense = null,
+    int? OriginalSide = null,
+    string? TransformedMonsterId = null);
 
 /// <summary>A command submitted to the one live combat owner.</summary>
 public abstract record CombatCommand
@@ -547,6 +585,12 @@ public sealed class CombatContinuationState
     /// <summary>Active persistent combat fields currently on the battlefield.</summary>
     public List<ActiveCellFieldState> ActiveFields { get; set; } = [];
 
+    /// <summary>Active combat time-stop state, or null when time flows normally.</summary>
+    public CombatTimeStopState? TimeStop { get; set; }
+
+    /// <summary>Active global combat lighting override, or null under normal lighting.</summary>
+    public CombatLightingState? Lighting { get; set; }
+
     public List<CombatantState> Combatants { get; set; } = [];
 
     public static string ToJson(CombatContinuationState state)
@@ -575,6 +619,16 @@ public sealed class CombatantState
     public string? MonsterId { get; set; }
 
     public int Side { get; set; }
+
+    public int? OriginalSide { get; set; }
+
+    public CombatControlMode? OriginalController { get; set; }
+
+    public int? SideOverrideRounds { get; set; }
+
+    public bool SideOverrideAppliedThisTurn { get; set; }
+
+    public CombatTransformState? Transform { get; set; }
 
     public int Group { get; set; }
 

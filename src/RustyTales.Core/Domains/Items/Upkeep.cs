@@ -50,6 +50,20 @@ public sealed class Upkeep(CampaignRunner runner)
 
             ExpireCharacterStepConditions(character, member, facts);
         }
+
+        ExpireFeatureTimers(facts);
+    }
+
+    internal void ExpireFeatureTimers(List<PlayFact> facts)
+    {
+        if (State.Features.LightingOverride is GlobalLightingOverride lighting
+            && ((lighting.ExpiresAtStep is long expStep && expStep <= State.ElapsedSteps)
+                || (lighting.ExpiresAtMs is long expMs && expMs <= State.Clock.ElapsedMs)))
+        {
+            State.Features.LightingOverride = null;
+            string label = string.IsNullOrWhiteSpace(lighting.Name) ? "Magical lighting" : lighting.Name;
+            facts.Add(new TextFact($"{label} fades and normal light returns."));
+        }
     }
 
     private void ExpireCharacterStepConditions(Character character, int? member, List<PlayFact> facts)

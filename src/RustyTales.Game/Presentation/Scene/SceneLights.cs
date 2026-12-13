@@ -118,6 +118,38 @@ public sealed class SceneLights : IDisposable
     /// <summary>Stationary point lights currently active inside the Engine's distance budget.</summary>
     public IReadOnlyList<AreaPointLight> ActiveStationaryLights => _selectedPointLights;
 
+    /// <summary>Applies a global combat lighting override (for example magical darkness or eclipse).</summary>
+    public void ShowCombatLighting(float ambient, string? tint, bool dark)
+    {
+        if (dark)
+        {
+            Fill(0.02f, 1.0f, FillSky, FillGround);
+            Key(0.08f);
+        }
+        else
+        {
+            float clamped = Math.Clamp(ambient, 0f, 1f);
+            Vector3 skyColor = FillSky;
+            Vector3 groundColor = FillGround;
+            if (AreaMaterials.TryParseHexColor(tint, out Vector3 parsedTint))
+            {
+                skyColor = parsedTint;
+                groundColor = parsedTint * 0.85f;
+            }
+
+            Fill(0.02f + (MathF.Pow(clamped, 1.6f) * 0.63f), 0.14f + (clamped * 0.86f), skyColor, groundColor, clamped);
+            Key(clamped);
+        }
+
+        Sun(null, dark: dark);
+        Sky(null, null, null, null, dark: true, overhead: true);
+        Daylight = false;
+        _carriedLight = null;
+        Carry(false, Vector3.Zero);
+        _areaPointLights = [];
+        ClearStationaryLights();
+    }
+
     /// <summary>Lights a scene that isn't an area (combat, the title, the paperdoll on its own): the neutral fill, no sun, no torch, the dark background.</summary>
     public void ShowNeutral()
     {
