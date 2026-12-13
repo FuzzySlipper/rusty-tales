@@ -354,7 +354,7 @@ public sealed partial class CombatRunner
             Name = member.Name,
             MonsterId = member.Creature.Monster?.QualifiedId,
             Side = member.Side,
-            OriginalSide = member.OriginalSide >= 0 ? member.OriginalSide : member.Side,
+            OriginalSide = member.OriginalSide >= 0 && member.OriginalSide != member.Side ? member.OriginalSide : null,
             OriginalController = member.OriginalController,
             SideOverrideRounds = member.SideOverrideRounds,
             SideOverrideAppliedThisTurn = member.SideOverrideAppliedThisTurn,

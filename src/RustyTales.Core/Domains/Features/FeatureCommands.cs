@@ -27,6 +27,7 @@ internal static class FeatureCommands
         new TakeCommand("grab"),
         new ThrowCommand(),
         new MapCommand(),
+        new EyeCommand(),
     ];
 
     /// <summary>The words as one command, as the area-object parser reads it.</summary>
@@ -245,6 +246,129 @@ internal static class FeatureCommands
             {
                 string renderedMap = lighting.RenderPlayerMap();
                 context.Emit(new TextFact(string.IsNullOrEmpty(renderedMap) ? "It is too dark to read the map." : renderedMap.TrimEnd('\n')));
+            }
+        }
+    }
+
+    private sealed class EyeCommand : Command<IReadOnlyList<string>>
+    {
+        public override string Verb => "eye";
+
+        public override IReadOnlyList<string> Syntax => ["eye", "eye <direction>", "eye <x> <y>", "eye <area> <x> <y>", "eye dismiss"];
+
+        public override string Description => "Steers, inspects from, or dismisses an active remote-view (Wizard Eye) without moving the party.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out IReadOnlyList<string> payload)
+        {
+            payload = words.Skip(1).ToArray();
+            return words.Count is >= 1 and <= 4;
+        }
+
+        public override void Run(DomainContext context, IReadOnlyList<string> args)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignRunner runner = campaign.Runner;
+            CampaignState state = campaign.Campaign;
+            FeatureState features = state.Features;
+
+            if (features.RemoteView is not RemoteViewState remote)
+            {
+                campaign.FactSink.Add(new RefusedFact("no remote view is active."));
+                return;
+            }
+
+            if (args.Count == 0)
+            {
+                campaign.FactSink.Add(runner.Grid.Look());
+                return;
+            }
+
+            if (args.Count == 1 && args[0].ToLowerInvariant() is "dismiss" or "end" or "close" or "off")
+            {
+                features.RemoteView = null;
+                campaign.FactSink.Add(new TextFact("The remote view fades and your sight returns to the party."));
+                campaign.FactSink.Add(runner.Grid.Look());
+                return;
+            }
+
+            Definition? currentEyeArea = runner.Rules.Find(DefinitionTypes.Area, remote.AreaId, out _);
+            if (currentEyeArea is null)
+            {
+                features.RemoteView = null;
+                campaign.FactSink.Add(new RefusedFact("the remote view target area is no longer available."));
+                return;
+            }
+
+            Definition targetArea = currentEyeArea;
+            int nextX = remote.X;
+            int nextY = remote.Y;
+            Facing nextFacing = remote.Facing;
+
+            if (args.Count == 1 && Facings.TryParse(args[0], out Facing dir))
+            {
+                nextFacing = dir;
+                (int dx, int dy) = dir switch
+                {
+                    Facing.North => (0, -1),
+                    Facing.East => (1, 0),
+                    Facing.South => (0, 1),
+                    _ => (-1, 0),
+                };
+                nextX = remote.X + dx;
+                nextY = remote.Y + dy;
+            }
+            else if (args.Count == 2 && int.TryParse(args[0], out int tx) && int.TryParse(args[1], out int ty))
+            {
+                nextX = tx;
+                nextY = ty;
+            }
+            else if (args.Count == 3
+                && runner.Rules.Find(DefinitionTypes.Area, args[0], out _) is Definition namedArea
+                && int.TryParse(args[1], out int ax)
+                && int.TryParse(args[2], out int ay))
+            {
+                targetArea = namedArea;
+                nextX = ax;
+                nextY = ay;
+            }
+            else
+            {
+                campaign.FactSink.Add(new RefusedFact("usage: eye [north|south|east|west | <x> <y> | <area> <x> <y> | dismiss]."));
+                return;
+            }
+
+            AreaMap map = runner.Grid.Map(targetArea);
+            if (!map.Contains(nextX, nextY))
+            {
+                campaign.FactSink.Add(new RefusedFact($"({nextX}, {nextY}) is outside {targetArea.Name}."));
+                return;
+            }
+
+            if (remote.MaxRange is int maxRange && targetArea == state.Area)
+            {
+                int dist = Math.Max(Math.Abs(nextX - state.X), Math.Abs(nextY - state.Y));
+                if (dist > maxRange)
+                {
+                    campaign.FactSink.Add(new RefusedFact($"the remote view cannot move beyond range {maxRange} ({dist} cells away)."));
+                    return;
+                }
+            }
+
+            int? remainingMoves = remote.MovesLeft is int left ? left - 1 : null;
+            features.RemoteView = remote with
+            {
+                AreaId = targetArea.QualifiedId,
+                X = nextX,
+                Y = nextY,
+                Facing = nextFacing,
+                MovesLeft = remainingMoves,
+            };
+
+            campaign.FactSink.Add(runner.Grid.Look());
+            if (remainingMoves is <= 0)
+            {
+                features.RemoteView = null;
+                campaign.FactSink.Add(new TextFact("The remote view expires and your sight returns to the party."));
             }
         }
     }

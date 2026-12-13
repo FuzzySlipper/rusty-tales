@@ -94,6 +94,24 @@ public sealed class WorldObjectState
     public Dictionary<string, string> Values { get; } = new(StringComparer.Ordinal);
 }
 
+/// <summary>An active temporary exploration vision mode (infravision, xray, reveal_hidden).</summary>
+public sealed record ActiveVisionEffect(
+    string Kind,
+    int? Radius,
+    long? ExpiresAtStep,
+    long? ExpiresAtMs);
+
+/// <summary>An active remote scrying/Wizard Eye viewpoint that inspects another cell or area without moving the party.</summary>
+public sealed record RemoteViewState(
+    string AreaId,
+    int X,
+    int Y,
+    Facing Facing,
+    int? MaxRange,
+    long? ExpiresAtStep,
+    long? ExpiresAtMs,
+    int? MovesLeft);
+
 /// <summary>An active global lighting override (for example Eclipse or magical darkness) in exploration.</summary>
 public sealed record GlobalLightingOverride(
     string? Name,
@@ -110,6 +128,43 @@ public sealed class FeatureState
 {
     /// <summary>Active campaign-wide lighting override (for example Eclipse), persisted in saves.</summary>
     public GlobalLightingOverride? LightingOverride { get; set; }
+
+    /// <summary>Active temporary exploration vision effects (infravision, xray, reveal_hidden), persisted in saves.</summary>
+    public List<ActiveVisionEffect> VisionEffects { get; } = [];
+
+    /// <summary>Active remote-view (Wizard Eye) anchor, persisted in saves.</summary>
+    public RemoteViewState? RemoteView { get; set; }
+
+    /// <summary>Returns whether a vision effect of <paramref name="kind"/> is active, outputting the largest active radius (or null if unbounded).</summary>
+    public bool HasVision(string kind, out int? radius)
+    {
+        bool found = false;
+        int? best = null;
+        foreach (ActiveVisionEffect effect in VisionEffects)
+        {
+            if (!string.Equals(effect.Kind, kind, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (!found)
+            {
+                found = true;
+                best = effect.Radius;
+            }
+            else if (best is null || effect.Radius is null)
+            {
+                best = null;
+            }
+            else
+            {
+                best = Math.Max(best.Value, effect.Radius.Value);
+            }
+        }
+
+        radius = best;
+        return found;
+    }
     /// <summary>Secret doors found by searching, as "module:area|x,y,facing" canonical edge keys.</summary>
     public HashSet<string> FoundSecrets { get; } = new(StringComparer.Ordinal);
 
@@ -224,7 +279,7 @@ public sealed class FeatureState
 public sealed class FeaturesSection : StateSection<FeatureState>
 {
     private static readonly string[] Fields =
-        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "door_traps", "object_states", "actor_taken_items", "pressed_triggers", "opened_cells", "closed_cells", "explored_cells", "floor_items", "lighting_override"];
+        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "door_traps", "object_states", "actor_taken_items", "pressed_triggers", "opened_cells", "closed_cells", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
 
     public override string Id => "features";
 
@@ -309,6 +364,9 @@ public sealed class FeaturesSection : StateSection<FeatureState>
 
             writer.WriteEndObject();
         }
+
+        WriteVisionEffects(writer, state.VisionEffects);
+        WriteRemoteView(writer, state.RemoteView);
     }
 
     public override FeatureState Read(JsonElement json, StateReadContext context)
@@ -340,6 +398,8 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         ReadKeys(json, "explored_cells", rules, state.ExploredCells, context);
         ReadFloorItems(json, state.FloorItems, rules, context);
         ReadLightingOverride(json, state, context);
+        ReadVisionEffects(json, state, context);
+        ReadRemoteView(json, state, rules, context);
         return state;
     }
 
@@ -584,6 +644,135 @@ public sealed class FeaturesSection : StateSection<FeatureState>
 
             states[entry.Name] = obj;
         }
+    }
+
+    private static void WriteVisionEffects(Utf8JsonWriter writer, List<ActiveVisionEffect> effects)
+    {
+        if (effects.Count == 0)
+        {
+            return;
+        }
+
+        writer.WriteStartArray("vision_effects");
+        foreach (ActiveVisionEffect effect in effects)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("kind", effect.Kind);
+            if (effect.Radius is int r)
+            {
+                writer.WriteNumber("radius", r);
+            }
+
+            if (effect.ExpiresAtStep is long s)
+            {
+                writer.WriteNumber("expires_at_step", s);
+            }
+
+            if (effect.ExpiresAtMs is long ms)
+            {
+                writer.WriteNumber("expires_at_ms", ms);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+    }
+
+    private static void ReadVisionEffects(JsonElement json, FeatureState state, StateReadContext context)
+    {
+        if (!json.TryGetProperty("vision_effects", out JsonElement arr) || arr.ValueKind == JsonValueKind.Null)
+        {
+            return;
+        }
+
+        if (arr.ValueKind != JsonValueKind.Array)
+        {
+            context.Dropped("$.vision_effects", "vision_effects must be an array.");
+            return;
+        }
+
+        foreach (JsonElement item in arr.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object
+                || !item.TryGetProperty("kind", out JsonElement k) || k.ValueKind != JsonValueKind.String)
+            {
+                continue;
+            }
+
+            int? radius = item.TryGetProperty("radius", out JsonElement r) && r.ValueKind == JsonValueKind.Number ? Math.Max(0, r.GetInt32()) : null;
+            long? expStep = item.TryGetProperty("expires_at_step", out JsonElement es) && es.ValueKind == JsonValueKind.Number ? es.GetInt64() : null;
+            long? expMs = item.TryGetProperty("expires_at_ms", out JsonElement em) && em.ValueKind == JsonValueKind.Number ? em.GetInt64() : null;
+            state.VisionEffects.Add(new ActiveVisionEffect(k.GetString()!, radius, expStep, expMs));
+        }
+    }
+
+    private static void WriteRemoteView(Utf8JsonWriter writer, RemoteViewState? remote)
+    {
+        if (remote is null)
+        {
+            return;
+        }
+
+        writer.WriteStartObject("remote_view");
+        writer.WriteString("area", remote.AreaId);
+        writer.WriteNumber("x", remote.X);
+        writer.WriteNumber("y", remote.Y);
+        writer.WriteString("facing", Facings.Name(remote.Facing));
+        if (remote.MaxRange is int range)
+        {
+            writer.WriteNumber("max_range", range);
+        }
+
+        if (remote.ExpiresAtStep is long es)
+        {
+            writer.WriteNumber("expires_at_step", es);
+        }
+
+        if (remote.ExpiresAtMs is long em)
+        {
+            writer.WriteNumber("expires_at_ms", em);
+        }
+
+        if (remote.MovesLeft is int ml)
+        {
+            writer.WriteNumber("moves_left", ml);
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void ReadRemoteView(JsonElement json, FeatureState state, RuleSet rules, StateReadContext context)
+    {
+        if (!json.TryGetProperty("remote_view", out JsonElement rv) || rv.ValueKind == JsonValueKind.Null)
+        {
+            return;
+        }
+
+        if (rv.ValueKind != JsonValueKind.Object
+            || !rv.TryGetProperty("area", out JsonElement areaEl) || areaEl.ValueKind != JsonValueKind.String
+            || !rv.TryGetProperty("x", out JsonElement xEl) || xEl.ValueKind != JsonValueKind.Number
+            || !rv.TryGetProperty("y", out JsonElement yEl) || yEl.ValueKind != JsonValueKind.Number)
+        {
+            context.Dropped("$.remote_view", "remote_view must have area, x, and y.");
+            return;
+        }
+
+        string areaId = areaEl.GetString()!;
+        if (rules.Find(DefinitionTypes.Area, areaId, out _) is null)
+        {
+            context.Dropped("$.remote_view.area", $"Unknown area '{areaId}'.");
+            return;
+        }
+
+        Facing facing = rv.TryGetProperty("facing", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String && Facings.TryParse(fEl.GetString()!, out Facing parsed)
+            ? parsed
+            : Facing.North;
+        int? maxRange = rv.TryGetProperty("max_range", out JsonElement mr) && mr.ValueKind == JsonValueKind.Number ? mr.GetInt32() : null;
+        long? expStep = rv.TryGetProperty("expires_at_step", out JsonElement es) && es.ValueKind == JsonValueKind.Number ? es.GetInt64() : null;
+        long? expMs = rv.TryGetProperty("expires_at_ms", out JsonElement em) && em.ValueKind == JsonValueKind.Number ? em.GetInt64() : null;
+        int? movesLeft = rv.TryGetProperty("moves_left", out JsonElement ml) && ml.ValueKind == JsonValueKind.Number ? ml.GetInt32() : null;
+        state.RemoteView = new RemoteViewState(areaId, xEl.GetInt32(), yEl.GetInt32(), facing, maxRange, expStep, expMs, movesLeft);
     }
 
     private static void WriteKeys(Utf8JsonWriter writer, string name, HashSet<string> keys)

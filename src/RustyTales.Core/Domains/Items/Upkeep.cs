@@ -64,6 +64,25 @@ public sealed class Upkeep(CampaignRunner runner)
             string label = string.IsNullOrWhiteSpace(lighting.Name) ? "Magical lighting" : lighting.Name;
             facts.Add(new TextFact($"{label} fades and normal light returns."));
         }
+
+        for (int i = State.Features.VisionEffects.Count - 1; i >= 0; i--)
+        {
+            ActiveVisionEffect effect = State.Features.VisionEffects[i];
+            if ((effect.ExpiresAtStep is long vStep && vStep <= State.ElapsedSteps)
+                || (effect.ExpiresAtMs is long vMs && vMs <= State.Clock.ElapsedMs))
+            {
+                State.Features.VisionEffects.RemoveAt(i);
+                facts.Add(new TextFact($"Your {effect.Kind.Replace('_', ' ')} fades."));
+            }
+        }
+
+        if (State.Features.RemoteView is RemoteViewState remote
+            && ((remote.ExpiresAtStep is long rStep && rStep <= State.ElapsedSteps)
+                || (remote.ExpiresAtMs is long rMs && rMs <= State.Clock.ElapsedMs)))
+        {
+            State.Features.RemoteView = null;
+            facts.Add(new TextFact("The remote view fades and your sight returns to the party."));
+        }
     }
 
     private void ExpireCharacterStepConditions(Character character, int? member, List<PlayFact> facts)

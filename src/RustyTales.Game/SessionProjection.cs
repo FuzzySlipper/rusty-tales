@@ -181,6 +181,22 @@ internal static partial class SessionProjection
             }
 
             projection["position"] = positionObj;
+            projection["vision"] = new JsonObject
+            {
+                ["infravision"] = state.Features.HasVision("infravision", out _),
+                ["xray"] = state.Features.HasVision("xray", out _),
+                ["revealHidden"] = state.Features.HasVision("reveal_hidden", out _),
+                ["remoteView"] = state.Features.RemoteView is RemoteViewState rv
+                    ? new JsonObject
+                    {
+                        ["area"] = rv.AreaId,
+                        ["x"] = rv.X,
+                        ["y"] = rv.Y,
+                        ["facing"] = Facings.Name(rv.Facing),
+                        ["movesLeft"] = rv.MovesLeft,
+                    }
+                    : null,
+            };
             AreaLighting lighting = runner.Lighting.EvaluateLighting();
             AreaMapVisibility mapVisibility = runner.Lighting.EvaluateMapVisibility(state.Area, lighting);
             AreaClock clock = runner.EvaluateClock(state.Area);

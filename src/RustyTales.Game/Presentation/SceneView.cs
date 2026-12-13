@@ -363,9 +363,11 @@ internal sealed class SceneView : IDisposable
                 Vector3 eye = new(state.X + 0.5f, Floor(state.X, state.Y) + layout.EyeHeight, state.Y + 0.5f);
                 _tactical.Show(areaScene, news, GroundUnder, eye, ahead);
                 TacticalFigures.PartyMove? party = _tactical.Party;
-                int partyX = party?.X ?? state.X;
-                int partyY = party?.Y ?? state.Y;
-                Facing partyFacing = party?.Facing ?? state.Facing;
+                bool remoteInArea = state.Features.RemoteView is RemoteViewState remoteEye
+                    && string.Equals(remoteEye.AreaId, state.Area.QualifiedId, StringComparison.Ordinal);
+                int partyX = remoteInArea ? state.Features.RemoteView!.X : (party?.X ?? state.X);
+                int partyY = remoteInArea ? state.Features.RemoteView!.Y : (party?.Y ?? state.Y);
+                Facing partyFacing = remoteInArea ? state.Features.RemoteView!.Facing : (party?.Facing ?? state.Facing);
                 WorldPose? continuousPose = ContinuousWorldDomain.ActivePose(state);
                 if (continuousPose is WorldPose cPose)
                 {

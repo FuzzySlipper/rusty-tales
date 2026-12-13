@@ -71,7 +71,6 @@ public sealed class Doors(CampaignRunner runner)
             }
 
             SpringDoorTrapIfArmed(key, default, dice, facts);
-            MarkOpen(door, "unlocked", facts);
             return true;
         }
 

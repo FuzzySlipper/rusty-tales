@@ -183,10 +183,15 @@ public sealed class Lighting(CampaignRunner runner)
     {
         Definition targetArea = area ?? State.Area;
         bool hasTorch = runner.PartyStatus.HasPartyTag("light");
+        bool hasInfravision = State.Features.HasVision("infravision", out int? infraRadius)
+            || runner.PartyStatus.HasPartyTag("infravision")
+            || runner.PartyStatus.HasPartyTag("darkvision");
+        bool hasXray = State.Features.HasVision("xray", out int? xrayRadius);
+        (int? viewOriginX, int? viewOriginY) = ActiveViewOrigin(targetArea);
         GlobalLightingOverride? globalOverride = State.Features.LightingOverride;
         if (!targetArea.Json.TryGetProperty("lighting", out JsonElement lighting))
         {
-            if (globalOverride is null)
+            if (globalOverride is null && !hasInfravision && !hasXray)
             {
                 return new AreaLighting(
                     HasLighting: false,
@@ -198,18 +203,19 @@ public sealed class Lighting(CampaignRunner runner)
                     VisibleCells: null);
             }
 
-            float ovAmbient = globalOverride.Ambient ?? (globalOverride.Darkness ? 0.05f : 1f);
-            int ovRadius = globalOverride.LightRadius ?? 0;
-            IReadOnlySet<(int X, int Y)>? ovVisible = targetArea == State.Area && ovRadius > 0
-                ? ComputeVisibleCells(targetArea, ovRadius, los: true)
+            float ovAmbient = globalOverride?.Ambient ?? (globalOverride?.Darkness == true ? (hasInfravision ? 0.35f : 0.05f) : 1f);
+            int ovRadius = globalOverride?.LightRadius ?? (hasXray ? (xrayRadius ?? SightRadiusOf(targetArea)) : hasInfravision ? (infraRadius ?? 5) : 0);
+            string? ovTint = globalOverride?.Tint ?? (hasInfravision && !hasTorch && globalOverride?.Darkness == true ? "#703060" : null);
+            IReadOnlySet<(int X, int Y)>? ovVisible = viewOriginX is int ox && viewOriginY is int oy && ovRadius > 0
+                ? ComputeVisibleCells(targetArea, ovRadius, los: !hasXray, originX: ox, originY: oy)
                 : null;
             return new AreaLighting(
                 HasLighting: true,
                 Ambient: ovAmbient,
-                Tint: globalOverride.Tint,
+                Tint: ovTint,
                 EffectiveRadius: ovRadius,
                 HasTorch: hasTorch,
-                LineOfSight: ovRadius > 0,
+                LineOfSight: ovRadius > 0 && !hasXray,
                 VisibleCells: ovVisible);
         }
 
@@ -278,10 +284,22 @@ public sealed class Lighting(CampaignRunner runner)
             }
         }
 
-        IReadOnlySet<(int X, int Y)>? visibleCells = null;
-        if (targetArea == State.Area && (los || effectiveRadius > 0))
+        if (hasInfravision && !hasTorch)
         {
-            visibleCells = ComputeVisibleCells(targetArea, effectiveRadius, los);
+            ambient = Math.Max(ambient, 0.35f);
+            effectiveRadius = Math.Max(effectiveRadius, infraRadius ?? 5);
+            tint ??= "#703060";
+        }
+
+        if (hasXray && xrayRadius is int xr)
+        {
+            effectiveRadius = Math.Max(effectiveRadius, xr);
+        }
+
+        IReadOnlySet<(int X, int Y)>? visibleCells = null;
+        if (viewOriginX is int vx && viewOriginY is int vy && (los || effectiveRadius > 0 || hasXray))
+        {
+            visibleCells = ComputeVisibleCells(targetArea, effectiveRadius, los && !hasXray, originX: vx, originY: vy);
         }
 
         return new AreaLighting(
@@ -373,17 +391,36 @@ public sealed class Lighting(CampaignRunner runner)
         }
 
         IReadOnlySet<(int X, int Y)> explored = State.ExploredCellsIn(targetArea);
-        if (targetArea != State.Area || runner.Grid.IsDarkAtParty())
+        (int? viewOriginX, int? viewOriginY) = ActiveViewOrigin(targetArea);
+        if (viewOriginX is not int ox || viewOriginY is not int oy || (targetArea == State.Area && State.Features.RemoteView is null && runner.Grid.IsDarkAtParty()))
         {
             return new AreaMapVisibility(true, map.Width, map.Height, EmptyCells, explored);
         }
 
         AreaLighting resolvedLighting = lighting ?? EvaluateLighting(targetArea);
+        bool hasXray = State.Features.HasVision("xray", out int? xrayRadius);
         int radius = resolvedLighting.EffectiveRadius > 0
             ? resolvedLighting.EffectiveRadius
             : SightRadiusOf(targetArea);
-        HashSet<(int X, int Y)> visible = ComputeVisibleCells(targetArea, radius, los: true);
+        if (hasXray && xrayRadius is int xr)
+        {
+            radius = Math.Max(radius, xr);
+        }
+
+        HashSet<(int X, int Y)> visible = ComputeVisibleCells(targetArea, radius, los: !hasXray, originX: ox, originY: oy);
         return new AreaMapVisibility(true, map.Width, map.Height, visible, explored);
+    }
+
+    internal (int? X, int? Y) ActiveViewOrigin(Definition area)
+    {
+        if (State.Features.RemoteView is RemoteViewState remote)
+        {
+            return string.Equals(area.QualifiedId, remote.AreaId, StringComparison.Ordinal)
+                ? (remote.X, remote.Y)
+                : (null, null);
+        }
+
+        return area == State.Area ? (State.X, State.Y) : (null, null);
     }
 
     /// <summary>Records currently visible cells in the active area into persistent <see cref="CampaignState.ExploredCells"/>.</summary>
@@ -629,7 +666,7 @@ public sealed class Lighting(CampaignRunner runner)
         return tilemap is not null && tilemap.TraitsAt(new GridCell(x, y)).BlocksSight;
     }
 
-    private HashSet<(int X, int Y)> ComputeVisibleCells(Definition area, int radius, bool los)
+    private HashSet<(int X, int Y)> ComputeVisibleCells(Definition area, int radius, bool los, int? originX = null, int? originY = null)
     {
         AreaMap map = runner.Grid.Map(area);
         Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap);
@@ -638,8 +675,8 @@ public sealed class Lighting(CampaignRunner runner)
 
         int width = map.Width;
         int height = map.Height;
-        int px = State.X;
-        int py = State.Y;
+        int px = originX ?? State.X;
+        int py = originY ?? State.Y;
         int effectiveRadius = radius;
         if (effectiveRadius <= 0 && (width > LargeMapWindowThreshold || height > LargeMapWindowThreshold))
         {

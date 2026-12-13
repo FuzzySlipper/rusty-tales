@@ -432,18 +432,26 @@ internal sealed class FightSave(StateReadContext context)
                     && !string.IsNullOrWhiteSpace(combatant.Id)
                     && sources.TryGetValue(combatant.Id, out PendingCombatantSource? source))
                 {
-                    int originalSide = combatant.OriginalSide ?? combatant.Side;
-                    if (originalSide != source.Side)
+                    if (combatant.OriginalSide is int origSide)
                     {
-                        Error(
-                            $"$.pending.continuation.Combatants[{index}].Side",
-                            $"Combatant '{combatant.Id}' has continuation original side {originalSide}, but its participant source is on side {source.Side}.");
+                        if (origSide != source.Side)
+                        {
+                            Error(
+                                $"$.pending.continuation.Combatants[{index}].OriginalSide",
+                                $"Combatant '{combatant.Id}' has continuation original side {origSide}, but its participant source is on side {source.Side}.");
+                        }
+                        else if (combatant.Side is not (0 or 1))
+                        {
+                            Error(
+                                $"$.pending.continuation.Combatants[{index}].Side",
+                                $"Combatant '{combatant.Id}' has invalid active side {combatant.Side}.");
+                        }
                     }
-                    else if (combatant.Side is not (0 or 1))
+                    else if (combatant.Side != source.Side)
                     {
                         Error(
                             $"$.pending.continuation.Combatants[{index}].Side",
-                            $"Combatant '{combatant.Id}' has invalid active side {combatant.Side}.");
+                            $"Combatant '{combatant.Id}' has continuation side {combatant.Side}, but its participant source is on side {source.Side}.");
                     }
                 }
             }

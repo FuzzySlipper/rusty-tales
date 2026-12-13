@@ -340,6 +340,8 @@ public sealed class SceneOperations(CampaignRunner runner)
                 case "transfer_item":
                 case "copy_item":
                 case "enchant_item":
+                case "grant_vision":
+                case "reveal_area":
                 {
                     Domains.WorldSpellOperations.ApplyWorldOperation(
                         runner,

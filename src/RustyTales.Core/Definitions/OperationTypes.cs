@@ -386,7 +386,35 @@ public static class OperationTypes
         ],
         """{ "op": "enchant_item", "charges_delta": "3" }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem];
+    public static DefinitionType GrantVision { get; } = new(
+        "grant_vision",
+        "Grants or clears a temporary exploration visibility mode for the party: infravision/darkvision in darkness, x-ray line-of-sight through walls, temporary reveal_hidden, or a steerable remote_view (Wizard Eye) without moving the party.",
+        [
+            new("kind", new EnumKind(["infravision", "xray", "reveal_hidden", "remote_view"]), true, "Visibility mode to grant or clear."),
+            new("radius", new ExpressionKind(ExprType.Number, ActionRoots), false, "Optional visibility radius in grid cells."),
+            new("duration_steps", new ExpressionKind(ExprType.Number, ActionRoots), false, "Duration in exploration steps before expiring."),
+            new("duration_ms", new ExpressionKind(ExprType.Number, ActionRoots), false, "Duration in game-clock milliseconds before expiring."),
+            new("moves", new ExpressionKind(ExprType.Number, ActionRoots), false, "For remote_view: maximum eye movements before expiring."),
+            new("range", new ExpressionKind(ExprType.Number, ActionRoots), false, "For remote_view: maximum grid distance the eye may roam from the party."),
+            new("area", new ReferenceKind("area"), false, "For remote_view: optional target area ID to scry (defaults to current area)."),
+            new("x", new ExpressionKind(ExprType.Number, ActionRoots), false, "For remote_view: optional starting X coordinate."),
+            new("y", new ExpressionKind(ExprType.Number, ActionRoots), false, "For remote_view: optional starting Y coordinate."),
+            new("clear", new BooleanKind(), false, "When true, ends the active vision mode immediately (default false)."),
+        ],
+        """{ "op": "grant_vision", "kind": "infravision", "radius": "6", "duration_steps": "20" }""");
+
+    public static DefinitionType RevealArea { get; } = new(
+        "reveal_area",
+        "Reveals cells (automap), hidden objects, secret doors, illusory walls, and optionally traps around the party or across the entire current area (for example Peer or Reveal).",
+        [
+            new("radius", new ExpressionKind(ExprType.Number, ActionRoots), false, "Radius in grid cells around the party (0 or omitted reveals the entire area)."),
+            new("reveal_cells", new BooleanKind(), false, "Whether to mark covered cells as explored on the automap (default true)."),
+            new("reveal_secrets", new BooleanKind(), false, "Whether to reveal secret doors, illusory walls, and hidden area objects (default true)."),
+            new("reveal_traps", new BooleanKind(), false, "Whether to also detect armed traps within the area (default false)."),
+        ],
+        """{ "op": "reveal_area", "radius": "0", "reveal_cells": true, "reveal_secrets": true }""");
+
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

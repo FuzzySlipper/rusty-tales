@@ -2651,7 +2651,8 @@ public sealed partial class RuleSetBuilder
             if (op is "advance_time" or "journal_entry" or "set_lighting"
                 or "set_lock" or "detect_trap" or "set_trap" or "disarm_trap"
                 or "set_object_state" or "move_object" or "set_object_visibility"
-                or "transfer_item" or "copy_item" or "enchant_item")
+                or "transfer_item" or "copy_item" or "enchant_item"
+                or "grant_vision" or "reveal_area")
             {
                 continue;
             }

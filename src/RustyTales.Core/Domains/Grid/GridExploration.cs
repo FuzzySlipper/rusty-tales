@@ -28,10 +28,17 @@ public sealed class GridExploration(CampaignRunner runner)
 
     private RuleSet Rules => runner.Rules;
 
-    /// <summary>Whether the party's current cell is pitch dark (from cell flag or global lighting override) and no party member has a "light"-tagged condition or equipped item.</summary>
+    /// <summary>Whether the party's current cell is pitch dark (from cell flag or global lighting override) and no party member has light or infravision/darkvision.</summary>
     public bool IsDarkAtParty() =>
         (State.Features.LightingOverride?.Darkness == true || CellFlag(State.Area, State.X, State.Y, "darkness"))
-        && !runner.PartyStatus.HasPartyTag("light");
+        && !HasDarknessVision();
+
+    /// <summary>Whether the party can currently see in darkness via light or infravision/darkvision.</summary>
+    public bool HasDarknessVision() =>
+        runner.PartyStatus.HasPartyTag("light")
+        || runner.PartyStatus.HasPartyTag("infravision")
+        || runner.PartyStatus.HasPartyTag("darkvision")
+        || State.Features.HasVision("infravision", out _);
 
     /// <summary>Whether the party's current cell is an anti-magic zone.</summary>
     public bool IsAntiMagicAtParty() => CellFlag(State.Area, State.X, State.Y, "antimagic");
@@ -694,6 +701,12 @@ public sealed class GridExploration(CampaignRunner runner)
 
     internal LookFact Look()
     {
+        if (State.Features.RemoteView is RemoteViewState remote
+            && Rules.Find(DefinitionTypes.Area, remote.AreaId, out _) is Definition remoteArea)
+        {
+            return LookAtRemote(remoteArea, remote);
+        }
+
         string? zone = CellOf(State.Area, State.X, State.Y) is (JsonElement cell, _) && cell.TryGetProperty("zone", out JsonElement found) ? found.GetString() : null;
         if (IsDarkAtParty())
         {
@@ -701,16 +714,26 @@ public sealed class GridExploration(CampaignRunner runner)
         }
 
         AreaMap map = Map(State.Area);
+        bool revealHidden = State.Features.HasVision("reveal_hidden", out _);
+        bool xrayActive = State.Features.HasVision("xray", out _);
         List<string> sides = [];
         foreach (Facing side in new[] { State.Facing, Facings.Turn(State.Facing, 1), Facings.Turn(State.Facing, 2), Facings.Turn(State.Facing, 3) })
         {
-            string what = AreaMap.EffectiveEdge(EdgeFor(map, State.X, State.Y, side), side) switch
+            Edge rawEdge = EdgeFor(map, State.X, State.Y, side);
+            string what = AreaMap.EffectiveEdge(rawEdge, side) switch
             {
+                Edge.Secret when revealHidden => "secret door",
+                Edge.Illusory when revealHidden => "illusory wall",
                 Edge.Wall or Edge.Secret or Edge.Illusory => "wall",
                 Edge.Door => "door",
                 _ => "open",
             };
             sides.Add($"{Facings.Name(side)}: {what}");
+        }
+
+        if (xrayActive)
+        {
+            sides.Add("X-ray vision active (seeing through walls).");
         }
 
         IReadOnlyList<StrandedCharacter> stranded = runner.Tavern.StrandedHere();
@@ -762,6 +785,54 @@ public sealed class GridExploration(CampaignRunner runner)
         }
 
         return new LookFact(State.Area.Name, State.X, State.Y, State.Facing, sides, zone);
+    }
+
+    private LookFact LookAtRemote(Definition remoteArea, RemoteViewState remote)
+    {
+        string? zone = CellOf(remoteArea, remote.X, remote.Y) is (JsonElement cell, _) && cell.TryGetProperty("zone", out JsonElement found) ? found.GetString() : null;
+        bool isDark = (State.Features.LightingOverride?.Darkness == true || CellFlag(remoteArea, remote.X, remote.Y, "darkness"))
+            && !HasDarknessVision();
+        if (isDark)
+        {
+            return new LookFact($"{remoteArea.Name} (Remote View)", remote.X, remote.Y, remote.Facing, [], zone, Dark: true);
+        }
+
+        AreaMap map = Map(remoteArea);
+        bool revealHidden = State.Features.HasVision("reveal_hidden", out _);
+        List<string> sides = [];
+        foreach (Facing side in new[] { remote.Facing, Facings.Turn(remote.Facing, 1), Facings.Turn(remote.Facing, 2), Facings.Turn(remote.Facing, 3) })
+        {
+            Edge rawEdge = EdgeFor(map, remote.X, remote.Y, side);
+            string what = AreaMap.EffectiveEdge(rawEdge, side) switch
+            {
+                Edge.Secret when revealHidden => "secret door",
+                Edge.Illusory when revealHidden => "illusory wall",
+                Edge.Wall or Edge.Secret or Edge.Illusory => "wall",
+                Edge.Door => "door",
+                _ => "open",
+            };
+            sides.Add($"{Facings.Name(side)}: {what}");
+        }
+
+        sides.Add(remote.MovesLeft is int moves
+            ? $"Remote view active at {remoteArea.Name} ({remote.X}, {remote.Y}); {moves} eye move{(moves == 1 ? "" : "s")} left."
+            : $"Remote view active at {remoteArea.Name} ({remote.X}, {remote.Y}).");
+
+        List<AreaObjects.AreaObjectEntry> objectsAtEye = runner.AreaObjects.ActiveObjectsInArea(remoteArea, reachableOnly: false)
+            .Where(o => o.X == remote.X && o.Y == remote.Y)
+            .ToList();
+        if (objectsAtEye.Count > 0)
+        {
+            sides.Add($"Objects: {string.Join("; ", objectsAtEye.Select(o => o.Name))}");
+        }
+
+        IReadOnlyList<FloorItem> floorItems = runner.Puzzles.FloorItemsAt(remoteArea, remote.X, remote.Y);
+        if (floorItems.Count > 0)
+        {
+            sides.Add($"On the floor: {string.Join(", ", floorItems.Select(s => s.Count > 1 ? $"{s.Copy.DisplayName} x{s.Count}" : s.Copy.DisplayName))}");
+        }
+
+        return new LookFact($"{remoteArea.Name} (Remote View)", remote.X, remote.Y, remote.Facing, sides, zone);
     }
 
     private void InspectCell(int x, int y, List<PlayFact> facts)

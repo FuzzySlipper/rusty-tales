@@ -505,6 +505,12 @@ internal static class WorldSpellOperations
             case "enchant_item":
                 ApplyEnchantItem(runner, owner, operation, path, worldTarget, selfCharacter, evaluator, scope, facts);
                 return true;
+            case "grant_vision":
+                ApplyGrantVision(runner, owner, operation, path, evaluator, scope, facts);
+                return true;
+            case "reveal_area":
+                ApplyRevealArea(runner, owner, operation, path, evaluator, scope, facts);
+                return true;
             default:
                 return false;
         }
@@ -1083,6 +1089,222 @@ internal static class WorldSpellOperations
 
         held.Replace(updated);
         facts.Add(new TextFact($"{held.Copy.DisplayName} is enchanted (now {updated.DisplayName})."));
+    }
+
+    private static void ApplyGrantVision(
+        CampaignRunner runner,
+        Definition owner,
+        JsonElement operation,
+        string path,
+        Evaluator evaluator,
+        Scope scope,
+        List<PlayFact> facts)
+    {
+        string kind = operation.GetProperty("kind").GetString()!;
+        bool clear = operation.TryGetProperty("clear", out JsonElement clearEl) && clearEl.GetBoolean();
+        FeatureState features = runner.State.Features;
+
+        if (clear)
+        {
+            if (kind == "remote_view")
+            {
+                if (features.RemoteView is not null)
+                {
+                    features.RemoteView = null;
+                    facts.Add(new TextFact("The remote view fades and your sight returns to the party."));
+                }
+            }
+            else if (features.VisionEffects.RemoveAll(e => string.Equals(e.Kind, kind, StringComparison.OrdinalIgnoreCase)) > 0)
+            {
+                facts.Add(new TextFact($"Your {kind.Replace('_', ' ')} fades."));
+            }
+
+            return;
+        }
+
+        long? expiresStep = null;
+        if (operation.TryGetProperty("duration_steps", out _))
+        {
+            long steps = (long)decimal.Truncate(CampaignRunner.Located(owner, $"{path}.duration_steps", () => evaluator.Evaluate(runner.Rules.Expression(owner, $"{path}.duration_steps"), scope).Number));
+            if (steps > 0)
+            {
+                expiresStep = checked(runner.State.ElapsedSteps + steps);
+            }
+        }
+
+        long? expiresMs = null;
+        if (operation.TryGetProperty("duration_ms", out _))
+        {
+            long ms = (long)decimal.Truncate(CampaignRunner.Located(owner, $"{path}.duration_ms", () => evaluator.Evaluate(runner.Rules.Expression(owner, $"{path}.duration_ms"), scope).Number));
+            if (ms > 0)
+            {
+                expiresMs = checked(runner.State.Clock.ElapsedMs + ms);
+            }
+        }
+
+        if (kind == "remote_view")
+        {
+            Definition targetArea = operation.TryGetProperty("area", out _)
+                ? runner.Rules.Reference(owner, $"{path}.area")
+                : runner.State.Area;
+            AreaMap map = runner.Grid.Map(targetArea);
+            int startX = operation.TryGetProperty("x", out _)
+                ? Math.Clamp((int)decimal.Truncate(CampaignRunner.Located(owner, $"{path}.x", () => evaluator.Evaluate(runner.Rules.Expression(owner, $"{path}.x"), scope).Number)), 0, Math.Max(0, map.Width - 1))
+                : targetArea == runner.State.Area ? runner.State.X : 0;
+            int startY = operation.TryGetProperty("y", out _)
+                ? Math.Clamp((int)decimal.Truncate(CampaignRunner.Located(owner, $"{path}.y", () => evaluator.Evaluate(runner.Rules.Expression(owner, $"{path}.y"), scope).Number)), 0, Math.Max(0, map.Height - 1))
+                : targetArea == runner.State.Area ? runner.State.Y : 0;
+            int? maxRange = operation.TryGetProperty("range", out _)
+                ? Math.Max(1, (int)decimal.Truncate(CampaignRunner.Located(owner, $"{path}.range", () => evaluator.Evaluate(runner.Rules.Expression(owner, $"{path}.range"), scope).Number)))
+                : null;
+            int? movesLeft = operation.TryGetProperty("moves", out _)
+                ? Math.Max(1, (int)decimal.Truncate(CampaignRunner.Located(owner, $"{path}.moves", () => evaluator.Evaluate(runner.Rules.Expression(owner, $"{path}.moves"), scope).Number)))
+                : null;
+
+            features.RemoteView = new RemoteViewState(
+                targetArea.QualifiedId,
+                startX,
+                startY,
+                runner.State.Facing,
+                maxRange,
+                expiresStep,
+                expiresMs,
+                movesLeft);
+            facts.Add(new TextFact($"A remote viewpoint opens at {targetArea.Name} ({startX}, {startY}). Use 'eye <dir|x y|dismiss>' to steer or end it."));
+            facts.Add(runner.Grid.Look());
+            return;
+        }
+
+        int? radius = operation.TryGetProperty("radius", out _)
+            ? Math.Max(1, (int)decimal.Truncate(CampaignRunner.Located(owner, $"{path}.radius", () => evaluator.Evaluate(runner.Rules.Expression(owner, $"{path}.radius"), scope).Number)))
+            : null;
+        features.VisionEffects.RemoveAll(e => string.Equals(e.Kind, kind, StringComparison.OrdinalIgnoreCase));
+        features.VisionEffects.Add(new ActiveVisionEffect(kind, radius, expiresStep, expiresMs));
+        string label = kind switch
+        {
+            "infravision" => "Infravision",
+            "xray" => "X-ray vision",
+            "reveal_hidden" => "True sight",
+            _ => kind,
+        };
+        facts.Add(new TextFact($"{label} takes effect."));
+    }
+
+    private static void ApplyRevealArea(
+        CampaignRunner runner,
+        Definition owner,
+        JsonElement operation,
+        string path,
+        Evaluator evaluator,
+        Scope scope,
+        List<PlayFact> facts)
+    {
+        CampaignState state = runner.State;
+        Definition area = state.Area;
+        int originX = state.X;
+        int originY = state.Y;
+        if (state.Features.RemoteView is RemoteViewState remote
+            && runner.Rules.Find(DefinitionTypes.Area, remote.AreaId, out _) is Definition remoteArea)
+        {
+            area = remoteArea;
+            originX = remote.X;
+            originY = remote.Y;
+        }
+
+        int radius = operation.TryGetProperty("radius", out _)
+            ? Math.Max(0, (int)decimal.Truncate(CampaignRunner.Located(owner, $"{path}.radius", () => evaluator.Evaluate(runner.Rules.Expression(owner, $"{path}.radius"), scope).Number)))
+            : 0;
+        bool revealCells = !operation.TryGetProperty("reveal_cells", out JsonElement rc) || rc.GetBoolean();
+        bool revealSecrets = !operation.TryGetProperty("reveal_secrets", out JsonElement rs) || rs.GetBoolean();
+        bool revealTraps = operation.TryGetProperty("reveal_traps", out JsonElement rt) && rt.GetBoolean();
+
+        AreaMap map = runner.Grid.Map(area);
+        int cellsRevealed = 0;
+        int secretsRevealed = 0;
+        List<string> revealedNames = [];
+
+        bool InRange(int x, int y) => radius <= 0 || Chebyshev(originX, originY, x, y) <= radius;
+
+        for (int y = 0; y < map.Height; y++)
+        {
+            for (int x = 0; x < map.Width; x++)
+            {
+                if (!InRange(x, y))
+                {
+                    continue;
+                }
+
+                if (revealCells)
+                {
+                    state.RecordExploredCell(area, x, y);
+                    cellsRevealed++;
+                }
+
+                if (revealSecrets)
+                {
+                    foreach (Facing dir in new[] { Facing.North, Facing.East, Facing.South, Facing.West })
+                    {
+                        Edge edge = map.EdgeOf(x, y, dir);
+                        if (edge == Edge.Secret)
+                        {
+                            string key = state.EdgeKey(area, new AreaEdge(x, y, dir));
+                            if (state.FoundSecrets.Add(key))
+                            {
+                                secretsRevealed++;
+                                revealedNames.Add($"secret door at ({x},{y}) {Facings.Name(dir)}");
+                            }
+                        }
+                        else if (edge == Edge.Illusory)
+                        {
+                            string key = state.EdgeKey(area, new AreaEdge(x, y, dir));
+                            if (state.FoundIllusions.Add(key))
+                            {
+                                secretsRevealed++;
+                                revealedNames.Add($"illusory wall at ({x},{y}) {Facings.Name(dir)}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (revealSecrets && area.Json.TryGetProperty("objects", out JsonElement objects) && objects.ValueKind == JsonValueKind.Array)
+        {
+            int idx = 0;
+            foreach (JsonElement obj in objects.EnumerateArray())
+            {
+                string id = obj.GetProperty("id").GetString()!;
+                string key = $"{area.QualifiedId}@{id}";
+                (int ox, int oy) = runner.AreaObjects.EffectiveObjectCell(area, id, obj);
+                if (InRange(ox, oy) && runner.AreaObjects.IsObjectConcealed(area, id, obj))
+                {
+                    bool removed = state.Features.ObjectStates.TryGetValue(key, out WorldObjectState? existing) && existing.Removed;
+                    if (!removed)
+                    {
+                        WorldObjectState objState = GetOrCreateObjectState(state.Features, key);
+                        objState.Hidden = false;
+                        secretsRevealed++;
+                        revealedNames.Add(obj.GetProperty("name").GetString()!);
+                    }
+                }
+
+                idx++;
+            }
+        }
+
+        if (revealTraps)
+        {
+            ApplyDetectTrap(runner, owner, operation, path, null, evaluator, scope, facts);
+        }
+
+        if (revealedNames.Count > 0)
+        {
+            facts.Add(new TextFact($"Revealed {cellsRevealed} cell{(cellsRevealed == 1 ? "" : "s")} and hidden features: {string.Join(", ", revealedNames)}."));
+        }
+        else
+        {
+            facts.Add(new TextFact($"Revealed {cellsRevealed} cell{(cellsRevealed == 1 ? "" : "s")} in {area.Name}."));
+        }
     }
 
     internal static WorldTrapState? EffectiveObjectTrap(FeatureState features, string objectKey, JsonElement descriptor)

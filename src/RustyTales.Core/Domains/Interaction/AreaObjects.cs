@@ -86,6 +86,7 @@ public sealed class AreaObjects(CampaignRunner runner)
     internal bool IsObjectConcealed(Definition area, string id, JsonElement obj)
     {
         string key = $"{area.QualifiedId}@{id}";
+        bool hidden = obj.TryGetProperty("hidden", out JsonElement hiddenEl) && hiddenEl.GetBoolean();
         if (State.Features.ObjectStates.TryGetValue(key, out WorldObjectState? state))
         {
             if (state.Removed)
@@ -95,11 +96,30 @@ public sealed class AreaObjects(CampaignRunner runner)
 
             if (state.Hidden is bool hiddenOverride)
             {
-                return hiddenOverride;
+                hidden = hiddenOverride;
             }
         }
 
-        return obj.TryGetProperty("hidden", out JsonElement hiddenEl) && hiddenEl.GetBoolean();
+        if (!hidden)
+        {
+            return false;
+        }
+
+        // Temporary reveal_hidden vision reveals concealed objects within radius without leaking after expiry.
+        if (State.Features.HasVision("reveal_hidden", out int? revealRadius))
+        {
+            (int? originX, int? originY) = runner.Lighting.ActiveViewOrigin(area);
+            if (originX is int vx && originY is int vy)
+            {
+                (int ox, int oy) = EffectiveObjectCell(area, id, obj);
+                if (revealRadius is null || Math.Max(Math.Abs(ox - vx), Math.Abs(oy - vy)) <= revealRadius.Value)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     internal (int X, int Y) EffectiveObjectCell(Definition area, string id, JsonElement obj)
