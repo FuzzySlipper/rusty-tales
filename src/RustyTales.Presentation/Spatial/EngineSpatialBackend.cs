@@ -367,6 +367,74 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
                 surfaceId);
         }
 
+        public bool BuildNavigation(SpatialNavConfig config, SpatialSessionOptions bodyOptions)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            ArgumentNullException.ThrowIfNull(config);
+            ArgumentNullException.ThrowIfNull(bodyOptions);
+
+            CollisionNavigationConfig defaults = spatial.DefaultCollisionNavigationConfig();
+            CharacterControllerConfig engine = spatial.DefaultCharacterControllerConfig();
+            float scale = bodyOptions.Height / Math.Max(0.1f, engine.Shape.StandingHeight);
+            CharacterControllerConfig body = engine with
+            {
+                Shape = engine.Shape with
+                {
+                    StandingHeight = bodyOptions.Height,
+                    CrouchedHeight = engine.Shape.CrouchedHeight * scale,
+                    Radius = bodyOptions.Radius,
+                    ContactSkin = engine.Shape.ContactSkin * scale,
+                    ClearancePadding = engine.Shape.ClearancePadding * scale,
+                },
+                Surface = engine.Surface with
+                {
+                    MaximumStepHeight = bodyOptions.StepHeight,
+                },
+            };
+
+            double navScale = bodyOptions.Height / Math.Max(0.1, defaults.Character.Shape.StandingHeight);
+            double cellSize = Math.Max(0.25, config.CellSize);
+            CollisionNavigationConfig navConfig = defaults with
+            {
+                CellSize = cellSize,
+                MaximumCells = Math.Max(1024u, config.MaxCells),
+                Character = body,
+                MaximumDrop = body.Surface.MaximumStepHeight,
+                VerticalSearchCells = Math.Max(1u, (uint)Math.Ceiling(body.Surface.MaximumStepHeight / cellSize)),
+                SnapAbove = defaults.SnapAbove * navScale,
+                SnapBelow = defaults.SnapBelow * navScale,
+            };
+
+            Vector3 min = new((float)config.Min.X, (float)(config.Min.Y - cellSize), (float)config.Min.Z);
+            Vector3 max = new((float)config.Max.X, (float)(config.Max.Y + bodyOptions.Height), (float)config.Max.Z);
+
+            try
+            {
+                CollisionNavigationReplaceReceipt receipt = spatial.ReplaceCollisionNavigation(
+                    new CollisionNavigationReplaceRequest(session, min, max, navConfig));
+                return receipt.WalkableCellCount > 0;
+            }
+            catch (EngineCallException error) when (error.Diagnostics.Span.ToArray().Any(d => d.Code == "CSHARP_COLLISION_NAVIGATION_BUDGET"))
+            {
+                return false;
+            }
+        }
+
+        public SpatialNavStep EvaluateNavigationStep(SpatialVec3 fromGround, SpatialVec3 toGround, double steeringStep = 1.0, uint steeringBudget = 256)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            NavigationStepResult nav = spatial.EvaluateNavigationStep(new NavigationStepRequest(
+                session,
+                new Vector3((float)fromGround.X, (float)fromGround.Y, (float)fromGround.Z),
+                new Vector3((float)toGround.X, (float)toGround.Y, (float)toGround.Z),
+                (float)Math.Max(0.1, steeringStep),
+                Math.Max(16u, steeringBudget)));
+            return new SpatialNavStep(
+                nav.Outcome == NavigationPathOutcome.Reached,
+                ToVec3(nav.NextWaypoint),
+                nav.Outcome.ToString());
+        }
+
         public void Dispose()
         {
             if (_disposed)

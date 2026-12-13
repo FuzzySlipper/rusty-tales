@@ -127,7 +127,46 @@ public sealed partial class CampaignRunner
         return facts;
     }
 
-    private bool ClockBlocked() => _state.Ended || IsAwaitingInput() || !EvaluateClock(_state.Area).RunsClock;
+    /// <summary>True while turn-based pacing is explicitly advancing the clock to the next actor's turn.</summary>
+    internal bool InPacingAdvance { get; set; }
+
+    private bool ClockBlocked() =>
+        _state.Ended
+        || IsAwaitingInput()
+        || !EvaluateClock(_state.Area).RunsClock
+        || (!InPacingAdvance && Domains.Tactics.TacticsPacing.IsHoldingClock(this));
+
+    /// <summary>Advances the campaign clock by <paramref name="deltaMs"/> while turn-based pacing steps between turns.</summary>
+    internal void AdvanceClockForPacing(long deltaMs, ITalesRandom random, List<PlayFact> facts)
+    {
+        if (deltaMs <= 0)
+        {
+            return;
+        }
+
+        bool prior = InPacingAdvance;
+        InPacingAdvance = true;
+        try
+        {
+            long remaining = deltaMs;
+            while (remaining > 0 && !_state.Ended && !IsAwaitingInput())
+            {
+                int chunk = (int)Math.Min(remaining, int.MaxValue);
+                _state.Clock.Advance(chunk, ClockBlocked, index => RunClockStep(index, random, facts));
+                remaining -= chunk;
+                if (_state.Clock.RemainderMs > 0 && remaining == 0)
+                {
+                    // Ensure an exact turn-due millisecond isn't stranded in the sub-step remainder.
+                    int pad = _state.Clock.StepMs - _state.Clock.RemainderMs;
+                    _state.Clock.Advance(pad, ClockBlocked, index => RunClockStep(index, random, facts));
+                }
+            }
+        }
+        finally
+        {
+            InPacingAdvance = prior;
+        }
+    }
 
     /// <summary>
     /// In a stepped area, after a party command: runs the clock, as <c>wait</c> does, until every

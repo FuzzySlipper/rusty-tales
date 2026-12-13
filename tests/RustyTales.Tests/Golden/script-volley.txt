@@ -148,6 +148,7 @@ Records (fields above that are records, or lists of them):
 Operations:
   { "op": "step_body", "body": "party", "direction": "forward", "speed_ms": 150 }: Starts a grid-legal timed step for a tactical body on the game clock, obeying walls, doors and occupancy (refusing via script_refused if blocked).
   { "op": "interrupt_action", "actor": "Ada" }: Interrupts an actor's (or a whole body's) interruptible timed action in the current tactical area, as an order.
+  { "op": "set_tactics_pacing", "mode": "turn" }: Switches live combat pacing between real-time and recovery-ordered turn-based rounds over the current tactical area.
   { "op": "set_place_door", "door": "portcullis", "action": "open" }: Opens, closes, or toggles a place_mesh sliding door from a script.
   { "op": "set_place_switch", "switch": "bridge", "visible": true, "solid": true, "material": "glow" }: Updates a place_mesh switchable face group's visibility, passability (solid/ethereal), and/or material from a script.
   { "op": "set_place_light", "light": "brazier", "action": "off" }: Turns a toggleable place_mesh stationary light on, off, or toggles it from a script.

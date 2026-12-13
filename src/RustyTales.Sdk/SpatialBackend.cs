@@ -108,6 +108,19 @@ public readonly record struct SpatialSegmentHit(
     double Distance,
     string? SurfaceId = null);
 
+/// <summary>Region and sampling settings for Engine collision-derived ground navigation.</summary>
+public sealed record SpatialNavConfig(
+    SpatialVec3 Min,
+    SpatialVec3 Max,
+    double CellSize = 1.0,
+    uint MaxCells = 65536);
+
+/// <summary>One evaluated ground navigation steering waypoint returned by <see cref="ISpatialSession.EvaluateNavigationStep"/>.</summary>
+public readonly record struct SpatialNavStep(
+    bool Reached,
+    SpatialVec3 NextWaypoint,
+    string Outcome);
+
 /// <summary>One live collision scene opened for a continuous 3D area (backed by Engine <c>ISpatialService</c> in Game and CLI).</summary>
 public interface ISpatialSession : IDisposable
 {
@@ -126,6 +139,12 @@ public interface ISpatialSession : IDisposable
 
     /// <summary>Casts a segment from <paramref name="from"/> to <paramref name="to"/> against static collision geometry.</summary>
     SpatialSegmentHit CastSegment(SpatialVec3 from, SpatialVec3 to);
+
+    /// <summary>Derives walkable ground navigation from this session's admitted collision mesh. Returns true if walkable cells were built.</summary>
+    bool BuildNavigation(SpatialNavConfig config, SpatialSessionOptions bodyOptions);
+
+    /// <summary>Evaluates one ground navigation steering waypoint from <paramref name="fromGround"/> toward <paramref name="toGround"/>.</summary>
+    SpatialNavStep EvaluateNavigationStep(SpatialVec3 fromGround, SpatialVec3 toGround, double steeringStep = 1.0, uint steeringBudget = 256);
 }
 
 /// <summary>Host adapter opening Engine-backed <see cref="ISpatialSession"/> instances for continuous 3D areas.</summary>

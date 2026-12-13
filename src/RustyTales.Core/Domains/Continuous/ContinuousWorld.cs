@@ -17,6 +17,8 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
     private Definition? _sessionArea;
     private ISpatialSession? _session;
     private long _syncedPlaceRevision;
+    private bool _navBuilt;
+    private bool _navAvailable;
 
     public ContinuousAreaConfig ConfigOf(Definition area)
     {
@@ -52,6 +54,8 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         _session = null;
         _sessionArea = null;
         _syncedPlaceRevision = 0;
+        _navBuilt = false;
+        _navAvailable = false;
 
         ISpatialBackend backend = runner.SpatialBackend
             ?? throw new InvalidOperationException(
@@ -79,6 +83,27 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         ISpatialSession session = SessionFor(area);
         PlaceMeshDomain.SyncDynamicCollision(runner, area, session, ref _syncedPlaceRevision, out movingMeshes);
         return session;
+    }
+
+    /// <summary>Lazily builds Engine collision-derived ground navigation for <paramref name="area"/> once per session.</summary>
+    public bool EnsureNavigation(Definition area)
+    {
+        ISpatialSession session = SyncPlaceCollision(area, out _);
+        if (_navBuilt)
+        {
+            return _navAvailable;
+        }
+
+        _navBuilt = true;
+        ContinuousAreaConfig cfg = ConfigOf(area);
+        // Engine Y-up bounds from Tales bounds (X east, Y south, Z up -> Engine X, Y=Z, Z=Y).
+        SpatialNavConfig navCfg = new(
+            Min: new SpatialVec3(cfg.BoundsMin.X, cfg.BoundsMin.Z, cfg.BoundsMin.Y),
+            Max: new SpatialVec3(cfg.BoundsMax.X, cfg.BoundsMax.Z, cfg.BoundsMax.Y),
+            CellSize: 1.0,
+            MaxCells: 65536);
+        _navAvailable = session.BuildNavigation(navCfg, cfg.ToSessionOptions());
+        return _navAvailable;
     }
 
     public bool Contains(WorldPoint point)

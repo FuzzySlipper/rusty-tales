@@ -185,6 +185,19 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             pose.Pitch = Math.Clamp(pose.Pitch + pitchDeltaDegrees, config.PitchMin, config.PitchMax);
         }
 
+        // In turn-based pacing: turning/pitching is always free, while horizontal/vertical movement is gated by phase & budget.
+        bool wantsSpatialMove = Math.Abs(forward) > 1e-6 || Math.Abs(strafe) > 1e-6 || Math.Abs(vertical) > 1e-6 || jumpPressed;
+        if (wantsSpatialMove && Tactics.TacticsPacing.ContinuousMoveRefusal(runner) is string moveRefused)
+        {
+            SyncGridPosition(state, area, pose);
+            if (emitMovedFact)
+            {
+                facts.Add(new RefusedFact(moveRefused));
+            }
+
+            return;
+        }
+
         // Check flight eligibility every step (mirrors PartyMotion: indoor areas forbid flight, guard may expire mid-air).
         bool mayFly = CanFlyNow(runner, area, config);
         if (!mayFly)
@@ -335,6 +348,11 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         if (runner.State.Area == area)
         {
             PlaceMeshDomain.EvaluateTriggers(runner, area, pose.Pose, dice, facts);
+        }
+
+        if (wantsSpatialMove && runner.State.Area == area)
+        {
+            Tactics.TacticsPacing.SpendMovement(runner, (long)Math.Round(stepSeconds * 1000.0), dice, facts);
         }
     }
 
@@ -568,8 +586,19 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             double vertical = payload.Direction == "up" ? 1 : payload.Direction == "down" ? -1 : 0;
 
             Definition startArea = runner.State.Area;
+            if (Tactics.TacticsPacing.ContinuousMoveRefusal(runner) is string moveRefused)
+            {
+                campaign.FactSink.Add(new RefusedFact(moveRefused));
+                return;
+            }
+
             for (int i = 0; i < steps; i++)
             {
+                if (Tactics.TacticsPacing.ContinuousMoveRefusal(runner) is not null)
+                {
+                    break;
+                }
+
                 StepOnce(runner, forward, strafe, 0, 0, vertical, false, false, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: i == steps - 1);
                 if (runner.State.Area != startArea)
                 {
@@ -891,8 +920,19 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             const int maxSteps = 400;
             int stalledSteps = 0;
 
+            if (Tactics.TacticsPacing.ContinuousMoveRefusal(runner) is string gotoRefused)
+            {
+                campaign.FactSink.Add(new RefusedFact(gotoRefused));
+                return;
+            }
+
             for (int i = 0; i < maxSteps; i++)
             {
+                if (Tactics.TacticsPacing.ContinuousMoveRefusal(runner) is not null)
+                {
+                    break;
+                }
+
                 double dx = payload.X - pose.X;
                 double dy = payload.Y - pose.Y;
                 double dist = Math.Sqrt((dx * dx) + (dy * dy));

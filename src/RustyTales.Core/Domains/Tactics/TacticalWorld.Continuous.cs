@@ -1,0 +1,907 @@
+using System.Numerics;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Domains.Tactics;
+
+/// <summary>
+/// Continuous 3D tactics over <see cref="ISpatialWorld"/> / <see cref="ISpatialSession"/>:
+/// world-unit ranges, elevation-tolerant cone/ray/sphere targeting, <c>CastSegment</c> LOS,
+/// continuous 3D projectiles (<c>units_per_sec</c>), ground Engine <c>EvaluateNavigationStep</c>
+/// + 3D flying steering, faction hostility matrices &amp; proximity provocation, searchable
+/// defeated-body corpses, and deterministic seeded encounter spawning + multi-day area respawn.
+/// </summary>
+internal sealed partial class TacticalWorld
+{
+    public bool IsContinuous => ContinuousAreaConfig.IsContinuous(Area);
+
+    internal SpatialVec3 WorldPosOf(TacticalBody body) =>
+        body.HasWorldPose
+            ? new SpatialVec3(body.WorldX!.Value, body.WorldY!.Value, body.WorldZ!.Value)
+            : new SpatialVec3(body.X + 0.5, body.Y + 0.5, 0.0);
+
+    internal double YawOf(TacticalBody body) =>
+        body.Yaw ?? ((int)body.Facing * 90.0);
+
+    internal double Distance3D(TacticalBody a, TacticalBody b)
+    {
+        SpatialVec3 pa = WorldPosOf(a);
+        SpatialVec3 pb = WorldPosOf(b);
+        double dx = pb.X - pa.X;
+        double dy = pb.Y - pa.Y;
+        double dz = pb.Z - pa.Z;
+        return Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+    }
+
+    internal WorldPoint EyePointOf(TacticalBody body)
+    {
+        SpatialVec3 p = WorldPosOf(body);
+        double h = PlacementOf(body).Height;
+        return new WorldPoint(Area.QualifiedId, p.X, p.Y, p.Z + (h * 0.78));
+    }
+
+    internal WorldPoint CenterPointOf(TacticalBody body)
+    {
+        SpatialVec3 p = WorldPosOf(body);
+        double h = PlacementOf(body).Height;
+        return new WorldPoint(Area.QualifiedId, p.X, p.Y, p.Z + (h * 0.5));
+    }
+
+    /// <summary>
+    /// Faction hostility check supporting data-driven <c>tactics.factions</c> matrices and runtime provocation.
+    /// Falls back to classic <c>fA != fB &amp;&amp; fA != "neutral" &amp;&amp; fB != "neutral"</c> when no matrix is declared.
+    /// </summary>
+    internal bool IsHostile(TacticalBody from, TacticalBody to)
+    {
+        if (from == to)
+        {
+            return false;
+        }
+
+        string fa = PlacementOf(from).Faction;
+        string fb = PlacementOf(to).Faction;
+        if (string.Equals(fa, fb, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        // Provoked individual bodies or provoked faction pairs are hostile to the other side.
+        if (from.Provoked || to.Provoked)
+        {
+            if (PlacementOf(from).Party || PlacementOf(to).Party)
+            {
+                return true;
+            }
+        }
+
+        if (_state.ProvokedFactions.TryGetValue(Area.QualifiedId, out SortedSet<string>? provoked)
+            && (provoked.Contains($"{fa}->{fb}") || provoked.Contains($"{fb}->{fa}")))
+        {
+            return true;
+        }
+
+        if (Setup.Factions.Count > 0)
+        {
+            bool aHatesB = Setup.Factions.TryGetValue(fa, out FactionRule? ruleA) && ruleA.HostileTo.Contains(fb);
+            bool bHatesA = Setup.Factions.TryGetValue(fb, out FactionRule? ruleB) && ruleB.HostileTo.Contains(fa);
+            return aHatesB || bHatesA;
+        }
+
+        return !string.Equals(fa, "neutral", StringComparison.Ordinal)
+            && !string.Equals(fb, "neutral", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Marks <paramref name="struck"/> provoked against <paramref name="attacker"/> and wakes nearby
+    /// same-faction or allied bodies within <c>aggro_radius</c> / <c>provocation_radius</c>.
+    /// </summary>
+    internal void ProvokeAround(TacticalBody struck, Actor? attacker)
+    {
+        if (attacker is null || attacker.Body == struck)
+        {
+            return;
+        }
+
+        BodyPlacement struckPlacement = PlacementOf(struck);
+        if (struckPlacement.Party)
+        {
+            return;
+        }
+
+        TacticalBody attackerBody = attacker.Body;
+        string struckFaction = struckPlacement.Faction;
+        string attackerFaction = PlacementOf(attackerBody).Faction;
+        if (string.Equals(struckFaction, attackerFaction, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        struck.Provoked = true;
+        WakeBodyToward(struck, attackerBody);
+
+        if (!IsHostile(struck, attackerBody))
+        {
+            if (!_state.ProvokedFactions.TryGetValue(Area.QualifiedId, out SortedSet<string>? set))
+            {
+                set = new SortedSet<string>(StringComparer.Ordinal);
+                _state.ProvokedFactions[Area.QualifiedId] = set;
+            }
+
+            set.Add($"{attackerFaction}->{struckFaction}");
+        }
+
+        double radius = Math.Max(struckPlacement.AggroRadius, Setup.ProvocationRadius);
+        if (radius <= 0)
+        {
+            return;
+        }
+
+        FactionRule? factionRule = Setup.Factions.GetValueOrDefault(struckFaction);
+        foreach (TacticalBody ally in _bodies.Values)
+        {
+            if (ally == struck || ally == attackerBody)
+            {
+                continue;
+            }
+
+            BodyPlacement allyPlacement = PlacementOf(ally);
+            if (allyPlacement.Party)
+            {
+                continue;
+            }
+
+            bool sameOrAllied = string.Equals(allyPlacement.Faction, struckFaction, StringComparison.Ordinal)
+                || (factionRule is not null && factionRule.Allies.Contains(allyPlacement.Faction));
+            if (!sameOrAllied)
+            {
+                continue;
+            }
+
+            if (Distance3D(struck, ally) > radius)
+            {
+                continue;
+            }
+
+            bool newlyProvoked = !ally.Provoked;
+            ally.Provoked = true;
+            WakeBodyToward(ally, attackerBody);
+            if (newlyProvoked)
+            {
+                _context.Emit(new BodyProvokedFact(Area.QualifiedId, ally.Id, allyPlacement.Name, allyPlacement.Faction, attackerBody.Id, NowMs));
+            }
+        }
+    }
+
+    private void WakeBodyToward(TacticalBody body, TacticalBody target)
+    {
+        if (BehaviorOf(body) is not TacticalBehavior behavior)
+        {
+            return;
+        }
+
+        BehaviorMind mind = body.Mind ??= new BehaviorMind { State = behavior.Start, SinceMs = NowMs, NextMs = NowMs };
+        mind.Target = target.Id;
+        mind.Seen = (target.X, target.Y);
+        mind.SeenMs = NowMs;
+        mind.Searched = false;
+        mind.Heard = true;
+        mind.HeardMs = NowMs;
+    }
+
+    /// <summary>3D line-of-sight check using Engine <c>ISpatialSession.CastSegment</c> via <see cref="ISpatialWorld.InSight"/>.</summary>
+    internal (bool Seen, string? BlockedBy) SeesContinuous(TacticalBody from, TacticalBody to)
+    {
+        if (from == to)
+        {
+            return (true, null);
+        }
+
+        WorldPoint eye = EyePointOf(from);
+        WorldPoint center = CenterPointOf(to);
+        if (!_context.Runner.World.InSight(eye, center))
+        {
+            return (false, "wall");
+        }
+
+        return (true, null);
+    }
+
+    /// <summary>World-unit 3D target shape evaluation with elevation tolerance, sphere AoE, and <c>CastSegment</c> LOS.</summary>
+    internal List<Reach> ReachesContinuous(Actor actor, TargetShape shape)
+    {
+        TacticalBody self = actor.Body;
+        SpatialVec3 origin = WorldPosOf(self);
+        double yawRad = YawOf(self) * (Math.PI / 180.0);
+        // Tales clockwise yaw: 0° = -Y north, 90° = +X east.
+        double fwdX = Math.Sin(yawRad);
+        double fwdY = -Math.Cos(yawRad);
+        double rightX = Math.Cos(yawRad);
+        double rightY = Math.Sin(yawRad);
+
+        List<(Reach Reach, double Dist3D, double AbsAngle)> hits = [];
+        foreach (TacticalBody body in _bodies.Values)
+        {
+            if (body == self)
+            {
+                continue;
+            }
+
+            BodyPlacement placement = PlacementOf(body);
+            if (shape.Foes && !IsHostile(self, body))
+            {
+                continue;
+            }
+
+            SpatialVec3 other = WorldPosOf(body);
+            double dx = other.X - origin.X;
+            double dy = other.Y - origin.Y;
+            double dz = (other.Z + (placement.Height * 0.5)) - (origin.Z + (PlacementOf(self).Height * 0.5));
+            double horizSq = (dx * dx) + (dy * dy);
+            double horiz = Math.Sqrt(horizSq);
+            double dist3D = Math.Sqrt(horizSq + (dz * dz));
+
+            double ahead = (dx * fwdX) + (dy * fwdY);
+            double side = (dx * rightX) + (dy * rightY);
+
+            double maxReach = (shape.IsSphere && shape.Radius > 0 ? shape.Radius : shape.Range) + placement.Radius;
+            if (dist3D > maxReach)
+            {
+                continue;
+            }
+
+            double angleDeg = horiz > 1e-5
+                ? Math.Abs(Math.Atan2(side, ahead) * (180.0 / Math.PI))
+                : 0.0;
+            double elevDeg = Math.Abs(Math.Atan2(dz, Math.Max(1e-4, horiz)) * (180.0 / Math.PI));
+
+            if (!shape.IsSphere)
+            {
+                if (ahead < -placement.Radius)
+                {
+                    continue;
+                }
+
+                if (elevDeg > shape.ElevationTolerance)
+                {
+                    continue;
+                }
+
+                bool inShape = shape.Shape switch
+                {
+                    "line" => Math.Abs(side) <= placement.Radius + 0.65,
+                    "lane" or "area" => Math.Abs(side) <= Math.Max(shape.Lanes, 1) + placement.Radius,
+                    "cone" => angleDeg <= shape.ConeAngle || horiz <= placement.Radius + 0.25,
+                    _ => true,
+                };
+                if (!inShape)
+                {
+                    continue;
+                }
+            }
+
+            (bool seen, string? blockedBy) = SeesContinuous(self, body);
+            TargetCandidate candidate = new(
+                body.Id,
+                placement.Name,
+                placement.Faction,
+                body.X,
+                body.Y,
+                Math.Max(1, (int)Math.Round(Math.Max(0, ahead))),
+                (int)Math.Round(side),
+                Math.Max(1, (int)Math.Round(dist3D)));
+            hits.Add((new Reach(body, candidate, seen, blockedBy), dist3D, angleDeg));
+        }
+
+        return hits
+            .OrderBy(h => h.Dist3D)
+            .ThenBy(h => h.AbsAngle)
+            .ThenBy(h => h.Reach.Body.Id, StringComparer.Ordinal)
+            .Select(h => h.Reach)
+            .ToList();
+    }
+
+    /// <summary>Looses a continuous 3D projectile travelling at <paramref name="speedUnitsPerSec"/>.</summary>
+    internal void LooseContinuous(Definition source, Actor? by, TacticalBody self, TacticalBody target, TargetShape shape, double speedUnitsPerSec)
+    {
+        WorldPoint start = CenterPointOf(self);
+        WorldPoint dest = CenterPointOf(target);
+        double dx = dest.X - start.X;
+        double dy = dest.Y - start.Y;
+        double dz = dest.Z - start.Z;
+        double len = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+        if (len < 1e-5)
+        {
+            double yawRad = YawOf(self) * (Math.PI / 180.0);
+            dx = Math.Sin(yawRad);
+            dy = -Math.Cos(yawRad);
+            dz = 0;
+            len = 1.0;
+        }
+
+        dx /= len;
+        dy /= len;
+        dz /= len;
+
+        double maxDist = Math.Max(shape.Range, len + 0.5);
+        long estDurationMs = (long)Math.Ceiling((maxDist / Math.Max(0.1, speedUnitsPerSec)) * 1000.0);
+        int equivCellMs = Math.Max(1, (int)Math.Round(1000.0 / Math.Max(0.1, speedUnitsPerSec)));
+
+        Projectile shot = new()
+        {
+            Id = _state.NextProjectile++,
+            Area = Area.QualifiedId,
+            Body = by?.Body.Id,
+            Actor = by?.Id,
+            Source = source.QualifiedId,
+            FromEvent = by is null,
+            Aimed = target.Id,
+            FromX = self.X,
+            FromY = self.Y,
+            Path = [],
+            Walled = false,
+            CellMs = equivCellMs,
+            StartMs = NowMs,
+            Continuous = true,
+            PosX = start.X,
+            PosY = start.Y,
+            PosZ = start.Z,
+            DirX = dx,
+            DirY = dy,
+            DirZ = dz,
+            SpeedUnitsPerSec = speedUnitsPerSec,
+            MaxDistance = maxDist,
+            TraveledDistance = 0,
+            SplashRadius = shape.Radius,
+            LastStepMs = NowMs,
+        };
+
+        int endX = (int)Math.Floor(start.X + (dx * maxDist));
+        int endY = (int)Math.Floor(start.Y + (dy * maxDist));
+        _context.Emit(new ProjectileMotionFact(Area.QualifiedId, shot.Id, shot.Body, shot.Actor, shot.Source, self.X, self.Y, endX, endY, equivCellMs, shot.StartMs, estDurationMs));
+        _state.Projectiles.Add(shot);
+    }
+
+    /// <summary>Advances all continuous 3D projectiles in this area to <paramref name="endMs"/> using Engine <c>CastSegment</c> and 3D ray-body collision.</summary>
+    internal void FlyContinuous(long endMs)
+    {
+        List<Projectile> shots = _state.Projectiles
+            .Where(s => s.Continuous && s.Area == Area.QualifiedId)
+            .OrderBy(s => s.Id)
+            .ToList();
+
+        foreach (Projectile shot in shots)
+        {
+            if (Over || !_state.Projectiles.Contains(shot))
+            {
+                break;
+            }
+
+            long dtMs = endMs - shot.LastStepMs;
+            if (dtMs <= 0)
+            {
+                continue;
+            }
+
+            double dt = dtMs / 1000.0;
+            double stepDist = Math.Min(shot.SpeedUnitsPerSec * dt, Math.Max(0.0, shot.MaxDistance - shot.TraveledDistance));
+            WorldPoint prev = new(Area.QualifiedId, shot.PosX, shot.PosY, shot.PosZ);
+            WorldPoint next = new(Area.QualifiedId, shot.PosX + (shot.DirX * stepDist), shot.PosY + (shot.DirY * stepDist), shot.PosZ + (shot.DirZ * stepDist));
+
+            // 1. Check wall/floor collision along [prev -> next] via Engine CastSegment.
+            SightLine trace = _context.Runner.World.Trace(prev, next);
+            bool hitWall = trace.Blocked && trace.Points.Count > 0;
+            WorldPoint endPoint = hitWall ? trace.Points[^1] : next;
+            double segLen = Math.Sqrt(
+                ((endPoint.X - prev.X) * (endPoint.X - prev.X))
+                + ((endPoint.Y - prev.Y) * (endPoint.Y - prev.Y))
+                + ((endPoint.Z - prev.Z) * (endPoint.Z - prev.Z)));
+
+            // 2. Check closest non-shooter body intersected along segment [prev -> endPoint].
+            TacticalBody? struck = null;
+            double bestT = double.PositiveInfinity;
+            WorldPoint impactPoint = endPoint;
+
+            foreach (TacticalBody candidate in _bodies.Values)
+            {
+                if (candidate.Id == shot.Body || !Stops(candidate, "shots"))
+                {
+                    continue;
+                }
+
+                BodyPlacement placement = PlacementOf(candidate);
+                WorldPoint center = CenterPointOf(candidate);
+                double hitRadius = Math.Max(0.35, placement.Radius + 0.25);
+
+                if (SegmentHitsSphere(prev, endPoint, center, hitRadius, out double t))
+                {
+                    if (t < bestT || (Math.Abs(t - bestT) < 1e-5 && candidate.Id == shot.Aimed))
+                    {
+                        bestT = t;
+                        struck = candidate;
+                        impactPoint = new WorldPoint(
+                            Area.QualifiedId,
+                            prev.X + ((endPoint.X - prev.X) * t),
+                            prev.Y + ((endPoint.Y - prev.Y) * t),
+                            prev.Z + ((endPoint.Z - prev.Z) * t));
+                    }
+                }
+            }
+
+            if (struck is not null)
+            {
+                _state.Projectiles.Remove(shot);
+                _state.NowMs = endMs;
+                Definition source = (Definition)_context.Definitions.Find(shot.FromEvent ? "event" : TacticsActionTypes.TimedAction.Name, shot.Source)!;
+                Actor? by = shot.Body is string bId && Body(bId) is TacticalBody shooter
+                    ? ActorsOf(shooter).FirstOrDefault(a => a.Id == shot.Actor)
+                    : null;
+
+                if (shot.SplashRadius > 0)
+                {
+                    ApplySplashHit(impactPoint, shot.SplashRadius, shot.Body, source, by, shot.Id);
+                }
+                else
+                {
+                    Hit(struck, source, by, shot.Id, BlowFrom(by, (shot.FromX, shot.FromY)));
+                }
+
+                continue;
+            }
+
+            shot.PosX = endPoint.X;
+            shot.PosY = endPoint.Y;
+            shot.PosZ = endPoint.Z;
+            shot.TraveledDistance += segLen;
+            shot.LastStepMs = endMs;
+
+            if (hitWall || shot.TraveledDistance >= shot.MaxDistance - 1e-4)
+            {
+                _state.Projectiles.Remove(shot);
+                _state.NowMs = endMs;
+                if (hitWall && shot.SplashRadius > 0)
+                {
+                    Definition source = (Definition)_context.Definitions.Find(shot.FromEvent ? "event" : TacticsActionTypes.TimedAction.Name, shot.Source)!;
+                    Actor? by = shot.Body is string bId && Body(bId) is TacticalBody shooter
+                        ? ActorsOf(shooter).FirstOrDefault(a => a.Id == shot.Actor)
+                        : null;
+                    ApplySplashHit(endPoint, shot.SplashRadius, shot.Body, source, by, shot.Id);
+                }
+                else
+                {
+                    _context.Emit(new ProjectileStoppedFact(Area.QualifiedId, shot.Id, (int)Math.Floor(endPoint.X), (int)Math.Floor(endPoint.Y), hitWall ? "wall" : "range", endMs));
+                }
+            }
+        }
+    }
+
+    private void ApplySplashHit(WorldPoint center, double radius, string? shooterBodyId, Definition source, Actor? by, long projectileId)
+    {
+        List<TacticalBody> victims = _bodies.Values
+            .Where(b => b.Id != shooterBodyId)
+            .Where(b =>
+            {
+                WorldPoint bc = CenterPointOf(b);
+                double dx = bc.X - center.X;
+                double dy = bc.Y - center.Y;
+                double dz = bc.Z - center.Z;
+                double dist = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+                return dist <= radius + PlacementOf(b).Radius;
+            })
+            .OrderBy(b => b.Id, StringComparer.Ordinal)
+            .ToList();
+
+        foreach (TacticalBody victim in victims)
+        {
+            if (Over || !_bodies.ContainsKey(victim.Id))
+            {
+                break;
+            }
+
+            HitArea(victim, source, by);
+        }
+    }
+
+    private static bool SegmentHitsSphere(WorldPoint a, WorldPoint b, WorldPoint center, double radius, out double tHit)
+    {
+        tHit = 0;
+        double vx = b.X - a.X, vy = b.Y - a.Y, vz = b.Z - a.Z;
+        double wx = center.X - a.X, wy = center.Y - a.Y, wz = center.Z - a.Z;
+        double vLenSq = (vx * vx) + (vy * vy) + (vz * vz);
+        double t = vLenSq > 1e-10 ? Math.Clamp(((wx * vx) + (wy * vy) + (wz * vz)) / vLenSq, 0.0, 1.0) : 0.0;
+        double cx = a.X + (vx * t) - center.X;
+        double cy = a.Y + (vy * t) - center.Y;
+        double cz = a.Z + (vz * t) - center.Z;
+        if ((cx * cx) + (cy * cy) + (cz * cz) <= radius * radius)
+        {
+            tHit = t;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Steps a continuous 3D monster body using Engine <c>EvaluateNavigationStep</c> (ground) or
+    /// 3D flying steering (<c>Flying = true</c>) over <c>ISpatialSession.ProposeCharacterStep</c>.
+    /// </summary>
+    internal void StepContinuousBody(TacticalBody body, WorldPoint targetPoint, bool toward, double stepSeconds)
+    {
+        if (_context.Runner.SpatialBackend is null || stepSeconds <= 0)
+        {
+            return;
+        }
+
+        BodyPlacement placement = PlacementOf(body);
+        ContinuousAreaConfig areaCfg = _context.Runner.Continuous.ConfigOf(Area);
+        ISpatialSession session = _context.Runner.Continuous.SyncPlaceCollision(Area, out IReadOnlyList<SpatialMovingMesh> movingMeshes);
+
+        SpatialVec3 fromPos = WorldPosOf(body);
+        SpatialVec3 steerGoal = new(targetPoint.X, targetPoint.Y, targetPoint.Z);
+
+        // Ground monsters query Engine collision-derived navigation for obstacle-avoiding waypoints.
+        if (!placement.Flying && toward && _context.Runner.Continuous.EnsureNavigation(Area))
+        {
+            SpatialVec3 fromEngineGround = new(fromPos.X, fromPos.Z, fromPos.Y);
+            SpatialVec3 goalEngineGround = new(targetPoint.X, targetPoint.Z, targetPoint.Y);
+            SpatialNavStep nav = session.EvaluateNavigationStep(fromEngineGround, goalEngineGround, steeringStep: 1.0, steeringBudget: 256);
+            if (nav.Reached)
+            {
+                // Engine (X, Y up, Z south) -> Tales (X, Y=Z, Z=Y)
+                steerGoal = new SpatialVec3(nav.NextWaypoint.X, nav.NextWaypoint.Z, nav.NextWaypoint.Y);
+            }
+        }
+
+        double dx = steerGoal.X - fromPos.X;
+        double dy = steerGoal.Y - fromPos.Y;
+        double horiz = Math.Sqrt((dx * dx) + (dy * dy));
+        double yawDeg = horiz > 1e-4
+            ? ContinuousAreaConfig.NormalizeYaw(Math.Atan2(dx, -dy) * (180.0 / Math.PI))
+            : YawOf(body);
+        double headingRad = yawDeg * (Math.PI / 180.0);
+
+        double speed = placement.EffectiveMoveSpeed;
+        double vertical = 0.0;
+        if (placement.Flying)
+        {
+            // Keep flying creatures hovering around target chest/hover elevation.
+            double desiredZ = toward ? Math.Max(targetPoint.Z + 1.2, areaCfg.BoundsMin.Z + 0.5) : fromPos.Z + 1.0;
+            vertical = Math.Clamp((desiredZ - fromPos.Z) / 1.5, -1.0, 1.0);
+        }
+
+        double bodyHalfHeight = placement.Height * 0.5;
+        SpatialSessionOptions opts = areaCfg.ToSessionOptions() with
+        {
+            Radius = (float)placement.Radius,
+            Height = (float)placement.Height,
+            WalkSpeed = (float)speed,
+            StrafeSpeed = (float)speed,
+            MaxSpeed = (float)(speed * 1.25),
+        };
+
+        SpatialVec3 bodyCenter = new(fromPos.X, fromPos.Z + bodyHalfHeight, fromPos.Y);
+        SpatialStepCommand cmd = new(
+            Forward: toward ? 1.0 : -1.0,
+            Strafe: 0.0,
+            HeadingYawRadians: headingRad,
+            Vertical: vertical,
+            JumpPressed: false,
+            JumpHeld: false,
+            Crouch: false,
+            Flying: placement.Flying,
+            FlightSpeed: speed,
+            FlightAcceleration: speed * 4.0,
+            FlightDrag: 6.0,
+            StepSeconds: stepSeconds,
+            SpeedScale: 1.0,
+            JumpScale: 1.0,
+            Sequence: ++body.NavSequence,
+            MovingMeshes: movingMeshes);
+
+        SpatialStepResult result = session.ProposeCharacterStep(bodyCenter, body.NavContinuation, cmd, opts);
+        WorldPoint after = ContinuousWorld.FromEngineBodyCenter(Area.QualifiedId, result.PositionAfter, bodyHalfHeight);
+        double clampedX = Math.Clamp(after.X, areaCfg.BoundsMin.X, areaCfg.BoundsMax.X);
+        double clampedY = Math.Clamp(after.Y, areaCfg.BoundsMin.Y, areaCfg.BoundsMax.Y);
+        double clampedZ = Math.Clamp(after.Z, areaCfg.BoundsMin.Z, areaCfg.BoundsMax.Z);
+
+        body.SetWorldPose(clampedX, clampedY, clampedZ, yawDeg);
+        body.NavContinuation = result.Continuation;
+    }
+
+    /// <summary>Faces a continuous 3D monster body toward <paramref name="targetPoint"/>.</summary>
+    internal void FaceContinuous(TacticalBody body, WorldPoint targetPoint)
+    {
+        SpatialVec3 from = WorldPosOf(body);
+        double dx = targetPoint.X - from.X;
+        double dy = targetPoint.Y - from.Y;
+        if ((dx * dx) + (dy * dy) > 1e-6)
+        {
+            double yaw = ContinuousAreaConfig.NormalizeYaw(Math.Atan2(dx, -dy) * (180.0 / Math.PI));
+            body.SetWorldPose(from.X, from.Y, from.Z, yaw);
+        }
+    }
+
+    /// <summary>Executes one continuous 3D AI behavior state tick (ground Engine navigation or 3D flying steering + actions).</summary>
+    internal void DoContinuous(TacticalBody body, TacticalBehavior behavior, BehaviorState state, BehaviorMind mind, TacticalBody? target, (int X, int Y)? goalCell)
+    {
+        WorldPoint? goalPoint = target is not null
+            ? new WorldPoint(Area.QualifiedId, WorldPosOf(target).X, WorldPosOf(target).Y, WorldPosOf(target).Z)
+            : goalCell is (int gx, int gy)
+                ? new WorldPoint(Area.QualifiedId, gx + 0.5, gy + 0.5, WorldPosOf(body).Z)
+                : null;
+
+        if (Acting(body))
+        {
+            if (state.Do is "chase" or "retreat" or "hold_range")
+            {
+                TryAct(body, state, target);
+            }
+
+            return;
+        }
+
+        double stepSeconds = Math.Max(0.05, behavior.ThinkMs / 1000.0);
+        BodyPlacement placement = PlacementOf(body);
+        double meleeStop = Math.Max(1.4, placement.Radius + (target is not null ? PlacementOf(target).Radius : 0.5) + 0.4);
+
+        switch (state.Do)
+        {
+            case "alert":
+                if (goalPoint is WorldPoint ap) FaceContinuous(body, ap);
+                break;
+            case "chase":
+                if (goalPoint is not WorldPoint cp) break;
+                FaceContinuous(body, cp);
+                if (TryAct(body, state, target)) break;
+                double chaseDist = target is not null
+                    ? Distance3D(body, target)
+                    : Math.Sqrt(Math.Pow(cp.X - WorldPosOf(body).X, 2) + Math.Pow(cp.Y - WorldPosOf(body).Y, 2));
+                if (chaseDist > meleeStop)
+                {
+                    StepContinuousBody(body, cp, toward: true, stepSeconds: stepSeconds);
+                }
+
+                break;
+            case "search":
+                if (goalPoint is WorldPoint sp && !mind.Searched)
+                {
+                    double searchDist = Math.Sqrt(Math.Pow(sp.X - WorldPosOf(body).X, 2) + Math.Pow(sp.Y - WorldPosOf(body).Y, 2));
+                    if (searchDist > 1.0)
+                    {
+                        StepContinuousBody(body, sp, toward: true, stepSeconds: stepSeconds);
+                    }
+                    else
+                    {
+                        mind.Searched = true;
+                    }
+                }
+
+                break;
+            case "retreat":
+                if (goalPoint is not WorldPoint rp) break;
+                double retDist = target is not null ? Distance3D(body, target) : 0;
+                if (retDist < state.Distance)
+                {
+                    StepContinuousBody(body, rp, toward: false, stepSeconds: stepSeconds);
+                }
+                else
+                {
+                    FaceContinuous(body, rp);
+                    TryAct(body, state, target);
+                }
+
+                break;
+            case "hold_range":
+                if (goalPoint is not WorldPoint hp) break;
+                double holdDist = target is not null ? Distance3D(body, target) : 0;
+                FaceContinuous(body, hp);
+                if (holdDist < state.Min)
+                {
+                    StepContinuousBody(body, hp, toward: false, stepSeconds: stepSeconds);
+                }
+                else if (holdDist > state.Max)
+                {
+                    StepContinuousBody(body, hp, toward: true, stepSeconds: stepSeconds);
+                }
+                else
+                {
+                    TryAct(body, state, target);
+                }
+
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Checks multi-day area respawn rules and deterministically rolls/places seeded encounter spawners.
+    /// </summary>
+    internal void CheckAreaRespawnAndSpawns()
+    {
+        if (Setup.RespawnDays <= 0m && Setup.Spawners.Count == 0)
+        {
+            return;
+        }
+
+        string areaId = Area.QualifiedId;
+        if (!_state.Respawn.TryGetValue(areaId, out AreaRespawnState? respawn))
+        {
+            respawn = new AreaRespawnState();
+            _state.Respawn[areaId] = respawn;
+        }
+
+        bool needRoll = false;
+        if (!respawn.Initialized)
+        {
+            respawn.Initialized = true;
+            respawn.LastVisitedDay = Campaign.ElapsedDays;
+            respawn.Generation = 0;
+            needRoll = Setup.Spawners.Count > 0;
+        }
+        else if (Setup.RespawnDays > 0m && Campaign.ElapsedDays - respawn.LastVisitedDay >= Setup.RespawnDays)
+        {
+            respawn.Generation++;
+            respawn.LastVisitedDay = Campaign.ElapsedDays;
+            _state.Defeated.Remove(areaId);
+            _state.ProvokedFactions.Remove(areaId);
+            _state.Corpses.RemoveAll(c => c.Area == areaId);
+
+            // Remove stale non-party bodies so authored and newly-rolled spawned bodies repopulate fresh.
+            foreach (string id in _bodies.Keys.Where(id => Setup.Party?.Id != id).ToList())
+            {
+                _bodies.Remove(id);
+            }
+
+            respawn.Spawned.Clear();
+            needRoll = true;
+        }
+
+        if (needRoll)
+        {
+            int spawnedCount = 0;
+            foreach (EncounterSpawner spawner in Setup.Spawners)
+            {
+                DiceRoller spawnDice = _context.Dice.Keyed(
+                    Campaign.Seed,
+                    $"tactics.spawn:{areaId}:{spawner.Id}:{respawn.Generation}");
+                int span = Math.Max(1, spawner.MaxCount - spawner.MinCount + 1);
+                int count = spawner.MinCount + (span > 1 ? (int)spawnDice.Roll(1, span) - 1 : 0);
+                for (int i = 0; i < count; i++)
+                {
+                    double angle = (spawnDice.Roll(1, 10000) / 10000.0) * Math.PI * 2.0;
+                    double dist = spawner.Radius > 0 ? Math.Sqrt(spawnDice.Roll(1, 10000) / 10000.0) * spawner.Radius : 0.0;
+                    double x = spawner.Center.X + (Math.Cos(angle) * dist);
+                    double y = spawner.Center.Y + (Math.Sin(angle) * dist);
+                    double z = spawner.Center.Z;
+                    string id = $"{spawner.Id}_{i + 1}";
+                    respawn.Spawned[id] = new SpawnedBodyRecord(spawner.Id, x, y, z, spawner.Yaw);
+                    spawnedCount++;
+                }
+            }
+
+            if (respawn.Generation > 0)
+            {
+                _context.Emit(new AreaRespawnedFact(areaId, respawn.Generation, spawnedCount, Campaign.ElapsedDays));
+            }
+        }
+
+        // Place all non-defeated spawned bodies that aren't currently in _bodies.
+        foreach ((string bodyId, SpawnedBodyRecord rec) in respawn.Spawned)
+        {
+            if (_bodies.ContainsKey(bodyId) || Defeated(bodyId))
+            {
+                continue;
+            }
+
+            BodyPlacement? placement = Setup.ResolvePlacement(bodyId, _state);
+            if (placement is null)
+            {
+                continue;
+            }
+
+            TacticalBody spawned = new(bodyId)
+            {
+                SpawnerId = rec.SpawnerId,
+                Slots = [_layout.Slots[0].Id],
+            };
+            spawned.SetWorldPose(rec.X, rec.Y, rec.Z, rec.Yaw);
+            _bodies[bodyId] = spawned;
+        }
+    }
+
+    /// <summary>Drops a searchable corpse with rolled loot when <c>corpse_ttl_ms &gt; 0</c>.</summary>
+    internal bool TryDropCorpse(TacticalBody body, BodyPlacement placement)
+    {
+        int ttlMs = placement.CorpseTtlMs ?? Setup.CorpseTtlMs;
+        if (ttlMs <= 0)
+        {
+            return false;
+        }
+
+        List<Definition> monsters = placement.Members.Select(m => (Definition)m.Monster).ToList();
+        _context.Runner.PayTacticalXp(monsters, _context.Dice, _context.FactSink);
+        (Dictionary<string, decimal> coins, List<string> items) = _context.Runner.RollTacticalCorpseLoot(monsters, _context.Dice);
+
+        SpatialVec3 pos = WorldPosOf(body);
+        TacticalCorpse corpse = new()
+        {
+            Id = $"corpse_{_state.NextCorpse++}",
+            Area = Area.QualifiedId,
+            SourceBodyId = body.Id,
+            Name = placement.Name,
+            X = pos.X,
+            Y = pos.Y,
+            Z = pos.Z,
+            ExpiresAtMs = NowMs + ttlMs,
+        };
+        foreach ((string coin, decimal amt) in coins)
+        {
+            corpse.Currency[coin] = amt;
+        }
+
+        corpse.Items.AddRange(items);
+        _state.Corpses.Add(corpse);
+        _context.Emit(new CorpseDroppedFact(Area.QualifiedId, corpse.Id, corpse.Name, corpse.X, corpse.Y, corpse.Z, corpse.ExpiresAtMs));
+        return true;
+    }
+
+    /// <summary>Removes expired corpses on the game clock.</summary>
+    internal void ExpireCorpses(long nowMs)
+    {
+        for (int i = _state.Corpses.Count - 1; i >= 0; i--)
+        {
+            TacticalCorpse corpse = _state.Corpses[i];
+            if (corpse.Area == Area.QualifiedId && nowMs >= corpse.ExpiresAtMs)
+            {
+                _state.Corpses.RemoveAt(i);
+                _context.Emit(new CorpseExpiredFact(Area.QualifiedId, corpse.Id, corpse.Name, nowMs));
+            }
+        }
+    }
+
+    /// <summary>Searches and loots a nearby defeated-body corpse (by ID or nearest in reach).</summary>
+    public string? LootCorpse(string? corpseId)
+    {
+        ExpireCorpses(NowMs);
+        List<TacticalCorpse> inArea = _state.Corpses.Where(c => c.Area == Area.QualifiedId).ToList();
+        if (inArea.Count == 0)
+        {
+            return "there are no searchable corpses here.";
+        }
+
+        SpatialVec3 partyPos = Setup.Party is BodyPlacement pp && Body(pp.Id) is TacticalBody pb
+            ? WorldPosOf(pb)
+            : new SpatialVec3(Campaign.X + 0.5, Campaign.Y + 0.5, 0.0);
+
+        double DistToParty(TacticalCorpse c)
+        {
+            double dx = c.X - partyPos.X;
+            double dy = c.Y - partyPos.Y;
+            double dz = c.Z - partyPos.Z;
+            return Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+        }
+
+        TacticalCorpse? chosen = corpseId is not null
+            ? inArea.FirstOrDefault(c => c.Id.Equals(corpseId, StringComparison.OrdinalIgnoreCase) || c.SourceBodyId.Equals(corpseId, StringComparison.OrdinalIgnoreCase))
+            : inArea.OrderBy(DistToParty).ThenBy(c => c.Id, StringComparer.Ordinal).FirstOrDefault();
+
+        if (chosen is null)
+        {
+            return $"there is no corpse '{corpseId}' here.";
+        }
+
+        double maxReach = IsContinuous ? 3.5 : 1.75;
+        if (DistToParty(chosen) > maxReach)
+        {
+            return $"{chosen.Name}'s corpse is too far away to search.";
+        }
+
+        decimal totalCurrency = chosen.Currency.Values.Sum();
+        int itemCount = chosen.Items.Count;
+        _context.Runner.DeliverCorpseLoot(chosen.Currency, chosen.Items, _context.FactSink);
+        _state.Corpses.Remove(chosen);
+        _context.Emit(new CorpseLootedFact(Area.QualifiedId, chosen.Id, chosen.Name, itemCount, totalCurrency));
+        return null;
+    }
+}

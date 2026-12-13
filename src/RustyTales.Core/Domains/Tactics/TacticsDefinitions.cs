@@ -13,6 +13,30 @@ public static class TacticsTypes
 
     private static readonly ListKind CellKind = new(new IntegerKind(), 2);
 
+    private static readonly ListKind Vec3Kind = new(new NumberKind(), 3);
+
+    private static readonly ObjectKind FactionMatrixEntryKind = new(
+    [
+        new("hostile_to", new ListKind(new TextKind()), false, "Factions this faction treats as hostile on sight."),
+        new("allies", new ListKind(new TextKind()), false, "Allied factions that answer proximity provocation when this faction is attacked."),
+    ]);
+
+    private static readonly ObjectKind SpawnerFieldKind = new(
+    [
+        new("id", new TextKind(), true, "Unique spawner ID within this tactics area."),
+        new("body", new ReferenceKind("body"), true, "Body definition for each spawned creature."),
+        new("name", new TextKind(), false, "Optional display name override."),
+        new("pos", Vec3Kind, true, "Center world position [x, y, z] in Tales coordinates."),
+        new("radius", new NumberKind(), false, "Horizontal scatter radius around pos in world units (default 0)."),
+        new("yaw", new NumberKind(), false, "Optional starting yaw in degrees."),
+        new("min_count", new IntegerKind(), false, "Minimum bodies to spawn per generation (default 1)."),
+        new("max_count", new IntegerKind(), false, "Maximum bodies to spawn per generation (default min_count)."),
+        TacticsBehaviors.PlacementBehavior,
+        TacticsMembers.PlacementMembers,
+        TacticsMembers.PlacementOnDefeat,
+        new("corpse_ttl_ms", new IntegerKind(), false, "Optional corpse lifetime override in ms for bodies from this spawner."),
+    ]);
+
     public static DefinitionType SlotLayout { get; } = new(
         "slot_layout",
         "How bodies share one cell: named slots (sub-cell spots, in cell units from the centre, x east and y south, each from -0.5 to 0.5) and the groups of slots a body bigger than one slot takes. A body of size 1 takes one free slot; a body of size n takes a free group of exactly n slots (a body as big as the layout takes the whole cell). Bodies of different factions never share a cell. An area or campaign names its layout with cell_slots; without one, a cell holds one body.",
@@ -42,6 +66,12 @@ public static class TacticsTypes
             new("step_ms", new IntegerKind(), true, "How long one step takes."),
             new("turn_ms", new IntegerKind(), false, "How long a quarter turn takes (default half of step_ms; 0 turns at once)."),
             new("dodge_ms", new IntegerKind(), false, "How long a dodge (a quick sidestep) takes; without it the body can't dodge."),
+            new("move_speed", new NumberKind(), false, "Continuous 3D movement speed in world units per second (default 1000 / step_ms)."),
+            new("flying", new BooleanKind(), false, "If true, uses 3D flying steering in continuous areas instead of ground navigation."),
+            new("radius", new NumberKind(), false, "Body collision/hit radius in world units (default 0.5)."),
+            new("height", new NumberKind(), false, "Body height in world units (default 1.8)."),
+            new("corpse_ttl_ms", new IntegerKind(), false, "Optional corpse lifetime in ms when defeated (0 = instant spoils; overrides area default)."),
+            new("aggro_radius", new NumberKind(), false, "Optional world-unit radius within which attacking this body provokes nearby faction allies."),
             TacticsActionTypes.BodyActions,
             TacticsTargeting.BodyBlocks,
         ],
@@ -59,14 +89,23 @@ public static class TacticsTypes
                 new("name", new TextKind(), false, "Its name in facts, instead of the body's."),
                 new("party", new BooleanKind(), false, "It is the party: it stands where the party stands, the plain movement verbs move it, and its steps are the party's. At most one."),
                 new("control", new EnumKind(["player", "none"]), false, "Whether step, turn and dodge may name it (default player for the party body, none for others)."),
-                new("at", CellKind, false, "Its starting cell [x, y]; every body but the party's has one."),
+                new("at", CellKind, false, "Its starting cell [x, y]; every body but the party's has at or pos."),
+                new("pos", Vec3Kind, false, "Optional continuous 3D starting world position [x, y, z] in Tales coordinates (X east, Y south, Z up)."),
+                new("yaw", new NumberKind(), false, "Optional continuous starting clockwise yaw in degrees (0 = north, 90 = east)."),
                 new("facing", FacingKind, false, "Its starting facing (default north)."),
                 new("route", new ListKind(CellKind), false, "A loop of cells it walks when it isn't moving, starting with at; each cell is next to the one before, and the last next to the first. With a behavior, it walks it only while patrolling."),
+                new("corpse_ttl_ms", new IntegerKind(), false, "Optional corpse lifetime override in ms when defeated."),
                 TacticsBehaviors.PlacementBehavior,
                 TacticsMembers.PlacementMembers,
                 TacticsMembers.PlacementOnDefeat,
                 TacticsMembers.PlacementFormation,
             ])), true, "The bodies, in the order they are placed."),
+            new("factions", new MapKind(new TextKind(), FactionMatrixEntryKind), false, "Optional data-driven faction hostility & ally matrix (faction -> { hostile_to, allies })."),
+            new("provocation_radius", new NumberKind(), false, "Optional default world-unit radius for proximity faction provocation when a body is attacked (default 0)."),
+            new("corpse_ttl_ms", new IntegerKind(), false, "Optional default searchable corpse lifetime in ms when monster bodies are defeated (0 = immediate spoils)."),
+            new("respawn_days", new NumberKind(), false, "Optional fictional campaign days after area entry before defeated bodies and seeded spawners respawn."),
+            new("turn_movement_ms", new IntegerKind(), false, "Optional party movement-budget duration in ms at the end of each turn-based round (default 2000)."),
+            new("spawns", new ListKind(SpawnerFieldKind), false, "Optional deterministic seeded per-area encounter spawners re-rolled on respawn."),
         ],
         """{ "type": "tactics", "id": "crypt", "area": "crypt", "bodies": [ { "id": "party", "body": "party", "party": true }, { "id": "skel", "body": "skeleton", "at": [3, 1], "facing": "west", "route": [[3, 1], [2, 1]] } ] }""");
 
@@ -156,6 +195,24 @@ public sealed record SlotLayout(string Id, IReadOnlyList<SlotLayout.Slot> Slots,
     }
 }
 
+/// <summary>One faction's authored hostility and ally relationships in a tactical area.</summary>
+public sealed record FactionRule(IReadOnlySet<string> HostileTo, IReadOnlySet<string> Allies);
+
+/// <summary>One deterministic seeded encounter spawner in a continuous tactical area.</summary>
+public sealed record EncounterSpawner(
+    string Id,
+    IDefinition Body,
+    string Name,
+    SpatialVec3 Center,
+    double Radius,
+    double Yaw,
+    int MinCount,
+    int MaxCount,
+    IDefinition? Behavior,
+    IReadOnlyList<MemberPlacement> Members,
+    IDefinition? OnDefeat,
+    int? CorpseTtlMs);
+
 /// <summary>One body the tactics of an area place, with its body definition read.</summary>
 public sealed record BodyPlacement(
     string Id,
@@ -174,20 +231,45 @@ public sealed record BodyPlacement(
     IDefinition? Behavior = null,
     IReadOnlyList<MemberPlacement>? Members = null,
     IDefinition? OnDefeat = null,
-    IDefinition? Formation = null)
+    IDefinition? Formation = null,
+    SpatialVec3? Pos = null,
+    double? Yaw = null,
+    double MoveSpeed = 0,
+    bool Flying = false,
+    double Radius = 0.5,
+    double Height = 1.8,
+    int? CorpseTtlMs = null,
+    double AggroRadius = 0)
 {
     /// <summary>The members a body that isn't the party names; none for the party body and for a body that acts as itself.</summary>
     public IReadOnlyList<MemberPlacement> Members { get; } = Members ?? [];
+
+    public double EffectiveMoveSpeed => MoveSpeed > 0 ? MoveSpeed : 1000.0 / Math.Max(1, StepMs);
 }
 
 /// <summary>The tactics an area declares, read: its bodies and where they start.</summary>
 public sealed class TacticsArea
 {
-    private TacticsArea(IDefinition definition, IDefinition area, IReadOnlyList<BodyPlacement> placements)
+    private TacticsArea(
+        IDefinition definition,
+        IDefinition area,
+        IReadOnlyList<BodyPlacement> placements,
+        IReadOnlyDictionary<string, FactionRule> factions,
+        double provocationRadius,
+        int corpseTtlMs,
+        decimal respawnDays,
+        int turnMovementMs,
+        IReadOnlyList<EncounterSpawner> spawners)
     {
         Definition = definition;
         Area = area;
         Placements = placements;
+        Factions = factions;
+        ProvocationRadius = provocationRadius;
+        CorpseTtlMs = corpseTtlMs;
+        RespawnDays = respawnDays;
+        TurnMovementMs = turnMovementMs;
+        Spawners = spawners;
     }
 
     public IDefinition Definition { get; }
@@ -196,9 +278,79 @@ public sealed class TacticsArea
 
     public IReadOnlyList<BodyPlacement> Placements { get; }
 
+    public IReadOnlyDictionary<string, FactionRule> Factions { get; }
+
+    public double ProvocationRadius { get; }
+
+    public int CorpseTtlMs { get; }
+
+    public decimal RespawnDays { get; }
+
+    public int TurnMovementMs { get; }
+
+    public IReadOnlyList<EncounterSpawner> Spawners { get; }
+
     public BodyPlacement? Party => Placements.FirstOrDefault(placement => placement.Party);
 
     public BodyPlacement? Placement(string id) => Placements.FirstOrDefault(placement => placement.Id == id);
+
+    /// <summary>Resolves either an authored placement or a deterministically spawned placement for <paramref name="bodyId"/>.</summary>
+    public BodyPlacement? ResolvePlacement(string bodyId, TacticsState? state)
+    {
+        if (Placement(bodyId) is BodyPlacement authored)
+        {
+            return authored;
+        }
+
+        if (state is null || !state.Respawn.TryGetValue(Area.QualifiedId, out AreaRespawnState? areaRespawn)
+            || !areaRespawn.Spawned.TryGetValue(bodyId, out SpawnedBodyRecord? rec))
+        {
+            return null;
+        }
+
+        EncounterSpawner? spawner = Spawners.FirstOrDefault(s => s.Id == rec.SpawnerId);
+        if (spawner is null)
+        {
+            return null;
+        }
+
+        return BuildSpawnPlacement(bodyId, spawner, new SpatialVec3(rec.X, rec.Y, rec.Z), rec.Yaw);
+    }
+
+    internal static BodyPlacement BuildSpawnPlacement(string id, EncounterSpawner spawner, SpatialVec3 pos, double yaw)
+    {
+        IDefinition body = spawner.Body;
+        int stepMs = body.Json.GetProperty("step_ms").GetInt32();
+        List<MemberPlacement> members = spawner.Members
+            .Select(m => m with { Id = $"{id}.{m.Id.Split('.').Last()}" })
+            .ToList();
+        return new BodyPlacement(
+            id,
+            spawner.Name,
+            body,
+            body.Json.TryGetProperty("size", out JsonElement size) ? size.GetInt32() : 1,
+            body.Json.TryGetProperty("faction", out JsonElement faction) ? faction.GetString()! : "neutral",
+            stepMs,
+            body.Json.TryGetProperty("turn_ms", out JsonElement turn) ? turn.GetInt32() : stepMs / 2,
+            body.Json.TryGetProperty("dodge_ms", out JsonElement dodge) ? dodge.GetInt32() : null,
+            Party: false,
+            Player: false,
+            At: ((int)Math.Floor(pos.X), (int)Math.Floor(pos.Y)),
+            Facing: ContinuousAreaConfig.NearestFacing(yaw),
+            Route: [],
+            Behavior: spawner.Behavior,
+            Members: members,
+            OnDefeat: spawner.OnDefeat,
+            Formation: null,
+            Pos: pos,
+            Yaw: yaw,
+            MoveSpeed: body.Json.TryGetProperty("move_speed", out JsonElement msEl) ? msEl.GetDouble() : 0,
+            Flying: body.Json.TryGetProperty("flying", out JsonElement flyEl) && flyEl.GetBoolean(),
+            Radius: body.Json.TryGetProperty("radius", out JsonElement radEl) ? radEl.GetDouble() : 0.5,
+            Height: body.Json.TryGetProperty("height", out JsonElement hEl) ? hEl.GetDouble() : 1.8,
+            CorpseTtlMs: spawner.CorpseTtlMs ?? (body.Json.TryGetProperty("corpse_ttl_ms", out JsonElement cEl) ? cEl.GetInt32() : null),
+            AggroRadius: body.Json.TryGetProperty("aggro_radius", out JsonElement agEl) ? agEl.GetDouble() : 0);
+    }
 
     /// <summary>The tactics for the area <paramref name="areaId"/> (qualified), or null.</summary>
     public static TacticsArea? Find(IDefinitionLookup definitions, string areaId)
@@ -226,6 +378,17 @@ public sealed class TacticsArea
             bool player = entry.TryGetProperty("control", out JsonElement control) ? control.GetString() == "player" : party;
             int stepMs = body.Json.GetProperty("step_ms").GetInt32();
             Facings.TryParse(entry.TryGetProperty("facing", out JsonElement facingEl) ? facingEl.GetString()! : "north", out Facing facing);
+            SpatialVec3? pos = entry.TryGetProperty("pos", out JsonElement posEl)
+                ? new SpatialVec3(posEl[0].GetDouble(), posEl[1].GetDouble(), posEl[2].GetDouble())
+                : null;
+            double? yaw = entry.TryGetProperty("yaw", out JsonElement yawEl)
+                ? ContinuousAreaConfig.NormalizeYaw(yawEl.GetDouble())
+                : pos.HasValue ? (int)facing * 90.0 : null;
+            (int X, int Y)? at = entry.TryGetProperty("at", out JsonElement atEl)
+                ? (atEl[0].GetInt32(), atEl[1].GetInt32())
+                : pos.HasValue ? ((int)Math.Floor(pos.Value.X), (int)Math.Floor(pos.Value.Y)) : null;
+            int? bodyCorpse = body.Json.TryGetProperty("corpse_ttl_ms", out JsonElement bcEl) ? bcEl.GetInt32() : null;
+            int? entryCorpse = entry.TryGetProperty("corpse_ttl_ms", out JsonElement ecEl) ? ecEl.GetInt32() : null;
             placements.Add(new BodyPlacement(
                 entry.GetProperty("id").GetString()!,
                 entry.TryGetProperty("name", out JsonElement name) ? name.GetString()! : body.Json.GetProperty("name").GetString()!,
@@ -237,16 +400,100 @@ public sealed class TacticsArea
                 body.Json.TryGetProperty("dodge_ms", out JsonElement dodge) ? dodge.GetInt32() : null,
                 party,
                 player,
-                entry.TryGetProperty("at", out JsonElement at) ? (at[0].GetInt32(), at[1].GetInt32()) : null,
+                at,
                 facing,
                 entry.TryGetProperty("route", out JsonElement route) ? route.EnumerateArray().Select(cell => (cell[0].GetInt32(), cell[1].GetInt32())).ToList() : [],
                 entry.TryGetProperty("behavior", out _) ? definitions.Reference(tactics, $"$.bodies[{index}].behavior") : null,
                 TacticsMembers.Read(definitions, tactics, entry, index, entry.GetProperty("id").GetString()!),
                 entry.TryGetProperty("on_defeat", out _) ? definitions.Reference(tactics, $"$.bodies[{index}].on_defeat") : null,
-                entry.TryGetProperty("formation", out _) ? definitions.Reference(tactics, $"$.bodies[{index}].formation") : null));
+                entry.TryGetProperty("formation", out _) ? definitions.Reference(tactics, $"$.bodies[{index}].formation") : null,
+                Pos: pos,
+                Yaw: yaw,
+                MoveSpeed: body.Json.TryGetProperty("move_speed", out JsonElement msEl) ? msEl.GetDouble() : 0,
+                Flying: body.Json.TryGetProperty("flying", out JsonElement flyEl) && flyEl.GetBoolean(),
+                Radius: body.Json.TryGetProperty("radius", out JsonElement radEl) ? radEl.GetDouble() : 0.5,
+                Height: body.Json.TryGetProperty("height", out JsonElement hEl) ? hEl.GetDouble() : 1.8,
+                CorpseTtlMs: entryCorpse ?? bodyCorpse,
+                AggroRadius: body.Json.TryGetProperty("aggro_radius", out JsonElement agEl) ? agEl.GetDouble() : 0));
             index++;
         }
 
-        return new TacticsArea(tactics, area, placements);
+        Dictionary<string, FactionRule> factions = new(StringComparer.Ordinal);
+        if (tactics.Json.TryGetProperty("factions", out JsonElement factionsEl))
+        {
+            foreach (JsonProperty prop in factionsEl.EnumerateObject())
+            {
+                HashSet<string> hostile = new(StringComparer.Ordinal);
+                if (prop.Value.TryGetProperty("hostile_to", out JsonElement hEl))
+                {
+                    foreach (JsonElement item in hEl.EnumerateArray()) hostile.Add(item.GetString()!);
+                }
+
+                HashSet<string> allies = new(StringComparer.Ordinal);
+                if (prop.Value.TryGetProperty("allies", out JsonElement aEl))
+                {
+                    foreach (JsonElement item in aEl.EnumerateArray()) allies.Add(item.GetString()!);
+                }
+
+                factions[prop.Name] = new FactionRule(hostile, allies);
+            }
+        }
+
+        double provocationRadius = tactics.Json.TryGetProperty("provocation_radius", out JsonElement prEl) ? Math.Max(0, prEl.GetDouble()) : 0;
+        int corpseTtlMs = tactics.Json.TryGetProperty("corpse_ttl_ms", out JsonElement ctEl) ? Math.Max(0, ctEl.GetInt32()) : 0;
+        decimal respawnDays = tactics.Json.TryGetProperty("respawn_days", out JsonElement rdEl) ? Math.Max(0m, rdEl.GetDecimal()) : 0m;
+        int turnMovementMs = tactics.Json.TryGetProperty("turn_movement_ms", out JsonElement tmEl) ? Math.Max(100, tmEl.GetInt32()) : 2000;
+
+        List<EncounterSpawner> spawners = [];
+        if (tactics.Json.TryGetProperty("spawns", out JsonElement spawnsEl))
+        {
+            int sIdx = 0;
+            foreach (JsonElement sp in spawnsEl.EnumerateArray())
+            {
+                string sid = sp.GetProperty("id").GetString()!;
+                IDefinition sBody = definitions.Reference(tactics, $"$.spawns[{sIdx}].body");
+                string sName = sp.TryGetProperty("name", out JsonElement snEl) ? snEl.GetString()! : sBody.Json.GetProperty("name").GetString()!;
+                JsonElement pEl = sp.GetProperty("pos");
+                SpatialVec3 center = new(pEl[0].GetDouble(), pEl[1].GetDouble(), pEl[2].GetDouble());
+                double radius = sp.TryGetProperty("radius", out JsonElement srEl) ? Math.Max(0, srEl.GetDouble()) : 0;
+                double yaw = sp.TryGetProperty("yaw", out JsonElement syEl) ? ContinuousAreaConfig.NormalizeYaw(syEl.GetDouble()) : 0;
+                int minCount = sp.TryGetProperty("min_count", out JsonElement minEl) ? Math.Max(0, minEl.GetInt32()) : 1;
+                int maxCount = sp.TryGetProperty("max_count", out JsonElement maxEl) ? Math.Max(minCount, maxEl.GetInt32()) : minCount;
+                IDefinition? behavior = sp.TryGetProperty("behavior", out _) ? definitions.Reference(tactics, $"$.spawns[{sIdx}].behavior") : null;
+                IDefinition? onDefeat = sp.TryGetProperty("on_defeat", out _) ? definitions.Reference(tactics, $"$.spawns[{sIdx}].on_defeat") : null;
+                int? sCorpse = sp.TryGetProperty("corpse_ttl_ms", out JsonElement scEl) ? scEl.GetInt32() : null;
+                List<MemberPlacement> members = ReadSpawnerMembers(definitions, tactics, sp, sIdx, sid);
+                spawners.Add(new EncounterSpawner(sid, sBody, sName, center, radius, yaw, minCount, maxCount, behavior, members, onDefeat, sCorpse));
+                sIdx++;
+            }
+        }
+
+        return new TacticsArea(tactics, area, placements, factions, provocationRadius, corpseTtlMs, respawnDays, turnMovementMs, spawners);
+    }
+
+    private static List<MemberPlacement> ReadSpawnerMembers(IDefinitionLookup definitions, IDefinition tactics, JsonElement sp, int spawnerIndex, string spawnerId)
+    {
+        if (!sp.TryGetProperty("members", out JsonElement membersEl))
+        {
+            return [];
+        }
+
+        List<MemberPlacement> list = [];
+        int mIdx = 0;
+        foreach (JsonElement entry in membersEl.EnumerateArray())
+        {
+            IDefinition monster = definitions.Reference(tactics, $"$.spawns[{spawnerIndex}].members[{mIdx}].monster");
+            string name = entry.TryGetProperty("name", out JsonElement nEl) ? nEl.GetString()! : monster.Json.GetProperty("name").GetString()!;
+            int count = entry.TryGetProperty("count", out JsonElement cEl) ? cEl.GetInt32() : 1;
+            for (int k = 0; k < count; k++)
+            {
+                int slot = list.Count + 1;
+                list.Add(new MemberPlacement($"{spawnerId}.{slot}", count > 1 ? $"{name} {k + 1}" : name, monster));
+            }
+
+            mIdx++;
+        }
+
+        return list;
     }
 }

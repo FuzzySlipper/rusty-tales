@@ -30,6 +30,8 @@ internal sealed partial class TacticalWorld
     private bool Down(Actor actor) =>
         actor.Member is Character member ? DefeatedRule.Holds(_context.Rules, member) : actor.Fighter?.Defeated ?? false;
 
+    internal bool IsActorDown(Actor actor) => Down(actor);
+
     /// <summary>The actors of <paramref name="body"/>, in order: the party's members for the party body, a body's own members, else the body itself.</summary>
     public IReadOnlyList<Actor> ActorsOf(TacticalBody body)
     {
@@ -149,6 +151,11 @@ internal sealed partial class TacticalWorld
     /// </summary>
     public string? StartAction(Actor actor, TimedAction action, bool followUp = false, string? at = null)
     {
+        if (!followUp && TacticsPacing.ActionTurnRefusal(this, _state, actor) is string turnRefusal)
+        {
+            return $"{actor.Name} can't {action.Name}: {turnRefusal}";
+        }
+
         ActorState state = StateOf(actor);
         if (Unready(actor, state, action, out int? slot, out ItemCopy? item) is string why)
         {
@@ -191,6 +198,11 @@ internal sealed partial class TacticalWorld
         if (target is not null && action.Target is TargetShape targetShape)
         {
             _context.Emit(new ActionAimedFact(Setup.Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, action.Name, target, TargetLabel(actor, targetShape, target), NowMs));
+        }
+
+        if (!followUp && PlacementOf(actor.Body).Party && _state.Pacing.IsHolding)
+        {
+            TacticsPacing.OnPartyActed(this, _context.Runner, actor.Id, _context.Dice, _context.FactSink);
         }
 
         return null;

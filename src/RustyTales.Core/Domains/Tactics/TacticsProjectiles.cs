@@ -48,6 +48,31 @@ public sealed class Projectile
 
     public int Next { get; set; }
 
+    /// <summary>Whether this projectile travels in continuous 3D world space instead of grid cells.</summary>
+    public bool Continuous { get; init; }
+
+    public double PosX { get; set; }
+
+    public double PosY { get; set; }
+
+    public double PosZ { get; set; }
+
+    public double DirX { get; init; }
+
+    public double DirY { get; init; }
+
+    public double DirZ { get; init; }
+
+    public double SpeedUnitsPerSec { get; init; }
+
+    public double MaxDistance { get; init; }
+
+    public double TraveledDistance { get; set; }
+
+    public double SplashRadius { get; init; }
+
+    public long LastStepMs { get; set; }
+
     /// <summary>When it enters <see cref="Path"/>[<paramref name="index"/>].</summary>
     public long EntryMs(int index) => StartMs + ((long)index + 1) * CellMs;
 
@@ -117,6 +142,26 @@ public sealed partial class TacticsSection
                 writer.WriteNumber("cell_ms", shot.CellMs);
                 writer.WriteNumber("start_ms", shot.StartMs);
                 writer.WriteNumber("next", shot.Next);
+                if (shot.Continuous)
+                {
+                    writer.WriteBoolean("continuous", true);
+                    writer.WriteStartArray("pos");
+                    writer.WriteNumberValue(shot.PosX);
+                    writer.WriteNumberValue(shot.PosY);
+                    writer.WriteNumberValue(shot.PosZ);
+                    writer.WriteEndArray();
+                    writer.WriteStartArray("dir");
+                    writer.WriteNumberValue(shot.DirX);
+                    writer.WriteNumberValue(shot.DirY);
+                    writer.WriteNumberValue(shot.DirZ);
+                    writer.WriteEndArray();
+                    writer.WriteNumber("speed", shot.SpeedUnitsPerSec);
+                    writer.WriteNumber("max_distance", shot.MaxDistance);
+                    writer.WriteNumber("traveled", shot.TraveledDistance);
+                    if (shot.SplashRadius > 0) writer.WriteNumber("splash_radius", shot.SplashRadius);
+                    writer.WriteNumber("last_step_ms", shot.LastStepMs);
+                }
+
                 writer.WriteEndObject();
             }
 
@@ -195,6 +240,22 @@ public sealed partial class TacticsSection
                 continue;
             }
 
+            bool isCont = entry.TryGetProperty("continuous", out JsonElement contEl) && contEl.ValueKind == JsonValueKind.True;
+            double posX = 0, posY = 0, posZ = 0, dirX = 0, dirY = 0, dirZ = 0, speed = 0, maxDist = 0, traveled = 0, splash = 0;
+            long lastStepMs = start;
+            if (isCont)
+            {
+                JsonElement pEl = entry.GetProperty("pos");
+                posX = pEl[0].GetDouble(); posY = pEl[1].GetDouble(); posZ = pEl[2].GetDouble();
+                JsonElement dEl = entry.GetProperty("dir");
+                dirX = dEl[0].GetDouble(); dirY = dEl[1].GetDouble(); dirZ = dEl[2].GetDouble();
+                speed = entry.GetProperty("speed").GetDouble();
+                maxDist = entry.GetProperty("max_distance").GetDouble();
+                traveled = entry.TryGetProperty("traveled", out JsonElement trEl) ? trEl.GetDouble() : 0;
+                splash = entry.TryGetProperty("splash_radius", out JsonElement spEl) ? spEl.GetDouble() : 0;
+                lastStepMs = entry.TryGetProperty("last_step_ms", out JsonElement lsEl) ? lsEl.GetInt64() : start;
+            }
+
             state.Projectiles.Add(new Projectile
             {
                 Id = id,
@@ -211,6 +272,18 @@ public sealed partial class TacticsSection
                 CellMs = cellMs,
                 StartMs = start,
                 Next = nextIndex,
+                Continuous = isCont,
+                PosX = posX,
+                PosY = posY,
+                PosZ = posZ,
+                DirX = dirX,
+                DirY = dirY,
+                DirZ = dirZ,
+                SpeedUnitsPerSec = speed,
+                MaxDistance = maxDist,
+                TraveledDistance = traveled,
+                SplashRadius = splash,
+                LastStepMs = lastStepMs,
             });
         }
     }

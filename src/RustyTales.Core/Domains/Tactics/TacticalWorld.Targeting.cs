@@ -83,6 +83,11 @@ internal sealed partial class TacticalWorld
     /// </summary>
     internal (bool Seen, string? BlockedBy) Sees(TacticalBody from, TacticalBody to)
     {
+        if (IsContinuous)
+        {
+            return SeesContinuous(from, to);
+        }
+
         if ((from.X, from.Y) == (to.X, to.Y))
         {
             return (true, null);
@@ -108,6 +113,11 @@ internal sealed partial class TacticalWorld
     /// <summary>The bodies <paramref name="shape"/> reaches from <paramref name="actor"/>'s body, nearest first (then nearest straight ahead, then by ID).</summary>
     internal List<Reach> Reaches(Actor actor, TargetShape shape)
     {
+        if (IsContinuous)
+        {
+            return ReachesContinuous(actor, shape);
+        }
+
         TacticalBody self = actor.Body;
         (int aheadX, int aheadY) = Facings.Step(self.Facing);
         (int rightX, int rightY) = Facings.Step(Facings.Turn(self.Facing, 1));
@@ -371,9 +381,41 @@ internal sealed partial class TacticalWorld
         }
 
         TacticalBody self = actor.Body;
+        if (IsContinuous)
+        {
+            if (shape.UnitsPerSec is double ups)
+            {
+                LooseContinuous(action.Definition, actor, self, target, shape, ups);
+                return;
+            }
+
+            if (shape.CellMs is int cMs)
+            {
+                LooseContinuous(action.Definition, actor, self, target, shape, 1000.0 / Math.Max(1, cMs));
+                return;
+            }
+
+            if (!shape.Sight || SeesContinuous(self, target).Seen)
+            {
+                if (shape.Radius > 0)
+                {
+                    ApplySplashHit(CenterPointOf(target), shape.Radius, self.Id, action.Definition, actor, 0);
+                }
+                else
+                {
+                    Hit(target, action.Definition, actor, null, BlowFrom(actor, (self.X, self.Y)));
+                }
+
+                return;
+            }
+
+            _context.Emit(new ActionMissedFact(Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, action.Name, "wall", NowMs));
+            return;
+        }
+
         if (shape.CellMs is int cellMs)
         {
-            Loose(action.Definition, actor, target.Id, (self.X, self.Y), (target.X, target.Y), shape.Range, cellMs);
+            Loose(action.Definition, actor, target.Id, (self.X, self.Y), (target.X, target.Y), shape.RangeCells, cellMs);
             return;
         }
 

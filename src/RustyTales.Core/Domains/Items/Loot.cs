@@ -77,6 +77,29 @@ public sealed class Loot(CampaignRunner runner)
         }
     }
 
+    /// <summary>Rolls loot tables into a standalone stash (for searchable corpses) without awarding to the party yet.</summary>
+    internal (Dictionary<string, decimal> Currencies, List<string> Items) RollLootToStash(IReadOnlyList<Definition> tables, DiceRoller dice)
+    {
+        Dictionary<Definition, decimal> currencies = [];
+        List<ItemCopy> copies = [];
+        foreach (Definition table in tables)
+        {
+            RollLootTableInto(table, dice, currencies, copies, depth: 0);
+        }
+
+        Dictionary<string, decimal> coinIds = new(StringComparer.Ordinal);
+        foreach ((Definition coin, decimal amount) in currencies)
+        {
+            if (amount > 0)
+            {
+                coinIds[coin.Id] = coinIds.GetValueOrDefault(coin.Id) + amount;
+            }
+        }
+
+        List<string> itemIds = copies.Select(copy => copy.Item.QualifiedId).ToList();
+        return (coinIds, itemIds);
+    }
+
     private void RollLootTableInto(
         Definition table,
         DiceRoller dice,

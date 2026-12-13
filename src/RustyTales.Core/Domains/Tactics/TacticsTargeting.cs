@@ -17,8 +17,8 @@ namespace RustyTales.Core.Domains.Tactics;
 /// </summary>
 public static class TacticsTargeting
 {
-    /// <summary>The target shapes, facing-relative (plus ally for a member of the actor's own body).</summary>
-    public static IReadOnlyList<string> Shapes { get; } = ["line", "lane", "cone", "area", "ally"];
+    /// <summary>The target shapes, facing-relative (plus sphere for 3D AoE and ally for a member of the actor's own body).</summary>
+    public static IReadOnlyList<string> Shapes { get; } = ["line", "lane", "cone", "area", "sphere", "ally"];
 
     /// <summary>The data selection policies.</summary>
     public static IReadOnlyList<string> Policies { get; } = ["nearest", "farthest", "centre"];
@@ -39,14 +39,18 @@ public static class TacticsTargeting
         "target",
         new ObjectKind(
         [
-            new("shape", new EnumKind(Shapes), true, "Which cells or members it reaches: line (straight ahead), lane (ahead, within lanes cells to either side), cone (ahead, as far to the side as it is ahead), area (ahead within range and lanes to either side, striking every standing member in the reached cells), or ally (a member of the actor's own body)."),
-            new("range", new IntegerKind(), false, "How many cells ahead it reaches (required and at least 1 for line, lane, cone and area; omitted for ally)."),
+            new("shape", new EnumKind(Shapes), true, "Which cells, world volume, or members it reaches: line (straight ahead), lane (ahead within lanes), cone (ahead within cone_angle or grid cone), area (AoE ahead), sphere (3D spherical AoE within range/radius), or ally (a member of the actor's own body)."),
+            new("range", new NumberKind(), false, "How far it reaches in grid cells or continuous 3D world units (required and > 0 for spatial shapes; omitted for ally)."),
             new("lanes", new IntegerKind(), false, "For lane and area: how many cells to either side of straight ahead (default 1)."),
+            new("cone_angle", new NumberKind(), false, "For continuous 3D cone targeting: half-angle in degrees from the actor's yaw (default 45)."),
+            new("radius", new NumberKind(), false, "For sphere AoE or splash projectiles: 3D blast radius in world units (defaults to range for sphere, 0 otherwise)."),
+            new("elevation_tolerance", new NumberKind(), false, "For continuous 3D targeting: vertical elevation pitch tolerance in degrees (default 45)."),
             new("depth", new IntegerKind(), false, "How deep in its group's formation an actor may stand and still use it: the most members who can be struck that may stand straight ahead of it on its board (toward lower y; default: any). 0 needs nobody standing ahead, as for a short blade; 1 reaches past one, as a pike does. A member behind a fallen one reaches as if nobody stood there."),
             new("hits", new EnumKind(["foes", "any"]), false, "Which targets it aims at: for spatial shapes, foes (another faction; default) or any body but the actor's own; for ally, standing members (default) or any member including downed ones (\"any\")."),
             new("sight", new BooleanKind(), false, "Whether the actor must see the body it aims at (default true): no wall and no body that blocks sight between them."),
             new("select", new EnumKind(Policies), false, "Which reachable body it aims at when no actor is named: nearest (fewest steps, then nearest straight ahead; default), farthest, or centre (nearest straight ahead, then fewest steps). Ties go to the body ID. The tactics.select_target hook may pick another."),
-            new("cell_ms", new IntegerKind(), false, "A travelling shot (a bolt, an arrow): it leaves at the effect and crosses one cell every cell_ms milliseconds, striking the first body that blocks shots in the cell it enters. Without it the shot is hitscan: it strikes at once."),
+            new("cell_ms", new IntegerKind(), false, "A travelling shot (a bolt, an arrow): it leaves at the effect and crosses one cell every cell_ms milliseconds, striking the first body that blocks shots in the cell it enters. Without it (and without units_per_sec) the shot is hitscan: it strikes at once."),
+            new("units_per_sec", new NumberKind(), false, "Continuous 3D projectile speed in world units per second (> 0); uses 3D CastSegment wall checks and ray-body collision."),
         ]),
         false,
         "What the action aims at. It is aimed when it starts (`act <action> [actor] at <body>` names the body) and strikes at the effect: a line from the actor's cell to the aimed body's strikes the first body that blocks shots on the way (which may not be the one aimed at). Without target, the action aims at nothing.");
@@ -142,7 +146,18 @@ public static class TacticsTargeting
             report("$.target.range", $"target.range is required for the {shape} shape (at least 1).");
         }
 
-        foreach ((string field, int min) in new[] { ("range", shape == "ally" ? 0 : 1), ("lanes", 0), ("depth", 0), ("cell_ms", 1) })
+        if (target.TryGetProperty("range", out JsonElement rangeVal))
+        {
+            double minRange = shape == "ally" ? 0 : 0.1;
+            if (rangeVal.GetDouble() < minRange)
+            {
+                report("$.target.range", shape == "ally"
+                    ? "target.range is at least 0."
+                    : "target.range is at least 1 cell on a grid (or >= 0.1 world units).");
+            }
+        }
+
+        foreach ((string field, int min) in new[] { ("lanes", 0), ("depth", 0), ("cell_ms", 1) })
         {
             if (target.TryGetProperty(field, out JsonElement value) && value.GetInt32() < min)
             {
@@ -150,14 +165,29 @@ public static class TacticsTargeting
             }
         }
 
+        if (target.TryGetProperty("units_per_sec", out JsonElement upsEl) && upsEl.GetDouble() <= 0)
+        {
+            report("$.target.units_per_sec", "target.units_per_sec must be > 0.");
+        }
+
+        if (target.TryGetProperty("cone_angle", out JsonElement caEl) && (caEl.GetDouble() <= 0 || caEl.GetDouble() > 180))
+        {
+            report("$.target.cone_angle", "target.cone_angle must be in (0, 180] degrees.");
+        }
+
+        if (target.TryGetProperty("radius", out JsonElement radEl) && radEl.GetDouble() < 0)
+        {
+            report("$.target.radius", "target.radius must be >= 0.");
+        }
+
         if (target.TryGetProperty("lanes", out _) && shape is not ("lane" or "area"))
         {
             report("$.target.lanes", "lanes is for the lane and area shapes only.");
         }
 
-        if (target.TryGetProperty("cell_ms", out _) && shape is "area" or "ally")
+        if ((target.TryGetProperty("cell_ms", out _) || target.TryGetProperty("units_per_sec", out _)) && shape is "area" or "sphere" or "ally")
         {
-            report("$.target.cell_ms", $"cell_ms is for line, lane and cone shots, not {shape}.");
+            report(target.TryGetProperty("cell_ms", out _) ? "$.target.cell_ms" : "$.target.units_per_sec", $"Projectile travel is for line, lane and cone shots, not {shape}.");
         }
     }
 
@@ -193,7 +223,19 @@ public static class TacticsTargeting
 }
 
 /// <summary>An action's target shape, read from its <c>target</c>.</summary>
-public sealed record TargetShape(string Shape, int Range, int Lanes, int? Depth, bool Foes, bool Sight, string Select, int? CellMs)
+public sealed record TargetShape(
+    string Shape,
+    double Range,
+    int Lanes,
+    int? Depth,
+    bool Foes,
+    bool Sight,
+    string Select,
+    int? CellMs,
+    double ConeAngle = 45.0,
+    double Radius = 0.0,
+    double ElevationTolerance = 45.0,
+    double? UnitsPerSec = null)
 {
     public static TargetShape? Of(IDefinition action)
     {
@@ -203,25 +245,47 @@ public sealed record TargetShape(string Shape, int Range, int Lanes, int? Depth,
         }
 
         string shape = target.GetProperty("shape").GetString()!;
+        double range = target.TryGetProperty("range", out JsonElement rangeEl) ? rangeEl.GetDouble() : (shape == "ally" ? 0 : 1);
+        double radius = target.TryGetProperty("radius", out JsonElement radEl)
+            ? radEl.GetDouble()
+            : shape == "sphere" ? range : 0.0;
         return new TargetShape(
             shape,
-            target.TryGetProperty("range", out JsonElement range) ? range.GetInt32() : (shape == "ally" ? 0 : 1),
+            range,
             target.TryGetProperty("lanes", out JsonElement lanes) ? lanes.GetInt32() : 1,
             target.TryGetProperty("depth", out JsonElement depth) ? depth.GetInt32() : null,
             !target.TryGetProperty("hits", out JsonElement hits) || hits.GetString() == "foes",
             !target.TryGetProperty("sight", out JsonElement sight) || sight.GetBoolean(),
             target.TryGetProperty("select", out JsonElement select) ? select.GetString()! : "nearest",
-            target.TryGetProperty("cell_ms", out JsonElement cellMs) ? cellMs.GetInt32() : null);
+            target.TryGetProperty("cell_ms", out JsonElement cellMs) ? cellMs.GetInt32() : null,
+            ConeAngle: target.TryGetProperty("cone_angle", out JsonElement caEl) ? caEl.GetDouble() : 45.0,
+            Radius: radius,
+            ElevationTolerance: target.TryGetProperty("elevation_tolerance", out JsonElement etEl) ? etEl.GetDouble() : 45.0,
+            UnitsPerSec: target.TryGetProperty("units_per_sec", out JsonElement upsEl) ? upsEl.GetDouble() : null);
     }
+
+    public int RangeCells => Math.Max(0, (int)Math.Ceiling(Range));
 
     public bool IsAlly => Shape == "ally";
 
-    public bool IsArea => Shape == "area";
+    public bool IsArea => Shape is "area" or "sphere";
+
+    public bool IsSphere => Shape == "sphere";
 
     /// <summary>Whether a cell <paramref name="ahead"/> cells ahead and <paramref name="side"/> to the side is inside the shape.</summary>
     public bool Reaches(int ahead, int side)
     {
-        if (IsAlly || ahead < 1 || ahead > Range)
+        if (IsAlly)
+        {
+            return false;
+        }
+
+        if (IsSphere)
+        {
+            return Math.Abs(ahead) + Math.Abs(side) <= RangeCells;
+        }
+
+        if (ahead < 1 || ahead > RangeCells)
         {
             return false;
         }

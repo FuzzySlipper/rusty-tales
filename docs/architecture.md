@@ -311,7 +311,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Sdk/Panels.cs` and `src/RustyTales.Core/Domains/PanelsDomain.cs` | The module UI panel contract: the `panel` definition type (modal `"overlay"` or non-blocking `"hud"` placement beside play) and its controls (`tales schema panel-controls`), and `PanelsDomain`, which registers it, checks each panel's source and command verbs once a module set's scripts load (against domain commands, script commands and `CampaignRunner.HostVerbs`), and projects the loaded panels as the `panels` slice |
 | `src/RustyTales.Sdk/RpgHooks.cs` and `src/RustyTales.Core/Domains/RpgScriptsDomain.cs` | The RPG's hook and event points, which `RpgScriptsDomain` declares: the `campaign.event` event point `CampaignRunner` raises as an authored event begins, the `party.defeat` hook point (`PartyStatus.TryRespawn`, returning `"area/entry"` to restore tracks and respawn before wipe/game-over runs), the `party.defeated` event point `PartyStatus.Defeat` and `Fights` raise, and the read-only hook points `combat.guard` and `combat.rank` that `CombatBehaviorController` asks per behavior rule (answers on the trace's `Script`); the `operations` definition type; and the script operations `set_variable`, `run_operations`, `run_event` and `start_action`, which call the `DomainContext` seam |
 | `src/RustyTales.Cli/Scripts/ScriptCompiler.cs` | The tool-boundary compile: writes `scripts/out/` (declarations, library, tsconfig), runs the pinned `tsc` through `npx`, maps its errors to module diagnostics and caches on a hash of its inputs; `ModuleSets.LoadCompiled` runs it for `module validate` and `module pack`, `CompileWorkspaceScripts` for `workspace build`/`export`/`install` |
-| `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps and the `generated` section), `GridWorldDomain` (`GridWorld`, the default spatial world, grid exploration and the `position` section), `VariablesDomain` (the `variables` section), `ClockDomain` (the `clock` section), `EventsDomain` and `ChoicesDomain` (`Events/`: the chain's `events` section, menus, pay and choose), `InteractionDomain` (`Interaction/`: area objects, the parser and ask), `ScenesDomain` (`Scenes/`: check and effect), `PartyDomain` (`Party/`: the `party` section), `SpellsDomain` (`Spells/`), `CombatDomain` (`Combat/`: turn fights), `VaultDomain`, `ActorsDomain` (`Actors/`: area actors, the NPCs, and the `actors` section), `FeaturesDomain` (`Features/`: the grid's world features), `ShopDomain`, `TempleDomain`, `TrainingDomain` and `TavernDomain` (`Town/`: the town services), `CraftingDomain` (`Crafting/`: recipes), `RestDomain` (`Rest/`: rest events and resting policies), `PackDomain`, `EquipmentDomain` and `LootDomain` (`Items/`: the shared pack, moving items, loot tables), `VoxelDomain` (voxel areas), `TerrainDomain` (terrain areas), `MeshKitDomain` (modular mesh-kit areas), `TacticsDomain` (`Tactics/`: tactics on the grid, real-time or stepped), `ScriptsDomain` (the script tier), `PanelsDomain` (module UI panels) and `RpgScriptsDomain` (the RPG's hook and event points); `CampaignContext`, the context the campaign runner gives domains |
+| `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps and the `generated` section), `GridWorldDomain` (`GridWorld`, the default spatial world, grid exploration and the `position` section), `VariablesDomain` (the `variables` section), `ClockDomain` (the `clock` section), `EventsDomain` and `ChoicesDomain` (`Events/`: the chain's `events` section, menus, pay and choose), `InteractionDomain` (`Interaction/`: area objects, the parser and ask), `ScenesDomain` (`Scenes/`: check and effect), `PartyDomain` (`Party/`: the `party` section), `SpellsDomain` (`Spells/`), `CombatDomain` (`Combat/`: turn fights), `VaultDomain`, `ActorsDomain` (`Actors/`: area actors, the NPCs, and the `actors` section), `FeaturesDomain` (`Features/`: the grid's world features), `ShopDomain`, `TempleDomain`, `TrainingDomain` and `TavernDomain` (`Town/`: the town services), `CraftingDomain` (`Crafting/`: recipes), `RestDomain` (`Rest/`: rest events and resting policies), `PackDomain`, `EquipmentDomain` and `LootDomain` (`Items/`: the shared pack, moving items, loot tables), `VoxelDomain` (voxel areas), `TerrainDomain` (terrain areas), `MeshKitDomain` (modular mesh-kit areas), `ContinuousWorldDomain` (continuous 3D areas over `ISpatialWorld`), `PlaceMeshDomain` (3D `place_mesh` worlds, sliding doors, switches, point lights and trigger volumes), `TacticsDomain` (`Tactics/`: tactics on the grid or in continuous 3D worlds, real-time, stepped, or live-toggled turn-based), `ScriptsDomain` (the script tier), `PanelsDomain` (module UI panels) and `RpgScriptsDomain` (the RPG's hook and event points); `CampaignContext`, the context the campaign runner gives domains |
 | `src/RustyTales.Kernel/Persistence/StateStore.cs` and `src/RustyTales.Core/Campaigns/SaveSlots.cs` | Host-agnostic `IStateStore` seam (with atomic `FileStateStore`) and named save slots shared by the Game (`EngineStateStore`), `tales play --store` (`CliEngineStateStore`), and standalone callers |
 | `src/RustyTales.Core/Authoring/` | Editable workspace authoring over the Kernel's `tales.json` manifest, scaffolding (`WorkspaceScaffold` with `--kit` genre starter kits in `GenreKits` and procedural 8-bit RGBA starter art in `StarterPng`), inspection, validated runtime staging, shared module style profiles (`StyleProfile.cs` reading/checking `source/style.json` with asset sampling drift advisories), editable FX source workspaces (`FxWorkspace.cs` managing `source/fx/<id>/` recipes, `generation.json` drafts, `review-flags.json` human-to-agent flags, and deterministic zero-GPU `tales-export.json` exports/rebuilds), diagnostic navigation/map/event/asset/skin/style graph analysis (`ModuleGraph.cs`), atomic workspace-sidecar review pins with provenance & stale-approval detection (`ReviewStore.cs`), layout-keeping generator edits by JSON path (`GeneratorEditor.cs`, for `tales gen set` and the Workbench Procgen tab), the Stage 1 Dungeon Craft (UAF) flat-text module importer (`Authoring/Uaf/`: `UafTextParser`, `UafImageConverter`, `UafDatabaseConverter`, `UafImporter`), and the Stage 2 binary FRUA (`.DSN`) module importer (`Authoring/Frua/`: `FruaGeoParser`, `FruaDatabaseParser`, `FruaEventParser`, `FruaBinaryContainers`, `FruaImporter`); shares its module search paths with module loading |
 | `src/RustyTales.Cli/ImportCommand.cs` | `tales import uaf|frua` CLI command arguments and text/`--json` reporting over Core's `UafImporter` and `FruaImporter` |
@@ -986,7 +986,41 @@ Bodies have members (`TacticsMembers.cs`, `TacticalWorld.Members.cs`).
 The fixture modules are in `tests/RustyTales.Tests/Fixtures/tactics/`.
 `TacticsMovementTests`, `TacticsActionTests`, `TacticsTargetingTests`,
 `TacticsFormationTests`, `TacticsBehaviorTests` and `TacticsMemberTests`
-cover them.
+cover grid tactics.
+
+Continuous 3D tactics (`TacticalWorld.Continuous.cs`, `TacticsPacing.cs`,
+`TacticsContinuousState.cs`, `TacticsContinuousFacts.cs`) extend the same
+`TacticsDomain` onto continuous 3D areas (`ContinuousAreaConfig.IsContinuous`)
+over `ISpatialSession`:
+
+- **World-unit targeting & 3D projectiles:** `timed_action.target` accepts
+  decimal world-unit `range`, `cone_angle`, `radius` (including the `sphere`
+  AoE shape), `elevation_tolerance`, and continuous projectile velocity
+  `units_per_sec`. Line-of-sight and wall impacts run `ISpatialSession.CastSegment`;
+  continuous projectiles fly in 3D space with ray-sphere hit detection and
+  optional AoE splash.
+- **Live real-time <-> turn-based pacing toggle:** `TacticsPacing` toggles
+  between real-time and recovery-ordered turn-based rounds over the live
+  `TacticsState` (`pacing turn|real_time|toggle` command and
+  `set_tactics_pacing` script operation) without entering a separate combat
+  scene. World time pauses while awaiting party orders (`CampaignRunner.ClockBlocked`);
+  fast actors act multiple times per round, turning/facing is always free,
+  `wait-turn` defers an actor's turn, `pass` skips it, and each round ends
+  with a party movement-budget phase (`turn_movement_ms`, `end-move`).
+- **3D navigation AI, factions & provocation:** Ground bodies steer through
+  Engine `ISpatialSession.BuildNavigation` / `EvaluateNavigationStep`
+  (`EngineSpatialBackend.cs`) while `flying: true` bodies steer in 3D space.
+  `tactics.factions` declares data-driven hostility/ally matrices, and
+  attacking a body provokes nearby faction allies within `provocation_radius`
+  / `aggro_radius` (`body_provoked`).
+- **Searchable corpses & multi-day area respawn:** When `corpse_ttl_ms > 0`,
+  defeated bodies drop searchable world-space `TacticalCorpse` stashes
+  (`corpse_dropped`, `loot <corpse>` -> `corpse_looted`) that expire on the
+  game clock (`corpse_expired`). `tactics.spawns` deterministically places
+  seeded encounter groups and `respawn_days` clears defeated entries and
+  repopulates the area across campaign days (`area_respawned`). All continuous
+  state persists inside the `tactics` save section (omitted on grid-only
+  saves). `Continuous3DTacticsTests` covers the continuous 3D suite.
 
 How it is drawn (`Presentation/Scene/TacticalFigures.cs`, owned by
 `SceneView`):

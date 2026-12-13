@@ -137,6 +137,16 @@ public sealed partial class CampaignRunner
     /// </summary>
     internal void PayTacticalSpoils(IReadOnlyList<Definition> monsters, DiceRoller dice, List<PlayFact> facts)
     {
+        PayTacticalXp(monsters, dice, facts);
+        List<Definition> tables = monsters
+            .Where(monster => monster.Json.TryGetProperty("loot_table", out _))
+            .Select(monster => _rules.Reference(monster, "$.loot_table"))
+            .ToList();
+        Loot.RollLootTables(tables, dice, facts);
+    }
+
+    internal void PayTacticalXp(IReadOnlyList<Definition> monsters, DiceRoller dice, List<PlayFact> facts)
+    {
         List<bool> standing = _state.Party.Select(member => !DefeatedRule.Holds(_rules, member)).ToList();
         foreach (IGrouping<Definition, Definition> kind in monsters.GroupBy(monster => monster))
         {
@@ -145,12 +155,49 @@ public sealed partial class CampaignRunner
                 Advancement.Award(kind.Key, "$.xp", total, false, standing, dice, facts);
             }
         }
+    }
 
+    internal (Dictionary<string, decimal> Currencies, List<string> Items) RollTacticalCorpseLoot(IReadOnlyList<Definition> monsters, DiceRoller dice)
+    {
         List<Definition> tables = monsters
             .Where(monster => monster.Json.TryGetProperty("loot_table", out _))
             .Select(monster => _rules.Reference(monster, "$.loot_table"))
             .ToList();
-        Loot.RollLootTables(tables, dice, facts);
+        return Loot.RollLootToStash(tables, dice);
+    }
+
+    internal void DeliverCorpseLoot(IReadOnlyDictionary<string, decimal> currencies, IReadOnlyList<string> itemIds, List<PlayFact> facts)
+    {
+        if (_state.Party.Count == 0)
+        {
+            return;
+        }
+
+        List<string> itemNames = [];
+        foreach (string itemId in itemIds)
+        {
+            if (_rules.Find(DefinitionTypes.Item, itemId, out _) is Definition itemDef)
+            {
+                ItemCopy copy = new(itemDef);
+                Packs.Stow(_state, copy);
+                itemNames.Add(copy.DisplayName);
+            }
+        }
+
+        bool emittedItems = false;
+        foreach ((string coinId, decimal amount) in currencies)
+        {
+            if (amount <= 0) continue;
+            CurrencyLedger.CreditSplit(_state.Party, coinId, amount);
+            Definition? coinDef = _rules.Currencies.GetValueOrDefault(coinId);
+            facts.Add(new TreasureFact(coinDef, amount, emittedItems ? [] : itemNames));
+            emittedItems = true;
+        }
+
+        if (!emittedItems && itemNames.Count > 0)
+        {
+            facts.Add(new TreasureFact(null, 0, itemNames));
+        }
     }
 
     /// <summary>

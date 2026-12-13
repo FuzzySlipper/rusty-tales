@@ -31,6 +31,11 @@ internal sealed partial class TacticalWorld
     /// <summary>The <c>tactics.think</c> clock step: every body with a behavior whose time has come thinks.</summary>
     public void Think()
     {
+        if (_state.Pacing.IsHolding)
+        {
+            return;
+        }
+
         foreach (TacticalBody body in _bodies.Values.ToList())
         {
             if (!_bodies.ContainsKey(body.Id) || BehaviorOf(body) is not TacticalBehavior behavior)
@@ -53,9 +58,32 @@ internal sealed partial class TacticalWorld
             }
 
             Decide(body, behavior, mind, foes);
-            Do(body, behavior.States[mind.State], mind, foes);
+            Do(body, behavior, behavior.States[mind.State], mind, foes);
             mind.Heard = false;
         }
+    }
+
+    /// <summary>Runs one single turn for <paramref name="body"/> during turn-based pacing.</summary>
+    internal void ThinkSingleBody(TacticalBody body, long nowMs)
+    {
+        _state.NowMs = nowMs;
+        if (!_bodies.ContainsKey(body.Id) || BehaviorOf(body) is not TacticalBehavior behavior)
+        {
+            return;
+        }
+
+        BehaviorMind mind = body.Mind ??= new BehaviorMind { State = behavior.Start, SinceMs = nowMs, NextMs = nowMs };
+        mind.NextMs = nowMs + behavior.ThinkMs;
+        List<BehaviorFoe> foes = Look(body, behavior);
+        if (foes.Count > 0)
+        {
+            BehaviorFoe after = foes.FirstOrDefault(foe => foe.Body == mind.Target) ?? foes[0];
+            (mind.Target, mind.Seen, mind.SeenMs, mind.Searched) = (after.Body, (after.X, after.Y), nowMs, false);
+        }
+
+        Decide(body, behavior, mind, foes);
+        Do(body, behavior, behavior.States[mind.State], mind, foes);
+        mind.Heard = false;
     }
 
     /// <summary>Propagates a loud action's noise from <paramref name="source"/> to non-allied bodies with a behavior within <paramref name="radius"/> (or their passive hearing).</summary>
@@ -98,19 +126,53 @@ internal sealed partial class TacticalWorld
     /// <summary>The foes <paramref name="body"/> sees or hears: bodies of another faction (not neutral) within sight and view (unobstructed) or within hearing radius (ignoring walls and facing); nearest first, then by ID.</summary>
     private List<BehaviorFoe> Look(TacticalBody body, TacticalBehavior behavior)
     {
-        string faction = PlacementOf(body).Faction;
+        if (IsContinuous)
+        {
+            SpatialVec3 selfPos = WorldPosOf(body);
+            double yawRad = YawOf(body) * (Math.PI / 180.0);
+            double fwdX = Math.Sin(yawRad);
+            double fwdY = -Math.Cos(yawRad);
+            List<(BehaviorFoe Foe, double Dist)> found = [];
+            foreach (TacticalBody other in _bodies.Values)
+            {
+                if (!IsHostile(body, other))
+                {
+                    continue;
+                }
+
+                BodyPlacement placement = PlacementOf(other);
+                SpatialVec3 otherPos = WorldPosOf(other);
+                double dx = otherPos.X - selfPos.X;
+                double dy = otherPos.Y - selfPos.Y;
+                double dz = otherPos.Z - selfPos.Z;
+                double dist = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+                double ahead = (dx * fwdX) + (dy * fwdY);
+
+                bool heard = (behavior.Hearing > 0 && dist <= behavior.Hearing) || body.Provoked;
+                bool seen = dist <= behavior.Sight
+                    && (behavior.Around || ahead >= 0)
+                    && SeesContinuous(body, other).Seen;
+                if (seen || heard)
+                {
+                    found.Add((new BehaviorFoe(other.Id, placement.Name, placement.Faction, other.X, other.Y, Math.Max(0, (int)Math.Round(dist))), dist));
+                }
+            }
+
+            return found.OrderBy(f => f.Dist).ThenBy(f => f.Foe.Body, StringComparer.Ordinal).Select(f => f.Foe).ToList();
+        }
+
         (int aheadX, int aheadY) = Facings.Step(body.Facing);
         List<BehaviorFoe> foes = [];
         foreach (TacticalBody other in _bodies.Values)
         {
             BodyPlacement placement = PlacementOf(other);
             int distance = Steps(body, (other.X, other.Y));
-            if (other == body || placement.Faction == faction || placement.Faction == "neutral")
+            if (!IsHostile(body, other))
             {
                 continue;
             }
 
-            bool heard = behavior.Hearing > 0 && distance <= behavior.Hearing;
+            bool heard = (behavior.Hearing > 0 && distance <= behavior.Hearing) || body.Provoked;
             bool seen = distance <= behavior.Sight
                 && (behavior.Around || (other.X - body.X) * aheadX + (other.Y - body.Y) * aheadY >= 0)
                 && Sees(body, other).Seen;
@@ -177,10 +239,35 @@ internal sealed partial class TacticalWorld
     private Dictionary<string, Value> Knows(TacticalBody body, TacticalBehavior behavior, BehaviorMind mind, List<BehaviorFoe> foes)
     {
         (int X, int Y)? goal = Goal(mind, foes);
+        int distValue;
+        if (IsContinuous)
+        {
+            TacticalBody? targetBody = foes.Any(foe => foe.Body == mind.Target) ? Body(mind.Target!) : null;
+            if (targetBody is not null)
+            {
+                distValue = (int)Math.Round(Distance3D(body, targetBody));
+            }
+            else if (goal is (int gx, int gy))
+            {
+                SpatialVec3 bp = WorldPosOf(body);
+                double dx = (gx + 0.5) - bp.X;
+                double dy = (gy + 0.5) - bp.Y;
+                distValue = (int)Math.Round(Math.Sqrt((dx * dx) + (dy * dy)));
+            }
+            else
+            {
+                distValue = -1;
+            }
+        }
+        else
+        {
+            distValue = goal is (int, int) cell ? Steps(body, cell) : -1;
+        }
+
         Dictionary<string, Value> values = new(StringComparer.Ordinal)
         {
             ["foes_seen"] = Value.Of(foes.Count),
-            ["distance"] = Value.Of(goal is (int, int) cell ? Steps(body, cell) : -1),
+            ["distance"] = Value.Of(distValue),
             ["state_ms"] = Value.Of(NowMs - mind.SinceMs),
             ["since_seen_ms"] = Value.Of(mind.SeenMs is long seen ? NowMs - seen : -1),
             ["at_last_seen"] = Value.Of(mind.Seen == (body.X, body.Y) ? 1 : 0),
@@ -199,10 +286,16 @@ internal sealed partial class TacticalWorld
     private (int X, int Y)? Goal(BehaviorMind mind, List<BehaviorFoe> foes) =>
         foes.FirstOrDefault(foe => foe.Body == mind.Target) is BehaviorFoe seen ? (seen.X, seen.Y) : mind.Seen;
 
-    private void Do(TacticalBody body, BehaviorState state, BehaviorMind mind, List<BehaviorFoe> foes)
+    private void Do(TacticalBody body, TacticalBehavior behavior, BehaviorState state, BehaviorMind mind, List<BehaviorFoe> foes)
     {
         (int X, int Y)? goal = Goal(mind, foes);
         TacticalBody? target = foes.Any(foe => foe.Body == mind.Target) ? Body(mind.Target!) : null;
+        if (IsContinuous)
+        {
+            DoContinuous(body, behavior, state, mind, target, goal);
+            return;
+        }
+
         if (body.Motion is not null)
         {
             return;

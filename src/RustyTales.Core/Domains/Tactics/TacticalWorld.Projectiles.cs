@@ -72,13 +72,18 @@ internal sealed partial class TacticalWorld
             Enter(shot);
         }
 
+        if (!Over)
+        {
+            FlyContinuous(endMs);
+        }
+
         _state.NowMs = endMs;
     }
 
     private Projectile? NextEntry(long endMs)
     {
         Projectile? next = null;
-        foreach (Projectile shot in _state.Projectiles.Where(shot => shot.Area == Area.QualifiedId))
+        foreach (Projectile shot in _state.Projectiles.Where(shot => !shot.Continuous && shot.Area == Area.QualifiedId))
         {
             long at = shot.EntryMs(shot.Next);
             if (at <= endMs && (next is null || at < next.EntryMs(next.Next) || (at == next.EntryMs(next.Next) && shot.Id < next.Id)))

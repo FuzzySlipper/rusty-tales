@@ -133,7 +133,7 @@ public sealed class TacticalFigures : IDisposable
 
         foreach (TacticalBody body in bodies.Values)
         {
-            if (setup.Placement(body.Id) is BodyPlacement placement && !placement.Party && !_bodies.ContainsKey(body.Id))
+            if (setup.ResolvePlacement(body.Id, state) is BodyPlacement placement && !placement.Party && !_bodies.ContainsKey(body.Id))
             {
                 _bodies[body.Id] = new Drawn(Figure(scene, placement));
             }
@@ -154,9 +154,13 @@ public sealed class TacticalFigures : IDisposable
                 continue;
             }
 
-            Pose shown = body.Motion is BodyMotion motion
-                ? Place(layout, motion.X, motion.Y, motion.Slots, motion.Facing, groundAt)
-                : PoseOf(body.Pose);
+            Pose shown = body.HasWorldPose
+                ? new Pose(
+                    new Vector3((float)body.WorldX!.Value, (float)body.WorldZ!.Value, (float)body.WorldY!.Value),
+                    -(float)((body.Yaw ?? 0.0) * Math.PI / 180.0))
+                : body.Motion is BodyMotion motion
+                    ? Place(layout, motion.X, motion.Y, motion.Slots, motion.Facing, groundAt)
+                    : PoseOf(body.Pose);
             drawn.Facing = new Vector3(MathF.Sin(shown.Yaw), 0f, MathF.Cos(shown.Yaw));
             drawn.Figure.Place(new FigurePose(shown.Ground, shown.Yaw, FaceRight(drawn.Figure, shown.Yaw)));
         }
@@ -249,7 +253,16 @@ public sealed class TacticalFigures : IDisposable
     private void ShowShots(TacticsState state, string areaId, string? partyBody, long nowMs, Func<float, float, float> groundAt)
     {
         HashSet<long> flying = [];
-        foreach (Projectile shot in state.Projectiles.Where(shot => shot.Area == areaId && shot.Path.Count > 0))
+        foreach (Projectile shot in state.Projectiles.Where(shot => shot.Area == areaId && shot.Continuous))
+        {
+            flying.Add(shot.Id);
+            Appearance look = shot.Body == partyBody ? _partyShot : _hostileShot;
+            ulong objId = _shotIds.Cycle((ulong)shot.Id);
+            Vector3 pos = new((float)shot.PosX, (float)shot.PosZ, (float)shot.PosY);
+            _shots[shot.Id] = new AppearanceFact(objId, false, 0, new Transform(pos, Quaternion.Identity, new Vector3(0.25f)), look, true, RenderLayer.Scene);
+        }
+
+        foreach (Projectile shot in state.Projectiles.Where(shot => shot.Area == areaId && !shot.Continuous && shot.Path.Count > 0))
         {
             flying.Add(shot.Id);
             if (_shots.ContainsKey(shot.Id))

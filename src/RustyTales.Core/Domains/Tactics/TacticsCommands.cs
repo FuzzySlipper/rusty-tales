@@ -23,6 +23,11 @@ internal static partial class TacticsCommands
         new ActCommand(),
         new InterruptCommand(),
         new ReadyCommand(),
+        new PacingCommand(),
+        new PassTurnCommand(),
+        new WaitTurnCommand(),
+        new EndMoveCommand(),
+        new LootCorpseCommand(),
     ];
 
     /// <summary>An order to one body: a motion and its direction word.</summary>
@@ -135,6 +140,11 @@ internal static partial class TacticsCommands
                 return false;
             }
 
+            if (ContinuousAreaConfig.IsContinuous(CampaignContext.Of(context).Campaign.Area))
+            {
+                return false;
+            }
+
             return HasTactics(context) && TacticsArea.Find(context.Definitions, CampaignContext.Of(context).Campaign.Area.QualifiedId)!.Party is not null;
         }
 
@@ -160,6 +170,11 @@ internal static partial class TacticsCommands
         {
             payload = new Order(verb, null, "");
             if (words.Count is not (2 or 3) || !words[0].Equals(verb, StringComparison.OrdinalIgnoreCase) || !HasTactics(context))
+            {
+                return false;
+            }
+
+            if (ContinuousAreaConfig.IsContinuous(CampaignContext.Of(context).Campaign.Area) && verb == "turn")
             {
                 return false;
             }
@@ -368,6 +383,163 @@ internal static partial class TacticsCommands
             }
 
             context.Emit(world.Readiness(actor));
+        }
+    }
+
+    /// <summary><c>pacing [turn|real_time|toggle|status]</c>: toggles live real-time &lt;-&gt; turn-based combat pacing.</summary>
+    private sealed class PacingCommand : Command<string>
+    {
+        public override string Verb => "pacing";
+
+        public override IReadOnlyList<string> Syntax => ["pacing [turn|real_time|toggle|status]"];
+
+        public override string Description => "Switches live combat pacing between real-time and recovery-ordered turn-based rounds, or reports the current pacing state.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string payload)
+        {
+            payload = "status";
+            if (words.Count is < 1 or > 2 || !words[0].Equals("pacing", StringComparison.OrdinalIgnoreCase) || !HasTactics(context))
+            {
+                return false;
+            }
+
+            if (words.Count == 2)
+            {
+                string mode = words[1].ToLowerInvariant().Replace('-', '_');
+                if (mode is not ("turn" or "turn_based" or "tb" or "real_time" or "realtime" or "rt" or "toggle" or "status"))
+                {
+                    return false;
+                }
+
+                payload = mode;
+            }
+
+            return true;
+        }
+
+        public override void Run(DomainContext context, string payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            TacticalWorld world = World(context)!;
+            TacticsPacingState p = TacticsDomain.StateOf(context.State).Pacing;
+            switch (payload)
+            {
+                case "turn" or "turn_based" or "tb":
+                    TacticsPacing.SetMode(world, campaign.Runner, true, campaign.Dice!, campaign.FactSink);
+                    break;
+                case "real_time" or "realtime" or "rt":
+                    TacticsPacing.SetMode(world, campaign.Runner, false, campaign.Dice!, campaign.FactSink);
+                    break;
+                case "toggle":
+                    TacticsPacing.SetMode(world, campaign.Runner, !p.TurnBased, campaign.Dice!, campaign.FactSink);
+                    break;
+                default:
+                    context.Emit(new TacticsPacingFact(world.Setup.Area.QualifiedId, p.TurnBased, p.Round, p.Phase, p.CurrentActor, p.MovementLeftMs));
+                    break;
+            }
+        }
+    }
+
+    /// <summary><c>pass</c>: passes the active party actor's turn in turn-based pacing.</summary>
+    private sealed class PassTurnCommand : Command<bool>
+    {
+        public override string Verb => "pass";
+
+        public override IReadOnlyList<string> Syntax => ["pass"];
+
+        public override string Description => "Forfeits the active party actor's turn in turn-based combat pacing (charging default recovery).";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out bool payload)
+        {
+            payload = true;
+            return words.Count == 1 && words[0].Equals("pass", StringComparison.OrdinalIgnoreCase) && HasTactics(context);
+        }
+
+        public override void Run(DomainContext context, bool payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            TacticalWorld world = World(context)!;
+            if (TacticsPacing.SkipCurrentTurn(world, campaign.Runner, campaign.Dice!, campaign.FactSink) is string why)
+            {
+                context.Emit(new RefusedFact(why));
+            }
+        }
+    }
+
+    /// <summary><c>wait-turn</c>: defers the active party actor's turn once to the end of the current round.</summary>
+    private sealed class WaitTurnCommand : Command<bool>
+    {
+        public override string Verb => "wait-turn";
+
+        public override IReadOnlyList<string> Syntax => ["wait-turn"];
+
+        public override string Description => "Defers the active party actor's turn once to the end of the current turn-based round.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out bool payload)
+        {
+            payload = true;
+            return words.Count == 1 && words[0].Equals("wait-turn", StringComparison.OrdinalIgnoreCase) && HasTactics(context);
+        }
+
+        public override void Run(DomainContext context, bool payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            TacticalWorld world = World(context)!;
+            if (TacticsPacing.WaitCurrentTurn(world, campaign.Runner, campaign.Dice!, campaign.FactSink) is string why)
+            {
+                context.Emit(new RefusedFact(why));
+            }
+        }
+    }
+
+    /// <summary><c>end-move</c>: finishes the turn-based movement phase and starts the next round.</summary>
+    private sealed class EndMoveCommand : Command<bool>
+    {
+        public override string Verb => "end-move";
+
+        public override IReadOnlyList<string> Syntax => ["end-move"];
+
+        public override string Description => "Ends the turn-based round-end movement phase and begins the next round.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out bool payload)
+        {
+            payload = true;
+            return words.Count == 1 && words[0].Equals("end-move", StringComparison.OrdinalIgnoreCase) && HasTactics(context);
+        }
+
+        public override void Run(DomainContext context, bool payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            TacticalWorld world = World(context)!;
+            if (TacticsPacing.EndMovement(world, campaign.Runner, campaign.Dice!, campaign.FactSink) is string why)
+            {
+                context.Emit(new RefusedFact(why));
+            }
+        }
+    }
+
+    /// <summary><c>loot [corpse_id]</c>: searches and loots a nearby defeated-body corpse.</summary>
+    private sealed class LootCorpseCommand : Command<string?>
+    {
+        public override string Verb => "loot";
+
+        public override IReadOnlyList<string> Syntax => ["loot [corpse]"];
+
+        public override string Description => "Searches and loots a nearby defeated monster corpse in a tactical area.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string? payload)
+        {
+            payload = words.Count == 2 ? words[1] : null;
+            return words.Count is 1 or 2 && words[0].Equals("loot", StringComparison.OrdinalIgnoreCase) && HasTactics(context);
+        }
+
+        public override void Run(DomainContext context, string? payload)
+        {
+            TacticalWorld world = World(context)!;
+            if (world.LootCorpse(payload) is string why)
+            {
+                context.Emit(new RefusedFact(why));
+            }
         }
     }
 }

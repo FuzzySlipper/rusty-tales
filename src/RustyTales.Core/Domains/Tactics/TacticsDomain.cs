@@ -49,6 +49,15 @@ public sealed class TacticsDomain : ITalesDomain
         ],
         """{ "op": "interrupt_action", "actor": "Ada" }""");
 
+    /// <summary><c>{ "op": "set_tactics_pacing", "mode": "turn" }</c>.</summary>
+    public static DefinitionType SetPacingOp { get; } = new(
+        "set_tactics_pacing",
+        "Switches live combat pacing between real-time and recovery-ordered turn-based rounds over the current tactical area.",
+        [
+            new("mode", new EnumKind(["turn", "real_time", "toggle"]), true, "Target pacing mode: \"turn\", \"real_time\", or \"toggle\"."),
+        ],
+        """{ "op": "set_tactics_pacing", "mode": "turn" }""");
+
     public string Id => "tactics";
 
     public string Description => "Tactics on the grid, in a real-time or stepped area: bodies with timed steps, turns and dodges, reserved destination cells, facing, slot layouts for shared cells and knockback; actors' timed actions with windup, commit, effect and recovery, cooldowns, interrupts and follow-ups; the party's formation, with its screens, drafts and timed re-forming.";
@@ -76,6 +85,8 @@ public sealed class TacticsDomain : ITalesDomain
             }
         }
     }
+
+    public static TacticsState? Find(DomainState state) => state.Find(Section);
 
     public static TacticsState StateOf(DomainState state) => state.Get(Section);
 
@@ -163,6 +174,12 @@ public sealed class TacticsDomain : ITalesDomain
         domain.Fact("act_skipped", "act <action> all passed over an actor that lists the action but couldn't start it, with the reason act would have refused it.");
         domain.Fact("action_interrupted", "An actor's timed action was cut short in a phase (cause: action, knockback, event, order, item, or down when its member fell); it has no further effect.");
         domain.Fact("readiness", "What each actor is doing, and which of its actions it may start now or why not (the ready command).");
+        domain.Fact("body_provoked", "A nearby faction ally was provoked into combat.");
+        domain.Fact("corpse_dropped", "A defeated monster body left a searchable corpse with loot.");
+        domain.Fact("corpse_looted", "The party searched and looted a defeated monster corpse.");
+        domain.Fact("corpse_expired", "An unlooted corpse faded away on the game clock.");
+        domain.Fact("area_respawned", "A tactical area respawned defeated encounters after multi-day absence.");
+        domain.Fact("tactics_pacing", "Live combat pacing switched between real-time and turn-based, or advanced round/phase.");
         domain.HookPoint(TacticsHooks.MayMove);
         domain.HookPoint(TacticsHooks.Interrupt);
         domain.HookPoint(TacticsHooks.FollowUp);
@@ -170,6 +187,7 @@ public sealed class TacticsDomain : ITalesDomain
         domain.EventPoint(TacticsHooks.ActionCompleted);
         domain.ScriptOperation(new ScriptOperation(StepBodyOp, ApplyStepBody));
         domain.ScriptOperation(new ScriptOperation(InterruptActionOp, ApplyInterruptAction));
+        domain.ScriptOperation(new ScriptOperation(SetPacingOp, ApplySetPacing));
         domain.Hook(TacticsHooks.MayMove, "tactics.may_move.data", "Default movement rule: bodies may move unless a module script or domain hook locks movement.", (_, _) => new MayMoveAnswer(null));
         domain.Hook(TacticsHooks.Interrupt, "tactics.interrupt.data", "The action's data: cut short in a phase it lists as interruptible, by an action that lists it in interrupts.", (_, query) => new InterruptAnswer(query.ByData));
         domain.Hook(TacticsHooks.FollowUp, "tactics.follow_up.data", "The action's data: the first ready follow-up, in the order follow_ups lists them.", (_, query) => new FollowUpAnswer(query.Ready.Count > 0 ? query.Ready[0] : null));
@@ -236,6 +254,28 @@ public sealed class TacticsDomain : ITalesDomain
         }
     }
 
+    private static void ApplySetPacing(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (campaign.State.Find(Section) is not TacticsState tactics
+            || TacticalWorld.Open(campaign, tactics.Now(campaign.Campaign.Clock)) is not TacticalWorld world)
+        {
+            throw new ScriptRefusedException("there is no tactical area here.");
+        }
+
+        string mode = json.TryGetProperty("mode", out JsonElement mEl) && mEl.ValueKind == JsonValueKind.String
+            ? mEl.GetString()!.ToLowerInvariant()
+            : throw new ScriptValueException("set_tactics_pacing needs mode (\"turn\", \"real_time\", or \"toggle\").");
+        bool next = mode switch
+        {
+            "turn" => true,
+            "real_time" => false,
+            "toggle" => !tactics.Pacing.TurnBased,
+            _ => throw new ScriptValueException($"invalid pacing mode '{mode}'."),
+        };
+        TacticsPacing.SetMode(world, campaign.Runner, next, campaign.Dice!, campaign.FactSink);
+    }
+
     private static JsonNode? Project(CampaignContext context)
     {
         string areaId = context.Campaign.Area.QualifiedId;
@@ -244,10 +284,12 @@ public sealed class TacticsDomain : ITalesDomain
             return null;
         }
 
+        TacticsState tacticsState = StateOf(context.State);
         JsonArray list = [];
         foreach (TacticalBody body in bodies.Values)
         {
-            BodyPlacement placement = setup.Placement(body.Id)!;
+            BodyPlacement? placement = setup.ResolvePlacement(body.Id, tacticsState);
+            if (placement is null) continue;
             JsonObject entry = new()
             {
                 ["id"] = body.Id,
@@ -259,6 +301,21 @@ public sealed class TacticsDomain : ITalesDomain
                 ["facing"] = Facings.Name(body.Facing),
                 ["slots"] = new JsonArray(body.Slots.Select(slot => (JsonNode)slot).ToArray()),
             };
+            if (body.HasWorldPose)
+            {
+                entry["pos"] = new JsonArray(body.WorldX!.Value, body.WorldY!.Value, body.WorldZ!.Value);
+                entry["yaw"] = body.Yaw ?? 0.0;
+            }
+
+            if (placement.Flying)
+            {
+                entry["flying"] = true;
+            }
+
+            if (body.Provoked)
+            {
+                entry["provoked"] = true;
+            }
             JsonArray actors = [];
             foreach ((string actorId, ActorState actor) in body.Actors)
             {
@@ -381,6 +438,26 @@ public sealed class TacticsDomain : ITalesDomain
             result["actions"] = partyActions;
         }
 
+        if (tacticsState.Pacing.TurnBased
+            && TacticalWorld.OpenReadOnly(context, tacticsState.Now(context.Campaign.Clock)) is TacticalWorld pacingWorld)
+        {
+            result["pacing"] = TacticsPacing.ProjectPacing(pacingWorld, tacticsState, tacticsState.Now(context.Campaign.Clock));
+        }
+
+        List<TacticalCorpse> areaCorpses = tacticsState.Corpses.Where(c => c.Area == areaId).ToList();
+        if (areaCorpses.Count > 0)
+        {
+            result["corpses"] = new JsonArray(areaCorpses.Select(c => (JsonNode)new JsonObject
+            {
+                ["id"] = c.Id,
+                ["name"] = c.Name,
+                ["x"] = c.X,
+                ["y"] = c.Y,
+                ["z"] = c.Z,
+                ["expires_at_ms"] = c.ExpiresAtMs,
+            }).ToArray());
+        }
+
         return result;
     }
 
@@ -496,11 +573,19 @@ public sealed class TacticsDomain : ITalesDomain
 
     private static void CheckBody(IDefinition body, Action<string, string> report)
     {
-        foreach ((string field, int min) in new[] { ("size", 1), ("step_ms", 1), ("turn_ms", 0), ("dodge_ms", 1) })
+        foreach ((string field, int min) in new[] { ("size", 1), ("step_ms", 1), ("turn_ms", 0), ("dodge_ms", 1), ("corpse_ttl_ms", 0) })
         {
             if (body.Json.TryGetProperty(field, out JsonElement value) && value.GetInt32() < min)
             {
                 report($"$.{field}", $"{field} is at least {min}.");
+            }
+        }
+
+        foreach (string field in new[] { "move_speed", "radius", "height" })
+        {
+            if (body.Json.TryGetProperty(field, out JsonElement value) && value.GetDouble() <= 0)
+            {
+                report($"$.{field}", $"{field} must be > 0.");
             }
         }
     }
@@ -527,14 +612,14 @@ public sealed class TacticsDomain : ITalesDomain
             if (party)
             {
                 parties++;
-                if (entry.TryGetProperty("at", out _) || entry.TryGetProperty("route", out _))
+                if (entry.TryGetProperty("at", out _) || entry.TryGetProperty("pos", out _) || entry.TryGetProperty("route", out _))
                 {
-                    report(path, "The party body stands where the party stands; leave out at and route.");
+                    report(path, "The party body stands where the party stands; leave out at and route (and pos).");
                 }
             }
-            else if (!entry.TryGetProperty("at", out _))
+            else if (!entry.TryGetProperty("at", out _) && !entry.TryGetProperty("pos", out _))
             {
-                report($"{path}.at", "Every body but the party's starts at a cell: give at [x, y].");
+                report($"{path}.at", "Every body but the party's starts at a cell or world position: give at [x, y] or pos [x, y, z].");
             }
 
             if (entry.TryGetProperty("route", out JsonElement route) && entry.TryGetProperty("at", out JsonElement at))
@@ -586,6 +671,7 @@ public sealed class TacticsDomain : ITalesDomain
             }
 
             TacticsArea setup = TacticsArea.Read(definitions, tactics, area);
+            bool continuousArea = ContinuousAreaConfig.IsContinuous((Definition)area);
             SlotLayout layout = SlotLayout.For(definitions, area, campaignWithSlots);
             Dictionary<(int X, int Y), (HashSet<string> Taken, string Faction)> cells = [];
             for (int index = 0; index < setup.Placements.Count; index++)
@@ -597,7 +683,7 @@ public sealed class TacticsDomain : ITalesDomain
                     continue;
                 }
 
-                if (placement.At is not (int X, int Y) at)
+                if (continuousArea || placement.At is not (int X, int Y) at)
                 {
                     continue;
                 }

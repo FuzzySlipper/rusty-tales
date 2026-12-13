@@ -1,6 +1,7 @@
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Facts;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains.Tactics;
 
@@ -82,7 +83,7 @@ internal sealed partial class TacticalWorld
 
     public TacticalBody? Body(string id) => _bodies.GetValueOrDefault(id);
 
-    public BodyPlacement PlacementOf(TacticalBody body) => Setup.Placement(body.Id)!;
+    public BodyPlacement PlacementOf(TacticalBody body) => Setup.ResolvePlacement(body.Id, _state)!;
 
     public IEnumerable<TacticalBody> Bodies => _bodies.Values;
 
@@ -287,6 +288,11 @@ internal sealed partial class TacticalWorld
     /// <summary>The party body's held inputs: when it isn't moving, the first held one starts.</summary>
     public void Held(IReadOnlySet<string> held)
     {
+        if (IsContinuous)
+        {
+            return;
+        }
+
         if (Setup.Party is not BodyPlacement party || Body(party.Id) is not TacticalBody body || body.Motion is not null)
         {
             return;
@@ -361,6 +367,7 @@ internal sealed partial class TacticalWorld
             }
         }
 
+        ExpireCorpses(endMs);
         _state.NowMs = endMs;
     }
 
@@ -491,6 +498,8 @@ internal sealed partial class TacticalWorld
     /// </summary>
     private void Place()
     {
+        CheckAreaRespawnAndSpawns();
+        bool continuous = IsContinuous;
         foreach (BodyPlacement placement in Setup.Placements)
         {
             if (_bodies.ContainsKey(placement.Id) || Defeated(placement.Id))
@@ -503,10 +512,29 @@ internal sealed partial class TacticalWorld
                 if (PartyHere)
                 {
                     TacticalBody party = new(placement.Id) { X = Campaign.X, Y = Campaign.Y, Facing = Campaign.Facing };
-                    _bodies[placement.Id] = party;
-                    party.Slots = Claim(party);
+                    if (continuous && ContinuousWorldDomain.ActivePose(Campaign) is WorldPose cPose)
+                    {
+                        party.SetWorldPose(cPose.Point.X, cPose.Point.Y, cPose.Point.Z, cPose.Yaw);
+                        party.Slots = [_layout.Slots[0].Id];
+                        _bodies[placement.Id] = party;
+                    }
+                    else
+                    {
+                        _bodies[placement.Id] = party;
+                        party.Slots = Claim(party);
+                    }
                 }
 
+                continue;
+            }
+
+            if (continuous)
+            {
+                SpatialVec3 pos = placement.Pos ?? new SpatialVec3((placement.At?.X ?? 0) + 0.5, (placement.At?.Y ?? 0) + 0.5, 0.0);
+                double yaw = placement.Yaw ?? ((int)placement.Facing * 90.0);
+                TacticalBody cBody = new(placement.Id) { Slots = [_layout.Slots[0].Id] };
+                cBody.SetWorldPose(pos.X, pos.Y, pos.Z, yaw);
+                _bodies[placement.Id] = cBody;
                 continue;
             }
 
@@ -540,6 +568,12 @@ internal sealed partial class TacticalWorld
         if (Body(party.Id) is not TacticalBody body)
         {
             Place();
+            return;
+        }
+
+        if (IsContinuous && ContinuousWorldDomain.ActivePose(Campaign) is WorldPose cPose)
+        {
+            body.SetWorldPose(cPose.Point.X, cPose.Point.Y, cPose.Point.Z, cPose.Yaw);
             return;
         }
 

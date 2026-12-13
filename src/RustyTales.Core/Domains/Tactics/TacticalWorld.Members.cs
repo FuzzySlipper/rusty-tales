@@ -132,6 +132,7 @@ internal sealed partial class TacticalWorld
         Actor? fighter = hitActor?.Fighter is not null ? hitActor : null;
         string? memberName = member?.Name ?? (fighter is not null && placement.Members.Count > 1 ? fighter.Name : null);
         _context.Emit(new BodyHitFact(Area.QualifiedId, struck.Id, placement.Name, memberName, by?.Body.Id, by?.Id, by?.Name, source.QualifiedId, projectile, struck.X, struck.Y, NowMs));
+        ProvokeAround(struck, by);
         if (source.Json.TryGetProperty("hit", out _))
         {
             if (member is not null)
@@ -170,6 +171,7 @@ internal sealed partial class TacticalWorld
     private void HitArea(TacticalBody struck, Definition source, Actor? by)
     {
         BodyPlacement placement = PlacementOf(struck);
+        ProvokeAround(struck, by);
         List<Actor> standing = ActorsOf(struck).Where(actor => (actor.Member is not null || actor.Fighter is not null) && !Down(actor)).ToList();
         if (standing.Count == 0)
         {
@@ -275,7 +277,10 @@ internal sealed partial class TacticalWorld
 
         defeated.Add(body.Id);
         _context.Emit(new BodyDefeatedFact(Area.QualifiedId, body.Id, placement.Name, body.X, body.Y, NowMs));
-        _context.PaySpoils(placement.Members.Select(member => (Definition)member.Monster).ToList());
+        if (!TryDropCorpse(body, placement))
+        {
+            _context.PaySpoils(placement.Members.Select(member => (Definition)member.Monster).ToList());
+        }
         if (placement.OnDefeat is IDefinition onDefeat)
         {
             _context.RunChain((Definition)onDefeat);

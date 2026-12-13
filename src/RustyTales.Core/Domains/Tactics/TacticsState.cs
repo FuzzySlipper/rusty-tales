@@ -142,6 +142,42 @@ public sealed class TacticalBody(string id)
 
     public Facing Facing { get; set; }
 
+    /// <summary>Optional continuous 3D world pose (Tales axes: X east, Y south, Z up).</summary>
+    public double? WorldX { get; set; }
+
+    public double? WorldY { get; set; }
+
+    public double? WorldZ { get; set; }
+
+    /// <summary>Optional continuous clockwise yaw in degrees (0 = north, 90 = east).</summary>
+    public double? Yaw { get; set; }
+
+    /// <summary>Whether this body carries a continuous 3D world position.</summary>
+    public bool HasWorldPose => WorldX.HasValue && WorldY.HasValue && WorldZ.HasValue;
+
+    /// <summary>Whether this body was provoked into hostility (persisted in saves).</summary>
+    public bool Provoked { get; set; }
+
+    /// <summary>Optional spawner ID that created this body.</summary>
+    public string? SpawnerId { get; set; }
+
+    /// <summary>Transient Engine spatial solver continuation for continuous 3D monster movement (not saved).</summary>
+    internal SpatialContinuation NavContinuation { get; set; }
+
+    internal ulong NavSequence { get; set; }
+
+    /// <summary>Sets continuous 3D world coordinates and keeps integer cell/facing synced.</summary>
+    public void SetWorldPose(double x, double y, double z, double yaw)
+    {
+        WorldX = x;
+        WorldY = y;
+        WorldZ = z;
+        Yaw = ContinuousAreaConfig.NormalizeYaw(yaw);
+        X = (int)Math.Floor(x);
+        Y = (int)Math.Floor(y);
+        Facing = ContinuousAreaConfig.NearestFacing(Yaw.Value);
+    }
+
     /// <summary>The slots of its cell the body takes, from the area's slot layout.</summary>
     public List<string> Slots { get; set; } = [];
 
@@ -241,6 +277,7 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
                 WriteActors(writer, body);
                 WriteMind(writer, body);
                 WriteMembers(writer, body);
+                WriteBodyContinuous(writer, body);
                 if (body.Motion is BodyMotion motion)
                 {
                     writer.WriteStartObject("motion");
@@ -267,11 +304,13 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
 
         WriteDefeated(writer, state);
         WriteProjectiles(writer, state);
+        WriteContinuousExtensions(writer, state);
     }
 
     public override TacticsState Read(JsonElement json, StateReadContext context)
     {
         TacticsState state = new();
+        ReadRespawnBeforeAreas(json, state);
         if (json.TryGetProperty("next_wait", out JsonElement nextWait))
         {
             if (nextWait.TryGetInt64(out long next) && next >= 0)
@@ -304,7 +343,8 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
             foreach (JsonProperty entry in area.Value.EnumerateObject())
             {
                 string path = $"{areaPath}.{entry.Name}";
-                if (setup.Placement(entry.Name) is null)
+                BodyPlacement? placement = setup.ResolvePlacement(entry.Name, state);
+                if (placement is null)
                 {
                     context.Dropped(path, $"The tactics for '{area.Name}' no longer place a body '{entry.Name}'; it is left out.");
                     continue;
@@ -312,8 +352,9 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
 
                 if (ReadBody(entry.Name, entry.Value, path, context) is TacticalBody body)
                 {
-                    KeepMind(body, setup.Placement(entry.Name)!, path, context);
-                    ReadMembers(body, entry.Value, setup.Placement(entry.Name)!, path, context);
+                    KeepMind(body, placement, path, context);
+                    ReadMembers(body, entry.Value, placement, path, context);
+                    ReadBodyContinuous(body, entry.Value);
                     bodies[body.Id] = body;
                 }
             }
@@ -323,6 +364,7 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
 
         ReadDefeated(json, state, context);
         ReadProjectiles(json, state, context);
+        ReadContinuousExtensions(json, state);
         return state;
     }
 
