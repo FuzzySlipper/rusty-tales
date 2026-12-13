@@ -71,6 +71,21 @@ public sealed class EventChain(CampaignRunner runner)
     /// <summary>Runs one event and returns the next, or null when the chain stops here.</summary>
     private Definition? Step(Definition evt, DiceRoller dice, List<PlayFact> facts)
     {
+        if (OpeningHoursSchedule.TryRead(evt.Json) is OpeningHoursSchedule schedule)
+        {
+            (bool isOpen, string? closedMessage) = schedule.Check(runner.CurrentDate);
+            if (!isOpen)
+            {
+                if (schedule.ClosedEventPath is string closedEventPath)
+                {
+                    return Rules.Reference(evt, closedEventPath);
+                }
+
+                facts.Add(new RefusedFact(closedMessage!));
+                return null;
+            }
+        }
+
         Present(evt, facts);
         string kind = evt.Json.GetProperty("kind").GetString()!;
         CampaignContext context = new(runner, dice, facts);

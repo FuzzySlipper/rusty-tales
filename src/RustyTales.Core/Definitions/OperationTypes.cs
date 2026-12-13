@@ -188,7 +188,28 @@ public static class OperationTypes
         ],
         """{ "op": "alter_level", "amount": "-1" }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, Check, If, Move, Flee, GrantBudget, ReduceDamage];
+    public static DefinitionType AdvanceTime { get; } = new(
+        "advance_time",
+        "Jumps the unified campaign game clock forward by minutes, hours, and/or days, notifying all clock-observing domains, timers, and buff expiries.",
+        [
+            new("minutes", new ExpressionKind(ExprType.Number, ActionRoots), false, "Game minutes to advance."),
+            new("hours", new ExpressionKind(ExprType.Number, ActionRoots), false, "Game hours to advance."),
+            new("days", new ExpressionKind(ExprType.Number, ActionRoots), false, "Game days to advance."),
+            new("reason", new TextKind(), false, "Optional reason string (default \"event\")."),
+        ],
+        """{ "op": "advance_time", "hours": "4", "reason": "rest" }""");
+
+    public static DefinitionType JournalEntry { get; } = new(
+        "journal_entry",
+        "Appends a timestamped entry to the campaign's persistent dated journal/history log.",
+        [
+            new("text", new TextKind(), true, "The journal/history entry text."),
+            new("category", new TextKind(), false, "Optional category label (default \"history\")."),
+            new("title", new TextKind(), false, "Optional short heading."),
+        ],
+        """{ "op": "journal_entry", "category": "milestone", "title": "Gate Opened", "text": "Unsealed the eastern watchtower." }""");
+
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

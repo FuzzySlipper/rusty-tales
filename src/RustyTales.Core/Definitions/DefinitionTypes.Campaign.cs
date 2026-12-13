@@ -486,7 +486,7 @@ public static partial class DefinitionTypes
         new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression checked before the step effect runs (for example \"campaign.var.transport == 'foot'\")."),
         new("text", new TextKind(), false, "Optional narration emitted when the step effect triggers."),
         new("event", new ReferenceKind("event"), false, "Event chain to run on entering this tile (alternative to operations)."),
-        new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse", "alter_stat", "alter_level", "check", "if"])), false, "Inline non-combat operations run on affected party member(s) when entering this tile (alternative to event; damage and heal need an explicit track)."),
+        new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse", "alter_stat", "alter_level", "advance_time", "journal_entry", "check", "if"])), false, "Inline non-combat operations run on affected party member(s) when entering this tile (alternative to event; damage and heal need an explicit track)."),
         new("member", new EnumKind(["party", "leader", "random"]), false, "Which active party member(s) receive inline operations: \"party\" (default), \"leader\" (first member), or \"random\" (one randomly chosen member)."),
         new("duration_days", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional campaign-day duration for any apply_condition operation in inline operations."),
         new("duration_steps", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional exploration-step duration for any apply_condition operation in inline operations."),
@@ -735,6 +735,7 @@ public static partial class DefinitionTypes
                 new("pick", new ReferenceKind("check"), false, "A check any party member may succeed at to pick the lock."),
                 new("force", new ReferenceKind("check"), false, "A check any party member may succeed at to force the door."),
                 new("event", new ReferenceKind("event"), false, "An event chain that may unlock the door; an open event names this door."),
+                new("opening_hours", Domains.ClockDomain.OpeningHoursFieldKind, false, "Optional calendar schedule gating this door or residence."),
             ])), false, "Locked door declarations. Each one names a DD map edge and at least one key, pick, force or event mechanism when locked."),
             new("entries", new MapKind(new TextKind(), new ObjectKind(
             [
@@ -850,7 +851,10 @@ public static partial class DefinitionTypes
     public static DefinitionType Event { get; } = new(
         "event",
         "A step in an event chain. Its kind decides its other fields; `tales schema events` lists the kinds, including those registered domains add.",
-        [new("kind", new EnumKind(EventTypes.All.Select(kind => kind.Name).ToList()), true, "What the event does.")],
+        [
+            new("kind", new EnumKind(EventTypes.All.Select(kind => kind.Name).ToList()), true, "What the event does."),
+            new("opening_hours", Domains.ClockDomain.OpeningHoursFieldKind, false, "Optional calendar schedule gating entry to this service, residence, or event."),
+        ],
         EventTypes.Text.Example);
 
     private static readonly ExpressionKind SceneGuard = new(ExprType.Boolean, Roots.Campaign | Roots.Area);

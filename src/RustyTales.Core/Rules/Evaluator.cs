@@ -50,6 +50,7 @@ public sealed record Scope(
     string? PartyFacing = null,
     long? CampaignSteps = null,
     decimal? CampaignDays = null,
+    Domains.CalendarDate? CampaignDate = null,
     IEnumerable<Creature>? PartyMembers = null,
     Kernel.Generation.GenScope? Gen = null,
     HitLocationResult? Hit = null);
@@ -602,6 +603,27 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                         "days" => scope.CampaignDays is decimal days
                             ? Value.Of(days)
                             : throw new ExpressionException("campaign.days has no value here: there is no campaign running.", path.Column),
+                        "hour" => scope.CampaignDate is Domains.CalendarDate date
+                            ? Value.Of(date.HourOfDay)
+                            : throw new ExpressionException("campaign.hour has no value here: there is no campaign running.", path.Column),
+                        "minute" => scope.CampaignDate is Domains.CalendarDate date
+                            ? Value.Of(date.Minute)
+                            : throw new ExpressionException("campaign.minute has no value here: there is no campaign running.", path.Column),
+                        "day" => scope.CampaignDate is Domains.CalendarDate date
+                            ? Value.Of(date.Day)
+                            : throw new ExpressionException("campaign.day has no value here: there is no campaign running.", path.Column),
+                        "month" => scope.CampaignDate is Domains.CalendarDate date
+                            ? Value.Of(date.Month)
+                            : throw new ExpressionException("campaign.month has no value here: there is no campaign running.", path.Column),
+                        "year" => scope.CampaignDate is Domains.CalendarDate date
+                            ? Value.Of(date.Year)
+                            : throw new ExpressionException("campaign.year has no value here: there is no campaign running.", path.Column),
+                        "is_day" => scope.CampaignDate is Domains.CalendarDate date
+                            ? Value.Of(date.IsDaylight)
+                            : throw new ExpressionException("campaign.is_day has no value here: there is no campaign running.", path.Column),
+                        "date" => scope.CampaignDate is Domains.CalendarDate date
+                            ? Value.Of(date.Formatted)
+                            : throw new ExpressionException("campaign.date has no value here: there is no campaign running.", path.Column),
                         _ => throw new ExpressionException($"campaign.{path.Name} has no value here.", path.Column),
                     };
                 }

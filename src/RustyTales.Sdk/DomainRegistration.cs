@@ -35,6 +35,8 @@ public sealed class DomainRegistration
 
     public IReadOnlyList<ClockStep> ClockSteps => _clockSteps;
 
+    public IReadOnlyList<ClockJumpHandler> ClockJumpHandlers => _clockJumpHandlers;
+
     public IReadOnlyList<ScriptRoot> ScriptRoots => _scriptRoots;
 
     public IReadOnlyList<ScriptFunction> ScriptFunctions => _scriptFunctions;
@@ -88,6 +90,8 @@ public sealed class DomainRegistration
 
     private readonly List<ClockStep> _clockSteps = [];
 
+    private readonly List<ClockJumpHandler> _clockJumpHandlers = [];
+
     private readonly List<ScriptRoot> _scriptRoots = [];
 
     private readonly List<ScriptFunction> _scriptFunctions = [];
@@ -132,6 +136,9 @@ public sealed class DomainRegistration
     public void Sight(Sight sight) => _sights.Add(sight);
 
     public void ClockStep(ClockStep step) => _clockSteps.Add(step);
+
+    /// <summary>An observer notified whenever the campaign clock jumps discretely (rest, wait, travel, training).</summary>
+    public void ClockJump(ClockJumpHandler handler) => _clockJumpHandlers.Add(handler);
 
     public void ScriptRoot(ScriptRoot root) => _scriptRoots.Add(root);
 

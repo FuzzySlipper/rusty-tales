@@ -284,6 +284,9 @@ public sealed class RuleSet : IDefinitionLookup
     /// <summary>The ruleset's shop resale policy, when it declares one.</summary>
     public Definition? Economy { get; internal set; }
 
+    /// <summary>The ruleset's calendar definition (time scale, day/month/year cycle, daylight window, starting date), when declared.</summary>
+    public Definition? Calendar { get; internal set; }
+
     /// <summary>
     /// Optional positive base-unit exchange rates from <c>economy.exchange</c>,
     /// keyed by local currency ID. Empty when currencies do not convert.

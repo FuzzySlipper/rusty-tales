@@ -189,7 +189,7 @@ public static class Parser
 
                 if (token.Text is "campaign" or "area")
                 {
-                    if (token.Text == "campaign" && name.Text is "steps" or "days")
+                    if (token.Text == "campaign" && name.Text is "steps" or "days" or "hour" or "minute" or "day" or "month" or "year" or "is_day" or "date")
                     {
                         if (Peek() is { Kind: TokenKind.Operator, Text: "." } trailing)
                         {
@@ -203,7 +203,7 @@ public static class Parser
                     if (name.Text != "var" || Peek() is not { Kind: TokenKind.Operator, Text: "." })
                     {
                         string hint = token.Text == "campaign"
-                            ? "Read campaign variables as campaign.var.<name>, or campaign.steps / campaign.days."
+                            ? "Read campaign variables as campaign.var.<name>, or campaign.steps / campaign.days / campaign.hour / campaign.minute / campaign.day / campaign.month / campaign.year / campaign.is_day / campaign.date."
                             : "Read area variables as area.var.<name>.";
                         throw new ExpressionException(hint, token.Column);
                     }

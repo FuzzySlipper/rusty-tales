@@ -162,6 +162,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
         new("starts_open", new BooleanKind(), false, "Whether the door starts open (default false)."),
         new("rest_state", new EnumKind(["closed", "open"]), false, "Which state the authored rest vertices represent (default closed for inline parts, open for PRMESH02)."),
         new("auto_close_ms", new IntegerKind(), false, "Optional delay in milliseconds before an opened door closes automatically (0 = stay open)."),
+        new("opening_hours", ClockDomain.OpeningHoursFieldKind, false, "Optional calendar schedule gating opening this door or residence."),
     ]);
 
     private static readonly ObjectKind SwitchFieldKind = new(
@@ -342,6 +343,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
             RendererSubject.Area,
             "Draws a multi-part 3D place_mesh (inline geometry and/or binary PRMESH02) with repeat UVs, alpha cutout/blend, emissive materials, sliding doors, switchable face groups, and stationary lights; also composes onto terrain heightfield areas."));
         domain.ClockStep(new ClockStep(ClockPhase.Movement, "place_mesh.doors", RunDoorsClockStep));
+        domain.ClockJump(new ClockJumpHandler("place_mesh.doors", RunDoorsClockJump));
 
         domain.Kind(new DefinitionKind("event", PlaceDoorEvent, RunPlaceDoorEvent));
         domain.Kind(new DefinitionKind("event", PlaceSwitchEvent, RunPlaceSwitchEvent));
@@ -440,6 +442,16 @@ public sealed class PlaceMeshDomain : ITalesDomain
             "close" => false,
             _ => !live.TargetOpen,
         };
+        if (nextTarget && def.OpeningHours is OpeningHoursSchedule schedule)
+        {
+            (bool isOpen, string? closedMessage) = schedule.Check(runner.CurrentDate);
+            if (!isOpen)
+            {
+                facts.Add(new RefusedFact(closedMessage!));
+                return false;
+            }
+        }
+
         live.TargetOpen = nextTarget;
         if (instant || def.DurationMs <= 0)
         {
@@ -795,7 +807,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
 
         if (days > 0)
         {
-            state.ElapsedDays = checked(state.ElapsedDays + days);
+            runner.JumpDays(days, "travel", dice, facts, emitFact: false);
         }
 
         Definition previousArea = state.Area;
@@ -847,6 +859,33 @@ public sealed class PlaceMeshDomain : ITalesDomain
 
         // Overlap vertical body span [feet.Z, feet.Z + bodyHeight] with [min.Z, max.Z].
         return feet.Z <= max.Z && (feet.Z + bodyHeight) >= min.Z;
+    }
+
+    private static void RunDoorsClockJump(DomainContext context, ClockJump jump)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        CampaignRunner runner = campaign.Runner;
+        PlaceMeshState? pmState = Find(runner.State.Domains);
+        if (pmState is null)
+        {
+            return;
+        }
+
+        foreach ((string areaId, PlaceMeshAreaState areaState) in pmState.Areas)
+        {
+            foreach ((string doorId, PlaceDoorState live) in areaState.Doors)
+            {
+                if (live.TargetOpen && live.AutoCloseAtMs is long closeAt && jump.ToMs >= closeAt)
+                {
+                    live.TargetOpen = false;
+                    live.Progress = 0.0;
+                    live.AutoCloseAtMs = null;
+                    areaState.DirtyCollisionDoors.Add(doorId);
+                    areaState.CollisionRevision++;
+                    areaState.VisualRevision++;
+                }
+            }
+        }
     }
 
     private static void RunDoorsClockStep(DomainContext context, ClockTick tick)

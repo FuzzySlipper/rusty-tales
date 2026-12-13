@@ -67,6 +67,22 @@ public sealed class Doors(CampaignRunner runner)
             return true;
         }
 
+        if (OpeningHoursSchedule.TryRead(door.Descriptor, $"$.doors[{door.Index}]") is OpeningHoursSchedule schedule)
+        {
+            (bool isOpen, string? closedMessage) = schedule.Check(runner.CurrentDate);
+            if (!isOpen)
+            {
+                if (schedule.ClosedEventPath is string closedEventPath)
+                {
+                    runner.Chain.Run(Rules.Reference(State.Area, closedEventPath), dice, facts);
+                    return false;
+                }
+
+                facts.Add(new RefusedFact(closedMessage!));
+                return false;
+            }
+        }
+
         if (!Locked(door))
         {
             MarkOpen(door, "unlocked", facts);

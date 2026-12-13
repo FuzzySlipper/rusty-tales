@@ -29,6 +29,7 @@ public sealed class DomainRegistry
         ClockSteps = Enum.GetValues<ClockPhase>()
             .SelectMany(phase => registrations.SelectMany(registration => registration.ClockSteps.Where(step => step.Phase == phase)))
             .ToList();
+        ClockJumpHandlers = registrations.SelectMany(registration => registration.ClockJumpHandlers).ToList();
         ScriptRoots = registrations.SelectMany(registration => registration.ScriptRoots).ToList();
         ScriptFunctions = registrations.SelectMany(registration => registration.ScriptFunctions).ToList();
         ScriptQueries = registrations.SelectMany(registration => registration.ScriptQueries).ToList();
@@ -67,6 +68,9 @@ public sealed class DomainRegistry
 
     /// <summary>Every clock step, ordered by phase and then by registration.</summary>
     public IReadOnlyList<ClockStep> ClockSteps { get; }
+
+    /// <summary>Every discrete clock-jump observer, in registration order.</summary>
+    public IReadOnlyList<ClockJumpHandler> ClockJumpHandlers { get; }
 
     public IReadOnlyList<ScriptRoot> ScriptRoots { get; }
 

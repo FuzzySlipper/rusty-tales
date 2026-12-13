@@ -271,10 +271,15 @@ public sealed class Lighting(CampaignRunner runner)
             return new AreaSun(color, intensity, x / length, y / length, z / length, 1f, shadows);
         }
 
-        // By the hour: up at 6 in the east, highest at 12, down at 18 in the west, leaning a little to the south.
-        double hour = (double)runner.Evaluate(area, "$.lighting.sun.time", null).Number;
-        hour = ((hour % 24) + 24) % 24;
-        double arc = (hour - 6) / 12;
+        // By the hour: follows the ruleset calendar's sunrise/sunset window (default 6..18), rising east and setting west.
+        CalendarConfig calendar = runner.Calendar;
+        double dayLength = calendar.HoursPerDay;
+        double hour = sun.TryGetProperty("time", out _)
+            ? (double)runner.Evaluate(area, "$.lighting.sun.time", null).Number
+            : (double)runner.CurrentDate.HourOfDay;
+        hour = ((hour % dayLength) + dayLength) % dayLength;
+        double span = Math.Max(0.5, calendar.DaylightSunset - calendar.DaylightSunrise);
+        double arc = (hour - calendar.DaylightSunrise) / span;
         float elevation = arc is > 0 and < 1 ? (float)Math.Sin(arc * Math.PI) : 0f;
         double angle = Math.Clamp(arc, 0, 1) * Math.PI;
         float towardX = (float)Math.Cos(angle);

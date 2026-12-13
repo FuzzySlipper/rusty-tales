@@ -43,6 +43,7 @@ public sealed class ShopDomain : ITalesDomain
             ]), false, "Optional buying policy. Currency is required when present; fraction defaults to the ruleset economy's sell_fraction, balance defaults to unlimited buying cash, and max_value omits the item-value limit when absent."),
             new("identify_fraction", new NumberKind(), false, "Optional fraction of an item's cost (from 0 to 1) charged to identify an unidentified carried/equipped item via `identify <n>`."),
             new("uncurse_fraction", new NumberKind(), false, "Optional fraction of an item's cost (from 0 to 1) charged to uncurse a cursed carried/equipped item via `uncurse <n>`."),
+            new("restock_days", new NumberKind(), false, "Optional positive number of campaign days between automatic stock and buying-cash refreshes on discrete clock jumps."),
             EventTypes.Next,
             EventTypes.Picture,
             EventTypes.Sound,
@@ -76,6 +77,60 @@ public sealed class ShopDomain : ITalesDomain
             Leave,
             context => Show(CampaignContext.Of(context))));
         domain.Fact("shop", "What an open shop sells, at what price and how many are left, and what it would pay for the party's items.");
+        domain.ClockJump(new ClockJumpHandler("shop.restock", RestockShops));
+    }
+
+    private static void RestockShops(DomainContext context, ClockJump jump)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        RuleSet rules = campaign.Rules;
+        CampaignState state = campaign.Campaign;
+        OpenEvent shopState = StateOf(state.Domains);
+        Evaluator evaluator = new(rules, null);
+
+        foreach (Definition shop in rules.OfType(DefinitionTypes.Event).Where(evt => evt.Json.GetProperty("kind").GetString() == Kind.Name))
+        {
+            if (!shop.Json.TryGetProperty("restock_days", out JsonElement rdEl)
+                || !rdEl.TryGetDecimal(out decimal restockDays)
+                || restockDays <= 0m)
+            {
+                continue;
+            }
+
+            decimal lastRestock = shopState.LastRestockDays.GetValueOrDefault(shop.QualifiedId, 0m);
+            if (state.ElapsedDays - lastRestock < restockDays)
+            {
+                continue;
+            }
+
+            shopState.LastRestockDays[shop.QualifiedId] = state.ElapsedDays;
+
+            // Reset finite stock variables and optional merchant buying balance back to their declared initial values.
+            void ResetVariable(Definition? variable)
+            {
+                if (variable is null)
+                {
+                    return;
+                }
+
+                Value initial = evaluator.Evaluate(rules.Expression(variable, "$.initial"), campaign.Runner.Operations.Scope(null));
+                campaign.Runner.SetVariable(variable, initial, campaign.FactSink);
+            }
+
+            JsonElement items = shop.Json.GetProperty("items");
+            for (int i = 0; i < items.GetArrayLength(); i++)
+            {
+                if (rules.References.TryGetValue((shop, $"$.items[{i}].stock"), out Definition? stockVar))
+                {
+                    ResetVariable(stockVar);
+                }
+            }
+
+            if (rules.References.TryGetValue((shop, "$.buying.balance"), out Definition? balanceVar))
+            {
+                ResetVariable(balanceVar);
+            }
+        }
     }
 
     private static void Check(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)

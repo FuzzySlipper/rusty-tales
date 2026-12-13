@@ -32,10 +32,11 @@ public enum ClockPhase
 /// <param name="Step">The step's index since the game began, from 0. Its dice are keyed by it.</param>
 /// <param name="StepMs">How long every step is, in milliseconds.</param>
 /// <param name="Held">The continuous inputs held through this step (<c>hold forward</c>), by name.</param>
-public readonly record struct ClockTick(long Step, int StepMs, IReadOnlySet<string> Held)
+/// <param name="EndMsOverride">Actual clock <c>ElapsedMs</c> at the end of this step (including any prior discrete jumps).</param>
+public readonly record struct ClockTick(long Step, int StepMs, IReadOnlySet<string> Held, long? EndMsOverride = null)
 {
     /// <summary>The game time when this step ends.</summary>
-    public long EndMs => (Step + 1) * StepMs;
+    public long EndMs => EndMsOverride ?? ((Step + 1) * StepMs);
 
     /// <summary>Whether this step ends on a whole number of <paramref name="periodMs"/>: a beat that runs every <paramref name="periodMs"/> runs on it.</summary>
     public bool Ends(int periodMs) => periodMs > 0 && EndMs % periodMs == 0;
@@ -44,3 +45,17 @@ public readonly record struct ClockTick(long Step, int StepMs, IReadOnlySet<stri
 /// <summary>A domain's work in one phase of each clock step.</summary>
 /// <param name="Name">Names the step in traces: <c>vault.interest</c>.</param>
 public sealed record ClockStep(ClockPhase Phase, string Name, Action<DomainContext, ClockTick> Run);
+
+/// <summary>
+/// A discrete jump of the unified game clock (rest, multi-hour wait, travel, training)
+/// delivered to clock-observing domains without running millions of fixed steps.
+/// </summary>
+public readonly record struct ClockJump(
+    long FromMs,
+    long ToMs,
+    long DeltaGameMs,
+    decimal DeltaDays,
+    string Reason);
+
+/// <summary>A domain's observer invoked whenever the campaign clock jumps discretely.</summary>
+public sealed record ClockJumpHandler(string Name, Action<DomainContext, ClockJump> Run);

@@ -159,11 +159,33 @@ public sealed class TacticsDomain : ITalesDomain
             domain.Command(command);
         }
 
-        domain.ClockStep(new ClockStep(ClockPhase.Input, "tactics.held", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.Held(tick.Held)));
-        domain.ClockStep(new ClockStep(ClockPhase.Ai, "tactics.think", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.Think()));
-        domain.ClockStep(new ClockStep(ClockPhase.Ai, "tactics.routes", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.WalkRoutes()));
-        domain.ClockStep(new ClockStep(ClockPhase.Actions, "tactics.act", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.Act(tick.EndMs)));
-        domain.ClockStep(new ClockStep(ClockPhase.Movement, "tactics.move", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.Move(tick.EndMs)));
+        domain.ClockStep(new ClockStep(ClockPhase.Input, "tactics.held", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.EndMs - tick.StepMs)?.Held(tick.Held)));
+        domain.ClockStep(new ClockStep(ClockPhase.Ai, "tactics.think", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.EndMs - tick.StepMs)?.Think()));
+        domain.ClockStep(new ClockStep(ClockPhase.Ai, "tactics.routes", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.EndMs - tick.StepMs)?.WalkRoutes()));
+        domain.ClockStep(new ClockStep(ClockPhase.Actions, "tactics.act", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.EndMs - tick.StepMs)?.Act(tick.EndMs)));
+        domain.ClockStep(new ClockStep(ClockPhase.Movement, "tactics.move", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.EndMs - tick.StepMs)?.Move(tick.EndMs)));
+        domain.ClockJump(new ClockJumpHandler("tactics.jump", (context, jump) =>
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (campaign.State.Find(Section) is not TacticsState tactics)
+            {
+                return;
+            }
+
+            foreach (SortedDictionary<string, TacticalBody> areaBodies in tactics.Areas.Values)
+            {
+                foreach (TacticalBody body in areaBodies.Values)
+                {
+                    foreach (BodyMember member in body.Members.Values)
+                    {
+                        member.State.ExpireAt(jump.ToMs);
+                    }
+                }
+            }
+
+            // Re-open the current tactical area so corpse expiry and multi-day respawn evaluate cleanly.
+            TacticalWorld.Open(campaign, jump.ToMs)?.ExpireCorpses(jump.ToMs);
+        }));
         domain.Fact("body_motion", "A body starts a step, dodge, turn or knockback, or is displaced (moved aside at once from the cell the party takes): from and to (cell, facing, slots), start_ms and duration_ms in game milliseconds.");
         domain.Fact("body_arrived", "A body's step, dodge or turn committed at at_ms; it stands at its new cell, facing and slots.");
         domain.Fact("body_cancelled", "A body's motion was cut short before it committed (blocked, knockback, moved, displaced); it stays where it started.");

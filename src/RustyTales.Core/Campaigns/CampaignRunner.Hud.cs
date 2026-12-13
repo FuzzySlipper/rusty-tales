@@ -54,7 +54,9 @@ public sealed record JournalOverview(
     IReadOnlyList<HudEntry> Hud,
     IReadOnlyList<CodexEntry> ActiveQuests,
     IReadOnlyList<CodexEntry> CompletedQuests,
-    IReadOnlyList<CodexEntry> Clues);
+    IReadOnlyList<CodexEntry> Clues,
+    string? FormattedDate = null,
+    IReadOnlyList<Domains.DatedHistoryEntry>? History = null);
 
 public sealed partial class CampaignRunner
 {
@@ -251,7 +253,9 @@ public sealed partial class CampaignRunner
             hud,
             activeQuests,
             completedQuests,
-            clues);
+            clues,
+            Calendar.Declared ? CurrentDate.Formatted : null,
+            _state.Time.History.Count > 0 ? _state.Time.History.ToList() : null);
     }
 
     /// <summary>Formats the live <see cref="JournalOverview"/> into concise player/agent lines.</summary>
@@ -261,7 +265,8 @@ public sealed partial class CampaignRunner
         List<string> lines = [];
 
         string endedSuffix = overview.Ended ? " [ENDED]" : "";
-        lines.Add($"{overview.CampaignName} — {overview.AreaName} [{overview.X}, {overview.Y}] facing {overview.Facing} (day {Fact(overview.ElapsedDays)}, {overview.ElapsedSteps} steps){endedSuffix}");
+        string dateSuffix = !string.IsNullOrEmpty(overview.FormattedDate) ? $" [{overview.FormattedDate}]" : "";
+        lines.Add($"{overview.CampaignName} — {overview.AreaName} [{overview.X}, {overview.Y}] facing {overview.Facing} (day {Fact(overview.ElapsedDays)}, {overview.ElapsedSteps} steps){dateSuffix}{endedSuffix}");
 
         if (overview.Party.Count == 0)
         {
@@ -313,6 +318,16 @@ public sealed partial class CampaignRunner
             }
         }
 
+        if (overview.History is { Count: > 0 })
+        {
+            lines.Add($"History ({overview.History.Count}):");
+            foreach (Domains.DatedHistoryEntry entry in overview.History)
+            {
+                string heading = string.IsNullOrEmpty(entry.Title) ? "" : $"{entry.Title}: ";
+                lines.Add($"- [{entry.Date}] ({entry.Category}) {heading}{entry.Text}");
+            }
+        }
+
         if (overview.Clues.Count > 0)
         {
             lines.Add($"Codex ({overview.Clues.Count}):");
@@ -321,7 +336,7 @@ public sealed partial class CampaignRunner
                 lines.Add($"- [{clue.Category}] {clue.Title}: {clue.Text}");
             }
         }
-        else if (overview.ActiveQuests.Count == 0 && overview.CompletedQuests.Count == 0)
+        else if (overview.ActiveQuests.Count == 0 && overview.CompletedQuests.Count == 0 && (overview.History is null || overview.History.Count == 0))
         {
             lines.Add("Journal: no quest or codex entries discovered yet.");
         }

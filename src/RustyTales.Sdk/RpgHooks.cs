@@ -64,6 +64,44 @@ public static class RpgHooks
         answer => new CombatRankAnswer(answer!.Value.Number),
         readOnly: true);
 
+    /// <summary>Raised whenever the unified game clock jumps discretely (rest, multi-hour wait, travel, training).</summary>
+    public static EventPoint<ClockJumpedRaised> ClockJumped { get; } = new(
+        "clock.jumped",
+        "Raised after a discrete clock jump (rest, multi-hour wait, travel, training, or advance_time) updates game time and expires timers.",
+        [
+            new("reason", ExprType.Text, "Why time jumped (rest, wait, travel, train, advance_time, ...)."),
+            new("delta_game_ms", ExprType.Number, "Elapsed game milliseconds jumped."),
+            new("delta_days", ExprType.Number, "Elapsed fractional campaign days jumped."),
+            new("game_ms", ExprType.Number, "New total elapsed game milliseconds."),
+            new("date", ExprType.Text, "Formatted calendar date and time after the jump."),
+        ],
+        raised =>
+        [
+            ("reason", ScriptArg.Of(raised.Reason)),
+            ("delta_game_ms", ScriptArg.Of(raised.DeltaGameMs)),
+            ("delta_days", ScriptArg.Of(raised.DeltaDays)),
+            ("game_ms", ScriptArg.Of(raised.GameMs)),
+            ("date", ScriptArg.Of(raised.Date)),
+        ]);
+
+    /// <summary>Raised when one or more calendar periodic boundary ticks (e.g. every 5 game minutes) are crossed.</summary>
+    public static EventPoint<ClockPeriodicRaised> ClockPeriodic { get; } = new(
+        "clock.periodic",
+        "Raised when the campaign calendar crosses one or more periodic_tick_minutes boundaries during live play or discrete jumps.",
+        [
+            new("period", ExprType.Number, "Current periodic boundary index (1-based)."),
+            new("periods_crossed", ExprType.Number, "How many periodic boundaries were crossed in this step or jump."),
+            new("game_ms", ExprType.Number, "Current total elapsed game milliseconds."),
+            new("date", ExprType.Text, "Formatted calendar date and time."),
+        ],
+        raised =>
+        [
+            ("period", ScriptArg.Of(raised.PeriodIndex)),
+            ("periods_crossed", ScriptArg.Of(raised.PeriodsCrossed)),
+            ("game_ms", ScriptArg.Of(raised.GameMs)),
+            ("date", ScriptArg.Of(raised.Date)),
+        ]);
+
     private static IReadOnlyList<ScriptField> RuleQuery(ScriptField own) =>
     [
         new("behavior", ExprType.Text, "The combat behavior (module:id).", "combat-behavior"),
@@ -113,3 +151,9 @@ public sealed record CombatRankQuery(CombatRuleQuery Rule, decimal Own);
 public sealed record CombatGuardAnswer(bool Applies);
 
 public sealed record CombatRankAnswer(decimal Rank);
+
+/// <summary>Raised after a discrete clock jump.</summary>
+public sealed record ClockJumpedRaised(string Reason, long DeltaGameMs, decimal DeltaDays, long GameMs, string Date);
+
+/// <summary>Raised when one or more calendar periodic boundaries are crossed.</summary>
+public sealed record ClockPeriodicRaised(long PeriodIndex, long PeriodsCrossed, long GameMs, string Date);

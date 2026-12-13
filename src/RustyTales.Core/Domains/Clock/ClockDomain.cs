@@ -1,19 +1,36 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
 using RustyTales.Kernel.Clock;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Core.Domains;
 
-/// <summary>A campaign's time: fictional days, exploration steps, and the fixed-step game clock.</summary>
+/// <summary>A campaign's unified time: calendar milliseconds, fictional days, exploration steps, fixed-step game clock, and dated history.</summary>
 public sealed class CampaignTime
 {
-    /// <summary>Fictional campaign time in days, advanced by authored training and rest.</summary>
+    /// <summary>Fictional campaign time in days, unified with <see cref="GameMs"/> when a calendar is active.</summary>
     public decimal Days { get; set; }
 
     /// <summary>Total exploration steps taken across areas, used for step-duration conditions and wandering checks.</summary>
     public long Steps { get; set; }
 
-    /// <summary>The fixed-step game clock: steps run so far and the time toward the next.</summary>
+    /// <summary>Total elapsed game milliseconds since campaign start (unified across real-time steps and discrete clock jumps).</summary>
+    public long GameMs { get; set; }
+
+    /// <summary>Highest periodic boundary tick index fired so far (for <c>calendar.periodic_tick_minutes</c>).</summary>
+    public long LastPeriodicTick { get; set; }
+
+    /// <summary>Timestamped campaign history/journal entries recorded during play.</summary>
+    public List<DatedHistoryEntry> History { get; } = [];
+
+    /// <summary>The fixed-step game clock: steps run so far, discrete jumps, and the time toward the next step.</summary>
     public KernelClock Clock { get; set; } = new(KernelClock.DefaultStepMs);
 
     /// <summary>
@@ -21,27 +38,289 @@ public sealed class CampaignTime
     /// campaign's step and restores <see cref="Clock"/> from it
     /// (<see cref="ClockDomain.Restore"/>).
     /// </summary>
-    internal (long ElapsedMs, int RemainderMs)? Saved { get; set; }
+    internal (long ElapsedMs, int RemainderMs, long JumpMs)? Saved { get; set; }
 }
 
 /// <summary>
-/// Campaign time and the game clock, saved in the <c>clock</c> section. The
-/// clock's step and commands stay the runner's (<c>CampaignRunner.Clock.cs</c>).
+/// Unified campaign time, ruleset <c>calendar</c> definitions, discrete clock jumps,
+/// periodic boundary ticks, dated journal history, and the <c>clock</c> save section &amp; projection slice.
 /// </summary>
 public sealed class ClockDomain : ITalesDomain
 {
     private static readonly ClockSection Section = new();
 
+    /// <summary>Shared schema for <c>opening_hours</c> on events, services, doors, and residences.</summary>
+    public static readonly ObjectKind OpeningHoursFieldKind = new(
+    [
+        new("open", new NumberKind(), true, "Opening hour of day (e.g. 6 or 8.5)."),
+        new("close", new NumberKind(), true, "Closing hour of day (e.g. 21; may be less than open for overnight hours)."),
+        new("closed_days", new ListKind(new TextKind()), false, "Optional weekday names when closed all day (e.g. [\"Sunday\"])."),
+        new("closed_text", new TextKind(), false, "Optional custom refusal message when accessed outside opening hours."),
+        new("closed_event", new ReferenceKind("event"), false, "Optional event run instead of a plain refusal when accessed outside opening hours."),
+    ]);
+
+    /// <summary>The <c>calendar</c> ruleset definition type.</summary>
+    public static DefinitionType CalendarType { get; } = new(
+        "calendar",
+        "Declares the ruleset's unified game calendar: real-to-game time scale, minutes/hours/days/months/years, daylight sunrise/sunset window (feeding SceneLights sun arcs), starting date/time, and optional periodic boundary tick interval.",
+        [
+            new("time_scale", new NumberKind(), false, "Game seconds elapsed per real second during live play (default 1; e.g. 60 means 1 real second = 1 game minute)."),
+            new("minutes_per_hour", new IntegerKind(), false, "Minutes per game hour (default 60)."),
+            new("hours_per_day", new IntegerKind(), false, "Hours per game day (default 24)."),
+            new("days_per_month", new IntegerKind(), false, "Days per game month (default 28)."),
+            new("months", new ListKind(new TextKind()), false, "Ordered month names (defaults to January..December)."),
+            new("weekdays", new ListKind(new TextKind()), false, "Ordered weekday names (defaults to Monday..Sunday)."),
+            new("daylight", new ObjectKind(
+            [
+                new("sunrise", new NumberKind(), true, "Hour of day when the sun rises (e.g. 6)."),
+                new("sunset", new NumberKind(), true, "Hour of day when the sun sets (e.g. 20)."),
+            ]), false, "Daylight window used by campaign.is_day and SceneLights sun elevation arcs (default 6..18)."),
+            new("start", new ObjectKind(
+            [
+                new("year", new IntegerKind(), false, "Starting calendar year (default 1)."),
+                new("month", new IntegerKind(), false, "Starting month 1..months.length (default 1)."),
+                new("day", new IntegerKind(), false, "Starting day of month 1..days_per_month (default 1)."),
+                new("hour", new IntegerKind(), false, "Starting hour 0..hours_per_day-1 (default 9)."),
+                new("minute", new IntegerKind(), false, "Starting minute 0..minutes_per_hour-1 (default 0)."),
+            ]), false, "Starting date and time when a new campaign begins."),
+            new("periodic_tick_minutes", new NumberKind(), false, "Optional periodic boundary interval in game minutes (e.g. 5). Fires clock.periodic whenever boundaries are crossed during live play or discrete clock jumps."),
+        ],
+        """{ "type": "calendar", "id": "enroth", "time_scale": 60, "minutes_per_hour": 60, "hours_per_day": 24, "days_per_month": 28, "daylight": { "sunrise": 6, "sunset": 20 }, "start": { "year": 1168, "month": 1, "day": 1, "hour": 9, "minute": 0 }, "periodic_tick_minutes": 5 }""");
+
+    /// <summary>Script operation <c>{ "op": "advance_time", "minutes"?: n, "hours"?: n, "days"?: n, "reason"?: text }</c>.</summary>
+    public static DefinitionType AdvanceTimeOp { get; } = new(
+        "advance_time",
+        "Jumps the unified game clock forward by minutes, hours, and/or days, notifying all clock-observing domains, timers, buff expiries, and periodic boundaries without running per-step loops.",
+        [
+            new("minutes", new NumberKind(), false, "Game minutes to jump forward."),
+            new("hours", new NumberKind(), false, "Game hours to jump forward."),
+            new("days", new NumberKind(), false, "Game days to jump forward."),
+            new("reason", new TextKind(), false, "Optional reason recorded in clock_jumped and clock.jumped (default \"script\")."),
+        ],
+        """{ "op": "advance_time", "hours": 8, "reason": "rest" }""");
+
+    /// <summary>Script operation <c>{ "op": "record_history", "text": "...", "category"?: "...", "title"?: "..." }</c>.</summary>
+    public static DefinitionType RecordHistoryOp { get; } = new(
+        "record_history",
+        "Appends a dated entry stamped with the current calendar date/time to the campaign's persistent history log.",
+        [
+            new("text", new TextKind(), true, "The journal/history entry text."),
+            new("category", new TextKind(), false, "Optional category label (default \"history\")."),
+            new("title", new TextKind(), false, "Optional short heading."),
+        ],
+        """{ "op": "record_history", "category": "milestone", "title": "Dragon Slain", "text": "The party defeated the red wyrm of Emerald Isle." }""");
+
     public string Id => "clock";
 
-    public string Description => "Campaign time: fictional days, exploration steps and the fixed-step game clock, in saves.";
+    public string Description => "Unified campaign time: ruleset calendar, fictional days, exploration steps, fixed-step clock, discrete jumps, periodic boundaries, and dated history.";
 
     /// <summary>The campaign's time in <paramref name="state"/>, or null when the module set leaves this domain out.</summary>
     public static CampaignTime? Find(DomainState state) => state.Find(Section);
 
     public void Register(DomainRegistration domain)
     {
+        domain.DefinitionType(CalendarType);
+        domain.SetCheck("calendar", CheckCalendar);
         domain.StateSection(Section);
+        domain.EventPoint(RpgHooks.ClockJumped);
+        domain.EventPoint(RpgHooks.ClockPeriodic);
+        domain.ScriptOperation(new ScriptOperation(AdvanceTimeOp, ApplyAdvanceTime));
+        domain.ScriptOperation(new ScriptOperation(RecordHistoryOp, ApplyRecordHistory));
+        domain.ProjectionSlice(new ProjectionSlice("calendar", Project));
+        domain.Fact("clock_jumped", "The unified game clock jumped discretely (rest, wait, travel, training, or advance_time).");
+        domain.Fact("clock_periodic", "One or more calendar periodic boundaries (periodic_tick_minutes) were crossed.");
+        domain.Fact("history_entry", "A dated entry was recorded in the campaign journal/history log.");
+    }
+
+    private static void CheckCalendar(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
+    {
+        RuleSet rules = CampaignContext.RulesOf(definitions);
+        List<Definition> calendars = rules.OfType(CalendarType).ToList();
+        rules.Calendar = calendars.FirstOrDefault();
+
+        void Error(Definition def, string rule, string path, string message)
+        {
+            (string module, string file, string jsonPath) = def.DiagnosticLocation(path);
+            report(new ModuleDiagnostic(rule, message, module, file, jsonPath));
+        }
+
+        foreach (Definition extra in calendars.Skip(1))
+        {
+            Error(extra, "calendar.duplicate", "$.id", $"A module set has at most one calendar; {calendars[0].QualifiedId} already defines it. Patch that one instead.");
+        }
+
+        if (rules.Calendar is not Definition calendar)
+        {
+            return;
+        }
+
+        JsonElement json = calendar.Json;
+        if (json.TryGetProperty("time_scale", out JsonElement ts) && ts.GetDouble() <= 0)
+        {
+            Error(calendar, "calendar.time-scale", "$.time_scale", "calendar.time_scale must be greater than 0.");
+        }
+
+        int minutesPerHour = json.TryGetProperty("minutes_per_hour", out JsonElement mph) ? mph.GetInt32() : 60;
+        if (minutesPerHour < 1)
+        {
+            Error(calendar, "calendar.minutes-per-hour", "$.minutes_per_hour", "calendar.minutes_per_hour must be at least 1.");
+        }
+
+        int hoursPerDay = json.TryGetProperty("hours_per_day", out JsonElement hpd) ? hpd.GetInt32() : 24;
+        if (hoursPerDay < 1)
+        {
+            Error(calendar, "calendar.hours-per-day", "$.hours_per_day", "calendar.hours_per_day must be at least 1.");
+        }
+
+        int daysPerMonth = json.TryGetProperty("days_per_month", out JsonElement dpm) ? dpm.GetInt32() : 28;
+        if (daysPerMonth < 1)
+        {
+            Error(calendar, "calendar.days-per-month", "$.days_per_month", "calendar.days_per_month must be at least 1.");
+        }
+
+        int monthCount = json.TryGetProperty("months", out JsonElement monthsEl) ? monthsEl.GetArrayLength() : 12;
+        if (json.TryGetProperty("months", out _) && monthCount == 0)
+        {
+            Error(calendar, "calendar.months", "$.months", "calendar.months must contain at least one month name.");
+        }
+
+        if (json.TryGetProperty("weekdays", out JsonElement wdEl) && wdEl.GetArrayLength() == 0)
+        {
+            Error(calendar, "calendar.weekdays", "$.weekdays", "calendar.weekdays must contain at least one weekday name when specified.");
+        }
+
+        if (json.TryGetProperty("daylight", out JsonElement daylight))
+        {
+            double sunrise = daylight.GetProperty("sunrise").GetDouble();
+            double sunset = daylight.GetProperty("sunset").GetDouble();
+            if (sunrise < 0 || sunrise > hoursPerDay)
+            {
+                Error(calendar, "calendar.daylight", "$.daylight.sunrise", $"calendar.daylight.sunrise must be between 0 and {hoursPerDay}.");
+            }
+
+            if (sunset < 0 || sunset > hoursPerDay || Math.Abs(sunset - sunrise) < 1e-6)
+            {
+                Error(calendar, "calendar.daylight", "$.daylight.sunset", $"calendar.daylight.sunset must be between 0 and {hoursPerDay} and distinct from sunrise.");
+            }
+        }
+
+        if (json.TryGetProperty("start", out JsonElement start))
+        {
+            if (start.TryGetProperty("month", out JsonElement sm) && (sm.GetInt32() < 1 || sm.GetInt32() > Math.Max(1, monthCount)))
+            {
+                Error(calendar, "calendar.start", "$.start.month", $"calendar.start.month must be between 1 and {Math.Max(1, monthCount)}.");
+            }
+
+            if (start.TryGetProperty("day", out JsonElement sd) && (sd.GetInt32() < 1 || sd.GetInt32() > Math.Max(1, daysPerMonth)))
+            {
+                Error(calendar, "calendar.start", "$.start.day", $"calendar.start.day must be between 1 and {Math.Max(1, daysPerMonth)}.");
+            }
+
+            if (start.TryGetProperty("hour", out JsonElement sh) && (sh.GetInt32() < 0 || sh.GetInt32() >= Math.Max(1, hoursPerDay)))
+            {
+                Error(calendar, "calendar.start", "$.start.hour", $"calendar.start.hour must be between 0 and {Math.Max(1, hoursPerDay) - 1}.");
+            }
+
+            if (start.TryGetProperty("minute", out JsonElement smin) && (smin.GetInt32() < 0 || smin.GetInt32() >= Math.Max(1, minutesPerHour)))
+            {
+                Error(calendar, "calendar.start", "$.start.minute", $"calendar.start.minute must be between 0 and {Math.Max(1, minutesPerHour) - 1}.");
+            }
+        }
+
+        if (json.TryGetProperty("periodic_tick_minutes", out JsonElement pt) && pt.GetDouble() < 0)
+        {
+            Error(calendar, "calendar.periodic", "$.periodic_tick_minutes", "calendar.periodic_tick_minutes must be nonnegative.");
+        }
+    }
+
+    private static void ApplyAdvanceTime(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        CalendarConfig calendar = campaign.Runner.Calendar;
+        double minutes = json.TryGetProperty("minutes", out JsonElement m) && m.ValueKind == JsonValueKind.Number ? m.GetDouble() : 0.0;
+        double hours = json.TryGetProperty("hours", out JsonElement h) && h.ValueKind == JsonValueKind.Number ? h.GetDouble() : 0.0;
+        double days = json.TryGetProperty("days", out JsonElement d) && d.ValueKind == JsonValueKind.Number ? d.GetDouble() : 0.0;
+        if (minutes < 0 || hours < 0 || days < 0)
+        {
+            throw new ScriptValueException("advance_time durations must be nonnegative");
+        }
+
+        long deltaGameMs = checked(
+            (long)Math.Round(minutes * calendar.MsPerMinute, MidpointRounding.AwayFromZero)
+            + (long)Math.Round(hours * calendar.MsPerHour, MidpointRounding.AwayFromZero)
+            + (long)Math.Round(days * calendar.MsPerDay, MidpointRounding.AwayFromZero));
+        string reason = json.TryGetProperty("reason", out JsonElement r) && r.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(r.GetString())
+            ? r.GetString()!
+            : "script";
+        if (deltaGameMs > 0)
+        {
+            campaign.Runner.JumpTime(deltaGameMs, reason, campaign.Dice, campaign.FactSink, emitFact: true);
+        }
+    }
+
+    private static void ApplyRecordHistory(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (!json.TryGetProperty("text", out JsonElement textEl) || textEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(textEl.GetString()))
+        {
+            throw new ScriptValueException("record_history needs text");
+        }
+
+        string category = json.TryGetProperty("category", out JsonElement catEl) && catEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(catEl.GetString())
+            ? catEl.GetString()!
+            : "history";
+        string? title = json.TryGetProperty("title", out JsonElement titleEl) && titleEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(titleEl.GetString())
+            ? titleEl.GetString()
+            : null;
+        campaign.Runner.RecordHistory(textEl.GetString()!, category, title, campaign.FactSink);
+    }
+
+    private static JsonNode? Project(DomainContext context)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        CampaignState state = campaign.Campaign;
+        CalendarConfig config = campaign.Runner.Calendar;
+        CalendarDate now = campaign.Runner.CurrentDate;
+        JsonArray history = [];
+        foreach (DatedHistoryEntry entry in state.Time.History)
+        {
+            JsonObject item = new()
+            {
+                ["game_ms"] = entry.GameMs,
+                ["date"] = entry.Date,
+                ["category"] = entry.Category,
+                ["text"] = entry.Text,
+            };
+            if (!string.IsNullOrEmpty(entry.Title))
+            {
+                item["title"] = entry.Title;
+            }
+
+            history.Add(item);
+        }
+
+        return new JsonObject
+        {
+            ["elapsed_ms"] = state.Clock.ElapsedMs,
+            ["game_ms"] = state.Time.GameMs,
+            ["days"] = state.ElapsedDays,
+            ["steps"] = state.ElapsedSteps,
+            ["paused"] = campaign.Runner.Paused,
+            ["has_calendar"] = config.Declared,
+            ["year"] = now.Year,
+            ["month"] = now.Month,
+            ["month_name"] = now.MonthName,
+            ["day"] = now.Day,
+            ["weekday"] = now.WeekdayName,
+            ["hour"] = now.Hour,
+            ["minute"] = now.Minute,
+            ["hour_of_day"] = now.HourOfDay,
+            ["is_daylight"] = now.IsDaylight,
+            ["time"] = now.FormattedTime,
+            ["date"] = now.FormattedDate,
+            ["formatted"] = now.Formatted,
+            ["history"] = history,
+        };
     }
 
     /// <summary>
@@ -52,15 +331,16 @@ public sealed class ClockDomain : ITalesDomain
     internal static void Restore(CampaignTime time, int stepMs, Action<string, string> error)
     {
         time.Clock = new KernelClock(stepMs);
-        if (time.Saved is not (long elapsedMs, int remainderMs))
+        if (time.Saved is not (long elapsedMs, int remainderMs, long jumpMs))
         {
             return;
         }
 
         time.Saved = null;
-        if (elapsedMs % stepMs != 0)
+        long stepElapsed = elapsedMs - jumpMs;
+        if (stepElapsed < 0 || stepElapsed % stepMs != 0)
         {
-            error("elapsed_ms", $"elapsed_ms must be a nonnegative whole number of the campaign's {stepMs} ms clock steps.");
+            error("elapsed_ms", $"elapsed_ms minus jump_ms must be a nonnegative whole number of the campaign's {stepMs} ms clock steps.");
         }
         else if (remainderMs >= stepMs)
         {
@@ -68,14 +348,14 @@ public sealed class ClockDomain : ITalesDomain
         }
         else
         {
-            time.Clock.Restore(elapsedMs / stepMs, remainderMs);
+            time.Clock.Restore(stepElapsed / stepMs, remainderMs, jumpMs);
         }
     }
 
-    /// <summary>The <c>clock</c> section: <c>{ "days", "steps"?, "elapsed_ms"?, "remainder_ms"? }</c>.</summary>
+    /// <summary>The <c>clock</c> section: <c>{ "days", "steps"?, "elapsed_ms"?, "remainder_ms"?, "jump_ms"?, "game_ms"?, "last_periodic_tick"?, "history"? }</c>.</summary>
     private sealed class ClockSection : StateSection<CampaignTime>
     {
-        private static readonly string[] Fields = ["days", "steps", "elapsed_ms", "remainder_ms"];
+        private static readonly string[] Fields = ["days", "steps", "elapsed_ms", "remainder_ms", "jump_ms", "game_ms", "last_periodic_tick", "history"];
 
         public override string Id => "clock";
 
@@ -91,10 +371,45 @@ public sealed class ClockDomain : ITalesDomain
                 writer.WriteNumber("steps", state.Steps);
             }
 
-            if (state.Clock.Step > 0 || state.Clock.RemainderMs > 0)
+            if (state.Clock.Step > 0 || state.Clock.RemainderMs > 0 || state.Clock.JumpMs > 0)
             {
                 writer.WriteNumber("elapsed_ms", state.Clock.ElapsedMs);
                 writer.WriteNumber("remainder_ms", state.Clock.RemainderMs);
+                if (state.Clock.JumpMs > 0)
+                {
+                    writer.WriteNumber("jump_ms", state.Clock.JumpMs);
+                }
+            }
+
+            if (state.GameMs > 0)
+            {
+                writer.WriteNumber("game_ms", state.GameMs);
+            }
+
+            if (state.LastPeriodicTick > 0)
+            {
+                writer.WriteNumber("last_periodic_tick", state.LastPeriodicTick);
+            }
+
+            if (state.History.Count > 0)
+            {
+                writer.WriteStartArray("history");
+                foreach (DatedHistoryEntry entry in state.History)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteNumber("game_ms", entry.GameMs);
+                    writer.WriteString("date", entry.Date);
+                    writer.WriteString("category", entry.Category);
+                    if (!string.IsNullOrEmpty(entry.Title))
+                    {
+                        writer.WriteString("title", entry.Title);
+                    }
+
+                    writer.WriteString("text", entry.Text);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
             }
         }
 
@@ -103,7 +418,7 @@ public sealed class ClockDomain : ITalesDomain
             CampaignTime time = new();
             if (json.ValueKind != JsonValueKind.Object)
             {
-                context.Error("$", "The clock state must be an object { \"days\", \"steps\"?, \"elapsed_ms\"?, \"remainder_ms\"? }.");
+                context.Error("$", "The clock state must be an object { \"days\", \"steps\"?, \"elapsed_ms\"?, \"remainder_ms\"?, \"jump_ms\"?, \"game_ms\"?, \"last_periodic_tick\"?, \"history\"? }.");
                 return time;
             }
 
@@ -133,8 +448,76 @@ public sealed class ClockDomain : ITalesDomain
                 }
             }
 
+            if (json.TryGetProperty("game_ms", out JsonElement gameMsEl))
+            {
+                if (gameMsEl.ValueKind != JsonValueKind.Number || !gameMsEl.TryGetInt64(out long gameMs) || gameMs < 0)
+                {
+                    context.Error("$.game_ms", "game_ms must be a nonnegative whole number of elapsed game milliseconds.");
+                }
+                else
+                {
+                    time.GameMs = gameMs;
+                }
+            }
+            else if (time.Days > 0)
+            {
+                time.GameMs = CalendarConfig.Default.DaysToGameMs(time.Days);
+            }
+
+            if (json.TryGetProperty("last_periodic_tick", out JsonElement lptEl))
+            {
+                if (lptEl.ValueKind != JsonValueKind.Number || !lptEl.TryGetInt64(out long lpt) || lpt < 0)
+                {
+                    context.Error("$.last_periodic_tick", "last_periodic_tick must be a nonnegative integer.");
+                }
+                else
+                {
+                    time.LastPeriodicTick = lpt;
+                }
+            }
+
+            if (json.TryGetProperty("history", out JsonElement historyEl))
+            {
+                if (historyEl.ValueKind != JsonValueKind.Array)
+                {
+                    context.Error("$.history", "history must be an array of dated history records.");
+                }
+                else
+                {
+                    int idx = 0;
+                    foreach (JsonElement item in historyEl.EnumerateArray())
+                    {
+                        if (item.ValueKind != JsonValueKind.Object)
+                        {
+                            context.Error($"$.history[{idx}]", "each history record must be an object.");
+                        }
+                        else
+                        {
+                            long entryGameMs = item.TryGetProperty("game_ms", out JsonElement egm) && egm.TryGetInt64(out long g) ? g : 0;
+                            string date = item.TryGetProperty("date", out JsonElement ed) && ed.ValueKind == JsonValueKind.String ? ed.GetString()! : "";
+                            string category = item.TryGetProperty("category", out JsonElement ec) && ec.ValueKind == JsonValueKind.String ? ec.GetString()! : "history";
+                            string? title = item.TryGetProperty("title", out JsonElement et) && et.ValueKind == JsonValueKind.String ? et.GetString() : null;
+                            string text = item.TryGetProperty("text", out JsonElement ex) && ex.ValueKind == JsonValueKind.String ? ex.GetString()! : "";
+                            time.History.Add(new DatedHistoryEntry(entryGameMs, date, category, title, text));
+                        }
+
+                        idx++;
+                    }
+                }
+            }
+
             bool hasElapsed = json.TryGetProperty("elapsed_ms", out JsonElement elapsed);
             bool hasRemainder = json.TryGetProperty("remainder_ms", out JsonElement remainder);
+            long jumpMs = 0;
+            if (json.TryGetProperty("jump_ms", out JsonElement jumpEl))
+            {
+                if (jumpEl.ValueKind != JsonValueKind.Number || !jumpEl.TryGetInt64(out jumpMs) || jumpMs < 0)
+                {
+                    context.Error("$.jump_ms", "jump_ms must be a nonnegative whole number of milliseconds.");
+                    return time;
+                }
+            }
+
             if (!hasElapsed && !hasRemainder)
             {
                 return time;
@@ -150,7 +533,7 @@ public sealed class ClockDomain : ITalesDomain
             }
             else
             {
-                time.Saved = (elapsedMs, remainderMs);
+                time.Saved = (elapsedMs, remainderMs, jumpMs);
             }
 
             return time;

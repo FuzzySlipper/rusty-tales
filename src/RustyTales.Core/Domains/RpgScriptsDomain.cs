@@ -37,7 +37,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         "operations",
         "A named list of ruleset operations a native module domain (DomainContext.RunOperations) or a script (op run_operations) runs on one creature: a party member, or a member of a body in a tactical area. Self is that creature. A creature they leave down falls as a blow would leave it.",
         [
-            new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "alter_stat", "check", "if"])), true,
+            new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "alter_stat", "advance_time", "journal_entry", "check", "if"])), true,
                 "Track, condition, alter_stat, check and if operations, run on the creature named (damage and heal need an explicit track)."),
         ],
         """{ "type": "operations", "id": "scald", "operations": [ { "op": "damage", "track": "hp", "amount": "1d4" }, { "op": "apply_condition", "condition": "scalded", "duration_ms": "2000" } ] }""");

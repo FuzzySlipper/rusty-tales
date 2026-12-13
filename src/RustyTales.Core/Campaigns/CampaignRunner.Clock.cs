@@ -51,6 +51,117 @@ public sealed partial class CampaignRunner
     /// <summary>The clock step a command taken now applies at: how many steps have run.</summary>
     public long Step => _state.Clock.Step;
 
+    /// <summary>The active ruleset calendar configuration (or the default 24h calendar when none is declared).</summary>
+    public CalendarConfig Calendar => CalendarConfig.Of(_rules);
+
+    /// <summary>The current resolved calendar date and time.</summary>
+    public CalendarDate CurrentDate => Calendar.DateAt(
+        _state.Time.GameMs > 0 || Calendar.Declared
+            ? _state.Time.GameMs
+            : Calendar.DaysToGameMs(_state.ElapsedDays));
+
+    /// <summary>Appends a timestamped entry to the campaign's persistent history/journal log.</summary>
+    public DatedHistoryEntry RecordHistory(string text, string category, string? title, List<PlayFact> facts)
+    {
+        CalendarDate now = CurrentDate;
+        string normalizedCategory = string.IsNullOrWhiteSpace(category) ? "history" : category.Trim();
+        DatedHistoryEntry entry = new(now.ElapsedGameMs, now.Formatted, normalizedCategory, title, text);
+        _state.Time.History.Add(entry);
+        facts.Add(new HistoryEntryFact(entry.Date, entry.Category, entry.Title, entry.Text));
+        return entry;
+    }
+
+    /// <summary>
+    /// Jumps the unified game clock forward discretely by <paramref name="days"/> fictional campaign days,
+    /// advancing both calendar time and simulation clock ms, expiring conditions and script timers,
+    /// firing periodic boundaries, and notifying all clock-observing domains without running per-step loops.
+    /// </summary>
+    public void JumpDays(decimal days, string reason, DiceRoller dice, List<PlayFact> facts, bool emitFact = false)
+    {
+        if (days <= 0m)
+        {
+            return;
+        }
+
+        CalendarConfig calendar = Calendar;
+        long deltaGameMs = calendar.DaysToGameMs(days);
+        JumpInternal(deltaGameMs, days, reason, dice, facts, emitFact);
+    }
+
+    /// <summary>
+    /// Jumps the unified game clock forward discretely by <paramref name="deltaGameMs"/> game milliseconds.
+    /// </summary>
+    public void JumpTime(long deltaGameMs, string reason, DiceRoller dice, List<PlayFact> facts, bool emitFact = false)
+    {
+        if (deltaGameMs <= 0)
+        {
+            return;
+        }
+
+        CalendarConfig calendar = Calendar;
+        decimal deltaDays = calendar.GameMsToDays(deltaGameMs);
+        JumpInternal(deltaGameMs, deltaDays, reason, dice, facts, emitFact);
+    }
+
+    private void JumpInternal(long deltaGameMs, decimal deltaDays, string reason, DiceRoller dice, List<PlayFact> facts, bool emitFact)
+    {
+        CalendarConfig calendar = Calendar;
+        long fromMs = _state.Clock.ElapsedMs;
+        long deltaSimMs = calendar.ToSimMs(deltaGameMs);
+        _state.Clock.Jump(deltaSimMs);
+        long toMs = _state.Clock.ElapsedMs;
+
+        _state.Time.GameMs = checked(_state.Time.GameMs + deltaGameMs);
+        _state.ElapsedDays = calendar.Declared
+            ? calendar.GameMsToDays(_state.Time.GameMs)
+            : checked(_state.ElapsedDays + deltaDays);
+
+        CampaignContext context = new(this, dice, facts);
+        FirePeriodicTicks(context, calendar);
+        Upkeep.ExpireConditions(facts);
+        context.Scripts?.RunTimers(context, toMs);
+
+        ClockJump jump = new(fromMs, toMs, deltaGameMs, deltaDays, reason);
+        foreach (ClockJumpHandler handler in _rules.Domains.ClockJumpHandlers)
+        {
+            if (_state.Ended)
+            {
+                break;
+            }
+
+            handler.Run(context, jump);
+        }
+
+        CalendarDate now = CurrentDate;
+        if (emitFact)
+        {
+            facts.Add(new ClockJumpedFact(reason, deltaGameMs, deltaDays, now.Formatted));
+        }
+
+        context.Raise(RpgHooks.ClockJumped, new ClockJumpedRaised(reason, deltaGameMs, deltaDays, _state.Time.GameMs, now.Formatted));
+    }
+
+    private void FirePeriodicTicks(CampaignContext context, CalendarConfig calendar)
+    {
+        long periodMs = calendar.PeriodicTickMs;
+        if (periodMs <= 0)
+        {
+            return;
+        }
+
+        long currentIndex = _state.Time.GameMs / periodMs;
+        if (currentIndex <= _state.Time.LastPeriodicTick)
+        {
+            return;
+        }
+
+        long crossed = currentIndex - _state.Time.LastPeriodicTick;
+        _state.Time.LastPeriodicTick = currentIndex;
+        CalendarDate now = CurrentDate;
+        context.Emit(new ClockPeriodicFact(currentIndex, crossed, _state.Time.GameMs, now.Formatted));
+        context.Raise(RpgHooks.ClockPeriodic, new ClockPeriodicRaised(currentIndex, crossed, _state.Time.GameMs, now.Formatted));
+    }
+
     /// <summary>The campaign clock's fixed step: <c>clock.step_ms</c>, else <see cref="KernelClock.DefaultStepMs"/>.</summary>
     public static int StepMsOf(Definition campaign) =>
         campaign.Json.TryGetProperty("clock", out JsonElement clock) && clock.TryGetProperty("step_ms", out JsonElement stepMs) && stepMs.GetInt32() >= 1
@@ -194,7 +305,16 @@ public sealed partial class CampaignRunner
         using ITalesRandomStream stream = random.CreateScoped(_state.Seed, $"tales.clock.{index}");
         DiceRoller dice = new(random, stream);
         CampaignContext context = new(this, dice, facts);
-        ClockTick tick = new(index, _state.Clock.StepMs, _held);
+        CalendarConfig calendar = Calendar;
+        if (calendar.Declared)
+        {
+            long stepGameMs = calendar.ToGameMs(_state.Clock.StepMs);
+            _state.Time.GameMs = checked(_state.Time.GameMs + stepGameMs);
+            _state.ElapsedDays = calendar.GameMsToDays(_state.Time.GameMs);
+            FirePeriodicTicks(context, calendar);
+        }
+
+        ClockTick tick = new(index, _state.Clock.StepMs, _held, _state.Clock.ElapsedMs);
         foreach (ClockStep step in _rules.Domains.ClockSteps)
         {
             if (_state.Ended || IsAwaitingInput())
@@ -226,12 +346,17 @@ public sealed partial class CampaignRunner
         switch (words[0].ToLowerInvariant())
         {
             case "wait":
-                if (words.Length != 2 || ParseDuration(words[1]) is not int waitMs)
+                if (words.Length == 2 && ParseDuration(words[1]) is int waitMs)
                 {
-                    return [new RefusedFact("Usage: wait <duration>, such as wait 500ms or wait 1.2s.")];
+                    return Wait(waitMs, random);
                 }
 
-                return Wait(waitMs, random);
+                if (words.Length == 2 && ParseJumpDuration(words[1], Calendar) is long jumpGameMs)
+                {
+                    return WaitJump(jumpGameMs, random);
+                }
+
+                return [new RefusedFact("Usage: wait <duration>, such as wait 500ms, wait 1.2s, wait 30m, wait 8h, or wait 2d.")];
             case "tick" when EvaluateClock(_state.Area).IsRealTime:
                 return [new RefusedFact("Time runs on its own here; pass it with wait <duration>, such as wait 500ms.")];
             case "tick" when EvaluateClock(_state.Area).IsStepped:
@@ -301,6 +426,66 @@ public sealed partial class CampaignRunner
         }
 
         return Advance(ms, random);
+    }
+
+    private List<PlayFact> WaitJump(long deltaGameMs, ITalesRandom random)
+    {
+        if (Paused)
+        {
+            return [new TextFact("The clock is paused; no time passes. Resume it with resume.")];
+        }
+
+        List<PlayFact> facts = [];
+        using ITalesRandomStream stream = random.CreateScoped(_state.Seed, $"tales.jump.{_state.Time.GameMs}.{deltaGameMs}");
+        DiceRoller dice = new(random, stream);
+        JumpTime(deltaGameMs, "wait", dice, facts, emitFact: true);
+        return facts;
+    }
+
+    /// <summary>A discrete jump duration in game milliseconds: <c>30m</c>, <c>8h</c>, <c>2d</c>. Null when it isn't one.</summary>
+    public static long? ParseJumpDuration(string text, CalendarConfig calendar)
+    {
+        static decimal? ParseNum(string slice) =>
+            decimal.TryParse(slice, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal value) && value > 0m
+                ? value
+                : null;
+
+        if (text.EndsWith("min", StringComparison.OrdinalIgnoreCase) && ParseNum(text[..^3]) is decimal minsLong)
+        {
+            return (long)Math.Round(minsLong * calendar.MsPerMinute, MidpointRounding.AwayFromZero);
+        }
+
+        if ((text.EndsWith('m') || text.EndsWith('M')) && !text.EndsWith("ms", StringComparison.OrdinalIgnoreCase) && ParseNum(text[..^1]) is decimal mins)
+        {
+            return (long)Math.Round(mins * calendar.MsPerMinute, MidpointRounding.AwayFromZero);
+        }
+
+        if (text.EndsWith("hr", StringComparison.OrdinalIgnoreCase) && ParseNum(text[..^2]) is decimal hrsLong)
+        {
+            return (long)Math.Round(hrsLong * calendar.MsPerHour, MidpointRounding.AwayFromZero);
+        }
+
+        if ((text.EndsWith('h') || text.EndsWith('H')) && ParseNum(text[..^1]) is decimal hrs)
+        {
+            return (long)Math.Round(hrs * calendar.MsPerHour, MidpointRounding.AwayFromZero);
+        }
+
+        if (text.EndsWith("day", StringComparison.OrdinalIgnoreCase) && ParseNum(text[..^3]) is decimal daysWord)
+        {
+            return calendar.DaysToGameMs(daysWord);
+        }
+
+        if (text.EndsWith("days", StringComparison.OrdinalIgnoreCase) && ParseNum(text[..^4]) is decimal daysPlural)
+        {
+            return calendar.DaysToGameMs(daysPlural);
+        }
+
+        if ((text.EndsWith('d') || text.EndsWith('D')) && ParseNum(text[..^1]) is decimal days)
+        {
+            return calendar.DaysToGameMs(days);
+        }
+
+        return null;
     }
 
     /// <summary>A duration in whole milliseconds: <c>500ms</c>, <c>1.2s</c>, <c>2s</c>. Null when it isn't one.</summary>

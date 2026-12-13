@@ -148,6 +148,7 @@ public sealed class PartyDomain : ITalesDomain
         domain.Fact("experience", "Experience shared out to the party.");
         domain.Fact("level", "A member gains a level, or has the experience for one that waits on choices.");
         domain.ClockStep(new ClockStep(ClockPhase.Effects, "party.expire", (context, tick) => Expire(CampaignContext.Of(context), tick.EndMs)));
+        domain.ClockJump(new ClockJumpHandler("party.expire", (context, jump) => Expire(CampaignContext.Of(context), jump.ToMs)));
     }
 
     /// <summary>Ends every party member's conditions whose clock-millisecond timer is at or before <paramref name="nowMs"/>.</summary>

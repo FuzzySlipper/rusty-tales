@@ -158,8 +158,10 @@ internal sealed class ExpressionChecker(
             {
                 return path.Name switch
                 {
-                    "steps" or "days" => ExprType.Number,
-                    _ => throw new ExpressionException($"'campaign.{path.Name}' is not something a campaign gives. Read campaign.var.<name>, campaign.steps or campaign.days.", path.Column),
+                    "steps" or "days" or "hour" or "minute" or "day" or "month" or "year" => ExprType.Number,
+                    "is_day" => ExprType.Boolean,
+                    "date" => ExprType.Text,
+                    _ => throw new ExpressionException($"'campaign.{path.Name}' is not something a campaign gives. Read campaign.var.<name>, campaign.steps, campaign.days, campaign.hour, campaign.minute, campaign.day, campaign.month, campaign.year, campaign.is_day or campaign.date.", path.Column),
                 };
             }
 

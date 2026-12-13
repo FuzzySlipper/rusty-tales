@@ -455,6 +455,25 @@ internal static partial class SessionProjection
             projection["commands"] = CampaignRunner.CommandListFor(runner.Rules.Domains);
             projection["elapsedDays"] = state.ElapsedDays;
             projection["elapsedSteps"] = state.ElapsedSteps;
+            if (runner.Calendar.Declared)
+            {
+                CalendarDate now = runner.CurrentDate;
+                projection["calendar"] = new JsonObject
+                {
+                    ["year"] = now.Year,
+                    ["month"] = now.Month,
+                    ["monthName"] = now.MonthName,
+                    ["day"] = now.Day,
+                    ["weekday"] = now.WeekdayName,
+                    ["hour"] = now.Hour,
+                    ["minute"] = now.Minute,
+                    ["hourOfDay"] = now.HourOfDay,
+                    ["isDaylight"] = now.IsDaylight,
+                    ["time"] = now.FormattedTime,
+                    ["date"] = now.FormattedDate,
+                    ["formatted"] = now.Formatted,
+                };
+            }
             projection["training"] = runner.Trainer.Snapshot()?.Text;
             projection["reclassClasses"] = TrainingDomain.StateOf(state.Domains).Open is not null
                 && session.Rules!.Advancement?.Json.TryGetProperty("reclass", out _) == true
@@ -2063,8 +2082,17 @@ internal static partial class SessionProjection
                 ["facing"] = overview.Facing,
                 ["elapsedDays"] = overview.ElapsedDays,
                 ["elapsedSteps"] = overview.ElapsedSteps,
+                ["date"] = overview.FormattedDate,
                 ["ended"] = overview.Ended,
             },
+            ["history"] = new JsonArray((overview.History ?? []).Select(entry => (JsonNode)new JsonObject
+            {
+                ["gameMs"] = entry.GameMs,
+                ["date"] = entry.Date,
+                ["category"] = entry.Category,
+                ["title"] = entry.Title,
+                ["text"] = entry.Text,
+            }).ToArray()),
             ["party"] = new JsonArray(overview.Party.Select(member => (JsonNode)new JsonObject
             {
                 ["name"] = member.Name,

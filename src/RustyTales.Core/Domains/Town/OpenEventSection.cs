@@ -8,6 +8,9 @@ namespace RustyTales.Core.Domains;
 public sealed class OpenEvent
 {
     public Definition? Open { get; set; }
+
+    /// <summary>Optional per-event last restock/refresh day (used by shops with <c>restock_days</c>).</summary>
+    public Dictionary<string, decimal> LastRestockDays { get; } = new(StringComparer.Ordinal);
 }
 
 /// <summary>
@@ -30,6 +33,17 @@ public sealed class OpenEventSection(string id, string kind) : StateSection<Open
         {
             writer.WriteString("open", open.QualifiedId);
         }
+
+        if (state.LastRestockDays.Count > 0)
+        {
+            writer.WriteStartObject("restocked");
+            foreach ((string key, decimal day) in state.LastRestockDays.OrderBy(e => e.Key, StringComparer.Ordinal))
+            {
+                writer.WriteNumber(key, day);
+            }
+
+            writer.WriteEndObject();
+        }
     }
 
     public override OpenEvent Read(JsonElement json, StateReadContext context)
@@ -41,9 +55,20 @@ public sealed class OpenEventSection(string id, string kind) : StateSection<Open
             return state;
         }
 
-        foreach (JsonProperty property in json.EnumerateObject().Where(property => property.Name != "open"))
+        foreach (JsonProperty property in json.EnumerateObject().Where(property => property.Name is not ("open" or "restocked")))
         {
-            context.Dropped($"$.{property.Name}", $"'{property.Name}' is not a {id} field. Fields: open.");
+            context.Dropped($"$.{property.Name}", $"'{property.Name}' is not a {id} field. Fields: open, restocked.");
+        }
+
+        if (json.TryGetProperty("restocked", out JsonElement restockedEl) && restockedEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty entry in restockedEl.EnumerateObject())
+            {
+                if (entry.Value.ValueKind == JsonValueKind.Number && entry.Value.TryGetDecimal(out decimal day))
+                {
+                    state.LastRestockDays[entry.Name] = day;
+                }
+            }
         }
 
         if (!json.TryGetProperty("open", out JsonElement open))

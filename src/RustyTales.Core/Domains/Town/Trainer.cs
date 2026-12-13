@@ -96,9 +96,8 @@ public sealed class Trainer(CampaignRunner runner)
         }
 
         CurrencyLedger.Pay(State.Party, currency.Id, price, Rules.CurrencyExchange);
-        State.ElapsedDays = elapsed;
-        runner.Upkeep.ExpireConditions(facts);
-        facts.Add(new TextFact($"{character.Name} trains for {CampaignRunner.Fact(days)} days and {CampaignRunner.Fact(price)} {currency.Name.ToLowerInvariant()}. Campaign time: {CampaignRunner.Fact(elapsed)} days.") { Rolls = dice.Rolls.Skip(before).ToList() });
+        runner.JumpDays(days, "train", dice, facts, emitFact: false);
+        facts.Add(new TextFact($"{character.Name} trains for {CampaignRunner.Fact(days)} days and {CampaignRunner.Fact(price)} {currency.Name.ToLowerInvariant()}. Campaign time: {CampaignRunner.Fact(State.ElapsedDays)} days.") { Rolls = dice.Rolls.Skip(before).ToList() });
         facts.Add(Snapshot()!);
     }
 

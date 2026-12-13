@@ -229,6 +229,44 @@ public sealed class SceneOperations(CampaignRunner runner)
 
                     break;
                 }
+                case "advance_time":
+                {
+                    Domains.CalendarConfig calendar = runner.Calendar;
+                    decimal minutes = operation.TryGetProperty("minutes", out _)
+                        ? CampaignRunner.Located(owner, $"{path}.minutes", () => Math.Max(0m, evaluator.Evaluate(Rules.Expression(owner, $"{path}.minutes"), CurrentScope()).Number))
+                        : 0m;
+                    decimal hours = operation.TryGetProperty("hours", out _)
+                        ? CampaignRunner.Located(owner, $"{path}.hours", () => Math.Max(0m, evaluator.Evaluate(Rules.Expression(owner, $"{path}.hours"), CurrentScope()).Number))
+                        : 0m;
+                    decimal days = operation.TryGetProperty("days", out _)
+                        ? CampaignRunner.Located(owner, $"{path}.days", () => Math.Max(0m, evaluator.Evaluate(Rules.Expression(owner, $"{path}.days"), CurrentScope()).Number))
+                        : 0m;
+                    long deltaGameMs = checked(
+                        (long)Math.Round(minutes * calendar.MsPerMinute, MidpointRounding.AwayFromZero)
+                        + (long)Math.Round(hours * calendar.MsPerHour, MidpointRounding.AwayFromZero)
+                        + calendar.DaysToGameMs(days));
+                    string reason = operation.TryGetProperty("reason", out JsonElement rEl) && !string.IsNullOrWhiteSpace(rEl.GetString())
+                        ? rEl.GetString()!
+                        : "event";
+                    if (deltaGameMs > 0)
+                    {
+                        runner.JumpTime(deltaGameMs, reason, dice, facts, emitFact: true);
+                    }
+
+                    break;
+                }
+                case "journal_entry":
+                {
+                    string text = operation.GetProperty("text").GetString()!;
+                    string category = operation.TryGetProperty("category", out JsonElement catEl) && !string.IsNullOrWhiteSpace(catEl.GetString())
+                        ? catEl.GetString()!
+                        : "history";
+                    string? title = operation.TryGetProperty("title", out JsonElement titleEl) && !string.IsNullOrWhiteSpace(titleEl.GetString())
+                        ? titleEl.GetString()
+                        : null;
+                    runner.RecordHistory(text, category, title, facts);
+                    break;
+                }
                 case "set_item_state":
                 {
                     if (item?.Copy is not ItemCopy held)
@@ -459,6 +497,7 @@ public sealed class SceneOperations(CampaignRunner runner)
             PartyFacing: Facings.Name(State.Facing),
             CampaignSteps: State.ElapsedSteps,
             CampaignDays: State.ElapsedDays,
+            CampaignDate: runner.CurrentDate,
             PartyMembers: State.Party.Select(character => character.ToCreature()));
     }
 

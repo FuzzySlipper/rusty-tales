@@ -33,17 +33,29 @@ public sealed class KernelClock
     /// <summary>Time that has arrived but isn't yet a whole step.</summary>
     public int RemainderMs { get; private set; }
 
-    /// <summary>The game time the steps that have run cover.</summary>
-    public long ElapsedMs => Step * StepMs;
+    /// <summary>Whole milliseconds jumped discretely (rest, travel, training, multi-hour wait) without running per-step loops.</summary>
+    public long JumpMs { get; private set; }
+
+    /// <summary>The total game clock time covered by steps run plus discrete jumps.</summary>
+    public long ElapsedMs => checked((Step * StepMs) + JumpMs);
 
     /// <summary>Puts the clock where a save left it.</summary>
-    public void Restore(long step, int remainderMs)
+    public void Restore(long step, int remainderMs, long jumpMs = 0)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(step);
         ArgumentOutOfRangeException.ThrowIfNegative(remainderMs);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(remainderMs, StepMs);
+        ArgumentOutOfRangeException.ThrowIfNegative(jumpMs);
         Step = step;
         RemainderMs = remainderMs;
+        JumpMs = jumpMs;
+    }
+
+    /// <summary>Advances <see cref="ElapsedMs"/> by <paramref name="deltaMs"/> discretely without running per-step ticks.</summary>
+    public void Jump(long deltaMs)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(deltaMs);
+        JumpMs = checked(JumpMs + deltaMs);
     }
 
     /// <summary>

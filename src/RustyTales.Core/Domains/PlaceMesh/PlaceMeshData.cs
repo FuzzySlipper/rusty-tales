@@ -92,7 +92,8 @@ public sealed record PlaceDoorDef(
     int DurationMs,
     bool StartsOpen,
     bool RestOpen,
-    int AutoCloseMs);
+    int AutoCloseMs,
+    OpeningHoursSchedule? OpeningHours = null);
 
 /// <summary>Authored event-addressable switchable face-group metadata for a place mesh.</summary>
 public sealed record PlaceSwitchDef(
@@ -539,6 +540,7 @@ public sealed class CompiledPlaceMesh
             return dict;
         }
 
+        int doorIdx = 0;
         foreach (JsonElement d in doorsEl.EnumerateArray())
         {
             string id = d.GetProperty("id").GetString()!;
@@ -556,7 +558,9 @@ public sealed class CompiledPlaceMesh
                 ? string.Equals(rsEl.GetString(), "open", StringComparison.OrdinalIgnoreCase)
                 : partIndex is not null;
             int autoCloseMs = d.TryGetProperty("auto_close_ms", out JsonElement acEl) ? Math.Max(0, acEl.GetInt32()) : 0;
-            dict[id] = new PlaceDoorDef(id, partIndex, travelEngine, durationMs, startsOpen, restOpen, autoCloseMs);
+            OpeningHoursSchedule? openingHours = OpeningHoursSchedule.TryRead(d, $"$.place_mesh.doors[{doorIdx}]");
+            dict[id] = new PlaceDoorDef(id, partIndex, travelEngine, durationMs, startsOpen, restOpen, autoCloseMs, openingHours);
+            doorIdx++;
         }
 
         return dict;

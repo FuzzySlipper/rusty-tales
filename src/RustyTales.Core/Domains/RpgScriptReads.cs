@@ -162,12 +162,21 @@ internal static class RpgScriptReads
     {
         CampaignContext campaign = CampaignContext.Of(context);
         CampaignState state = campaign.Campaign;
+        CalendarDate now = campaign.Runner.CurrentDate;
         return member switch
         {
             "area" => Value.Of(state.Area.QualifiedId),
             "steps" => Value.Of((decimal)state.ElapsedSteps),
             "days" => Value.Of(state.ElapsedDays),
             "now_ms" => Value.Of((decimal)context.NowMs),
+            "game_ms" => Value.Of((decimal)state.Time.GameMs),
+            "hour" => Value.Of(now.HourOfDay),
+            "minute" => Value.Of((decimal)now.Minute),
+            "day" => Value.Of((decimal)now.Day),
+            "month" => Value.Of((decimal)now.Month),
+            "year" => Value.Of((decimal)now.Year),
+            "is_day" => Value.Of(now.IsDaylight),
+            "date" => Value.Of(now.Formatted),
             "paused" => Value.Of(campaign.Runner.Paused),
             "clock_mode" => Value.Of(campaign.Runner.EvaluateClock(state.Area).Mode),
             "x" => Value.Of((decimal)state.X),
