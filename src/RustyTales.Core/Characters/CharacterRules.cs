@@ -1082,16 +1082,14 @@ public static partial class CharacterRules
 
     /// <summary>True when this ruleset uses immediate practice-by-doing improvement checks.</summary>
     public static bool IsImmediateImprovement(RuleSet rules) =>
-        rules.AdvancementKind == "improvement"
-        && rules.Advancement is Definition advancement
+        rules.Advancement is Definition advancement
         && advancement.Json.TryGetProperty("improvement", out JsonElement improvement)
         && improvement.TryGetProperty("immediate", out JsonElement immediate)
         && immediate.GetBoolean();
 
     /// <summary>True when failed skill uses also practice the skill under improvement advancement.</summary>
     public static bool ImprovesOnFailure(RuleSet rules) =>
-        rules.AdvancementKind == "improvement"
-        && rules.Advancement is Definition advancement
+        rules.Advancement is Definition advancement
         && advancement.Json.TryGetProperty("improvement", out JsonElement improvement)
         && improvement.TryGetProperty("on_failure", out JsonElement onFailure)
         && onFailure.GetBoolean();
@@ -1111,7 +1109,8 @@ public static partial class CharacterRules
         DiceRoller dice,
         List<ModuleDiagnostic> problems)
     {
-        if (rules.AdvancementKind != "improvement")
+        if (rules.Advancement is not Definition advancement
+            || !advancement.Json.TryGetProperty("improvement", out _))
         {
             return null;
         }
@@ -1132,11 +1131,6 @@ public static partial class CharacterRules
             return null;
         }
 
-        if (rules.Advancement is not Definition advancement)
-        {
-            return null;
-        }
-
         Evaluator evaluator = new(rules, dice);
         return EvaluateSingleImprovement(rules, advancement, character, skill, marks: 1, evaluator, problems);
     }
@@ -1149,9 +1143,10 @@ public static partial class CharacterRules
     /// </summary>
     public static bool MarkSkillUse(RuleSet rules, Character character, string skill, List<ModuleDiagnostic> problems)
     {
-        if (rules.AdvancementKind != "improvement")
+        if (rules.Advancement is not Definition advancement
+            || !advancement.Json.TryGetProperty("improvement", out _))
         {
-            problems.Add(new ModuleDiagnostic("character.improvement", "This ruleset does not select improvement advancement."));
+            problems.Add(new ModuleDiagnostic("character.improvement", "This ruleset does not configure improvement checks."));
             return false;
         }
 
@@ -1183,12 +1178,6 @@ public static partial class CharacterRules
     public static List<SkillImprovement> ImproveMarkedSkills(RuleSet rules, Character character, DiceRoller dice, List<ModuleDiagnostic> problems)
     {
         List<SkillImprovement> results = [];
-        if (rules.AdvancementKind != "improvement")
-        {
-            problems.Add(new ModuleDiagnostic("character.improvement", "This ruleset does not select improvement advancement."));
-            return results;
-        }
-
         if (rules.Advancement is not Definition advancement || !advancement.Json.TryGetProperty("improvement", out _))
         {
             problems.Add(new ModuleDiagnostic("character.improvement", "The improvement advancement has no improvement rules."));
