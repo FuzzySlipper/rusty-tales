@@ -130,6 +130,7 @@ internal sealed class SessionRecorder
         string? loadedFromSlot = null)
     {
         _waitSteps = 0;
+        _flushedRemainderMs = session.Runner?.State.Clock.RemainderMs ?? 0;
         _entries.Clear();
         _partyFiles.Clear();
         _seq = 0;
@@ -218,8 +219,9 @@ internal sealed class SessionRecorder
     /// <summary>
     /// Counts clock steps the Game ran on its own. They are written as one
     /// <c>wait</c> record of whole steps (<c>wait 640ms</c> for 32 steps of 20 ms)
-    /// before the next command or at the session's end, so a replay runs exactly
-    /// the steps the Game ran before each command, however the Engine chunked time.
+    /// before the next command, and with any trailing sub-step remainder on
+    /// <see cref="Flush"/> or <see cref="EndSession"/>, so a replay runs the same
+    /// steps before each command and lands on an identical clock save at the end.
     /// </summary>
     public void AddClockSteps(int steps, int stepMs, long stepAfter)
     {
@@ -240,19 +242,47 @@ internal sealed class SessionRecorder
     private long _waitSteps;
     private long _waitFromStep;
     private int _waitStepMs;
+    private int _flushedRemainderMs;
 
-    private void FlushWait(GameSession session)
+    private void FlushWait(GameSession session, bool includeRemainder = false)
     {
-        if (_waitSteps == 0)
+        CampaignRunner? runner = session.Runner;
+        CampaignState? state = runner?.State;
+        bool canIncludeRemainder = includeRemainder
+            && runner is not null
+            && state is not null
+            && !state.Ended
+            && !runner.Paused
+            && !runner.IsAwaitingInput()
+            && runner.EvaluateClock().RunsClock;
+        int targetRemainder = canIncludeRemainder ? state!.Clock.RemainderMs : 0;
+
+        long ms;
+        int nextFlushedRemainder;
+        if (_waitSteps > 0)
+        {
+            ms = (_waitSteps * _waitStepMs) + targetRemainder - _flushedRemainderMs;
+            nextFlushedRemainder = targetRemainder;
+        }
+        else if (canIncludeRemainder && targetRemainder > _flushedRemainderMs)
+        {
+            ms = targetRemainder - _flushedRemainderMs;
+            nextFlushedRemainder = targetRemainder;
+        }
+        else
         {
             return;
         }
 
-        long ms = _waitSteps * _waitStepMs;
-        long from = _waitFromStep;
+        long from = _waitSteps > 0 ? _waitFromStep : (runner?.Step ?? 0);
         _waitSteps = 0;
+        if (ms <= 0)
+        {
+            return;
+        }
+
+        _flushedRemainderMs = nextFlushedRemainder;
         _seq++;
-        CampaignState? state = session.Runner?.State;
         RecordedCommand entry = new(
             Seq: _seq,
             Branch: CurrentBranch,
@@ -277,18 +307,19 @@ internal sealed class SessionRecorder
         AppendLine(entry.ToJson());
     }
 
-    /// <summary>Writes the clock time run since the last command, for a reader that wants the log so far.</summary>
-    public void Flush(GameSession session) => FlushWait(session);
+    /// <summary>Writes the clock time run since the last command (including any trailing sub-step remainder), for a reader that wants the log so far.</summary>
+    public void Flush(GameSession session) => FlushWait(session, includeRemainder: true);
 
     /// <summary>Closes the active recording handle (leaving any written file intact on disk).</summary>
     public void EndSession(GameSession session)
     {
         if (Active)
         {
-            FlushWait(session);
+            FlushWait(session, includeRemainder: true);
         }
 
         _waitSteps = 0;
+        _flushedRemainderMs = 0;
         SessionId = null;
         LogPath = null;
     }

@@ -602,6 +602,8 @@ public sealed class RealTimeClockTests
         string? logPath = null;
         List<string> gameFacts = [];
         long gameStep = 0;
+        int gameRemainderMs = 0;
+        string gameSave = "";
         List<(string Command, long Step)> commandSteps = [];
 
         using (EngineTestHost host = EngineTestHost.Create())
@@ -650,12 +652,18 @@ public sealed class RealTimeClockTests
                 Input(session, engine, """{"action":"play","command":"act loose Dax"}""");
                 Frames(session, engine, 47);
                 session.Recorder.Flush(session);
+                int entriesAfterFlush = session.Recorder.Entries.Count;
+                session.Recorder.Flush(session);
+                Assert.Equal(entriesAfterFlush, session.Recorder.Entries.Count);
 
                 commandSteps = session.Recorder.Entries
                     .Where(entry => entry.Action != "wait" && entry.Accepted && entry.ScriptLines.Count > 0)
                     .Select(entry => (entry.ScriptLines[0], entry.Step!.Value))
                     .ToList();
                 gameStep = session.Runner!.Step;
+                gameRemainderMs = session.Runner.State.Clock.RemainderMs;
+                Assert.True(gameRemainderMs > 0);
+                gameSave = SaveFile.ToJson(session.Runner.State, session.Set!);
                 gameFacts = session.Log.Where(line => !line.StartsWith("> ", StringComparison.Ordinal)).ToList();
                 Assert.Contains(session.Recorder.Entries, entry => entry.Action == "wait" && entry.Step == 0);
                 Assert.All(session.Recorder.Entries.Where(entry => entry.Action == "play"), entry => Assert.NotNull(entry.Step));
@@ -668,17 +676,21 @@ public sealed class RealTimeClockTests
         using JsonDocument export = JsonDocument.Parse(exportOut.ToString());
         List<string> partyFiles = export.RootElement.GetProperty("partyFiles").EnumerateArray().Select(file => file.GetString()!).ToList();
         string script = File.ReadAllText(scriptPath);
-        // Every command the Game took is reached at the same step by the exported waits (20 ms steps).
+        // Every command the Game took is reached at the same whole step by the exported waits (20 ms steps);
+        // only the final trailing wait carries the clock's sub-step remainder so saves match identically.
+        List<string> scriptLines = script.ReplaceLineEndings("\n").Split('\n').Where(line => line.Length > 0 && !line.StartsWith('#')).ToList();
         List<(string Command, long Step)> replaySteps = [];
         long replayMs = 0;
         bool paused = false;
-        foreach (string line in script.ReplaceLineEndings("\n").Split('\n').Where(line => line.Length > 0 && !line.StartsWith('#')))
+        for (int i = 0; i < scriptLines.Count; i++)
         {
+            string line = scriptLines[i];
             paused = line == "pause" || (paused && line != "resume");
             if (line.StartsWith("wait ", StringComparison.Ordinal) && !paused)
             {
                 int ms = CampaignRunner.ParseDuration(line[5..])!.Value;
-                Assert.Equal(0, ms % 20);
+                bool isTrailingWait = i == scriptLines.Count - 1;
+                Assert.Equal(isTrailingWait ? gameRemainderMs : 0, ms % 20);
                 replayMs += ms;
             }
             else
@@ -686,6 +698,8 @@ public sealed class RealTimeClockTests
                 replaySteps.Add((line, replayMs / 20));
             }
         }
+
+        Assert.Equal((gameStep * 20) + gameRemainderMs, replayMs);
 
         Assert.Equal(commandSteps, replaySteps);
         Assert.Equal([("pause", 2L), ("wait 1s", 2L), ("resume", 2L)], replaySteps.Take(3));
@@ -710,7 +724,72 @@ public sealed class RealTimeClockTests
         Assert.Contains(gameFacts, fact => fact.Contains("Skeleton Archer", StringComparison.Ordinal));
 
         using JsonDocument replayed = JsonDocument.Parse(File.ReadAllText(savePath));
-        Assert.Equal(gameStep * 20, replayed.RootElement.GetProperty("sections").GetProperty("clock").GetProperty("state").GetProperty("elapsed_ms").GetInt64());
+        JsonElement clockState = replayed.RootElement.GetProperty("sections").GetProperty("clock").GetProperty("state");
+        Assert.Equal(gameStep * 20, clockState.GetProperty("elapsed_ms").GetInt64());
+        Assert.Equal(gameRemainderMs, clockState.GetProperty("remainder_ms").GetInt32());
+        Assert.True(
+            JsonNode.DeepEquals(JsonNode.Parse(gameSave)!["sections"], JsonNode.Parse(File.ReadAllText(savePath))!["sections"]),
+            $"game:\n{gameSave}\nreplayed:\n{File.ReadAllText(savePath)}");
+    }
+
+    [Fact]
+    public void RealTimeReplayCarriesSubStepOnlyTrailingRemainderAndResumesCleanlyAfterFlush()
+    {
+        using TempModules scratch = new();
+        WriteFixture(
+            scratch.Root,
+            campaignExtra: """ "clock": { "mode": "real_time" }, "formation": "phased-rules:rows2" """,
+            archer: true);
+        string packsDir = Path.Combine(scratch.Root, "packs");
+        Directory.CreateDirectory(packsDir);
+        List<string> packs = new[] { "phased-rules", "phased-art", "phased-camp" }
+            .Select(id => EngineContentTests.Pack(Path.Combine(scratch.Root, id), scratch, Path.Combine(packsDir, id + ".rpak")))
+            .ToList();
+        string? logPath = null;
+        string gameSave = "";
+
+        using (EngineTestHost host = EngineTestHost.Create())
+        {
+            host.Call(engine =>
+            {
+                GameSession session = new(new ModuleLibrary(_ => packs.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList()));
+                session.Recorder.LogDirectory = Path.Combine(scratch.Root, "sessions");
+                session.Refresh();
+                string bundle = Assert.Single(session.Campaigns).Bundle;
+                Input(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "42" }));
+                logPath = session.Recorder.LogPath;
+
+                // One 60 Hz frame advances 16 ms: zero whole steps, only remainder_ms = 16.
+                Assert.False(Frames(session, engine, 1));
+                Assert.Equal(0, session.Runner!.Step);
+                Assert.Equal(16, session.Runner.State.Clock.RemainderMs);
+                session.Recorder.Flush(session);
+
+                // A second 60 Hz frame crosses step 1 (16 + 17 = 33 ms -> step 1, remainder 13),
+                // then a command and a third 60 Hz frame (17 ms -> 50 ms total: step 2, remainder 10) before quitting.
+                Frames(session, engine, 1);
+                Assert.Equal(1, session.Runner.Step);
+                Assert.Equal(13, session.Runner.State.Clock.RemainderMs);
+                Input(session, engine, """{"action":"play","command":"act loose Dax"}""");
+                Frames(session, engine, 1);
+                Assert.Equal(2, session.Runner.Step);
+                Assert.Equal(10, session.Runner.State.Clock.RemainderMs);
+                gameSave = SaveFile.ToJson(session.Runner.State, session.Set!);
+                session.Quit();
+            });
+        }
+
+        string scriptPath = Path.Combine(scratch.Root, "replay.script");
+        using StringWriter exportOut = new();
+        Assert.Equal(TalesCli.Ok, TalesCli.Run(["replay", "export", logPath!, "--out", scriptPath, "--json"], exportOut, scratch.Root));
+
+        string savePath = Path.Combine(scratch.Root, "replayed.json");
+        using StringWriter playOut = new();
+        int code = TalesCli.Run(["play", "--campaign", packs[2], "--modules", packsDir, "--seed", "42", "--script", scriptPath, "--save", savePath, "--fail-on-refusal"], playOut, scratch.Root);
+        Assert.True(code == TalesCli.Ok, playOut.ToString());
+        Assert.True(
+            JsonNode.DeepEquals(JsonNode.Parse(gameSave)!["sections"], JsonNode.Parse(File.ReadAllText(savePath))!["sections"]),
+            $"game:\n{gameSave}\nreplayed:\n{File.ReadAllText(savePath)}");
     }
 
     [Fact]

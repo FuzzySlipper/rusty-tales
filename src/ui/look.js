@@ -52,8 +52,12 @@ export const BASE_LOOK = `
   grid-template-rows: auto var(--gb-main-rows);
   grid-template-areas: "portraits view status" "portraits view map" "portraits log controls";
 }
-/* The desktop window's Servo has no container units: there the frame fills the window, so size the side columns by it. */
+/* The desktop window's Servo has no container units: there the frame fills the window, so size columns, type scale and gaps by it. */
 @supports not (width: 1cqw) {
+  .gb-frame {
+    --gb-gap: clamp(3px, .7vmin, 8px);
+    font-size: calc(clamp(11px, 1.9vmin, 22px) * var(--gb-text-scale) * var(--rusty-ui-scale, 1));
+  }
   .gb-frame[data-arrangement="standard"] { grid-template-columns: minmax(0, 1fr) calc(var(--gb-side-width) * 1vw); }
   .gb-frame[data-arrangement="ultrawide"] { grid-template-columns: calc(var(--gb-side-width) * .55vw) minmax(0, 1fr) calc(var(--gb-side-width) * .75vw); }
 }
@@ -578,6 +582,9 @@ img.gb-picture { object-fit: contain; }
 
 /* Controls / bottom-right Context panel */
 .gb-controls { flex: 0 1 auto; min-height: 0; max-height: min(44cqh, 28em); flex-direction: row; gap: .45em; padding: .45em; align-items: start; font-size: calc(1em * var(--gb-control-scale)); overflow: hidden; }
+@supports not (width: 1cqw) {
+  .gb-controls { max-height: min(44vh, 28em); }
+}
 .gb-controls[data-mode="pad"] { justify-content: center; align-items: center; }
 .gb-controls[data-mode="context"] { flex-direction: column; align-items: stretch; gap: .38em; overflow-y: auto; }
 .gb-controls[data-mode="tactics"] { flex-direction: column; align-items: stretch; gap: .26em; overflow-y: auto; }
