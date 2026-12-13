@@ -412,8 +412,40 @@ public sealed partial class CombatRunner
         }
 
         Combatant actor = _activeActor!;
-        CombatActionChoice? choice = _pendingDecision!.Actions.FirstOrDefault(candidate => candidate.Id == command.ActionId)
-            ?? _pendingDecision.Actions.FirstOrDefault(candidate => candidate.ActionId == command.ActionId);
+        CombatActionChoice? choice = _pendingDecision!.Actions.FirstOrDefault(candidate => candidate.Id == command.ActionId);
+        if (choice is null)
+        {
+            List<CombatActionChoice> byActionId = _pendingDecision.Actions
+                .Where(candidate => candidate.ActionId == command.ActionId)
+                .ToList();
+            if (byActionId.Count > 1)
+            {
+                List<CombatActionChoice> distinct = byActionId
+                    .GroupBy(candidate => (candidate.Name, candidate.ItemId, candidate.SpellId))
+                    .Select(group => group.First())
+                    .ToList();
+                // Prefer weapon/item-backed uses over innate unarmed fallbacks (e.g., Long sword over Punch).
+                List<CombatActionChoice> itemBacked = distinct
+                    .Where(candidate => candidate.IsEquipmentUse || candidate.ItemId is not null)
+                    .ToList();
+                if (itemBacked.Count > 0)
+                {
+                    distinct = itemBacked;
+                }
+
+                if (distinct.Count > 1)
+                {
+                    string options = string.Join(", ", distinct.Select(candidate => $"{candidate.Name} ({candidate.Id})"));
+                    return Refused($"Action '{command.ActionId}' is ambiguous for {actor.Name}: {options}. Specify an exact choice id.");
+                }
+
+                choice = distinct.FirstOrDefault();
+            }
+            else
+            {
+                choice = byActionId.FirstOrDefault();
+            }
+        }
         if (choice is null)
         {
             return Refused($"Action '{command.ActionId}' is not a legal action for {actor.Name}.");
@@ -953,7 +985,8 @@ public sealed partial class CombatRunner
                 freeMoves,
                 range,
                 use.Item?.QualifiedId,
-                actor.ItemCharges(use)));
+                actor.ItemCharges(use),
+                use.FromItem is not null));
         }
 
         // Also offer affordable pure move actions (Stride / Move / Close) for free

@@ -35,6 +35,7 @@ import {
   type TraceSummaryRecord,
   type WakeEvent,
   classifyWakeAction,
+  detectThinkingSpiral,
   formatWakePrompt,
 } from "./pi-tales-core.ts";
 
@@ -50,7 +51,11 @@ interface RunnerOptions {
   instance: string;
   origin: string;
   model: string;
+  thinking: string;
   delegateModel: string;
+  maxThinkingChars: number;
+  maxThinkingSec: number;
+  maxSpiralRecoveries: number;
   talesBin: string;
   notesDir: string;
   notesSession: string;
@@ -88,7 +93,11 @@ Options:
   --instance <id>               Target rusty dev --instance name
   --origin <url>                Target live-debug origin URL (alternative to --instance)
   --model <provider/id>         Pi model spec (e.g. deepseek/deepseek-flash, lemonade-24/Qwen4-35B-A3B-GGUF-UD-Q8_K_XL)
+  --thinking <level>            Reasoning/thinking effort passed to pi (off, minimal, low, medium, high, xhigh, max)
   --delegate-model <prov/id>    Optional fast local tactical delegate model for \`tales_delegate\` (tiered dual-model routing)
+  --max-thinking-chars <n>      Cut runaway thinking turns exceeding <n> chars (default: 14000; 0 disables)
+  --max-thinking-sec <n>        Cut runaway thinking turns exceeding <n> seconds (default: 180; 0 disables)
+  --max-spiral-recoveries <n>   Max runaway thinking-spiral recoveries per run (default: 12)
   --tales <path>                Path to tales CLI binary (default: built Debug binary or PATH)
   --notes-dir <dir>             Notebook root directory (default: .runtime/notebooks)
   --notes-session <id>          Notebook session slug (default: <instance>[-<seat>])
@@ -114,7 +123,11 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
   let instance = process.env.TALES_PLAYTEST_INSTANCE || "";
   let origin = process.env.TALES_PLAYTEST_ORIGIN || "";
   let model = process.env.TALES_PI_MODEL || "";
+  let thinking = process.env.TALES_PI_THINKING || "";
   let delegateModel = process.env.TALES_DELEGATE_MODEL || "";
+  let maxThinkingChars = Number(process.env.TALES_MAX_THINKING_CHARS ?? 14000);
+  let maxThinkingSec = Number(process.env.TALES_MAX_THINKING_SEC ?? 180);
+  let maxSpiralRecoveries = Number(process.env.TALES_MAX_SPIRAL_RECOVERIES ?? 12);
   let talesBin = defaultTalesBin();
   let notesDir = process.env.TALES_NOTES_DIR || path.join(REPO_ROOT, ".runtime", "notebooks");
   let notesSession = process.env.TALES_PLAYTEST_NOTES_SESSION || "";
@@ -156,8 +169,16 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
       origin = takeValue(arg, i++);
     } else if (arg === "--model") {
       model = takeValue(arg, i++);
+    } else if (arg === "--thinking") {
+      thinking = takeValue(arg, i++);
     } else if (arg === "--delegate-model") {
       delegateModel = takeValue(arg, i++);
+    } else if (arg === "--max-thinking-chars") {
+      maxThinkingChars = Number(takeValue(arg, i++));
+    } else if (arg === "--max-thinking-sec") {
+      maxThinkingSec = Number(takeValue(arg, i++));
+    } else if (arg === "--max-spiral-recoveries") {
+      maxSpiralRecoveries = Number(takeValue(arg, i++));
     } else if (arg === "--tales") {
       talesBin = takeValue(arg, i++);
     } else if (arg === "--notes-dir") {
@@ -218,13 +239,17 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
     instance: instance.trim(),
     origin: origin.trim(),
     model: model.trim(),
+    thinking: thinking.trim(),
     delegateModel: delegateModel.trim(),
+    maxThinkingChars: Number.isFinite(maxThinkingChars) && maxThinkingChars >= 0 ? Math.floor(maxThinkingChars) : 14000,
+    maxThinkingSec: Number.isFinite(maxThinkingSec) && maxThinkingSec >= 0 ? Math.floor(maxThinkingSec) : 180,
+    maxSpiralRecoveries: Number.isFinite(maxSpiralRecoveries) && maxSpiralRecoveries >= 0 ? Math.floor(maxSpiralRecoveries) : 12,
     talesBin: talesBin.trim(),
     notesDir: notesDir.trim(),
     notesSession: notesSession.trim(),
     goal: goal.trim(),
     promptFile: promptFile.trim(),
-    interviewPath: interviewPath.trim(),
+    interviewPath: interviewPath.trim() ? path.resolve(interviewPath.trim()) : "",
     sessionFile: sessionFile.trim(),
     traceOut: traceOut.trim(),
     compactTokens: Number.isFinite(compactTokens) && compactTokens > 0 ? Math.floor(compactTokens) : 36000,
@@ -241,6 +266,12 @@ interface PendingRpc {
   reject: (err: Error) => void;
 }
 
+interface SpiralGuardConfig {
+  maxThinkingChars: number;
+  maxThinkingSec: number;
+  maxSpiralRecoveries: number;
+}
+
 class PiRpcSession {
   private proc: ChildProcess | null = null;
   private reqSeq = 0;
@@ -249,10 +280,19 @@ class PiRpcSession {
   private settledWaiters: Array<() => void> = [];
   private lastAssistantText = "";
   private compactions = 0;
+  private spiralRecoveries = 0;
+  private thinkingBuf = "";
+  private thinkingStartedAt = 0;
+  private toolCallStartedInMsg = false;
+  private spiralCutInFlight = false;
+  private pendingSpiralRecoveryReason: string | null = null;
+  private spiralTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly spiralConfig: SpiralGuardConfig;
   private readonly log: (msg: string) => void;
 
-  constructor(log: (msg: string) => void) {
+  constructor(log: (msg: string) => void, spiralConfig?: SpiralGuardConfig) {
     this.log = log;
+    this.spiralConfig = spiralConfig ?? { maxThinkingChars: 14000, maxThinkingSec: 180, maxSpiralRecoveries: 12 };
   }
 
   get isBusy(): boolean {
@@ -265,6 +305,40 @@ class PiRpcSession {
 
   get compactionCount(): number {
     return this.compactions;
+  }
+
+  get spiralRecoveryCount(): number {
+    return this.spiralRecoveries;
+  }
+
+  private resetThinkingTracker(): void {
+    this.thinkingBuf = "";
+    this.thinkingStartedAt = 0;
+    this.toolCallStartedInMsg = false;
+  }
+
+  private checkThinkingSpiral(): void {
+    if (this.spiralCutInFlight || this.toolCallStartedInMsg || !this.thinkingStartedAt) return;
+    if (this.spiralConfig.maxThinkingChars <= 0 && this.spiralConfig.maxThinkingSec <= 0) return;
+    if (this.spiralRecoveries >= this.spiralConfig.maxSpiralRecoveries) return;
+
+    const elapsedMs = Date.now() - this.thinkingStartedAt;
+    const check = detectThinkingSpiral(this.thinkingBuf, elapsedMs, {
+      maxChars: this.spiralConfig.maxThinkingChars,
+      maxSec: this.spiralConfig.maxThinkingSec,
+    });
+    if (!check.spiraled) return;
+
+    this.spiralCutInFlight = true;
+    this.spiralRecoveries += 1;
+    this.pendingSpiralRecoveryReason = `${check.reason}: ${check.detail}`;
+    this.log(
+      `[tales-pi-agent] thinking spiral #${this.spiralRecoveries}/${this.spiralConfig.maxSpiralRecoveries} detected (${this.pendingSpiralRecoveryReason}) — cutting turn and anchoring state to notes`,
+    );
+    this.resetThinkingTracker();
+    this.abort().catch(() => {
+      // ignore
+    });
   }
 
   start(args: string[], env: Record<string, string>, cwd: string): Promise<void> {
@@ -281,13 +355,21 @@ class PiRpcSession {
       });
 
       proc.on("exit", (code, signal) => {
+        if (this.spiralTimer) {
+          clearInterval(this.spiralTimer);
+          this.spiralTimer = null;
+        }
         this.busy = false;
+        this.spiralCutInFlight = false;
+        this.pendingSpiralRecoveryReason = null;
         this.flushSettledWaiters();
         for (const [, p] of this.pending) {
           p.reject(new Error(`pi RPC exited (code=${code}, signal=${signal})`));
         }
         this.pending.clear();
       });
+
+      this.spiralTimer = setInterval(() => this.checkThinkingSpiral(), 2000);
 
       const rlOut = readline.createInterface({ input: proc.stdout! });
       rlOut.on("line", (line) => {
@@ -335,7 +417,28 @@ class PiRpcSession {
       return;
     }
 
+    if (msg.type === "turn_start" || msg.type === "message_start") {
+      this.resetThinkingTracker();
+      return;
+    }
+
+    if (msg.type === "message_update") {
+      const ev = msg.assistantMessageEvent;
+      if (ev?.type === "thinking_start") {
+        if (!this.thinkingStartedAt) this.thinkingStartedAt = Date.now();
+      } else if (ev?.type === "thinking_delta" && typeof ev.delta === "string") {
+        if (!this.thinkingStartedAt) this.thinkingStartedAt = Date.now();
+        this.thinkingBuf += ev.delta;
+        this.checkThinkingSpiral();
+      } else if (ev?.type === "toolcall_start" || ev?.type === "toolcall_end") {
+        this.toolCallStartedInMsg = true;
+        this.resetThinkingTracker();
+      }
+      return;
+    }
+
     if (msg.type === "tool_execution_start") {
+      this.resetThinkingTracker();
       const name = msg.toolName || "?";
       if (name === "playtest_compact") {
         this.compactions += 1;
@@ -351,6 +454,7 @@ class PiRpcSession {
     }
 
     if (msg.type === "message_end" && msg.message?.role === "assistant") {
+      this.resetThinkingTracker();
       const content = msg.message.content;
       if (typeof content === "string") {
         this.lastAssistantText = content;
@@ -366,6 +470,23 @@ class PiRpcSession {
     }
 
     if (msg.type === "agent_settled" || msg.type === "agent_end") {
+      this.resetThinkingTracker();
+      if (this.pendingSpiralRecoveryReason) {
+        const reason = this.pendingSpiralRecoveryReason;
+        this.pendingSpiralRecoveryReason = null;
+        this.spiralCutInFlight = false;
+        const recoveryMsg =
+          `[SPIRAL RECOVERY — previous reasoning turn cut cleanly (${reason}); your prior context and game state are intact.]\n` +
+          `Do NOT enter a long thinking chain. Immediately:\n` +
+          `1. Save a brief 3-5 bullet state & plan snapshot to \`tales_notes\` (or check \`tales_journal\`) so you anchor where you are.\n` +
+          `2. Emit ONE concrete next game action right away (use \`[LIVE GAME STATE]\` — in combat, exact action IDs, targets, and reachable cells are already shown there).`;
+        this.prompt(recoveryMsg).catch((err) => {
+          this.log(`[tales-pi-agent] spiral recovery prompt failed: ${err?.message || err}`);
+          this.busy = false;
+          this.flushSettledWaiters();
+        });
+        return;
+      }
       this.busy = false;
       this.flushSettledWaiters();
     }
@@ -434,6 +555,11 @@ class PiRpcSession {
   }
 
   async stop(): Promise<void> {
+    if (this.spiralTimer) {
+      clearInterval(this.spiralTimer);
+      this.spiralTimer = null;
+    }
+    this.pendingSpiralRecoveryReason = null;
     if (!this.proc || this.proc.killed) return;
     await this.abort();
     const proc = this.proc;
@@ -698,7 +824,7 @@ function queryLiveSessionMeta(
     }
   }
 
-  const obs = runTalesSync(opts.talesBin, ["live", "observe", "--section", "position,journal,hud", ...target, "--json"]);
+  const obs = runTalesSync(opts.talesBin, ["live", "observe", "--section", "position,journal,hud,log", ...target, "--json"]);
   if (obs.ok && obs.stdout.trim()) {
     try {
       const parsed = JSON.parse(obs.stdout);
@@ -711,6 +837,18 @@ function queryLiveSessionMeta(
       const posStr = typeof loc?.x === "number" && typeof loc?.y === "number" ? `[${loc.x},${loc.y}]` : "";
       const completed = Array.isArray(j?.completedQuests) ? j.completedQuests.length : 0;
       const active = Array.isArray(j?.activeQuests) ? j.activeQuests.length : 0;
+      const recentLog = Array.isArray(o?.log) ? o.log.slice(-6).join(" ") : "";
+      const partyMembers = Array.isArray(j?.party) ? j.party : [];
+      const allDown =
+        partyMembers.length > 0 &&
+        partyMembers.every((m: any) => {
+          const tracks = Array.isArray(m?.tracks) ? m.tracks : [];
+          const hpLine = tracks.find((t: any) => typeof t === "string" && /\b(?:HP|hit points|health)\s+(-?\d+)\s*\/\s*(\d+)/i.test(t));
+          if (!hpLine) return false;
+          const mHp = hpLine.match(/\b(?:HP|hit points|health)\s+(-?\d+)\s*\/\s*(\d+)/i);
+          return mHp ? Number(mHp[1]) <= 0 : false;
+        });
+      const isDefeat = ended && (allDown || /\b(DEFEAT|party_wiped|expedition falls|wiped out)\b/i.test(recentLog));
       const hud = Array.isArray(j?.hud)
         ? j.hud
             .filter((h: any) => !["time_of_day", "moongate_phase", "transport_mode"].includes(String(h?.id || "").toLowerCase()))
@@ -718,7 +856,7 @@ function queryLiveSessionMeta(
             .slice(0, 4)
         : [];
       const parts = [
-        ended ? "FULL CLEAR (`ended: true`)" : null,
+        ended ? (isDefeat ? "DEFEAT (`ended: true`)" : "FULL CLEAR (`ended: true`)") : null,
         areaName ? `${areaName} ${posStr}`.trim() : null,
         completed > 0 || active > 0 ? `quests ${completed}/${completed + active}` : null,
         ...hud,
@@ -802,6 +940,7 @@ async function main(): Promise<void> {
     tools.join(","),
     "--model",
     opts.model,
+    ...(opts.thinking ? ["--thinking", opts.thinking] : []),
   ];
 
   const piEnv: Record<string, string> = {
@@ -853,11 +992,15 @@ async function main(): Promise<void> {
     log(`[tales-pi-agent] tracing structured trajectory -> ${path.resolve(opts.traceOut)}`);
   }
 
-  const rpc = new PiRpcSession(log);
+  const rpc = new PiRpcSession(log, {
+    maxThinkingChars: opts.maxThinkingChars,
+    maxThinkingSec: opts.maxThinkingSec,
+    maxSpiralRecoveries: opts.maxSpiralRecoveries,
+  });
   try {
     await rpc.start(piArgs, piEnv, os.tmpdir());
     log(
-      `[tales-pi-agent] Pi RPC ready (mode=${opts.mode}, model=${opts.model}${opts.delegateModel ? `, delegate=${opts.delegateModel}` : ""})`,
+      `[tales-pi-agent] Pi RPC ready (mode=${opts.mode}, model=${opts.model}${opts.thinking ? `, thinking=${opts.thinking}` : ""}${opts.delegateModel ? `, delegate=${opts.delegateModel}` : ""})`,
     );
 
     if (opts.mode === "solo") {
@@ -892,7 +1035,8 @@ async function main(): Promise<void> {
         runtimeSec,
         ended: endMeta.ended,
         compactions: rpc.compactionCount,
-        peakProgress: endMeta.peakProgress || (endMeta.ended ? "FULL CLEAR" : "stopped"),
+        spiralRecoveries: rpc.spiralRecoveryCount,
+        peakProgress: endMeta.peakProgress || (endMeta.ended ? "ENDED" : "stopped"),
         tokens: tok,
         costUsd: typeof stats?.cost === "number" ? stats.cost : null,
       };

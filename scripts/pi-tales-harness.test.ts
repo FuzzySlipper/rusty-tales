@@ -10,8 +10,10 @@ import {
   buildDelegateTaskPrompt,
   buildStateFingerprint,
   classifyWakeAction,
+  compactFightObservation,
   computeEvalMetrics,
   detectSemanticBoundary,
+  detectThinkingSpiral,
   evaluateDelegateGuard,
   exportTraceToSftExamples,
   extractLowestPartyHpPct,
@@ -828,4 +830,144 @@ test("exportTraceToSftExamples, computeEvalMetrics, and formatBenchmarkTable pro
   assert.match(md, /2m 05s/);
   assert.match(md, /100\.0% \(1\/1\)/);
   assert.match(md, /\| PASS \|/);
+
+  // Defeat endings must NEVER be labeled FULL CLEAR.
+  const defeatRow = computeEvalMetrics(
+    [
+      {
+        schemaVersion: TRACE_SCHEMA_VERSION,
+        type: "trace_summary",
+        ts: "2026-12-13T00:00:00Z",
+        sessionId: "dp-1",
+        sessionLogPath: null,
+        runtimeSec: 120,
+        ended: true,
+        compactions: 2,
+        peakProgress: "DEFEAT (`ended: true`), Citadel [5,2]",
+      },
+    ],
+    undefined,
+  );
+  const defeatMd = formatBenchmarkTable([defeatRow]);
+  assert.match(defeatMd, /DEFEAT/);
+  assert.doesNotMatch(defeatMd, /FULL CLEAR/);
+});
+
+test("formatPinnedLiveState and compactFightObservation handle object targets, ambiguous weapons, and move cells without bloat", () => {
+  const fightObs = {
+    screen: "combat",
+    fight: {
+      encounter: "Throne of Sovereign Malakor",
+      round: 5,
+      phase: "awaitingaction",
+      activeActorId: "side-1-member-1",
+      track: "HP",
+      members: [
+        { id: "side-1-member-1", name: "Kaelen", side: 0, acting: true, value: 38, max: 46, position: { x: 8, y: 3 } },
+        { id: "side-2-member-4", name: "Sovereign Malakor", side: 1, acting: false, value: 60, max: 92, position: { x: 9, y: 3 } },
+      ],
+      decision: {
+        id: "d1",
+        kind: "action",
+        actorId: "side-1-member-1",
+        round: 5,
+        canEndTurn: true,
+        actions: [
+          {
+            id: "side-1-member-1/use/1/darkpools-rules:melee_strike",
+            actionId: "darkpools-rules:melee_strike",
+            name: "Strike (Steel Longsword)",
+            targetKind: "enemy",
+            targetMode: "single",
+            isMove: false,
+            targets: [{ id: "side-2-member-4", name: "Sovereign Malakor", side: 1, track: 60, max: 92, position: { x: 9, y: 3 } }],
+            moves: [],
+          },
+          {
+            id: "side-1-member-1/use/2/darkpools-rules:melee_strike",
+            actionId: "darkpools-rules:melee_strike",
+            name: "Strike (Sunblade of Dawn)",
+            targetKind: "enemy",
+            targetMode: "single",
+            isMove: false,
+            targets: [{ id: "side-2-member-4", name: "Sovereign Malakor", side: 1, track: 60, max: 92, position: { x: 9, y: 3 } }],
+            moves: [],
+          },
+          {
+            id: "side-1-member-1/use/3/darkpools-rules:item_heal_potion",
+            actionId: "darkpools-rules:item_heal_potion",
+            name: "Potion of Greater Healing",
+            itemId: "darkpools-rules:heal_potion",
+            targetKind: "ally",
+            isMove: false,
+            targets: [{ id: "side-1-member-1", name: "Kaelen", side: 0 }],
+            moves: [],
+          },
+          {
+            id: "side-1-member-1/use/4/darkpools-rules:item_heal_potion",
+            actionId: "darkpools-rules:item_heal_potion",
+            name: "Potion of Greater Healing",
+            itemId: "darkpools-rules:heal_potion",
+            targetKind: "ally",
+            isMove: false,
+            targets: [{ id: "side-1-member-1", name: "Kaelen", side: 0 }],
+            moves: [],
+          },
+          {
+            id: "side-1-member-1/use/0/darkpools-rules:move_advance",
+            actionId: "darkpools-rules:move_advance",
+            name: "Move",
+            isMove: true,
+            targets: [],
+            moves: [],
+            freeMoves: [
+              { destination: { x: 7, y: 3 }, cost: 1, path: [{ x: 8, y: 3 }, { x: 7, y: 3 }] },
+              { destination: { x: 8, y: 2 }, cost: 1, path: [{ x: 8, y: 3 }, { x: 8, y: 2 }] },
+            ],
+          },
+        ],
+      },
+    },
+  };
+
+  const staleJournal = { party: [{ name: "Kaelen", class: "Fighter 1", tracks: ["hit points 46/46"] }] };
+  const pinned = formatPinnedLiveState(fightObs, staleJournal)!;
+  assert.doesNotMatch(pinned, /\[object Object\]/);
+  // Stale journal Party HP (46/46) is omitted during combat so live Combatants HP (38/46) is authoritative.
+  assert.doesNotMatch(pinned, /Party: Kaelen/);
+  // Ambiguous melee_strike actions surface their exact choice IDs.
+  assert.match(pinned, /choice=side-1-member-1\/use\/1\/darkpools-rules:melee_strike/);
+  assert.match(pinned, /choice=side-1-member-1\/use\/2\/darkpools-rules:melee_strike/);
+  assert.match(pinned, /side-2-member-4\(Sovereign Malakor\)/);
+  assert.match(pinned, /move x,y \(2 cells: 7,3 8,2\)/);
+
+  // Compact fight observation strips BFS path arrays and deduplicates identical potions.
+  const compacted = compactFightObservation(fightObs);
+  const compactJson = JSON.stringify(compacted);
+  assert.doesNotMatch(compactJson, /"path"/);
+  assert.equal(compacted.fight.decision.actions.length, 4);
+  assert.equal(compacted.fight.decision.actions[3].reachableCells.length, 2);
+
+  // Live 0-indexed party side HP extraction works properly.
+  const hp = extractLowestPartyHpPct(fightObs);
+  assert.equal(hp?.memberName, "Kaelen");
+  assert.equal(hp?.current, 38);
+  assert.equal(hp?.lowestPct, 83);
+});
+
+test("detectThinkingSpiral catches char ceilings, time limits, and repetitive thinking loops", () => {
+  assert.equal(detectThinkingSpiral("Short crisp plan: move to [3,2] and cast Bless.", 5000).spiraled, false);
+
+  const byChars = detectThinkingSpiral("a".repeat(14500), 10000, { maxChars: 14000 });
+  assert.equal(byChars.spiraled, true);
+  assert.equal(byChars.reason, "chars_limit");
+
+  const byTime = detectThinkingSpiral("Still thinking slowly...", 190000, { maxSec: 180 });
+  assert.equal(byTime.spiraled, true);
+  assert.equal(byTime.reason, "time_limit");
+
+  const loopPhrase = "Wait should Kaelen attack Blackguard Sentinel 1 or move to tile 4,3 first?";
+  const byLoop = detectThinkingSpiral([loopPhrase, loopPhrase, loopPhrase, loopPhrase].join("\n"), 5000);
+  assert.equal(byLoop.spiraled, true);
+  assert.equal(byLoop.reason, "repetition_loop");
 });

@@ -143,11 +143,14 @@ drives a persistent `pi --mode rpc` session loaded with `scripts/pi-tales-harnes
 table chat):
 
 ```bash
-# Autonomous solo run with optional exit interview and final token/cost stats
+# Autonomous solo run with optional exit interview, reasoning level, and spiral guard
 node scripts/tales-pi-agent.ts --solo \
   --instance solo-play \
-  --model deepseek/deepseek-flash \
-  --goal "Play So You Want to Be a Hero (in a Minor Key) to full completion." \
+  --model lemonade-23/Inkling-2-Mini-UD-Q8_K_XL \
+  --thinking low \
+  --max-thinking-chars 14000 \
+  --max-thinking-sec 180 \
+  --goal "Play Citadel of the Dark Pools to full victory." \
   --interview /tmp/interview.md
 
 # Tiered dual-model routing (#11622): cloud/large strategist + fast local delegate

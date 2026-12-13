@@ -507,7 +507,7 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
     lines.push(`Screen: ${screen}${ended ? " [ENDED]" : ""}`);
   }
 
-  if (Array.isArray(j?.party) && j.party.length > 0) {
+  if (screen !== "combat" && Array.isArray(j?.party) && j.party.length > 0) {
     const members = j.party.map((m: any) => {
       const tracks = Array.isArray(m.tracks) ? m.tracks.join(", ") : "";
       const conds = Array.isArray(m.conditions) && m.conditions.length > 0 ? ` [${m.conditions.join(",")}]` : "";
@@ -558,16 +558,68 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
     if (combatants) lines.push(`Combatants: ${combatants}`);
     const decisionActions = Array.isArray(f.decision?.actions) ? f.decision.actions : [];
     if (decisionActions.length > 0) {
-      const acts = decisionActions
-        .slice(0, 10)
+      const localActionId = (raw: unknown): string => {
+        const s = String(raw || "");
+        const colon = s.indexOf(":");
+        return colon >= 0 ? s.slice(colon + 1) : s;
+      };
+      const seenDistinct = new Set<string>();
+      const uniqueActions: any[] = [];
+      for (const a of decisionActions) {
+        if (!a) continue;
+        const key = `${a.name || ""}|${a.actionId || ""}|${a.itemId || ""}|${a.spellId || ""}`;
+        if (seenDistinct.has(key)) continue;
+        seenDistinct.add(key);
+        uniqueActions.push(a);
+      }
+
+      const actionIdCounts = new Map<string, number>();
+      for (const a of uniqueActions) {
+        const aid = String(a.actionId || "");
+        if (aid) actionIdCounts.set(aid, (actionIdCounts.get(aid) ?? 0) + 1);
+      }
+
+      const acts = uniqueActions
+        .slice(0, 14)
         .map((a: any) => {
           const shortName = a.name || a.actionId || a.id;
-          const targets = Array.isArray(a.targets) && a.targets.length > 0
-            ? `->[${a.targets.slice(0, 4).join(",")}${a.targets.length > 4 ? ",..." : ""}]`
+          const aid = String(a.actionId || "");
+          const isAmbiguous = Boolean(aid && (actionIdCounts.get(aid) ?? 0) > 1);
+          const idTag = isAmbiguous && a.id
+            ? ` [choice=${a.id}]`
+            : aid
+              ? ` [${localActionId(aid)}]`
+              : "";
+
+          if (a.isMove && Array.isArray(a.freeMoves) && a.freeMoves.length > 0) {
+            const cells = a.freeMoves
+              .slice(0, 12)
+              .map((m: any) => (m?.destination ? `${m.destination.x},${m.destination.y}` : ""))
+              .filter(Boolean)
+              .join(" ");
+            const more = a.freeMoves.length > 12 ? `, +${a.freeMoves.length - 12} more` : "";
+            return `${shortName}${idTag}: move x,y (${a.freeMoves.length} cells: ${cells}${more})`;
+          }
+
+          const rawTargets = Array.isArray(a.targets) ? a.targets : [];
+          const formattedTargets = rawTargets
+            .slice(0, 6)
+            .map((t: any) => {
+              if (typeof t === "string") return t;
+              if (t && typeof t === "object") {
+                const tid = t.id || t.targetId || "";
+                const tname = t.name ? `(${t.name})` : "";
+                return `${tid}${tname}`;
+              }
+              return String(t);
+            })
+            .filter(Boolean);
+          const targetsStr = formattedTargets.length > 0
+            ? `->[${formattedTargets.join(",")}${rawTargets.length > 6 ? ",..." : ""}]`
             : "";
-          return `${shortName}${targets}`;
+          return `${shortName}${idTag}${targetsStr}`;
         })
-        .join(", ");
+        .join(" | ");
       lines.push(`Available Actions (${f.decision?.actorId || active}): ${acts}`);
     }
   } else {
@@ -1372,11 +1424,16 @@ export function extractLowestPartyHpPct(obs: any, journal?: any): PartyHpSnapsho
     }
   };
 
-  // Prefer live combat values for side 1 when in combat.
+  // Prefer live combat values for party side (side 0 in live SessionProjection, or id starting with side-1-).
   const fightMembers = Array.isArray(obs?.fight?.members) ? obs.fight.members : [];
   if (obs?.screen === "combat" && fightMembers.length > 0) {
+    const hasSideZero = fightMembers.some((m: any) => m && m.side === 0);
     for (const m of fightMembers) {
-      if (!m || m.side !== 1) continue;
+      if (!m) continue;
+      const isParty = hasSideZero
+        ? m.side === 0
+        : m.side === 1 || String(m.id || "").startsWith("side-1-");
+      if (!isParty) continue;
       if (typeof m.value === "number" && typeof m.max === "number" && m.max > 0) {
         consider(String(m.name || m.id || "Party"), m.value, m.max);
       }
@@ -1636,6 +1693,7 @@ export interface TraceSummaryRecord {
   runtimeSec: number;
   ended: boolean;
   compactions: number;
+  spiralRecoveries?: number;
   peakProgress: string;
   tokens?: {
     input: number;
@@ -2174,7 +2232,7 @@ export function formatBenchmarkTable(rows: EvalMetricsRow[], extended = false): 
     const cost = r.costUsd !== null && r.costUsd !== undefined
       ? `$${r.costUsd.toFixed(r.costUsd < 0.1 ? 4 : 2)}`
       : "—";
-    const outcome = r.ended && !/FULL CLEAR/i.test(r.peakProgress)
+    const outcome = r.ended && !/FULL CLEAR|DEFEAT/i.test(r.peakProgress)
       ? `**FULL CLEAR** (${r.peakProgress})`
       : r.peakProgress;
     lines.push(
@@ -2202,4 +2260,169 @@ export function formatBenchmarkTable(rows: EvalMetricsRow[], extended = false): 
   }
 
   return lines.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// Compact combat observation + runaway thinking-spiral detector
+// ---------------------------------------------------------------------------
+
+/**
+ * Strips heavy BFS `path` arrays and UI-only fields from `obs.fight` so
+ * `tales_observe("fight")` stays ~2-3KB (~600 tokens) instead of ~79KB (~19K
+ * tokens) while keeping every decision ID, target, cost, and reachable cell.
+ */
+export function compactFightObservation(obs: any): any {
+  if (!obs || typeof obs !== "object" || !obs.fight || typeof obs.fight !== "object") {
+    return obs;
+  }
+
+  const f = obs.fight;
+  const compactMove = (m: any) => {
+    if (!m || typeof m !== "object") return m;
+    const out: Record<string, unknown> = {
+      x: m.destination?.x ?? m.x,
+      y: m.destination?.y ?? m.y,
+      cost: m.cost,
+    };
+    if (Array.isArray(m.targetIds) && m.targetIds.length > 0) {
+      out.targetIds = m.targetIds;
+    }
+    return out;
+  };
+
+  let compactDecision = f.decision;
+  if (f.decision && typeof f.decision === "object") {
+    const d = f.decision;
+    const rawActions = Array.isArray(d.actions) ? d.actions : [];
+    const seen = new Set<string>();
+    const compactActions: any[] = [];
+    for (const a of rawActions) {
+      if (!a || typeof a !== "object") continue;
+      const dedupKey = `${a.name || ""}|${a.actionId || ""}|${a.itemId || ""}|${a.spellId || ""}`;
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+      const ca: Record<string, unknown> = {
+        id: a.id,
+        actionId: a.actionId,
+        name: a.name,
+        targetKind: a.targetKind,
+        targetMode: a.targetMode,
+        isMove: Boolean(a.isMove),
+      };
+      if (a.spellId) ca.spellId = a.spellId;
+      if (a.itemId) ca.itemId = a.itemId;
+      if (a.itemCharges !== null && a.itemCharges !== undefined) ca.itemCharges = a.itemCharges;
+      if (a.range !== null && a.range !== undefined) ca.range = a.range;
+      if (a.cost && typeof a.cost === "object" && Object.keys(a.cost).length > 0) ca.cost = a.cost;
+      if (Array.isArray(a.spellCosts) && a.spellCosts.length > 0) ca.spellCosts = a.spellCosts;
+      if (Array.isArray(a.targets)) {
+        ca.targets = a.targets.map((t: any) =>
+          typeof t === "string"
+            ? t
+            : {
+                id: t.id,
+                name: t.name,
+                side: t.side,
+                track: t.track,
+                max: t.max,
+                position: t.position,
+              },
+        );
+      }
+      if (Array.isArray(a.freeMoves) && a.freeMoves.length > 0) {
+        ca.reachableCells = a.freeMoves.map(compactMove);
+      }
+      if (Array.isArray(a.moves) && a.moves.length > 0) {
+        ca.moveTargets = a.moves.slice(0, 20).map(compactMove);
+      }
+      compactActions.push(ca);
+    }
+
+    compactDecision = {
+      id: d.id,
+      kind: d.kind,
+      actorId: d.actorId,
+      round: d.round,
+      canEndTurn: d.canEndTurn,
+      actions: compactActions,
+      ...(Array.isArray(d.unavailableActions) && d.unavailableActions.length > 0
+        ? { unavailableActions: d.unavailableActions }
+        : {}),
+      ...(Array.isArray(d.options) && d.options.length > 0 ? { options: d.options } : {}),
+      ...(d.check ? { check: d.check } : {}),
+    };
+  }
+
+  return {
+    ...obs,
+    fight: {
+      ...f,
+      decision: compactDecision,
+    },
+  };
+}
+
+export interface ThinkingSpiralOptions {
+  maxChars?: number;
+  maxSec?: number;
+  repeatThreshold?: number;
+}
+
+export interface ThinkingSpiralResult {
+  spiraled: boolean;
+  reason?: "chars_limit" | "repetition_loop" | "time_limit";
+  detail?: string;
+}
+
+/**
+ * Detects runaway local-model thinking spirals before they waste minutes or
+ * overflow output caps — either by character ceiling, elapsed wall time, or
+ * repeated normalized thinking chunks.
+ */
+export function detectThinkingSpiral(
+  thinkingText: string,
+  elapsedMs: number,
+  options?: ThinkingSpiralOptions,
+): ThinkingSpiralResult {
+  const maxChars = options?.maxChars ?? 14000;
+  const maxSec = options?.maxSec ?? 180;
+  const repeatThreshold = options?.repeatThreshold ?? 4;
+
+  if (maxChars > 0 && thinkingText.length >= maxChars) {
+    return {
+      spiraled: true,
+      reason: "chars_limit",
+      detail: `thinking reached ${thinkingText.length} chars (>= ${maxChars} limit) without emitting a tool call`,
+    };
+  }
+
+  if (maxSec > 0 && elapsedMs >= maxSec * 1000) {
+    return {
+      spiraled: true,
+      reason: "time_limit",
+      detail: `thinking ran for ${Math.round(elapsedMs / 1000)}s (>= ${maxSec}s limit) without emitting a tool call`,
+    };
+  }
+
+  if (thinkingText.length >= 240) {
+    const counts = new Map<string, number>();
+    const chunks = thinkingText
+      .split(/[\n.!?]+/)
+      .map((s) => s.toLowerCase().replace(/\s+/g, " ").trim())
+      .filter((s) => s.length >= 36);
+    for (const chunk of chunks) {
+      const key = chunk.slice(0, 120);
+      const next = (counts.get(key) ?? 0) + 1;
+      counts.set(key, next);
+      if (next >= repeatThreshold) {
+        return {
+          spiraled: true,
+          reason: "repetition_loop",
+          detail: `repeated thinking phrase ${next}x: "${key.slice(0, 64)}..."`,
+        };
+      }
+    }
+  }
+
+  return { spiraled: false };
 }

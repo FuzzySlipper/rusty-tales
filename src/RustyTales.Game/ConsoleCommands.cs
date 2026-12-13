@@ -605,9 +605,16 @@ internal static class ConsoleCommands
                     return false;
                 }
 
-                CombatActionChoice? matchedChoice = decision is not null && string.Equals(decision.ActorId, actor, StringComparison.Ordinal)
-                    ? ResolveActionChoice(decision.Actions, useAction.ActionId)
-                    : null;
+                CombatActionChoice? matchedChoice = null;
+                if (decision is not null && string.Equals(decision.ActorId, actor, StringComparison.Ordinal))
+                {
+                    matchedChoice = ResolveActionChoice(decision.Actions, useAction.ActionId, out string? ambiguityNotice);
+                    if (ambiguityNotice is not null)
+                    {
+                        notice = ambiguityNotice;
+                        return false;
+                    }
+                }
                 string choiceId = matchedChoice?.Id ?? useAction.ActionId;
                 List<string> targets = ResolveTargets(session, combat, matchedChoice?.Targets, useAction.TargetIds, out notice);
                 if (notice is not null)
@@ -626,9 +633,16 @@ internal static class ConsoleCommands
                     return false;
                 }
 
-                CombatActionChoice? matchedChoice = decision is not null && string.Equals(decision.ActorId, actor, StringComparison.Ordinal)
-                    ? ResolveActionChoice(decision.Actions, move.ActionId)
-                    : null;
+                CombatActionChoice? matchedChoice = null;
+                if (decision is not null && string.Equals(decision.ActorId, actor, StringComparison.Ordinal))
+                {
+                    matchedChoice = ResolveActionChoice(decision.Actions, move.ActionId, out string? ambiguityNotice);
+                    if (ambiguityNotice is not null)
+                    {
+                        notice = ambiguityNotice;
+                        return false;
+                    }
+                }
                 string choiceId = matchedChoice?.Id ?? move.ActionId;
                 List<string> targets = ResolveTargets(session, combat, matchedChoice?.Targets, [move.TargetId], out notice);
                 if (notice is not null)
@@ -785,27 +799,76 @@ internal static class ConsoleCommands
         string[] targetArgs;
         if (verb is "attack" or "strike" or "shoot")
         {
-            choice = decision.Actions.FirstOrDefault(action => !action.IsMoveAction && action.SpellId is null && action.ItemId is null)
-                ?? decision.Actions.FirstOrDefault(action => !action.IsMoveAction);
-            if (choice is null)
+            int actorSide = combat.Combatants.FirstOrDefault(c => c.Id == decision.ActorId)?.Side ?? 0;
+            List<CombatActionChoice> offensive = decision.Actions
+                .Where(action => !action.IsMoveAction && IsOffensiveAction(action, actorSide))
+                .ToList();
+            List<CombatActionChoice> weaponAttacks = offensive
+                .Where(action => action.SpellId is null && action.ItemCharges is null)
+                .ToList();
+            List<CombatActionChoice> candidates = weaponAttacks.Count > 0 ? weaponAttacks : offensive;
+
+            if (verb == "shoot")
             {
-                notice = "No attack action is available right now. Type `inspect` to see legal actions.";
+                List<CombatActionChoice> ranged = candidates
+                    .Where(action => (action.Range is decimal r && r > 1)
+                        || action.ActionId.Contains("ranged", StringComparison.OrdinalIgnoreCase)
+                        || action.Name.Contains("bow", StringComparison.OrdinalIgnoreCase)
+                        || action.Name.Contains("shoot", StringComparison.OrdinalIgnoreCase)
+                        || action.Name.Contains("loose", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (ranged.Count > 0)
+                {
+                    candidates = ranged;
+                }
+            }
+            else if (verb == "strike")
+            {
+                List<CombatActionChoice> melee = candidates
+                    .Where(action => (action.Range is null or <= 1)
+                        || action.ActionId.Contains("melee", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (melee.Count > 0)
+                {
+                    candidates = melee;
+                }
+            }
+
+            List<CombatActionChoice> distinctWeapons = PreferItemBacked(DistinctActionChoices(candidates));
+            if (distinctWeapons.Count == 0)
+            {
+                notice = "No legal attack action is in range right now. Move closer or type `inspect` to see legal actions.";
                 return false;
             }
 
+            if (distinctWeapons.Count > 1)
+            {
+                string options = string.Join(", ", distinctWeapons.Select(action => $"{action.Name} ({action.Id})"));
+                notice = $"Multiple attack actions are available: {options}. Specify the weapon/action name or exact choice ID with `act <action> <target>`.";
+                return false;
+            }
+
+            choice = distinctWeapons[0];
             targetArgs = words[1..];
         }
         else
         {
             if (words.Length < 2)
             {
-                string list = string.Join(", ", decision.Actions.Select(action => action.Name));
+                string list = string.Join(", ", DistinctActionChoices(decision.Actions).Select(action => $"{action.Name} ({ShortActionId(action)})"));
                 notice = $"Usage: {verb} <action> [target...]. Available: {list}.";
                 return false;
             }
 
             int actionIndex = 1;
-            choice = ResolveActionChoice(decision.Actions, words[actionIndex]);
+            int consumedWords = 1;
+            choice = ResolveActionPhrase(decision.Actions, words, actionIndex, out consumedWords, out string? ambiguityNotice);
+            if (ambiguityNotice is not null)
+            {
+                notice = ambiguityNotice;
+                return false;
+            }
+
             if (choice is null && words.Length >= 3)
             {
                 string? namedActor = ResolveCombatActor(session, combat, words[1], out _);
@@ -820,18 +883,23 @@ internal static class ConsoleCommands
                     }
 
                     actionIndex = 2;
-                    choice = ResolveActionChoice(decision.Actions, words[actionIndex]);
+                    choice = ResolveActionPhrase(decision.Actions, words, actionIndex, out consumedWords, out ambiguityNotice);
+                    if (ambiguityNotice is not null)
+                    {
+                        notice = ambiguityNotice;
+                        return false;
+                    }
                 }
             }
 
             if (choice is null)
             {
-                string list = string.Join(", ", decision.Actions.Select(action => $"{action.Name} ({ShortActionId(action)})"));
+                string list = string.Join(", ", DistinctActionChoices(decision.Actions).Select(action => $"{action.Name} ({ShortActionId(action)})"));
                 notice = $"'{words[actionIndex]}' is not a legal action now. Available: {list}.";
                 return false;
             }
 
-            targetArgs = words[(actionIndex + 1)..];
+            targetArgs = words[(actionIndex + consumedWords)..];
         }
 
         // Allow `act <move-action> <x,y>` or `act <move-action> <x> <y>` (including Blink/step actions).
@@ -964,26 +1032,130 @@ internal static class ConsoleCommands
         return null;
     }
 
-    private static CombatActionChoice? ResolveActionChoice(IReadOnlyList<CombatActionChoice> actions, string token)
+    private static bool IsOffensiveAction(CombatActionChoice action, int actorSide)
     {
-        CombatActionChoice? exact = actions.FirstOrDefault(choice => string.Equals(choice.Id, token, StringComparison.OrdinalIgnoreCase))
-            ?? actions.FirstOrDefault(choice => string.Equals(choice.ActionId, token, StringComparison.OrdinalIgnoreCase))
-            ?? actions.FirstOrDefault(choice => string.Equals(ShortActionId(choice), token, StringComparison.OrdinalIgnoreCase))
-            ?? actions.FirstOrDefault(choice => choice.SpellId is not null && (string.Equals(choice.SpellId, token, StringComparison.OrdinalIgnoreCase) || string.Equals(LocalId(choice.SpellId), token, StringComparison.OrdinalIgnoreCase)))
-            ?? actions.FirstOrDefault(choice => choice.ItemId is not null && (string.Equals(choice.ItemId, token, StringComparison.OrdinalIgnoreCase) || string.Equals(LocalId(choice.ItemId), token, StringComparison.OrdinalIgnoreCase)))
-            ?? actions.FirstOrDefault(choice => string.Equals(choice.Name, token, StringComparison.OrdinalIgnoreCase));
-        if (exact is not null)
+        if (action.TargetKind is "enemy" or "all_enemies" or "enemy_group")
         {
-            return exact;
+            return true;
         }
 
-        // Fall back to a unique case-insensitive substring match against display name or short ID (e.g. `act fireball` -> `Fireball Mixture`).
-        List<CombatActionChoice> partial = actions
-            .Where(choice => choice.Name.Contains(token, StringComparison.OrdinalIgnoreCase)
-                || ShortActionId(choice).Contains(token, StringComparison.OrdinalIgnoreCase)
-                || (choice.ItemId is not null && LocalId(choice.ItemId).Contains(token, StringComparison.OrdinalIgnoreCase)))
+        if (action.TargetKind is "self" or "ally" or "all_allies" or "ally_group")
+        {
+            return false;
+        }
+
+        return action.Targets.Any(target => target.Side != actorSide);
+    }
+
+    private static List<CombatActionChoice> DistinctActionChoices(IEnumerable<CombatActionChoice> actions)
+    {
+        return actions
+            .GroupBy(choice => (choice.Name, choice.ActionId, choice.ItemId, choice.SpellId))
+            .Select(group => group.First())
             .ToList();
-        return partial.Count == 1 ? partial[0] : null;
+    }
+
+    private static List<CombatActionChoice> PreferItemBacked(List<CombatActionChoice> choices)
+    {
+        if (choices.Count <= 1)
+        {
+            return choices;
+        }
+
+        List<CombatActionChoice> itemBacked = choices
+            .Where(choice => choice.IsEquipmentUse || choice.ItemId is not null)
+            .ToList();
+        return itemBacked.Count > 0 ? itemBacked : choices;
+    }
+
+    private static CombatActionChoice? ResolveActionPhrase(
+        IReadOnlyList<CombatActionChoice> actions,
+        string[] words,
+        int startIndex,
+        out int consumedWords,
+        out string? ambiguityNotice)
+    {
+        consumedWords = 1;
+        ambiguityNotice = null;
+        int maxEnd = words.Length;
+
+        // Try longest multi-word action name first (e.g. `act Scroll of Hold Person Shadow Crossbowman 1`).
+        string? firstAmbiguity = null;
+        for (int end = maxEnd; end > startIndex; end--)
+        {
+            string phrase = string.Join(' ', words[startIndex..end]);
+            CombatActionChoice? match = ResolveActionChoice(actions, phrase, out string? phraseAmbiguity);
+            if (match is not null)
+            {
+                consumedWords = end - startIndex;
+                return match;
+            }
+
+            if (phraseAmbiguity is not null && firstAmbiguity is null)
+            {
+                firstAmbiguity = phraseAmbiguity;
+            }
+        }
+
+        ambiguityNotice = firstAmbiguity;
+        return null;
+    }
+
+    private static CombatActionChoice? ResolveActionChoice(
+        IReadOnlyList<CombatActionChoice> actions,
+        string token,
+        out string? ambiguityNotice)
+    {
+        ambiguityNotice = null;
+
+        CombatActionChoice? exactById = actions.FirstOrDefault(choice => string.Equals(choice.Id, token, StringComparison.OrdinalIgnoreCase));
+        if (exactById is not null)
+        {
+            return exactById;
+        }
+
+        Func<CombatActionChoice, bool>[] exactMatchers =
+        [
+            choice => string.Equals(choice.Name, token, StringComparison.OrdinalIgnoreCase),
+            choice => string.Equals(choice.ActionId, token, StringComparison.OrdinalIgnoreCase),
+            choice => string.Equals(ShortActionId(choice), token, StringComparison.OrdinalIgnoreCase),
+            choice => choice.SpellId is not null && (string.Equals(choice.SpellId, token, StringComparison.OrdinalIgnoreCase) || string.Equals(LocalId(choice.SpellId), token, StringComparison.OrdinalIgnoreCase)),
+            choice => choice.ItemId is not null && (string.Equals(choice.ItemId, token, StringComparison.OrdinalIgnoreCase) || string.Equals(LocalId(choice.ItemId), token, StringComparison.OrdinalIgnoreCase)),
+        ];
+
+        foreach (Func<CombatActionChoice, bool> matcher in exactMatchers)
+        {
+            List<CombatActionChoice> distinct = PreferItemBacked(DistinctActionChoices(actions.Where(matcher)));
+            if (distinct.Count == 1)
+            {
+                return distinct[0];
+            }
+
+            if (distinct.Count > 1)
+            {
+                string options = string.Join(", ", distinct.Select(choice => $"{choice.Name} ({choice.Id})"));
+                ambiguityNotice = $"'{token}' matches multiple actions: {options}. Specify the full action/weapon name or exact choice ID.";
+                return null;
+            }
+        }
+
+        // Fall back to a unique case-insensitive substring match against display name or short ID (e.g. `act sunblade` or `act fireball`).
+        List<CombatActionChoice> partial = DistinctActionChoices(actions.Where(choice =>
+            choice.Name.Contains(token, StringComparison.OrdinalIgnoreCase)
+            || ShortActionId(choice).Contains(token, StringComparison.OrdinalIgnoreCase)
+            || (choice.ItemId is not null && LocalId(choice.ItemId).Contains(token, StringComparison.OrdinalIgnoreCase))));
+        if (partial.Count == 1)
+        {
+            return partial[0];
+        }
+
+        if (partial.Count > 1)
+        {
+            string options = string.Join(", ", partial.Select(choice => $"{choice.Name} ({choice.Id})"));
+            ambiguityNotice = $"'{token}' matches multiple actions: {options}. Specify a more specific name or exact choice ID.";
+        }
+
+        return null;
     }
 
     private static string? ResolveDecisionOption(IReadOnlyList<CombatDecisionOption> options, string token)

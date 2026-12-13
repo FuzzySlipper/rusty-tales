@@ -322,6 +322,20 @@ export function registerPlaytestCompact(pi: ExtensionAPI, options: PlaytestCompa
           `tools=${event.toolResults.length} pending=${pendingCompact !== null}`,
       );
     }
+    // Erase aborted tool-less spiral turns from context so the poisoned reasoning
+    // doesn't linger when the runner starts a fresh journal-anchor recovery turn.
+    if (event.outcome === "aborted" && event.toolResults.length === 0 && event.messageEntryId) {
+      return {
+        entries: [
+          ...event.entries,
+          {
+            type: "context_edit",
+            targetId: event.messageEntryId,
+            replacement: null,
+          },
+        ],
+      };
+    }
     if (event.outcome !== "completed") return;
 
     if (!initialPrompt) {

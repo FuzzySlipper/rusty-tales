@@ -52,6 +52,7 @@ import {
   applyPlanAction,
   buildDelegateTaskPrompt,
   buildStateFingerprint,
+  compactFightObservation,
   detectSemanticBoundary,
   evaluateDelegateGuard,
   extractLowestPartyHpPct,
@@ -1146,9 +1147,11 @@ export default function talesHarness(pi: ExtensionAPI): void {
     name: "tales_observe",
     label: "Observe Rusty Tales state",
     description:
-      "Read live game state from `tales live observe`. Omit `sections` for the default compact `summary` " +
-      "(screen, position, terrainMap, actors, objects, hud, party, menu/ask/shop, recent log, compact fight), " +
-      "or pass comma-separated sections such as `terrainMap,actors,objects`, `position,objects`, `packs`, `recipes`, `fight`, `journal`, or `all`.",
+      "Read live game state from `tales live observe`. Omit `sections` for the default compact `summary`, " +
+      "or pass comma-separated sections such as `terrainMap,actors,objects`, `position,objects`, `packs`, `recipes`, " +
+      "`fight` (auto-compacted: strips heavy BFS move path arrays while keeping all action IDs, targets, and reachable cells; " +
+      "use `fight_full` only if raw path trees are ever needed), `journal`, or `all`. " +
+      "Note: `[LIVE GAME STATE]` already refreshes compact combat actions, targets, and reachable cells every turn.",
     parameters: Type.Object({
       sections: Type.Optional(
         Type.String({
@@ -1158,7 +1161,12 @@ export default function talesHarness(pi: ExtensionAPI): void {
       ),
     }),
     async execute(_toolCallId, params) {
-      const res = bridge.observe(params.sections);
+      const rawSections = (params.sections || "").trim();
+      const wantsFullFight = /\bfight_full\b/i.test(rawSections);
+      const effectiveSections = wantsFullFight
+        ? rawSections.replace(/\bfight_full\b/gi, "fight")
+        : rawSections;
+      const res = bridge.observe(effectiveSections || undefined);
       if (!res.ok) {
         return {
           isError: true,
@@ -1167,8 +1175,9 @@ export default function talesHarness(pi: ExtensionAPI): void {
         };
       }
       updateTrackedState(res.observation);
+      const payload = wantsFullFight ? res.observation : compactFightObservation(res.observation);
       return {
-        content: [{ type: "text", text: JSON.stringify(res.observation, null, 2) }],
+        content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
         details: { ok: true, screen: res.observation?.screen ?? null },
       };
     },

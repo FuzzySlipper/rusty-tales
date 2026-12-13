@@ -140,6 +140,7 @@ Run options:
   --campaign <id>               Single-run campaign id (e.g. britannia-cover, qfg-cover, sample-crypt)
   --seed <n>                    Single-run deterministic seed (default: 7)
   --model <provider/id>         Strategist / solo Pi model spec
+  --thinking <level>            Optional reasoning effort passed to pi (off, minimal, low, medium, high)
   --delegate-model <prov/id>    Optional local tactical delegate model
   --goal <text>                 Optional goal override for single-run mode
   --instance <id>               Reuse an already-running rusty dev instance (otherwise starts & stops a dedicated one)
@@ -339,6 +340,7 @@ interface EvalSuiteRunSpec {
   campaign: string;
   seed: string | number;
   model: string;
+  thinking?: string;
   delegateModel?: string;
   goal?: string;
   autoParty?: boolean;
@@ -349,6 +351,7 @@ function cmdRun(argv: string[]): void {
   let campaign = "";
   let seed = "7";
   let model = "";
+  let thinking = "";
   let delegateModel = "";
   let goal = "";
   let instance = "";
@@ -363,6 +366,7 @@ function cmdRun(argv: string[]): void {
     else if (a === "--campaign") campaign = argv[++i] || "";
     else if (a === "--seed") seed = argv[++i] || "7";
     else if (a === "--model") model = argv[++i] || "";
+    else if (a === "--thinking") thinking = argv[++i] || "";
     else if (a === "--delegate-model") delegateModel = argv[++i] || "";
     else if (a === "--goal") goal = argv[++i] || "";
     else if (a === "--instance") instance = argv[++i] || "";
@@ -381,7 +385,7 @@ function cmdRun(argv: string[]): void {
     if (!campaign || !model) {
       throw new Error("run requires either --suite <suite.json> or --campaign <id> --model <provider/id>.");
     }
-    specs = [{ campaign, seed, model, delegateModel: delegateModel || undefined, goal: goal || undefined }];
+    specs = [{ campaign, seed, model, thinking: thinking || undefined, delegateModel: delegateModel || undefined, goal: goal || undefined }];
   }
 
   if (specs.length === 0) throw new Error("Suite has 0 runs.");
@@ -458,6 +462,9 @@ function cmdRun(argv: string[]): void {
         "--trace-out",
         traceFile,
       ];
+      if (spec.thinking) {
+        agentArgs.push("--thinking", spec.thinking);
+      }
       if (spec.delegateModel) {
         agentArgs.push("--delegate-model", spec.delegateModel);
       }

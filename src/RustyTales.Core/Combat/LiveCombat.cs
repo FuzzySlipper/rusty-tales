@@ -80,7 +80,8 @@ public sealed record CombatActionChoice(
     IReadOnlyList<CombatMoveChoice>? FreeMoves = null,
     decimal? Range = null,
     string? ItemId = null,
-    int? ItemCharges = null);
+    int? ItemCharges = null,
+    bool IsEquipmentUse = false);
 
 /// <summary>An action owned by the active actor that is currently unavailable (out of range, unaffordable, etc.).</summary>
 public sealed record CombatUnavailableAction(
