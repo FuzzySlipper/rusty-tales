@@ -803,17 +803,18 @@ public static partial class DefinitionReader
             bool hasCheck = value.TryGetProperty("check", out JsonElement check);
             bool hasTrack = value.TryGetProperty("track", out JsonElement track);
             bool hasDamageType = value.TryGetProperty("damage_type", out JsonElement damageType);
+            bool hasLocation = value.TryGetProperty("location", out JsonElement location);
             foreach (JsonProperty property in value.EnumerateObject())
             {
-                if (property.Name is not ("stat" or "check" or "track" or "damage_type" or "value" or "multiplier" or "against"))
+                if (property.Name is not ("stat" or "check" or "track" or "damage_type" or "location" or "value" or "multiplier" or "against"))
                 {
-                    Error("definition.unknown-field", $"{path}.{property.Name}", $"'{property.Name}' is not a modifier field. Fields: stat, check, track or damage_type, value, multiplier (for damage_type), and against (for check or damage_type).");
+                    Error("definition.unknown-field", $"{path}.{property.Name}", $"'{property.Name}' is not a modifier field. Fields: stat, check, track, damage_type or location, value, multiplier (for damage_type), and against (for check or damage_type).");
                 }
             }
 
-            if ((hasStat ? 1 : 0) + (hasCheck ? 1 : 0) + (hasTrack ? 1 : 0) + (hasDamageType ? 1 : 0) != 1)
+            if ((hasStat ? 1 : 0) + (hasCheck ? 1 : 0) + (hasTrack ? 1 : 0) + (hasDamageType ? 1 : 0) + (hasLocation ? 1 : 0) != 1)
             {
-                Error("definition.field-required", path, "A modifier needs exactly one of \"stat\" (a stat ID), \"check\" (a check reference), \"track\" (a track whose maximum it raises) or \"damage_type\" (a damage type tag or \"all\").");
+                Error("definition.field-required", path, "A modifier needs exactly one of \"stat\" (a stat ID), \"check\" (a check reference), \"track\" (a track whose maximum it raises), \"damage_type\" (a damage type tag or \"all\") or \"location\" (a hit location ID or \"all\").");
             }
             else if (hasStat)
             {
@@ -826,6 +827,17 @@ public static partial class DefinitionReader
             else if (hasTrack)
             {
                 ReadValue(track, new ReferenceKind("track"), $"{path}.track");
+            }
+            else if (hasLocation)
+            {
+                if (ExpectKind(location, JsonValueKind.String, $"{path}.location", new TextKind()))
+                {
+                    string locId = location.GetString()!;
+                    if (!DefinitionIds.IsValid(locId))
+                    {
+                        Error("definition.field-value", $"{path}.location", $"'{locId}' is not a valid hit location ID. Use {DefinitionIds.FormatDescription} (or \"all\").");
+                    }
+                }
             }
             else if (ExpectKind(damageType, JsonValueKind.String, $"{path}.damage_type", new TextKind()))
             {

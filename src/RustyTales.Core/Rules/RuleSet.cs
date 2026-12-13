@@ -100,6 +100,9 @@ public sealed class RuleSet : IDefinitionLookup
         ["depth"] = ExprType.Number,
         ["group"] = ExprType.Number,
         ["age"] = ExprType.Number,
+        ["equipped_weight"] = ExprType.Number,
+        ["pack_weight"] = ExprType.Number,
+        ["carried_weight"] = ExprType.Number,
     };
 
     /// <summary>Campaign variables by ID.</summary>

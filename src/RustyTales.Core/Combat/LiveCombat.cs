@@ -81,7 +81,8 @@ public sealed record CombatActionChoice(
     decimal? Range = null,
     string? ItemId = null,
     int? ItemCharges = null,
-    bool IsEquipmentUse = false);
+    bool IsEquipmentUse = false,
+    int? SwingCount = null);
 
 /// <summary>An action owned by the active actor that is currently unavailable (out of range, unaffordable, etc.).</summary>
 public sealed record CombatUnavailableAction(
@@ -321,7 +322,8 @@ public sealed record CombatantObservation(
     bool Summoned = false,
     IReadOnlyList<string>? Conditions = null,
     int Depth = 0,
-    (int X, int Y)? Board = null);
+    (int X, int Y)? Board = null,
+    IReadOnlyDictionary<string, decimal>? LocationDefense = null);
 
 /// <summary>A command submitted to the one live combat owner.</summary>
 public abstract record CombatCommand

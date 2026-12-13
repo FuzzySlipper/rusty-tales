@@ -92,6 +92,30 @@ public sealed record PortionFact(string Action, int Portion, int Count, string T
     public override string Describe() => $"{Action} {Portion} of {Count} goes to {Target}.";
 }
 
+/// <summary>One swing of a multi-swing action against the same chosen target.</summary>
+public sealed record SwingFact(string Who, string Action, int Swing, int Count, string Target) : CombatFact
+{
+    public override string Kind => "swing";
+
+    public override string Describe() => $"{Who}'s {Action} swing {Swing} of {Count} targets {Target}.";
+}
+
+/// <summary>Remaining swings of a multi-swing sequence were halted (for example because the target fell mid-sequence).</summary>
+public sealed record SwingStoppedFact(string Who, string Action, int Swing, int Count, string Target, string Reason) : CombatFact
+{
+    public override string Kind => "swing_stopped";
+
+    public override string Describe() => $"{Who}'s {Action} stops at swing {Swing} of {Count} ({Target}: {Reason}).";
+}
+
+/// <summary>Weighted hit location selected after a strike landed, with the defender's armor/defense at that location.</summary>
+public sealed record HitLocationFact(string Who, string Target, string LocationId, string LocationName, decimal Defense) : CombatFact
+{
+    public override string Kind => "hit_location";
+
+    public override string Describe() => $"{Who} strikes {Target}'s {LocationName} (defense {N(Defense)}).";
+}
+
 public sealed record CheckFact(string Who, string Check, CheckResult Result) : CombatFact
 {
     public override string Kind => "check";

@@ -259,15 +259,15 @@ public static partial class DefinitionTypes
         "A roll compared with a target number, such as an attack, a saving throw or a skill roll, giving an outcome tier. Roll high or roll under; tiers express criticals, degrees of success and specials.",
         [
             new("name", new TextKind(), true, "Display name."),
-            new("roll", Shared.CombatNumber, true, "The dice, for example \"1d20\", \"1d100\", \"3d6\" or \"roll_count(self.pool, 10, 8)\". Tiers read it as check.roll."),
-            new("bonus", Shared.CombatNumber, false, "Added to the roll, for example \"self.str_to_hit\". Modifiers for the check add too."),
+            new("roll", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Target | Roots.Combat | Roots.Hit), true, "The dice, for example \"1d20\", \"1d100\", \"3d6\" or \"roll_count(self.pool, 10, 8)\". Tiers read it as check.roll."),
+            new("bonus", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Target | Roots.Combat | Roots.Hit), false, "Added to the roll, for example \"self.str_to_hit\". Modifiers for the check add too."),
             new("skill", new StatKind(false), false, "The skill this check uses. A successful use marks it for a ruleset's improvement procedure."),
-            new("target", Shared.CombatNumber, true, "The number the total is compared with."),
+            new("target", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Target | Roots.Combat | Roots.Hit), true, "The number the total is compared with (may read hit.location and hit.defense in post-hit location checks)."),
             new("succeeds", new EnumKind(["at-least", "at-most"]), true, "Whether the total must be at least the target (roll high) or at most it (roll under)."),
             new("tiers", new ListKind(new ObjectKind(
             [
                 new("name", new TextKind(), true, "Tier name that actions branch on, for example \"critical\"."),
-                new("when", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Target | Roots.Check), true, "When this tier applies; may read check.roll, check.total, check.target and check.margin (how far the total beat the target)."),
+                new("when", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Target | Roots.Check | Roots.Hit), true, "When this tier applies; may read check.roll, check.total, check.target, check.margin and hit.location/hit.defense."),
             ])), false, "Outcome tiers in order; the first that applies wins, otherwise the outcome is \"success\" or \"failure\"."),
             new("post_roll", new ListKind(new ObjectKind(
             [

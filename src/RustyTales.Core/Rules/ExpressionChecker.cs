@@ -96,6 +96,7 @@ internal sealed class ExpressionChecker(
             "behavior" => Roots.Behavior,
             "gen" => Roots.Gen,
             "cell" => Roots.Cell,
+            "hit" => Roots.Hit,
             _ => Roots.None,
         };
         if (root == Roots.None)
@@ -117,6 +118,16 @@ internal sealed class ExpressionChecker(
         if (root == Roots.Cell)
         {
             return _genNames.CheckCell(path);
+        }
+
+        if (root == Roots.Hit)
+        {
+            return path.Name switch
+            {
+                "location" => ExprType.Text,
+                "defense" => ExprType.Number,
+                _ => throw new ExpressionException($"'hit.{path.Name}' is not a hit-location field. Fields: hit.location (text), hit.defense (number).", path.Column),
+            };
         }
 
         if (root == Roots.Use)
@@ -391,7 +402,7 @@ internal sealed class ExpressionChecker(
             return CheckEachClass(call, function);
         }
 
-        if (function.Name is "equipped" or "carried")
+        if (function.Name is "equipped" or "equipped_sum" or "carried")
         {
             return CheckEquipped(call, function);
         }
@@ -480,16 +491,17 @@ internal sealed class ExpressionChecker(
             throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
         }
 
-        Roots needed = function.Name == "equipped" ? Roots.Self : Roots.Campaign;
+        Roots needed = function.Name is "equipped" or "equipped_sum" ? Roots.Self : Roots.Campaign;
         if (!roots.HasFlag(needed))
         {
-            throw new ExpressionException(function.Name == "equipped"
-                ? "equipped() goes over self's equipment, but this field can't read self."
+            throw new ExpressionException(function.Name is "equipped" or "equipped_sum"
+                ? $"{function.Name}() goes over self's equipment, but this field can't read self."
                 : "carried() reads the party's items, but this field isn't a campaign expression.", call.Column);
         }
 
         ExpressionChecker inner = new(rules, module, roots | Roots.Item, useParameters, conditionValues, derivedType, isInferring, _behaviorParameters, _genNames);
-        Expect(inner.Check(call.Arguments[0]), ExprType.Boolean, call.Arguments[0].Column, $"{function.Name}()");
+        ExprType expected = function.Name == "equipped_sum" ? ExprType.Number : ExprType.Boolean;
+        Expect(inner.Check(call.Arguments[0]), expected, call.Arguments[0].Column, $"{function.Name}()");
         foreach ((Expr expr, CompiledTable table) in inner.Tables)
         {
             Tables[expr] = table;

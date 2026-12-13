@@ -47,6 +47,9 @@ public enum Roots
 
     /// <summary>cell.x, cell.terrain, cell.value.&lt;channel&gt;: the canvas cell a per-cell generator rule is looking at.</summary>
     Cell = 8192,
+
+    /// <summary>hit.location, hit.defense: the hit location rolled for a combat strike and the defender's defense there.</summary>
+    Hit = 16384,
 }
 
 /// <summary>An expression string. <see cref="Expected"/> null means any type (it is inferred).</summary>
@@ -124,6 +127,11 @@ public sealed record ExpressionKind(ExprType? Expected, Roots Roots) : FieldKind
         if (Roots.HasFlag(Roots.Cell))
         {
             roots.Add("cell");
+        }
+
+        if (Roots.HasFlag(Roots.Hit))
+        {
+            roots.Add("hit");
         }
 
         string reads = roots.Count == 0 ? "no reads" : "may read " + string.Join(", ", roots);

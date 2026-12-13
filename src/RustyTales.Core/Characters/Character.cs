@@ -341,6 +341,7 @@ public sealed class Character
 
         creature.Features.AddRange(Features);
         creature.Equipment.AddCopies(Equipment.Copies);
+        creature.PackWeight = Pack.Copies.Sum(copy => Creature.WeightOf(copy.Item));
         return creature;
     }
 

@@ -730,6 +730,15 @@ public sealed partial class CombatRunner
                 }
             }
 
+            if (use.Action.Json.TryGetProperty("swings", out _))
+            {
+                int? swingCount = PreviewSwingCount(actor, use, targets.FirstOrDefault());
+                if (swingCount is null || swingCount <= 0)
+                {
+                    continue;
+                }
+            }
+
             IReadOnlyDictionary<string, decimal>? spellCosts = null;
             bool spellUnavailable = !actor.CanUseItem(use);
             if (!spellUnavailable && use.Spell is Definition spell)
@@ -923,6 +932,12 @@ public sealed partial class CombatRunner
             return;
         }
 
+        if (action.Json.TryGetProperty("swings", out _))
+        {
+            ResolveSwings(actor, use, targets.FirstOrDefault());
+            return;
+        }
+
         for (int targetIndex = 0; targetIndex < targets.Count; targetIndex++)
         {
             Combatant target = targets[targetIndex];
@@ -1070,8 +1085,48 @@ public sealed partial class CombatRunner
     }
 
     /// <summary>
-    /// Resolves the action against one target: its reaction first, then the check and operations. Returns false if the actor fell to a reaction.
-    /// Every blow starts here (each target, each portion, each target left after an interrupt), so a blow cast through
+    /// Resolves N sequential swings of <paramref name="use"/> against the SAME chosen <paramref name="target"/>,
+    /// each with its own check, hit-location test, damage, and reactions. Stops immediately with a
+    /// <see cref="SwingStoppedFact"/> if the target is defeated mid-sequence (or the actor falls).
+    /// </summary>
+    private void ResolveSwings(Combatant actor, UseOption use, Combatant? target)
+    {
+        if (target is null)
+        {
+            return;
+        }
+
+        int count = (int)Math.Clamp(
+            decimal.Floor(Number(use.Action, "$.swings", new Scope(actor.Creature, target.Creature, use.Parameters))),
+            0,
+            int.MaxValue);
+        string targetKind = use.Action.Json.GetProperty("target").GetString()!;
+        for (int swing = 1; swing <= count; swing++)
+        {
+            if (target.Defeated && target != actor && targetKind != "fallen_ally")
+            {
+                Record(
+                    new SwingStoppedFact(actor.DisplayName, use.Name, swing, count, target.DisplayName, "target defeated"),
+                    subject: actor,
+                    targets: [target]);
+                return;
+            }
+
+            if (count > 1)
+            {
+                Record(new SwingFact(actor.DisplayName, use.Name, swing, count, target.DisplayName), subject: actor, targets: [target]);
+            }
+
+            if (!Resolve(actor, use, target))
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Resolves the action against one target: its reaction first, then the check, optional hit-location roll/check/branches, and operations. Returns false if the actor fell to a reaction.
+    /// Every blow starts here (each target, each portion, each swing, each target left after an interrupt), so a blow cast through
     /// the boards is cast here, against the board as it stands now: it lands on whoever stands in the way.
     /// </summary>
     private bool Resolve(Combatant actor, UseOption use, Combatant target)
@@ -1097,19 +1152,71 @@ public sealed partial class CombatRunner
             }
 
             Scope scope = new(actor.Creature, target.Creature, use.Parameters);
+            CheckResult? primaryResult = null;
             if (action.Json.TryGetProperty("check", out _))
             {
                 decimal extra = action.Json.TryGetProperty("check_bonus", out _) ? Number(action, "$.check_bonus", scope) : 0;
-                CheckResult result = MakeCheck(
+                decimal targetExtra = action.Json.TryGetProperty("check_target_bonus", out _) ? Number(action, "$.check_target_bonus", scope) : 0;
+                primaryResult = MakeCheck(
                     _rules.Reference(action, "$.check"),
                     actor,
                     target,
                     extra,
-                    new CheckOperationContext(action, "$.check", scope, actor, target, null, IsOperation: false));
-                if (action.Json.TryGetProperty("outcomes", out JsonElement outcomes)
-                    && outcomes.TryGetProperty(result.Tier, out JsonElement operations))
+                    new CheckOperationContext(action, "$.check", scope, actor, target, null, IsOperation: false),
+                    targetExtra);
+            }
+
+            HitLocationResult? hitLoc = TryRollHitLocation(action, actor, target, primaryResult);
+            if (hitLoc is not null)
+            {
+                scope = scope with { Hit = hitLoc };
+            }
+
+            if (primaryResult is not null
+                && action.Json.TryGetProperty("outcomes", out JsonElement outcomes)
+                && outcomes.TryGetProperty(primaryResult.Tier, out JsonElement operations))
+            {
+                RunOperations(action, operations, $"$.outcomes.{primaryResult.Tier}", scope with { Check = primaryResult }, actor, target);
+            }
+
+            // Post-hit location damage/penetration check & location-based damage branches!
+            bool runLocationBranch = hitLoc is not null || (!action.Json.TryGetProperty("check", out _) || primaryResult?.Success == true);
+            CheckResult? locCheckResult = null;
+            if (hitLoc is not null
+                && action.Json.TryGetProperty("hit_location", out JsonElement hlEl)
+                && hlEl.TryGetProperty("check", out _))
+            {
+                decimal locExtra = hlEl.TryGetProperty("check_bonus", out _) ? Number(action, "$.hit_location.check_bonus", scope) : 0;
+                decimal locTargetExtra = hlEl.TryGetProperty("check_target_bonus", out _) ? Number(action, "$.hit_location.check_target_bonus", scope) : 0;
+                locCheckResult = MakeCheck(
+                    _rules.Reference(action, "$.hit_location.check"),
+                    actor,
+                    target,
+                    locExtra,
+                    new CheckOperationContext(action, "$.hit_location.check", scope, actor, target, null, IsOperation: false),
+                    locTargetExtra,
+                    hitLoc);
+                if (hlEl.TryGetProperty("outcomes", out JsonElement hlOutcomes)
+                    && hlOutcomes.TryGetProperty(locCheckResult.Tier, out JsonElement hlOps))
                 {
-                    RunOperations(action, operations, $"$.outcomes.{result.Tier}", scope with { Check = result }, actor, target);
+                    RunOperations(action, hlOps, $"$.hit_location.outcomes.{locCheckResult.Tier}", scope with { Check = locCheckResult, Outer = primaryResult }, actor, target);
+                }
+
+                runLocationBranch = locCheckResult.Success;
+            }
+
+            if (runLocationBranch && action.Json.TryGetProperty("location_outcomes", out JsonElement locBranches))
+            {
+                string? branchKey = hitLoc is not null && locBranches.TryGetProperty(hitLoc.Id, out _)
+                    ? hitLoc.Id
+                    : locBranches.TryGetProperty("default", out _) ? "default" : null;
+                if (branchKey is not null)
+                {
+                    JsonElement branchOps = locBranches.GetProperty(branchKey);
+                    Scope branchScope = locCheckResult is not null
+                        ? scope with { Check = locCheckResult, Outer = primaryResult }
+                        : scope with { Check = primaryResult };
+                    RunOperations(action, branchOps, $"$.location_outcomes.{branchKey}", branchScope, actor, target);
                 }
             }
 
@@ -1126,15 +1233,103 @@ public sealed partial class CombatRunner
         }
     }
 
+    private HitLocationResult? TryRollHitLocation(Definition action, Combatant actor, Combatant target, CheckResult? primaryResult)
+    {
+        if (!_combat.Json.TryGetProperty("hit_locations", out JsonElement combatHl))
+        {
+            return null;
+        }
+
+        bool hasHlBlock = action.Json.TryGetProperty("hit_location", out JsonElement hlEl);
+        bool hasLocOutcomes = action.Json.TryGetProperty("location_outcomes", out _);
+        if (!hasHlBlock && !hasLocOutcomes)
+        {
+            return null;
+        }
+
+        if (hasHlBlock && hlEl.TryGetProperty("enabled", out JsonElement enabledEl) && !enabledEl.GetBoolean())
+        {
+            return null;
+        }
+
+        if (primaryResult is not null)
+        {
+            if (hasHlBlock && hlEl.TryGetProperty("when", out JsonElement whenEl))
+            {
+                bool matched = false;
+                foreach (JsonElement t in whenEl.EnumerateArray())
+                {
+                    if (string.Equals(t.GetString(), primaryResult.Tier, StringComparison.Ordinal))
+                    {
+                        matched = true;
+                        break;
+                    }
+                }
+
+                if (!matched)
+                {
+                    return null;
+                }
+            }
+            else if (!primaryResult.Success)
+            {
+                return null;
+            }
+        }
+
+        JsonElement locs = combatHl.GetProperty("locations");
+        Scope weightScope = new(actor.Creature, target.Creature);
+        List<(string Id, string Name, int Weight)> weighted = [];
+        int totalWeight = 0;
+        for (int i = 0; i < locs.GetArrayLength(); i++)
+        {
+            JsonElement loc = locs[i];
+            int weight = (int)Math.Max(0, decimal.Floor(Number(_combat, $"$.hit_locations.locations[{i}].weight", weightScope)));
+            if (weight <= 0)
+            {
+                continue;
+            }
+
+            weighted.Add((loc.GetProperty("id").GetString()!, loc.GetProperty("name").GetString()!, weight));
+            totalWeight += weight;
+        }
+
+        if (totalWeight <= 0)
+        {
+            return null;
+        }
+
+        int before = _dice.Rolls.Count;
+        int roll = (int)_dice.Roll(1, totalWeight);
+        int cursor = 0;
+        (string Id, string Name, int Weight) chosen = weighted[^1];
+        foreach ((string Id, string Name, int Weight) entry in weighted)
+        {
+            cursor += entry.Weight;
+            if (roll <= cursor)
+            {
+                chosen = entry;
+                break;
+            }
+        }
+
+        decimal defense = _evaluator.LocationDefense(target.Creature, _combat, chosen.Id);
+        HitLocationResult result = new(chosen.Id, chosen.Name, defense);
+        Record(new HitLocationFact(actor.DisplayName, target.DisplayName, chosen.Id, chosen.Name, defense), before, actor, [target]);
+        return result;
+    }
+
     private CheckResult MakeCheck(
         Definition check,
         Combatant by,
         Combatant against,
         decimal extra = 0,
-        CheckOperationContext? context = null)
+        CheckOperationContext? context = null,
+        decimal targetExtra = 0,
+        HitLocationResult? hit = null)
     {
         int before = _dice.Rolls.Count;
-        CheckResult result = Located(check, "$", () => _evaluator.Check(check, by.Creature, against.Creature, extra));
+        CheckResult result = Located(check, "$", () => _evaluator.Check(check, by.Creature, against.Creature, extra, targetExtra, hit));
         by.Creature.Rolled[check.Id] = by.Creature.Rolled.GetValueOrDefault(check.Id) + 1;
         Record(new CheckFact(by.DisplayName, check.Name, result), before, by, [against]);
         result = PostRoll(check, by, against, result, context);

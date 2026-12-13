@@ -31,4 +31,5 @@ public sealed record Modifier(
     CompiledExpression? Against = null,
     Definition? Track = null,
     string? DamageType = null,
-    CompiledExpression? Multiplier = null);
+    CompiledExpression? Multiplier = null,
+    string? Location = null);

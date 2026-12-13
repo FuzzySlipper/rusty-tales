@@ -185,7 +185,8 @@ public sealed partial class CombatRunner
                     ? null
                     : member.Creature.Conditions.Select(condition => condition.QualifiedId).ToList(),
                 member.Depth,
-                member.Board)).ToList(),
+                member.Board,
+                _evaluator.AllLocationDefenses(member.Creature, _combat))).ToList(),
             _lastBehaviorTrace is null || !CollectBehaviorTraces ? null : _lastBehaviorTrace) with
         {
             BehaviorTraces = CollectBehaviorTraces ? _behaviorTraces.ToArray() : [],
@@ -917,6 +918,14 @@ public sealed partial class CombatRunner
             : null;
     }
 
+    private int? PreviewSwingCount(Combatant actor, UseOption use, Combatant? target)
+    {
+        decimal? count = PreviewNumber(use.Action, "$.swings", new Scope(actor.Creature, target?.Creature, use.Parameters));
+        return count is decimal known
+            ? (int)Math.Clamp(decimal.Floor(known), 0, int.MaxValue)
+            : null;
+    }
+
     private CombatCommandResult Refused(string reason) => CombatCommandResult.Refused(reason, Observe());
 
     private CombatCommandResult AcceptedCommittedSpellPrice(
@@ -967,6 +976,9 @@ public sealed partial class CombatRunner
             bool isPureMove = IsPureMoveAction(use.Action);
             List<CombatMoveChoice>? freeMoves = isPureMove ? FreeMoveChoices(actor, use, preview: true) : null;
             decimal? range = PreviewRange(actor, use);
+            int? swingCount = use.Action.Json.TryGetProperty("swings", out _)
+                ? PreviewSwingCount(actor, use, candidates.FirstOrDefault())
+                : null;
 
             includedUses.Add(index);
             actions.Add(new CombatActionChoice(
@@ -986,7 +998,8 @@ public sealed partial class CombatRunner
                 range,
                 use.Item?.QualifiedId,
                 actor.ItemCharges(use),
-                use.FromItem is not null));
+                use.FromItem is not null,
+                swingCount));
         }
 
         // Also offer affordable pure move actions (Stride / Move / Close) for free

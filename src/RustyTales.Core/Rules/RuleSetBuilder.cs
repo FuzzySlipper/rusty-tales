@@ -525,6 +525,10 @@ public sealed partial class RuleSetBuilder
                 {
                     list.Add(new Modifier(null, null, value!, path, Track: track));
                 }
+                else if (modifier.TryGetProperty("location", out JsonElement locEl))
+                {
+                    list.Add(new Modifier(null, null, value!, path, Location: locEl.GetString()!));
+                }
                 else if (_rules.References.TryGetValue((definition, $"{path}.check"), out Definition? check))
                 {
                     _rules.TryExpression(definition, $"{path}.against", out CompiledExpression? against);

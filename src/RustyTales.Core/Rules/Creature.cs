@@ -68,6 +68,21 @@ public sealed class Creature
     /// <summary>Character age in years (0 when unset); read as self.age / target.age.</summary>
     public int Age { get; set; }
 
+    /// <summary>Total weight of unequipped pack items carried by this creature (0 for monsters or empty packs); read as self.pack_weight.</summary>
+    public decimal PackWeight { get; set; }
+
+    /// <summary>Total weight of equipped items on this creature; read as self.equipped_weight.</summary>
+    public decimal EquippedWeight => Equipment.Copies.Sum(copy => WeightOf(copy.Item));
+
+    /// <summary>Total carried weight (equipped + pack); read as self.carried_weight.</summary>
+    public decimal CarriedWeight => EquippedWeight + PackWeight;
+
+    /// <summary>Reads an item definition's authored weight (0 when absent).</summary>
+    public static decimal WeightOf(Definition item) =>
+        item.Json.TryGetProperty("weight", out JsonElement w) && w.ValueKind == JsonValueKind.Number
+            ? w.GetDecimal()
+            : 0m;
+
     /// <summary>How many classes a character advances in (self.classes); without a value, its number of classes.</summary>
     public int? AdvancingClasses { get; set; }
 
@@ -241,6 +256,17 @@ public sealed class Creature
                     else
                     {
                         errors.Add($"{at} must be a nonnegative whole number.");
+                    }
+
+                    break;
+                case "pack_weight":
+                    if (property.Value.ValueKind == JsonValueKind.Number && property.Value.TryGetDecimal(out decimal pw) && pw >= 0)
+                    {
+                        creature.PackWeight = pw;
+                    }
+                    else
+                    {
+                        errors.Add($"{at} must be a nonnegative number.");
                     }
 
                     break;

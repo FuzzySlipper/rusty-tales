@@ -29,6 +29,9 @@ public sealed record CheckResult(decimal Roll, decimal Bonus, decimal Modifier, 
 /// <param name="AlliesNear">How many of self's allies still fighting (not self) stand within 1 cell of target.</param>
 public sealed record CombatMoment(int Round, bool SurpriseRound, Func<Creature, Creature, decimal> Distance, Func<Creature, decimal> Nearest, Func<Creature, Creature, bool> Sight, Func<Creature, Creature, decimal> AlliesNear);
 
+/// <summary>The hit location rolled for a combat strike and the defender's armor/defense there.</summary>
+public sealed record HitLocationResult(string Id, string Name, decimal Defense);
+
 public sealed record Scope(
     Creature? Self,
     Creature? Target,
@@ -48,7 +51,8 @@ public sealed record Scope(
     long? CampaignSteps = null,
     decimal? CampaignDays = null,
     IEnumerable<Creature>? PartyMembers = null,
-    Kernel.Generation.GenScope? Gen = null);
+    Kernel.Generation.GenScope? Gen = null,
+    HitLocationResult? Hit = null);
 
 /// <summary>
 /// Evaluates checked expressions against creatures. Dice need a
@@ -134,23 +138,24 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
     }
 
     /// <param name="extra">Added to the modifiers by whatever makes the check, such as an action's check_bonus (a range penalty, a charge).</param>
-    public CheckResult Check(Definition check, Creature self, Creature? target, decimal extra = 0)
+    public CheckResult Check(Definition check, Creature self, Creature? target, decimal extra = 0, decimal targetExtra = 0, HitLocationResult? hit = null)
     {
-        decimal roll = Roll(check, self, target);
-        return CheckWithRoll(check, self, target, roll, extra);
+        decimal roll = Roll(check, self, target, hit);
+        return CheckWithRoll(check, self, target, roll, extra, targetOverride: null, targetExtra, hit);
     }
 
     /// <summary>Makes the dice roll for a check without resolving its target or result.</summary>
-    public decimal Roll(Definition check, Creature self, Creature? target)
+    public decimal Roll(Definition check, Creature self, Creature? target, HitLocationResult? hit = null)
     {
-        return Evaluate(rules.Expression(check, "$.roll"), self, target).Number;
+        return Evaluate(rules.Expression(check, "$.roll"), new Scope(self, target, Hit: hit)).Number;
     }
 
     /// <summary>Resolves a check using a roll already made, such as a post-roll bonus.</summary>
-    public CheckResult CheckWithRoll(Definition check, Creature self, Creature? target, decimal roll, decimal extra = 0, decimal? targetOverride = null)
+    public CheckResult CheckWithRoll(Definition check, Creature self, Creature? target, decimal roll, decimal extra = 0, decimal? targetOverride = null, decimal targetExtra = 0, HitLocationResult? hit = null)
     {
+        Scope checkScope = new(self, target, Hit: hit);
         decimal bonus = rules.TryExpression(check, "$.bonus", out CompiledExpression? bonusExpression)
-            ? Evaluate(bonusExpression!, self, target).Number
+            ? Evaluate(bonusExpression!, checkScope).Number
             : 0;
         decimal modifier = extra;
         foreach (Definition source in self.ModifierSources())
@@ -166,12 +171,12 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             }
         }
 
-        decimal needed = targetOverride ?? Evaluate(rules.Expression(check, "$.target"), self, target).Number;
-        return ResolveCheck(check, self, target, roll, bonus, modifier, needed);
+        decimal needed = targetOverride ?? Add(Evaluate(rules.Expression(check, "$.target"), checkScope).Number, targetExtra, 1);
+        return ResolveCheck(check, self, target, roll, bonus, modifier, needed, hit);
     }
 
     /// <summary>Classifies a check from components already resolved, such as a post-roll result.</summary>
-    public CheckResult ResolveCheck(Definition check, Creature self, Creature? target, decimal roll, decimal bonus, decimal modifier, decimal needed)
+    public CheckResult ResolveCheck(Definition check, Creature self, Creature? target, decimal roll, decimal bonus, decimal modifier, decimal needed, HitLocationResult? hit = null)
     {
         decimal total = Add(Add(roll, bonus, 1), modifier, 1);
         bool atLeast = check.Json.GetProperty("succeeds").GetString() == "at-least";
@@ -184,7 +189,7 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             foreach (JsonElement tier in tiers.EnumerateArray())
             {
                 CompiledExpression when = rules.Expression(check, $"$.tiers[{index}].when");
-                if (Evaluate(when, new Scope(self, target, null, result)).Boolean)
+                if (Evaluate(when, new Scope(self, target, null, result, Hit: hit)).Boolean)
                 {
                     return result with { Tier = tier.GetProperty("name").GetString()! };
                 }
@@ -369,6 +374,78 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
         return Math.Max(0, adjusted);
     }
 
+    /// <summary>
+    /// Computes <paramref name="defender"/>'s armor/defense value for hit location <paramref name="locationId"/>
+    /// in <paramref name="combat"/>: monster <c>location_defense</c> override or location <c>defense</c>
+    /// expression or <c>hit_locations.default_defense</c> (else 0), plus matching <c>location</c> (and <c>"all"</c>)
+    /// modifiers from equipment, conditions, race, classes, features, and monster.
+    /// </summary>
+    public decimal LocationDefense(Creature defender, Definition combat, string locationId)
+    {
+        decimal total = 0m;
+        if (defender.Monster is not null
+            && rules.TryExpression(defender.Monster, $"$.location_defense.{locationId}", out CompiledExpression? monsterDef))
+        {
+            total = Evaluate(monsterDef!, defender, null).Number;
+        }
+        else if (combat.Json.TryGetProperty("hit_locations", out JsonElement hl))
+        {
+            bool found = false;
+            JsonElement locs = hl.GetProperty("locations");
+            for (int i = 0; i < locs.GetArrayLength(); i++)
+            {
+                if (string.Equals(locs[i].GetProperty("id").GetString(), locationId, StringComparison.Ordinal))
+                {
+                    if (rules.TryExpression(combat, $"$.hit_locations.locations[{i}].defense", out CompiledExpression? locDef))
+                    {
+                        total = Evaluate(locDef!, defender, null).Number;
+                        found = true;
+                    }
+
+                    break;
+                }
+            }
+
+            if (!found && rules.TryExpression(combat, "$.hit_locations.default_defense", out CompiledExpression? defaultDef))
+            {
+                total = Evaluate(defaultDef!, defender, null).Number;
+            }
+        }
+
+        foreach (Definition source in defender.ModifierSources())
+        {
+            foreach (Modifier modifier in rules.ModifiersOf(source))
+            {
+                if (modifier.Location is string targetLoc
+                    && (string.Equals(targetLoc, locationId, StringComparison.Ordinal) || targetLoc == "all")
+                    && modifier.Value is not null)
+                {
+                    total = Add(total, Evaluate(modifier.Value, ModifierScope(defender, source)).Number, 1);
+                }
+            }
+        }
+
+        return total;
+    }
+
+    /// <summary>Returns every declared hit location's defense for <paramref name="defender"/>, or null when <paramref name="combat"/> defines no hit locations.</summary>
+    public IReadOnlyDictionary<string, decimal>? AllLocationDefenses(Creature defender, Definition combat)
+    {
+        if (!combat.Json.TryGetProperty("hit_locations", out JsonElement hl))
+        {
+            return null;
+        }
+
+        Dictionary<string, decimal> result = new(StringComparer.Ordinal);
+        foreach (JsonElement loc in hl.GetProperty("locations").EnumerateArray())
+        {
+            string id = loc.GetProperty("id").GetString()!;
+            result[id] = LocationDefense(defender, combat, id);
+        }
+
+        return result;
+    }
+
     /// <summary>The track's maximum for the creature, or null when neither the creature nor the track gives one.</summary>
     public decimal? KnownTrackMax(Creature creature, Definition track)
     {
@@ -446,6 +523,12 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 return Value.Of(creature.Group);
             case "age":
                 return Value.Of(creature.Age);
+            case "equipped_weight":
+                return Value.Of(creature.EquippedWeight);
+            case "pack_weight":
+                return Value.Of(creature.PackWeight);
+            case "carried_weight":
+                return Value.Of(creature.CarriedWeight);
             case "class":
                 return creature.Class is not null
                     ? Value.Of(creature.Class.Id)
@@ -561,6 +644,16 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 }
 
                 return Value.Of(classLevel);
+            }
+
+            if (path.Root == "hit")
+            {
+                return path.Name switch
+                {
+                    "location" => Value.Of(scope.Hit?.Id ?? string.Empty),
+                    "defense" => Value.Of(scope.Hit?.Defense ?? 0m),
+                    _ => throw new ExpressionException($"hit.{path.Name} has no value here.", path.Column),
+                };
             }
 
             if (path.Root == "combat")
@@ -764,6 +857,18 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 Creature self = scope.Self ?? throw new ExpressionException("equipped() needs a self creature, but none was given.", call.Column);
                 int count = self.Equipment.Copies.Count(item => new Run(evaluator, expression, scope with { Item = item }).Evaluate(call.Arguments[0]).Boolean);
                 return Value.Of(count);
+            }
+
+            if (call.Function == "equipped_sum")
+            {
+                Creature self = scope.Self ?? throw new ExpressionException("equipped_sum() needs a self creature, but none was given.", call.Column);
+                decimal total = 0m;
+                foreach (Characters.ItemCopy item in self.Equipment.Copies)
+                {
+                    total = Add(total, new Run(evaluator, expression, scope with { Item = item }).Evaluate(call.Arguments[0]).Number, call.Column);
+                }
+
+                return Value.Of(total);
             }
 
             if (call.Function == "carried")

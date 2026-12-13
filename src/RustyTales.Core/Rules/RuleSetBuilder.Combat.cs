@@ -124,6 +124,32 @@ public sealed partial class RuleSetBuilder
                     }
                 }
             }
+
+            if (combat.Json.TryGetProperty("hit_locations", out JsonElement hitLocations))
+            {
+                JsonElement locs = hitLocations.GetProperty("locations");
+                if (locs.GetArrayLength() == 0)
+                {
+                    Error(combat, "combat.hit-locations", "$.hit_locations.locations", "hit_locations.locations needs at least one hit location.");
+                }
+
+                HashSet<string> locIds = new(StringComparer.Ordinal);
+                int locIndex = 0;
+                foreach (JsonElement loc in locs.EnumerateArray())
+                {
+                    string locId = loc.GetProperty("id").GetString()!;
+                    if (!DefinitionIds.IsValid(locId) || locId is "all" or "default")
+                    {
+                        Error(combat, "combat.hit-locations", $"$.hit_locations.locations[{locIndex}].id", $"'{locId}' is not a valid hit location ID (use {DefinitionIds.FormatDescription}, other than \"all\" or \"default\").");
+                    }
+                    else if (!locIds.Add(locId))
+                    {
+                        Error(combat, "combat.hit-locations", $"$.hit_locations.locations[{locIndex}].id", $"Duplicate hit location ID '{locId}'.");
+                    }
+
+                    locIndex++;
+                }
+            }
         }
 
         HashSet<string> budget = _rules.OfType(DefinitionTypes.Combat)
@@ -192,6 +218,19 @@ public sealed partial class RuleSetBuilder
                 Error(action, "action.portions", "$.portions", "Portions go to one target at a time; a self or whole-side action can't divide its effect. Use a target of enemy, ally, hurt_ally or fallen_ally.");
             }
 
+            if (action.Json.TryGetProperty("swings", out _))
+            {
+                if (action.Json.TryGetProperty("portions", out _))
+                {
+                    Error(action, "action.swings", "$.swings", "An action cannot declare both \"swings\" and \"portions\"; use \"swings\" for repeated strikes on one target or \"portions\" to distribute across targets.");
+                }
+
+                if (action.Json.GetProperty("target").GetString() is "all_enemies" or "all_allies" or "enemy_group" or "ally_group")
+                {
+                    Error(action, "action.swings", "$.swings", "Swings strike one chosen target repeatedly; use a single-target kind (enemy, ally, hurt_ally, fallen_ally or self).");
+                }
+            }
+
             bool hasCheck = action.Json.TryGetProperty("check", out _);
             if (action.Json.TryGetProperty("outcomes", out JsonElement outcomes))
             {
@@ -210,7 +249,28 @@ public sealed partial class RuleSetBuilder
                 Error(action, "action.check-bonus", "$.check_bonus", "check_bonus adds to the action's check, but it has none. Add \"check\", or give the bonus to a check operation's \"bonus\".");
             }
 
-            if (!hasCheck && !action.Json.TryGetProperty("always", out _))
+            if (!hasCheck && action.Json.TryGetProperty("check_target_bonus", out _))
+            {
+                Error(action, "action.check-bonus", "$.check_target_bonus", "check_target_bonus adjusts the action's check target, but it has none. Add \"check\".");
+            }
+
+            if (action.Json.TryGetProperty("hit_location", out JsonElement hitLocation))
+            {
+                if (hitLocation.TryGetProperty("check", out _))
+                {
+                    if (hitLocation.TryGetProperty("outcomes", out JsonElement locCheckOutcomes)
+                        && _rules.References.TryGetValue((action, "$.hit_location.check"), out Definition? locCheck))
+                    {
+                        CheckOutcomes(action, locCheck, locCheckOutcomes, "$.hit_location.outcomes");
+                    }
+                }
+                else if (hitLocation.TryGetProperty("outcomes", out _))
+                {
+                    Error(action, "action.hit-location", "$.hit_location.outcomes", "hit_location.outcomes needs hit_location.check; use location_outcomes to branch directly by location.");
+                }
+            }
+
+            if (!hasCheck && !action.Json.TryGetProperty("always", out _) && !action.Json.TryGetProperty("location_outcomes", out _) && !action.Json.TryGetProperty("hit_location", out _))
             {
                 Error(action, "action.outcomes", "$", "An action needs \"always\" operations, or a \"check\" with \"outcomes\"; otherwise it does nothing.");
             }
@@ -224,6 +284,7 @@ public sealed partial class RuleSetBuilder
             CheckActionLegalityExpression(action, "valid_target", "target legality");
             CheckActionLegalityExpression(action, "range", "range");
             CheckActionLegalityExpression(action, "portions", "portion count");
+            CheckActionLegalityExpression(action, "swings", "swing count");
 
             WalkOperations(action, action.Json, "$");
         }
