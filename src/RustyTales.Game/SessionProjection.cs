@@ -708,6 +708,25 @@ internal static partial class SessionProjection
                         ["cost"] = entry.Value.Cost,
                     }).ToArray()),
                 ["triggers"] = CombatFieldTriggers(pending),
+                ["effects"] = new JsonArray(observation.ActiveFields.Select(effect => (JsonNode)new JsonObject
+                {
+                    ["id"] = effect.Id,
+                    ["kind"] = effect.Kind,
+                    ["name"] = effect.Name,
+                    ["ownerId"] = effect.OwnerId,
+                    ["ownerSide"] = effect.OwnerSide,
+                    ["remainingRounds"] = effect.RemainingRounds,
+                    ["blocksMovement"] = effect.BlocksMovement,
+                    ["blocksSight"] = effect.BlocksSight,
+                    ["affects"] = effect.Affects,
+                    ["color"] = effect.Color,
+                    ["fx"] = effect.Fx,
+                    ["cells"] = new JsonArray(effect.Cells.Select(cell => (JsonNode)new JsonObject
+                    {
+                        ["x"] = cell.X,
+                        ["y"] = cell.Y,
+                    }).ToArray()),
+                }).ToArray()),
             },
             ["camera"] = new JsonObject
             {

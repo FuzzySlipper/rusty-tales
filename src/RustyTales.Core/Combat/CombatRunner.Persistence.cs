@@ -46,6 +46,8 @@ public sealed partial class CombatRunner
             OpenedCells = _openedCells.ToList(),
             TriggerVariables = _triggerVariableChanges.ToList(),
             TriggerEventIds = _triggerEventIds.ToList(),
+            NextFieldSequence = _nextFieldSequence,
+            ActiveFields = CaptureActiveFields(),
             RandomScope = _dice.RandomScope,
             NextRandomKey = _dice.NextRandomKey,
             Facts = _facts.Select(fact => new CombatFactState(fact.Kind, fact.Describe(), fact.Rolls, fact.SubjectIds, fact.TargetIds)).ToList(),
@@ -209,6 +211,7 @@ public sealed partial class CombatRunner
         _triggerVariableChanges.AddRange(state.TriggerVariables);
         _triggerEventIds.Clear();
         _triggerEventIds.AddRange(state.TriggerEventIds);
+        RestoreActiveFields(state);
         _pendingDecision = state.PendingDecision;
         _activeActor = FindSaved(members, state.ActiveActorId);
         _turn = _activeActor;

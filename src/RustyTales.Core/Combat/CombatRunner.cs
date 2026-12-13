@@ -601,6 +601,11 @@ public sealed partial class CombatRunner
             }
         }
 
+        if (!downed && !combatant.Defeated)
+        {
+            TriggerCellFieldsOnTurnEnd(combatant);
+        }
+
         CountDown(combatant, atStart: false);
         combatant.AppliedThisTurn.Clear();
         CheckDefeated(combatant);
@@ -1762,6 +1767,18 @@ public sealed partial class CombatRunner
                     Record(new LevelAlteredFact(who.DisplayName, applied, newLevel), before, actor, [who]);
                 }
 
+                break;
+            }
+
+            case "place_field":
+            {
+                ApplyPlaceField(owner, operation, path, scope, actor, who, before);
+                break;
+            }
+
+            case "dispel_field":
+            {
+                ApplyDispelField(owner, operation, path, scope, actor, who, before);
                 break;
             }
 

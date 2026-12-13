@@ -33,6 +33,8 @@ public sealed class CombatField : IGridTopology
     public const char Open = '.';
 
     private readonly Dictionary<Cell, Terrain> _terrain;
+    private readonly HashSet<Cell> _fieldBlockedCells = [];
+    private readonly HashSet<Cell> _fieldOpaqueCells = [];
 
     private CombatField(Definition combat, Definition? encounter, int width, int height, bool zones, bool diagonal, Dictionary<Cell, Terrain> terrain)
     {
@@ -83,6 +85,13 @@ public sealed class CombatField : IGridTopology
             {
                 field.OpenCell(cell);
             }
+        }
+
+        if (field is not null && pending.Continuation?.ActiveFields is { Count: > 0 } activeFields)
+        {
+            field.SetFieldBlockers(
+                activeFields.Where(effect => effect.BlocksMovement).SelectMany(effect => effect.Cells),
+                activeFields.Where(effect => effect.BlocksSight).SelectMany(effect => effect.Cells));
         }
 
         return field;
@@ -240,8 +249,24 @@ public sealed class CombatField : IGridTopology
 
     public bool Contains(GridCell cell) => Contains((Cell)cell);
 
+    /// <summary>Updates dynamic cell blockers contributed by active persistent combat fields.</summary>
+    public void SetFieldBlockers(IEnumerable<Cell> impassable, IEnumerable<Cell> opaque)
+    {
+        _fieldBlockedCells.Clear();
+        foreach (Cell cell in impassable)
+        {
+            _fieldBlockedCells.Add(cell);
+        }
+
+        _fieldOpaqueCells.Clear();
+        foreach (Cell cell in opaque)
+        {
+            _fieldOpaqueCells.Add(cell);
+        }
+    }
+
     /// <summary>Whether a creature can stand in the cell.</summary>
-    public bool Passable(Cell cell) => !_terrain.TryGetValue(cell, out Terrain? terrain) || terrain.Passable;
+    public bool Passable(Cell cell) => (!_terrain.TryGetValue(cell, out Terrain? terrain) || terrain.Passable) && !_fieldBlockedCells.Contains(cell);
 
     /// <summary>The movement it takes to enter the cell: 1 on open ground.</summary>
     public int Cost(Cell cell) => _terrain.TryGetValue(cell, out Terrain? terrain) ? terrain.Cost : 1;
@@ -253,9 +278,12 @@ public sealed class CombatField : IGridTopology
             return new CellTraits(Passable: false, MoveCost: 1, BlocksSight: true, IsDoor: false, Label: null);
         }
 
-        return _terrain.TryGetValue(cell, out Terrain? terrain)
-            ? new CellTraits(terrain.Passable, terrain.Cost, terrain.BlocksSight, IsDoor: false, Label: terrain.Name)
-            : new CellTraits(Passable: true, MoveCost: 1, BlocksSight: false, IsDoor: false, Label: null);
+        Cell gridCell = (Cell)cell;
+        bool fieldBlocked = _fieldBlockedCells.Contains(gridCell);
+        bool fieldOpaque = _fieldOpaqueCells.Contains(gridCell);
+        return _terrain.TryGetValue(gridCell, out Terrain? terrain)
+            ? new CellTraits(terrain.Passable && !fieldBlocked, terrain.Cost, terrain.BlocksSight || fieldOpaque, IsDoor: false, Label: terrain.Name)
+            : new CellTraits(Passable: !fieldBlocked, MoveCost: 1, BlocksSight: fieldOpaque, IsDoor: false, Label: null);
     }
 
     public bool CanStep(GridCell from, GridCell to)
@@ -288,7 +316,7 @@ public sealed class CombatField : IGridTopology
     /// </summary>
     public bool CanSee(Cell from, Cell to)
     {
-        if (!_terrain.Values.Any(terrain => terrain.BlocksSight))
+        if (_fieldOpaqueCells.Count == 0 && !_terrain.Values.Any(terrain => terrain.BlocksSight))
         {
             return true;
         }

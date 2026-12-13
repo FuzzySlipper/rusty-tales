@@ -209,7 +209,44 @@ public static class OperationTypes
         ],
         """{ "op": "journal_entry", "category": "milestone", "title": "Gate Opened", "text": "Unsealed the eastern watchtower." }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage];
+    public static DefinitionType PlaceField { get; } = new(
+        "place_field",
+        "Places a persistent hazard or barrier field on one or more cells of the combat grid for a number of rounds. Affects combatants entering, starting a round in, or starting/ending their turn in covered cells, and may block movement or line of sight.",
+        [
+            new("kind", new TextKind(), true, "Author-defined field kind identifier (for example \"fire\", \"poison\", \"sleep\", \"energy\")."),
+            new("name", new TextKind(), false, "Optional display name for combat logs and UI; defaults to kind."),
+            new("rounds", new ExpressionKind(ExprType.Number, ActionRoots), true, "How many full subsequent rounds the field persists (whole number >= 1)."),
+            new("at", new EnumKind(["target", "self"]), false, "Which combatant's cell anchors the field: \"target\" (the default) or \"self\"."),
+            new("radius", new ExpressionKind(ExprType.Number, ActionRoots), false, "Grid radius around the anchor cell (default 0 for the anchor cell only)."),
+            new("shape", new EnumKind(["square", "cross", "line"]), false, "Area shape around the anchor cell: \"square\" (Chebyshev, the default), \"cross\" (Manhattan), or \"line\" (perpendicular/straight line of 2*radius+1 cells)."),
+            new("cells", new ListKind(new ListKind(new IntegerKind())), false, "Optional explicit relative [dx, dy] offsets from the anchor cell, replacing radius/shape."),
+            new("blocks_movement", new BooleanKind(), false, "Whether the field blocks combatants from moving into its cells (default false)."),
+            new("blocks_sight", new BooleanKind(), false, "Whether the field blocks line of sight through its cells (default false)."),
+            new("affects", new EnumKind(["all", "enemies", "allies"]), false, "Which combatants relative to the caster's side are affected: \"all\" (the default), \"enemies\", or \"allies\"."),
+            new("replace", new BooleanKind(), false, "Whether placing this field clears overlapping cells of earlier fields (default true)."),
+            new("apply_on_place", new BooleanKind(), false, "Whether on_enter operations also trigger immediately on standing occupants when placed (default false)."),
+            new("on_enter", new ListKind(new OperationKind(ActionRoots)), false, "Combat operations run when a matching combatant enters a covered cell (target is the entering combatant)."),
+            new("on_round_start", new ListKind(new OperationKind(ActionRoots)), false, "Combat operations run at the start of each round on matching standing combatants in covered cells."),
+            new("on_turn_start", new ListKind(new OperationKind(ActionRoots)), false, "Combat operations run at the start of a matching combatant's turn while standing in a covered cell."),
+            new("on_turn_end", new ListKind(new OperationKind(ActionRoots)), false, "Combat operations run at the end of a matching combatant's turn while standing in a covered cell."),
+            new("color", new TextKind(), false, "Optional CSS hex color hint for tactical overlay rendering (for example \"#ff6622\")."),
+            new("fx", new TextKind(), false, "Optional visual FX cue ID."),
+        ],
+        """{ "op": "place_field", "kind": "fire", "name": "Fire Field", "rounds": "3", "radius": "1", "on_enter": [ { "op": "damage", "amount": "1d6", "damage_type": "fire" } ], "on_round_start": [ { "op": "damage", "amount": "1d6", "damage_type": "fire" } ] }""");
+
+    public static DefinitionType DispelField { get; } = new(
+        "dispel_field",
+        "Removes persistent combat fields matching optional kind, area, and owner-side filters. Succeeds cleanly as a no-op when no matching field is present.",
+        [
+            new("kind", new TextKind(), false, "Optional field kind to remove; without it, removes fields of any kind."),
+            new("at", new EnumKind(["target", "self"]), false, "Anchor combatant for area dispels: \"target\" (the default) or \"self\"."),
+            new("radius", new ExpressionKind(ExprType.Number, ActionRoots), false, "Chebyshev radius around the anchor cell to clear (default 0). Ignored when all is true."),
+            new("all", new BooleanKind(), false, "When true, clears matching fields across the entire battlefield (default false)."),
+            new("owner_side", new EnumKind(["any", "enemy", "ally"]), false, "Optional filter by the field owner's side relative to the caster: \"any\" (the default), \"enemy\", or \"ally\"."),
+        ],
+        """{ "op": "dispel_field", "radius": "2" }""");
+
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

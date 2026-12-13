@@ -582,9 +582,65 @@ internal sealed class FightSave(StateReadContext context)
         }
 
         ValidateCombatants(continuation.Combatants, $"{root}.Combatants");
+        ValidateActiveFields(continuation.ActiveFields, participantIds, $"{root}.ActiveFields");
         ValidateBehaviorContinuation(continuation, participantIds, root);
         ValidateDecision(continuation.PendingDecision, participantIds, $"{root}.PendingDecision");
         ValidateContinuationFrames(continuation, participantIds, root);
+    }
+
+    private void ValidateActiveFields(IReadOnlyList<ActiveCellFieldState>? fields, IReadOnlySet<string> participantIds, string at)
+    {
+        if (fields is null)
+        {
+            return;
+        }
+
+        for (int index = 0; index < fields.Count; index++)
+        {
+            ActiveCellFieldState? field = fields[index];
+            string fieldAt = $"{at}[{index}]";
+            if (field is null)
+            {
+                Error(fieldAt, "An active combat field must be an object.");
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(field.Id))
+            {
+                Error($"{fieldAt}.Id", "An active combat field must have an Id.");
+            }
+
+            if (string.IsNullOrWhiteSpace(field.Kind))
+            {
+                Error($"{fieldAt}.Kind", "An active combat field must have a Kind.");
+            }
+
+            if (field.RemainingRounds < 1)
+            {
+                Error($"{fieldAt}.RemainingRounds", "RemainingRounds must be at least 1.");
+            }
+
+            if (field.OwnerSide is not (0 or 1))
+            {
+                Error($"{fieldAt}.OwnerSide", "OwnerSide must be 0 or 1.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(field.OwnerId))
+            {
+                KnownParticipant(field.OwnerId, $"{fieldAt}.OwnerId", participantIds);
+            }
+
+            if (field.Cells is null || field.Cells.Count == 0)
+            {
+                Error($"{fieldAt}.Cells", "An active combat field must cover at least one cell.");
+            }
+
+            if (string.IsNullOrWhiteSpace(field.SourceDefinitionId)
+                || !_rules.Definitions.Any(definition => definition.QualifiedId == field.SourceDefinitionId))
+            {
+                Error($"{fieldAt}.SourceDefinitionId", $"Unknown field source definition '{field.SourceDefinitionId}'.");
+            }
+        }
     }
 
     private void ValidateFactStates(IReadOnlyList<CombatFactState>? facts, string at)

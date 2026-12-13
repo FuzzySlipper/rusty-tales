@@ -1660,7 +1660,8 @@ public sealed partial class CombatRunner
             movement.Steps++;
             movement.PendingStep = null;
             movement.EnemyIndex = 0;
-            if (CheckFieldTriggers(movement.Actor, step) && !movement.Away)
+            bool stoppedByField = TriggerCellFieldsOnEnter(movement.Actor, step);
+            if (CheckFieldTriggers(movement.Actor, step) && !movement.Away && !stoppedByField)
             {
                 movement.ToGoal = CostsToReach(
                     movement.Actor,
@@ -1668,6 +1669,11 @@ public sealed partial class CombatRunner
                     movement.Target.Creature.Position!.Value,
                     movement.Within,
                     movement.Blocked);
+            }
+
+            if (stoppedByField)
+            {
+                break;
             }
         }
 
@@ -1732,7 +1738,12 @@ public sealed partial class CombatRunner
             movement.PendingStep = null;
             movement.SelectedIndex++;
             movement.EnemyIndex = 0;
+            bool stoppedByField = TriggerCellFieldsOnEnter(movement.Actor, step);
             CheckFieldTriggers(movement.Actor, step);
+            if (stoppedByField)
+            {
+                break;
+            }
         }
 
         if (movement.Steps > 0)

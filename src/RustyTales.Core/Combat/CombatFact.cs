@@ -311,6 +311,66 @@ public sealed record FieldTriggerFact(
     }
 }
 
+/// <summary>A persistent combat field was placed on one or more grid cells.</summary>
+public sealed record CellFieldPlacedFact(
+    string Actor,
+    string FieldId,
+    string FieldKind,
+    string FieldName,
+    int Rounds,
+    IReadOnlyList<Cell> Cells) : CombatFact
+{
+    public override string Kind => "field_placed";
+
+    public override string Describe()
+    {
+        string cells = string.Join(", ", Cells.Select(cell => $"({cell.X},{cell.Y})"));
+        return $"{Actor} places {FieldName} at {cells} for {Rounds} round{(Rounds == 1 ? "" : "s")}.";
+    }
+}
+
+/// <summary>A persistent combat field triggered its effect on a combatant.</summary>
+public sealed record CellFieldTriggeredFact(
+    string Who,
+    string FieldId,
+    string FieldKind,
+    string FieldName,
+    Cell At,
+    string Trigger) : CombatFact
+{
+    public override string Kind => "field_triggered";
+
+    public override string Describe() => $"{Who} is affected by {FieldName} at ({At.X},{At.Y}) ({Trigger}).";
+}
+
+/// <summary>A dispel_field operation cleared persistent combat fields (or found none to clear).</summary>
+public sealed record CellFieldDispelledFact(
+    string Actor,
+    IReadOnlyList<string> FieldNames,
+    IReadOnlyList<Cell> ClearedCells) : CombatFact
+{
+    public override string Kind => "field_dispelled";
+
+    public override string Describe()
+    {
+        if (ClearedCells.Count == 0)
+        {
+            return $"{Actor} attempts to dispel fields, but none are present.";
+        }
+
+        string names = string.Join(", ", FieldNames.Distinct(StringComparer.Ordinal));
+        return $"{Actor} dispels {names} across {ClearedCells.Count} cell{(ClearedCells.Count == 1 ? "" : "s")}.";
+    }
+}
+
+/// <summary>A persistent combat field expired after its duration elapsed.</summary>
+public sealed record CellFieldExpiredFact(string FieldId, string FieldKind, string FieldName) : CombatFact
+{
+    public override string Kind => "field_expired";
+
+    public override string Describe() => $"{FieldName} fades away.";
+}
+
 public sealed record EndFact(string? Winner, int Rounds) : CombatFact
 {
     public override string Kind => "end";

@@ -378,6 +378,14 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
 
     const field = fight.field;
     const terrainByKey = new Map((field?.terrain ?? []).map((t) => [`${t.x},${t.y}`, t]));
+    const effectsByKey = new Map();
+    for (const eff of field?.effects ?? []) {
+      for (const cell of eff.cells ?? []) {
+        const key = `${cell.x},${cell.y}`;
+        if (!effectsByKey.has(key)) effectsByKey.set(key, []);
+        effectsByKey.get(key).push(eff);
+      }
+    }
     const memberByCell = new Map();
     for (const m of members) {
       if (!m.defeated && !m.escaped && m.position) {
@@ -452,6 +460,7 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
           const pts = cellPolygonPoints(x, y);
           if (!pts) continue;
           const terrain = terrainByKey.get(key) ?? null;
+          const cellEffects = effectsByKey.get(key) ?? [];
           const occupant = memberByCell.get(key) ?? null;
           const isActorCell = actor?.position && actor.position.x === x && actor.position.y === y;
           const moveOption = isMoveMode ? freeMoveMap.get(key) ?? null : null;
@@ -471,18 +480,37 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
             else cls += ' gb-grid-dim';
           }
 
-          const poly = svgEl('polygon', {
+          const polyAttrs = {
             points: pts,
             class: cls,
             'data-grid-x': x,
             'data-grid-y': y,
-          });
+          };
+          if (cellEffects.length > 0) {
+            const topEffect = cellEffects[cellEffects.length - 1];
+            polyAttrs['data-field-kind'] = topEffect.kind;
+            if (topEffect.color) {
+              polyAttrs.style = `fill: ${topEffect.color}; fill-opacity: 0.28; stroke: ${topEffect.color};`;
+            }
+          }
+          const poly = svgEl('polygon', polyAttrs);
+          const titleParts = [];
           if (terrain) {
             const notes = [];
             if (!terrain.passable) notes.push('impassable');
             else if (terrain.cost > 1) notes.push(`rough ground (cost ${terrain.cost})`);
             if (terrain.blocksSight) notes.push('blocks sight');
-            poly.append(svgEl('title', {}, notes.length ? `${terrain.name} — ${notes.join(', ')}` : terrain.name));
+            titleParts.push(notes.length ? `${terrain.name} — ${notes.join(', ')}` : terrain.name);
+          }
+          for (const eff of cellEffects) {
+            const flags = [];
+            if (eff.blocksMovement) flags.push('impassable');
+            if (eff.blocksSight) flags.push('blocks sight');
+            const detail = `${eff.remainingRounds} round${eff.remainingRounds === 1 ? '' : 's'}${flags.length ? `, ${flags.join(', ')}` : ''}`;
+            titleParts.push(`${eff.name} (${detail})`);
+          }
+          if (titleParts.length > 0) {
+            poly.append(svgEl('title', {}, titleParts.join(' · ')));
           }
 
           if (isMoveMode) {

@@ -191,6 +191,7 @@ public sealed partial class CombatRunner
         {
             BehaviorTraces = CollectBehaviorTraces ? _behaviorTraces.ToArray() : [],
             OpenedCells = _openedCells.ToArray(),
+            ActiveFields = ObserveActiveFields(),
         };
     }
 
@@ -1659,6 +1660,7 @@ public sealed partial class CombatRunner
         _round++;
         SetCombatMoment(_round);
         Record(new RoundFact(_round));
+        TriggerCellFieldsOnRoundStart();
         if (RolledByRound)
         {
             foreach (Combatant member in Everyone)
@@ -1754,6 +1756,13 @@ public sealed partial class CombatRunner
                     return;
                 }
             }
+        }
+
+        TriggerCellFieldsOnTurnStart(actor);
+        if (actor.Defeated)
+        {
+            FinishCurrentTurn();
+            return;
         }
 
         if (ShouldFlee(actor))
@@ -1904,6 +1913,7 @@ public sealed partial class CombatRunner
     private void FinishRound()
     {
         RunDownedTurnsForLiveRound();
+        TickCellFieldsAtRoundEnd();
         _roundOpen = false;
         _order = ElectiveInitiative ? [] : _order;
         _tookTurns.Clear();

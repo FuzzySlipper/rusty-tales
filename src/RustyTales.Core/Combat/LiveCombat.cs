@@ -285,7 +285,44 @@ public sealed record CombatObservation(
 
     /// <summary>Terrain cells cleared into open ground by encounter floor triggers.</summary>
     public IReadOnlyList<Cell> OpenedCells { get; init; } = [];
+
+    /// <summary>Active persistent combat fields placed on grid cells.</summary>
+    public IReadOnlyList<CellFieldObservation> ActiveFields { get; init; } = [];
 }
+
+/// <summary>Read-only projection of one active persistent combat field on the tactical grid.</summary>
+public sealed record CellFieldObservation(
+    string Id,
+    string Kind,
+    string Name,
+    string OwnerId,
+    int OwnerSide,
+    int RemainingRounds,
+    IReadOnlyList<Cell> Cells,
+    bool BlocksMovement,
+    bool BlocksSight,
+    string Affects,
+    string? Color = null,
+    string? Fx = null);
+
+/// <summary>Serializable snapshot of one active persistent combat field.</summary>
+public sealed record ActiveCellFieldState(
+    string Id,
+    string Kind,
+    string Name,
+    string OwnerId,
+    int OwnerSide,
+    int RemainingRounds,
+    int PlacedRound,
+    IReadOnlyList<Cell> Cells,
+    bool BlocksMovement,
+    bool BlocksSight,
+    string Affects,
+    string SourceDefinitionId,
+    string OperationPath,
+    string? UseId = null,
+    string? Color = null,
+    string? Fx = null);
 
 /// <summary>A primitive transcript entry retained across a combat continuation.</summary>
 public sealed record CombatFactState(
@@ -503,6 +540,12 @@ public sealed class CombatContinuationState
 
     /// <summary>Qualified event IDs queued by encounter floor triggers to run after combat.</summary>
     public List<string> TriggerEventIds { get; set; } = [];
+
+    /// <summary>Next deterministic sequence number for persistent combat field IDs.</summary>
+    public int NextFieldSequence { get; set; }
+
+    /// <summary>Active persistent combat fields currently on the battlefield.</summary>
+    public List<ActiveCellFieldState> ActiveFields { get; set; } = [];
 
     public List<CombatantState> Combatants { get; set; } = [];
 
