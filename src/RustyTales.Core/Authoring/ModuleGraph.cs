@@ -917,7 +917,9 @@ public static class ModuleGraphBuilder
                 }
                 foreach (CellInfo cell in area.Cells.Values)
                 {
-                    if (cell.EventId is not null && allWalkable.Contains((cell.X, cell.Y)))
+                    if (cell.EventId is not null
+                        && (allWalkable.Contains((cell.X, cell.Y))
+                            || IsTilemapInteractableFromAdjacent(area, cell, allWalkable)))
                     {
                         if (reachableEvents.Add(cell.EventId))
                         {
@@ -1268,7 +1270,10 @@ public static class ModuleGraphBuilder
 
                     if (hasCampaign && areaReachable && info?.EventId is not null)
                     {
-                        if (reachability == "unreachable")
+                        if (reachability == "unreachable"
+                            && !IsTilemapInteractableFromAdjacent(area, info, openCells)
+                            && !IsTilemapInteractableFromAdjacent(area, info, lockedCells)
+                            && !IsTilemapInteractableFromAdjacent(area, info, secretCells))
                         {
                             issues.Add(new GraphIssue(
                                 "warning",
@@ -2071,6 +2076,7 @@ public static class ModuleGraphBuilder
                 string? evtSummary = evtDef is not null && evtKind is not null ? SummarizeEvent(rules, evtDef, evtKind) : null;
                 string? facing = TryString(cellEl, "facing");
                 string? when = TryString(cellEl, "when");
+                bool interact = cellEl.TryGetProperty("interact", out JsonElement interactEl) && interactEl.GetBoolean();
                 bool once = cellEl.TryGetProperty("once", out JsonElement onceEl) && onceEl.GetBoolean();
                 string? backdrop = TryRef(rules, areaDef, $"$.cells[{idx}].backdrop")?.QualifiedId;
                 string? propSprite = TryRef(rules, areaDef, $"$.cells[{idx}].prop.sprite")?.QualifiedId;
@@ -2088,7 +2094,7 @@ public static class ModuleGraphBuilder
                     cellTriggers.Add(new GraphEventTrigger("cell", areaDef.QualifiedId, x, y, null, facing, once));
                 }
 
-                cells[(x, y)] = new CellInfo(x, y, TryString(cellEl, "zone"), evtDef?.QualifiedId, evtKind, evtSummary, facing, once, backdrop, propSprite, propHidden, darkness, antimagic, spinner, when, propWhen, prefabId, prefabState, prefabVar);
+                cells[(x, y)] = new CellInfo(x, y, TryString(cellEl, "zone"), evtDef?.QualifiedId, evtKind, evtSummary, facing, once, backdrop, propSprite, propHidden, darkness, antimagic, spinner, when, propWhen, prefabId, prefabState, prefabVar, interact);
                 idx++;
             }
         }
@@ -2616,7 +2622,35 @@ public static class ModuleGraphBuilder
 
     private sealed record DoorInfo(string Id, int X, int Y, Facing Facing, bool Locked, string? KeyItem, string? PickCheck, string? ForceCheck, string? UnlockEvent);
 
-    private sealed record CellInfo(int X, int Y, string? Zone, string? EventId, string? EventKind, string? EventSummary, string? Facing, bool Once, string? Backdrop, string? PropSprite, string? PropHidden, bool Darkness, bool Antimagic, bool Spinner, string? When = null, string? PropWhen = null, string? PrefabId = null, string? PrefabState = null, string? PrefabVar = null);
+    private static bool IsTilemapInteractableFromAdjacent(
+        AreaAnalysis area,
+        CellInfo cell,
+        IReadOnlySet<(int X, int Y)> reachableCells)
+    {
+        if (area.ResolvedTilemap is null || !cell.Interact)
+        {
+            return false;
+        }
+
+        if (cell.Facing is not null && Facings.TryParse(cell.Facing, out Facing requiredFacing))
+        {
+            (int ax, int ay) = area.Map.StepFrom(cell.X, cell.Y, Facings.Turn(requiredFacing, 2));
+            return area.Map.Contains(ax, ay) && reachableCells.Contains((ax, ay));
+        }
+
+        foreach (Facing dir in new[] { Facing.North, Facing.East, Facing.South, Facing.West })
+        {
+            (int ax, int ay) = area.Map.StepFrom(cell.X, cell.Y, dir);
+            if (area.Map.Contains(ax, ay) && reachableCells.Contains((ax, ay)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private sealed record CellInfo(int X, int Y, string? Zone, string? EventId, string? EventKind, string? EventSummary, string? Facing, bool Once, string? Backdrop, string? PropSprite, string? PropHidden, bool Darkness, bool Antimagic, bool Spinner, string? When = null, string? PropWhen = null, string? PrefabId = null, string? PrefabState = null, string? PrefabVar = null, bool Interact = false);
 
     private sealed record AreaExitInfo(Facing Side, string TargetAreaId, string? EntryName);
 

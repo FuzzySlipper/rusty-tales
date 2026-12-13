@@ -131,18 +131,25 @@ public sealed class ResolvedTileLayer
 /// </summary>
 public sealed class ResolvedTilemap : IGridTopology
 {
+    private static readonly IReadOnlyDictionary<(int X, int Y), string> EmptyCellPassableWhenPaths =
+        new Dictionary<(int X, int Y), string>();
+
     public ResolvedTilemap(
         TilesetDefinition tileset,
         int width,
         int height,
         double? zoom,
-        IReadOnlyList<ResolvedTileLayer> layers)
+        IReadOnlyList<ResolvedTileLayer> layers,
+        IReadOnlyDictionary<(int X, int Y), string>? cellPassableWhenPaths = null)
     {
         Tileset = tileset;
         Width = width;
         Height = height;
         Zoom = zoom;
         Layers = layers;
+        CellPassableWhenPaths = cellPassableWhenPaths is { Count: > 0 }
+            ? cellPassableWhenPaths
+            : EmptyCellPassableWhenPaths;
     }
 
     public TilesetDefinition Tileset { get; }
@@ -156,6 +163,12 @@ public sealed class ResolvedTilemap : IGridTopology
     public double? Zoom { get; }
 
     public IReadOnlyList<ResolvedTileLayer> Layers { get; }
+
+    /// <summary>Per-cell <c>area.cells[].passable_when</c> expression paths keyed by cell coordinate.</summary>
+    public IReadOnlyDictionary<(int X, int Y), string> CellPassableWhenPaths { get; }
+
+    /// <summary>True when either the tileset has a glyph-level <c>passable_when</c> or this area has per-cell <c>passable_when</c> overrides.</summary>
+    public bool HasConditionalPassability => Tileset.HasConditionalPassability || CellPassableWhenPaths.Count > 0;
 
     public bool Contains(GridCell cell) => cell.X >= 0 && cell.Y >= 0 && cell.X < Width && cell.Y < Height;
 
@@ -262,6 +275,11 @@ public sealed class ResolvedTilemap : IGridTopology
             return false;
         }
 
+        if (CellPassableWhenPaths.ContainsKey((x, y)))
+        {
+            return true;
+        }
+
         for (int i = 0; i < Layers.Count; i++)
         {
             ResolvedTile tile = Layers[i].At(x, y);
@@ -358,7 +376,11 @@ public static class AutoTiler
         return map;
     }
 
-    public static ResolvedTilemap Resolve(TilesetDefinition tileset, IReadOnlyList<IReadOnlyList<string>> layers, double? zoom)
+    public static ResolvedTilemap Resolve(
+        TilesetDefinition tileset,
+        IReadOnlyList<IReadOnlyList<string>> layers,
+        double? zoom,
+        IReadOnlyDictionary<(int X, int Y), string>? cellPassableWhenPaths = null)
     {
         int height = layers.Count > 0 ? layers[0].Count : 0;
         int width = height > 0 ? layers[0][0].Length : 0;
@@ -388,7 +410,7 @@ public static class AutoTiler
             resolvedLayers.Add(new ResolvedTileLayer(width, height, rows.ToList(), cells));
         }
 
-        return new ResolvedTilemap(tileset, width, height, zoom, resolvedLayers);
+        return new ResolvedTilemap(tileset, width, height, zoom, resolvedLayers, cellPassableWhenPaths);
     }
 
     /// <summary>Computes the frame index and bitmask for a single cell given a 3×3 neighborhood predicate.</summary>

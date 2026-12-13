@@ -410,7 +410,8 @@ public sealed partial class RuleSetBuilder
                 }
             }
 
-            if (CheckTilemap(area, tilemapEl, "$.tilemap", expectedW, expectedH) is Campaigns.ResolvedTilemap resolved)
+            IReadOnlyDictionary<(int X, int Y), string>? cellPassableWhenPaths = ReadCellPassableWhenPaths(area);
+            if (CheckTilemap(area, tilemapEl, "$.tilemap", expectedW, expectedH, cellPassableWhenPaths) is Campaigns.ResolvedTilemap resolved)
             {
                 _rules.AreaTilemaps[area] = resolved;
                 if (!area.Json.TryGetProperty("map", out _))
@@ -748,7 +749,37 @@ public sealed partial class RuleSetBuilder
         }
     }
 
-    private Campaigns.ResolvedTilemap? CheckTilemap(Definition owner, JsonElement tilemapEl, string path, int? expectedWidth, int? expectedHeight)
+    private static IReadOnlyDictionary<(int X, int Y), string>? ReadCellPassableWhenPaths(Definition area)
+    {
+        if (!area.Json.TryGetProperty("cells", out JsonElement cellsEl))
+        {
+            return null;
+        }
+
+        Dictionary<(int X, int Y), string>? paths = null;
+        int index = 0;
+        foreach (JsonElement cell in cellsEl.EnumerateArray())
+        {
+            if (cell.TryGetProperty("passable_when", out _))
+            {
+                JsonElement at = cell.GetProperty("at");
+                paths ??= [];
+                paths[(at[0].GetInt32(), at[1].GetInt32())] = $"$.cells[{index}].passable_when";
+            }
+
+            index++;
+        }
+
+        return paths;
+    }
+
+    private Campaigns.ResolvedTilemap? CheckTilemap(
+        Definition owner,
+        JsonElement tilemapEl,
+        string path,
+        int? expectedWidth,
+        int? expectedHeight,
+        IReadOnlyDictionary<(int X, int Y), string>? cellPassableWhenPaths = null)
     {
         if (!_rules.References.TryGetValue((owner, $"{path}.tileset"), out Definition? tilesetDef)
             || !_rules.Tilesets.TryGetValue(tilesetDef, out Campaigns.TilesetDefinition? tileset))
@@ -847,7 +878,7 @@ public sealed partial class RuleSetBuilder
             }
         }
 
-        return valid ? Campaigns.AutoTiler.Resolve(tileset, layers, zoom) : null;
+        return valid ? Campaigns.AutoTiler.Resolve(tileset, layers, zoom, cellPassableWhenPaths) : null;
     }
 
     /// <summary>An audio asset's file is one the Engine decodes, and it has no picture fields.</summary>

@@ -524,6 +524,13 @@ public sealed class Lighting(CampaignRunner runner)
             return true;
         }
 
+        if (tilemap is not null
+            && tilemap.CellPassableWhenPaths.TryGetValue((x, y), out string? cellPassableWhenPath)
+            && runner.IsTrue(area, cellPassableWhenPath))
+        {
+            return false;
+        }
+
         return tilemap is not null && tilemap.TraitsAt(new GridCell(x, y)).BlocksSight;
     }
 

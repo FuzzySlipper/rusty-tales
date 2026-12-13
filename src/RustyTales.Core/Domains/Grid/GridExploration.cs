@@ -99,12 +99,13 @@ public sealed class GridExploration(CampaignRunner runner)
         {
             if (edge == Edge.Wall
                 && Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? blockedTilemap)
-                && blockedTilemap.Tileset.HasConditionalPassability)
+                && blockedTilemap.HasConditionalPassability)
             {
                 (int bx, int by) = map.StepFrom(State.X, State.Y, direction);
                 if (map.Contains(bx, by)
                     && !IsTilemapCellPassable(area, blockedTilemap, bx, by, out TileGlyph? blockingGlyph)
-                    && blockingGlyph?.PassableWhenPath is not null)
+                    && blockingGlyph is not null
+                    && (blockingGlyph.PassableWhenPath is not null || blockedTilemap.CellPassableWhenPaths.ContainsKey((bx, by))))
                 {
                     facts.Add(new RefusedFact($"the {blockingGlyph.Name} blocks the way {Facings.Name(direction)}."));
                     return;
@@ -135,10 +136,11 @@ public sealed class GridExploration(CampaignRunner runner)
 
         if (area.Json.TryGetProperty("map", out _)
             && Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? hybridTilemap)
-            && (hybridTilemap.Tileset.HasConditionalPassability || State.HasOpenedCellsIn(area) || State.HasClosedCellsIn(area))
+            && (hybridTilemap.HasConditionalPassability || State.HasOpenedCellsIn(area) || State.HasClosedCellsIn(area))
             && !IsTilemapCellPassable(area, hybridTilemap, x, y, out TileGlyph? hybridBlocker))
         {
-            facts.Add(new RefusedFact(hybridBlocker?.PassableWhenPath is not null
+            facts.Add(new RefusedFact(hybridBlocker is not null
+                && (hybridBlocker.PassableWhenPath is not null || hybridTilemap.CellPassableWhenPaths.ContainsKey((x, y)))
                 ? $"the {hybridBlocker.Name} blocks the way {Facings.Name(direction)}."
                 : $"a wall blocks the way {Facings.Name(direction)}."));
             return;
@@ -244,10 +246,15 @@ public sealed class GridExploration(CampaignRunner runner)
     internal bool IsTilemapCellConditional(Definition area, int x, int y)
     {
         if (!Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap)
-            || !tilemap.Tileset.HasConditionalPassability
+            || !tilemap.HasConditionalPassability
             || x < 0 || y < 0 || x >= tilemap.Width || y >= tilemap.Height)
         {
             return false;
+        }
+
+        if (tilemap.CellPassableWhenPaths.ContainsKey((x, y)))
+        {
+            return true;
         }
 
         for (int i = 0; i < tilemap.Layers.Count; i++)
@@ -272,6 +279,11 @@ public sealed class GridExploration(CampaignRunner runner)
         if (x < 0 || y < 0 || x >= tilemap.Width || y >= tilemap.Height)
         {
             return false;
+        }
+
+        if (tilemap.CellPassableWhenPaths.TryGetValue((x, y), out string? cellPassableWhenPath))
+        {
+            return runner.IsTrue(area, cellPassableWhenPath);
         }
 
         for (int i = 0; i < tilemap.Layers.Count; i++)
@@ -306,22 +318,24 @@ public sealed class GridExploration(CampaignRunner runner)
         string cellKey = State.CellKey(area, x, y);
         if (State.ClosedCells.Contains(cellKey))
         {
-            for (int i = tilemap.Layers.Count - 1; i >= 0; i--)
-            {
-                ResolvedTile tile = tilemap.Layers[i].At(x, y);
-                if (tile.Frame >= 0 && tilemap.Tileset.Tiles.TryGetValue(tile.Glyph, out TileGlyph? glyph))
-                {
-                    blockingGlyph = glyph;
-                    break;
-                }
-            }
-
+            blockingGlyph = Lighting.TopTileGlyphAt(tilemap, x, y);
             return false;
         }
 
         if (State.OpenedCells.Contains(cellKey))
         {
             return true;
+        }
+
+        if (tilemap.CellPassableWhenPaths.TryGetValue((x, y), out string? cellPassableWhenPath))
+        {
+            if (runner.IsTrue(area, cellPassableWhenPath))
+            {
+                return true;
+            }
+
+            blockingGlyph = Lighting.TopTileGlyphAt(tilemap, x, y);
+            return false;
         }
 
         for (int i = 0; i < tilemap.Layers.Count; i++)
@@ -942,7 +956,7 @@ public sealed class GridExploration(CampaignRunner runner)
     {
         if (!area.Json.TryGetProperty("map", out _)
             && Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap)
-            && (tilemap.Tileset.HasConditionalPassability || State.HasOpenedCellsIn(area) || State.HasClosedCellsIn(area)))
+            && (tilemap.HasConditionalPassability || State.HasOpenedCellsIn(area) || State.HasClosedCellsIn(area)))
         {
             bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
             (bool openN, bool openE, bool openS, bool openW) = AutoTiler.ExitBordersOf(area);
