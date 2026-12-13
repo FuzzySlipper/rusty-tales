@@ -2,6 +2,7 @@ using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
 using RustyTales.Sdk;
 using RustyTales.Sdk.Presentation;
@@ -20,6 +21,15 @@ public sealed class MeshKitDomain : ITalesDomain
 {
     /// <summary>The area renderer kind.</summary>
     public const string Kind = "mesh_kit";
+
+    public static ObjectKind PieceLightFieldKind { get; } = new(
+    [
+        new("offset", new ListKind(new NumberKind(), 3), true, "Light offset [x, y, z] in piece-local kit metres before scaling by 1 / cell_size and rotating by the piece's placement yaw."),
+        new("color", new TextKind(), false, "Point light colour as #rgb or #rrggbb. Defaults to #ffbb77."),
+        new("intensity", new NumberKind(), false, "Point light intensity (>= 0; defaults to 1.5)."),
+        new("range", new NumberKind(), false, "Point light attenuation radius in world cells (> 0; defaults to 3.5)."),
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional campaign/area guard expression; the light emits only while true."),
+    ]);
 
     public static ObjectKind AreaMeshKitFieldKind { get; } = new(
     [
@@ -73,6 +83,8 @@ public sealed class MeshKitDomain : ITalesDomain
                 new("offset", new ListKind(new NumberKind(), 3), false, "Optional [x, y, z] local offset in kit metres before scaling by 1 / cell_size. Defaults to [0, 0, 0]."),
                 new("yaw", new NumberKind(), false, "Optional base clockwise yaw in degrees around +Y. Defaults to 0."),
                 new("scale", new NumberKind(), false, "Optional uniform scale multiplier (> 0; defaults to 1)."),
+                new("light", PieceLightFieldKind, false, "Optional single stationary point light attached to this piece in piece-local kit metres."),
+                new("lights", new ListKind(PieceLightFieldKind), false, "Optional list of stationary point lights attached to this piece in piece-local kit metres (for example double-sided wall lantern sconces)."),
             ])), true, "Named kit pieces, each backed by one or more static .glb files."),
             new("roles", new MapKind(new TextKind(), new TextKind()), false, "Default architectural roles for edge-wall \"map\" areas (keys: floor, ceiling, wall, door, arch, secret, post, inner_corner, outer_corner, pit; values: piece IDs)."),
             new("tiles", new MapKind(new TextKind(), new ObjectKind(
@@ -217,6 +229,21 @@ public sealed class MeshKitDomain : ITalesDomain
             {
                 report($"{path}.scale", "scale must be above 0.");
             }
+
+            if (p.TryGetProperty("light", out JsonElement singleLight))
+            {
+                CheckPieceLight(singleLight, $"{path}.light", report);
+            }
+
+            if (p.TryGetProperty("lights", out JsonElement lightList))
+            {
+                int li = 0;
+                foreach (JsonElement lightEl in lightList.EnumerateArray())
+                {
+                    CheckPieceLight(lightEl, $"{path}.lights[{li}]", report);
+                    li++;
+                }
+            }
         }
 
         if (pieces.Count == 0)
@@ -243,6 +270,58 @@ public sealed class MeshKitDomain : ITalesDomain
                 CheckTile(entry.Value, path, pieces, report);
             }
         }
+    }
+
+    private static void CheckPieceLight(JsonElement light, string path, Action<string, string> report)
+    {
+        if (light.TryGetProperty("color", out JsonElement color) && !IsColor(color.GetString()!))
+        {
+            report($"{path}.color", $"'{color.GetString()}' is not a colour; write #rgb or #rrggbb.");
+        }
+
+        if (light.TryGetProperty("intensity", out JsonElement intensity) && intensity.GetDouble() < 0)
+        {
+            report($"{path}.intensity", "light intensity must be 0 or above.");
+        }
+
+        if (light.TryGetProperty("range", out JsonElement range) && range.GetDouble() <= 0)
+        {
+            report($"{path}.range", "light range must be above 0.");
+        }
+    }
+
+    /// <summary>
+    /// Computes active stationary point lights attached to placed <c>mesh_kit</c> pieces in <paramref name="area"/>,
+    /// transformed into Engine world cell coordinates for <c>SceneLights</c> distance budgeting.
+    /// </summary>
+    public static IReadOnlyList<AreaPointLight> ActiveLights(
+        CampaignRunner runner,
+        Definition area,
+        IReadOnlySet<(int X, int Y)>? pitCells = null)
+    {
+        if (!area.Json.TryGetProperty("mesh_kit", out _))
+        {
+            return [];
+        }
+
+        Definition kitDef = runner.Rules.Reference(area, "$.mesh_kit.kit");
+        bool hasMap = area.Json.TryGetProperty("map", out _);
+        AreaMap? playerMap = hasMap ? runner.Grid.PlayerMap(area) : null;
+        AreaMap? authoredMap = hasMap ? runner.Grid.Map(area) : null;
+        bool sky = area.Json.TryGetProperty("sky", out _);
+        AreaMeshKit meshKit = AreaMeshKit.Read(area, kitDef, playerMap?.Width ?? 0, playerMap?.Height ?? 0);
+        if (!meshKit.HasPieceLights)
+        {
+            return [];
+        }
+
+        IReadOnlyList<MeshKitPlacement> placements = meshKit.Plan(
+            playerMap,
+            authoredMap,
+            sky,
+            pitCells,
+            runner.State.Seed);
+        return meshKit.PlanLights(placements, whenPath => runner.IsTrue(kitDef, whenPath));
     }
 
     private static void CheckTile(JsonElement tile, string path, HashSet<string> pieces, Action<string, string> report)

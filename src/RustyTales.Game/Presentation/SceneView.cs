@@ -92,6 +92,8 @@ internal sealed class SceneView : IDisposable
     private string? _areaKey;
     private string? _figuresKey;
     private string? _cameraAreaId;
+    private string? _meshKitLightsKey;
+    private (Definition KitDef, AreaMeshKit Kit, IReadOnlyList<MeshKitPlacement> Placements)? _meshKitLightCache;
 
     /// <summary>Where the area camera glides from and to, on world time; null until an area shows.</summary>
     private CameraGlide? _glide;
@@ -327,7 +329,7 @@ internal sealed class SceneView : IDisposable
                 AreaSky sky = runner.Lighting.EvaluateSky(state.Area);
                 bool isOverhead = AutoTiler.ViewOf(state.Area) == "overhead" && rules.AreaTilemaps.ContainsKey(state.Area);
                 _showingOverhead = isOverhead;
-                IReadOnlyList<AreaPointLight> stationaryLights = PlaceMeshDomain.ActiveLights(runner, state.Area);
+                IReadOnlyList<AreaPointLight> stationaryLights = CollectStationaryLights(session.Set, runner, state.Area);
                 _lights.ShowArea(rules, session.Set, state.Area, dark, isOverhead, lighting, sky, stationaryLights);
                 // Seed the shared eye position before opening a new area so retained terrain streamers focus on the party cell on frame 0.
                 if (_cameraAreaId != state.Area.QualifiedId)
@@ -993,6 +995,53 @@ internal sealed class SceneView : IDisposable
     /// Draws the area with the renderer for its kind, and rebuilds its props
     /// and actors when the party enters another area (or its module reloads).
     /// </summary>
+    private IReadOnlyList<AreaPointLight> CollectStationaryLights(ModuleSet set, CampaignRunner runner, Definition area)
+    {
+        IReadOnlyList<AreaPointLight> placeLights = PlaceMeshDomain.ActiveLights(runner, area);
+        if (!area.Json.TryGetProperty("mesh_kit", out _))
+        {
+            _meshKitLightsKey = null;
+            _meshKitLightCache = null;
+            return placeLights;
+        }
+
+        string buildKey = AreaBuildKey.Of(set, runner, area);
+        if (buildKey != _meshKitLightsKey || _meshKitLightCache is null)
+        {
+            _meshKitLightsKey = buildKey;
+            Definition kitDef = runner.Rules.Reference(area, "$.mesh_kit.kit");
+            bool hasMap = area.Json.TryGetProperty("map", out _);
+            AreaMap? playerMap = hasMap ? runner.Grid.PlayerMap(area) : null;
+            AreaMap? authoredMap = hasMap ? runner.Grid.Map(area) : null;
+            bool sky = area.Json.TryGetProperty("sky", out _);
+            HashSet<(int X, int Y)>? pitCells = AreaMaterials.PitCells(runner, area);
+            AreaMeshKit meshKit = AreaMeshKit.Read(area, kitDef, playerMap?.Width ?? 0, playerMap?.Height ?? 0);
+            IReadOnlyList<MeshKitPlacement> placements = meshKit.HasPieceLights
+                ? meshKit.Plan(playerMap, authoredMap, sky, pitCells, runner.State.Seed)
+                : [];
+            _meshKitLightCache = (kitDef, meshKit, placements);
+        }
+
+        (Definition cachedKitDef, AreaMeshKit cachedKit, IReadOnlyList<MeshKitPlacement> cachedPlacements) = _meshKitLightCache.Value;
+        IReadOnlyList<AreaPointLight> kitLights = cachedKit.HasPieceLights
+            ? cachedKit.PlanLights(cachedPlacements, whenPath => runner.IsTrue(cachedKitDef, whenPath))
+            : [];
+        if (kitLights.Count == 0)
+        {
+            return placeLights;
+        }
+
+        if (placeLights.Count == 0)
+        {
+            return kitLights;
+        }
+
+        List<AreaPointLight> merged = new(placeLights.Count + kitLights.Count);
+        merged.AddRange(placeLights);
+        merged.AddRange(kitLights);
+        return merged;
+    }
+
     private AreaLayout ShowArea(AreaScene area, SceneFacts facts)
     {
         GameAreaContext ctx = area.Game();

@@ -32,6 +32,14 @@ public sealed record MeshKitMaterial(
     string AlphaMode,
     float AlphaCutoff);
 
+/// <summary>One point light attached in piece-local kit metres to a <see cref="MeshKitPiece"/>.</summary>
+public sealed record MeshKitPieceLight(
+    Vector3 Offset,
+    string Color,
+    float Intensity,
+    float Range,
+    string? WhenPath);
+
 /// <summary>One mesh piece declared on a <c>mesh_kit</c>.</summary>
 public sealed record MeshKitPiece(
     string Id,
@@ -40,7 +48,11 @@ public sealed record MeshKitPiece(
     string? Material,
     Vector3 Offset,
     float YawDegrees,
-    Vector3 Scale);
+    Vector3 Scale,
+    IReadOnlyList<MeshKitPieceLight>? Lights = null)
+{
+    public IReadOnlyList<MeshKitPieceLight> AttachedLights => Lights ?? [];
+}
 
 /// <summary>
 /// Reads an area's <c>mesh_kit</c> block together with its referenced
@@ -82,6 +94,7 @@ public sealed class AreaMeshKit
     public string? DefaultMaterial { get; }
     public IReadOnlyDictionary<string, MeshKitMaterial> Materials { get; }
     public IReadOnlyDictionary<string, MeshKitPiece> Pieces { get; }
+    public bool HasPieceLights { get; }
     public IReadOnlyDictionary<string, string> Roles { get; }
     public IReadOnlyList<string[]> Layers { get; }
 
@@ -116,6 +129,7 @@ public sealed class AreaMeshKit
         DefaultMaterial = defaultMaterial;
         Materials = materials;
         Pieces = pieces;
+        HasPieceLights = pieces.Values.Any(p => p.AttachedLights.Count > 0);
         Roles = roles;
         Layers = layers;
         _tiles = tiles;
@@ -201,6 +215,23 @@ public sealed class AreaMeshKit
             Vector3 offset = Vector3Of(p, "offset", Vector3.Zero);
             float yaw = Float(p, "yaw", 0f);
             Vector3 scale = ScaleOf(p, "scale");
+            List<MeshKitPieceLight> pieceLights = [];
+            string piecePath = $"$.pieces.{entry.Name}";
+            if (p.TryGetProperty("light", out JsonElement singleLight))
+            {
+                pieceLights.Add(ReadPieceLight(singleLight, $"{piecePath}.light"));
+            }
+
+            if (p.TryGetProperty("lights", out JsonElement lightList))
+            {
+                int li = 0;
+                foreach (JsonElement lightEl in lightList.EnumerateArray())
+                {
+                    pieceLights.Add(ReadPieceLight(lightEl, $"{piecePath}.lights[{li}]"));
+                    li++;
+                }
+            }
+
             pieces[entry.Name] = new MeshKitPiece(
                 entry.Name,
                 meshPath,
@@ -208,7 +239,8 @@ public sealed class AreaMeshKit
                 Text(p, "material"),
                 offset,
                 yaw,
-                scale);
+                scale,
+                pieceLights);
         }
 
         Dictionary<string, string> roles = new(StringComparer.Ordinal);
@@ -303,6 +335,70 @@ public sealed class AreaMeshKit
             tiles,
             cellOverrides,
             elevations);
+    }
+
+    /// <summary>
+    /// Transforms piece-attached lights on <paramref name="placements"/> from piece-local kit metres
+    /// into world <see cref="AreaPointLight"/> entries using each placement's position, yaw and scale.
+    /// </summary>
+    public IReadOnlyList<AreaPointLight> PlanLights(
+        IReadOnlyList<MeshKitPlacement> placements,
+        Func<string, bool>? isWhenTrue = null)
+    {
+        if (!HasPieceLights || placements.Count == 0)
+        {
+            return [];
+        }
+
+        List<AreaPointLight> lights = [];
+        for (int pIndex = 0; pIndex < placements.Count; pIndex++)
+        {
+            MeshKitPlacement placement = placements[pIndex];
+            if (!Pieces.TryGetValue(placement.PieceId, out MeshKitPiece? piece) || piece.AttachedLights.Count == 0)
+            {
+                continue;
+            }
+
+            for (int lIndex = 0; lIndex < piece.AttachedLights.Count; lIndex++)
+            {
+                MeshKitPieceLight light = piece.AttachedLights[lIndex];
+                if (light.WhenPath is string whenPath && isWhenTrue is not null && !isWhenTrue(whenPath))
+                {
+                    continue;
+                }
+
+                Vector3 scaledOffset = new(
+                    light.Offset.X * placement.Scale.X,
+                    light.Offset.Y * placement.Scale.Y,
+                    light.Offset.Z * placement.Scale.Z);
+                Vector3 worldPos = placement.Position + RotateClockwiseY(scaledOffset, placement.YawDegrees);
+                lights.Add(new AreaPointLight(
+                    $"mesh_kit:{placement.PieceId}:{pIndex}:{lIndex}",
+                    worldPos,
+                    light.Color,
+                    light.Intensity,
+                    light.Range));
+            }
+        }
+
+        return lights;
+    }
+
+    /// <summary>Convenience overload: plans placements and emits all transformed piece-attached lights.</summary>
+    public IReadOnlyList<AreaPointLight> PlanLights(
+        AreaMap? playerMap,
+        AreaMap? authoredMap,
+        bool sky,
+        IReadOnlySet<(int X, int Y)>? pitCells,
+        ulong seed,
+        Func<string, bool>? isWhenTrue = null)
+    {
+        if (!HasPieceLights)
+        {
+            return [];
+        }
+
+        return PlanLights(Plan(playerMap, authoredMap, sky, pitCells, seed), isWhenTrue);
     }
 
     /// <summary>
@@ -781,6 +877,16 @@ public sealed class AreaMeshKit
             h = (h ^ (h >> 27)) * 0x94D049BB133111EBUL;
             return h ^ (h >> 31);
         }
+    }
+
+    private static MeshKitPieceLight ReadPieceLight(JsonElement light, string path)
+    {
+        Vector3 offset = Vector3Of(light, "offset", Vector3.Zero);
+        string color = Text(light, "color") ?? "#ffbb77";
+        float intensity = Float(light, "intensity", 1.5f);
+        float range = Float(light, "range", 3.5f);
+        string? whenPath = light.TryGetProperty("when", out _) ? $"{path}.when" : null;
+        return new MeshKitPieceLight(offset, color, intensity, range, whenPath);
     }
 
     private static void ReadRoles(JsonElement parent, Dictionary<string, string> roles)

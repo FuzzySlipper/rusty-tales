@@ -654,6 +654,187 @@ public sealed class MeshKitTests
         }
     }
 
+    [Fact]
+    public void PieceAttachedPointLights_TransformAccuratelyAcrossYawsAndCellSize_AndRespectWhenGuards()
+    {
+        using TempModules modules = new();
+        Rules.WriteSmallRuleset(modules);
+        modules.Write("rules/creation.json", """
+            { "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }
+            """);
+
+        string art = modules.Module("art", "assets");
+        Directory.CreateDirectory(Path.Combine(art, "meshes"));
+        byte[] quad = BuildQuadGlb("stone");
+        File.WriteAllBytes(Path.Combine(art, "meshes", "floor.glb"), quad);
+        File.WriteAllBytes(Path.Combine(art, "meshes", "wall_c.glb"), quad);
+        File.WriteAllBytes(Path.Combine(art, "meshes", "brazier.glb"), quad);
+
+        string camp = modules.Module("tale", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}");
+        modules.Write("tale/vars.json", """
+            [
+              { "type": "variable", "id": "braziers_lit", "scope": "campaign", "value_type": "boolean", "initial": "false" }
+            ]
+            """);
+        modules.Write("tale/kit.json", """
+            {
+              "type": "mesh_kit",
+              "id": "garrison_kit",
+              "name": "Garrison Kit",
+              "cell_size": 4,
+              "eye_height": 1.6,
+              "edge_placement": "per_cell",
+              "pieces": {
+                "floor": { "mesh": "meshes/floor.glb" },
+                "wall_lantern": {
+                  "mesh": "meshes/wall_c.glb",
+                  "lights": [
+                    { "offset": [0, 2.0, 0.8], "color": "#ffaa44", "intensity": 1.8, "range": 3.5 },
+                    { "offset": [0, 2.0, -0.8], "color": "#ffaa44", "intensity": 1.8, "range": 3.5 }
+                  ]
+                },
+                "brazier": {
+                  "mesh": "meshes/brazier.glb",
+                  "light": {
+                    "offset": [0.4, 1.2, 0.0],
+                    "color": "#ff6622",
+                    "intensity": 2.0,
+                    "range": 4.0,
+                    "when": "campaign.var.braziers_lit"
+                  }
+                }
+              },
+              "roles": {
+                "floor": "floor",
+                "wall": "wall_lantern"
+              }
+            }
+            """);
+        // Copy meshes into campaign module since garrison_kit lives in tale (so kit can reference campaign.var.braziers_lit).
+        Directory.CreateDirectory(Path.Combine(camp, "meshes"));
+        File.WriteAllBytes(Path.Combine(camp, "meshes", "floor.glb"), quad);
+        File.WriteAllBytes(Path.Combine(camp, "meshes", "wall_c.glb"), quad);
+        File.WriteAllBytes(Path.Combine(camp, "meshes", "brazier.glb"), quad);
+
+        modules.Write("tale/keeper.json", """
+            {
+              "type": "npc",
+              "id": "keeper",
+              "character": {
+                "name": "Keeper",
+                "creation": "rules:c",
+                "levels": [{ "class": "rules:warrior", "gain": 8 }],
+                "experience": 0,
+                "attributes": { "str": 10 },
+                "tracks": { "hit_points": { "current": 8, "max": 8 } },
+                "balances": {},
+                "equipment": [],
+                "conditions": []
+              }
+            }
+            """);
+        modules.Write("tale/hall.json", """
+            {
+              "type": "area",
+              "id": "hall",
+              "name": "Garrison Room",
+              "renderer": "mesh_kit",
+              "map": [
+                "+--+",
+                "|  |",
+                "+--+"
+              ],
+              "mesh_kit": {
+                "kit": "garrison_kit",
+                "cells": [
+                  { "at": [0, 0], "overlay": "brazier", "yaw": 90 }
+                ]
+              },
+              "entries": { "in": { "at": [0, 0], "facing": "north" } }
+            }
+            """);
+        modules.Write("tale/campaign.json", """
+            {
+              "type": "campaign",
+              "id": "tale",
+              "name": "Tale",
+              "start": { "area": "hall", "entry": "in" },
+              "party": { "min": 1, "max": 4 },
+              "starting_party": ["keeper"]
+            }
+            """);
+
+        ModuleSet set = ModuleLoader.Load(camp, [modules.Root]);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        Definition area = rules.Find(DefinitionTypes.Area, "tale:hall", out _)!;
+
+        // With braziers_lit == false: 4 walls x 2 sconces = 8 wall lights, 0 brazier lights!
+        IReadOnlyList<AreaPointLight> lightsOff = MeshKitDomain.ActiveLights(runner, area);
+        Assert.Equal(8, lightsOff.Count);
+        Assert.All(lightsOff, l =>
+        {
+            Assert.Equal("#ffaa44", l.Color);
+            Assert.Equal(1.8f, l.Intensity, 3);
+            Assert.Equal(3.5f, l.Range, 3);
+            Assert.Equal(0.5f, l.Position.Y, 3); // 2.0m / cell_size 4 = 0.5 cells
+        });
+
+        // Verify all 4 cardinal wall yaws (0°, 90°, 180°, 270°) emit exact ±0.2 cell offsets normal to each wall:
+        // North wall (0.5, 0, 0) yaw 0°   -> z = +0.2 and -0.2
+        // East wall  (1.0, 0, 0.5) yaw 90° -> x = 0.8 and 1.2
+        // South wall (0.5, 0, 1.0) yaw 180° -> z = 0.8 and 1.2
+        // West wall  (0.0, 0, 0.5) yaw 270° -> x = 0.2 and -0.2
+        Assert.Contains(lightsOff, l => Vector3.Distance(l.Position, new Vector3(0.5f, 0.5f, 0.2f)) < 1e-3f);
+        Assert.Contains(lightsOff, l => Vector3.Distance(l.Position, new Vector3(0.5f, 0.5f, -0.2f)) < 1e-3f);
+        Assert.Contains(lightsOff, l => Vector3.Distance(l.Position, new Vector3(0.8f, 0.5f, 0.5f)) < 1e-3f);
+        Assert.Contains(lightsOff, l => Vector3.Distance(l.Position, new Vector3(1.2f, 0.5f, 0.5f)) < 1e-3f);
+        Assert.Contains(lightsOff, l => Vector3.Distance(l.Position, new Vector3(0.5f, 0.5f, 0.8f)) < 1e-3f);
+        Assert.Contains(lightsOff, l => Vector3.Distance(l.Position, new Vector3(0.5f, 0.5f, 1.2f)) < 1e-3f);
+        Assert.Contains(lightsOff, l => Vector3.Distance(l.Position, new Vector3(0.2f, 0.5f, 0.5f)) < 1e-3f);
+        Assert.Contains(lightsOff, l => Vector3.Distance(l.Position, new Vector3(-0.2f, 0.5f, 0.5f)) < 1e-3f);
+
+        // Flip braziers_lit = true -> brazier light appears at center (0.5, 0, 0.5) + RotateClockwiseY((0.1, 0.3, 0), 90°) = (0.5, 0.3, 0.6)!
+        state.Variables["braziers_lit"] = RustyTales.Kernel.Expressions.Value.Of(true);
+        IReadOnlyList<AreaPointLight> lightsOn = MeshKitDomain.ActiveLights(runner, area);
+        Assert.Equal(9, lightsOn.Count);
+        AreaPointLight brazierLight = Assert.Single(lightsOn, l => l.Color == "#ff6622");
+        Assert.True(Vector3.Distance(brazierLight.Position, new Vector3(0.5f, 0.3f, 0.6f)) < 1e-3f,
+            $"Unexpected brazier light position: {brazierLight.Position}");
+    }
+
+    [Fact]
+    public void PieceAttachedPointLights_RejectsInvalidColorIntensityAndRange()
+    {
+        using TempModules modules = new();
+        string art = modules.Module("bad-art", "assets");
+        Directory.CreateDirectory(Path.Combine(art, "meshes"));
+        File.WriteAllBytes(Path.Combine(art, "meshes", "wall.glb"), BuildQuadGlb("stone"));
+        modules.Write("bad-art/kit.json", """
+            {
+              "type": "mesh_kit",
+              "id": "bad_kit",
+              "name": "Bad Kit",
+              "pieces": {
+                "wall": {
+                  "mesh": "meshes/wall.glb",
+                  "light": { "offset": [0, 1, 0], "color": "orange", "intensity": -1, "range": 0 }
+                }
+              }
+            }
+            """);
+
+        ModuleSet set = ModuleLoader.Load(art, [modules.Root]);
+        Assert.False(set.IsValid);
+        Assert.Contains(set.Diagnostics, d => d.JsonPath?.EndsWith(".light.color", StringComparison.Ordinal) == true);
+        Assert.Contains(set.Diagnostics, d => d.JsonPath?.EndsWith(".light.intensity", StringComparison.Ordinal) == true);
+        Assert.Contains(set.Diagnostics, d => d.JsonPath?.EndsWith(".light.range", StringComparison.Ordinal) == true);
+    }
+
     private static void WriteUInt32(Stream stream, uint value)
     {
         Span<byte> buf = stackalloc byte[4];
