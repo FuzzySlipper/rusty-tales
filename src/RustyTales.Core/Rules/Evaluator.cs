@@ -975,6 +975,7 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 "floor" => Value.Of(decimal.Floor(arguments[0])),
                 "ceil" => Value.Of(decimal.Ceiling(arguments[0])),
                 "abs" => Value.Of(Math.Abs(arguments[0])),
+                "random_below" => Value.Of(RandomBelow(arguments[0], call.Column)),
                 "roll_keep" => Value.Of(RollKeep(arguments[0], arguments[1], arguments[2], call.Column)),
                 "roll_count" => Value.Of(RollCount(arguments[0], arguments[1], arguments[2], call.Column)),
                 "roll_explode" => Value.Of(RollPool(call.Function, arguments[0], arguments[1], null, arguments[2], 0, call.Column)),
@@ -982,6 +983,21 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 "roll_pool" => Value.Of(RollPool(call.Function, arguments[0], arguments[1], arguments[2], arguments[3], arguments[4], call.Column)),
                 _ => Value.Of(RollDynamic(arguments[0], arguments[1], call.Column)),
             };
+        }
+
+        private long RandomBelow(decimal max, int column)
+        {
+            if (max != decimal.Truncate(max) || max < 1 || max > int.MaxValue)
+            {
+                throw new ExpressionException($"random_below({max}) needs a whole number of 1 or more.", column);
+            }
+
+            if (evaluator.Dice is null)
+            {
+                throw new ExpressionException("This expression rolls dice, but no dice roller was given.", column);
+            }
+
+            return evaluator.Dice.Roll(1, (int)max) - 1;
         }
 
         private long RollDynamic(decimal count, decimal sides, int column, int? keep = null)
