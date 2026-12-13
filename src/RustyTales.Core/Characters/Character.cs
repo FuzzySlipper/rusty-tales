@@ -60,6 +60,9 @@ public sealed record LifepathTerm(
 /// </summary>
 public sealed record PerceptionState(string Scope, string Mode);
 
+/// <summary>One ranked skill entry on a character: numeric level (&gt;= 1) and mastery tier rank (1 = Normal, 2 = Expert, 3 = Master, 4 = Grandmaster, ...).</summary>
+public sealed record RankedSkill(int Level, int Tier);
+
 /// <summary>A player character: its choices, scores and progress under a rule set.</summary>
 public sealed class Character
 {
@@ -158,6 +161,15 @@ public sealed class Character
 
     /// <summary>Persistent bonuses added by staged creation, milestones or improvement checks.</summary>
     public Dictionary<string, decimal> StatBonuses { get; } = [];
+
+    /// <summary>Spendable ranked-skill point pool granted on level-up (or creation/events).</summary>
+    public int SkillPoints { get; set; }
+
+    /// <summary>Per-character ranked skills keyed by skill ID (level + mastery tier).</summary>
+    public Dictionary<string, RankedSkill> RankedSkills { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Ordered qualified class IDs the character has promoted through (for irreversible branching promotion ladders).</summary>
+    public List<string> PromotionHistory { get; } = [];
 
     /// <summary>Profession and personal points already committed during staged creation.</summary>
     public Dictionary<string, SkillAllocation> SkillAllocations { get; } = [];
@@ -286,6 +298,14 @@ public sealed class Character
             copy.SkillMarks.Add(entry.Key, entry.Value);
         }
 
+        copy.SkillPoints = SkillPoints;
+        foreach (var entry in RankedSkills)
+        {
+            copy.RankedSkills.Add(entry.Key, entry.Value);
+        }
+
+        copy.PromotionHistory.AddRange(PromotionHistory);
+
         return copy;
     }
 
@@ -340,6 +360,11 @@ public sealed class Character
         }
 
         creature.Features.AddRange(Features);
+        foreach ((string id, RankedSkill ranked) in RankedSkills)
+        {
+            creature.RankedSkills[id] = ranked;
+        }
+
         creature.Equipment.AddCopies(Equipment.Copies);
         creature.PackWeight = Pack.Copies.Sum(copy => Creature.WeightOf(copy.Item));
         return creature;

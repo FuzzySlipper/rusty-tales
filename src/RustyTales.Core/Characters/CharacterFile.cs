@@ -92,6 +92,13 @@ public static class CharacterFile
         ]), false, "Evaluated staged skill budgets, bases and profession eligibility."),
         new("skill_points_committed", new RustyTales.Kernel.Definitions.BooleanKind(), false, "Whether the staged skill choices have been committed."),
         new("skill_marks", new RustyTales.Kernel.Definitions.MapKind(new Definitions.StatKind(false), new RustyTales.Kernel.Definitions.IntegerKind()), false, "Successful skill uses waiting for an improvement check."),
+        new("skill_points", new RustyTales.Kernel.Definitions.IntegerKind(), false, "Spendable ranked-skill points available to raise learned skills."),
+        new("ranked_skills", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.ObjectKind(
+        [
+            new("level", new RustyTales.Kernel.Definitions.IntegerKind(), true, "Current skill level (>= 1)."),
+            new("tier", new RustyTales.Kernel.Definitions.IntegerKind(), true, "Current mastery tier rank (1 = Normal, 2 = Expert, 3 = Master, 4 = Grandmaster, ...)."),
+        ])), false, "Learned ranked skills keyed by local skill ID."),
+        new("promotions", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.TextKind()), false, "Ordered class promotion history (qualified class IDs)."),
         new("milestone_features", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("feature")), false, "Features granted by milestones outside class levels."),
         new("tracks", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.ObjectKind(
         [
@@ -311,6 +318,36 @@ public static class CharacterFile
                 }
 
                 writer.WriteEndObject();
+            }
+
+            if (character.SkillPoints > 0)
+            {
+                writer.WriteNumber("skill_points", character.SkillPoints);
+            }
+
+            if (character.RankedSkills.Count > 0)
+            {
+                writer.WriteStartObject("ranked_skills");
+                foreach ((string id, RankedSkill skill) in character.RankedSkills.OrderBy(e => e.Key, StringComparer.Ordinal))
+                {
+                    writer.WriteStartObject(id);
+                    writer.WriteNumber("level", skill.Level);
+                    writer.WriteNumber("tier", skill.Tier);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndObject();
+            }
+
+            if (character.PromotionHistory.Count > 0)
+            {
+                writer.WriteStartArray("promotions");
+                foreach (string promoted in character.PromotionHistory)
+                {
+                    writer.WriteStringValue(promoted);
+                }
+
+                writer.WriteEndArray();
             }
 
             if (character.MilestoneFeatures.Count > 0)
@@ -662,6 +699,7 @@ public static class CharacterFile
             ReadSkillAllocations(root, character);
             ReadSkillPointOptions(root, character);
             ReadSkillMarks(root, character);
+            ReadRankedSkills(root, character);
             ReadList(root, "milestone_features", DefinitionTypes.Feature, droppable: true, into: character.MilestoneFeatures);
             ReadTracks(root, character);
             if (character.Experience < 0)
@@ -1412,6 +1450,63 @@ public static class CharacterFile
                 }
 
                 character.SkillMarks[entry.Name] = count;
+            }
+        }
+
+        private void ReadRankedSkills(JsonElement root, Character character)
+        {
+            if (root.TryGetProperty("skill_points", out JsonElement pointsEl))
+            {
+                if (pointsEl.ValueKind != JsonValueKind.Number || !pointsEl.TryGetInt32(out int pts) || pts < 0)
+                {
+                    Error("$.skill_points", "\"skill_points\" must be a nonnegative whole number.");
+                }
+                else
+                {
+                    character.SkillPoints = pts;
+                }
+            }
+
+            if (root.TryGetProperty("ranked_skills", out JsonElement rankedEl))
+            {
+                if (rankedEl.ValueKind != JsonValueKind.Object)
+                {
+                    Error("$.ranked_skills", "\"ranked_skills\" must be an object mapping skill IDs to { \"level\", \"tier\" }.");
+                }
+                else
+                {
+                    foreach (JsonProperty entry in rankedEl.EnumerateObject())
+                    {
+                        string at = $"$.ranked_skills.{entry.Name}";
+                        if (entry.Value.ValueKind != JsonValueKind.Object
+                            || !entry.Value.TryGetProperty("level", out JsonElement lvlEl) || !lvlEl.TryGetInt32(out int level) || level < 1
+                            || !entry.Value.TryGetProperty("tier", out JsonElement tierEl) || !tierEl.TryGetInt32(out int tier) || tier < 1)
+                        {
+                            Error(at, "Each ranked skill entry must be { \"level\": int >= 1, \"tier\": int >= 1 }.");
+                            continue;
+                        }
+
+                        character.RankedSkills[entry.Name] = new RankedSkill(level, tier);
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("promotions", out JsonElement promoEl))
+            {
+                if (promoEl.ValueKind != JsonValueKind.Array)
+                {
+                    Error("$.promotions", "\"promotions\" must be an array of class IDs.");
+                }
+                else
+                {
+                    foreach (JsonElement item in promoEl.EnumerateArray())
+                    {
+                        if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                        {
+                            character.PromotionHistory.Add(item.GetString()!);
+                        }
+                    }
+                }
             }
         }
 

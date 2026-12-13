@@ -126,6 +126,22 @@ public static partial class DefinitionTypes
             new("starting", new MapKind(new ReferenceKind("currency"), Shared.SelfNumber), false, "Starting balances for a new character of this class, by currency. A class an extension adds brings its own this way when the creation does not name it."),
             new("equipment", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Item), false, "Which items members of the class may equip, reading item.id, item.kind, item.weight, item.cost, item.tag.<tag> and item.state.<key> (the copy being equipped), for example \"item.kind != 'armour' or item.id == 'leather_armour'\". Without it, any item."),
             new("identify", new ReferenceKind("check"), false, "Optional check members of this class may roll outside combat (via `identify <member> [place]`) to identify an unidentified item."),
+            new("starting_skills", new ListKind(new TextKind()), false, "Optional ranked skill IDs learned at level 1 (Normal tier) on character creation."),
+            new("skill_caps", new MapKind(new TextKind(), new ObjectKind(
+            [
+                new("max_tier", new ScalarKind(), true, "Highest mastery tier this class can learn for this skill (tier ID like \"expert\"/\"master\"/\"grandmaster\"/\"none\" or numeric rank 0..4)."),
+                new("max_level", new IntegerKind(), false, "Optional maximum skill level ceiling for this class."),
+            ])), false, "Optional ranked-skill ceilings for this class, keyed by local skill ID."),
+            new("promotions", new ListKind(new ObjectKind(
+            [
+                new("to", new ReferenceKind("class"), true, "Promoted class definition."),
+                new("stage", new IntegerKind(), false, "Optional promotion tier/stage number (e.g. 1 for first promotion, 2 for second branching promotion)."),
+                new("when", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional quest/flag/stat prerequisite guard."),
+                new("cost", new NumberKind(), false, "Optional currency fee."),
+                new("currency", new ReferenceKind("currency"), false, "Currency charged when cost > 0."),
+                new("exclusive_group", new TextKind(), false, "Optional exclusive branch group name; promoting into one branch locks out sibling branches in the same group permanently."),
+                new("text", new TextKind(), false, "Optional narration emitted when promoted."),
+            ])), false, "Optional branching class promotion ladder targets reachable from this class."),
             Shared.Tags,
             new("modifiers", new ListKind(Shared.ClassModifier), false, "Modifiers a creature with levels in the class has. They may read class.level, its level in this class, so per-class progressions add up across classes: { \"stat\": \"base_attack\", \"value\": \"floor(class.level * 3 / 4)\" }."),
             Shared.Boosts,
@@ -214,6 +230,18 @@ public static partial class DefinitionTypes
                     new("max", new ExpressionKind(ExprType.Number, Roots.Self), false, "Optional maximum total stat value for this skill (for example \"100\"); gains are clamped to this ceiling."),
                 ])), true, "The improvement check for each improvable skill."),
             ]), false, "Rules for improving skills through use."),
+            new("skills", new ObjectKind(
+            [
+                new("points_per_level", Shared.SelfNumber, false, "Ranked skill points granted to a character on each level-up (for example \"5\" or \"4 + floor(self.level / 10)\")."),
+                new("raise_cost", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Skill), false, "Default point cost expression to raise a ranked skill by 1 level (default \"skill.level + 1\")."),
+                new("tiers", new ListKind(new ObjectKind(
+                [
+                    new("id", new TextKind(), true, "Tier identifier (e.g. \"normal\", \"expert\", \"master\", \"grandmaster\")."),
+                    new("name", new TextKind(), true, "Display name."),
+                    new("rank", new IntegerKind(), true, "Numeric rank (>= 1)."),
+                    new("min_level", new IntegerKind(), true, "Minimum skill level required to promote into this tier."),
+                ])), false, "Default mastery tier ladder inherited by skill definitions."),
+            ]), false, "Ruleset configuration for ranked/tiered skills: per-level point pool, raise cost formula, and default mastery tier ladder."),
         ],
         """
         {
@@ -346,6 +374,11 @@ public static partial class DefinitionTypes
             new("state", new MapKind(new ReferenceKind("item_state"), new ExpressionKind(null, Roots.None)), false, "The declared item_state each copy carries, with its value for a new copy (of the state's type, without dice), for example { \"loaded\": \"true\", \"fuel\": \"600\" }. A copy whose state all holds these values is written as its bare ID."),
             new("decay_to", new ReferenceKind("item"), false, "Optional item that replaces this copy when its charges reach 0 or decay_chance triggers, for example a Staff of Montino decaying into a Staff or Broken Item."),
             new("parameters", new MapKind(new TextKind(), Shared.CombatNumber), false, "Values the item gives actions used with it (uses with from_item), for example { \"damage\": \"1d8\" }. May read target, for example to deal more against large creatures or target.tag.<tag>."),
+            new("equip_when", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Item), false, "Optional boolean expression gating whether a character may equip this item (for example \"skill_level('plate') >= 1\")."),
+            new("equip_reason", new TextKind(), false, "Optional refusal message shown when equip_when fails."),
+            new("two_handed", new BooleanKind(), false, "If true, this item requires both hands and cannot be worn alongside an item in an offhand slot or a second weapon."),
+            new("two_handed_when", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Item), false, "Optional expression determining when this item requires two hands (for example \"skill_tier('spear') < 3\")."),
+            new("offhand_when", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Item), false, "Optional expression gating when this item may be equipped in an offhand slot or as a second dual-wielded weapon (for example \"skill_tier('sword') >= 3\")."),
             Shared.Tags,
             new("modifiers", new ListKind(Shared.Modifier), false, "Modifiers while equipped, for example armour lowering \"ac\" or halving \"fire\" damage."),
             new("each_step", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area | Roots.Item, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse", "set_item_state"])), false, "Operations run on the wearer on each exploration step while this item is equipped (for example healing rings, cursed HP drain or a lamp burning fuel); damage and heal need an explicit track. They may read item (the worn copy) and set_item_state changes it."),
@@ -383,6 +416,7 @@ public static partial class DefinitionTypes
             new("name", new TextKind(), true, "Display name, for example \"Weapon\" or \"Ring\"."),
             new("kinds", new ListKind(new TextKind()), true, "The item kinds this slot takes (an item's \"kind\"), for example [\"weapon\"] or [\"weapon\", \"shield\"]. When several slots take a kind, an item goes in the first of them with room."),
             new("count", new IntegerKind(), false, "How many items the slot holds, at least 1; without it, 1. Two ring fingers are one slot with count 2."),
+            new("offhand", new BooleanKind(), false, "If true, marks this slot as an offhand/shield slot incompatible with two-handed items and checked by item.offhand_when."),
         ],
         """
         { "type": "slot", "id": "armour", "name": "Armour", "kinds": ["armour"] }

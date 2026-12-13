@@ -53,7 +53,8 @@ public sealed record Scope(
     Domains.CalendarDate? CampaignDate = null,
     IEnumerable<Creature>? PartyMembers = null,
     Kernel.Generation.GenScope? Gen = null,
-    HitLocationResult? Hit = null);
+    HitLocationResult? Hit = null,
+    Characters.RankedSkill? Skill = null);
 
 /// <summary>
 /// Evaluates checked expressions against creatures. Dice need a
@@ -648,6 +649,18 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                     : throw new ExpressionException($"behavior.{path.Name} has no value here: no authored behavior parameter was supplied.", path.Column);
             }
 
+            if (path.Root == "skill")
+            {
+                Characters.RankedSkill skill = scope.Skill ?? throw new ExpressionException($"skill.{path.Name} has no value here: no ranked skill is being raised.", path.Column);
+                return path.Name switch
+                {
+                    "level" => Value.Of(skill.Level),
+                    "tier" => Value.Of(skill.Tier),
+                    "next_level" => Value.Of(skill.Level + 1),
+                    _ => throw new ExpressionException($"skill.{path.Name} has no value here.", path.Column),
+                };
+            }
+
             if (path.Root == "class")
             {
                 if (scope.Class is not Definition current)
@@ -872,6 +885,21 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                     "class_max" => each.Max(),
                     _ => each.Aggregate(0m, (total, value) => Add(total, value, call.Column)),
                 });
+            }
+
+            if (call.Function is "skill_level" or "skill_tier")
+            {
+                Creature self = scope.Self ?? throw new ExpressionException($"{call.Function}() needs a self creature, but none was given.", call.Column);
+                string skillId = Evaluate(call.Arguments[0]).Text;
+                int colon = skillId.IndexOf(':');
+                string localId = colon >= 0 ? skillId[(colon + 1)..] : skillId;
+                if (self.RankedSkills.TryGetValue(localId, out Characters.RankedSkill? ranked)
+                    || self.RankedSkills.TryGetValue(skillId, out ranked))
+                {
+                    return Value.Of(call.Function == "skill_level" ? ranked.Level : ranked.Tier);
+                }
+
+                return Value.Of(0m);
             }
 
             if (call.Function == "equipped")

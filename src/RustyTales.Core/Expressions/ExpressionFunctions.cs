@@ -33,6 +33,8 @@ public static class ExpressionFunctions
         new("party_size", "party_size()", "The number of active members in the current campaign party. It is read when the expression is evaluated, so join and dismiss events are reflected immediately.", 0, 0),
         new("party_facing", "party_facing()", "The direction the active party is currently facing in a campaign area (\"north\", \"east\", \"south\", or \"west\").", 0, 0),
         new("spell_slots", "spell_slots(level)", "Spells per day of a spell level that self's classes give at their levels (their spell_slots), added over its classes: the maximum for a track of spell slots.", 1, 1),
+        new("skill_level", "skill_level(id)", "The current ranked skill level of skill id on self (0 when unlearned): skill_level('sword') >= 4.", 1, 1),
+        new("skill_tier", "skill_tier(id)", "The current ranked skill mastery tier rank of skill id on self (0 when unlearned, 1 Normal, 2 Expert, 3 Master, 4 Grandmaster): skill_tier('sword') >= 3.", 1, 1),
         new("table", "table(id, key, ...)", "Looks up a table definition by its keys; gives the table's value type.", 2, int.MaxValue),
     ];
 

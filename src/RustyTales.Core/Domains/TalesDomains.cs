@@ -36,6 +36,7 @@ public static class TalesDomains
         new CraftingDomain(),
         new RestDomain(),
         new PartyDomain(),
+        new SkillsDomain(),
         new PackDomain(),
         new EquipmentDomain(),
         new LootDomain(),

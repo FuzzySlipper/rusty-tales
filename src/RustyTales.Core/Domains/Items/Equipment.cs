@@ -564,6 +564,12 @@ public sealed class Equipment(CampaignRunner runner)
             return;
         }
 
+        if (EquipmentSlots.CompatibilityProblem(Rules, wearer, worn) is string compatProblem)
+        {
+            facts.Add(new RefusedFact(compatProblem));
+            return;
+        }
+
         if (!sameWearer && occupant is not null && source is not null
             && WearProblem(source.Character, occupant.Item, EquipmentSlots.Place(Rules, source.Character.Equipment)[sourceIndex]?.Slot) is string swap)
         {

@@ -24,6 +24,81 @@ public static class EquipmentSlots
 
     public static int CountOf(Definition slot) => slot.Json.TryGetProperty("count", out JsonElement count) ? count.GetInt32() : 1;
 
+    public static bool IsOffhand(Definition slot) => slot.Json.TryGetProperty("offhand", out JsonElement oh) && oh.GetBoolean();
+
+    public static bool IsTwoHanded(RuleSet rules, Creature creature, ItemCopy copy)
+    {
+        if (copy.Item.Json.TryGetProperty("two_handed", out JsonElement th) && th.GetBoolean())
+        {
+            return true;
+        }
+
+        if (rules.TryExpression(copy.Item, "$.two_handed_when", out CompiledExpression? expr))
+        {
+            return new Evaluator(rules, null).Evaluate(expr!, new Scope(creature, null, Item: copy)).Boolean;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Checks two-handed and offhand/dual-wield slot compatibility for a proposed equipment list.
+    /// Returns a clear refusal reason if incompatible, or null when compatible.
+    /// </summary>
+    public static string? CompatibilityProblem(RuleSet rules, Character character, IReadOnlyList<ItemCopy> proposed)
+    {
+        if (proposed.Count == 0)
+        {
+            return null;
+        }
+
+        Creature creature = character.ToCreature();
+        Evaluator evaluator = new(rules, null);
+        Definition[] defs = proposed.Select(c => c.Item).ToArray();
+        SlotPlacement?[] placements = rules.Slots.Count > 0 ? Place(rules, defs) : new SlotPlacement?[proposed.Count];
+
+        ItemCopy? twoHandedItem = null;
+        SlotPlacement? twoHandedSlot = null;
+        for (int i = 0; i < proposed.Count; i++)
+        {
+            if (IsTwoHanded(rules, creature, proposed[i]))
+            {
+                twoHandedItem = proposed[i];
+                twoHandedSlot = placements[i];
+                break;
+            }
+        }
+
+        for (int i = 0; i < proposed.Count; i++)
+        {
+            ItemCopy copy = proposed[i];
+            SlotPlacement? place = placements[i];
+            bool inOffhand = place is not null && (IsOffhand(place.Slot) || place.Position > 0);
+
+            if (twoHandedItem is not null && !ReferenceEquals(copy, twoHandedItem))
+            {
+                bool conflictsSlot = place is not null && (IsOffhand(place.Slot)
+                    || (twoHandedSlot is not null && place.Slot == twoHandedSlot.Slot));
+                if (conflictsSlot)
+                {
+                    return $"{twoHandedItem.DisplayName} requires both hands and can't be equipped alongside {copy.DisplayName}.";
+                }
+            }
+
+            if (inOffhand
+                && rules.TryExpression(copy.Item, "$.offhand_when", out CompiledExpression? offhandRule)
+                && !evaluator.Evaluate(offhandRule!, new Scope(creature, null, Item: copy)).Boolean)
+            {
+                string reason = copy.Item.Json.TryGetProperty("equip_reason", out JsonElement reasonEl) && !string.IsNullOrWhiteSpace(reasonEl.GetString())
+                    ? reasonEl.GetString()!
+                    : $"{character.Name} can't wield {copy.DisplayName} in the off-hand yet.";
+                return reason;
+            }
+        }
+
+        return null;
+    }
+
     public static bool Takes(Definition slot, Definition item)
     {
         string kind = item.Json.GetProperty("kind").GetString()!;

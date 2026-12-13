@@ -77,6 +77,9 @@ public sealed class Creature
     /// <summary>Total carried weight (equipped + pack); read as self.carried_weight.</summary>
     public decimal CarriedWeight => EquippedWeight + PackWeight;
 
+    /// <summary>Per-character ranked skills keyed by local skill ID; read by skill_level(id) and skill_tier(id).</summary>
+    public Dictionary<string, Characters.RankedSkill> RankedSkills { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Reads an item definition's authored weight (0 when absent).</summary>
     public static decimal WeightOf(Definition item) =>
         item.Json.TryGetProperty("weight", out JsonElement w) && w.ValueKind == JsonValueKind.Number

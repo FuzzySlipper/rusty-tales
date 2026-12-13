@@ -50,6 +50,9 @@ public enum Roots
 
     /// <summary>hit.location, hit.defense: the hit location rolled for a combat strike and the defender's defense there.</summary>
     Hit = 16384,
+
+    /// <summary>skill.level, skill.tier, skill.next_level: the ranked skill being raised in a skill raise_cost expression.</summary>
+    Skill = 32768,
 }
 
 /// <summary>An expression string. <see cref="Expected"/> null means any type (it is inferred).</summary>
@@ -132,6 +135,11 @@ public sealed record ExpressionKind(ExprType? Expected, Roots Roots) : FieldKind
         if (Roots.HasFlag(Roots.Hit))
         {
             roots.Add("hit");
+        }
+
+        if (Roots.HasFlag(Roots.Skill))
+        {
+            roots.Add("skill");
         }
 
         string reads = roots.Count == 0 ? "no reads" : "may read " + string.Join(", ", roots);

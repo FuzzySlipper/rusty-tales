@@ -97,6 +97,7 @@ internal sealed class ExpressionChecker(
             "gen" => Roots.Gen,
             "cell" => Roots.Cell,
             "hit" => Roots.Hit,
+            "skill" => Roots.Skill,
             _ => Roots.None,
         };
         if (root == Roots.None)
@@ -184,6 +185,15 @@ internal sealed class ExpressionChecker(
 
             ExprTypes.TryParse(variable.Json.GetProperty("value_type").GetString()!, out ExprType variableType);
             return variableType;
+        }
+
+        if (root == Roots.Skill)
+        {
+            return path.Name switch
+            {
+                "level" or "tier" or "next_level" => ExprType.Number,
+                _ => throw new ExpressionException($"'skill.{path.Name}' is not a ranked skill read. Read skill.level, skill.tier, or skill.next_level.", path.Column),
+            };
         }
 
         if (root == Roots.Class)
@@ -407,6 +417,22 @@ internal sealed class ExpressionChecker(
         if (function.Name is "equipped" or "equipped_sum" or "carried")
         {
             return CheckEquipped(call, function);
+        }
+
+        if (function.Name is "skill_level" or "skill_tier")
+        {
+            if (call.Arguments.Count != 1)
+            {
+                throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            if (!roots.HasFlag(Roots.Self))
+            {
+                throw new ExpressionException($"{function.Name}() reads self's ranked skills, but this field can't read self.", call.Column);
+            }
+
+            Expect(Check(call.Arguments[0]), ExprType.Text, call.Arguments[0].Column, $"{function.Name}()");
+            return ExprType.Number;
         }
 
         if (function.Name == "party_count")

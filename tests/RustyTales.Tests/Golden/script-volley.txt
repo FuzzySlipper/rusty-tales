@@ -150,6 +150,10 @@ Records (fields above that are records, or lists of them):
 Operations:
   { "op": "advance_time", "hours": 8, "reason": "rest" }: Jumps the unified game clock forward by minutes, hours, and/or days, notifying all clock-observing domains, timers, buff expiries, and periodic boundaries without running per-step loops.
   { "op": "record_history", "category": "milestone", "title": "Dragon Slain", "text": "The party defeated the red wyrm of Emerald Isle." }: Appends a dated entry stamped with the current calendar date/time to the campaign's persistent history log.
+  { "op": "raise_skill", "member": 1, "skill": "sword", "ranks": 1 }: Spends skill points on a party member to raise a learned ranked skill by 1 or more levels.
+  { "op": "teach_skill", "member": 1, "skill": "sword", "tier": "expert" }: Teaches a ranked skill or promotes its mastery tier on a party member, enforcing class ceiling and min level.
+  { "op": "promote_class", "member": 1, "to": "cavalier" }: Promotes a party member along their class's branching promotion ladder.
+  { "op": "grant_skill_points", "member": 1, "amount": 5 }: Adds spendable ranked-skill points to a party member.
   { "op": "step_body", "body": "party", "direction": "forward", "speed_ms": 150 }: Starts a grid-legal timed step for a tactical body on the game clock, obeying walls, doors and occupancy (refusing via script_refused if blocked).
   { "op": "interrupt_action", "actor": "Ada" }: Interrupts an actor's (or a whole body's) interruptible timed action in the current tactical area, as an order.
   { "op": "set_tactics_pacing", "mode": "turn" }: Switches live combat pacing between real-time and recovery-ordered turn-based rounds over the current tactical area.

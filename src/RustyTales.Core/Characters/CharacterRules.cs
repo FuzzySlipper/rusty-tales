@@ -188,6 +188,21 @@ public static partial class CharacterRules
                 }
             }
 
+            // Grant starting ranked skills declared by starting classes.
+            foreach (Definition each in classes)
+            {
+                if (each.Json.TryGetProperty("starting_skills", out JsonElement startSkills))
+                {
+                    foreach (JsonElement sk in startSkills.EnumerateArray())
+                    {
+                        if (sk.GetString() is string skillId && !string.IsNullOrWhiteSpace(skillId))
+                        {
+                            character.RankedSkills.TryAdd(skillId, new RankedSkill(1, 1));
+                        }
+                    }
+                }
+            }
+
             if (rules.LevelTrack is Definition levelTrack)
             {
                 // The track's own maximum is what levels keep; StartTracks starts it at the full maximum.
@@ -660,6 +675,15 @@ public static partial class CharacterRules
         Definition item = copy.Item;
         Creature creature = character.ToCreature();
         Evaluator evaluator = new(rules, null);
+        if (rules.TryExpression(item, "$.equip_when", out CompiledExpression? itemRule)
+            && !evaluator.Evaluate(itemRule!, new Scope(creature, null, Item: copy)).Boolean)
+        {
+            string reason = item.Json.TryGetProperty("equip_reason", out JsonElement reasonEl) && !string.IsNullOrWhiteSpace(reasonEl.GetString())
+                ? reasonEl.GetString()!
+                : $"{character.Name} can't equip {item.Name}: requirements not met.";
+            return reason;
+        }
+
         List<Definition> refusing = [];
         foreach (Definition characterClass in creature.ClassLevels.Keys)
         {
@@ -1660,6 +1684,18 @@ public static partial class CharacterRules
             {
                 TrackValue value = character.Tracks[track.Id];
                 value.Current = checked((value.Current ?? 0) + now - was);
+            }
+        }
+
+        // Grant spendable ranked-skill points when configured on advancement.skills.points_per_level.
+        if (rules.Advancement is Definition adv
+            && rules.TryExpression(adv, "$.skills.points_per_level", out CompiledExpression? ptsExpr))
+        {
+            decimal granted = evaluator.Evaluate(ptsExpr!, new Scope(character.ToCreature(), null)).Number;
+            int add = Math.Max(0, (int)Math.Floor(granted));
+            if (add > 0)
+            {
+                character.SkillPoints = checked(character.SkillPoints + add);
             }
         }
 
