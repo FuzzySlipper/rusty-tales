@@ -1,0 +1,1184 @@
+using System.Globalization;
+using System.Numerics;
+using System.Text.Json;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains.Tactics;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Domains;
+
+/// <summary>
+/// 3D world-space reticle targeting, perception-gated secret discovery, and
+/// world interaction resolution over surfaces/fixtures, 3D doors, locked/trapped
+/// containers/chests, corpses, and 3D NPCs.
+/// </summary>
+public static class WorldInteraction
+{
+    internal sealed record Candidate(
+        string Id,
+        string Name,
+        string Kind,
+        double X,
+        double Y,
+        double Z,
+        double Radius,
+        double Reach,
+        bool RequiresSight,
+        string Label,
+        string? Description,
+        string? DoorId,
+        string? SwitchId,
+        bool Locked,
+        bool Trapped,
+        bool Opened,
+        bool Once,
+        int? AuthoredIndex,
+        JsonElement Json,
+        bool IsCorpse,
+        bool IsAutoDoor);
+
+    public sealed record Evaluation(
+        WorldTargetSummary? Focused,
+        WorldTargetSummary? Context,
+        string? ContextReason,
+        IReadOnlyList<WorldTargetSummary> Candidates);
+
+    /// <summary>Evaluates all currently discoverable 3D targets around the party's continuous pose.</summary>
+    public static Evaluation Evaluate(CampaignRunner runner)
+    {
+        if (!ContinuousWorldDomain.IsActive(runner.State))
+        {
+            return new Evaluation(null, null, null, []);
+        }
+
+        Definition area = runner.State.Area;
+        ContinuousPoseState pose = ContinuousWorldDomain.StateOf(runner.State.Domains);
+        ContinuousAreaConfig config = ContinuousAreaConfig.Read(area);
+        ContinuousReticleConfig reticle = config.Reticle ?? ContinuousReticleConfig.Default;
+        WorldInteractionState state = WorldInteractionDomain.StateOf(runner.State.Domains);
+
+        List<Candidate> all = CollectCandidates(runner, area, config, reticle, state, includeUndiscoveredSecrets: false);
+        if (all.Count == 0)
+        {
+            state.PinnedFocusId = null;
+            return new Evaluation(null, null, null, []);
+        }
+
+        ISpatialSession? session = runner.SpatialBackend is not null ? runner.Continuous.SyncPlaceCollision(area, out _) : null;
+        SpatialVec3 eye = new(pose.X, pose.Y, pose.Z + config.EyeHeight);
+
+        List<(Candidate Raw, WorldTargetSummary Summary, double Score)> evaluated = [];
+        foreach (Candidate c in all)
+        {
+            WorldTargetSummary s = Measure(c, eye, pose.Yaw, pose.Pitch, reticle, session, focused: false);
+            if (s.Distance <= reticle.ScanRadius || s.InReach)
+            {
+                double score = s.YawDelta + (0.5 * s.PitchDelta) + (s.Distance * 0.25);
+                evaluated.Add((c, s, score));
+            }
+        }
+
+        // Pick focused target among acquirable candidates.
+        string? focusedId = null;
+        if (!string.IsNullOrEmpty(state.PinnedFocusId)
+            && evaluated.Any(e => e.Summary.Acquirable && string.Equals(e.Raw.Id, state.PinnedFocusId, StringComparison.OrdinalIgnoreCase)))
+        {
+            focusedId = evaluated.First(e => string.Equals(e.Raw.Id, state.PinnedFocusId, StringComparison.OrdinalIgnoreCase)).Raw.Id;
+        }
+        else
+        {
+            state.PinnedFocusId = null;
+            var best = evaluated
+                .Where(e => e.Summary.Acquirable)
+                .OrderBy(e => e.Score)
+                .ThenBy(e => e.Summary.Distance)
+                .ThenBy(e => e.Raw.Id, StringComparer.Ordinal)
+                .FirstOrDefault();
+            if (best.Raw is not null)
+            {
+                focusedId = best.Raw.Id;
+            }
+        }
+
+        List<WorldTargetSummary> summaries = evaluated
+            .OrderByDescending(e => string.Equals(e.Raw.Id, focusedId, StringComparison.Ordinal))
+            .ThenByDescending(e => e.Summary.Acquirable)
+            .ThenBy(e => e.Summary.Distance)
+            .ThenBy(e => e.Raw.Id, StringComparer.Ordinal)
+            .Select(e => string.Equals(e.Raw.Id, focusedId, StringComparison.Ordinal) ? e.Summary with { Focused = true } : e.Summary)
+            .ToList();
+
+        WorldTargetSummary? focused = summaries.FirstOrDefault(s => s.Focused);
+        WorldTargetSummary? contextTarget = focused;
+        string? contextReason = null;
+        if (focused is null)
+        {
+            var contextual = evaluated
+                .Where(e => e.Summary.InCone)
+                .OrderBy(e => e.Score)
+                .ThenBy(e => e.Summary.Distance)
+                .FirstOrDefault();
+            if (contextual.Raw is not null)
+            {
+                contextTarget = contextual.Summary;
+                contextReason = !contextual.Summary.InSight
+                    ? "out_of_sight"
+                    : !contextual.Summary.InReach
+                        ? "out_of_reach"
+                        : "unavailable";
+            }
+            else
+            {
+                contextReason = "no_candidate";
+            }
+        }
+
+        return new Evaluation(focused, contextTarget, contextReason, summaries);
+    }
+
+    /// <summary>Cycles or explicitly selects a reticle focus among currently acquirable candidates.</summary>
+    public static bool CycleFocus(CampaignRunner runner, string? arg, List<PlayFact> facts)
+    {
+        Evaluation eval = Evaluate(runner);
+        WorldInteractionState state = WorldInteractionDomain.StateOf(runner.State.Domains);
+        List<WorldTargetSummary> acquirable = eval.Candidates.Where(c => c.Acquirable).ToList();
+        if (acquirable.Count == 0)
+        {
+            state.PinnedFocusId = null;
+            facts.Add(new RefusedFact(eval.Context is not null
+                ? DescribeUnreachable(eval.Context)
+                : "nothing usable is in reticle focus."));
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(arg))
+        {
+            facts.Add(new WorldTargetsFact(eval.Focused?.Id, eval.Context?.Id, eval.ContextReason, eval.Candidates));
+            return true;
+        }
+
+        if (arg.Equals("next", StringComparison.OrdinalIgnoreCase) || arg.Equals("prev", StringComparison.OrdinalIgnoreCase))
+        {
+            int curIdx = acquirable.FindIndex(c => string.Equals(c.Id, eval.Focused?.Id, StringComparison.Ordinal));
+            int delta = arg.Equals("prev", StringComparison.OrdinalIgnoreCase) ? -1 : 1;
+            int nextIdx = curIdx < 0 ? 0 : (curIdx + delta + acquirable.Count) % acquirable.Count;
+            state.PinnedFocusId = acquirable[nextIdx].Id;
+        }
+        else
+        {
+            WorldTargetSummary? match = acquirable.FirstOrDefault(c =>
+                c.Id.Equals(arg, StringComparison.OrdinalIgnoreCase) || c.Name.Equals(arg, StringComparison.OrdinalIgnoreCase));
+            if (match is null)
+            {
+                facts.Add(new RefusedFact($"'{arg}' is not currently acquirable in the reticle."));
+                return false;
+            }
+
+            state.PinnedFocusId = match.Id;
+        }
+
+        Evaluation updated = Evaluate(runner);
+        facts.Add(new WorldTargetsFact(updated.Focused?.Id, updated.Context?.Id, updated.ContextReason, updated.Candidates));
+        return true;
+    }
+
+    /// <summary>Runs passive perception checks on undiscovered secrets within auto_range after moving/arriving.</summary>
+    public static void ScanPassiveSecrets(CampaignRunner runner, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (!ContinuousWorldDomain.IsActive(runner.State))
+        {
+            return;
+        }
+
+        Definition area = runner.State.Area;
+        if (!area.Json.TryGetProperty("interactables", out JsonElement listEl))
+        {
+            return;
+        }
+
+        ContinuousPoseState pose = ContinuousWorldDomain.StateOf(runner.State.Domains);
+        ContinuousAreaConfig config = ContinuousAreaConfig.Read(area);
+        WorldInteractionState state = WorldInteractionDomain.StateOf(runner.State.Domains);
+        ISpatialSession? session = runner.SpatialBackend is not null ? runner.Continuous.SyncPlaceCollision(area, out _) : null;
+        SpatialVec3 eye = new(pose.X, pose.Y, pose.Z + config.EyeHeight);
+
+        int idx = 0;
+        foreach (JsonElement item in listEl.EnumerateArray())
+        {
+            string path = $"$.interactables[{idx}]";
+            idx++;
+            string id = item.GetProperty("id").GetString()!;
+            if (state.IsSecretDiscovered(area.QualifiedId, id)
+                || !item.TryGetProperty("perception", out JsonElement percEl))
+            {
+                continue;
+            }
+
+            if (item.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{path}.when"))
+            {
+                continue;
+            }
+
+            double autoRange = percEl.TryGetProperty("auto_range", out JsonElement arEl) ? arEl.GetDouble() : 0.0;
+            if (autoRange <= 0)
+            {
+                continue;
+            }
+
+            SpatialVec3 pos = ReadPos(item.GetProperty("pos"));
+            double radius = item.TryGetProperty("radius", out JsonElement radEl) ? radEl.GetDouble() : 0.5;
+            double dist = Math.Max(0, Distance3D(eye, pos) - radius);
+            if (dist > autoRange)
+            {
+                continue;
+            }
+
+            bool sight = !item.TryGetProperty("sight", out JsonElement sEl) || sEl.GetBoolean();
+            if (sight && !HasLineOfSight(session, eye, pos, radius))
+            {
+                continue;
+            }
+
+            if (TryPassivePerception(runner, percEl, out string? discoverer))
+            {
+                RevealSecret(runner, area, id, item, $"{path}.perception", "passive perception", discoverer, dice, facts);
+            }
+        }
+    }
+
+    /// <summary>Active <c>search</c> command in a continuous 3D area: scans perception-gated secrets within search range.</summary>
+    public static void SearchSecrets(CampaignRunner runner, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (!ContinuousWorldDomain.IsActive(runner.State))
+        {
+            facts.Add(new RefusedFact("not in a continuous 3D area."));
+            return;
+        }
+
+        Definition area = runner.State.Area;
+        if (!area.Json.TryGetProperty("interactables", out JsonElement listEl))
+        {
+            facts.Add(new TextFact("You search the surroundings and find nothing hidden."));
+            return;
+        }
+
+        ContinuousPoseState pose = ContinuousWorldDomain.StateOf(runner.State.Domains);
+        ContinuousAreaConfig config = ContinuousAreaConfig.Read(area);
+        ContinuousReticleConfig reticle = config.Reticle ?? ContinuousReticleConfig.Default;
+        WorldInteractionState state = WorldInteractionDomain.StateOf(runner.State.Domains);
+        ISpatialSession? session = runner.SpatialBackend is not null ? runner.Continuous.SyncPlaceCollision(area, out _) : null;
+        SpatialVec3 eye = new(pose.X, pose.Y, pose.Z + config.EyeHeight);
+        double defaultSearchRange = Math.Max(reticle.Reach * 1.5, 6.0);
+
+        int found = 0;
+        int checkedCount = 0;
+        int idx = 0;
+        foreach (JsonElement item in listEl.EnumerateArray())
+        {
+            string path = $"$.interactables[{idx}]";
+            idx++;
+            string id = item.GetProperty("id").GetString()!;
+            if (state.IsSecretDiscovered(area.QualifiedId, id)
+                || !item.TryGetProperty("perception", out JsonElement percEl))
+            {
+                continue;
+            }
+
+            if (item.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{path}.when"))
+            {
+                continue;
+            }
+
+            SpatialVec3 pos = ReadPos(item.GetProperty("pos"));
+            double radius = item.TryGetProperty("radius", out JsonElement radEl) ? radEl.GetDouble() : 0.5;
+            double searchRange = percEl.TryGetProperty("search_range", out JsonElement srEl)
+                ? srEl.GetDouble()
+                : defaultSearchRange;
+            double dist = Math.Max(0, Distance3D(eye, pos) - radius);
+            if (dist > searchRange)
+            {
+                continue;
+            }
+
+            bool sight = !item.TryGetProperty("sight", out JsonElement sEl) || sEl.GetBoolean();
+            if (sight && !HasLineOfSight(session, eye, pos, radius))
+            {
+                continue;
+            }
+
+            checkedCount++;
+            if (TryPassivePerception(runner, percEl, out string? discoverer))
+            {
+                RevealSecret(runner, area, id, item, $"{path}.perception", "perception", discoverer, dice, facts);
+                found++;
+                continue;
+            }
+
+            if (percEl.TryGetProperty("check", out _))
+            {
+                Definition check = runner.Rules.Reference(area, $"{path}.perception.check");
+                (int memberNum, Character actor, CheckResult result) = RollPartyCheck(runner, check, memberIdx: null, dice, facts);
+                if (result.Success)
+                {
+                    RevealSecret(runner, area, id, item, $"{path}.perception", check.Name, actor.Name, dice, facts);
+                    found++;
+                }
+            }
+        }
+
+        if (found == 0)
+        {
+            facts.Add(new TextFact(checkedCount > 0
+                ? "You search carefully, but notice nothing out of place."
+                : "You search the surroundings and find nothing hidden."));
+        }
+    }
+
+    /// <summary>Executes <c>use</c>, <c>open</c>, <c>pick</c>, <c>disarm</c>, or <c>talk</c> against a 3D world target.</summary>
+    public static void Execute(
+        CampaignRunner runner,
+        string verb,
+        string? targetToken,
+        string? itemToken,
+        int? memberIdx,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        if (!ContinuousWorldDomain.IsActive(runner.State))
+        {
+            facts.Add(new RefusedFact("not in a continuous 3D area."));
+            return;
+        }
+
+        Definition area = runner.State.Area;
+        ContinuousPoseState pose = ContinuousWorldDomain.StateOf(runner.State.Domains);
+        ContinuousAreaConfig config = ContinuousAreaConfig.Read(area);
+        ContinuousReticleConfig reticle = config.Reticle ?? ContinuousReticleConfig.Default;
+        WorldInteractionState state = WorldInteractionDomain.StateOf(runner.State.Domains);
+        ISpatialSession? session = runner.SpatialBackend is not null ? runner.Continuous.SyncPlaceCollision(area, out _) : null;
+        SpatialVec3 eye = new(pose.X, pose.Y, pose.Z + config.EyeHeight);
+
+        List<Candidate> all = CollectCandidates(runner, area, config, reticle, state, includeUndiscoveredSecrets: false);
+        Candidate? target = null;
+        WorldTargetSummary? summary = null;
+
+        if (!string.IsNullOrWhiteSpace(targetToken))
+        {
+            target = all.FirstOrDefault(c => c.Id.Equals(targetToken, StringComparison.OrdinalIgnoreCase))
+                ?? all.FirstOrDefault(c => c.Name.Equals(targetToken, StringComparison.OrdinalIgnoreCase));
+            if (target is null)
+            {
+                facts.Add(new RefusedFact($"there is no 3D target '{targetToken}' here."));
+                return;
+            }
+
+            summary = Measure(target, eye, pose.Yaw, pose.Pitch, reticle, session, focused: false);
+        }
+        else
+        {
+            Evaluation eval = Evaluate(runner);
+            WorldTargetSummary? pick = eval.Focused ?? eval.Context;
+            if (pick is null)
+            {
+                facts.Add(new RefusedFact($"there is nothing in reticle focus to {verb}."));
+                return;
+            }
+
+            target = all.First(c => string.Equals(c.Id, pick.Id, StringComparison.Ordinal));
+            summary = pick;
+        }
+
+        // Enforce 3D LOS and reach!
+        if (!summary.InSight)
+        {
+            facts.Add(new RefusedFact($"{target.Name} ({target.Id}) is blocked from view."));
+            return;
+        }
+
+        if (!summary.InReach)
+        {
+            facts.Add(new RefusedFact(string.Create(
+                CultureInfo.InvariantCulture,
+                $"{target.Name} ({target.Id}) is out of reach ({summary.Distance:F2}u away; reach {summary.Reach:F2}u).")));
+            return;
+        }
+
+        // 1. Tactical corpses delegate straight to TacticalWorld.LootCorpse!
+        if (target.IsCorpse)
+        {
+            TacticsState tactics = TacticsDomain.StateOf(runner.State.Domains);
+            CampaignContext ctx = new(runner, dice, facts);
+            if (TacticalWorld.Open(ctx, tactics.Now(runner.State.Clock)) is TacticalWorld tw)
+            {
+                string? refused = tw.LootCorpse(target.Id);
+                if (refused is not null)
+                {
+                    facts.Add(new RefusedFact(refused));
+                }
+            }
+
+            return;
+        }
+
+        string normalizedVerb = verb.ToLowerInvariant();
+
+        // 2. Talk verb!
+        if (normalizedVerb == "talk")
+        {
+            if (!target.Kind.Equals("npc", StringComparison.OrdinalIgnoreCase))
+            {
+                facts.Add(new RefusedFact($"{target.Name} ({target.Id}) is not someone you can talk to."));
+                return;
+            }
+
+            RunEventOrText(runner, area, target, "talk", dice, facts);
+            return;
+        }
+
+        // 3. Disarm trap verb!
+        if (normalizedVerb == "disarm")
+        {
+            if (!target.Trapped || target.AuthoredIndex is null || !target.Json.TryGetProperty("trap", out JsonElement trapEl))
+            {
+                facts.Add(new RefusedFact($"{target.Name} ({target.Id}) has no armed trap to disarm."));
+                return;
+            }
+
+            string trapPath = $"$.interactables[{target.AuthoredIndex.Value}].trap";
+            if (!trapEl.TryGetProperty("disarm_check", out _))
+            {
+                facts.Add(new RefusedFact($"{target.Name} ({target.Id})'s trap has no disarm check."));
+                return;
+            }
+
+            Definition disarmCheck = runner.Rules.Reference(area, $"{trapPath}.disarm_check");
+            (_, _, CheckResult disarmResult) = RollPartyCheck(runner, disarmCheck, memberIdx, dice, facts);
+            if (disarmResult.Success)
+            {
+                state.DisarmedTraps.Add(WorldInteractionState.Key(area.QualifiedId, target.Id));
+                facts.Add(new WorldTrapFact(area.QualifiedId, target.Id, target.Name, Disarmed: true));
+                facts.Add(new WorldInteractionFact(area.QualifiedId, target.Id, target.Name, target.Kind, "disarm", "trap disarmed"));
+            }
+            else
+            {
+                SpringTrap(runner, area, target, trapEl, trapPath, state, dice, facts);
+            }
+
+            return;
+        }
+
+        // 4. Pick lock verb!
+        if (normalizedVerb == "pick")
+        {
+            if (!target.Locked)
+            {
+                facts.Add(new TextFact($"{target.Name} ({target.Id}) is already unlocked."));
+                return;
+            }
+
+            if (target.AuthoredIndex is null || !target.Json.TryGetProperty("lock_check", out _))
+            {
+                facts.Add(new RefusedFact($"{target.Name} ({target.Id}) cannot be lockpicked."));
+                return;
+            }
+
+            Definition lockCheck = runner.Rules.Reference(area, $"$.interactables[{target.AuthoredIndex.Value}].lock_check");
+            (_, _, CheckResult pickResult) = RollPartyCheck(runner, lockCheck, memberIdx, dice, facts);
+            if (pickResult.Success)
+            {
+                state.Unlocked.Add(WorldInteractionState.Key(area.QualifiedId, target.Id));
+                facts.Add(new WorldInteractionFact(area.QualifiedId, target.Id, target.Name, target.Kind, "pick", "unlocked"));
+            }
+            else
+            {
+                facts.Add(new RefusedFact($"failed to pick the lock on {target.Name} ({target.Id})."));
+            }
+
+            return;
+        }
+
+        // 5. Open / Use!
+        if (target.Kind.Equals("npc", StringComparison.OrdinalIgnoreCase))
+        {
+            RunEventOrText(runner, area, target, "talk", dice, facts);
+            return;
+        }
+
+        bool isContainer = target.Kind is "chest" or "container";
+        if (target.Opened && (isContainer || target.Once))
+        {
+            facts.Add(new TextFact($"{target.Name} ({target.Id}) has already been {(isContainer ? "opened" : "used")}."));
+            return;
+        }
+
+        // Check lock!
+        if (target.Locked)
+        {
+            if (!TryUnlockWithKey(runner, area, target, itemToken, state, facts))
+            {
+                List<string> hints = [];
+                if (target.AuthoredIndex is not null && target.Json.TryGetProperty("key", out _))
+                {
+                    Definition keyDef = runner.Rules.Reference(area, $"$.interactables[{target.AuthoredIndex.Value}].key");
+                    hints.Add($"requires {keyDef.Name}");
+                }
+
+                if (target.AuthoredIndex is not null && target.Json.TryGetProperty("lock_check", out _))
+                {
+                    hints.Add($"try `pick {target.Id}`");
+                }
+
+                string suffix = hints.Count > 0 ? $" ({string.Join("; ", hints)})" : "";
+                facts.Add(new RefusedFact($"{target.Name} ({target.Id}) is locked{suffix}."));
+                return;
+            }
+        }
+
+        // Check armed trap!
+        if (target.Trapped && target.AuthoredIndex is int tIdx && target.Json.TryGetProperty("trap", out JsonElement armedTrap))
+        {
+            SpringTrap(runner, area, target, armedTrap, $"$.interactables[{tIdx}].trap", state, dice, facts);
+            if (runner.State.Ended)
+            {
+                return;
+            }
+        }
+
+        // Perform door / switch / container / fixture effects!
+        List<string> outcomes = [];
+        if (!string.IsNullOrWhiteSpace(target.DoorId) && PlaceMeshDomain.HasPlaceMesh(area))
+        {
+            string doorAction = normalizedVerb == "open" ? "open" : "toggle";
+            if (PlaceMeshDomain.SetDoor(runner, area, target.DoorId, doorAction, instant: false, facts))
+            {
+                outcomes.Add($"door {doorAction}");
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(target.SwitchId) && PlaceMeshDomain.HasPlaceMesh(area))
+        {
+            CompiledPlaceMesh pmMesh = runner.Continuous.PlaceMeshOf(area);
+            PlaceMeshAreaState pmArea = PlaceMeshDomain.StateOf(runner.State.Domains).Area(area.QualifiedId);
+            bool defaultHidden = pmMesh.Switches.TryGetValue(target.SwitchId, out PlaceSwitchDef? swDef) && swDef.StartsHidden;
+            bool curHidden = pmArea.Switches.TryGetValue(target.SwitchId, out PlaceSwitchState? sw) && sw.Hidden.HasValue
+                ? sw.Hidden.Value
+                : defaultHidden;
+            PlaceMeshDomain.SetSwitch(runner, area, target.SwitchId, visible: curHidden, solid: curHidden, material: null, facts);
+            outcomes.Add("switch toggled");
+        }
+
+        if (target.AuthoredIndex is int aIdx)
+        {
+            string basePath = $"$.interactables[{aIdx}]";
+            if (target.Json.TryGetProperty("loot_table", out _))
+            {
+                Definition table = runner.Rules.Reference(area, $"{basePath}.loot_table");
+                runner.Loot.RollLootTables([table], dice, facts);
+                outcomes.Add("looted");
+            }
+
+            if (target.Json.TryGetProperty("currency", out _) && target.Json.TryGetProperty("amount", out _))
+            {
+                Definition currency = runner.Rules.Reference(area, $"{basePath}.currency");
+                decimal amount = CampaignRunner.Located(area, $"{basePath}.amount", () => runner.Evaluate(area, $"{basePath}.amount", dice).Number);
+                if (amount > 0 && runner.State.Party.Count > 0)
+                {
+                    CurrencyLedger.CreditSplit(runner.State.Party, currency.Id, amount);
+                    facts.Add(new TreasureFact(currency, amount, []));
+                    outcomes.Add($"+{amount} {currency.Name}");
+                }
+            }
+
+            if (target.Json.TryGetProperty("items", out JsonElement itemsEl))
+            {
+                List<string> gained = [];
+                for (int i = 0; i < itemsEl.GetArrayLength(); i++)
+                {
+                    Definition itemDef = runner.Rules.Reference(area, $"{basePath}.items[{i}]");
+                    ItemCopy copy = new(itemDef);
+                    runner.Packs.Stow(runner.State, copy);
+                    gained.Add(copy.DisplayName);
+                }
+
+                if (gained.Count > 0)
+                {
+                    facts.Add(new TreasureFact(null, 0, gained));
+                    outcomes.Add($"gained {string.Join(", ", gained)}");
+                }
+            }
+
+            if (target.Json.TryGetProperty("set", out JsonElement setEl))
+            {
+                foreach (JsonProperty entry in setEl.EnumerateObject())
+                {
+                    string valPath = $"{basePath}.set.{entry.Name}";
+                    Definition variable = runner.Rules.Reference(area, valPath);
+                    Value val = CampaignRunner.Located(area, valPath, () => runner.Evaluate(area, valPath, dice));
+                    runner.SetVariable(variable, val, facts);
+                }
+
+                outcomes.Add("state updated");
+            }
+        }
+
+        if (isContainer || target.Once)
+        {
+            state.Opened.Add(WorldInteractionState.Key(area.QualifiedId, target.Id));
+        }
+
+        string outcomeText = outcomes.Count > 0 ? string.Join(", ", outcomes) : "activated";
+        facts.Add(new WorldInteractionFact(area.QualifiedId, target.Id, target.Name, target.Kind, normalizedVerb, outcomeText));
+        RunEventOrText(runner, area, target, normalizedVerb, dice, facts, emitFact: false);
+    }
+
+    internal static List<Candidate> CollectCandidates(
+        CampaignRunner runner,
+        Definition area,
+        ContinuousAreaConfig config,
+        ContinuousReticleConfig reticle,
+        WorldInteractionState state,
+        bool includeUndiscoveredSecrets)
+    {
+        List<Candidate> result = [];
+        HashSet<string> boundDoors = new(StringComparer.OrdinalIgnoreCase);
+
+        if (area.Json.TryGetProperty("interactables", out JsonElement listEl))
+        {
+            int idx = 0;
+            foreach (JsonElement item in listEl.EnumerateArray())
+            {
+                string path = $"$.interactables[{idx}]";
+                int currentIdx = idx++;
+                if (item.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{path}.when"))
+                {
+                    continue;
+                }
+
+                string id = item.GetProperty("id").GetString()!;
+                bool isSecret = item.TryGetProperty("perception", out _);
+                if (isSecret && !includeUndiscoveredSecrets && !state.IsSecretDiscovered(area.QualifiedId, id))
+                {
+                    continue;
+                }
+
+                string name = item.GetProperty("name").GetString()!;
+                string kind = item.TryGetProperty("kind", out JsonElement kEl) ? kEl.GetString()! : "fixture";
+                SpatialVec3 pos = ReadPos(item.GetProperty("pos"));
+                double radius = item.TryGetProperty("radius", out JsonElement radEl) ? radEl.GetDouble() : 0.5;
+                double reach = item.TryGetProperty("reach", out JsonElement rEl) ? rEl.GetDouble() : reticle.Reach;
+                bool sight = !item.TryGetProperty("sight", out JsonElement sEl) || sEl.GetBoolean();
+                string? doorId = item.TryGetProperty("door", out JsonElement dEl) ? dEl.GetString() : null;
+                string? switchId = item.TryGetProperty("switch", out JsonElement swEl) ? swEl.GetString() : null;
+                if (!string.IsNullOrWhiteSpace(doorId))
+                {
+                    boundDoors.Add(doorId);
+                }
+
+                bool authoredLocked = item.TryGetProperty("locked", out JsonElement lEl) && lEl.GetBoolean();
+                bool locked = authoredLocked && !state.IsUnlocked(area.QualifiedId, id);
+                bool hasTrap = item.TryGetProperty("trap", out _);
+                bool trapped = hasTrap && !state.IsTrapDisarmed(area.QualifiedId, id);
+                bool opened = state.IsOpened(area.QualifiedId, id);
+                bool once = item.TryGetProperty("once", out JsonElement onceEl) && onceEl.GetBoolean();
+                string label = item.TryGetProperty("label", out JsonElement lblEl) && !string.IsNullOrWhiteSpace(lblEl.GetString())
+                    ? lblEl.GetString()!
+                    : DefaultLabel(kind, name);
+                string? desc = item.TryGetProperty("description", out JsonElement descEl) ? descEl.GetString() : null;
+
+                result.Add(new Candidate(
+                    id, name, kind, pos.X, pos.Y, pos.Z, radius, reach, sight,
+                    label, desc, doorId, switchId, locked, trapped, opened, once,
+                    currentIdx, item, IsCorpse: false, IsAutoDoor: false));
+            }
+        }
+
+        // Auto-discover place_mesh doors not already bound by an authored interactable.
+        if (PlaceMeshDomain.HasPlaceMesh(area))
+        {
+            CompiledPlaceMesh mesh = runner.Continuous.PlaceMeshOf(area);
+            PlaceMeshAreaState pmArea = PlaceMeshDomain.StateOf(runner.State.Domains).Area(area.QualifiedId);
+            foreach (PlaceDoorDef door in mesh.Doors.Values)
+            {
+                if (boundDoors.Contains(door.Id))
+                {
+                    continue;
+                }
+
+                if (!TryDoorBoundsTales(mesh, door, pmArea, out SpatialVec3 center, out double radius))
+                {
+                    continue;
+                }
+
+                result.Add(new Candidate(
+                    door.Id,
+                    $"Door ({door.Id})",
+                    "door",
+                    center.X, center.Y, center.Z,
+                    Math.Max(0.4, radius),
+                    reticle.Reach,
+                    RequiresSight: true,
+                    Label: $"Open {door.Id}",
+                    Description: null,
+                    DoorId: door.Id,
+                    SwitchId: null,
+                    Locked: false,
+                    Trapped: false,
+                    Opened: false,
+                    Once: false,
+                    AuthoredIndex: null,
+                    Json: default,
+                    IsCorpse: false,
+                    IsAutoDoor: true));
+            }
+        }
+
+        // Auto-discover searchable tactics corpses in this area.
+        if (runner.State.Domains.Find(TacticsDomain.Section) is TacticsState tactics)
+        {
+            foreach (TacticalCorpse corpse in tactics.Corpses)
+            {
+                if (!string.Equals(corpse.Area, area.QualifiedId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                result.Add(new Candidate(
+                    corpse.Id,
+                    corpse.Name,
+                    "corpse",
+                    corpse.X, corpse.Y, corpse.Z,
+                    0.6,
+                    reticle.Reach,
+                    RequiresSight: true,
+                    Label: $"Loot {corpse.Name}",
+                    Description: null,
+                    DoorId: null,
+                    SwitchId: null,
+                    Locked: false,
+                    Trapped: false,
+                    Opened: false,
+                    Once: true,
+                    AuthoredIndex: null,
+                    Json: default,
+                    IsCorpse: true,
+                    IsAutoDoor: false));
+            }
+        }
+
+        return result;
+    }
+
+    internal static bool TryDoorBoundsTales(
+        CompiledPlaceMesh mesh,
+        PlaceDoorDef door,
+        PlaceMeshAreaState pmArea,
+        out SpatialVec3 centerTales,
+        out double halfRadius)
+    {
+        double progress = pmArea.Doors.TryGetValue(door.Id, out PlaceDoorState? ds)
+            ? ds.Progress
+            : (door.StartsOpen ? 1.0 : 0.0);
+        double offsetFactor = door.RestOpen ? (progress - 1.0) : progress;
+
+        Vector3 min = new(float.PositiveInfinity);
+        Vector3 max = new(float.NegativeInfinity);
+        bool any = false;
+        foreach (CompiledPlaceMeshPart part in mesh.Parts)
+        {
+            if (!string.Equals(part.DoorId, door.Id, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            Vector3[] verts = part.DisplacedPositions(offsetFactor);
+            for (int i = 0; i < verts.Length; i++)
+            {
+                min = Vector3.Min(min, verts[i]);
+                max = Vector3.Max(max, verts[i]);
+                any = true;
+            }
+        }
+
+        if (!any)
+        {
+            centerTales = default;
+            halfRadius = 0.5;
+            return false;
+        }
+
+        Vector3 mid = (min + max) * 0.5f;
+        Vector3 ext = (max - min) * 0.5f;
+        // Engine (X, Y-up, Z-south) -> Tales (X, Y-south, Z-up).
+        centerTales = new SpatialVec3(mid.X, mid.Z, mid.Y);
+        halfRadius = Math.Max(0.3, Math.Min(1.5, Math.Max(ext.X, ext.Z)));
+        return true;
+    }
+
+    private static WorldTargetSummary Measure(
+        Candidate c,
+        SpatialVec3 eye,
+        double yaw,
+        double pitch,
+        ContinuousReticleConfig reticle,
+        ISpatialSession? session,
+        bool focused)
+    {
+        double dx = c.X - eye.X;
+        double dy = c.Y - eye.Y;
+        double dz = c.Z - eye.Z;
+        double hDist = Math.Sqrt((dx * dx) + (dy * dy));
+        double d3 = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+        double effDist = Math.Max(0.0, d3 - c.Radius);
+
+        double targetYaw = hDist > 1e-4 ? Math.Atan2(dx, -dy) * (180.0 / Math.PI) : yaw;
+        double yawDelta = Math.Abs(NormalizeSignedDegrees(targetYaw - yaw));
+        double elevDeg = Math.Atan2(dz, Math.Max(0.05, hDist)) * (180.0 / Math.PI);
+        double pitchDelta = Math.Abs(elevDeg - pitch);
+
+        bool inCone = effDist <= 0.4 || (yawDelta <= reticle.ConeAngle && pitchDelta <= reticle.ElevationTolerance);
+        bool inReach = effDist <= c.Reach;
+        bool inSight = !c.RequiresSight || HasLineOfSight(session, eye, new SpatialVec3(c.X, c.Y, c.Z), c.Radius);
+        bool acquirable = inCone && inReach && inSight;
+
+        return new WorldTargetSummary(
+            c.Id, c.Name, c.Kind, c.X, c.Y, c.Z,
+            effDist, c.Reach, yawDelta, pitchDelta,
+            inCone, inReach, inSight, acquirable, focused,
+            c.Locked, c.Trapped, c.Opened, c.Label);
+    }
+
+    internal static bool HasLineOfSight(ISpatialSession? session, SpatialVec3 fromTales, SpatialVec3 toTales, double targetRadius)
+    {
+        if (session is null)
+        {
+            return true;
+        }
+
+        double totalDist = Distance3D(fromTales, toTales);
+        if (totalDist <= targetRadius + 0.15)
+        {
+            return true;
+        }
+
+        SpatialSegmentHit hit = session.CastSegment(fromTales, toTales);
+        if (!hit.Hit)
+        {
+            return true;
+        }
+
+        // Allow hitting the surface of the target itself (e.g. a solid door, pillar lever, or chest).
+        return hit.Distance >= totalDist - targetRadius - 0.25;
+    }
+
+    private static bool TryPassivePerception(CampaignRunner runner, JsonElement percEl, out string? discoverer)
+    {
+        discoverer = null;
+        if (!percEl.TryGetProperty("min_stat", out JsonElement statEl) || !percEl.TryGetProperty("threshold", out JsonElement threshEl))
+        {
+            return false;
+        }
+
+        string statId = statEl.GetString()!;
+        decimal threshold = threshEl.GetDecimal();
+        foreach (Character member in runner.State.Party)
+        {
+            if (IsDown(runner.Rules, member))
+            {
+                continue;
+            }
+
+            decimal value = ReadCharacterStat(runner.Rules, member, statId);
+            if (value >= threshold)
+            {
+                discoverer = member.Name;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsDown(RuleSet rules, Character member) =>
+        DefeatedRule.Holds(rules, member);
+
+    private static decimal ReadCharacterStat(RuleSet rules, Character member, string statId)
+    {
+        if (member.Attributes.TryGetValue(statId, out decimal attrVal))
+        {
+            return attrVal;
+        }
+
+        foreach (SheetStat stat in CharacterSheet.Stats(rules, member))
+        {
+            if (string.Equals(stat.Id, statId, StringComparison.Ordinal) && stat.Value is { Type: ExprType.Number } num)
+            {
+                return num.Number;
+            }
+        }
+
+        return 0m;
+    }
+
+    private static void RevealSecret(
+        CampaignRunner runner,
+        Definition area,
+        string id,
+        JsonElement item,
+        string percPath,
+        string method,
+        string? discoverer,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        WorldInteractionState state = WorldInteractionDomain.StateOf(runner.State.Domains);
+        if (!state.DiscoveredSecrets.Add(WorldInteractionState.Key(area.QualifiedId, id)))
+        {
+            return;
+        }
+
+        string name = item.GetProperty("name").GetString()!;
+        facts.Add(new WorldSecretFoundFact(area.QualifiedId, id, name, method, discoverer));
+        if (item.TryGetProperty("perception", out JsonElement percEl))
+        {
+            if (percEl.TryGetProperty("discover_text", out JsonElement dtEl) && !string.IsNullOrWhiteSpace(dtEl.GetString()))
+            {
+                facts.Add(new TextFact(dtEl.GetString()!));
+            }
+
+            if (percEl.TryGetProperty("on_discover", out _))
+            {
+                Definition evt = runner.Rules.Reference(area, $"{percPath}.on_discover");
+                runner.Chain.Run(evt, dice, facts);
+            }
+        }
+    }
+
+    private static bool TryUnlockWithKey(
+        CampaignRunner runner,
+        Definition area,
+        Candidate target,
+        string? itemToken,
+        WorldInteractionState state,
+        List<PlayFact> facts)
+    {
+        if (target.AuthoredIndex is null || !target.Json.TryGetProperty("key", out _))
+        {
+            return false;
+        }
+
+        Definition keyDef = runner.Rules.Reference(area, $"$.interactables[{target.AuthoredIndex.Value}].key");
+        if (!string.IsNullOrWhiteSpace(itemToken)
+            && !keyDef.Id.Equals(itemToken, StringComparison.OrdinalIgnoreCase)
+            && !keyDef.QualifiedId.Equals(itemToken, StringComparison.OrdinalIgnoreCase)
+            && !keyDef.Name.Equals(itemToken, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (runner.State.CarriedItems.Count(carried => carried == keyDef) <= 0)
+        {
+            return false;
+        }
+
+        bool consume = target.Json.TryGetProperty("consume_key", out JsonElement cEl) && cEl.GetBoolean();
+        if (consume)
+        {
+            runner.Items.Holdings().First(held => held.Item == keyDef).Take();
+        }
+
+        state.Unlocked.Add(WorldInteractionState.Key(area.QualifiedId, target.Id));
+        facts.Add(new TextFact($"Unlocked {target.Name} with {keyDef.Name}."));
+        return true;
+    }
+
+    private static void SpringTrap(
+        CampaignRunner runner,
+        Definition area,
+        Candidate target,
+        JsonElement trapEl,
+        string trapPath,
+        WorldInteractionState state,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        state.DisarmedTraps.Add(WorldInteractionState.Key(area.QualifiedId, target.Id));
+        facts.Add(new WorldTrapFact(area.QualifiedId, target.Id, target.Name, Disarmed: false));
+        if (trapEl.TryGetProperty("text", out JsonElement textEl) && !string.IsNullOrWhiteSpace(textEl.GetString()))
+        {
+            facts.Add(new TextFact(textEl.GetString()!));
+        }
+
+        if (trapEl.TryGetProperty("operations", out JsonElement opsEl))
+        {
+            string mode = trapEl.TryGetProperty("member", out JsonElement mEl) ? mEl.GetString()! : "leader";
+            List<(int MemberNumber, Character Actor)> affected = SelectTrapTargets(runner, mode, dice);
+            foreach ((int memberNumber, Character member) in affected)
+            {
+                runner.Operations.Apply(area, $"{trapPath}.operations", opsEl, member, memberNumber, dice, facts, durationDays: null);
+            }
+
+            runner.PartyStatus.EnsureEmptyPartyWipeFallback(area, dice, facts);
+        }
+
+        if (trapEl.TryGetProperty("event", out _))
+        {
+            Definition evt = runner.Rules.Reference(area, $"{trapPath}.event");
+            runner.Chain.Run(evt, dice, facts);
+        }
+    }
+
+    private static List<(int MemberNumber, Character Actor)> SelectTrapTargets(CampaignRunner runner, string mode, DiceRoller dice)
+    {
+        List<(int MemberNumber, Character Actor)> living = [];
+        for (int i = 0; i < runner.State.Party.Count; i++)
+        {
+            if (!IsDown(runner.Rules, runner.State.Party[i]))
+            {
+                living.Add((i + 1, runner.State.Party[i]));
+            }
+        }
+
+        if (living.Count == 0)
+        {
+            return [];
+        }
+
+        return mode switch
+        {
+            "party" => living,
+            "random" => [living[(int)dice.Roll(1, living.Count) - 1]],
+            _ => [living[0]],
+        };
+    }
+
+    private static (int MemberNumber, Character Actor, CheckResult Result) RollPartyCheck(
+        CampaignRunner runner,
+        Definition check,
+        int? memberIdx,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        int chosen = 0;
+        if (memberIdx is int idx && idx >= 0 && idx < runner.State.Party.Count)
+        {
+            chosen = idx;
+        }
+        else
+        {
+            // Pick the living member with the highest relevant skill/attribute if declared, else leader.
+            string? skillId = check.Json.TryGetProperty("skill", out JsonElement skEl) ? skEl.GetString() : null;
+            string? attrId = check.Json.TryGetProperty("attribute", out JsonElement atEl) ? atEl.GetString() : null;
+            string? key = skillId ?? attrId;
+            decimal bestVal = decimal.MinValue;
+            for (int i = 0; i < runner.State.Party.Count; i++)
+            {
+                if (IsDown(runner.Rules, runner.State.Party[i]))
+                {
+                    continue;
+                }
+
+                decimal val = key is not null ? ReadCharacterStat(runner.Rules, runner.State.Party[i], key) : 0m;
+                if (val > bestVal)
+                {
+                    bestVal = val;
+                    chosen = i;
+                }
+            }
+        }
+
+        Character actor = runner.State.Party[chosen];
+        Evaluator evaluator = new(runner.Rules, dice);
+        int before = dice.Rolls.Count;
+        CheckResult result = CampaignRunner.Located(check, "$", () => evaluator.Check(check, actor.ToCreature(), null));
+        facts.Add(new SceneCheckFact(chosen + 1, actor.Name, check.Name, result)
+        {
+            Rolls = dice.Rolls.Skip(before).ToList(),
+        });
+        if (check.Json.TryGetProperty("skill", out JsonElement practiceSkill))
+        {
+            runner.PartyStatus.RecordSkillPractice(actor, practiceSkill.GetString()!, result.Success, dice, facts);
+        }
+
+        return (chosen + 1, actor, result);
+    }
+
+    private static void RunEventOrText(
+        CampaignRunner runner,
+        Definition area,
+        Candidate target,
+        string verb,
+        DiceRoller dice,
+        List<PlayFact> facts,
+        bool emitFact = true)
+    {
+        if (emitFact)
+        {
+            facts.Add(new WorldInteractionFact(area.QualifiedId, target.Id, target.Name, target.Kind, verb, "interacted"));
+        }
+
+        if (target.AuthoredIndex is int idx)
+        {
+            string basePath = $"$.interactables[{idx}]";
+            if (target.Json.TryGetProperty("text", out JsonElement textEl) && !string.IsNullOrWhiteSpace(textEl.GetString()))
+            {
+                facts.Add(new TextFact(textEl.GetString()!));
+            }
+            else if (!target.Json.TryGetProperty("event", out _) && !target.Json.TryGetProperty("scene", out _) && !string.IsNullOrWhiteSpace(target.Description))
+            {
+                facts.Add(new TextFact(target.Description));
+            }
+
+            if (target.Json.TryGetProperty("event", out _))
+            {
+                runner.Chain.Run(runner.Rules.Reference(area, $"{basePath}.event"), dice, facts);
+            }
+            else if (target.Json.TryGetProperty("scene", out _))
+            {
+                runner.Chain.Run(runner.Rules.Reference(area, $"{basePath}.scene"), dice, facts);
+            }
+        }
+    }
+
+    private static string DescribeUnreachable(WorldTargetSummary s) =>
+        !s.InSight
+            ? $"{s.Name} ({s.Id}) is blocked from view."
+            : string.Create(CultureInfo.InvariantCulture, $"{s.Name} ({s.Id}) is out of reach ({s.Distance:F2}u away; reach {s.Reach:F2}u).");
+
+    private static string DefaultLabel(string kind, string name) => kind.ToLowerInvariant() switch
+    {
+        "door" => $"Open {name}",
+        "chest" or "container" => $"Open {name}",
+        "npc" => $"Talk to {name}",
+        "lever" => $"Pull {name}",
+        "sign" => $"Read {name}",
+        "well" or "fountain" => $"Drink from {name}",
+        "shrine" => $"Pray at {name}",
+        _ => $"Use {name}",
+    };
+
+    private static SpatialVec3 ReadPos(JsonElement arr) =>
+        new(arr[0].GetDouble(), arr[1].GetDouble(), arr[2].GetDouble());
+
+    private static double Distance3D(SpatialVec3 a, SpatialVec3 b)
+    {
+        double dx = a.X - b.X;
+        double dy = a.Y - b.Y;
+        double dz = a.Z - b.Z;
+        return Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+    }
+
+    private static double NormalizeSignedDegrees(double deg)
+    {
+        double a = deg % 360.0;
+        if (a > 180.0) a -= 360.0;
+        if (a < -180.0) a += 360.0;
+        return a;
+    }
+}

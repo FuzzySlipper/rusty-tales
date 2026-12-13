@@ -288,6 +288,7 @@ public sealed partial class CampaignRunner
             List<PlayFact> facts = [];
             Chain.Run(evt, dice, facts);
             Lighting.RecordExploredCells();
+            AutomapDomain.SweepExplored(this);
             return facts;
         });
     }
@@ -320,6 +321,8 @@ public sealed partial class CampaignRunner
         SyncTactics(dice, facts);
         Puzzles.SyncWeightedTriggers(_state.Area, dice, facts);
         Lighting.RecordExploredCells();
+        AutomapDomain.SweepExplored(this);
+        WorldInteraction.ScanPassiveSecrets(this, dice, facts);
         return facts;
     }
 

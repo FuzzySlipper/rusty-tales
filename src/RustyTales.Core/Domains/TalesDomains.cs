@@ -20,6 +20,8 @@ public static class TalesDomains
         new GenerationDomain(),
         new VaultDomain(),
         new ActorsDomain(),
+        new WorldInteractionDomain(),
+        new AutomapDomain(),
         new FeaturesDomain(),
         new EventsDomain(),
         new ClockDomain(),

@@ -350,6 +350,12 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             PlaceMeshDomain.EvaluateTriggers(runner, area, pose.Pose, dice, facts);
         }
 
+        if (runner.State.Area == area)
+        {
+            AutomapDomain.SweepExplored(runner);
+            WorldInteraction.ScanPassiveSecrets(runner, dice, facts);
+        }
+
         if (wantsSpatialMove && runner.State.Area == area)
         {
             Tactics.TacticsPacing.SpendMovement(runner, (long)Math.Round(stepSeconds * 1000.0), dice, facts);

@@ -53,6 +53,16 @@ public sealed record ContinuousGeometry(
     IReadOnlyList<ContinuousBox> Boxes,
     IReadOnlyList<ContinuousRamp> Ramps);
 
+/// <summary>Reticle targeting parameters for 3D world-space interaction in a continuous area.</summary>
+public sealed record ContinuousReticleConfig(
+    double Reach = 3.5,
+    double ConeAngle = 40.0,
+    double ElevationTolerance = 50.0,
+    double ScanRadius = 12.0)
+{
+    public static ContinuousReticleConfig Default { get; } = new();
+}
+
 /// <summary>Compiled continuous 3D area configuration read from <c>area.continuous</c>.</summary>
 public sealed record ContinuousAreaConfig(
     SpatialVec3 BoundsMin,
@@ -75,7 +85,8 @@ public sealed record ContinuousAreaConfig(
     ContinuousFlightConfig? Flight,
     ContinuousFallConfig? Fall,
     IReadOnlyList<ContinuousSurfaceRule> Surfaces,
-    ContinuousGeometry? Geometry)
+    ContinuousGeometry? Geometry,
+    ContinuousReticleConfig? Reticle = null)
 {
     public double BodyCenterHeight => BodyHeight * 0.5;
 
@@ -207,11 +218,21 @@ public sealed record ContinuousAreaConfig(
             geometry = new ContinuousGeometry(floorZ, floorSurface, boxes, ramps);
         }
 
+        ContinuousReticleConfig reticle = ContinuousReticleConfig.Default;
+        if (cont.TryGetProperty("reticle", out JsonElement retEl))
+        {
+            reticle = new ContinuousReticleConfig(
+                Reach: DoubleOr(retEl, "reach", 3.5),
+                ConeAngle: DoubleOr(retEl, "cone_angle", 40.0),
+                ElevationTolerance: DoubleOr(retEl, "elevation_tolerance", 50.0),
+                ScanRadius: DoubleOr(retEl, "scan_radius", 12.0));
+        }
+
         return new ContinuousAreaConfig(
             min, max, eyeHeight, bodyRadius, bodyHeight,
             walkSpeed, strafeSpeed, turnSpeed, pitchSpeed, pitchMin, pitchMax,
             maxSlope, stepHeight, jumpSpeed, gravity, airControl, indoor,
-            flight, fall, surfaces, geometry);
+            flight, fall, surfaces, geometry, reticle);
     }
 
     /// <summary>Resolves a continuous arrival <see cref="WorldPose"/> from an area's named entry.</summary>

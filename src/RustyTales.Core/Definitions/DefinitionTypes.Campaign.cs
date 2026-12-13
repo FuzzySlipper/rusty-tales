@@ -630,6 +630,7 @@ public static partial class DefinitionTypes
         new("fall", ContinuousFallFieldKind, false, "Optional falling-height threshold, variable, and landing event hook."),
         new("surfaces", new ListKind(ContinuousSurfaceFieldKind), false, "Optional named surface rules (ground, fluid, hazard, slippery) with speed/jump multipliers and on_enter hooks."),
         new("geometry", ContinuousGeometryFieldKind, false, "Optional inline 3D collision & preview geometry (floor plane, solid boxes, sloped ramps)."),
+        new("reticle", Domains.WorldInteractionDomain.ReticleFieldKind, false, "Optional 3D reticle targeting parameters (reach, cone_angle, elevation_tolerance, scan_radius)."),
     ]);
 
     public static DefinitionType Area { get; } = new(
@@ -649,6 +650,8 @@ public static partial class DefinitionTypes
             new("map", new ListKind(new TextKind()), false, "The edge-wall grid as " + Campaigns.AreaMap.FormatDescription + " Optional when tilemap, continuous, place_mesh, or generate is provided."),
             new("continuous", ContinuousAreaFieldKind, false, "Optional continuous 3D spatial world settings (Engine ISpatialService collision, free-look yaw/pitch camera, held movement, slopes, gravity, falling, surfaces, and flight)."),
             new("place_mesh", Domains.PlaceMeshDomain.AreaPlaceMeshFieldKind, false, "Optional multi-part 3D place mesh (static/door/switch geometry, repeat UVs, alpha cutout/emissive materials, placed objects over terrain heightfields, stationary lights, and 3D trigger volumes)."),
+            new("interactables", Domains.WorldInteractionDomain.AreaInteractablesFieldKind, false, "Optional 3D world-space interactables (fixtures, surfaces, 3D doors, locked/trapped containers, perception-gated secrets, and world NPCs) targeted by the 3D reticle."),
+            new("automap", Domains.AutomapDomain.AreaAutomapFieldKind, false, "Optional continuous/3D automap raster grid, landmarks, sight radius, and live detection rules."),
             new("wrap", new BooleanKind(), false, "If true, stepping across a passable outer border edge wraps toroidally to the opposite edge of the map."),
             new("exits", AreaExitsFieldKind, false, "Optional seamless border exits (north/east/south/west) for multi-sector worlds, preserving the orthogonal coordinate across borders."),
             new("tilemap", TilemapFieldKind, false, "Multi-layer 2D auto-tiled tilemap. Required when map is omitted; also renders the ground plane (and extruded blocks_sight boundaries) in first_person outdoor sectors."),

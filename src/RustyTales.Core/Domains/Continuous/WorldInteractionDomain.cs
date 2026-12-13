@@ -1,0 +1,523 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Domains;
+
+/// <summary>
+/// Built-in 3D world-space reticle interaction domain for continuous areas:
+/// elevation-tolerant forward cone + <c>CastSegment</c> LOS + configurable reach
+/// over clickable world surfaces/fixtures, 3D doors, locked/trapped containers/chests,
+/// perception-gated secrets, corpses, and 3D NPCs, with full CLI equivalents
+/// (<c>targets</c>, <c>focus</c>, <c>use</c>, <c>open</c>, <c>pick</c>, <c>disarm</c>,
+/// <c>talk</c>, <c>search</c>).
+/// </summary>
+public sealed class WorldInteractionDomain : ITalesDomain
+{
+    public static WorldInteractionSection Section { get; } = new();
+
+    public static IReadOnlyList<string> Kinds { get; } =
+    [
+        "fixture", "surface", "door", "chest", "container", "secret",
+        "npc", "shrine", "lever", "well", "fountain", "sign",
+    ];
+
+    public static ObjectKind ReticleFieldKind { get; } = new(
+    [
+        new("reach", new NumberKind(), false, "Default 3D interaction reach in world units (> 0; default 3.5)."),
+        new("cone_angle", new NumberKind(), false, "Horizontal reticle half-cone angle in degrees (default 40)."),
+        new("elevation_tolerance", new NumberKind(), false, "Vertical pitch elevation tolerance in degrees (default 50)."),
+        new("scan_radius", new NumberKind(), false, "Maximum distance in world units for contextual targets readout (default 12)."),
+    ]);
+
+    private static readonly ObjectKind TrapFieldKind = new(
+    [
+        new("disarm_check", new ReferenceKind("check"), false, "Ruleset check rolled by `disarm <id>` to disarm this trap."),
+        new("text", new TextKind(), false, "Narration emitted when the trap springs."),
+        new("event", new ReferenceKind("event"), false, "Optional event run when the trap springs."),
+        new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "alter_stat", "check", "if"])), false, "Optional inline operations applied when the trap springs."),
+        new("member", new EnumKind(["leader", "party", "random"]), false, "Which living party member(s) take inline trap operations: \"leader\" (default), \"party\", or \"random\"."),
+    ]);
+
+    private static readonly ObjectKind PerceptionFieldKind = new(
+    [
+        new("check", new ReferenceKind("check"), false, "Ruleset perception/search check rolled on `search` to discover this secret."),
+        new("min_stat", new TextKind(), false, "Optional attribute, skill, or derived stat ID tested passively against threshold."),
+        new("threshold", new NumberKind(), false, "Minimum min_stat value required for passive discovery."),
+        new("auto_range", new NumberKind(), false, "Optional passive discovery radius in world units checked automatically on movement/arrival."),
+        new("search_range", new NumberKind(), false, "Optional maximum discovery range in world units for active `search`."),
+        new("discover_text", new TextKind(), false, "Optional narration emitted when discovered."),
+        new("on_discover", new ReferenceKind("event"), false, "Optional event run when discovered."),
+    ]);
+
+    public static ListKind AreaInteractablesFieldKind { get; } = new(new ObjectKind(
+    [
+        new("id", new TextKind(), true, "Unique local interactable ID within this area."),
+        new("name", new TextKind(), true, "Player-facing name."),
+        new("kind", new EnumKind(Kinds), false, "Interactable kind: fixture (default), surface, door, chest, container, secret, npc, shrine, lever, well, fountain, or sign."),
+        new("pos", new ListKind(new NumberKind(), 3), true, "3D world center [x, y, z] in Tales coordinates (X east, Y south, Z up)."),
+        new("radius", new NumberKind(), false, "Surface/cluster half-extent radius in world units (> 0; default 0.5)."),
+        new("reach", new NumberKind(), false, "Optional reach override in world units (> 0; defaults to continuous.reticle.reach)."),
+        new("sight", new BooleanKind(), false, "Whether CastSegment LOS is required (default true)."),
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional boolean guard; active only while true."),
+        new("once", new BooleanKind(), false, "If true, can only be used once per campaign."),
+        new("label", new TextKind(), false, "Optional short reticle action label (for example \"Drink from Well\" or \"Open Chest\")."),
+        new("description", new TextKind(), false, "Optional descriptive narration."),
+        new("door", new TextKind(), false, "Optional place_mesh.doors ID driven when opened or used."),
+        new("switch", new TextKind(), false, "Optional place_mesh.switches ID toggled when used."),
+        new("locked", new BooleanKind(), false, "Whether this 3D door or container starts locked (default false)."),
+        new("key", new ReferenceKind("item"), false, "Optional item that unlocks this door or container."),
+        new("consume_key", new BooleanKind(), false, "If true, consumes one copy of key when unlocking."),
+        new("lock_check", new ReferenceKind("check"), false, "Optional ruleset check rolled by `pick <id>` to unlock."),
+        new("trap", TrapFieldKind, false, "Optional armed trap triggered on open/use unless disarmed via `disarm <id>`."),
+        new("loot_table", new ReferenceKind("loot-table"), false, "Optional loot-table rolled into the party when opened."),
+        new("currency", new ReferenceKind("currency"), false, "Optional currency granted when opened."),
+        new("amount", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Currency amount expression granted when opened."),
+        new("items", new ListKind(new ReferenceKind("item")), false, "Optional static item list granted when opened."),
+        new("perception", PerceptionFieldKind, false, "Optional perception gate: hidden until discovered by passive perception or `search`."),
+        new("text", new TextKind(), false, "Optional narration emitted when activated."),
+        new("set", new MapKind(new ReferenceKind("variable"), new ExpressionKind(null, Roots.Campaign | Roots.Area)), false, "Optional campaign or area variables set when activated."),
+        new("event", new ReferenceKind("event"), false, "Optional event run when activated or talked to."),
+        new("scene", new ReferenceKind("event"), false, "Optional lowered scene run when activated or talked to."),
+        new("automap_landmark", new BooleanKind(), false, "Whether this interactable appears as a landmark on the continuous automap once explored (default true for non-secrets)."),
+    ]));
+
+    public string Id => "world_interaction";
+
+    public string Description => "3D world-space reticle targeting and interaction over surfaces, fixtures, 3D doors, locked/trapped chests, perception secrets, corpses, and NPCs.";
+
+    public static WorldInteractionState StateOf(DomainState state) => state.Get(Section);
+
+    public static WorldInteractionState? Find(DomainState state) => state.Find(Section);
+
+    public void Register(DomainRegistration domain)
+    {
+        domain.StateSection(Section);
+        domain.SetCheck("area.interactables", CheckInteractables);
+
+        domain.Command(new WorldTargetsCommand());
+        domain.Command(new FocusCommand());
+        domain.Command(new WorldUseCommand());
+        domain.Command(new WorldOpenCommand());
+        domain.Command(new WorldPickCommand());
+        domain.Command(new WorldDisarmCommand());
+        domain.Command(new WorldTalkCommand());
+        domain.Command(new WorldSearchCommand());
+
+        domain.Fact("world_targets", "3D reticle candidates around the party's pose, with focus, reach, LOS, and lock/trap state.");
+        domain.Fact("world_interaction", "Outcome of interacting with a 3D world surface, fixture, door, container, or NPC.");
+        domain.Fact("world_secret_found", "A perception-gated 3D secret discovered by passive perception or searching.");
+        domain.Fact("world_trap", "An armed trap on a 3D container or fixture was disarmed or triggered.");
+
+        domain.ProjectionSlice(new ProjectionSlice("world_interaction", Project));
+    }
+
+    private static JsonNode? Project(DomainContext context)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (!ContinuousWorldDomain.IsActive(campaign.Campaign))
+        {
+            return null;
+        }
+
+        WorldInteraction.Evaluation eval = WorldInteraction.Evaluate(campaign.Runner);
+        JsonObject root = new()
+        {
+            ["focused"] = eval.Focused is null ? null : SummaryJson(eval.Focused),
+            ["context"] = eval.Context is null ? null : SummaryJson(eval.Context),
+            ["reason"] = eval.ContextReason,
+            ["candidates"] = new JsonArray(eval.Candidates.Select(c => (JsonNode)SummaryJson(c)).ToArray()),
+        };
+        return root;
+    }
+
+    private static JsonObject SummaryJson(WorldTargetSummary s) => new()
+    {
+        ["id"] = s.Id,
+        ["name"] = s.Name,
+        ["kind"] = s.Kind,
+        ["pos"] = new JsonArray(s.X, s.Y, s.Z),
+        ["distance"] = Math.Round(s.Distance, 3),
+        ["reach"] = s.Reach,
+        ["yaw_delta"] = Math.Round(s.YawDelta, 2),
+        ["pitch_delta"] = Math.Round(s.PitchDelta, 2),
+        ["in_cone"] = s.InCone,
+        ["in_reach"] = s.InReach,
+        ["in_sight"] = s.InSight,
+        ["acquirable"] = s.Acquirable,
+        ["focused"] = s.Focused,
+        ["locked"] = s.Locked,
+        ["trapped"] = s.Trapped,
+        ["opened"] = s.Opened,
+        ["label"] = s.Label,
+    };
+
+    private static void CheckInteractables(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
+    {
+        RuleSet rules = CampaignContext.RulesOf(definitions);
+        foreach (Definition area in rules.OfType(DefinitionTypes.Area))
+        {
+            if (area.Json.TryGetProperty("continuous", out JsonElement contEl)
+                && contEl.TryGetProperty("reticle", out JsonElement retEl))
+            {
+                foreach (string f in new[] { "reach", "cone_angle", "elevation_tolerance", "scan_radius" })
+                {
+                    if (retEl.TryGetProperty(f, out JsonElement val) && val.GetDouble() <= 0)
+                    {
+                        (string mod, string file, string path) = area.DiagnosticLocation($"$.continuous.reticle.{f}");
+                        report(new ModuleDiagnostic("area.interactables", $"continuous.reticle.{f} must be > 0.", mod, file, path));
+                    }
+                }
+            }
+
+            if (!area.Json.TryGetProperty("interactables", out JsonElement listEl))
+            {
+                continue;
+            }
+
+            HashSet<string> ids = new(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> pmDoors = [];
+            HashSet<string> pmSwitches = [];
+            if (area.Json.TryGetProperty("place_mesh", out JsonElement pmEl))
+            {
+                if (pmEl.TryGetProperty("doors", out JsonElement dEl))
+                {
+                    foreach (JsonElement d in dEl.EnumerateArray())
+                    {
+                        pmDoors.Add(d.GetProperty("id").GetString()!);
+                    }
+                }
+
+                if (pmEl.TryGetProperty("switches", out JsonElement swEl))
+                {
+                    foreach (JsonElement s in swEl.EnumerateArray())
+                    {
+                        pmSwitches.Add(s.GetProperty("id").GetString()!);
+                    }
+                }
+            }
+
+            int idx = 0;
+            foreach (JsonElement item in listEl.EnumerateArray())
+            {
+                string itemPath = $"$.interactables[{idx}]";
+                idx++;
+
+                void Error(string subPath, string message)
+                {
+                    (string mod, string file, string full) = area.DiagnosticLocation(subPath);
+                    report(new ModuleDiagnostic("area.interactables", message, mod, file, full));
+                }
+
+                string id = item.GetProperty("id").GetString()!.Trim();
+                if (id.Length == 0)
+                {
+                    Error($"{itemPath}.id", "Interactable id must not be blank.");
+                }
+                else if (!ids.Add(id))
+                {
+                    Error($"{itemPath}.id", $"Duplicate interactable id '{id}' in area '{area.Id}'.");
+                }
+
+                if (item.TryGetProperty("radius", out JsonElement rEl) && rEl.GetDouble() <= 0)
+                {
+                    Error($"{itemPath}.radius", "Interactable radius must be > 0.");
+                }
+
+                if (item.TryGetProperty("reach", out JsonElement reachEl) && reachEl.GetDouble() <= 0)
+                {
+                    Error($"{itemPath}.reach", "Interactable reach must be > 0.");
+                }
+
+                if (item.TryGetProperty("door", out JsonElement doorEl) && doorEl.GetString() is string doorId)
+                {
+                    if (pmDoors.Count > 0 && !pmDoors.Contains(doorId))
+                    {
+                        Error($"{itemPath}.door", $"Interactable '{id}' references unknown place_mesh door '{doorId}'.");
+                    }
+                }
+
+                if (item.TryGetProperty("switch", out JsonElement switchEl) && switchEl.GetString() is string switchId)
+                {
+                    if (pmSwitches.Count > 0 && !pmSwitches.Contains(switchId))
+                    {
+                        Error($"{itemPath}.switch", $"Interactable '{id}' references unknown place_mesh switch '{switchId}'.");
+                    }
+                }
+
+                if (item.TryGetProperty("currency", out _) != item.TryGetProperty("amount", out _))
+                {
+                    Error(itemPath, "Interactable currency and amount must be provided together.");
+                }
+            }
+        }
+    }
+
+    private static bool IsContinuousActive(DomainContext context) =>
+        ContinuousWorldDomain.IsActive(CampaignContext.Of(context).Campaign);
+
+    private sealed class WorldTargetsCommand : Command<bool>
+    {
+        public override string Verb => "targets";
+
+        public override IReadOnlyList<string> Syntax => ["targets", "targets world"];
+
+        public override string Description => "In a continuous 3D area, lists world reticle targets (fixtures, doors, chests, secrets, corpses, NPCs) with distance, LOS, reach, and focus.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out bool payload)
+        {
+            payload = true;
+            if (!IsContinuousActive(context))
+            {
+                return false;
+            }
+
+            return words.Count == 1
+                || (words.Count == 2 && words[1].ToLowerInvariant() is "world" or "interact" or "reticle");
+        }
+
+        public override void Run(DomainContext context, bool payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            WorldInteraction.Evaluation eval = WorldInteraction.Evaluate(campaign.Runner);
+            context.Emit(new WorldTargetsFact(eval.Focused?.Id, eval.Context?.Id, eval.ContextReason, eval.Candidates));
+        }
+    }
+
+    private sealed class FocusCommand : Command<string?>
+    {
+        public override string Verb => "focus";
+
+        public override IReadOnlyList<string> Syntax => ["focus", "focus next", "focus prev", "focus <id>"];
+
+        public override string Description => "In a continuous 3D area, inspects or cycles the active 3D reticle focus target.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string? payload)
+        {
+            payload = words.Count >= 2 ? string.Join(" ", words.Skip(1)) : null;
+            return IsContinuousActive(context) && words.Count >= 1;
+        }
+
+        public override void Run(DomainContext context, string? payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            WorldInteraction.CycleFocus(campaign.Runner, payload, campaign.FactSink);
+        }
+    }
+
+    private sealed class WorldUseCommand : Command<(string? Target, string? Item, int? Member)>
+    {
+        private static readonly string[] Aims = ["on", "with", "at"];
+
+        public override string Verb => "use";
+
+        public override IReadOnlyList<string> Syntax => ["use", "use <id>", "use <item> on <id>"];
+
+        public override string Description => "In a continuous 3D area, uses the reticle-focused or named 3D surface, fixture, door, chest, corpse, or NPC.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string? Target, string? Item, int? Member) payload)
+        {
+            payload = default;
+            if (!IsContinuousActive(context))
+            {
+                return false;
+            }
+
+            if (words.Count == 1)
+            {
+                payload = (null, null, null);
+                return true;
+            }
+
+            int aimIdx = -1;
+            for (int i = 1; i < words.Count; i++)
+            {
+                if (Aims.Contains(words[i], StringComparer.OrdinalIgnoreCase))
+                {
+                    aimIdx = i;
+                    break;
+                }
+            }
+
+            if (aimIdx >= 2 && aimIdx < words.Count - 1)
+            {
+                CampaignContext campaign = CampaignContext.Of(context);
+                int? member = null;
+                int itemStart = 1;
+                if (aimIdx >= 3 && CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, words[1], out int m))
+                {
+                    member = m;
+                    itemStart = 2;
+                }
+
+                string itemToken = string.Join(" ", words.Skip(itemStart).Take(aimIdx - itemStart));
+                string targetToken = string.Join(" ", words.Skip(aimIdx + 1));
+                payload = (targetToken, itemToken, member);
+                return true;
+            }
+
+            // Leave `use <member> <item> [member]` to EquipmentDomain!
+            if (words.Count >= 3 && CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, words[1], out _))
+            {
+                return false;
+            }
+
+            payload = (string.Join(" ", words.Skip(1)), null, null);
+            return true;
+        }
+
+        public override void Run(DomainContext context, (string? Target, string? Item, int? Member) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            WorldInteraction.Execute(campaign.Runner, "use", payload.Target, payload.Item, payload.Member, campaign.Dice, campaign.FactSink);
+        }
+    }
+
+    private sealed class WorldOpenCommand : Command<string?>
+    {
+        public override string Verb => "open";
+
+        public override IReadOnlyList<string> Syntax => ["open", "open <id>"];
+
+        public override string Description => "In a continuous 3D area, opens the reticle-focused or named 3D door, chest/container, or corpse.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string? payload)
+        {
+            payload = words.Count >= 2 ? string.Join(" ", words.Skip(1)) : null;
+            return IsContinuousActive(context) && words.Count >= 1;
+        }
+
+        public override void Run(DomainContext context, string? payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            WorldInteraction.Execute(campaign.Runner, "open", payload, null, null, campaign.Dice, campaign.FactSink);
+        }
+    }
+
+    private sealed class WorldPickCommand : Command<(int? Member, string? Target)>
+    {
+        public override string Verb => "pick";
+
+        public override IReadOnlyList<string> Syntax => ["pick", "pick <id>", "pick <member> <id>"];
+
+        public override string Description => "In a continuous 3D area, attempts to pick the lock on a focused or named 3D door or container.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int? Member, string? Target) payload)
+        {
+            payload = default;
+            if (!IsContinuousActive(context))
+            {
+                return false;
+            }
+
+            if (words.Count == 1)
+            {
+                payload = (null, null);
+                return true;
+            }
+
+            if (words.Count >= 3 && CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, words[1], out int m))
+            {
+                payload = (m, string.Join(" ", words.Skip(2)));
+                return true;
+            }
+
+            payload = (null, string.Join(" ", words.Skip(1)));
+            return true;
+        }
+
+        public override void Run(DomainContext context, (int? Member, string? Target) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            WorldInteraction.Execute(campaign.Runner, "pick", payload.Target, null, payload.Member, campaign.Dice, campaign.FactSink);
+        }
+    }
+
+    private sealed class WorldDisarmCommand : Command<(int? Member, string? Target)>
+    {
+        public override string Verb => "disarm";
+
+        public override IReadOnlyList<string> Syntax => ["disarm", "disarm <id>", "disarm <member> <id>"];
+
+        public override string Description => "In a continuous 3D area, attempts to disarm an armed trap on a focused or named 3D container or fixture.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int? Member, string? Target) payload)
+        {
+            payload = default;
+            if (!IsContinuousActive(context))
+            {
+                return false;
+            }
+
+            if (words.Count == 1)
+            {
+                payload = (null, null);
+                return true;
+            }
+
+            if (words.Count >= 3 && CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, words[1], out int m))
+            {
+                payload = (m, string.Join(" ", words.Skip(2)));
+                return true;
+            }
+
+            payload = (null, string.Join(" ", words.Skip(1)));
+            return true;
+        }
+
+        public override void Run(DomainContext context, (int? Member, string? Target) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            WorldInteraction.Execute(campaign.Runner, "disarm", payload.Target, null, payload.Member, campaign.Dice, campaign.FactSink);
+        }
+    }
+
+    private sealed class WorldTalkCommand : Command<string?>
+    {
+        public override string Verb => "talk";
+
+        public override IReadOnlyList<string> Syntax => ["talk", "talk <id>"];
+
+        public override string Description => "In a continuous 3D area, talks to the reticle-focused or named 3D world NPC.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string? payload)
+        {
+            payload = words.Count >= 2 ? string.Join(" ", words.Skip(1)) : null;
+            return IsContinuousActive(context) && words.Count >= 1;
+        }
+
+        public override void Run(DomainContext context, string? payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            WorldInteraction.Execute(campaign.Runner, "talk", payload, null, null, campaign.Dice, campaign.FactSink);
+        }
+    }
+
+    private sealed class WorldSearchCommand : Command<bool>
+    {
+        public override string Verb => "search";
+
+        public override IReadOnlyList<string> Syntax => ["search"];
+
+        public override string Description => "In a continuous 3D area, scans for perception-gated secrets within sight and search range.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out bool payload)
+        {
+            payload = true;
+            return IsContinuousActive(context) && words.Count == 1;
+        }
+
+        public override void Run(DomainContext context, bool payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            WorldInteraction.SearchSecrets(campaign.Runner, campaign.Dice, campaign.FactSink);
+        }
+    }
+}
