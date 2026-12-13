@@ -403,6 +403,9 @@ public sealed record GraphIssue(
 /// <summary>Builds a <see cref="ModuleGraph"/> from a loaded <see cref="ModuleSet"/>.</summary>
 public static class ModuleGraphBuilder
 {
+    /// <summary>Areas with more than this many cells (128×128) emit compact graph output (authored cells only; no full edge/frame matrices) while preserving full reachability analysis.</summary>
+    private const int LargeGraphAreaCellLimit = 16384;
+
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -835,6 +838,7 @@ public static class ModuleGraphBuilder
             }
         }
 
+        Dictionary<string, (int SeedCount, AreaWalkMask Walkable)> walkCache = new(StringComparer.Ordinal);
         bool changed = true;
         while (changed)
         {
@@ -855,7 +859,14 @@ public static class ModuleGraphBuilder
                     continue;
                 }
 
-                HashSet<(int X, int Y)> allWalkable = WalkArea(area, seeds, allowLockedDoors: true, allowSecretDoors: true);
+                if (walkCache.TryGetValue(areaId, out (int SeedCount, AreaWalkMask Walkable) cachedWalk)
+                    && cachedWalk.SeedCount == seeds.Count)
+                {
+                    continue;
+                }
+
+                AreaWalkMask allWalkable = WalkArea(area, seeds, allowLockedDoors: true, allowSecretDoors: true);
+                walkCache[areaId] = (seeds.Count, allWalkable);
                 foreach (AreaExitInfo exit in area.Exits)
                 {
                     if (!areaAnalyses.TryGetValue(exit.TargetAreaId, out AreaAnalysis? targetAnalysis))
@@ -864,17 +875,17 @@ public static class ModuleGraphBuilder
                     }
 
                     bool borderReachable = false;
-                    foreach ((int wx, int wy) in allWalkable)
+                    int sideLen = exit.Side is Facing.North or Facing.South ? area.Map.Width : area.Map.Height;
+                    for (int i = 0; i < sideLen; i++)
                     {
-                        bool onSide = exit.Side switch
+                        (int wx, int wy) = exit.Side switch
                         {
-                            Facing.North => wy == 0,
-                            Facing.South => wy == area.Map.Height - 1,
-                            Facing.West => wx == 0,
-                            Facing.East => wx == area.Map.Width - 1,
-                            _ => false,
+                            Facing.North => (i, 0),
+                            Facing.South => (i, area.Map.Height - 1),
+                            Facing.West => (0, i),
+                            _ => (area.Map.Width - 1, i),
                         };
-                        if (!onSide)
+                        if (!allWalkable.Contains(wx, wy))
                         {
                             continue;
                         }
@@ -918,7 +929,7 @@ public static class ModuleGraphBuilder
                 foreach (CellInfo cell in area.Cells.Values)
                 {
                     if (cell.EventId is not null
-                        && (allWalkable.Contains((cell.X, cell.Y))
+                        && (allWalkable.Contains(cell.X, cell.Y)
                             || IsTilemapInteractableFromAdjacent(area, cell, allWalkable)))
                     {
                         if (reachableEvents.Add(cell.EventId))
@@ -936,7 +947,7 @@ public static class ModuleGraphBuilder
                 foreach (DoorInfo door in area.Doors)
                 {
                     (int nx, int ny) = Step(door.X, door.Y, door.Facing);
-                    bool doorTouched = allWalkable.Contains((door.X, door.Y)) || allWalkable.Contains((nx, ny));
+                    bool doorTouched = allWalkable.Contains(door.X, door.Y) || allWalkable.Contains(nx, ny);
                     if (doorTouched && door.UnlockEvent is not null)
                     {
                         if (reachableEvents.Add(door.UnlockEvent))
@@ -953,28 +964,37 @@ public static class ModuleGraphBuilder
 
                 if (area.ResolvedTilemap is { Tileset.HasStepEffects: true } stepTilemap)
                 {
-                    foreach ((int wx, int wy) in allWalkable)
+                    for (int wy = 0; wy < allWalkable.Height; wy++)
                     {
-                        for (int layerIdx = 0; layerIdx < stepTilemap.Layers.Count; layerIdx++)
+                        int rowOffset = wy * allWalkable.Width;
+                        for (int wx = 0; wx < allWalkable.Width; wx++)
                         {
-                            ResolvedTile tile = stepTilemap.Layers[layerIdx].At(wx, wy);
-                            if (tile.Frame < 0
-                                || !stepTilemap.Tileset.Tiles.TryGetValue(tile.Glyph, out TileGlyph? glyph)
-                                || glyph.OnStepPath is not string onStepPath)
+                            if (!allWalkable.Visited[rowOffset + wx])
                             {
                                 continue;
                             }
 
-                            if (TryRef(rules, stepTilemap.Tileset.Definition, $"{onStepPath}.event") is Definition stepEvt)
+                            for (int layerIdx = 0; layerIdx < stepTilemap.Layers.Count; layerIdx++)
                             {
-                                if (reachableEvents.Add(stepEvt.QualifiedId))
+                                ResolvedTile tile = stepTilemap.Layers[layerIdx].At(wx, wy);
+                                if (tile.Frame < 0
+                                    || !stepTilemap.Tileset.Tiles.TryGetValue(tile.Glyph, out TileGlyph? glyph)
+                                    || glyph.OnStepPath is not string onStepPath)
                                 {
-                                    changed = true;
+                                    continue;
                                 }
 
-                                if (eventAreas[stepEvt.QualifiedId].Add(areaId))
+                                if (TryRef(rules, stepTilemap.Tileset.Definition, $"{onStepPath}.event") is Definition stepEvt)
                                 {
-                                    changed = true;
+                                    if (reachableEvents.Add(stepEvt.QualifiedId))
+                                    {
+                                        changed = true;
+                                    }
+
+                                    if (eventAreas[stepEvt.QualifiedId].Add(areaId))
+                                    {
+                                        changed = true;
+                                    }
                                 }
                             }
                         }
@@ -1150,11 +1170,36 @@ public static class ModuleGraphBuilder
                 seedPoints.Add((area.Entries[0].X, area.Entries[0].Y));
             }
 
-            HashSet<(int X, int Y)> openCells = seedPoints.Count > 0 ? WalkArea(area, seedPoints, allowLockedDoors: false, allowSecretDoors: false) : [];
-            HashSet<(int X, int Y)> lockedCells = seedPoints.Count > 0 ? WalkArea(area, seedPoints, allowLockedDoors: true, allowSecretDoors: false) : [];
-            HashSet<(int X, int Y)> secretCells = seedPoints.Count > 0 ? WalkArea(area, seedPoints, allowLockedDoors: true, allowSecretDoors: true) : [];
+            int secretCount = area.HasExplicitMap ? CountSecretEdges(area.Map) : 0;
+            AreaWalkMask openCells;
+            AreaWalkMask lockedCells;
+            AreaWalkMask secretCells;
+            if (seedPoints.Count == 0)
+            {
+                openCells = AreaWalkMask.Empty(area.Map.Width, area.Map.Height);
+                lockedCells = openCells;
+                secretCells = openCells;
+            }
+            else if (area.LockedEdgeKeys.Count == 0 && secretCount == 0)
+            {
+                openCells = walkCache.TryGetValue(area.Id, out (int SeedCount, AreaWalkMask Walkable) cached) && cached.SeedCount == seedPoints.Count
+                    ? cached.Walkable
+                    : WalkArea(area, seedPoints, allowLockedDoors: true, allowSecretDoors: true);
+                lockedCells = openCells;
+                secretCells = openCells;
+            }
+            else
+            {
+                openCells = WalkArea(area, seedPoints, allowLockedDoors: false, allowSecretDoors: false);
+                lockedCells = area.LockedEdgeKeys.Count == 0
+                    ? openCells
+                    : WalkArea(area, seedPoints, allowLockedDoors: true, allowSecretDoors: false);
+                secretCells = secretCount == 0
+                    ? lockedCells
+                    : WalkArea(area, seedPoints, allowLockedDoors: true, allowSecretDoors: true);
+            }
 
-            totalSecrets += CountSecretEdges(area.Map);
+            totalSecrets += secretCount;
             totalDoors += area.Doors.Count;
 
             List<GraphEntry> entries = area.Entries.Select(entry => new GraphEntry(
@@ -1171,7 +1216,7 @@ public static class ModuleGraphBuilder
             foreach (DoorInfo door in area.Doors)
             {
                 (int nx, int ny) = Step(door.X, door.Y, door.Facing);
-                bool doorReachable = areaReachable && (secretCells.Contains((door.X, door.Y)) || secretCells.Contains((nx, ny)));
+                bool doorReachable = areaReachable && (secretCells.Contains(door.X, door.Y) || secretCells.Contains(nx, ny));
                 List<string> openedBy = openEventsByDoorId.TryGetValue(door.Id, out List<string>? openers)
                     ? openers.Where(id => eventAreas[id].Contains(area.Id) || !hasCampaign).Distinct(StringComparer.Ordinal).ToList()
                     : [];
@@ -1230,75 +1275,92 @@ public static class ModuleGraphBuilder
                 }
             }
 
+            bool compactLargeArea = (long)area.Map.Width * area.Map.Height > LargeGraphAreaCellLimit;
             List<GraphCell> cells = [];
-            for (int y = 0; y < area.Map.Height; y++)
+
+            void AddGraphCell(int x, int y, CellInfo? info)
             {
-                for (int x = 0; x < area.Map.Width; x++)
+                string reachability = !areaReachable
+                    ? "unreachable"
+                    : openCells.Contains(x, y)
+                        ? "open"
+                        : lockedCells.Contains(x, y)
+                            ? "locked"
+                            : secretCells.Contains(x, y)
+                                ? "secret"
+                                : "unreachable";
+
+                cells.Add(new GraphCell(
+                    x,
+                    y,
+                    info?.Zone,
+                    info?.EventId,
+                    info?.EventKind,
+                    info?.EventSummary,
+                    info?.Facing,
+                    info?.Once ?? false,
+                    info?.Backdrop,
+                    info?.PropSprite,
+                    info?.PropHidden,
+                    reachability,
+                    info?.Darkness ?? false,
+                    info?.Antimagic ?? false,
+                    info?.Spinner ?? false,
+                    info?.When,
+                    info?.PropWhen,
+                    info?.PrefabId,
+                    info?.PrefabState,
+                    info?.PrefabVar));
+
+                if (hasCampaign && areaReachable && info?.EventId is not null)
                 {
-                    string reachability = !areaReachable
-                        ? "unreachable"
-                        : openCells.Contains((x, y))
-                            ? "open"
-                            : lockedCells.Contains((x, y))
-                                ? "locked"
-                                : secretCells.Contains((x, y))
-                                    ? "secret"
-                                    : "unreachable";
-
-                    area.Cells.TryGetValue((x, y), out CellInfo? info);
-                    cells.Add(new GraphCell(
-                        x,
-                        y,
-                        info?.Zone,
-                        info?.EventId,
-                        info?.EventKind,
-                        info?.EventSummary,
-                        info?.Facing,
-                        info?.Once ?? false,
-                        info?.Backdrop,
-                        info?.PropSprite,
-                        info?.PropHidden,
-                        reachability,
-                        info?.Darkness ?? false,
-                        info?.Antimagic ?? false,
-                        info?.Spinner ?? false,
-                        info?.When,
-                        info?.PropWhen,
-                        info?.PrefabId,
-                        info?.PrefabState,
-                        info?.PrefabVar));
-
-                    if (hasCampaign && areaReachable && info?.EventId is not null)
+                    if (reachability == "unreachable"
+                        && !IsTilemapInteractableFromAdjacent(area, info, openCells)
+                        && !IsTilemapInteractableFromAdjacent(area, info, lockedCells)
+                        && !IsTilemapInteractableFromAdjacent(area, info, secretCells))
                     {
-                        if (reachability == "unreachable"
-                            && !IsTilemapInteractableFromAdjacent(area, info, openCells)
-                            && !IsTilemapInteractableFromAdjacent(area, info, lockedCells)
-                            && !IsTilemapInteractableFromAdjacent(area, info, secretCells))
-                        {
-                            issues.Add(new GraphIssue(
-                                "warning",
-                                "unreachable_cell_event",
-                                $"Cell [{x}, {y}] in {area.Name} triggers '{info.EventId}' but is walled off from every reachable entry in the area.",
-                                area.Module,
-                                area.File,
-                                "$.cells",
-                                area.Id,
-                                [x, y],
-                                info.EventId));
-                        }
-                        else if (reachability == "secret")
-                        {
-                            issues.Add(new GraphIssue(
-                                "info",
-                                "secret_only_event",
-                                $"Cell [{x}, {y}] in {area.Name} ('{info.EventId}') is only reachable through a secret door.",
-                                area.Module,
-                                area.File,
-                                "$.cells",
-                                area.Id,
-                                [x, y],
-                                info.EventId));
-                        }
+                        issues.Add(new GraphIssue(
+                            "warning",
+                            "unreachable_cell_event",
+                            $"Cell [{x}, {y}] in {area.Name} triggers '{info.EventId}' but is walled off from every reachable entry in the area.",
+                            area.Module,
+                            area.File,
+                            "$.cells",
+                            area.Id,
+                            [x, y],
+                            info.EventId));
+                    }
+                    else if (reachability == "secret")
+                    {
+                        issues.Add(new GraphIssue(
+                            "info",
+                            "secret_only_event",
+                            $"Cell [{x}, {y}] in {area.Name} ('{info.EventId}') is only reachable through a secret door.",
+                            area.Module,
+                            area.File,
+                            "$.cells",
+                            area.Id,
+                            [x, y],
+                            info.EventId));
+                    }
+                }
+            }
+
+            if (compactLargeArea)
+            {
+                foreach (CellInfo info in area.Cells.Values.OrderBy(c => c.Y).ThenBy(c => c.X))
+                {
+                    AddGraphCell(info.X, info.Y, info);
+                }
+            }
+            else
+            {
+                for (int y = 0; y < area.Map.Height; y++)
+                {
+                    for (int x = 0; x < area.Map.Width; x++)
+                    {
+                        area.Cells.TryGetValue((x, y), out CellInfo? info);
+                        AddGraphCell(x, y, info);
                     }
                 }
             }
@@ -1339,8 +1401,8 @@ public static class ModuleGraphBuilder
                 areaReachable,
                 areaHasEnd[area.Id],
                 outgoingAreasByArea[area.Id].Count,
-                ExtractHorizontalEdges(area.Map),
-                ExtractVerticalEdges(area.Map),
+                compactLargeArea ? [] : ExtractHorizontalEdges(area.Map),
+                compactLargeArea ? [] : ExtractVerticalEdges(area.Map),
                 entries,
                 doors,
                 cells,
@@ -2287,7 +2349,7 @@ public static class ModuleGraphBuilder
             }
         }
 
-        return new AreaAnalysis(areaDef.QualifiedId, areaDef.Id, areaDef.Name, areaDef.Module, areaDef.File, wallSet, areaDef.QualifiedId == startAreaId, map, view, tilemap, resolvedTm, entries, doors, lockedEdgeKeys, cells, actorEventIds, exits);
+        return new AreaAnalysis(areaDef.QualifiedId, areaDef.Id, areaDef.Name, areaDef.Module, areaDef.File, wallSet, areaDef.QualifiedId == startAreaId, map, view, tilemap, resolvedTm, entries, doors, lockedEdgeKeys, cells, actorEventIds, exits, areaDef.Json.TryGetProperty("map", out _));
     }
 
     private static GraphTileset BuildGraphTileset(TilesetDefinition ts, HashSet<string> usedBy)
@@ -2335,6 +2397,17 @@ public static class ModuleGraphBuilder
 
     private static GraphTilemap BuildGraphTilemap(ResolvedTilemap tm)
     {
+        if ((long)tm.Width * tm.Height > LargeGraphAreaCellLimit)
+        {
+            return new GraphTilemap(
+                tm.Tileset.Definition.QualifiedId,
+                tm.Tileset.Sheet.QualifiedId,
+                tm.Width,
+                tm.Height,
+                tm.Zoom,
+                []);
+        }
+
         List<GraphTileLayer> layers = [];
         foreach (ResolvedTileLayer layer in tm.Layers)
         {
@@ -2367,30 +2440,51 @@ public static class ModuleGraphBuilder
             layers);
     }
 
-    private static HashSet<(int X, int Y)> WalkArea(AreaAnalysis area, IReadOnlyList<(int X, int Y)> seeds, bool allowLockedDoors, bool allowSecretDoors)
+    private sealed class AreaWalkMask(int width, int height, bool[] visited)
     {
-        HashSet<(int X, int Y)> visited = [];
+        public int Width { get; } = width;
+        public int Height { get; } = height;
+        public bool[] Visited { get; } = visited;
+
+        public static AreaWalkMask Empty(int width, int height) => new(width, height, []);
+
+        public bool Contains(int x, int y) =>
+            Visited.Length > 0 && x >= 0 && y >= 0 && x < Width && y < Height && Visited[(y * Width) + x];
+    }
+
+    private static AreaWalkMask WalkArea(AreaAnalysis area, IReadOnlyList<(int X, int Y)> seeds, bool allowLockedDoors, bool allowSecretDoors)
+    {
+        int width = area.Map.Width;
+        int height = area.Map.Height;
+        bool[] visited = new bool[width * height];
         Queue<(int X, int Y)> queue = new();
         foreach ((int x, int y) in seeds)
         {
-            if (area.Map.Contains(x, y) && visited.Add((x, y)))
+            if (area.Map.Contains(x, y))
             {
-                queue.Enqueue((x, y));
+                int idx = (y * width) + x;
+                if (!visited[idx])
+                {
+                    visited[idx] = true;
+                    queue.Enqueue((x, y));
+                }
             }
         }
 
+        bool checkLocks = !allowLockedDoors && area.LockedEdgeKeys.Count > 0;
         while (queue.Count > 0)
         {
             (int x, int y) = queue.Dequeue();
-            foreach (Facing facing in Enum.GetValues<Facing>())
+            for (int dirIndex = 0; dirIndex < 4; dirIndex++)
             {
+                Facing facing = (Facing)dirIndex;
                 Edge rawEdge = area.Map.EdgeOf(x, y, facing);
                 Edge edge = AreaMap.EffectiveEdge(rawEdge, facing);
                 bool passable = edge switch
                 {
                     Edge.Open => true,
                     Edge.Illusory => true,
-                    Edge.Door => AreaMap.IsOneWay(rawEdge) || allowLockedDoors || !area.LockedEdgeKeys.Contains(new AreaEdge(x, y, facing).Key),
+                    Edge.Door => AreaMap.IsOneWay(rawEdge) || !checkLocks || !area.LockedEdgeKeys.Contains(new AreaEdge(x, y, facing).Key),
                     Edge.Secret => allowSecretDoors,
                     _ => false,
                 };
@@ -2400,14 +2494,19 @@ public static class ModuleGraphBuilder
                 }
 
                 (int nx, int ny) = area.Map.StepFrom(x, y, facing);
-                if (area.Map.Contains(nx, ny) && visited.Add((nx, ny)))
+                if (area.Map.Contains(nx, ny))
                 {
-                    queue.Enqueue((nx, ny));
+                    int nidx = (ny * width) + nx;
+                    if (!visited[nidx])
+                    {
+                        visited[nidx] = true;
+                        queue.Enqueue((nx, ny));
+                    }
                 }
             }
         }
 
-        return visited;
+        return new AreaWalkMask(width, height, visited);
     }
 
     private static Dictionary<string, List<(string AreaId, int X, int Y)>> FindEventSourceCells(
@@ -2625,7 +2724,7 @@ public static class ModuleGraphBuilder
     private static bool IsTilemapInteractableFromAdjacent(
         AreaAnalysis area,
         CellInfo cell,
-        IReadOnlySet<(int X, int Y)> reachableCells)
+        AreaWalkMask reachableCells)
     {
         if (area.ResolvedTilemap is null || !cell.Interact)
         {
@@ -2635,13 +2734,13 @@ public static class ModuleGraphBuilder
         if (cell.Facing is not null && Facings.TryParse(cell.Facing, out Facing requiredFacing))
         {
             (int ax, int ay) = area.Map.StepFrom(cell.X, cell.Y, Facings.Turn(requiredFacing, 2));
-            return area.Map.Contains(ax, ay) && reachableCells.Contains((ax, ay));
+            return area.Map.Contains(ax, ay) && reachableCells.Contains(ax, ay);
         }
 
-        foreach (Facing dir in new[] { Facing.North, Facing.East, Facing.South, Facing.West })
+        for (int dirIndex = 0; dirIndex < 4; dirIndex++)
         {
-            (int ax, int ay) = area.Map.StepFrom(cell.X, cell.Y, dir);
-            if (area.Map.Contains(ax, ay) && reachableCells.Contains((ax, ay)))
+            (int ax, int ay) = area.Map.StepFrom(cell.X, cell.Y, (Facing)dirIndex);
+            if (area.Map.Contains(ax, ay) && reachableCells.Contains(ax, ay))
             {
                 return true;
             }
@@ -2671,5 +2770,6 @@ public static class ModuleGraphBuilder
         HashSet<string> LockedEdgeKeys,
         Dictionary<(int X, int Y), CellInfo> Cells,
         List<string> ActorEventIds,
-        List<AreaExitInfo> Exits);
+        List<AreaExitInfo> Exits,
+        bool HasExplicitMap = false);
 }

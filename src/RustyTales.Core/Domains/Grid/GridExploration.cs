@@ -22,6 +22,7 @@ namespace RustyTales.Core.Domains;
 public sealed class GridExploration(CampaignRunner runner)
 {
     private readonly Dictionary<Definition, AreaMap> _maps = [];
+    private readonly Dictionary<Definition, Dictionary<(int X, int Y), (JsonElement Cell, int Index)>> _cellIndex = [];
 
     private CampaignState State => runner.State;
 
@@ -849,6 +850,11 @@ public sealed class GridExploration(CampaignRunner runner)
     public AreaMap PlayerMap(Definition area)
     {
         AreaMap map = Map(area);
+        if (State.FoundSecrets.Count == 0 && State.FoundIllusions.Count == 0 && State.OpenedDoors.Count == 0)
+        {
+            return map;
+        }
+
         return map.WithEdges((x, y, facing, edge) =>
         {
             string key = State.EdgeKey(area, new AreaEdge(x, y, facing));
@@ -886,24 +892,24 @@ public sealed class GridExploration(CampaignRunner runner)
 
     internal (JsonElement Cell, int Index)? CellOf(Definition area, int x, int y)
     {
-        if (!area.Json.TryGetProperty("cells", out JsonElement cells))
+        if (!_cellIndex.TryGetValue(area, out Dictionary<(int X, int Y), (JsonElement Cell, int Index)>? byCoord))
         {
-            return null;
-        }
-
-        int index = 0;
-        foreach (JsonElement cell in cells.EnumerateArray())
-        {
-            JsonElement at = cell.GetProperty("at");
-            if (at[0].GetInt32() == x && at[1].GetInt32() == y)
+            byCoord = [];
+            if (area.Json.TryGetProperty("cells", out JsonElement cells))
             {
-                return (cell, index);
+                int index = 0;
+                foreach (JsonElement cell in cells.EnumerateArray())
+                {
+                    JsonElement at = cell.GetProperty("at");
+                    byCoord.TryAdd((at[0].GetInt32(), at[1].GetInt32()), (cell, index));
+                    index++;
+                }
             }
 
-            index++;
+            _cellIndex[area] = byCoord;
         }
 
-        return null;
+        return byCoord.TryGetValue((x, y), out (JsonElement Cell, int Index) found) ? found : null;
     }
 
     /// <summary>
@@ -960,7 +966,7 @@ public sealed class GridExploration(CampaignRunner runner)
         {
             bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
             (bool openN, bool openE, bool openS, bool openW) = AutoTiler.ExitBordersOf(area);
-            return AreaMap.FromPassability(
+            return AreaMap.FromPassabilityLive(
                 tilemap.Width,
                 tilemap.Height,
                 (x, y) => (area == State.Area && x == State.X && y == State.Y) || IsTilemapCellPassable(area, tilemap, x, y, out _),

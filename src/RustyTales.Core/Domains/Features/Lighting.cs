@@ -63,7 +63,11 @@ public sealed record PlayerTerrainMap(
     int PartyY,
     Facing PartyFacing,
     IReadOnlyList<string> Rows,
-    IReadOnlyDictionary<string, string> Legend)
+    IReadOnlyDictionary<string, string> Legend,
+    int OriginX = 0,
+    int OriginY = 0,
+    int FullWidth = 0,
+    int FullHeight = 0)
 {
     /// <summary>Formats the terrain map with coordinate rulers and legend for console/CLI callers.</summary>
     public string FormatText()
@@ -72,13 +76,13 @@ public sealed record PlayerTerrainMap(
         sb.Append("    ");
         for (int x = 0; x < Width; x++)
         {
-            sb.Append((x % 10).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            sb.Append(((OriginX + x) % 10).ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
         sb.AppendLine();
         for (int y = 0; y < Rows.Count; y++)
         {
-            sb.Append(y.ToString("D2", System.Globalization.CultureInfo.InvariantCulture));
+            sb.Append((OriginY + y).ToString("D2", System.Globalization.CultureInfo.InvariantCulture));
             sb.Append("  ");
             sb.AppendLine(Rows[y]);
         }
@@ -103,7 +107,33 @@ public sealed class Lighting(CampaignRunner runner)
 
     private const int DefaultFirstPersonSightRadius = 5;
     private const int DefaultOverheadSightRadius = 6;
+    private const int LargeMapWindowThreshold = 64;
+    private const int LargeMapWindowSpan = 49;
+    private const int LargeMapMaxUnboundedLosRadius = 32;
     private static readonly IReadOnlySet<(int X, int Y)> EmptyCells = new HashSet<(int X, int Y)>();
+
+    /// <summary>
+    /// Computes the minimap/terrain render window for an area. Areas up to 64×64 render in full;
+    /// larger continuous worlds render a clamped 49×49 window centered on the party.
+    /// </summary>
+    public static (int OriginX, int OriginY, int Width, int Height) ComputeMapWindow(
+        int mapWidth,
+        int mapHeight,
+        int centerX,
+        int centerY,
+        int maxSpan = LargeMapWindowSpan)
+    {
+        if (mapWidth <= LargeMapWindowThreshold && mapHeight <= LargeMapWindowThreshold)
+        {
+            return (0, 0, mapWidth, mapHeight);
+        }
+
+        int winW = Math.Min(mapWidth, maxSpan);
+        int winH = Math.Min(mapHeight, maxSpan);
+        int originX = Math.Clamp(centerX - (winW / 2), 0, Math.Max(0, mapWidth - winW));
+        int originY = Math.Clamp(centerY - (winH / 2), 0, Math.Max(0, mapHeight - winH));
+        return (originX, originY, winW, winH);
+    }
     /// <summary>Evaluates <c>area.sky</c> (default zenith/horizon colors plus conditional <c>when</c> overrides).</summary>
     public AreaSky EvaluateSky(Definition? area = null)
     {
@@ -291,7 +321,7 @@ public sealed class Lighting(CampaignRunner runner)
             return new AreaMapVisibility(false, map.Width, map.Height, EmptyCells, EmptyCells);
         }
 
-        HashSet<(int X, int Y)> explored = State.ExploredCellsIn(targetArea);
+        IReadOnlySet<(int X, int Y)> explored = State.ExploredCellsIn(targetArea);
         if (targetArea != State.Area || runner.Grid.IsDarkAtParty())
         {
             return new AreaMapVisibility(true, map.Width, map.Height, EmptyCells, explored);
@@ -316,7 +346,7 @@ public sealed class Lighting(CampaignRunner runner)
 
         foreach ((int x, int y) in visibility.VisibleCells)
         {
-            State.ExploredCells.Add(State.CellKey(State.Area, x, y));
+            State.RecordExploredCell(State.Area, x, y);
         }
     }
 
@@ -330,6 +360,7 @@ public sealed class Lighting(CampaignRunner runner)
 
         AreaMapVisibility resolved = visibility ?? EvaluateMapVisibility(State.Area);
         AreaMap map = runner.Grid.PlayerMap(State.Area);
+        (int originX, int originY, int winW, int winH) = ComputeMapWindow(map.Width, map.Height, State.X, State.Y);
         string arrow = State.Facing switch
         {
             Facing.North => "^^",
@@ -340,12 +371,22 @@ public sealed class Lighting(CampaignRunner runner)
         Dictionary<(int X, int Y), string> markers = new() { [(State.X, State.Y)] = arrow };
         if (!resolved.Enabled)
         {
-            return map.Render(markers, playerView: true);
+            return map.RenderRegion(originX, originY, winW, winH, markers, playerView: true);
         }
 
-        HashSet<(int X, int Y)> revealed = new(resolved.ExploredCells);
-        revealed.UnionWith(resolved.VisibleCells);
-        return map.Render(markers, playerView: true, revealed);
+        HashSet<(int X, int Y)> revealed = [];
+        for (int y = originY; y < originY + winH; y++)
+        {
+            for (int x = originX; x < originX + winW; x++)
+            {
+                if (resolved.IsExplored(x, y))
+                {
+                    revealed.Add((x, y));
+                }
+            }
+        }
+
+        return map.RenderRegion(originX, originY, winW, winH, markers, playerView: true, revealed);
     }
 
     /// <summary>
@@ -361,18 +402,21 @@ public sealed class Lighting(CampaignRunner runner)
 
         AreaMapVisibility resolved = visibility ?? EvaluateMapVisibility(State.Area);
         bool wrap = State.Area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.GetBoolean();
-        List<string> rows = new(tilemap.Height);
+        (int originX, int originY, int winW, int winH) = ComputeMapWindow(tilemap.Width, tilemap.Height, State.X, State.Y);
+        List<string> rows = new(winH);
         Dictionary<char, TileGlyph> seen = [];
 
-        for (int y = 0; y < tilemap.Height; y++)
+        for (int wy = 0; wy < winH; wy++)
         {
-            char[] row = new char[tilemap.Width];
-            for (int x = 0; x < tilemap.Width; x++)
+            int y = originY + wy;
+            char[] row = new char[winW];
+            for (int wx = 0; wx < winW; wx++)
             {
+                int x = originX + wx;
                 bool revealed = !resolved.Enabled || resolved.IsExplored(x, y) || resolved.IsVisible(x, y);
                 if (!revealed)
                 {
-                    row[x] = ' ';
+                    row[wx] = ' ';
                     continue;
                 }
 
@@ -382,7 +426,7 @@ public sealed class Lighting(CampaignRunner runner)
                     seen.TryAdd(top.Glyph, top);
                 }
 
-                row[x] = x == State.X && y == State.Y
+                row[wx] = x == State.X && y == State.Y
                     ? '@'
                     : top?.Glyph ?? '.';
             }
@@ -402,7 +446,7 @@ public sealed class Lighting(CampaignRunner runner)
             legend[glyph.Glyph.ToString()] = passable ? glyph.Name : $"{glyph.Name} (blocked)";
         }
 
-        return new PlayerTerrainMap(tilemap.Width, tilemap.Height, wrap, State.X, State.Y, State.Facing, rows, legend);
+        return new PlayerTerrainMap(winW, winH, wrap, State.X, State.Y, State.Facing, rows, legend, originX, originY, tilemap.Width, tilemap.Height);
     }
 
     internal static TileGlyph? TopTileGlyphAt(ResolvedTilemap tilemap, int x, int y)
@@ -545,9 +589,54 @@ public sealed class Lighting(CampaignRunner runner)
         int height = map.Height;
         int px = State.X;
         int py = State.Y;
-        int radiusSq = radius * radius;
+        int effectiveRadius = radius;
+        if (effectiveRadius <= 0 && (width > LargeMapWindowThreshold || height > LargeMapWindowThreshold))
+        {
+            effectiveRadius = Math.Max(SightRadiusOf(area), LargeMapMaxUnboundedLosRadius);
+        }
+
+        int radiusSq = effectiveRadius * effectiveRadius;
         GridCell origin = new(px, py);
         HashSet<(int X, int Y)> visible = [(px, py)];
+
+        if (effectiveRadius > 0)
+        {
+            int minDy = map.Wrap ? -Math.Min(effectiveRadius, height / 2) : Math.Max(-effectiveRadius, -py);
+            int maxDy = map.Wrap ? Math.Min(effectiveRadius, (height - 1) / 2) : Math.Min(effectiveRadius, height - 1 - py);
+            int minDx = map.Wrap ? -Math.Min(effectiveRadius, width / 2) : Math.Max(-effectiveRadius, -px);
+            int maxDx = map.Wrap ? Math.Min(effectiveRadius, (width - 1) / 2) : Math.Min(effectiveRadius, width - 1 - px);
+
+            for (int dy = minDy; dy <= maxDy; dy++)
+            {
+                int y = map.Wrap ? (((py + dy) % height) + height) % height : py + dy;
+                for (int dx = minDx; dx <= maxDx; dx++)
+                {
+                    if (dx == 0 && dy == 0)
+                    {
+                        continue;
+                    }
+
+                    if ((dx * dx) + (dy * dy) > radiusSq)
+                    {
+                        continue;
+                    }
+
+                    int x = map.Wrap ? (((px + dx) % width) + width) % width : px + dx;
+                    if (los)
+                    {
+                        GridCell target = map.Wrap ? new GridCell(px + dx, py + dy) : new GridCell(x, y);
+                        if (!GridSearch.CanSee(grid, origin, target))
+                        {
+                            continue;
+                        }
+                    }
+
+                    visible.Add((x, y));
+                }
+            }
+
+            return visible;
+        }
 
         for (int y = 0; y < height; y++)
         {
@@ -558,15 +647,10 @@ public sealed class Lighting(CampaignRunner runner)
                     continue;
                 }
 
-                int dx = map.Wrap ? ShortestWrapDelta(px, x, width) : x - px;
-                int dy = map.Wrap ? ShortestWrapDelta(py, y, height) : y - py;
-                if (radius > 0 && ((dx * dx) + (dy * dy)) > radiusSq)
-                {
-                    continue;
-                }
-
                 if (los)
                 {
+                    int dx = map.Wrap ? ShortestWrapDelta(px, x, width) : x - px;
+                    int dy = map.Wrap ? ShortestWrapDelta(py, y, height) : y - py;
                     GridCell target = map.Wrap ? new GridCell(px + dx, py + dy) : new GridCell(x, y);
                     if (!GridSearch.CanSee(grid, origin, target))
                     {

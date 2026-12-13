@@ -40,11 +40,15 @@ export function groupVisibleActorsByCell(actors, mapFog, cols, rows) {
     return groups;
   }
 
+  const originX = typeof mapFog?.originX === 'number' ? mapFog.originX : 0;
+  const originY = typeof mapFog?.originY === 'number' ? mapFog.originY : 0;
   for (const actor of actors) {
     if (!actor || typeof actor.x !== 'number' || typeof actor.y !== 'number') {
       continue;
     }
-    const fogState = fogStateAt(mapFog, actor.x, actor.y, cols, rows);
+    const lx = actor.x - originX;
+    const ly = actor.y - originY;
+    const fogState = fogStateAt(mapFog, lx, ly, cols, rows);
     if (fogState !== 'v' && !(actor.radar && fogState === 'e')) {
       continue;
     }
@@ -266,6 +270,8 @@ function renderMinimapSvg(svg, ascii, mapFog, actors, pits, plates, floorItems, 
   const height = rows * cell + pad * 2;
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
 
+  const originX = typeof mapFog?.originX === 'number' ? mapFog.originX : 0;
+  const originY = typeof mapFog?.originY === 'number' ? mapFog.originY : 0;
   const cellState = (x, y) => fogStateAt(mapFog, x, y, cols, rows);
   const edgeState = (s1, s2) => (s1 === 'v' || s2 === 'v' ? 'v' : s1 === 'e' || s2 === 'e' ? 'e' : 'u');
   const actorsByCell = groupVisibleActorsByCell(actors, mapFog, cols, rows);
@@ -293,7 +299,9 @@ function renderMinimapSvg(svg, ascii, mapFog, actors, pits, plates, floorItems, 
       const cy = pad + y * cell;
       const interior = cellLine.slice(x * 3 + 1, x * 3 + 3);
       const isPlayer = interior === '^^' || interior === '>>' || interior === 'vv' || interior === '<<';
-      const key = `${x},${y}`;
+      const worldX = originX + x;
+      const worldY = originY + y;
+      const key = `${worldX},${worldY}`;
       const occupants = state === 'v' ? (actorsByCell.get(key) ?? null) : null;
 
       const rect = svgElement('rect', {
@@ -334,17 +342,17 @@ function renderMinimapSvg(svg, ascii, mapFog, actors, pits, plates, floorItems, 
           height: cell - 1,
           rx: 2,
           class: 'gb-map-cell-hit',
-          'data-cell-x': x,
-          'data-cell-y': y,
+          'data-cell-x': worldX,
+          'data-cell-y': worldY,
           'data-occupant-count': occupants.length,
           tabindex: 0,
           role: 'button',
-          'aria-label': `Square ${x}, ${y}: ${names}`,
+          'aria-label': `Square ${worldX}, ${worldY}: ${names}`,
         });
-        hit.addEventListener('pointerenter', () => onHoverCell(x, y, occupants, hit));
-        hit.addEventListener('focus', () => onHoverCell(x, y, occupants, hit));
-        hit.addEventListener('pointerleave', () => onLeaveCell(x, y));
-        hit.addEventListener('blur', () => onLeaveCell(x, y));
+        hit.addEventListener('pointerenter', () => onHoverCell(worldX, worldY, occupants, hit));
+        hit.addEventListener('focus', () => onHoverCell(worldX, worldY, occupants, hit));
+        hit.addEventListener('pointerleave', () => onLeaveCell(worldX, worldY));
+        hit.addEventListener('blur', () => onLeaveCell(worldX, worldY));
         hitTargets.push(hit);
       }
 
@@ -417,12 +425,14 @@ function renderMinimapSvg(svg, ascii, mapFog, actors, pits, plates, floorItems, 
       if (!plate || typeof plate.x !== 'number' || typeof plate.y !== 'number') {
         continue;
       }
-      const st = cellState(plate.x, plate.y);
+      const lx = plate.x - originX;
+      const ly = plate.y - originY;
+      const st = cellState(lx, ly);
       if (st === 'u') {
         continue;
       }
-      const px = pad + plate.x * cell + 5;
-      const py = pad + plate.y * cell + 5;
+      const px = pad + lx * cell + 5;
+      const py = pad + ly * cell + 5;
       floorFeatures.push(svgElement('rect', {
         x: px,
         y: py,
@@ -440,12 +450,14 @@ function renderMinimapSvg(svg, ascii, mapFog, actors, pits, plates, floorItems, 
       if (!pit || typeof pit.x !== 'number' || typeof pit.y !== 'number') {
         continue;
       }
-      const st = cellState(pit.x, pit.y);
+      const lx = pit.x - originX;
+      const ly = pit.y - originY;
+      const st = cellState(lx, ly);
       if (st === 'u') {
         continue;
       }
-      const px = pad + pit.x * cell + 4;
-      const py = pad + pit.y * cell + 4;
+      const px = pad + lx * cell + 4;
+      const py = pad + ly * cell + 4;
       const s = cell - 8;
       floorFeatures.push(
         svgElement('rect', {
@@ -469,7 +481,9 @@ function renderMinimapSvg(svg, ascii, mapFog, actors, pits, plates, floorItems, 
       if (!item || typeof item.x !== 'number' || typeof item.y !== 'number') {
         continue;
       }
-      if (cellState(item.x, item.y) !== 'v') {
+      const lx = item.x - originX;
+      const ly = item.y - originY;
+      if (cellState(lx, ly) !== 'v') {
         continue;
       }
       const cellKey = `${item.x},${item.y}`;
@@ -477,8 +491,8 @@ function renderMinimapSvg(svg, ascii, mapFog, actors, pits, plates, floorItems, 
         continue;
       }
       seenItemCells.add(cellKey);
-      const ix = pad + item.x * cell + cell - 6.5;
-      const iy = pad + item.y * cell + 6.5;
+      const ix = pad + lx * cell + cell - 6.5;
+      const iy = pad + ly * cell + 6.5;
       floorFeatures.push(svgElement('polygon', {
         points: `${ix},${iy - 3.2} ${ix + 3.2},${iy} ${ix},${iy + 3.2} ${ix - 3.2},${iy}`,
         class: 'gb-map-floor-item',

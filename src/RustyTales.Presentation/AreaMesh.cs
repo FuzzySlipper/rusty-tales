@@ -229,8 +229,30 @@ public static class AreaMesh
         IReadOnlySet<(int X, int Y)>? openedCells = null,
         IReadOnlySet<(int X, int Y)>? closedCells = null,
         IReadOnlyDictionary<char, int>? frameOverrides = null,
+        IReadOnlySet<(int X, int Y)>? pitCells = null) =>
+        TilemapRegion(tilemap, sheetAsset, sheetSize, 0, 0, tilemap.Width, tilemap.Height, openedCells, closedCells, frameOverrides, pitCells);
+
+    /// <summary>
+    /// Builds flat ground/overlay quads for the tilemap sub-rectangle <c>[minX, maxX) × [minY, maxY)</c>,
+    /// used for chunked viewport streaming on large continuous tilemap worlds.
+    /// </summary>
+    public static AreaGeometry TilemapRegion(
+        ResolvedTilemap tilemap,
+        Definition sheetAsset,
+        (int Width, int Height) sheetSize,
+        int minX,
+        int minY,
+        int maxX,
+        int maxY,
+        IReadOnlySet<(int X, int Y)>? openedCells = null,
+        IReadOnlySet<(int X, int Y)>? closedCells = null,
+        IReadOnlyDictionary<char, int>? frameOverrides = null,
         IReadOnlySet<(int X, int Y)>? pitCells = null)
     {
+        int x0 = Math.Clamp(minX, 0, tilemap.Width);
+        int x1 = Math.Clamp(maxX, x0, tilemap.Width);
+        int z0 = Math.Clamp(minY, 0, tilemap.Height);
+        int z1 = Math.Clamp(maxY, z0, tilemap.Height);
         Builder textured = new();
         Builder plain = new();
         Builder pit = new();
@@ -281,9 +303,9 @@ public static class AreaMesh
         {
             ResolvedTileLayer layer = tilemap.Layers[layerIndex];
             float y = layerIndex * 0.01f;
-            for (int z = 0; z < tilemap.Height; z++)
+            for (int z = z0; z < z1; z++)
             {
-                for (int x = 0; x < tilemap.Width; x++)
+                for (int x = x0; x < x1; x++)
                 {
                     ResolvedTile resolved = layer.At(x, z);
                     int frame = resolved.Frame;
@@ -360,8 +382,28 @@ public static class AreaMesh
         IReadOnlySet<(int X, int Y)>? openedCells = null,
         IReadOnlySet<(int X, int Y)>? closedCells = null,
         IReadOnlyDictionary<char, int>? frameOverrides = null,
+        IReadOnlyDictionary<char, bool>? passabilityOverrides = null) =>
+        TilemapWallsRegion(tilemap, sheetAsset, sheetSize, 0, 0, tilemap.Width, tilemap.Height, wallSetFrames, openedCells, closedCells, frameOverrides, passabilityOverrides);
+
+    /// <summary>Builds 1-cell-tall extruded 3D walls for opaque tiles within <c>[minX, maxX) × [minY, maxY)</c>.</summary>
+    public static AreaGeometry TilemapWallsRegion(
+        ResolvedTilemap tilemap,
+        Definition sheetAsset,
+        (int Width, int Height) sheetSize,
+        int minX,
+        int minY,
+        int maxX,
+        int maxY,
+        IReadOnlyDictionary<string, UvRect>? wallSetFrames = null,
+        IReadOnlySet<(int X, int Y)>? openedCells = null,
+        IReadOnlySet<(int X, int Y)>? closedCells = null,
+        IReadOnlyDictionary<char, int>? frameOverrides = null,
         IReadOnlyDictionary<char, bool>? passabilityOverrides = null)
     {
+        int x0 = Math.Clamp(minX, 0, tilemap.Width);
+        int x1 = Math.Clamp(maxX, x0, tilemap.Width);
+        int z0 = Math.Clamp(minY, 0, tilemap.Height);
+        int z1 = Math.Clamp(maxY, z0, tilemap.Height);
         Builder textured = new();
         Builder plain = new();
         TilesetDefinition ts = tilemap.Tileset;
@@ -450,9 +492,9 @@ public static class AreaMesh
             return anyOpaque ?? 0;
         }
 
-        for (int z = 0; z < tilemap.Height; z++)
+        for (int z = z0; z < z1; z++)
         {
-            for (int x = 0; x < tilemap.Width; x++)
+            for (int x = x0; x < x1; x++)
             {
                 if (!IsOpaqueBlock(x, z))
                 {
@@ -513,13 +555,29 @@ public static class AreaMesh
         int width,
         int height,
         float y,
-        IReadOnlySet<(int X, int Y)> visibleCells)
+        IReadOnlySet<(int X, int Y)> visibleCells) =>
+        ShadowMaskRegion(width, height, y, visibleCells, 0, 0, width, height);
+
+    /// <summary>Builds a shadow-mask mesh over the sub-rectangle <c>[minX, maxX) × [minY, maxY)</c> for viewport-culled overhead fog.</summary>
+    public static AreaGeometry ShadowMaskRegion(
+        int width,
+        int height,
+        float y,
+        IReadOnlySet<(int X, int Y)> visibleCells,
+        int minX,
+        int minY,
+        int maxX,
+        int maxY)
     {
+        int x0 = Math.Clamp(minX, 0, width);
+        int x1 = Math.Clamp(maxX, x0, width);
+        int z0 = Math.Clamp(minY, 0, height);
+        int z1 = Math.Clamp(maxY, z0, height);
         Builder textured = new();
         Builder plain = new();
-        for (int z = 0; z < height; z++)
+        for (int z = z0; z < z1; z++)
         {
-            for (int x = 0; x < width; x++)
+            for (int x = x0; x < x1; x++)
             {
                 if (!visibleCells.Contains((x, z)))
                 {

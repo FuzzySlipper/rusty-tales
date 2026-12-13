@@ -329,7 +329,7 @@ public sealed class ResolvedTilemap : IGridTopology
         bool openSouth = false,
         bool openWest = false)
     {
-        return AreaMap.FromPassability(
+        return AreaMap.FromPassabilityLive(
             Width,
             Height,
             allowConditional ? IsPotentiallyPassable : IsPassable,

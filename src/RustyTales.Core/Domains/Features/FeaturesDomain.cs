@@ -91,6 +91,69 @@ public sealed class FeatureState
 
     /// <summary>Cells the party has seen, for fog of war, as "module:area@x,y".</summary>
     public HashSet<string> ExploredCells { get; } = new(StringComparer.Ordinal);
+
+    private static readonly HashSet<(int X, int Y)> EmptyCoords = [];
+    private Dictionary<string, HashSet<(int X, int Y)>>? _exploredByArea;
+    private int _exploredIndexedCount = -1;
+
+    /// <summary>Records one explored cell in both <see cref="ExploredCells"/> and the per-area coordinate cache.</summary>
+    internal void AddExploredCell(string areaId, int x, int y)
+    {
+        if (ExploredCells.Add($"{areaId}@{x},{y}") && _exploredByArea is not null)
+        {
+            if (!_exploredByArea.TryGetValue(areaId, out HashSet<(int X, int Y)>? coords))
+            {
+                coords = [];
+                _exploredByArea[areaId] = coords;
+            }
+
+            coords.Add((x, y));
+            _exploredIndexedCount = ExploredCells.Count;
+        }
+    }
+
+    /// <summary>Returns the cached explored coordinate set for <paramref name="areaId"/>, rebuilding only if <see cref="ExploredCells"/> was modified externally.</summary>
+    internal IReadOnlySet<(int X, int Y)> ExploredCoordsFor(string areaId)
+    {
+        if (ExploredCells.Count == 0)
+        {
+            return EmptyCoords;
+        }
+
+        if (_exploredByArea is null || _exploredIndexedCount != ExploredCells.Count)
+        {
+            Dictionary<string, HashSet<(int X, int Y)>> byArea = new(StringComparer.Ordinal);
+            foreach (string key in ExploredCells)
+            {
+                int at = key.IndexOf('@');
+                if (at <= 0)
+                {
+                    continue;
+                }
+
+                string id = key[..at];
+                ReadOnlySpan<char> rest = key.AsSpan(at + 1);
+                int comma = rest.IndexOf(',');
+                if (comma > 0
+                    && int.TryParse(rest[..comma], out int x)
+                    && int.TryParse(rest[(comma + 1)..], out int y))
+                {
+                    if (!byArea.TryGetValue(id, out HashSet<(int X, int Y)>? set))
+                    {
+                        set = [];
+                        byArea[id] = set;
+                    }
+
+                    set.Add((x, y));
+                }
+            }
+
+            _exploredByArea = byArea;
+            _exploredIndexedCount = ExploredCells.Count;
+        }
+
+        return _exploredByArea.TryGetValue(areaId, out HashSet<(int X, int Y)>? found) ? found : EmptyCoords;
+    }
 }
 
 /// <summary>

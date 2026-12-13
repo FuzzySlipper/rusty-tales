@@ -114,9 +114,22 @@ public sealed class EdgeWallAreaRenderer : IAreaRenderer
 public sealed class TilemapAreaRenderer : IAreaRenderer
 {
     private static readonly Transform Placed = new(Vector3.Zero, Quaternion.Identity, Vector3.One);
+    private const int ChunkSize = 32;
+    private const int ChunkThreshold = 64;
+
+    private sealed record TileChunk(
+        ulong TilesObjectId,
+        ulong WallsObjectId,
+        string Key,
+        MeshResource? TilesMesh,
+        Appearance? Tiles,
+        MeshResource? WallsMesh,
+        Appearance? Walls);
 
     private readonly IEngineContext _engine;
     private readonly SceneArt _art;
+    private readonly SceneIds _ids;
+    private readonly SceneEye _eye;
     private readonly ulong _tilesObject;
     private readonly ulong _wallsObject;
     private readonly ulong _fogObject;
@@ -124,7 +137,12 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
     private readonly Material _pit;
     private readonly Material _fogMaterial;
     private readonly List<IDisposable> _retired = [];
+    private readonly Dictionary<(int Cx, int Cy), TileChunk> _chunks = [];
     private string? _key;
+    private string? _chunkAreaKey;
+    private Material? _chunkTileMaterial;
+    private Material? _chunkWallMaterial;
+    private Dictionary<string, UvRect>? _chunkWallFrames;
     private MeshResource? _tilesMesh;
     private Appearance? _tiles;
     private MeshResource? _wallsMesh;
@@ -135,11 +153,14 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
     private string? _fogKey;
     private MeshResource? _fogMesh;
     private Appearance? _fog;
+    private (int Cx, int Cy) _lastEyeChunk = (int.MinValue, int.MinValue);
 
     public TilemapAreaRenderer(SceneServices services)
     {
         _engine = services.Engine;
         _art = services.Art;
+        _ids = services.Ids;
+        _eye = services.Eye;
         _tilesObject = services.Ids.Objects.Take();
         _wallsObject = services.Ids.Objects.Take();
         _fogObject = services.Ids.Objects.Take();
@@ -153,23 +174,31 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
     public AreaLayout Show(AreaScene scene, SceneFacts facts)
     {
         ResolvedTilemap tilemap = scene.Rules.AreaTilemaps[scene.Area];
-        string key = $"{scene.View}|{AreaBuildKey.Of(scene.Set, scene.Runner, scene.Area)}";
-        if (key != _key)
+        bool chunked = tilemap.Width > ChunkThreshold || tilemap.Height > ChunkThreshold;
+        if (chunked)
         {
-            Leave();
-            _key = key;
-            Build(scene, tilemap);
+            ShowChunked(scene, tilemap, facts);
         }
-
-        UpdateTint(scene.Lighting);
-        if (_tiles is not null)
+        else
         {
-            facts.Appearances.Add(new AppearanceFact(_tilesObject, false, 0, Placed, _tiles, true, RenderLayer.Scene));
-        }
+            string key = $"{scene.View}|{AreaBuildKey.Of(scene.Set, scene.Runner, scene.Area)}";
+            if (key != _key)
+            {
+                Leave();
+                _key = key;
+                Build(scene, tilemap);
+            }
 
-        if (_walls is not null)
-        {
-            facts.Appearances.Add(new AppearanceFact(_wallsObject, false, 0, Placed, _walls, true, RenderLayer.Scene));
+            UpdateTint(scene.Lighting);
+            if (_tiles is not null)
+            {
+                facts.Appearances.Add(new AppearanceFact(_tilesObject, false, 0, Placed, _tiles, true, RenderLayer.Scene));
+            }
+
+            if (_walls is not null)
+            {
+                facts.Appearances.Add(new AppearanceFact(_wallsObject, false, 0, Placed, _walls, true, RenderLayer.Scene));
+            }
         }
 
         if (scene.View == AreaViewMode.Overhead)
@@ -184,11 +213,33 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         return AreaLayout.Grid(tilemap.Width, tilemap.Height, tilemap.Zoom);
     }
 
-    public bool Tick(PlaybackFrames frames) => false;
+    public bool Tick(PlaybackFrames frames)
+    {
+        if (_chunkAreaKey is null)
+        {
+            return false;
+        }
+
+        Vector3 pos = _eye.Position;
+        if (float.IsNaN(pos.X) || float.IsNaN(pos.Z))
+        {
+            return false;
+        }
+
+        (int cx, int cy) = ((int)MathF.Floor(pos.X / ChunkSize), (int)MathF.Floor(pos.Z / ChunkSize));
+        if ((cx, cy) != _lastEyeChunk)
+        {
+            _lastEyeChunk = (cx, cy);
+            return true;
+        }
+
+        return false;
+    }
 
     public void Leave()
     {
         RetireFog();
+        RetireChunks();
         if (_tiles is not null)
         {
             _retired.Add(_tiles);
@@ -214,6 +265,226 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         _tileTexture = null;
         _tintKey = null;
         _key = null;
+        _chunkAreaKey = null;
+        _chunkTileMaterial = null;
+        _chunkWallMaterial = null;
+        _chunkWallFrames = null;
+        _lastEyeChunk = (int.MinValue, int.MinValue);
+    }
+
+    private void RetireChunks()
+    {
+        foreach (TileChunk chunk in _chunks.Values)
+        {
+            RetireChunkResources(chunk);
+        }
+
+        _chunks.Clear();
+    }
+
+    private void RetireChunkResources(TileChunk chunk)
+    {
+        if (chunk.Tiles is not null)
+        {
+            _retired.Add(chunk.Tiles);
+            _retired.Add(chunk.TilesMesh!);
+        }
+
+        if (chunk.Walls is not null)
+        {
+            _retired.Add(chunk.Walls);
+            _retired.Add(chunk.WallsMesh!);
+        }
+    }
+
+    private void ShowChunked(AreaScene scene, ResolvedTilemap tilemap, SceneFacts facts)
+    {
+        RuleSet rules = scene.Rules;
+        ModuleSet set = scene.Set;
+        CampaignRunner runner = scene.Runner;
+        Definition area = scene.Area;
+        string areaKey = $"{scene.View}|{AreaBuildKey.AreaIdentity(set, runner, area)}";
+        if (areaKey != _chunkAreaKey)
+        {
+            Leave();
+            _chunkAreaKey = areaKey;
+            Definition sheet = tilemap.Tileset.Sheet;
+            SceneArt.Art? tileArt = _art.ArtFor(set, sheet);
+            if (tileArt is not null && area.Json.TryGetProperty("lighting", out _))
+            {
+                _tileTexture = tileArt.Texture;
+                _tintKey = null;
+                _tintedTiles = _engine.Graphics.CreateMaterial(TileMaterial(new Color(1, 1, 1, 1), tileArt.Texture));
+                _chunkTileMaterial = _tintedTiles;
+            }
+            else
+            {
+                _chunkTileMaterial = tileArt is not null ? tileArt.GetAlphaMaskMaterial(_engine.Graphics) : _plain;
+            }
+
+            if (scene.View != AreaViewMode.Overhead)
+            {
+                Definition? wallSet = area.Json.TryGetProperty("wall_set", out _) ? rules.Reference(area, "$.wall_set") : null;
+                SceneArt.Art? wallArt = wallSet is null ? null : _art.ArtFor(set, wallSet);
+                _chunkWallFrames = wallArt is null ? null : SceneArt.Regions(wallSet!, rules.ImageSizes[wallSet!]);
+                _chunkWallMaterial = wallArt?.Material ?? _chunkTileMaterial;
+            }
+        }
+
+        UpdateTint(scene.Lighting);
+
+        IReadOnlyDictionary<char, int>? frameOverrides = runner.Lighting.ResolveDynamicTileFrames(area);
+        IReadOnlyDictionary<char, bool>? passabilityOverrides = runner.Lighting.ResolveDynamicTilePassability(area);
+        HashSet<(int X, int Y)>? opened = AreaMaterials.CellsIn(runner.State.OpenedCells, area);
+        HashSet<(int X, int Y)>? closed = AreaMaterials.CellsIn(runner.State.ClosedCells, area);
+        HashSet<(int X, int Y)>? pits = AreaMaterials.PitCells(runner, area);
+
+        string globalOverridesKey = BuildGlobalOverridesKey(frameOverrides, passabilityOverrides);
+        int focusX = runner.State.X;
+        int focusY = runner.State.Y;
+        double zoomSpan = Math.Max(tilemap.Zoom ?? 16.0, 16.0);
+        int halfRadiusTiles = (int)Math.Ceiling(zoomSpan * 1.6) + ChunkSize;
+        int maxCx = (tilemap.Width - 1) / ChunkSize;
+        int maxCy = (tilemap.Height - 1) / ChunkSize;
+        int minChunkX = Math.Clamp((focusX - halfRadiusTiles) / ChunkSize, 0, maxCx);
+        int maxChunkX = Math.Clamp((focusX + halfRadiusTiles) / ChunkSize, 0, maxCx);
+        int minChunkY = Math.Clamp((focusY - halfRadiusTiles) / ChunkSize, 0, maxCy);
+        int maxChunkY = Math.Clamp((focusY + halfRadiusTiles) / ChunkSize, 0, maxCy);
+        _lastEyeChunk = (focusX / ChunkSize, focusY / ChunkSize);
+
+        // Evict distant chunks so GPU memory stays bounded regardless of world size.
+        int keepMargin = 2;
+        List<(int Cx, int Cy)> evict = [];
+        foreach ((int cx, int cy) in _chunks.Keys)
+        {
+            if (cx < minChunkX - keepMargin || cx > maxChunkX + keepMargin
+                || cy < minChunkY - keepMargin || cy > maxChunkY + keepMargin)
+            {
+                evict.Add((cx, cy));
+            }
+        }
+
+        foreach ((int cx, int cy) in evict)
+        {
+            RetireChunkResources(_chunks[(cx, cy)]);
+            _chunks.Remove((cx, cy));
+        }
+
+        Definition sheetAsset = tilemap.Tileset.Sheet;
+        (int Width, int Height) sheetSize = rules.ImageSizes[sheetAsset];
+        Material tileMat = _chunkTileMaterial ?? _plain;
+
+        for (int cy = minChunkY; cy <= maxChunkY; cy++)
+        {
+            int y0 = cy * ChunkSize;
+            int y1 = Math.Min(tilemap.Height, y0 + ChunkSize);
+            for (int cx = minChunkX; cx <= maxChunkX; cx++)
+            {
+                int x0 = cx * ChunkSize;
+                int x1 = Math.Min(tilemap.Width, x0 + ChunkSize);
+                string chunkKey = BuildChunkDynamicKey(globalOverridesKey, x0, y0, x1, y1, opened, closed, pits);
+                if (!_chunks.TryGetValue((cx, cy), out TileChunk? chunk) || chunk.Key != chunkKey)
+                {
+                    ulong tilesObj = chunk?.TilesObjectId ?? _ids.Objects.Take();
+                    ulong wallsObj = chunk?.WallsObjectId ?? _ids.Objects.Take();
+                    if (chunk is not null)
+                    {
+                        RetireChunkResources(chunk);
+                    }
+
+                    AreaGeometry tileGeo = AreaMesh.TilemapRegion(tilemap, sheetAsset, sheetSize, x0, y0, x1, y1, opened, closed, frameOverrides, pits);
+                    MeshResource? tilesMesh = null;
+                    Appearance? tilesApp = null;
+                    if (tileGeo.Indices.Length > 0)
+                    {
+                        tilesMesh = AreaMaterials.Mesh(_engine.Graphics, tileGeo, slot => slot switch
+                        {
+                            AreaMesh.TexturedSlot => tileMat,
+                            AreaMesh.PitSlot => _pit,
+                            _ => _plain,
+                        });
+                        tilesApp = _engine.Graphics.CreateMeshAppearance(tilesMesh);
+                    }
+
+                    MeshResource? wallsMesh = null;
+                    Appearance? wallsApp = null;
+                    if (scene.View != AreaViewMode.Overhead)
+                    {
+                        AreaGeometry wallGeo = AreaMesh.TilemapWallsRegion(tilemap, sheetAsset, sheetSize, x0, y0, x1, y1, _chunkWallFrames, opened, closed, frameOverrides, passabilityOverrides);
+                        if (wallGeo.Indices.Length > 0)
+                        {
+                            Material wallMat = _chunkWallMaterial ?? tileMat;
+                            wallsMesh = AreaMaterials.Mesh(_engine.Graphics, wallGeo, slot => slot == AreaMesh.TexturedSlot ? wallMat : _plain);
+                            wallsApp = _engine.Graphics.CreateMeshAppearance(wallsMesh);
+                        }
+                    }
+
+                    chunk = new TileChunk(tilesObj, wallsObj, chunkKey, tilesMesh, tilesApp, wallsMesh, wallsApp);
+                    _chunks[(cx, cy)] = chunk;
+                }
+
+                if (chunk.Tiles is not null)
+                {
+                    facts.Appearances.Add(new AppearanceFact(chunk.TilesObjectId, false, 0, Placed, chunk.Tiles, true, RenderLayer.Scene));
+                }
+
+                if (chunk.Walls is not null)
+                {
+                    facts.Appearances.Add(new AppearanceFact(chunk.WallsObjectId, false, 0, Placed, chunk.Walls, true, RenderLayer.Scene));
+                }
+            }
+        }
+    }
+
+    private static string BuildGlobalOverridesKey(
+        IReadOnlyDictionary<char, int>? frameOverrides,
+        IReadOnlyDictionary<char, bool>? passabilityOverrides)
+    {
+        string f = frameOverrides is { Count: > 0 }
+            ? string.Join(',', frameOverrides.OrderBy(e => e.Key).Select(e => $"{e.Key}:{e.Value}"))
+            : "";
+        string p = passabilityOverrides is { Count: > 0 }
+            ? string.Join(',', passabilityOverrides.OrderBy(e => e.Key).Select(e => $"{e.Key}:{(e.Value ? '1' : '0')}"))
+            : "";
+        return $"{f}|{p}";
+    }
+
+    private static string BuildChunkDynamicKey(
+        string globalKey,
+        int x0,
+        int y0,
+        int x1,
+        int y1,
+        HashSet<(int X, int Y)>? opened,
+        HashSet<(int X, int Y)>? closed,
+        HashSet<(int X, int Y)>? pits)
+    {
+        string Filter(HashSet<(int X, int Y)>? set)
+        {
+            if (set is null || set.Count == 0)
+            {
+                return "";
+            }
+
+            List<(int X, int Y)> local = [];
+            foreach ((int x, int y) in set)
+            {
+                if (x >= x0 && x < x1 && y >= y0 && y < y1)
+                {
+                    local.Add((x, y));
+                }
+            }
+
+            if (local.Count == 0)
+            {
+                return "";
+            }
+
+            local.Sort();
+            return string.Join(',', local.Select(c => $"{c.X}:{c.Y}"));
+        }
+
+        return $"{globalKey}@{Filter(opened)}@{Filter(closed)}@{Filter(pits)}";
     }
 
     public void ReleaseRetired() => AreaMaterials.Release(_retired);
@@ -330,7 +601,25 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
             RetireFog();
             _fogKey = key;
             float fogY = Math.Max(0.03f, (tilemap.Layers.Count * 0.01f) + 0.01f);
-            AreaGeometry fogGeo = AreaMesh.ShadowMask(tilemap.Width, tilemap.Height, fogY, lighting.VisibleCells);
+            AreaGeometry fogGeo;
+            if (tilemap.Width > ChunkThreshold || tilemap.Height > ChunkThreshold)
+            {
+                int fogHalf = Math.Max(lighting.EffectiveRadius + 8, (int)Math.Ceiling(Math.Max(tilemap.Zoom ?? 16.0, 16.0) * 1.6) + ChunkSize);
+                fogGeo = AreaMesh.ShadowMaskRegion(
+                    tilemap.Width,
+                    tilemap.Height,
+                    fogY,
+                    lighting.VisibleCells,
+                    state.X - fogHalf,
+                    state.Y - fogHalf,
+                    state.X + fogHalf + 1,
+                    state.Y + fogHalf + 1);
+            }
+            else
+            {
+                fogGeo = AreaMesh.ShadowMask(tilemap.Width, tilemap.Height, fogY, lighting.VisibleCells);
+            }
+
             if (fogGeo.Indices.Length > 0)
             {
                 _fogMesh = AreaMaterials.Mesh(_engine.Graphics, fogGeo, _ => _fogMaterial);

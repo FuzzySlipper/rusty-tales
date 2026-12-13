@@ -5,7 +5,7 @@ using RustyTales.Kernel.Grids;
 namespace RustyTales.Core.Campaigns;
 
 /// <summary>What is on one side of a cell.</summary>
-public enum Edge
+public enum Edge : byte
 {
     Open,
     Wall,
@@ -110,8 +110,15 @@ public sealed class AreaMap : IGridTopology
         "vertical edges of one ('|' wall, ' ' open, 'D' door, 'S' secret door, 'I' illusory wall, '>' one-way east, '<' one-way west), cell interiors of two characters (ignored). " +
         "Rows alternate between edge rows (\"+--+  +\") and cell rows (\"|  D  |\"), starting and ending with an edge row.";
 
-    private readonly Edge[,] _horizontal;
-    private readonly Edge[,] _vertical;
+    private readonly Edge[,]? _horizontal;
+    private readonly Edge[,]? _vertical;
+    private readonly Func<int, int, bool>? _livePassable;
+    private readonly Func<int, int, bool>? _liveDoor;
+    private readonly Func<int, int, Facing, Edge>? _liveEdge;
+    private readonly bool _openNorth;
+    private readonly bool _openEast;
+    private readonly bool _openSouth;
+    private readonly bool _openWest;
 
     private AreaMap(int width, int height, bool wrap = false)
     {
@@ -120,6 +127,36 @@ public sealed class AreaMap : IGridTopology
         Wrap = wrap;
         _horizontal = new Edge[width, height + 1];
         _vertical = new Edge[width + 1, height];
+    }
+
+    private AreaMap(
+        int width,
+        int height,
+        bool wrap,
+        Func<int, int, bool> livePassable,
+        Func<int, int, bool> liveDoor,
+        bool openNorth,
+        bool openEast,
+        bool openSouth,
+        bool openWest)
+    {
+        Width = width;
+        Height = height;
+        Wrap = wrap;
+        _livePassable = livePassable;
+        _liveDoor = liveDoor;
+        _openNorth = openNorth;
+        _openEast = openEast;
+        _openSouth = openSouth;
+        _openWest = openWest;
+    }
+
+    private AreaMap(int width, int height, bool wrap, Func<int, int, Facing, Edge> liveEdge)
+    {
+        Width = width;
+        Height = height;
+        Wrap = wrap;
+        _liveEdge = liveEdge;
     }
 
     public int Width { get; }
@@ -237,18 +274,70 @@ public sealed class AreaMap : IGridTopology
     /// <summary>The edge on the <paramref name="facing"/> side of cell (x, y).</summary>
     public Edge EdgeOf(int x, int y, Facing facing)
     {
+        if (_liveEdge is not null)
+        {
+            return _liveEdge(x, y, facing);
+        }
+
+        if (_livePassable is not null)
+        {
+            return LivePassabilityEdge(x, y, facing);
+        }
+
         return facing switch
         {
-            Facing.North => _horizontal[x, y],
-            Facing.South => _horizontal[x, y + 1],
-            Facing.West => _vertical[x, y],
-            _ => _vertical[x + 1, y],
+            Facing.North => _horizontal![x, y],
+            Facing.South => _horizontal![x, y + 1],
+            Facing.West => _vertical![x, y],
+            _ => _vertical![x + 1, y],
         };
     }
 
-    /// <summary>Copies the map while replacing effective edge kinds, used for player-discovered or opened edges.</summary>
+    private Edge LivePassabilityEdge(int x, int y, Facing facing)
+    {
+        (int dx, int dy) = Facings.Step(facing);
+        int nx = x + dx;
+        int ny = y + dy;
+        bool outOfBounds = nx < 0 || ny < 0 || nx >= Width || ny >= Height;
+        if (outOfBounds)
+        {
+            if (!Wrap)
+            {
+                bool openBorder = facing switch
+                {
+                    Facing.North => _openNorth,
+                    Facing.East => _openEast,
+                    Facing.South => _openSouth,
+                    _ => _openWest,
+                };
+                if (!openBorder || !_livePassable!(x, y))
+                {
+                    return Edge.Wall;
+                }
+
+                return _liveDoor!(x, y) ? Edge.Door : Edge.Open;
+            }
+
+            nx = ((nx % Width) + Width) % Width;
+            ny = ((ny % Height) + Height) % Height;
+        }
+
+        if (!_livePassable!(x, y) || !_livePassable(nx, ny))
+        {
+            return Edge.Wall;
+        }
+
+        return (_liveDoor!(x, y) || _liveDoor(nx, ny)) ? Edge.Door : Edge.Open;
+    }
+
+    /// <summary>Returns a view of the map replacing effective edge kinds, used for player-discovered or opened edges.</summary>
     public AreaMap WithEdges(Func<int, int, Facing, Edge, Edge> replace)
     {
+        if (_livePassable is not null || _liveEdge is not null)
+        {
+            return new AreaMap(Width, Height, Wrap, (x, y, facing) => replace(x, y, facing, EdgeOf(x, y, facing)));
+        }
+
         AreaMap copy = new(Width, Height, Wrap);
         for (int y = 0; y < Height; y++)
         {
@@ -262,6 +351,33 @@ public sealed class AreaMap : IGridTopology
         }
 
         return copy;
+    }
+
+    /// <summary>
+    /// Creates an on-demand passability-backed <see cref="AreaMap"/> that evaluates edges in O(1)
+    /// with zero per-cell array allocation, matching <see cref="FromPassability"/> identically.
+    /// </summary>
+    public static AreaMap FromPassabilityLive(
+        int width,
+        int height,
+        Func<int, int, bool> isPassable,
+        Func<int, int, bool> isDoor,
+        bool wrap = false,
+        bool openNorth = false,
+        bool openEast = false,
+        bool openSouth = false,
+        bool openWest = false)
+    {
+        return new AreaMap(
+            Math.Max(1, width),
+            Math.Max(1, height),
+            wrap,
+            isPassable,
+            isDoor,
+            openNorth,
+            openEast,
+            openSouth,
+            openWest);
     }
 
     /// <summary>
@@ -281,6 +397,8 @@ public sealed class AreaMap : IGridTopology
         bool openWest = false)
     {
         AreaMap map = new(Math.Max(1, width), Math.Max(1, height), wrap);
+        Edge[,] horizontal = map._horizontal!;
+        Edge[,] vertical = map._vertical!;
         for (int x = 0; x < map.Width; x++)
         {
             if (wrap)
@@ -288,15 +406,15 @@ public sealed class AreaMap : IGridTopology
                 Edge border = isPassable(x, 0) && isPassable(x, map.Height - 1)
                     ? ((isDoor(x, 0) || isDoor(x, map.Height - 1)) ? Edge.Door : Edge.Open)
                     : Edge.Wall;
-                map._horizontal[x, 0] = border;
-                map._horizontal[x, map.Height] = border;
+                horizontal[x, 0] = border;
+                horizontal[x, map.Height] = border;
             }
             else
             {
-                map._horizontal[x, 0] = openNorth && isPassable(x, 0)
+                horizontal[x, 0] = openNorth && isPassable(x, 0)
                     ? (isDoor(x, 0) ? Edge.Door : Edge.Open)
                     : Edge.Wall;
-                map._horizontal[x, map.Height] = openSouth && isPassable(x, map.Height - 1)
+                horizontal[x, map.Height] = openSouth && isPassable(x, map.Height - 1)
                     ? (isDoor(x, map.Height - 1) ? Edge.Door : Edge.Open)
                     : Edge.Wall;
             }
@@ -309,15 +427,15 @@ public sealed class AreaMap : IGridTopology
                 Edge border = isPassable(0, y) && isPassable(map.Width - 1, y)
                     ? ((isDoor(0, y) || isDoor(map.Width - 1, y)) ? Edge.Door : Edge.Open)
                     : Edge.Wall;
-                map._vertical[0, y] = border;
-                map._vertical[map.Width, y] = border;
+                vertical[0, y] = border;
+                vertical[map.Width, y] = border;
             }
             else
             {
-                map._vertical[0, y] = openWest && isPassable(0, y)
+                vertical[0, y] = openWest && isPassable(0, y)
                     ? (isDoor(0, y) ? Edge.Door : Edge.Open)
                     : Edge.Wall;
-                map._vertical[map.Width, y] = openEast && isPassable(map.Width - 1, y)
+                vertical[map.Width, y] = openEast && isPassable(map.Width - 1, y)
                     ? (isDoor(map.Width - 1, y) ? Edge.Door : Edge.Open)
                     : Edge.Wall;
             }
@@ -333,7 +451,7 @@ public sealed class AreaMap : IGridTopology
                 {
                     bool passB = isPassable(x + 1, y);
                     bool doorB = passB && isDoor(x + 1, y);
-                    map._vertical[x + 1, y] = (!passA || !passB)
+                    vertical[x + 1, y] = (!passA || !passB)
                         ? Edge.Wall
                         : (doorA || doorB) ? Edge.Door : Edge.Open;
                 }
@@ -342,7 +460,7 @@ public sealed class AreaMap : IGridTopology
                 {
                     bool passB = isPassable(x, y + 1);
                     bool doorB = passB && isDoor(x, y + 1);
-                    map._horizontal[x, y + 1] = (!passA || !passB)
+                    horizontal[x, y + 1] = (!passA || !passB)
                         ? Edge.Wall
                         : (doorA || doorB) ? Edge.Door : Edge.Open;
                 }
@@ -432,7 +550,7 @@ public sealed class AreaMap : IGridTopology
             }
             else
             {
-                map._horizontal[x, y] = parsed.Value;
+                map._horizontal![x, y] = parsed.Value;
             }
         }
     }
@@ -460,7 +578,7 @@ public sealed class AreaMap : IGridTopology
             }
             else
             {
-                map._vertical[x, y] = parsed.Value;
+                map._vertical![x, y] = parsed.Value;
             }
         }
     }
@@ -470,19 +588,25 @@ public sealed class AreaMap : IGridTopology
         switch (facing)
         {
             case Facing.North:
-                _horizontal[x, y] = edge;
+                _horizontal![x, y] = edge;
                 break;
             case Facing.South:
-                _horizontal[x, y + 1] = edge;
+                _horizontal![x, y + 1] = edge;
                 break;
             case Facing.West:
-                _vertical[x, y] = edge;
+                _vertical![x, y] = edge;
                 break;
             default:
-                _vertical[x + 1, y] = edge;
+                _vertical![x + 1, y] = edge;
                 break;
         }
     }
+
+    private Edge HorizontalEdge(int x, int y) =>
+        y < Height ? EdgeOf(x, y, Facing.North) : EdgeOf(x, Height - 1, Facing.South);
+
+    private Edge VerticalEdge(int x, int y) =>
+        x < Width ? EdgeOf(x, y, Facing.West) : EdgeOf(Width - 1, y, Facing.East);
 
     /// <summary>
     /// Draws the map in the same notation, with a two-character marker inside
@@ -495,33 +619,53 @@ public sealed class AreaMap : IGridTopology
         bool playerView = false,
         IReadOnlySet<(int X, int Y)>? revealed = null)
     {
+        return RenderRegion(0, 0, Width, Height, markers, playerView, revealed);
+    }
+
+    /// <summary>
+    /// Draws a rectangular sub-window <c>[originX, originX + width) × [originY, originY + height)</c>
+    /// of the map in the same notation, used by windowed minimaps on large continuous worlds.
+    /// </summary>
+    public string RenderRegion(
+        int originX,
+        int originY,
+        int width,
+        int height,
+        IReadOnlyDictionary<(int X, int Y), string> markers,
+        bool playerView = false,
+        IReadOnlySet<(int X, int Y)>? revealed = null)
+    {
+        int x0 = Math.Clamp(originX, 0, Width);
+        int y0 = Math.Clamp(originY, 0, Height);
+        int x1 = Math.Clamp(originX + width, x0, Width);
+        int y1 = Math.Clamp(originY + height, y0, Height);
         bool IsRevealed(int x, int y) => revealed is null || revealed.Contains((x, y));
 
         StringBuilder text = new();
-        for (int y = 0; y <= Height; y++)
+        for (int y = y0; y <= y1; y++)
         {
-            for (int x = 0; x < Width; x++)
+            for (int x = x0; x < x1; x++)
             {
                 text.Append('+');
                 bool showHorizontal = revealed is null
-                    || (y > 0 && IsRevealed(x, y - 1))
-                    || (y < Height && IsRevealed(x, y));
-                text.Append(showHorizontal ? Horizontal(_horizontal[x, y], playerView) : "  ");
+                    || (y > y0 && IsRevealed(x, y - 1))
+                    || (y < y1 && IsRevealed(x, y));
+                text.Append(showHorizontal ? Horizontal(HorizontalEdge(x, y), playerView) : "  ");
             }
 
             text.Append('+').Append('\n');
-            if (y == Height)
+            if (y == y1)
             {
                 break;
             }
 
-            for (int x = 0; x <= Width; x++)
+            for (int x = x0; x <= x1; x++)
             {
                 bool showVertical = revealed is null
-                    || (x > 0 && IsRevealed(x - 1, y))
-                    || (x < Width && IsRevealed(x, y));
-                text.Append(showVertical ? Vertical(_vertical[x, y], playerView) : ' ');
-                if (x < Width)
+                    || (x > x0 && IsRevealed(x - 1, y))
+                    || (x < x1 && IsRevealed(x, y));
+                text.Append(showVertical ? Vertical(VerticalEdge(x, y), playerView) : ' ');
+                if (x < x1)
                 {
                     string marker = IsRevealed(x, y) && markers.TryGetValue((x, y), out string? found) ? found : "  ";
                     text.Append(marker.PadRight(2)[..2]);

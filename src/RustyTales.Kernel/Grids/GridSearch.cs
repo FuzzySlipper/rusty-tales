@@ -312,6 +312,120 @@ public static class GridSearch
         return costs;
     }
 
+    /// <summary>
+    /// Forward A* from <paramref name="start"/> toward the nearest cell in <paramref name="goals"/>,
+    /// returning the immediate next step from <paramref name="start"/>. Bounded by <paramref name="maxExpansions"/>
+    /// so pathfinding on large continuous worlds stays fast; if the cap is reached on a long cross-world path,
+    /// returns the first step toward the closest frontier cell discovered.
+    /// </summary>
+    public static GridCell? FirstStepToward(
+        IGridTopology grid,
+        GridCell start,
+        IReadOnlyList<GridCell> goals,
+        IReadOnlySet<GridCell>? blocked = null,
+        int maxExpansions = 4096)
+    {
+        if (!grid.Contains(start) || goals.Count == 0)
+        {
+            return null;
+        }
+
+        HashSet<GridCell> goalSet = [];
+        for (int i = 0; i < goals.Count; i++)
+        {
+            GridCell goal = goals[i];
+            if (goal == start)
+            {
+                return null;
+            }
+
+            if (grid.Contains(goal) && (blocked is null || !blocked.Contains(goal)))
+            {
+                goalSet.Add(goal);
+            }
+        }
+
+        if (goalSet.Count == 0)
+        {
+            return null;
+        }
+
+        bool diagonal = grid.AllowsDiagonal;
+        int Heuristic(GridCell cell)
+        {
+            int best = int.MaxValue;
+            foreach (GridCell goal in goalSet)
+            {
+                int d = Distance(cell, goal, diagonal);
+                if (d < best)
+                {
+                    best = d;
+                }
+            }
+
+            return best;
+        }
+
+        int startH = Heuristic(start);
+        Dictionary<GridCell, int> gScore = new() { [start] = 0 };
+        Dictionary<GridCell, GridCell> firstStep = [];
+        PriorityQueue<GridCell, (int F, int H, int Order)> open = new();
+        int order = 0;
+        open.Enqueue(start, (startH, startH, order++));
+
+        int expansions = 0;
+        GridCell? bestFrontierStep = null;
+        int bestFrontierH = startH;
+
+        while (open.TryDequeue(out GridCell current, out _))
+        {
+            int currentG = gScore[current];
+            if (goalSet.Contains(current))
+            {
+                return firstStep.TryGetValue(current, out GridCell step) ? step : null;
+            }
+
+            if (current != start && firstStep.TryGetValue(current, out GridCell currentFirst))
+            {
+                int h = Heuristic(current);
+                if (h < bestFrontierH)
+                {
+                    bestFrontierH = h;
+                    bestFrontierStep = currentFirst;
+                }
+            }
+
+            if (expansions++ >= maxExpansions)
+            {
+                return bestFrontierStep;
+            }
+
+            foreach (GridCell next in Neighbours(grid, current))
+            {
+                if ((blocked is not null && blocked.Contains(next))
+                    || !grid.TraitsAt(next).Passable
+                    || !grid.CanStep(current, next))
+                {
+                    continue;
+                }
+
+                int stepCost = Math.Max(1, grid.TraitsAt(next).MoveCost);
+                int tentativeG = currentG + stepCost;
+                if (gScore.TryGetValue(next, out int knownG) && tentativeG >= knownG)
+                {
+                    continue;
+                }
+
+                gScore[next] = tentativeG;
+                firstStep[next] = current == start ? next : firstStep[current];
+                int h = Heuristic(next);
+                open.Enqueue(next, (tentativeG + h, h, order++));
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>BFS flood fill of all cells reachable from <paramref name="start"/>.</summary>
     public static HashSet<GridCell> FloodFill(
         IGridTopology grid,

@@ -1038,10 +1038,28 @@ internal sealed class SceneView : IDisposable
         }
     }
 
+    private bool IsWithinOverheadCull(int x, int y, CampaignState state)
+    {
+        if (_overheadLayout is not AreaLayout layout || (layout.Width <= 64 && layout.Height <= 64))
+        {
+            return true;
+        }
+
+        int radius = Math.Max(48, (int)Math.Ceiling((layout.OverheadZoom ?? 16.0) * 2.0));
+        return Math.Abs(x - state.X) <= radius && Math.Abs(y - state.Y) <= radius;
+    }
+
     private void ShowProps(CampaignRunner runner, Definition area, SceneFacts facts, bool dark, AreaLighting lighting)
     {
+        CampaignState state = runner.State;
         foreach (Prop prop in _props)
         {
+            if (!IsWithinOverheadCull(prop.X, prop.Y, state))
+            {
+                prop.Figure.Emit(false, facts);
+                continue;
+            }
+
             bool visible = prop.IsAreaObject
                 ? runner.AreaObjects.IsObjectPropVisible(area, prop.CellIndex)
                 : runner.Grid.IsCellPropVisible(area, prop.CellIndex);
@@ -1133,7 +1151,9 @@ internal sealed class SceneView : IDisposable
         {
             for (int i = 0; i < _actors.Count; i++)
             {
-                if (active.TryGetValue(_actors[i].Id, out ActiveActor? actor) && runner.Lighting.IsCellVisible(actor.X, actor.Y, lighting))
+                if (active.TryGetValue(_actors[i].Id, out ActiveActor? actor)
+                    && IsWithinOverheadCull(actor.X, actor.Y, state)
+                    && runner.Lighting.IsCellVisible(actor.X, actor.Y, lighting))
                 {
                     (int X, int Y) key = (actor.X, actor.Y);
                     cellTotals[key] = cellTotals.GetValueOrDefault(key) + 1;
@@ -1145,7 +1165,10 @@ internal sealed class SceneView : IDisposable
         for (int i = 0; i < _actors.Count; i++)
         {
             ActorVisual visual = _actors[i];
-            if (!dark && active.TryGetValue(visual.Id, out ActiveActor? actor) && runner.Lighting.IsCellVisible(actor.X, actor.Y, lighting))
+            if (!dark
+                && active.TryGetValue(visual.Id, out ActiveActor? actor)
+                && IsWithinOverheadCull(actor.X, actor.Y, state)
+                && runner.Lighting.IsCellVisible(actor.X, actor.Y, lighting))
             {
                 if (actor.Sprite != visual.Sprite && AreaFigure(rules, set, actor.Sprite, visual.Overhead) is IFigure next)
                 {

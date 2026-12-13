@@ -518,26 +518,7 @@ public sealed class AreaActors(CampaignRunner runner)
             return null;
         }
 
-        Dictionary<GridCell, int> costs = GridSearch.CostsToGoals(grid, goalCells, blocked);
-        if (!costs.TryGetValue(start, out int currentCost) || currentCost == 0)
-        {
-            return null;
-        }
-
-        GridCell? best = null;
-        int bestCost = currentCost;
-        foreach (GridCell neighbour in GridSearch.Neighbours(grid, start))
-        {
-            if (!blocked.Contains(neighbour)
-                && grid.CanStep(start, neighbour)
-                && costs.TryGetValue(neighbour, out int nextCost)
-                && nextCost < bestCost)
-            {
-                bestCost = nextCost;
-                best = neighbour;
-            }
-        }
-
+        GridCell? best = GridSearch.FirstStepToward(grid, start, goalCells, blocked);
         return best is GridCell step ? (step.X, step.Y) : null;
     }
 

@@ -174,7 +174,7 @@ internal static partial class SessionProjection
             projection["mapFog"] = MapFog(runner, mapVisibility);
             if (runner.Lighting.RenderPlayerTerrainMap(mapVisibility) is PlayerTerrainMap terrainMap)
             {
-                projection["terrainMap"] = new JsonObject
+                JsonObject terrainObj = new()
                 {
                     ["width"] = terrainMap.Width,
                     ["height"] = terrainMap.Height,
@@ -188,6 +188,15 @@ internal static partial class SessionProjection
                     ["rows"] = new JsonArray(terrainMap.Rows.Select(r => (JsonNode)r).ToArray()),
                     ["legend"] = new JsonObject(terrainMap.Legend.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),
                 };
+                if (terrainMap.FullWidth > terrainMap.Width || terrainMap.FullHeight > terrainMap.Height)
+                {
+                    terrainObj["originX"] = terrainMap.OriginX;
+                    terrainObj["originY"] = terrainMap.OriginY;
+                    terrainObj["fullWidth"] = terrainMap.FullWidth;
+                    terrainObj["fullHeight"] = terrainMap.FullHeight;
+                }
+
+                projection["terrainMap"] = terrainObj;
             }
             else
             {
@@ -1934,15 +1943,18 @@ internal static partial class SessionProjection
             return null;
         }
 
+        (int originX, int originY, int winW, int winH) = Lighting.ComputeMapWindow(visibility.Width, visibility.Height, runner.State.X, runner.State.Y);
         JsonArray rows = new();
         if (visibility.Enabled)
         {
-            char[] row = new char[visibility.Width];
-            for (int y = 0; y < visibility.Height; y++)
+            char[] row = new char[winW];
+            for (int wy = 0; wy < winH; wy++)
             {
-                for (int x = 0; x < visibility.Width; x++)
+                int y = originY + wy;
+                for (int wx = 0; wx < winW; wx++)
                 {
-                    row[x] = visibility.IsVisible(x, y)
+                    int x = originX + wx;
+                    row[wx] = visibility.IsVisible(x, y)
                         ? 'v'
                         : visibility.IsExplored(x, y) ? 'e' : 'u';
                 }
@@ -1951,13 +1963,22 @@ internal static partial class SessionProjection
             }
         }
 
-        return new JsonObject
+        JsonObject result = new()
         {
             ["enabled"] = visibility.Enabled,
-            ["width"] = visibility.Width,
-            ["height"] = visibility.Height,
+            ["width"] = winW,
+            ["height"] = winH,
             ["rows"] = rows,
         };
+        if (winW < visibility.Width || winH < visibility.Height)
+        {
+            result["originX"] = originX;
+            result["originY"] = originY;
+            result["fullWidth"] = visibility.Width;
+            result["fullHeight"] = visibility.Height;
+        }
+
+        return result;
     }
 
     private static JsonObject Workbench(GameSession session)
