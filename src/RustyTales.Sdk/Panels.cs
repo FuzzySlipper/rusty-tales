@@ -47,6 +47,8 @@ public static partial class Panels
 
     private static Field Pick { get; } = new("pick", new TextKind(), false, "A name that makes its rows (cells) pickable: the picked one's fields read as {name.field} elsewhere in the panel, and arrow keys and Enter pick by keyboard.");
 
+    private static Field RememberBy { get; } = new("remember_by", new TextKind(), false, "Optional projection path (such as \"selected_member\" or \"$.member_id\") so this pick, choice, or tab selection is remembered separately per key (for example per party member in a spellbook).");
+
     /// <summary>The kinds of control a panel's body holds, under <c>"kind"</c>.</summary>
     public static TaggedKind Control { get; } = new("kind", "a panel control", () => Controls!, "panel-controls", [When]);
 
@@ -66,14 +68,18 @@ public static partial class Panels
             new("picture", new TextKind(), true, "The path of the picture in the projection."),
             new("label", new TextKind(), false, "Its caption and accessible name. " + Braces),
         ], """{ "kind": "image", "picture": "portrait", "label": "{name}" }"""),
-        new("list", "Rows drawn from a list in the projection, each with its own buttons.", [
+        new("list", "Rows or cards drawn from a list in the projection, each with optional nested controls, badges, picture, and buttons.", [
             new("items", new TextKind(), true, "The path of the list."),
-            new("label", new TextKind(), true, "Each row's text, read from the row. " + Braces),
+            new("label", new TextKind(), false, "Each row's primary text, read from the row (required unless body is given). " + Braces),
             new("detail", new TextKind(), false, "A second, muted line for each row."),
             new("tip", new TextKind(), false, "Each row's tooltip."),
             new("picture", new TextKind(), false, "The path of each row's picture, in the row."),
+            new("layout", new EnumKind(["list", "grid", "tiles"]), false, "How items lay out: \"list\" (default, stacked rows), or \"grid\" / \"tiles\" (multi-column cards/tiles, for pack item grids or 4-portrait HUD bars)."),
+            new("columns", new TextKind(), false, "Optional positive column count for grid/tiles layout (a number or {path})."),
             Badges,
             Pick,
+            RememberBy,
+            new("body", new ListKind(Control), false, "Optional nested controls rendered inside each row (meters, images, text, sections, actions), reading the row's fields."),
             new("actions", new ListKind(Action), false, "Buttons on each row, reading the row's fields."),
             new("empty", new TextKind(), false, "What shows when the list is empty."),
         ], """{ "kind": "list", "items": "stored", "label": "{name}", "badges": [ { "text": "cursed", "when": "cursed" } ], "actions": [ { "label": "Withdraw", "command": "withdraw {number}" } ], "empty": "The vault is empty." }"""),
@@ -89,6 +95,7 @@ public static partial class Panels
             new("tip", new TextKind(), false, "A cell's tooltip."),
             Badges,
             new("pick", new TextKind(), false, "The name a picked cell's fields read as ({name.field}), as for a list; arrow keys move over the board and Enter picks and places. Only a cell whose label reads something can be picked."),
+            RememberBy,
             new("place", Action, false, "The button that places the picked cell on another: its command reads the picked cell as {from.field} and the other as {to.field}, empty or not, such as \"formation place {from.member} {to.at.0},{to.at.1}\", and so do its when, enabled, label and confirm. Pressing Enter (or clicking) on a second cell sends it, while its when and enabled hold; with confirm, the first press asks and the second sends."),
             new("rows_label", new TextKind(), false, "Text drawn at the left of each row, reading {row}, such as \"Rank {row}\"."),
             new("cols_label", new TextKind(), false, "Text drawn above each column, reading {col}."),
@@ -101,11 +108,12 @@ public static partial class Panels
             new("label", new TextKind(), false, "What it asks for."),
             new("options", new TextKind(), true, "The path of the list of options."),
             new("text", new TextKind(), true, "What each option says, read from the option."),
+            RememberBy,
         ], """{ "kind": "choice", "name": "target", "label": "Target", "options": "targets", "text": "{name}" }"""),
-        new("input", "A box the player types a word or a number into, held by the panel until it sends: it reads as {name}.", [
+        new("input", "A box the player types a word, line or number into, held by the panel until it sends: it reads as {name}.", [
             new("name", new TextKind(), true, "The name the typed value reads as."),
             new("label", new TextKind(), false, "What it asks for."),
-            new("input", new EnumKind(["text", "number"]), false, "text (default, one word) or number."),
+            new("input", new EnumKind(["text", "number", "line"]), false, "text (default, one word), line (multi-word text, auto-quoted in command lines), or number."),
             new("start", new TextKind(), false, "What it holds when the panel opens. " + Braces),
         ], """{ "kind": "input", "name": "amount", "label": "Amount", "input": "number", "start": "10" }"""),
         new("section", "Controls grouped under a heading.", [
@@ -113,14 +121,27 @@ public static partial class Panels
             new("layout", new EnumKind(["column", "row"]), false, "column (default) stacks the controls; row sets them side by side."),
             new("body", new ListKind(Control), true, "Its controls."),
         ], """{ "kind": "section", "title": "Coins", "body": [ { "kind": "text", "text": "{coins}" } ] }"""),
-        new("tabs", "Pages the player switches between with the tab buttons or Shift+Left and Shift+Right; which page shows is the panel's own and sends nothing.", [
+        new("tabs", "Pages the player switches between with the tab buttons or Shift+Left and Shift+Right; supports either static tabs or dynamic list-driven tabs (items + title + body). Which page shows is the panel's own and sends nothing.", [
             new("tabs", new ListKind(new ObjectKind(
             [
                 new("title", new TextKind(), true, "The tab's title. " + Braces),
                 When,
                 new("body", new ListKind(Control), true, "The page's controls."),
-            ])), true, "The pages."),
-        ], """{ "kind": "tabs", "tabs": [ { "title": "Stored", "body": [] }, { "title": "Carried", "body": [] } ] }"""),
+            ])), false, "Static pages (required unless items is given)."),
+            new("items", new TextKind(), false, "Optional path to a list in the projection whose entries generate tabs dynamically (e.g. magic schools or journal books)."),
+            new("title", new TextKind(), false, "Tab title template for dynamic items, reading each item's fields (e.g. \"{name}\")."),
+            new("id", new TextKind(), false, "Optional stable key path inside each dynamic tab item so the selected tab stays matched across updates."),
+            new("body", new ListKind(Control), false, "Controls rendered inside the active dynamic tab page, reading the active item's fields."),
+            Pick,
+            RememberBy,
+        ], """{ "kind": "tabs", "items": "schools", "id": "id", "title": "{name}", "remember_by": "selected_member", "body": [ { "kind": "list", "items": "spells", "label": "{name}" } ] }"""),
+        new("svg", "An inline SVG canvas drawn from published coordinate shapes in the projection (for minimaps, automaps, compasses, or gauges).", [
+            new("view_box", new TextKind(), true, "The SVG viewBox, e.g. \"0 0 120 120\" or \"{view_box}\". " + Braces),
+            new("shapes", new TextKind(), true, "Path to the list of shapes in the projection. Each shape has kind (rect, circle, line, polygon, polyline, path, text), geometry fields (x, y, width, height, cx, cy, r, x1, y1, x2, y2, points, d, text), and optional presentation attributes (fill, stroke, stroke_width, opacity, font_size, text_anchor, class)."),
+            new("width", new TextKind(), false, "Optional CSS width (e.g. \"160px\" or \"100%\")."),
+            new("height", new TextKind(), false, "Optional CSS height (e.g. \"160px\")."),
+            new("label", new TextKind(), false, "Accessible label and optional caption. " + Braces),
+        ], """{ "kind": "svg", "view_box": "0 0 100 100", "shapes": "minimap_shapes", "width": "140px", "height": "140px", "label": "Minimap" }"""),
     ];
 
     public static DefinitionType Type { get; } = new(
@@ -131,7 +152,8 @@ public static partial class Panels
             new("source", new TextKind(), true, $"The projection key it reads: a domain's slice (`tales schema domains` lists them), or \"{ScriptsSource}\" for the declaring module's script state."),
             When,
             new("key", new TextKind(), false, "A key that opens and closes it (a letter, or a name such as F3, optionally Shift+). Without one it shows whenever its source and when hold, as a shop does."),
-            new("placement", new EnumKind(["overlay", "hud"]), false, "Where the panel draws: \"overlay\" (default, a modal dialog over the view that pauses real-time play) or \"hud\" (non-blocking, docked beside play without pausing)."),
+            new("placement", new EnumKind(["overlay", "hud"]), false, "Where the panel draws: \"overlay\" (default, a dialog over the view) or \"hud\" (non-blocking, docked beside play without pausing)."),
+            new("pause", new BooleanKind(), false, "Whether an \"overlay\" panel pauses real-time play while open (default true). Set to false so real-time games keep running behind open screens. Ignored for \"hud\" panels, which never pause."),
             new("dock", new EnumKind(["controls", "beside_log"]), false, "Where a \"hud\" panel docks: \"controls\" (default, inside the bottom-right controls box) or \"beside_log\" (a dedicated panel beside a narrowed journal under the view). Ignored for \"overlay\" panels."),
             new("body", new ListKind(Control), true, "Its controls, top to bottom."),
         ],

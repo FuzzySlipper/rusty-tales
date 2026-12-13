@@ -48,29 +48,8 @@ public sealed partial class CampaignRunner
 
                 return Chain.Next(evt, "$.otherwise");
             case "teleport":
-                Definition previousArea = _state.Area;
                 Definition area = json.TryGetProperty("generator", out _) ? AreaGeneration.GeneratedArea(evt, dice) : _rules.Reference(evt, "$.area");
-                ClearPresentation();
-                GridExploration.PlaceAt(_state, area, area.Json.GetProperty("entries").GetProperty(json.GetProperty("entry").GetString()!));
-                Actors.SnapScheduled(_state.Area);
-                if (Grid.CellFlag(_state.Area, _state.X, _state.Y, "spinner"))
-                {
-                    _state.Facing = (Facing)(dice.Roll(1, 4) - 1);
-                }
-
-                facts.Add(new ArrivedFact(area.Name, _state.X, _state.Y, _state.Facing));
-                SyncTactics(dice, facts);
-                if (Grid.CellFlag(_state.Area, _state.X, _state.Y, "antimagic"))
-                {
-                    Upkeep.DispelAntiMagicConditions(facts);
-                }
-
-                Puzzles.SyncWeightedTriggers(previousArea, dice, facts);
-                if (_state.Area != previousArea)
-                {
-                    Puzzles.SyncWeightedTriggers(_state.Area, dice, facts);
-                }
-
+                MovePartyToArea(area, json.GetProperty("entry").GetString()!, dice, facts);
                 return Chain.Next(evt, "$.next");
             case "end":
                 _state.Ended = true;
@@ -78,6 +57,31 @@ public sealed partial class CampaignRunner
                 return null;
             default:
                 throw new InvalidOperationException($"Unhandled built-in event kind '{kind}' on {evt.QualifiedId}.");
+        }
+    }
+
+    internal void MovePartyToArea(Definition area, string entryName, DiceRoller dice, List<PlayFact> facts)
+    {
+        Definition previousArea = _state.Area;
+        ClearPresentation();
+        GridExploration.PlaceAt(_state, area, area.Json.GetProperty("entries").GetProperty(entryName));
+        Actors.SnapScheduled(_state.Area);
+        if (Grid.CellFlag(_state.Area, _state.X, _state.Y, "spinner"))
+        {
+            _state.Facing = (Facing)(dice.Roll(1, 4) - 1);
+        }
+
+        facts.Add(new ArrivedFact(area.Name, _state.X, _state.Y, _state.Facing));
+        SyncTactics(dice, facts);
+        if (Grid.CellFlag(_state.Area, _state.X, _state.Y, "antimagic"))
+        {
+            Upkeep.DispelAntiMagicConditions(facts);
+        }
+
+        Puzzles.SyncWeightedTriggers(previousArea, dice, facts);
+        if (_state.Area != previousArea)
+        {
+            Puzzles.SyncWeightedTriggers(_state.Area, dice, facts);
         }
     }
 }

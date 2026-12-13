@@ -697,7 +697,12 @@ img.gb-picture { object-fit: contain; }
 .gb-mp-section.gb-mp-row { display: flex; flex-wrap: wrap; gap: .6em; align-items: flex-start; }
 .gb-mp-section > h3 { margin-top: 0; }
 .gb-mp-list { display: flex; flex-direction: column; }
+.gb-mp-list-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5em, 1fr)); gap: .4em; }
 .gb-mp-list > .gb-mp-row { display: flex; gap: .5em; align-items: center; padding: .2em 0; border-bottom: 1px dotted color-mix(in srgb, var(--gb-border) 40%, transparent); }
+.gb-mp-list-grid > .gb-mp-tile { flex-direction: column; align-items: stretch; border: 1px solid var(--gb-border); background: var(--gb-inset); padding: .35em .45em; border-bottom-style: solid; }
+.gb-mp-row-body { flex-basis: 100%; display: flex; flex-direction: column; gap: .22em; }
+.gb-mp-svg-wrap { margin: 0; display: inline-flex; flex-direction: column; align-items: center; gap: .2em; }
+.gb-mp-svg { display: block; max-width: 100%; background: var(--gb-inset); border: 1px solid var(--gb-border); }
 .gb-mp-main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: .2em .45em; align-items: baseline; }
 .gb-mp-main > small { flex-basis: 100%; }
 .gb-mp-row-actions { display: flex; gap: .3em; }

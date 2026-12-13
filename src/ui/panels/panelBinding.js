@@ -85,6 +85,156 @@ export function template(text, from) {
   return { text: result, missing };
 }
 
+/**
+ * Command-line template: reads braces like template(), and quotes any
+ * multi-word or quote-containing value so the game's command tokenizer keeps
+ * it as a single argument (for example character names like "Sir Roland").
+ * If the placeholder is already immediately wrapped in matching quotes in the
+ * template (such as `cast "{member.name}" {spell}`), inner quotes are escaped
+ * without double-wrapping.
+ */
+export function commandTemplate(text, from) {
+  let missing = false;
+  const source = text ?? '';
+  const result = source.replace(/\{([^{}]*)\}/g, (match, path, offset) => {
+    const shownValue = display(read(path, from));
+    if (shownValue === '') {
+      missing = true;
+      return '';
+    }
+    const before = offset > 0 ? source[offset - 1] : '';
+    const after = offset + match.length < source.length ? source[offset + match.length] : '';
+    if ((before === '"' && after === '"') || (before === '\'' && after === '\'')) {
+      return shownValue.replace(/\\/g, '\\\\').replace(new RegExp(before, 'g'), `\\${before}`);
+    }
+    if (/\s|["']/.test(shownValue)) {
+      return `"${shownValue.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+    }
+    return shownValue;
+  });
+  return { text: result, missing };
+}
+
+/** Per-key memory bucket (for example per party member via `remember_by: "selected_member"`). */
+export function rememberBucket(control, from) {
+  if (!control?.remember_by) {
+    return '';
+  }
+  const value = read(control.remember_by, from);
+  return display(value);
+}
+
+/**
+ * Resolves static (`control.tabs`) or dynamic (`control.items` + `title` + `body`) tabs
+ * against the current scope and any remembered key/index.
+ */
+export function resolveTabs(control, from, remembered) {
+  if (control.items) {
+    const raw = read(control.items, from);
+    const items = Array.isArray(raw) ? raw : [];
+    const pages = items.map((item, index) => {
+      const itemScope = child(from, item);
+      const key = control.id ? display(read(control.id, itemScope)) || String(index) : String(index);
+      return {
+        key,
+        title: template(control.title ?? '', itemScope).text,
+        body: control.body ?? [],
+        scope: itemScope,
+        item,
+      };
+    });
+    if (pages.length === 0) {
+      return { pages: [], chosenIndex: -1, activeKey: null, activeItem: undefined };
+    }
+    let chosenIndex = 0;
+    if (typeof remembered === 'string' && remembered !== '') {
+      const byKey = pages.findIndex((p) => p.key === remembered);
+      if (byKey >= 0) {
+        chosenIndex = byKey;
+      }
+    } else if (typeof remembered === 'number' && remembered >= 0 && remembered < pages.length) {
+      chosenIndex = remembered;
+    }
+    return {
+      pages,
+      chosenIndex,
+      activeKey: pages[chosenIndex].key,
+      activeItem: pages[chosenIndex].item,
+    };
+  }
+
+  const staticPages = (control.tabs ?? []).filter((tab) => shown(tab, from)).map((tab, index) => ({
+    key: String(index),
+    title: template(tab.title, from).text,
+    body: tab.body ?? [],
+    scope: from,
+    item: undefined,
+  }));
+  if (staticPages.length === 0) {
+    return { pages: [], chosenIndex: -1, activeKey: null, activeItem: undefined };
+  }
+  const numeric = typeof remembered === 'number' ? remembered : Number.parseInt(String(remembered ?? 0), 10);
+  const chosenIndex = Number.isFinite(numeric) && numeric >= 0 ? Math.min(numeric, staticPages.length - 1) : 0;
+  return {
+    pages: staticPages,
+    chosenIndex,
+    activeKey: staticPages[chosenIndex].key,
+    activeItem: undefined,
+  };
+}
+
+const SVG_TAGS = new Set(['rect', 'circle', 'line', 'polygon', 'polyline', 'path', 'text']);
+const SVG_ATTR_MAP = [
+  ['x', 'x'],
+  ['y', 'y'],
+  ['width', 'width'],
+  ['height', 'height'],
+  ['rx', 'rx'],
+  ['ry', 'ry'],
+  ['cx', 'cx'],
+  ['cy', 'cy'],
+  ['r', 'r'],
+  ['x1', 'x1'],
+  ['y1', 'y1'],
+  ['x2', 'x2'],
+  ['y2', 'y2'],
+  ['points', 'points'],
+  ['d', 'd'],
+  ['fill', 'fill'],
+  ['stroke', 'stroke'],
+  ['stroke_width', 'stroke-width'],
+  ['strokeWidth', 'stroke-width'],
+  ['stroke_dasharray', 'stroke-dasharray'],
+  ['opacity', 'opacity'],
+  ['font_size', 'font-size'],
+  ['text_anchor', 'text-anchor'],
+  ['class', 'class'],
+];
+
+/** Normalizes published coordinate shapes for an `svg` control into safe SVG tag + attribute descriptors. */
+export function svgShapes(control, from) {
+  const raw = read(control.shapes, from);
+  const list = Array.isArray(raw) ? raw : [];
+  const out = [];
+  for (const shape of list) {
+    if (!shape || typeof shape !== 'object') {
+      continue;
+    }
+    const tag = String(shape.kind ?? '').toLowerCase();
+    if (!SVG_TAGS.has(tag)) {
+      continue;
+    }
+    const attrs = {};
+    for (const [src, dest] of SVG_ATTR_MAP) {
+      if (shape[src] !== undefined && shape[src] !== null && shape[src] !== '') {
+        attrs[dest] = Array.isArray(shape[src]) ? shape[src].join(' ') : String(shape[src]);
+      }
+    }
+    out.push({ tag, attrs, text: tag === 'text' ? display(shape.text) : '' });
+  }
+  return out;
+}
+
 export function keyMatches(spec, event) {
   if (!spec) {
     return false;
@@ -120,7 +270,7 @@ export function pressCell(control, here, { picked, cell, filled, confirming, key
   const place = control.place;
   if (place && picked !== undefined && picked !== null) {
     const placing = { ...here, names: { ...here.names, from: picked, to: cell } };
-    const command = template(place.command, placing);
+    const command = commandTemplate(place.command, placing);
     if (shown(place, placing) && (!place.enabled || holds(place.enabled, placing)) && !command.missing) {
       const label = template(place.label ?? 'Place', placing).text;
       if (place.confirm && confirming !== key) {

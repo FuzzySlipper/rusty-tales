@@ -103,6 +103,10 @@ function createDomShim() {
       if (s === 'button:not([disabled])') return node.tagName === 'BUTTON' && !node.disabled;
       if (s === 'select') return node.tagName === 'SELECT';
       if (s === 'input') return node.tagName === 'INPUT';
+      if (s === 'svg') return node.tagName === 'SVG';
+      if (s === '[role="meter"]') return node.getAttribute('role') === 'meter';
+      if (s === '[role="tab"]') return node.getAttribute('role') === 'tab';
+      if (s === '[role="listitem"]') return node.getAttribute('role') === 'listitem';
       return false;
     });
   }
@@ -111,6 +115,7 @@ function createDomShim() {
   const document = {
     activeElement: null,
     createElement: (tag) => new MockNode(tag),
+    createElementNS: (_ns, tag) => new MockNode(tag),
     createTextNode: (text) => String(text),
     querySelectorAll: (selector) => root.querySelectorAll(selector),
     querySelector: (selector) => root.querySelector(selector),
@@ -348,6 +353,162 @@ test('hud panels route independently between controls and beside_log docks', () 
   assert.deepEqual(shown2, { controls: true, beside_log: false });
   assert.equal(controlsDock.hidden, false);
   assert.equal(besideDock.hidden, true);
+
+  panels.dispose();
+});
+
+test('nested list controls, tiles layout, dynamic tabs with remember_by, svg minimap, and quoted commands work with zero custom DOM JS', () => {
+  const sent = [];
+  let refreshes = 0;
+  const panels = createModulePanels((msg) => sent.push(msg), {
+    isOpen: () => false,
+    refresh: () => { refreshes += 1; },
+  });
+
+  const hudPanel = {
+    id: 'enroth:party_hud',
+    module: 'enroth',
+    title: 'Party',
+    source: 'scripts',
+    placement: 'hud',
+    body: [
+      {
+        kind: 'list',
+        items: 'members',
+        layout: 'tiles',
+        columns: '4',
+        body: [
+          { kind: 'text', text: '{name}', style: 'title' },
+          { kind: 'meter', label: 'HP', value: 'hp', max: 'max_hp' },
+          { kind: 'meter', label: 'SP', value: 'sp', max: 'max_sp' },
+          { kind: 'actions', actions: [{ label: 'Inspect', command: 'inspect {name}' }] },
+        ],
+      },
+      {
+        kind: 'svg',
+        view_box: '0 0 100 100',
+        shapes: 'minimap',
+        width: '120px',
+        height: '120px',
+        label: 'Minimap',
+      },
+    ],
+  };
+
+  const spellbookPanel = {
+    id: 'enroth:spellbook',
+    module: 'enroth',
+    title: 'Spellbook ({selected_member})',
+    source: 'scripts',
+    key: 'b',
+    pause: false,
+    body: [
+      {
+        kind: 'tabs',
+        items: 'schools',
+        id: 'id',
+        title: '{name}',
+        remember_by: 'selected_member',
+        body: [
+          {
+            kind: 'list',
+            items: 'spells',
+            label: '{name}',
+            pick: 'chosen_spell',
+            remember_by: '$.selected_member',
+          },
+        ],
+      },
+      {
+        kind: 'actions',
+        actions: [{ label: 'Cast {chosen_spell.name}', command: 'cast {selected_member} {chosen_spell.id}' }],
+      },
+    ],
+  };
+
+  const makeView = (selectedMember) => playView({
+    scripts: {
+      enroth: {
+        selected_member: selectedMember,
+        members: [
+          { name: 'Sir Roland', hp: 42, max_hp: 50, sp: 10, max_sp: 20 },
+          { name: 'Lyra Vance', hp: 30, max_hp: 30, sp: 45, max_sp: 50 },
+        ],
+        minimap: [
+          { kind: 'rect', x: 0, y: 0, width: 100, height: 100, fill: '#102030' },
+          { kind: 'circle', cx: 50, cy: 50, r: 4, fill: '#ffcc00' },
+        ],
+        schools: [
+          { id: 'fire', name: 'Fire', spells: [{ id: 'fireball', name: 'Fireball' }, { id: 'torch', name: 'Torch Light' }] },
+          { id: 'water', name: 'Water', spells: [{ id: 'awaken', name: 'Awaken' }, { id: 'ice_bolt', name: 'Ice Bolt' }] },
+        ],
+      },
+    },
+    panels: [hudPanel, spellbookPanel],
+  });
+
+  // 1. HUD renders 2 party tiles with 4 meters (2 per member), quoted inspect command, and SVG minimap.
+  const hudDock = shim.document.createElement('div');
+  const vRoland = makeView('Sir Roland');
+  panels.renderHud(vRoland, hudDock);
+  assert.equal(hudDock.querySelectorAll('[role="listitem"]').length, 2);
+  assert.equal(hudDock.querySelectorAll('[role="meter"]').length, 4);
+  const svg = hudDock.querySelector('svg');
+  assert.ok(svg, 'expected inline SVG minimap');
+  assert.equal(svg.getAttribute('viewBox'), '0 0 100 100');
+  assert.equal(svg.children.length, 2);
+
+  const inspectBtn = hudDock.querySelectorAll('button').find((b) => b.textContent === 'Inspect');
+  assert.ok(inspectBtn);
+  inspectBtn.click();
+  assert.deepEqual(sent, [{ action: 'play', command: 'inspect "Sir Roland"' }]);
+
+  // 2. Open spellbook overlay (pause: false), pick Fireball for Sir Roland, then switch to Lyra -> Water -> Ice Bolt.
+  assert.equal(spellbookPanel.pause, false);
+  panels.playerPanel(vRoland);
+  assert.equal(shim.window.dispatchKey('b'), true);
+  let bookNodes = panels.content(vRoland, spellbookPanel);
+  shim.root.replaceChildren(...bookNodes);
+
+  // Pick Fireball for Sir Roland (on Fire tab).
+  const fireballBtn = shim.root.querySelectorAll('button').find((b) => b.textContent === 'Fireball');
+  assert.ok(fireballBtn);
+  fireballBtn.click();
+  bookNodes = panels.content(vRoland, spellbookPanel);
+  shim.root.replaceChildren(...bookNodes);
+  let castBtn = shim.root.querySelectorAll('button').find((b) => b.textContent.includes('Cast Fireball'));
+  assert.ok(castBtn);
+  assert.equal(castBtn.disabled, false);
+  castBtn.click();
+  assert.equal(sent.at(-1).command, 'cast "Sir Roland" fireball');
+
+  // Switch active member to Lyra Vance: select Water tab and pick Ice Bolt.
+  const vLyra = makeView('Lyra Vance');
+  bookNodes = panels.content(vLyra, spellbookPanel);
+  shim.root.replaceChildren(...bookNodes);
+  const waterTab = shim.root.querySelectorAll('[role="tab"]').find((b) => b.textContent === 'Water');
+  assert.ok(waterTab);
+  waterTab.click();
+  bookNodes = panels.content(vLyra, spellbookPanel);
+  shim.root.replaceChildren(...bookNodes);
+  const iceBtn = shim.root.querySelectorAll('button').find((b) => b.textContent === 'Ice Bolt');
+  assert.ok(iceBtn);
+  iceBtn.click();
+  bookNodes = panels.content(vLyra, spellbookPanel);
+  shim.root.replaceChildren(...bookNodes);
+  castBtn = shim.root.querySelectorAll('button').find((b) => b.textContent.includes('Cast Ice Bolt'));
+  assert.ok(castBtn);
+  castBtn.click();
+  assert.equal(sent.at(-1).command, 'cast "Lyra Vance" ice_bolt');
+
+  // Switch back to Sir Roland: Fire tab + Fireball pick are remembered!
+  bookNodes = panels.content(vRoland, spellbookPanel);
+  shim.root.replaceChildren(...bookNodes);
+  const activeTab = shim.root.querySelectorAll('[role="tab"]').find((b) => b.getAttribute('aria-selected') === 'true');
+  assert.equal(activeTab?.textContent, 'Fire');
+  castBtn = shim.root.querySelectorAll('button').find((b) => b.textContent.includes('Cast Fireball'));
+  assert.ok(castBtn, 'expected Sir Roland\'s remembered Fireball pick to be restored');
+  assert.ok(refreshes >= 3);
 
   panels.dispose();
 });

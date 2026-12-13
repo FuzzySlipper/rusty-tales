@@ -1,5 +1,5 @@
 import { element, button, selectBox, fill, picture } from '../dom.js';
-import { child, display, holds, keyMatches, pressCell, read, scope, shown, template, walk } from './panelBinding.js';
+import { child, commandTemplate, display, holds, keyMatches, pressCell, read, rememberBucket, resolveTabs, scope, shown, svgShapes, template, walk } from './panelBinding.js';
 
 /**
  * Module panels: the `panel` definitions modules declare (`tales schema panel`),
@@ -42,9 +42,47 @@ export function createModulePanels(send, ui) {
 
   const heldOf = (panel) => {
     if (!held.has(panel.id)) {
-      held.set(panel.id, { names: {}, tabs: {} });
+      held.set(panel.id, { names: {}, memory: {}, tabs: {} });
     }
     return held.get(panel.id);
+  };
+
+  /** Syncs remembered per-key picks/choices into state.names before rendering a panel. */
+  const syncRemembered = (panel, state, source) => {
+    const root = scope(source, state.names);
+    const visit = (list, from, path) => {
+      for (let i = 0; i < (list?.length ?? 0); i++) {
+        const c = list[i];
+        if (!c || !shown(c, from)) {
+          continue;
+        }
+        const subPath = `${path}.${i}`;
+        const heldName = c.pick ?? (c.kind === 'choice' ? c.name : null);
+        if (heldName && c.remember_by) {
+          const bucket = rememberBucket(c, from);
+          const memKey = `${heldName}::${bucket}`;
+          if (Object.prototype.hasOwnProperty.call(state.memory, memKey)) {
+            state.names[heldName] = state.memory[memKey];
+          } else {
+            delete state.names[heldName];
+          }
+        }
+        if (c.kind === 'section') {
+          visit(c.body, from, subPath);
+        } else if (c.kind === 'tabs') {
+          const tabKey = tabMemoryKey(subPath, c, from);
+          const resolved = resolveTabs(c, from, state.tabs[tabKey]);
+          if (c.pick && resolved.activeItem !== undefined) {
+            state.names[c.pick] = resolved.activeItem;
+          }
+          if (resolved.chosenIndex >= 0) {
+            const page = resolved.pages[resolved.chosenIndex];
+            visit(page.body, page.scope, `${subPath}.p${resolved.chosenIndex}`);
+          }
+        }
+      }
+    };
+    visit(panel.body, root, 'b');
   };
 
   const sourceOf = (view, panel) => {
@@ -103,7 +141,9 @@ export function createModulePanels(send, ui) {
     container.hidden = false;
     container.replaceChildren(...active.map((panel) => {
       const state = heldOf(panel);
-      const root = scope(sourceOf(view, panel), state.names);
+      const source = sourceOf(view, panel);
+      syncRemembered(panel, state, source);
+      const root = scope(source, state.names);
       const draw = { panel, state, play, refresh, onInput: [] };
       const titleText = template(panel.title, root).text;
       return element('section', { class: 'gb-hud-module-panel', 'data-panel': panel.id },
@@ -137,7 +177,9 @@ export function createModulePanels(send, ui) {
   /** The overlay content of a panel: its heading and body. */
   const content = (view, panel) => {
     const state = heldOf(panel);
-    const root = scope(sourceOf(view, panel), state.names);
+    const source = sourceOf(view, panel);
+    syncRemembered(panel, state, source);
+    const root = scope(source, state.names);
     const close = panel.key
       ? button('✕', () => {
         opened.delete(panel.id);
@@ -287,6 +329,8 @@ function control_(control, from, draw, path) {
     }
     case 'tabs':
       return [tabs(control, from, draw, path)];
+    case 'svg':
+      return [svgCanvas(control, from)];
     default:
       return [];
   }
@@ -317,7 +361,7 @@ function badges(control, from) {
 function actionButton(action, from, draw, focusKey) {
   const label = template(action.label, from).text;
   const evaluate = () => {
-    const command = template(action.command, from);
+    const command = commandTemplate(action.command, from);
     const enabled = !command.missing && (!action.enabled || holds(action.enabled, from));
     return { command, enabled };
   };
@@ -374,36 +418,76 @@ function roving(container, selector, columns) {
   });
 }
 
+function writeHeld(draw, control, from, name, value) {
+  if (value === undefined) {
+    delete draw.state.names[name];
+    if (control.remember_by) {
+      delete draw.state.memory[`${name}::${rememberBucket(control, from)}`];
+    }
+  } else {
+    draw.state.names[name] = value;
+    if (control.remember_by) {
+      draw.state.memory[`${name}::${rememberBucket(control, from)}`] = value;
+    }
+  }
+}
+
+function readHeld(draw, control, from, name) {
+  if (control.remember_by) {
+    const memKey = `${name}::${rememberBucket(control, from)}`;
+    if (Object.prototype.hasOwnProperty.call(draw.state.memory, memKey)) {
+      draw.state.names[name] = draw.state.memory[memKey];
+      return draw.state.memory[memKey];
+    }
+    delete draw.state.names[name];
+    return undefined;
+  }
+  return draw.state.names[name];
+}
+
+function tabMemoryKey(path, control, from) {
+  return control.remember_by ? `${path}::${rememberBucket(control, from)}` : path;
+}
+
 function list(control, from, draw, path) {
   const items = read(control.items, from);
   const rows = Array.isArray(items) ? items : [];
-  const node = element('div', { class: 'gb-mp-list', role: 'list' });
+  const isGrid = control.layout === 'grid' || control.layout === 'tiles';
+  const columns = isGrid && control.columns ? integer(control.columns, from) : 0;
+  const node = element('div', { class: isGrid ? 'gb-mp-list gb-mp-list-grid' : 'gb-mp-list', role: 'list' });
+  if (isGrid && columns > 0) {
+    node.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
+  }
   if (rows.length === 0) {
     node.append(element('p', { class: 'gb-mp-note' }, control.empty ?? ''));
     return node;
   }
-  const picked = control.pick ? draw.state.names[control.pick] : undefined;
+  const picked = control.pick ? readHeld(draw, control, from, control.pick) : undefined;
   rows.forEach((item, index) => {
     const row = child(from, item);
-    const label = template(control.label, row).text;
+    const hasLabel = Boolean(control.label);
+    const label = hasLabel ? template(control.label, row).text : '';
     const detail = control.detail ? template(control.detail, row).text : '';
     const isPicked = picked !== undefined && JSON.stringify(picked) === JSON.stringify(item);
+    const togglePick = () => {
+      writeHeld(draw, control, from, control.pick, isPicked ? undefined : item);
+      draw.refresh();
+    };
     const head = control.pick
-      ? button(label, () => {
-        if (isPicked) {
-          delete draw.state.names[control.pick];
-        } else {
-          draw.state.names[control.pick] = item;
-        }
-        draw.refresh();
-      }, { class: 'gb-mp-pick', 'aria-pressed': String(isPicked), 'data-focus-key': `${path}.r${index}`, 'data-row': '' })
-      : element('span', { class: 'gb-mp-label', tabindex: '-1', 'data-row': '' }, label);
-    node.append(element('div', { class: `gb-mp-row${isPicked ? ' gb-mp-picked' : ''}`, role: 'listitem', title: control.tip ? template(control.tip, row).text : '' },
+      ? button(label || `#${index + 1}`, togglePick, { class: 'gb-mp-pick', 'aria-pressed': String(isPicked), 'data-focus-key': `${path}.r${index}`, 'data-row': '' })
+      : (hasLabel ? element('span', { class: 'gb-mp-label', tabindex: '-1', 'data-row': '' }, label) : '');
+    const nestedBody = control.body?.length
+      ? element('div', { class: 'gb-mp-row-body' }, ...controls(control.body, row, draw, `${path}.r${index}.b`))
+      : '';
+    const rowActions = (control.actions ?? []).filter((action) => shown(action, row));
+    node.append(element('div', { class: `gb-mp-row${isGrid ? ' gb-mp-tile' : ''}${isPicked ? ' gb-mp-picked' : ''}`, role: 'listitem', title: control.tip ? template(control.tip, row).text : '' },
       ...(control.picture ? picture(read(control.picture, row), label, 32) : []),
-      element('div', { class: 'gb-mp-main' }, head, ...badges(control, row), detail ? element('small', {}, detail) : ''),
-      element('div', { class: 'gb-mp-row-actions' }, ...(control.actions ?? []).filter((action) => shown(action, row)).map((action, actionIndex) => actionButton(action, row, draw, `${path}.r${index}.a${actionIndex}`)))));
+      element('div', { class: 'gb-mp-main' }, head, ...badges(control, row), detail ? element('small', {}, detail) : '', nestedBody),
+      rowActions.length > 0
+        ? element('div', { class: 'gb-mp-row-actions' }, ...rowActions.map((action, actionIndex) => actionButton(action, row, draw, `${path}.r${index}.a${actionIndex}`)))
+        : ''));
   });
-  roving(node, '[data-row]', 1);
+  roving(node, '[data-row]', isGrid && columns > 0 ? columns : 1);
   return node;
 }
 
@@ -437,7 +521,7 @@ function grid(control, from, draw, path) {
   const at = new Map(placed.map((entry) => [`${entry.row},${entry.col}`, entry.cell]));
   const span = extent(control, placed, from);
   const cols = span.cols[1] - span.cols[0] + 1;
-  const picked = control.pick ? draw.state.names[control.pick] : undefined;
+  const picked = control.pick ? readHeld(draw, control, from, control.pick) : undefined;
   const board = element('div', { class: 'gb-mp-grid', role: 'grid', 'aria-label': control.pick ?? control.cells });
   board.style.gridTemplateColumns = `${control.rows_label ? 'auto ' : ''}repeat(${Math.max(cols, 0)}, minmax(4.5em, 1fr))`;
   if (control.cols_label) {
@@ -481,14 +565,14 @@ function grid(control, from, draw, path) {
       const node = button('', () => {
         delete draw.state.confirming;
         if (press.kind === 'unpick') {
-          delete draw.state.names[control.pick];
+          writeHeld(draw, control, from, control.pick, undefined);
         } else if (press.kind === 'ask') {
           draw.state.confirming = confirmKey;
         } else if (press.kind === 'send') {
-          delete draw.state.names[control.pick];
+          writeHeld(draw, control, from, control.pick, undefined);
           draw.play(press.command);
         } else if (press.kind === 'pick') {
-          draw.state.names[control.pick] = cell;
+          writeHeld(draw, control, from, control.pick, cell);
         }
         draw.refresh();
       }, {
@@ -518,18 +602,18 @@ function choice(control, from, draw, path) {
   const choices = (Array.isArray(options) ? options : []).map((option, index) => ({ id: String(index), name: template(control.text, child(from, option)).text, option }));
   const select = selectBox({ 'aria-label': control.label ? template(control.label, from).text : control.name, 'data-focus-key': path });
   fill(select, [{ id: '', name: '—' }, ...choices]);
-  const current = draw.state.names[control.name];
+  const current = readHeld(draw, control, from, control.name);
   const at = choices.findIndex((entry) => JSON.stringify(entry.option) === JSON.stringify(current));
   select.value = at >= 0 ? String(at) : '';
   if (at < 0 && current !== undefined) {
-    delete draw.state.names[control.name];
+    writeHeld(draw, control, from, control.name, undefined);
   }
   select.addEventListener('change', () => {
     const picked = choices[Number(select.value)];
     if (select.value === '' || !picked) {
-      delete draw.state.names[control.name];
+      writeHeld(draw, control, from, control.name, undefined);
     } else {
-      draw.state.names[control.name] = picked.option;
+      writeHeld(draw, control, from, control.name, picked.option);
     }
     draw.refresh();
   });
@@ -547,8 +631,10 @@ function input(control, from, draw, path) {
     'data-focus-key': path,
   });
   box.addEventListener('input', () => {
-    // One word: a command line splits on spaces.
-    draw.state.names[control.name] = box.value.trim().split(/\s+/)[0] ?? '';
+    // One word for text/number; line preserves multi-word phrases (quoted by commandTemplate).
+    draw.state.names[control.name] = control.input === 'line'
+      ? box.value.trim()
+      : (box.value.trim().split(/\s+/)[0] ?? '');
     for (const sync of draw.onInput ?? []) {
       sync();
     }
@@ -558,14 +644,60 @@ function input(control, from, draw, path) {
 }
 
 function tabs(control, from, draw, path) {
-  const pages = (control.tabs ?? []).filter((tab) => shown(tab, from));
-  if (pages.length === 0) {
+  const key = tabMemoryKey(path, control, from);
+  const resolved = resolveTabs(control, from, draw.state.tabs[key]);
+  if (resolved.pages.length === 0) {
     return element('div', {});
   }
-  const chosen = Math.min(draw.state.tabs[path] ?? 0, pages.length - 1);
-  const strip = element('div', { class: 'gb-mp-tabs', role: 'tablist' }, ...pages.map((tab, index) => button(template(tab.title, from).text, () => {
-    draw.state.tabs[path] = index;
+  const active = resolved.pages[resolved.chosenIndex];
+  if (control.pick && resolved.activeItem !== undefined) {
+    writeHeld(draw, control, from, control.pick, resolved.activeItem);
+  }
+  const strip = element('div', { class: 'gb-mp-tabs', role: 'tablist' }, ...resolved.pages.map((page, index) => button(page.title, () => {
+    draw.state.tabs[key] = control.items ? page.key : index;
+    if (control.pick && page.item !== undefined) {
+      writeHeld(draw, control, from, control.pick, page.item);
+    }
     draw.refresh();
-  }, { role: 'tab', 'aria-selected': String(index === chosen), 'data-focus-key': `${path}.t${index}` })));
-  return element('div', { class: 'gb-mp-tabbed' }, strip, element('div', { role: 'tabpanel' }, ...controls(pages[chosen].body, from, draw, `${path}.p${chosen}`)));
+  }, { role: 'tab', 'aria-selected': String(index === resolved.chosenIndex), 'data-focus-key': `${path}.t${index}` })));
+  return element('div', { class: 'gb-mp-tabbed' }, strip, element('div', { role: 'tabpanel' }, ...controls(active.body, active.scope, draw, `${path}.p${resolved.chosenIndex}`)));
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function svgNode(tag, attrs = {}) {
+  const node = typeof document.createElementNS === 'function'
+    ? document.createElementNS(SVG_NS, tag)
+    : document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v !== undefined && v !== null && v !== '') {
+      node.setAttribute(k, String(v));
+    }
+  }
+  return node;
+}
+
+function svgCanvas(control, from) {
+  const viewBox = template(control.view_box, from).text || '0 0 100 100';
+  const label = control.label ? template(control.label, from).text : '';
+  const svg = svgNode('svg', {
+    class: 'gb-mp-svg',
+    viewBox,
+    role: 'img',
+    'aria-label': label || 'Figure',
+  });
+  if (control.width) {
+    svg.style.width = template(control.width, from).text;
+  }
+  if (control.height) {
+    svg.style.height = template(control.height, from).text;
+  }
+  for (const shape of svgShapes(control, from)) {
+    const childNode = svgNode(shape.tag, shape.attrs);
+    if (shape.text) {
+      childNode.textContent = shape.text;
+    }
+    svg.append(childNode);
+  }
+  return element('figure', { class: 'gb-mp-svg-wrap' }, svg, label ? element('figcaption', {}, label) : '');
 }

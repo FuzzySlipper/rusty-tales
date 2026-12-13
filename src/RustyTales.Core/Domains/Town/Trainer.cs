@@ -31,11 +31,24 @@ public sealed class Trainer(CampaignRunner runner)
         bool hasTraining = advancement.Json.TryGetProperty("training", out _);
         bool hasReclass = advancement.Json.TryGetProperty("reclass", out _);
         List<string> parts = [trainer.Json.GetProperty("text").GetString()!];
+        int? maxLevel = trainer.Json.TryGetProperty("max_level", out JsonElement maxEl) && maxEl.TryGetInt32(out int cap)
+            ? cap
+            : null;
         if (hasTraining)
         {
             Definition currency = Rules.Reference(advancement, "$.training.currency");
+            if (maxLevel is int limit)
+            {
+                parts.Add($"Trains up to level {limit}.");
+            }
+
             string prices = string.Join("; ", State.Party.Select((character, index) =>
-                $"[{index + 1}] {character.Name}: {CampaignRunner.Fact(runner.Temple.ServicePrice(advancement, "$.training.cost", character))} {currency.Name.ToLowerInvariant()}{(CharacterRules.ReadyToLevel(Rules, character) ? " (ready)" : " (needs experience)")}"));
+            {
+                string status = maxLevel is int capLimit && character.Level >= capLimit
+                    ? $" (cap {capLimit} reached)"
+                    : CharacterRules.ReadyToLevel(Rules, character) ? " (ready)" : " (needs experience)";
+                return $"[{index + 1}] {character.Name}: {CampaignRunner.Fact(runner.Temple.ServicePrice(advancement, "$.training.cost", character))} {currency.Name.ToLowerInvariant()}{status}";
+            }));
             parts.Add($"{prices}.");
         }
 
@@ -71,6 +84,14 @@ public sealed class Trainer(CampaignRunner runner)
         }
 
         Character character = State.Party[member - 1];
+        if (trainer.Json.TryGetProperty("max_level", out JsonElement capEl)
+            && capEl.TryGetInt32(out int maxLevel)
+            && character.Level >= maxLevel)
+        {
+            facts.Add(new RefusedFact($"{character.Name} is already level {character.Level}; this trainer only trains up to level {maxLevel}."));
+            return;
+        }
+
         Definition currency = Rules.Reference(advancement, "$.training.currency");
         decimal price = runner.Temple.ServicePrice(advancement, "$.training.cost", character);
         if (!runner.Temple.CanPay(trainer, "Training", currency, price, facts))
@@ -79,17 +100,20 @@ public sealed class Trainer(CampaignRunner runner)
         }
 
         int before = dice.Rolls.Count;
-        decimal days = CampaignRunner.Located(advancement, "$.training.days", () =>
+        bool trainerDays = trainer.Json.TryGetProperty("days", out _);
+        Definition daysOwner = trainerDays ? trainer : advancement;
+        string daysPath = trainerDays ? "$.days" : "$.training.days";
+        decimal days = CampaignRunner.Located(daysOwner, daysPath, () =>
         {
-            decimal duration = runner.Temple.EvaluateFor(advancement, "$.training.days", character, dice).Number;
+            decimal duration = runner.Temple.EvaluateFor(daysOwner, daysPath, character, dice).Number;
             if (duration < 0)
             {
-                throw new ExpressionException("Training days must be nonnegative; change training.days.", 0);
+                throw new ExpressionException("Training days must be nonnegative; change training days.", 0);
             }
 
             return duration;
         });
-        decimal elapsed = CampaignRunner.Located(advancement, "$.training.days", () => checked(State.ElapsedDays + days));
+        decimal elapsed = CampaignRunner.Located(daysOwner, daysPath, () => checked(State.ElapsedDays + days));
         if (!runner.Advancement.Level(member, options, dice, facts, trained: true))
         {
             return;

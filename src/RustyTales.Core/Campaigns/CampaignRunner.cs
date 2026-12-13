@@ -326,11 +326,80 @@ public sealed partial class CampaignRunner
         return facts;
     }
 
+    /// <summary>
+    /// Splits a command line into argument tokens on ASCII whitespace, keeping
+    /// double-quoted (<c>"Sir Roland"</c>) and single-quoted (<c>'Iron Shield'</c>)
+    /// phrases together as a single word and unescaping <c>\"</c>, <c>\'</c> and <c>\\</c> inside quotes.
+    /// </summary>
+    public static string[] SplitWords(string command)
+    {
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            return [];
+        }
+
+        List<string> words = [];
+        System.Text.StringBuilder current = new();
+        char quote = '\0';
+        bool hasToken = false;
+
+        for (int i = 0; i < command.Length; i++)
+        {
+            char c = command[i];
+            if (quote != '\0')
+            {
+                if (c == '\\' && i + 1 < command.Length && (command[i + 1] == quote || command[i + 1] == '\\'))
+                {
+                    current.Append(command[++i]);
+                }
+                else if (c == quote)
+                {
+                    quote = '\0';
+                }
+                else
+                {
+                    current.Append(c);
+                }
+
+                continue;
+            }
+
+            if (c is '"' or '\'')
+            {
+                quote = c;
+                hasToken = true;
+                continue;
+            }
+
+            if (char.IsWhiteSpace(c))
+            {
+                if (hasToken)
+                {
+                    words.Add(current.ToString());
+                    current.Clear();
+                    hasToken = false;
+                }
+
+                continue;
+            }
+
+            current.Append(c);
+            hasToken = true;
+        }
+
+        if (hasToken)
+        {
+            words.Add(current.ToString());
+        }
+
+        return words.ToArray();
+    }
+
     /// <summary>One command. Unknown or impossible commands give a refused fact and change nothing.</summary>
     private List<PlayFact> Execute(string command, DiceRoller dice)
     {
         List<PlayFact> facts = [];
-        string[] words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        string[] words = SplitWords(command);
         string verb = words.Length == 0 ? "" : words[0].ToLowerInvariant();
         if (_state.Ended)
         {

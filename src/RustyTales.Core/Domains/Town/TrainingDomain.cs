@@ -25,9 +25,14 @@ public sealed class TrainingDomain : ITalesDomain
     /// <summary>The training event kind.</summary>
     public static DefinitionType Kind { get; } = new(
         "training",
-        "Offers the ruleset advancement's paid training and optional class-change (reclass) services. Waits for train <member>, reclass <member> <class>, or leave.",
-        [new("text", new TextKind(), true, "The trainer's greeting."), EventTypes.Next, EventTypes.Picture, EventTypes.Sound, EventTypes.Music],
-        """{ "type": "event", "id": "trainer", "kind": "training", "text": "Train here.", "next": "farewell" }""");
+        "Offers the ruleset advancement's paid training and optional class-change (reclass) services. Supports optional per-trainer max_level caps and elapsed training days overrides. Waits for train <member>, reclass <member> <class>, or leave.",
+        [
+            new("text", new TextKind(), true, "The trainer's greeting."),
+            new("max_level", new NumberKind(), false, "Optional highest level this trainer can train a character up to (for example 15 in a starter town; omit for no trainer cap)."),
+            new("days", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional expression overriding advancement.training.days for how many fictional days training at this hall takes."),
+            EventTypes.Next, EventTypes.Picture, EventTypes.Sound, EventTypes.Music,
+        ],
+        """{ "type": "event", "id": "trainer", "kind": "training", "text": "Train here.", "max_level": 15, "days": "7", "next": "farewell" }""");
 
     public string Id => "training";
 
@@ -57,15 +62,22 @@ public sealed class TrainingDomain : ITalesDomain
     private static void Check(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
     {
         RuleSet rules = CampaignContext.RulesOf(definitions);
-        if (CharacterRules.RequiresTraining(rules) || rules.Advancement?.Json.TryGetProperty("reclass", out _) == true)
-        {
-            return;
-        }
+        bool hasTrainingOrReclass = CharacterRules.RequiresTraining(rules) || rules.Advancement?.Json.TryGetProperty("reclass", out _) == true;
 
         foreach (Definition definition in rules.OfType(DefinitionTypes.Event).Where(evt => evt.Json.GetProperty("kind").GetString() == Kind.Name))
         {
-            (string module, string file, string jsonPath) = definition.DiagnosticLocation("$");
-            report(new ModuleDiagnostic("event.training", "A training event needs advancement.training or advancement.reclass in its ruleset.", module, file, jsonPath));
+            if (!hasTrainingOrReclass)
+            {
+                (string module, string file, string jsonPath) = definition.DiagnosticLocation("$");
+                report(new ModuleDiagnostic("event.training", "A training event needs advancement.training or advancement.reclass in its ruleset.", module, file, jsonPath));
+            }
+
+            if (definition.Json.TryGetProperty("max_level", out JsonElement maxLevelEl)
+                && (!maxLevelEl.TryGetInt32(out int maxLevel) || maxLevel < 1))
+            {
+                (string module, string file, string jsonPath) = definition.DiagnosticLocation("$.max_level");
+                report(new ModuleDiagnostic("event.training.max-level", "A trainer's max_level must be a positive whole number.", module, file, jsonPath));
+            }
         }
     }
 

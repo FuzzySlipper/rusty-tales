@@ -337,7 +337,7 @@ public sealed partial class CampaignRunner
     /// </summary>
     private List<PlayFact>? ClockCommand(string command, ITalesRandom random)
     {
-        string[] words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        string[] words = SplitWords(command);
         if (words.Length == 0)
         {
             return null;
@@ -409,7 +409,7 @@ public sealed partial class CampaignRunner
             return false;
         }
 
-        string[] words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        string[] words = SplitWords(command);
         return words.Length > 0 && words[0].Equals("wait", StringComparison.OrdinalIgnoreCase);
     }
 

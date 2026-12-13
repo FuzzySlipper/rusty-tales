@@ -86,36 +86,70 @@ public sealed class PanelsDomain : ITalesDomain
                 }
             }
 
-            foreach ((JsonElement grid, string gridPath) in Grids(panel.Json.GetProperty("body"), "$.body"))
+            foreach ((JsonElement control, string controlPath) in Controls(panel.Json.GetProperty("body"), "$.body"))
             {
-                if (!grid.TryGetProperty("place", out JsonElement place))
+                string kind = control.GetProperty("kind").GetString()!;
+                if (kind == "grid")
                 {
-                    continue;
-                }
+                    if (!control.TryGetProperty("place", out JsonElement place))
+                    {
+                        continue;
+                    }
 
-                if (!grid.TryGetProperty("pick", out _))
-                {
-                    diagnostics.Add(Problem(panel, "panel.place", gridPath + ".pick", "A grid with place has a pick: a cell is picked before it is placed."));
+                    if (!control.TryGetProperty("pick", out _))
+                    {
+                        diagnostics.Add(Problem(panel, "panel.place", controlPath + ".pick", "A grid with place has a pick: a cell is picked before it is placed."));
+                    }
+                    else if (place.TryGetProperty("command", out JsonElement placeCommand) && !placeCommand.GetString()!.Contains("{from.", StringComparison.Ordinal))
+                    {
+                        diagnostics.Add(Problem(panel, "panel.place", controlPath + ".place.command", $"A grid's place command \"{placeCommand.GetString()}\" doesn't read {{from.…}}: it says which picked cell moves."));
+                    }
                 }
-                else if (place.TryGetProperty("command", out JsonElement placeCommand) && !placeCommand.GetString()!.Contains("{from.", StringComparison.Ordinal))
+                else if (kind == "list")
                 {
-                    diagnostics.Add(Problem(panel, "panel.place", gridPath + ".place.command", $"A grid's place command \"{placeCommand.GetString()}\" doesn't read {{from.…}}: it says which picked cell moves."));
+                    bool hasLabel = control.TryGetProperty("label", out JsonElement labelEl) && labelEl.ValueKind == JsonValueKind.String;
+                    bool hasBody = control.TryGetProperty("body", out JsonElement bodyEl) && bodyEl.ValueKind == JsonValueKind.Array && bodyEl.GetArrayLength() > 0;
+                    if (!hasLabel && !hasBody)
+                    {
+                        diagnostics.Add(Problem(panel, "panel.list", controlPath, "A list control needs either \"label\" or a non-empty \"body\" of nested row controls."));
+                    }
+                }
+                else if (kind == "tabs")
+                {
+                    bool hasStatic = control.TryGetProperty("tabs", out JsonElement staticTabs) && staticTabs.ValueKind == JsonValueKind.Array && staticTabs.GetArrayLength() > 0;
+                    bool hasDynamic = control.TryGetProperty("items", out _);
+                    if (!hasStatic && !hasDynamic)
+                    {
+                        diagnostics.Add(Problem(panel, "panel.tabs", controlPath, "A tabs control needs either static \"tabs\" or dynamic \"items\" (with \"title\" and \"body\")."));
+                    }
+                    else if (hasDynamic)
+                    {
+                        if (!control.TryGetProperty("title", out _))
+                        {
+                            diagnostics.Add(Problem(panel, "panel.tabs", controlPath + ".title", "A dynamic tabs control with \"items\" needs a \"title\" template."));
+                        }
+
+                        if (!control.TryGetProperty("body", out _))
+                        {
+                            diagnostics.Add(Problem(panel, "panel.tabs", controlPath + ".body", "A dynamic tabs control with \"items\" needs a \"body\" of controls."));
+                        }
+                    }
                 }
             }
         }
     }
 
-    /// <summary>Every grid among a panel body's controls, with its JSON path.</summary>
-    private static IEnumerable<(JsonElement Grid, string Path)> Grids(JsonElement node, string path)
+    /// <summary>Every control among a panel body's controls (including inside sections, tabs, and list row bodies), with its JSON path.</summary>
+    private static IEnumerable<(JsonElement Control, string Path)> Controls(JsonElement node, string path)
     {
         if (node.ValueKind == JsonValueKind.Array)
         {
             int index = 0;
             foreach (JsonElement item in node.EnumerateArray())
             {
-                foreach ((JsonElement, string) grid in Grids(item, $"{path}[{index}]"))
+                foreach ((JsonElement, string) inner in Controls(item, $"{path}[{index}]"))
                 {
-                    yield return grid;
+                    yield return inner;
                 }
 
                 index++;
@@ -123,7 +157,7 @@ public sealed class PanelsDomain : ITalesDomain
         }
         else if (node.ValueKind == JsonValueKind.Object)
         {
-            if (node.TryGetProperty("kind", out JsonElement kind) && kind.GetString() == "grid")
+            if (node.TryGetProperty("kind", out JsonElement kind) && kind.ValueKind == JsonValueKind.String)
             {
                 yield return (node, path);
             }
@@ -132,9 +166,9 @@ public sealed class PanelsDomain : ITalesDomain
             {
                 if (property.Name is "body" or "tabs")
                 {
-                    foreach ((JsonElement, string) grid in Grids(property.Value, $"{path}.{property.Name}"))
+                    foreach ((JsonElement, string) inner in Controls(property.Value, $"{path}.{property.Name}"))
                     {
-                        yield return grid;
+                        yield return inner;
                     }
                 }
             }

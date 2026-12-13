@@ -33,6 +33,7 @@ public static class TalesDomains
         new TempleDomain(),
         new TrainingDomain(),
         new TavernDomain(),
+        new TravelServiceDomain(),
         new CraftingDomain(),
         new RestDomain(),
         new PartyDomain(),

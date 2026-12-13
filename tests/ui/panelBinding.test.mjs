@@ -2,7 +2,7 @@
 // run by `node --test` from PanelTests. No DOM: the renderer acts on these answers.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { child, pressCell, scope, template } from '../../src/ui/panels/panelBinding.js';
+import { child, commandTemplate, pressCell, rememberBucket, resolveTabs, scope, svgShapes, template } from '../../src/ui/panels/panelBinding.js';
 
 const source = { positions: [{ at: [0, -1], member: 'Hale', label: 'front' }, { at: [0, 0], member: null, label: 'commander', roles: ['commander'] }], locked: false };
 const picked = { ...source.positions[0], row: -1, col: 0 };
@@ -61,4 +61,53 @@ test('text reads held names before rows and the source', () => {
   const from = child(scope(source, { mover: picked }), commander);
   assert.deepEqual(template('{mover.member} to {label} ({$.positions.0.label})', from), { text: 'Hale to commander (front)', missing: false });
   assert.equal(template('{member}', from).missing, true);
+});
+
+test('commandTemplate quotes multi-word values without double-wrapping already quoted templates', () => {
+  const from = scope({ member: 'Sir Roland', spell: 'fireball', item: 'O\'Brien\'s "Best" Blade' }, {});
+  assert.deepEqual(commandTemplate('cast {member} {spell}', from), { text: 'cast "Sir Roland" fireball', missing: false });
+  assert.deepEqual(commandTemplate('cast "{member}" {spell}', from), { text: 'cast "Sir Roland" fireball', missing: false });
+  assert.deepEqual(commandTemplate('equip {member} {item}', from), { text: 'equip "Sir Roland" "O\'Brien\'s \\"Best\\" Blade"', missing: false });
+  assert.equal(commandTemplate('cast {missing} {spell}', from).missing, true);
+});
+
+test('resolveTabs drives dynamic tabs from a projection list and preserves remembered key', () => {
+  const schools = [
+    { id: 'fire', name: 'Fire Magic', spells: [{ id: 'torch', name: 'Torch Light' }] },
+    { id: 'water', name: 'Water Magic', spells: [{ id: 'awaken', name: 'Awaken' }] },
+  ];
+  const control = { kind: 'tabs', items: 'schools', id: 'id', title: '{name}', body: [{ kind: 'list', items: 'spells', label: '{name}' }] };
+  const root = scope({ schools }, {});
+
+  const initial = resolveTabs(control, root, undefined);
+  assert.equal(initial.chosenIndex, 0);
+  assert.equal(initial.activeKey, 'fire');
+  assert.equal(initial.pages.length, 2);
+  assert.equal(initial.pages[1].title, 'Water Magic');
+
+  const remembered = resolveTabs(control, root, 'water');
+  assert.equal(remembered.chosenIndex, 1);
+  assert.equal(remembered.activeItem.id, 'water');
+});
+
+test('svgShapes normalizes coordinate shapes and skips unsafe tags', () => {
+  const shapes = [
+    { kind: 'rect', x: 0, y: 0, width: 100, height: 100, fill: '#112233' },
+    { kind: 'circle', cx: 50, cy: 50, r: 4, fill: '#ffaa00', stroke_width: 1.5 },
+    { kind: 'polygon', points: '50,40 54,50 46,50', fill: '#ffffff' },
+    { kind: 'text', x: 10, y: 12, text: 'N', fill: '#eeeeee', font_size: 10 },
+    { kind: 'script', text: 'nope' },
+  ];
+  const out = svgShapes({ kind: 'svg', view_box: '0 0 100 100', shapes: 'minimap' }, scope({ minimap: shapes }, {}));
+  assert.equal(out.length, 4);
+  assert.equal(out[0].tag, 'rect');
+  assert.equal(out[0].attrs.fill, '#112233');
+  assert.equal(out[1].attrs['stroke-width'], '1.5');
+  assert.equal(out[3].tag, 'text');
+  assert.equal(out[3].text, 'N');
+});
+
+test('rememberBucket keys panel memory by the configured projection path', () => {
+  assert.equal(rememberBucket({ remember_by: 'selected_member' }, scope({ selected_member: 'Sir Roland' }, {})), 'Sir Roland');
+  assert.equal(rememberBucket({}, scope({ selected_member: 'Sir Roland' }, {})), '');
 });

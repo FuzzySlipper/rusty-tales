@@ -43,7 +43,16 @@ public sealed class ShopDomain : ITalesDomain
             ]), false, "Optional buying policy. Currency is required when present; fraction defaults to the ruleset economy's sell_fraction, balance defaults to unlimited buying cash, and max_value omits the item-value limit when absent."),
             new("identify_fraction", new NumberKind(), false, "Optional fraction of an item's cost (from 0 to 1) charged to identify an unidentified carried/equipped item via `identify <n>`."),
             new("uncurse_fraction", new NumberKind(), false, "Optional fraction of an item's cost (from 0 to 1) charged to uncurse a cursed carried/equipped item via `uncurse <n>`."),
+            new("repair_fraction", new NumberKind(), false, "Optional fraction of an item's cost (from 0 to 1) charged to repair a broken/damaged carried or equipped item via `repair <n>`."),
+            new("repair_state", new TextKind(), false, "Optional per-copy item_state key representing damage/breakage (default \"broken\": true -> false; numeric keys restore to the item's declared start value)."),
             new("restock_days", new NumberKind(), false, "Optional positive number of campaign days between automatic stock and buying-cash refreshes on discrete clock jumps."),
+            new("theft", new ObjectKind(
+            [
+                new("when", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional guard controlling whether the acting member may attempt theft."),
+                new("check", new ReferenceKind("check"), false, "Optional ruleset check rolled to decide whether theft succeeds when no shop.theft script hook answers."),
+                new("on_caught", new ReferenceKind("event"), false, "Optional event triggered when caught stealing (for example guard arrest, fine, or reputation loss)."),
+                new("close_on_caught", new BooleanKind(), false, "Whether catching the thief closes the shop (default true)."),
+            ]), false, "Optional theft configuration enabling `steal <n> [member]` and the shop.theft script hook."),
             EventTypes.Next,
             EventTypes.Picture,
             EventTypes.Sound,
@@ -67,16 +76,20 @@ public sealed class ShopDomain : ITalesDomain
         domain.Command(new SellCommand());
         domain.Command(new IdentifyCommand());
         domain.Command(new UncurseCommand());
+        domain.Command(new RepairCommand());
+        domain.Command(new StealCommand());
         domain.Gate(new CommandGate(
             "shop",
             "Shop",
-            ["buy", "sell", "identify", "uncurse"],
+            ["buy", "sell", "identify", "uncurse", "repair", "steal"],
             Refusal,
             state => StateOf(state).Open,
             state => StateOf(state).Open = null,
             Leave,
             context => Show(CampaignContext.Of(context))));
         domain.Fact("shop", "What an open shop sells, at what price and how many are left, and what it would pay for the party's items.");
+        domain.Fact("item_repaired", "An open shop repaired a damaged or broken carried/equipped item.");
+        domain.Fact("shop_theft", "A party member attempted to steal stock from an open shop.");
         domain.ClockJump(new ClockJumpHandler("shop.restock", RestockShops));
     }
 
@@ -163,6 +176,12 @@ public sealed class ShopDomain : ITalesDomain
                 Error(definition, "event.shop.buying-max-value", "$.buying.max_value", "A shop maximum item value must be a nonnegative decimal number that fits the currency range.");
             }
 
+            if (definition.Json.TryGetProperty("repair_fraction", out JsonElement repairFraction)
+                && (!repairFraction.TryGetDecimal(out decimal rf) || rf is < 0 or > 1))
+            {
+                Error(definition, "event.shop.repair-fraction", "$.repair_fraction", "A shop repair_fraction must be from 0 to 1.");
+            }
+
             if (rules.References.TryGetValue((definition, "$.buying.balance"), out Definition? balance)
                 && balance.Json.GetProperty("value_type").GetString() != "number")
             {
@@ -232,6 +251,16 @@ public sealed class ShopDomain : ITalesDomain
         if (shop.Json.TryGetProperty("uncurse_fraction", out _))
         {
             actions.Add("uncurse <n>");
+        }
+
+        if (shop.Json.TryGetProperty("repair_fraction", out _))
+        {
+            actions.Add("repair <n>");
+        }
+
+        if (shop.Json.TryGetProperty("theft", out _))
+        {
+            actions.Add("steal <n> [member]");
         }
 
         string options = actions.Count == 2
@@ -351,6 +380,62 @@ public sealed class ShopDomain : ITalesDomain
             campaign.Runner.Shop.ShopUncurse(payload, campaign.FactSink);
         }
     }
+
+    private sealed class RepairCommand : Command<int>
+    {
+        public override string Verb => "repair";
+
+        public override IReadOnlyList<string> Syntax => ["repair <n>"];
+
+        public override string Description => "Pays the open shop to repair the party's damaged or broken item n.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out int payload)
+        {
+            payload = 0;
+            return words.Count == 2 && int.TryParse(words[1], out payload);
+        }
+
+        public override void Run(DomainContext context, int payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Shop.ShopRepair(payload, campaign.FactSink);
+        }
+    }
+
+    private sealed class StealCommand : Command<(int Number, int Member)>
+    {
+        public override string Verb => "steal";
+
+        public override IReadOnlyList<string> Syntax => ["steal <n>", "steal <n> <member>"];
+
+        public override string Description => "Attempts to steal stock entry n from the open shop.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Number, int Member) payload)
+        {
+            payload = default;
+            if (words.Count == 2 && int.TryParse(words[1], out int number))
+            {
+                payload = (number, 1);
+                return true;
+            }
+
+            if (words.Count == 3
+                && int.TryParse(words[1], out int itemNumber)
+                && CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, words[2], out int member))
+            {
+                payload = (itemNumber, member);
+                return true;
+            }
+
+            return false;
+        }
+
+        public override void Run(DomainContext context, (int Number, int Member) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Shop.Steal(payload.Number, payload.Member, campaign.Dice, campaign.FactSink);
+        }
+    }
 }
 
 public sealed record ShopOffer(
@@ -365,7 +450,8 @@ public sealed record ShopOffer(
     string? DisplayName = null,
     bool Identified = true,
     bool Cursed = false,
-    int? Charges = null);
+    int? Charges = null,
+    bool NeedsRepair = false);
 
 public sealed record ShopFact(
     string Text,
@@ -375,7 +461,9 @@ public sealed record ShopFact(
     decimal? MaxBuyValue = null,
     Definition? BuyingCurrency = null,
     bool CanIdentify = false,
-    bool CanUncurse = false) : PlayFact
+    bool CanUncurse = false,
+    bool CanRepair = false,
+    bool CanSteal = false) : PlayFact
 {
     public override string Kind => "shop";
 
@@ -395,7 +483,51 @@ public sealed record ShopFact(
             commands.Add("uncurse <n>");
         }
 
+        if (CanRepair)
+        {
+            commands.Add("repair <n>");
+        }
+
+        if (CanSteal)
+        {
+            commands.Add("steal <n> [member]");
+        }
+
         commands.Add("leave");
         return $"{Text} Balances: {balances}. Buy: {Offers(Stock)}. Sell: {Offers(Carried)}. Commands: {string.Join(", ", commands)}.";
     }
+}
+
+/// <summary>An open shop repaired a damaged or broken item copy.</summary>
+public sealed record ItemRepairedFact(string Who, Definition Item, decimal Price, Definition Currency) : PlayFact
+{
+    public override string Kind => "item_repaired";
+
+    public override (string Key, object Value)? Details => ("itemRepaired", new
+    {
+        who = Who,
+        item = Item.QualifiedId,
+        itemName = Item.Name,
+        price = Price,
+        currency = Currency.Id,
+    });
+
+    public override string Describe() => $"{Who}'s {Item.Name} is repaired for {N(Price)} {Currency.Name.ToLowerInvariant()}.";
+}
+
+/// <summary>A party member attempted to steal stock from an open shop.</summary>
+public sealed record ShopTheftFact(bool Succeeded, string Who, Definition Item, string Summary) : PlayFact
+{
+    public override string Kind => "shop_theft";
+
+    public override (string Key, object Value)? Details => ("shopTheft", new
+    {
+        succeeded = Succeeded,
+        who = Who,
+        item = Item.QualifiedId,
+        itemName = Item.Name,
+        summary = Summary,
+    });
+
+    public override string Describe() => Summary;
 }

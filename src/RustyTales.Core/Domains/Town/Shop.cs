@@ -51,6 +51,8 @@ public sealed class Shop(CampaignRunner runner)
 
         bool canIdentify = shop.Json.TryGetProperty("identify_fraction", out _);
         bool canUncurse = shop.Json.TryGetProperty("uncurse_fraction", out _);
+        bool canRepair = shop.Json.TryGetProperty("repair_fraction", out _);
+        bool canSteal = shop.Json.TryGetProperty("theft", out _);
         return new ShopFact(
             text,
             balances,
@@ -59,7 +61,9 @@ public sealed class Shop(CampaignRunner runner)
             maximum,
             buyingCurrency,
             canIdentify,
-            canUncurse);
+            canUncurse,
+            canRepair,
+            canSteal);
     }
 
     private List<ShopOffer> Stock(Definition shop)
@@ -155,6 +159,7 @@ public sealed class Shop(CampaignRunner runner)
             }
         }
 
+        string repairKey = RepairStateKey(shop);
         List<(ShopOffer, Held)> carried = [];
         foreach (Held held in runner.Items.Holdings())
         {
@@ -171,7 +176,8 @@ public sealed class Shop(CampaignRunner runner)
                 DisplayName: copy.Identified ? null : copy.DisplayName,
                 Identified: copy.Identified,
                 Cursed: held.IsEquipped ? copy.Cursed : (copy.Identified && copy.Cursed),
-                Charges: copy.Identified ? copy.Charges : null);
+                Charges: copy.Identified ? copy.Charges : null,
+                NeedsRepair: TryRepairTarget(copy, repairKey, out _));
             string? refusal = SellRefusal(offer, held, buyingCurrency, buyingBalance, maximum);
             carried.Add((offer with { Sellable = refusal is null, RefusalReason = refusal }, held));
         }
@@ -377,6 +383,196 @@ public sealed class Shop(CampaignRunner runner)
         held.Replace(held.Copy.WithCursed(false));
         facts.Add(new ItemUncursedFact(held.Holder ?? "The party", held.Item));
         facts.Add(Snapshot()!);
+    }
+
+    internal void ShopRepair(int number, List<PlayFact> facts)
+    {
+        if (Opened.Open is not Definition shop)
+        {
+            facts.Add(new RefusedFact("there is no shop open."));
+            return;
+        }
+
+        if (!shop.Json.TryGetProperty("repair_fraction", out JsonElement fractionValue))
+        {
+            facts.Add(new RefusedFact("this shop does not repair items."));
+            return;
+        }
+
+        List<(ShopOffer Offer, Held Held)> carried = Carried();
+        if (number < 1 || number > carried.Count || State.Party.Count == 0)
+        {
+            facts.Add(new RefusedFact($"{number} is not a carried item; use status to see carried item numbers."));
+            return;
+        }
+
+        Held held = carried[number - 1].Held;
+        string repairKey = RepairStateKey(shop);
+        if (!TryRepairTarget(held.Copy, repairKey, out Value repairedValue))
+        {
+            facts.Add(new RefusedFact($"{held.Copy.DisplayName} does not need repair."));
+            return;
+        }
+
+        decimal price = CampaignRunner.Located(shop, "$.repair_fraction", () => checked(ItemCost(held.Item) * fractionValue.GetDecimal()));
+        Definition currency = Rules.Reference(held.Item, "$.currency");
+        if (!runner.Temple.CanPay(shop, $"Repairing {held.Copy.DisplayName}", currency, price, facts))
+        {
+            return;
+        }
+
+        CurrencyLedger.Pay(State.Party, currency.Id, price, Rules.CurrencyExchange);
+        held.Replace(held.Copy.With(repairKey, repairedValue));
+        facts.Add(new ItemRepairedFact(held.Holder ?? "The party", held.Item, price, currency));
+        facts.Add(Snapshot()!);
+    }
+
+    internal void Steal(int number, int member, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (Opened.Open is not Definition shop)
+        {
+            facts.Add(new RefusedFact("there is no shop open."));
+            return;
+        }
+
+        if (!shop.Json.TryGetProperty("theft", out JsonElement theft))
+        {
+            facts.Add(new RefusedFact("this shop cannot be stolen from."));
+            return;
+        }
+
+        if (member < 1 || member > State.Party.Count)
+        {
+            facts.Add(new RefusedFact($"choose a party member from 1 to {State.Party.Count}: steal <n> [member]."));
+            return;
+        }
+
+        List<(ShopOffer Offer, Definition? StockVariable)> stock = StockEntries(shop);
+        if (number < 1 || number > stock.Count)
+        {
+            facts.Add(new RefusedFact($"{number} is not stock offered by this shop; use status to see stock numbers."));
+            return;
+        }
+
+        (ShopOffer offer, Definition? stockVariable) = stock[number - 1];
+        if (offer.Remaining is 0)
+        {
+            facts.Add(new RefusedFact($"{offer.Item.Name} is out of stock."));
+            return;
+        }
+
+        if (!runner.Equipment.HasRoom())
+        {
+            facts.Add(new RefusedFact($"there is no room for {offer.Item.Name}: {runner.Equipment.RoomGuidance()}"));
+            return;
+        }
+
+        Character actor = State.Party[member - 1];
+        if (theft.TryGetProperty("when", out _))
+        {
+            Evaluator guardEval = new(Rules, dice);
+            Scope guardScope = runner.Operations.Scope(actor.ToCreature());
+            bool allowed = CampaignRunner.Located(shop, "$.theft.when", () => guardEval.Evaluate(Rules.Expression(shop, "$.theft.when"), guardScope).Boolean);
+            if (!allowed)
+            {
+                facts.Add(new RefusedFact($"{actor.Name} cannot attempt to steal from this shop."));
+                return;
+            }
+        }
+
+        CampaignContext context = new(runner, dice, facts);
+        bool? hookOutcome = Rules.Domains.Ask(
+            RustyTales.Sdk.RpgHooks.ShopTheft,
+            context,
+            new RustyTales.Sdk.ShopTheftQuery(shop.QualifiedId, actor.Name, offer.Item.QualifiedId, offer.Price))?.Succeeded;
+
+        bool succeeded;
+        int before = dice.Rolls.Count;
+        if (hookOutcome is bool decided)
+        {
+            succeeded = decided;
+        }
+        else if (Rules.References.TryGetValue((shop, "$.theft.check"), out Definition? check))
+        {
+            Evaluator evaluator = new(Rules, dice);
+            CheckResult result = CampaignRunner.Located(shop, "$.theft.check", () => evaluator.Check(check, actor.ToCreature(), null));
+            succeeded = result.Success;
+        }
+        else
+        {
+            succeeded = false;
+        }
+
+        if (succeeded)
+        {
+            runner.Packs.Stow(State, offer.Item);
+            if (stockVariable is Definition variable && offer.Remaining is decimal remaining)
+            {
+                DecrementStock(variable, remaining);
+            }
+
+            facts.Add(new ShopTheftFact(true, actor.Name, offer.Item, $"{actor.Name} steals {offer.Item.Name} without being noticed.")
+            {
+                Rolls = dice.Rolls.Skip(before).ToList(),
+            });
+            facts.Add(Snapshot()!);
+            return;
+        }
+
+        facts.Add(new ShopTheftFact(false, actor.Name, offer.Item, $"{actor.Name} is caught trying to steal {offer.Item.Name}!")
+        {
+            Rolls = dice.Rolls.Skip(before).ToList(),
+        });
+        bool closeOnCaught = !theft.TryGetProperty("close_on_caught", out JsonElement closeEl) || closeEl.GetBoolean();
+        if (closeOnCaught)
+        {
+            Opened.Open = null;
+        }
+
+        if (Rules.References.TryGetValue((shop, "$.theft.on_caught"), out Definition? caughtEvent))
+        {
+            runner.Chain.Run(caughtEvent, dice, facts);
+        }
+        else if (!closeOnCaught && Opened.Open is not null)
+        {
+            facts.Add(Snapshot()!);
+        }
+    }
+
+    private static string RepairStateKey(Definition shop) =>
+        shop.Json.TryGetProperty("repair_state", out JsonElement keyEl) && !string.IsNullOrWhiteSpace(keyEl.GetString())
+            ? keyEl.GetString()!
+            : "broken";
+
+    private static bool TryRepairTarget(ItemCopy copy, string repairKey, out Value repairedValue)
+    {
+        repairedValue = default;
+        if (!copy.State.TryGetValue(repairKey, out Value current))
+        {
+            return false;
+        }
+
+        if (current.Type == ExprType.Boolean)
+        {
+            if (!current.Boolean)
+            {
+                return false;
+            }
+
+            repairedValue = Value.Of(false);
+            return true;
+        }
+
+        if (current.Type == ExprType.Number
+            && ItemStates.StartOf(copy.Item).TryGetValue(repairKey, out Value start)
+            && start.Type == ExprType.Number
+            && current.Number < start.Number)
+        {
+            repairedValue = start;
+            return true;
+        }
+
+        return false;
     }
 
     private string? SellRefusal(ShopOffer offer, Held held, Definition? buyingCurrency, Definition? balance, decimal? maximum)

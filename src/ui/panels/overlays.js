@@ -106,6 +106,7 @@ export function createOverlay(send, ui) {
   let disposed = false;
   let disposeVideoOptions = null;
   let modulePanelShowing = false;
+  let modulePanelPauses = false;
   const video = element('div', { class: 'gb-video-options' });
   import('@rusty-engine/video-options')
     .then(({ mountVideoOptions }) => {
@@ -513,6 +514,7 @@ export function createOverlay(send, ui) {
     syncSettings(view);
     if (open?.kind === 'menu') {
       modulePanelShowing = false;
+      modulePanelPauses = false;
       // The menu is the same nodes every time; leave it in place so its controls keep their state.
       // A pending live combat is a save boundary too. Keep the menu usable
       // over the fight so saving never requires resolving a player's choice.
@@ -547,6 +549,7 @@ export function createOverlay(send, ui) {
                     : automaticPanel ? `panel:${automaticPanel.id}` : '';
     const modulePanel = playerPanel ?? (showing === `panel:${automaticPanel?.id}` ? automaticPanel : null);
     modulePanelShowing = Boolean(modulePanel);
+    modulePanelPauses = Boolean(modulePanel && modulePanel.pause !== false);
     // A module panel redraws only when what it reads or holds changed, so typing and focus survive other updates.
     if (modulePanel && showing === node.dataset.showing && !node.hidden && !modules.changed(view, modulePanel)) {
       return;
@@ -605,6 +608,7 @@ export function createOverlay(send, ui) {
     renderHud: (view, container) => modules.renderHud(view, container),
     settings,
     hasModulePanel: () => modulePanelShowing,
+    pausesPlay: () => modulePanelPauses,
     dispose: () => {
       disposed = true;
       disposeVideoOptions?.();

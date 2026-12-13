@@ -50,7 +50,7 @@ export function mountProductUi(root, context) {
   let lastView = null;
   let overlay = null;
   const syncOverlayPause = () => {
-    const isOpen = open !== null || Boolean(overlay?.hasModulePanel?.());
+    const isOpen = open !== null || Boolean(overlay?.pausesPlay?.());
     if (isOpen !== reportedOverlayOpen) {
       reportedOverlayOpen = isOpen;
       send({ action: 'overlay', open: isOpen });

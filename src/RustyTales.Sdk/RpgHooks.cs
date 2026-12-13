@@ -102,6 +102,27 @@ public static class RpgHooks
             ("date", ScriptArg.Of(raised.Date)),
         ]);
 
+    /// <summary>Asked when a party member attempts to steal stock from an open shop.</summary>
+    public static HookPoint<ShopTheftQuery, ShopTheftAnswer> ShopTheft { get; } = new(
+        "shop.theft",
+        "Asked when a party member attempts `steal <n> [member]` in a shop that enables theft. Return true if the theft succeeds, false if caught, or null/undefined to fall back to the shop's declared theft.check.",
+        [
+            new("shop", ExprType.Text, "The shop event (module:id).", "event"),
+            new("member", ExprType.Text, "The acting party member's name."),
+            new("item", ExprType.Text, "The target item (module:id).", "item"),
+            new("cost", ExprType.Number, "The target item's listed cost."),
+        ],
+        query =>
+        [
+            ("shop", ScriptArg.Of(query.Shop)),
+            ("member", ScriptArg.Of(query.Member)),
+            ("item", ScriptArg.Of(query.Item)),
+            ("cost", ScriptArg.Of(query.Cost)),
+        ],
+        ExprType.Boolean,
+        answer => new ShopTheftAnswer(answer?.Boolean),
+        answerMayBeNull: true);
+
     private static IReadOnlyList<ScriptField> RuleQuery(ScriptField own) =>
     [
         new("behavior", ExprType.Text, "The combat behavior (module:id).", "combat-behavior"),
@@ -157,3 +178,9 @@ public sealed record ClockJumpedRaised(string Reason, long DeltaGameMs, decimal 
 
 /// <summary>Raised when one or more calendar periodic boundaries are crossed.</summary>
 public sealed record ClockPeriodicRaised(long PeriodIndex, long PeriodsCrossed, long GameMs, string Date);
+
+/// <summary>A party member attempts to steal an item from an open shop.</summary>
+public sealed record ShopTheftQuery(string Shop, string Member, string Item, decimal Cost);
+
+/// <summary>Whether the theft succeeded (true), was caught (false), or fell back to the shop's check (null).</summary>
+public sealed record ShopTheftAnswer(bool? Succeeded);
