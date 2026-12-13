@@ -58,6 +58,11 @@ public static class RendererKinds
             return Tilemap;
         }
 
+        if (area.Json.TryGetProperty("place_mesh", out _) && !area.Json.TryGetProperty("terrain", out _))
+        {
+            return RustyTales.Core.Domains.PlaceMeshDomain.Kind;
+        }
+
         if (!area.Json.TryGetProperty("map", out _) && area.Json.TryGetProperty("continuous", out _))
         {
             return RustyTales.Core.Domains.ContinuousWorldDomain.Kind;

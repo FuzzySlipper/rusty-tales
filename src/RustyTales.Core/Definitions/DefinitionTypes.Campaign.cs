@@ -638,7 +638,7 @@ public static partial class DefinitionTypes
         [
             new("name", new TextKind(), true, "Display name."),
             new("view", new EnumKind(["first_person", "overhead"]), false, "How this area is explored: \"first_person\" (3D first-person dungeon or outdoor view, the default) or \"overhead\" (2D top-down tilemap view with cardinal movement)."),
-            new("renderer", new TextKind(), false, "The area renderer kind that draws it (`tales schema renderers`): \"edge_walls\" (from its map), \"tilemap\" (from its tilemap), \"voxels\" (from its map and its \"voxels\" block), \"terrain\" (its \"terrain\" block), \"mesh_kit\" (from its \"mesh_kit\" modular .glb kit) or a kind a native domain registers. Omit it to draw a tilemap area as a tilemap and any other from its map."),
+            new("renderer", new TextKind(), false, "The area renderer kind that draws it (`tales schema renderers`): \"edge_walls\" (from its map), \"tilemap\" (from its tilemap), \"voxels\" (from its map and its \"voxels\" block), \"terrain\" (its \"terrain\" block, optionally composed with \"place_mesh\"), \"mesh_kit\" (from its \"mesh_kit\" modular .glb kit), \"place_mesh\" (multi-part 3D place meshes with doors, switches, lights, and triggers), \"continuous\" (inline continuous geometry) or a kind a native domain registers. Omit it to draw a tilemap area as a tilemap and any other from its map."),
             new("generate", new ObjectKind(
             [
                 new("generator", new ReferenceKind("generator"), true, "The generator (`tales schema generator`) that makes this area's map or tilemap, cells and entries."),
@@ -646,8 +646,9 @@ public static partial class DefinitionTypes
                 new("instance", new TextKind(), false, "The instance key (default \"main\"): lowercase letters, digits and underscores."),
                 new("params", new MapKind(new TextKind(), new NumberKind()), false, "Values for the generator's params, such as { \"depth\": 2 }."),
             ]), false, "Make this area with a generator while the module loads, in place of map or tilemap. The area's own fields are written over what the generator makes: entries by name, cells by position, other fields whole. `tales module inspect` shows the result."),
-            new("map", new ListKind(new TextKind()), false, "The edge-wall grid as " + Campaigns.AreaMap.FormatDescription + " Optional when tilemap, continuous, or generate is provided."),
+            new("map", new ListKind(new TextKind()), false, "The edge-wall grid as " + Campaigns.AreaMap.FormatDescription + " Optional when tilemap, continuous, place_mesh, or generate is provided."),
             new("continuous", ContinuousAreaFieldKind, false, "Optional continuous 3D spatial world settings (Engine ISpatialService collision, free-look yaw/pitch camera, held movement, slopes, gravity, falling, surfaces, and flight)."),
+            new("place_mesh", Domains.PlaceMeshDomain.AreaPlaceMeshFieldKind, false, "Optional multi-part 3D place mesh (static/door/switch geometry, repeat UVs, alpha cutout/emissive materials, placed objects over terrain heightfields, stationary lights, and 3D trigger volumes)."),
             new("wrap", new BooleanKind(), false, "If true, stepping across a passable outer border edge wraps toroidally to the opposite edge of the map."),
             new("exits", AreaExitsFieldKind, false, "Optional seamless border exits (north/east/south/west) for multi-sector worlds, preserving the orthogonal coordinate across borders."),
             new("tilemap", TilemapFieldKind, false, "Multi-layer 2D auto-tiled tilemap. Required when map is omitted; also renders the ground plane (and extruded blocks_sight boundaries) in first_person outdoor sectors."),

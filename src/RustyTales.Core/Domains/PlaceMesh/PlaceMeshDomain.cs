@@ -1,0 +1,1473 @@
+using System.Globalization;
+using System.Numerics;
+using System.Text.Json;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
+using RustyTales.Kernel.Scripts;
+using RustyTales.Sdk;
+using RustyTales.Sdk.Presentation;
+using RustyTales.Sdk.Scripts;
+
+namespace RustyTales.Core.Domains;
+
+/// <summary>Play fact emitted when a place-mesh sliding door changes state.</summary>
+public sealed record PlaceDoorFact(string AreaId, string DoorId, bool TargetOpen, double Progress) : PlayFact
+{
+    public override string Kind => "place_door";
+
+    public override string Describe() =>
+        string.Create(CultureInfo.InvariantCulture, $"Door '{DoorId}' {(TargetOpen ? "opens" : "closes")} ({Progress * 100:F0}%).");
+}
+
+/// <summary>Play fact emitted when an event-addressable place-mesh switch changes visibility, passability, or material.</summary>
+public sealed record PlaceSwitchFact(string AreaId, string SwitchId, bool? Visible, bool? Solid, string? Material) : PlayFact
+{
+    public override string Kind => "place_switch";
+
+    public override string Describe()
+    {
+        List<string> changes = [];
+        if (Visible is bool v) changes.Add(v ? "shown" : "hidden");
+        if (Solid is bool s) changes.Add(s ? "solid" : "ethereal");
+        if (Material is string m) changes.Add($"material={m}");
+        return $"Switch '{SwitchId}': {(changes.Count > 0 ? string.Join(", ", changes) : "updated")}.";
+    }
+}
+
+/// <summary>Play fact emitted when a toggleable stationary light changes state.</summary>
+public sealed record PlaceLightFact(string AreaId, string LightId, bool Enabled) : PlayFact
+{
+    public override string Kind => "place_light";
+
+    public override string Describe() => $"Light '{LightId}' turned {(Enabled ? "on" : "off")}.";
+}
+
+/// <summary>Play fact emitted when a costed area transition (<c>travel</c>) moves the party.</summary>
+public sealed record PlaceTravelFact(string FromAreaId, string ToAreaId, string Entry, decimal DaysCost, string? Currency, decimal CurrencyCost) : PlayFact
+{
+    public override string Kind => "travel";
+
+    public override string Describe()
+    {
+        List<string> costs = [];
+        if (DaysCost > 0) costs.Add(string.Create(CultureInfo.InvariantCulture, $"{DaysCost:0.##} days"));
+        if (!string.IsNullOrEmpty(Currency) && CurrencyCost > 0) costs.Add(string.Create(CultureInfo.InvariantCulture, $"{CurrencyCost:0.##} {Currency}"));
+        string suffix = costs.Count > 0 ? $" ({string.Join(", ", costs)})" : "";
+        return $"Traveled to {ToAreaId} ({Entry}){suffix}.";
+    }
+}
+
+/// <summary>
+/// Built-in 3D place-mesh domain: multi-part static/door/switch meshes (inline JSON or binary <c>PRMESH02</c>),
+/// composable with <c>terrain</c> heightfields, animated sliding doors synced with Engine <c>CharacterMeshInstance</c>,
+/// event-addressable switchable face groups (visibility, passability, material swap), distance-budgeted stationary
+/// point lights, and 3D world trigger volumes (portals, pressure plates, region borders) with costed <c>travel</c>.
+/// </summary>
+public sealed class PlaceMeshDomain : ITalesDomain
+{
+    public const string Kind = "place_mesh";
+
+    private static readonly PlaceMeshSection Section = new();
+
+    private static readonly ObjectKind MaterialFieldKind = new(
+    [
+        new("id", new TextKind(), true, "Unique material ID within this area's place_mesh."),
+        new("texture", new ReferenceKind("asset", "surface"), false, "Optional repeating surface texture asset (surface slot)."),
+        new("color", new TextKind(), false, "Optional base color/tint as #rgb or #rrggbb."),
+        new("roughness", new NumberKind(), false, "Roughness in [0, 1] (default 1.0)."),
+        new("alpha_mode", new EnumKind(["opaque", "cutout", "mask", "blend"]), false, "Alpha mode: opaque (default), cutout/mask, or blend."),
+        new("alpha_cutoff", new NumberKind(), false, "Alpha cutoff threshold in [0, 1] for cutout/mask (default 0.5)."),
+        new("emissive", new BooleanKind(), false, "If true, emits light at full brightness (or emissive_color / emissive_intensity)."),
+        new("emissive_color", new TextKind(), false, "Optional emissive hex color (#rgb or #rrggbb)."),
+        new("emissive_intensity", new NumberKind(), false, "Emissive intensity multiplier (default 1.0 when emissive is set)."),
+        new("double_sided", new BooleanKind(), false, "Whether both faces render (default true)."),
+        new("uv_scale", new ListKind(new NumberKind(), 2), false, "Optional [u, v] repeat UV scale (default [1, 1])."),
+    ]);
+
+    private static readonly ObjectKind PartBoxFieldKind = new(
+    [
+        new("min", new ListKind(new NumberKind(), 3), true, "Minimum [x, y, z] corner in Tales world units (X east, Y south, Z up)."),
+        new("max", new ListKind(new NumberKind(), 3), true, "Maximum [x, y, z] corner."),
+        new("material", new ScalarKind(), false, "Material ID or index overriding the part's default material."),
+        new("uv_scale", new ListKind(new NumberKind(), 2), false, "Optional [u, v] repeat UV multiplier for this box."),
+    ]);
+
+    private static readonly ObjectKind PartRampFieldKind = new(
+    [
+        new("min", new ListKind(new NumberKind(), 3), true, "Minimum [x, y, z] corner."),
+        new("max", new ListKind(new NumberKind(), 3), true, "Maximum [x, y, z] corner."),
+        new("rise_toward", new EnumKind(Facings.Names), true, "Direction the ramp rises toward (north/east/south/west)."),
+        new("material", new ScalarKind(), false, "Material ID or index."),
+    ]);
+
+    private static readonly ObjectKind PartQuadFieldKind = new(
+    [
+        new("corners", new ListKind(new ListKind(new NumberKind(), 3), 4), true, "Four [x, y, z] corners in Tales coordinates."),
+        new("uvs", new ListKind(new ListKind(new NumberKind(), 2), 4), false, "Optional four [u, v] texture coordinates."),
+        new("material", new ScalarKind(), false, "Material ID or index."),
+    ]);
+
+    private static readonly ObjectKind PartFieldKind = new(
+    [
+        new("id", new TextKind(), false, "Optional part identifier."),
+        new("material", new ScalarKind(), false, "Default material ID or index for this part."),
+        new("surface", new TextKind(), false, "Optional continuous surface rule ID hit by standing on this part."),
+        new("door", new TextKind(), false, "Optional door ID binding this part to a movable door in place_mesh.doors."),
+        new("switch", new TextKind(), false, "Optional switch ID binding this part to a switchable face group in place_mesh.switches."),
+        new("starts_hidden", new BooleanKind(), false, "If true, hidden visually until shown by a switch operation."),
+        new("starts_ethereal", new BooleanKind(), false, "If true, non-colliding until made solid by a switch operation."),
+        new("solid", new BooleanKind(), false, "Whether this part contributes collision (default true)."),
+        new("boxes", new ListKind(PartBoxFieldKind), false, "Inline solid axis-aligned boxes."),
+        new("ramps", new ListKind(PartRampFieldKind), false, "Inline sloped wedge ramps."),
+        new("quads", new ListKind(PartQuadFieldKind), false, "Inline textured quads."),
+        new("vertices", new ListKind(new ListKind(new NumberKind(), 3)), false, "Optional raw [x, y, z] vertex positions (Tales axes)."),
+        new("normals", new ListKind(new ListKind(new NumberKind(), 3)), false, "Optional per-vertex normals."),
+        new("uvs", new ListKind(new ListKind(new NumberKind(), 2)), false, "Optional per-vertex [u, v] coordinates."),
+        new("travel", new ListKind(new ListKind(new NumberKind(), 3)), false, "Optional per-vertex [dx, dy, dz] door travel vectors (Tales axes)."),
+        new("indices", new ListKind(new IntegerKind()), false, "Optional triangle indices into vertices."),
+        new("groups", new ListKind(new ObjectKind(
+        [
+            new("material", new ScalarKind(), true, "Material ID or index."),
+            new("start", new IntegerKind(), true, "Starting index offset."),
+            new("count", new IntegerKind(), true, "Index count."),
+        ])), false, "Optional material index groups for raw vertices/indices."),
+    ]);
+
+    private static readonly ObjectKind PlacedObjectFieldKind = new(
+    [
+        new("id", new TextKind(), false, "Optional placed object ID (building, bridge, dock, prop)."),
+        new("mesh", new TextKind(), false, "Optional module-relative PRMESH02 binary mesh file outside source/."),
+        new("axes", new EnumKind(["engine", "tales"]), false, "Coordinate axes of binary mesh (default engine: X east, Y up, Z south)."),
+        new("parts", new ListKind(PartFieldKind), false, "Optional inline geometry parts in local space."),
+        new("pos", new ListKind(new NumberKind(), 3), false, "World placement [x, y, z] in Tales coordinates (default [0, 0, 0])."),
+        new("yaw", new NumberKind(), false, "Clockwise yaw around vertical axis in degrees (default 0)."),
+        new("pitch", new NumberKind(), false, "Pitch in degrees (default 0)."),
+        new("roll", new NumberKind(), false, "Roll in degrees (default 0)."),
+        new("scale", new NumberKind(), false, "Uniform scale multiplier (> 0; default 1.0)."),
+        new("ground_snap", new BooleanKind(), false, "If true on a terrain area, lifts pos.z by terrain.GroundAt(pos.x, pos.y)."),
+    ]);
+
+    private static readonly ObjectKind DoorFieldKind = new(
+    [
+        new("id", new TextKind(), true, "Unique door ID within this area."),
+        new("part_index", new IntegerKind(), false, "Optional binary PRMESH02 door index mapped to this ID."),
+        new("travel", new ListKind(new NumberKind(), 3), false, "Uniform [dx, dy, dz] travel vector in Tales axes when part has no per-vertex travel."),
+        new("duration_ms", new IntegerKind(), false, "Slide travel duration in milliseconds (default 500; 0 = instant)."),
+        new("starts_open", new BooleanKind(), false, "Whether the door starts open (default false)."),
+        new("rest_state", new EnumKind(["closed", "open"]), false, "Which state the authored rest vertices represent (default closed for inline parts, open for PRMESH02)."),
+        new("auto_close_ms", new IntegerKind(), false, "Optional delay in milliseconds before an opened door closes automatically (0 = stay open)."),
+    ]);
+
+    private static readonly ObjectKind SwitchFieldKind = new(
+    [
+        new("id", new TextKind(), true, "Unique event-addressable switch/face-group ID within this area."),
+        new("part_index", new IntegerKind(), false, "Optional binary PRMESH02 switch/cog index mapped to this ID."),
+        new("starts_hidden", new BooleanKind(), false, "Whether faces start hidden (default false)."),
+        new("starts_ethereal", new BooleanKind(), false, "Whether faces start non-solid / passable (default false)."),
+        new("material", new TextKind(), false, "Optional initial material override ID."),
+    ]);
+
+    private static readonly ObjectKind LightFieldKind = new(
+    [
+        new("id", new TextKind(), true, "Unique stationary light ID within this area."),
+        new("pos", new ListKind(new NumberKind(), 3), true, "Light world position [x, y, z] in Tales coordinates."),
+        new("color", new TextKind(), false, "Light hex color (#rgb or #rrggbb; default #ffddaa)."),
+        new("intensity", new NumberKind(), false, "Light intensity (> 0; default 2.0)."),
+        new("range", new NumberKind(), false, "Light range in world units (> 0; default 10.0)."),
+        new("starts_on", new BooleanKind(), false, "Whether this light starts enabled (default true)."),
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional boolean expression gating when this light is active."),
+    ]);
+
+    private static readonly ObjectKind TravelFieldKind = new(
+    [
+        new("area", new ReferenceKind("area"), true, "Destination area ID."),
+        new("entry", new TextKind(), true, "Named entry point in the destination area."),
+        new("days", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Optional fictional travel time in days."),
+        new("currency", new TextKind(), false, "Optional currency ID charged for travel."),
+        new("cost", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Optional currency amount charged for travel."),
+        new("text", new TextKind(), false, "Optional narration text emitted on arrival."),
+        new("insufficient_event", new ReferenceKind("event"), false, "Optional event run instead if the party cannot afford the travel cost."),
+    ]);
+
+    private static readonly ObjectKind TriggerFieldKind = new(
+    [
+        new("id", new TextKind(), true, "Unique trigger volume ID within this area."),
+        new("kind", new EnumKind(["portal", "plate", "border"]), true, "Trigger volume kind: portal (3D entrance), plate (floor pressure plate), or border (horizontal region edge)."),
+        new("min", new ListKind(new NumberKind(), 3), false, "Minimum [x, y, z] AABB corner (required for portal/plate)."),
+        new("max", new ListKind(new NumberKind(), 3), false, "Maximum [x, y, z] AABB corner (required for portal/plate)."),
+        new("edge", new EnumKind(Facings.Names), false, "Region edge for kind=border (north, south, east, west)."),
+        new("margin", new NumberKind(), false, "Border detection margin from bounds edge (default 0.5)."),
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional boolean guard expression."),
+        new("once", new BooleanKind(), false, "If true, fires only once per campaign."),
+        new("event", new ReferenceKind("event"), false, "Optional event run when entering this trigger."),
+        new("travel", TravelFieldKind, false, "Optional costed area transition triggered on entry."),
+    ]);
+
+    public static ObjectKind AreaPlaceMeshFieldKind { get; } = new(
+    [
+        new("eye_height", new NumberKind(), false, "Optional first-person eye height in world units (defaults to continuous.eye_height or 1.5)."),
+        new("materials", new ListKind(MaterialFieldKind), false, "Material definitions supporting repeat UVs, alpha cutout/blend, emissive, and double-sided rendering."),
+        new("mesh", new TextKind(), false, "Optional module-relative PRMESH02 binary place mesh file outside source/."),
+        new("axes", new EnumKind(["engine", "tales"]), false, "Coordinate axes of binary mesh (default engine: X east, Y up, Z south)."),
+        new("parts", new ListKind(PartFieldKind), false, "Optional inline multi-part 3D geometry (static, doors, switches)."),
+        new("objects", new ListKind(PlacedObjectFieldKind), false, "Optional placed 3D objects (buildings, bridges, docks, props) composable over terrain heightfields."),
+        new("doors", new ListKind(DoorFieldKind), false, "Movable/sliding door parts synced across rendered mesh and Engine CharacterMeshInstance collision."),
+        new("switches", new ListKind(SwitchFieldKind), false, "Event-addressable face groups supporting visibility, passability (solid/ethereal), and material swaps."),
+        new("lights", new ListKind(LightFieldKind), false, "Distance-budgeted stationary point lights (toggleable at runtime and/or guarded by when)."),
+        new("triggers", new ListKind(TriggerFieldKind), false, "3D world trigger volumes (portals, floor pressure plates, horizontal region borders) firing events or costed travel."),
+    ]);
+
+    public static DefinitionType PlaceDoorEvent { get; } = new(
+        "place_door",
+        "Opens, closes, or toggles a sliding door in a place_mesh area, syncing both rendered mesh and Engine collision.",
+        [
+            new("door", new TextKind(), true, "The door ID in the target area's place_mesh.doors."),
+            new("action", new EnumKind(["open", "close", "toggle"]), false, "Action to perform (default toggle)."),
+            new("instant", new BooleanKind(), false, "If true, snaps immediately to the target position instead of sliding."),
+            new("area", new ReferenceKind("area"), false, "Optional target area (defaults to the current area)."),
+            EventTypes.Next,
+        ],
+        """{ "type": "event", "id": "open_gate", "kind": "place_door", "door": "portcullis", "action": "open" }""");
+
+    public static DefinitionType PlaceSwitchEvent { get; } = new(
+        "place_switch",
+        "Updates an event-addressable place_mesh face group's visibility, passability (solid/ethereal), and/or material.",
+        [
+            new("switch", new TextKind(), true, "The switch ID in the target area's place_mesh.switches."),
+            new("visible", new BooleanKind(), false, "Optional new visibility (true = shown, false = hidden)."),
+            new("solid", new BooleanKind(), false, "Optional new passability (true = solid collision, false = ethereal/passable)."),
+            new("material", new TextKind(), false, "Optional new material ID from place_mesh.materials."),
+            new("area", new ReferenceKind("area"), false, "Optional target area (defaults to the current area)."),
+            EventTypes.Next,
+        ],
+        """{ "type": "event", "id": "show_bridge", "kind": "place_switch", "switch": "magic_bridge", "visible": true, "solid": true, "material": "glow_stone" }""");
+
+    public static DefinitionType PlaceLightEvent { get; } = new(
+        "place_light",
+        "Turns a toggleable stationary point light on, off, or toggles it in a place_mesh area.",
+        [
+            new("light", new TextKind(), true, "The light ID in the target area's place_mesh.lights."),
+            new("action", new EnumKind(["on", "off", "toggle"]), false, "Action to perform (default toggle)."),
+            new("area", new ReferenceKind("area"), false, "Optional target area (defaults to the current area)."),
+            EventTypes.Next,
+        ],
+        """{ "type": "event", "id": "douse_brazier", "kind": "place_light", "light": "hall_brazier", "action": "off" }""");
+
+    public static DefinitionType TravelEvent { get; } = new(
+        "travel",
+        "Transitions the party to another area/entry with optional fictional travel time (days) and currency cost.",
+        [
+            new("area", new ReferenceKind("area"), true, "Destination area."),
+            new("entry", new TextKind(), true, "Named entry point in the destination area."),
+            new("days", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Optional fictional days elapsed during travel."),
+            new("currency", new TextKind(), false, "Optional currency ID charged for travel."),
+            new("cost", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Optional currency cost amount."),
+            new("text", new TextKind(), false, "Optional narration emitted when traveling."),
+            new("insufficient_event", new ReferenceKind("event"), false, "Optional event run instead if the party cannot afford the currency cost."),
+            EventTypes.Next,
+        ],
+        """{ "type": "event", "id": "cross_pass", "kind": "travel", "area": "valleys:east_road", "entry": "west_gate", "days": "1.5", "currency": "gold", "cost": "25" }""");
+
+    public static DefinitionType SetPlaceDoorOp { get; } = new(
+        "set_place_door",
+        "Opens, closes, or toggles a place_mesh sliding door from a script.",
+        [
+            new("door", new TextKind(), true, "Door ID."),
+            new("action", new TextKind(), false, "\"open\", \"close\", or \"toggle\" (default \"toggle\")."),
+            new("instant", new BooleanKind(), false, "Optional instant snap flag."),
+            new("area", new ReferenceKind("area"), false, "Optional area (defaults to current area)."),
+        ],
+        """{ "op": "set_place_door", "door": "portcullis", "action": "open" }""");
+
+    public static DefinitionType SetPlaceSwitchOp { get; } = new(
+        "set_place_switch",
+        "Updates a place_mesh switchable face group's visibility, passability (solid/ethereal), and/or material from a script.",
+        [
+            new("switch", new TextKind(), true, "Switch ID."),
+            new("visible", new BooleanKind(), false, "Optional visibility override."),
+            new("solid", new BooleanKind(), false, "Optional passability override (true = solid, false = ethereal)."),
+            new("material", new TextKind(), false, "Optional material ID override."),
+            new("area", new ReferenceKind("area"), false, "Optional area (defaults to current area)."),
+        ],
+        """{ "op": "set_place_switch", "switch": "bridge", "visible": true, "solid": true, "material": "glow" }""");
+
+    public static DefinitionType SetPlaceLightOp { get; } = new(
+        "set_place_light",
+        "Turns a toggleable place_mesh stationary light on, off, or toggles it from a script.",
+        [
+            new("light", new TextKind(), true, "Light ID."),
+            new("action", new TextKind(), false, "\"on\", \"off\", or \"toggle\" (default \"toggle\")."),
+            new("area", new ReferenceKind("area"), false, "Optional area (defaults to current area)."),
+        ],
+        """{ "op": "set_place_light", "light": "brazier", "action": "off" }""");
+
+    public static DefinitionType TravelOp { get; } = new(
+        "travel",
+        "Performs a costed area transition (advancing days and optionally charging currency) from a script.",
+        [
+            new("area", new ReferenceKind("area"), true, "Destination area (module:id)."),
+            new("entry", new TextKind(), true, "Entry name in destination area."),
+            new("days", new NumberKind(), false, "Optional travel time in days."),
+            new("currency", new TextKind(), false, "Optional currency ID."),
+            new("cost", new NumberKind(), false, "Optional currency cost."),
+            new("text", new TextKind(), false, "Optional narration text."),
+        ],
+        """{ "op": "travel", "area": "world:harbor", "entry": "dock", "days": 2, "currency": "gold", "cost": 20 }""");
+
+    public string Id => "place_mesh";
+
+    public string Description => "Generic 3D place_mesh renderer and spatial collision domain: multi-part static/door/switch meshes, terrain heightfield composition, stationary point lights, and 3D trigger volumes with costed travel.";
+
+    public static PlaceMeshState? Find(DomainState state) => state.Find(Section);
+
+    public static PlaceMeshState StateOf(DomainState state) => state.Get(Section);
+
+    public static bool HasPlaceMesh(Definition? area) => CompiledPlaceMesh.HasPlaceMesh(area);
+
+    /// <summary>Returns the cached compiled <see cref="CompiledPlaceMesh"/> for <paramref name="area"/>.</summary>
+    public static CompiledPlaceMesh MeshOf(CampaignRunner runner, Definition area) => runner.Continuous.PlaceMeshOf(area);
+
+    public void Register(DomainRegistration domain)
+    {
+        domain.StateSection(Section);
+        domain.SetCheck("area.place_mesh", CheckAreas);
+        domain.RendererKind(new RendererKind(
+            Kind,
+            RendererSubject.Area,
+            "Draws a multi-part 3D place_mesh (inline geometry and/or binary PRMESH02) with repeat UVs, alpha cutout/blend, emissive materials, sliding doors, switchable face groups, and stationary lights; also composes onto terrain heightfield areas."));
+        domain.ClockStep(new ClockStep(ClockPhase.Movement, "place_mesh.doors", RunDoorsClockStep));
+
+        domain.Kind(new DefinitionKind("event", PlaceDoorEvent, RunPlaceDoorEvent));
+        domain.Kind(new DefinitionKind("event", PlaceSwitchEvent, RunPlaceSwitchEvent));
+        domain.Kind(new DefinitionKind("event", PlaceLightEvent, RunPlaceLightEvent));
+        domain.Kind(new DefinitionKind("event", TravelEvent, RunTravelEvent));
+
+        domain.ScriptOperation(new ScriptOperation(SetPlaceDoorOp, ApplySetPlaceDoorScript));
+        domain.ScriptOperation(new ScriptOperation(SetPlaceSwitchOp, ApplySetPlaceSwitchScript));
+        domain.ScriptOperation(new ScriptOperation(SetPlaceLightOp, ApplySetPlaceLightScript));
+        domain.ScriptOperation(new ScriptOperation(TravelOp, ApplyTravelScript));
+
+        domain.Command(new PlaceDoorCommand());
+        domain.Command(new PlaceSwitchCommand());
+        domain.Command(new PlaceLightCommand());
+        domain.Command(new PlaceInspectCommand());
+
+        domain.Fact("place_door", "A place_mesh sliding door opened, closed, or toggled.");
+        domain.Fact("place_switch", "A place_mesh switchable face group changed visibility, passability, or material.");
+        domain.Fact("place_light", "A place_mesh stationary point light turned on or off.");
+        domain.Fact("travel", "The party completed a costed area transition.");
+    }
+
+    /// <summary>Returns active stationary point lights for <paramref name="area"/> in Engine world coordinates.</summary>
+    public static IReadOnlyList<AreaPointLight> ActiveLights(CampaignRunner runner, Definition area)
+    {
+        if (!HasPlaceMesh(area))
+        {
+            return [];
+        }
+
+        CompiledPlaceMesh mesh = runner.Continuous.PlaceMeshOf(area);
+        if (mesh.Lights.Count == 0)
+        {
+            return [];
+        }
+
+        PlaceMeshAreaState? areaState = Find(runner.State.Domains)?.FindArea(area.QualifiedId);
+        List<AreaPointLight> active = [];
+        foreach (PlaceLightDef light in mesh.Lights)
+        {
+            bool enabled = areaState is not null && areaState.Lights.TryGetValue(light.Id, out bool overrideOn)
+                ? overrideOn
+                : light.StartsOn;
+            if (!enabled)
+            {
+                continue;
+            }
+
+            if (light.WhenPath is not null && !runner.IsTrue(area, light.WhenPath))
+            {
+                continue;
+            }
+
+            // Tales (X east, Y south, Z up) -> Engine (X, Y=Z, Z=Y)
+            Vector3 enginePos = new((float)light.PositionTales.X, (float)light.PositionTales.Z, (float)light.PositionTales.Y);
+            active.Add(new AreaPointLight(light.Id, enginePos, light.Color, light.Intensity, light.Range));
+        }
+
+        return active;
+    }
+
+    /// <summary>Sets or toggles a sliding door's target state, bumping collision/visual revisions.</summary>
+    public static bool SetDoor(
+        CampaignRunner runner,
+        Definition area,
+        string doorId,
+        string action,
+        bool instant,
+        List<PlayFact> facts)
+    {
+        if (!HasPlaceMesh(area))
+        {
+            return false;
+        }
+
+        CompiledPlaceMesh mesh = runner.Continuous.PlaceMeshOf(area);
+        if (!mesh.Doors.TryGetValue(doorId, out PlaceDoorDef? def))
+        {
+            return false;
+        }
+
+        PlaceMeshAreaState areaState = StateOf(runner.State.Domains).Area(area.QualifiedId);
+        if (!areaState.Doors.TryGetValue(doorId, out PlaceDoorState? live))
+        {
+            live = new PlaceDoorState
+            {
+                TargetOpen = def.StartsOpen,
+                Progress = def.StartsOpen ? 1.0 : 0.0,
+            };
+            areaState.Doors[doorId] = live;
+        }
+
+        bool nextTarget = action.ToLowerInvariant() switch
+        {
+            "open" => true,
+            "close" => false,
+            _ => !live.TargetOpen,
+        };
+        live.TargetOpen = nextTarget;
+        if (instant || def.DurationMs <= 0)
+        {
+            live.Progress = nextTarget ? 1.0 : 0.0;
+            live.LastStepProgressDelta = 0;
+            live.LastStepSeconds = 0;
+            live.AutoCloseAtMs = nextTarget && def.AutoCloseMs > 0
+                ? runner.State.Clock.ElapsedMs + def.AutoCloseMs
+                : null;
+            areaState.DirtyCollisionDoors.Add(doorId);
+            areaState.CollisionRevision++;
+            areaState.VisualRevision++;
+        }
+        else
+        {
+            live.AutoCloseAtMs = null;
+            areaState.VisualRevision++;
+        }
+
+        facts.Add(new PlaceDoorFact(area.QualifiedId, doorId, live.TargetOpen, live.Progress));
+        return true;
+    }
+
+    /// <summary>Updates a switchable face group's visibility, passability (solid/ethereal), and/or material.</summary>
+    public static bool SetSwitch(
+        CampaignRunner runner,
+        Definition area,
+        string switchId,
+        bool? visible,
+        bool? solid,
+        string? material,
+        List<PlayFact> facts)
+    {
+        if (!HasPlaceMesh(area))
+        {
+            return false;
+        }
+
+        CompiledPlaceMesh mesh = runner.Continuous.PlaceMeshOf(area);
+        if (!mesh.Switches.ContainsKey(switchId) && !mesh.Parts.Any(p => string.Equals(p.SwitchId, switchId, StringComparison.Ordinal)))
+        {
+            return false;
+        }
+
+        PlaceMeshAreaState areaState = StateOf(runner.State.Domains).Area(area.QualifiedId);
+        if (!areaState.Switches.TryGetValue(switchId, out PlaceSwitchState? live))
+        {
+            live = new PlaceSwitchState();
+            areaState.Switches[switchId] = live;
+        }
+
+        bool collisionChanged = false;
+        if (visible is bool v)
+        {
+            live.Hidden = !v;
+        }
+
+        if (solid is bool s)
+        {
+            bool nextEthereal = !s;
+            if (live.Ethereal != nextEthereal)
+            {
+                live.Ethereal = nextEthereal;
+                collisionChanged = true;
+            }
+        }
+
+        if (material is not null)
+        {
+            live.Material = material;
+        }
+
+        if (collisionChanged)
+        {
+            areaState.DirtyCollisionSwitches.Add(switchId);
+            areaState.CollisionRevision++;
+        }
+
+        areaState.VisualRevision++;
+        facts.Add(new PlaceSwitchFact(area.QualifiedId, switchId, visible, solid, material));
+        return true;
+    }
+
+    /// <summary>Turns a stationary point light on, off, or toggles it.</summary>
+    public static bool SetLight(
+        CampaignRunner runner,
+        Definition area,
+        string lightId,
+        string action,
+        List<PlayFact> facts)
+    {
+        if (!HasPlaceMesh(area))
+        {
+            return false;
+        }
+
+        CompiledPlaceMesh mesh = runner.Continuous.PlaceMeshOf(area);
+        PlaceLightDef? def = mesh.Lights.FirstOrDefault(l => string.Equals(l.Id, lightId, StringComparison.Ordinal));
+        if (def is null)
+        {
+            return false;
+        }
+
+        PlaceMeshAreaState areaState = StateOf(runner.State.Domains).Area(area.QualifiedId);
+        bool current = areaState.Lights.TryGetValue(lightId, out bool ov) ? ov : def.StartsOn;
+        bool next = action.ToLowerInvariant() switch
+        {
+            "on" => true,
+            "off" => false,
+            _ => !current,
+        };
+        areaState.Lights[lightId] = next;
+        areaState.VisualRevision++;
+        facts.Add(new PlaceLightFact(area.QualifiedId, lightId, next));
+        return true;
+    }
+
+    /// <summary>
+    /// Syncs any dirty door/switch collision parts into the live Engine <see cref="ISpatialSession"/>
+    /// via <see cref="ISpatialSession.ApplyCollisionResidency"/> and returns active moving door
+    /// <see cref="SpatialMovingMesh"/> descriptors for the current step.
+    /// </summary>
+    internal static void SyncDynamicCollision(
+        CampaignRunner runner,
+        Definition area,
+        ISpatialSession session,
+        ref long syncedRevision,
+        out IReadOnlyList<SpatialMovingMesh> movingMeshes)
+    {
+        movingMeshes = [];
+        if (!HasPlaceMesh(area))
+        {
+            return;
+        }
+
+        PlaceMeshAreaState? areaState = Find(runner.State.Domains)?.FindArea(area.QualifiedId);
+        if (areaState is null)
+        {
+            return;
+        }
+
+        CompiledPlaceMesh mesh = runner.Continuous.PlaceMeshOf(area);
+
+        // Push atomic residency upserts/removals whenever any door or switch changed since last sync.
+        if (areaState.CollisionRevision != syncedRevision
+            && (areaState.DirtyCollisionDoors.Count > 0 || areaState.DirtyCollisionSwitches.Count > 0))
+        {
+            List<SpatialVec3> verts = [];
+            List<SpatialTriangle> tris = [];
+            List<SpatialCollisionPart> upserts = [];
+            List<ulong> removals = [];
+
+            foreach (CompiledPlaceMeshPart part in mesh.Parts)
+            {
+                bool doorDirty = part.DoorId is not null && areaState.DirtyCollisionDoors.Contains(part.DoorId);
+                bool switchDirty = part.SwitchId is not null && areaState.DirtyCollisionSwitches.Contains(part.SwitchId);
+                if (!doorDirty && !switchDirty)
+                {
+                    continue;
+                }
+
+                if (!mesh.IsPartSolid(part, areaState))
+                {
+                    removals.Add(part.CollisionPartId);
+                }
+                else
+                {
+                    double offsetFactor = mesh.DoorOffsetFactor(part, areaState);
+                    Vector3[] positions = part.DisplacedPositions(offsetFactor);
+                    CompiledPlaceMesh.EmitCollisionPart(part, positions, verts, tris, upserts);
+                }
+            }
+
+            if (upserts.Count > 0 || removals.Count > 0)
+            {
+                session.ApplyCollisionResidency(new SpatialCollisionResidency(verts, tris, upserts, removals));
+            }
+
+            areaState.DirtyCollisionDoors.Clear();
+            areaState.DirtyCollisionSwitches.Clear();
+            syncedRevision = areaState.CollisionRevision;
+        }
+
+        // Collect active moving door instances for Engine CharacterMeshInstance carry/support.
+        List<SpatialMovingMesh>? moving = null;
+        foreach (CompiledPlaceMeshPart part in mesh.Parts)
+        {
+            if (part.DoorId is null || !mesh.IsPartSolid(part, areaState))
+            {
+                continue;
+            }
+
+            if (!areaState.Doors.TryGetValue(part.DoorId, out PlaceDoorState? live)
+                || Math.Abs(live.LastStepProgressDelta) < 1e-7
+                || live.LastStepSeconds <= 0)
+            {
+                continue;
+            }
+
+            double deltaFactor = part.RestOpen ? -live.LastStepProgressDelta : live.LastStepProgressDelta;
+            Vector3 velocity = part.AverageTravel() * (float)(deltaFactor / live.LastStepSeconds);
+            if (velocity.LengthSquared() < 1e-8f)
+            {
+                continue;
+            }
+
+            moving ??= [];
+            moving.Add(new SpatialMovingMesh(
+                part.CollisionPartId,
+                part.CollisionPartId,
+                new SpatialVec3(velocity.X, velocity.Y, velocity.Z)));
+        }
+
+        if (moving is not null)
+        {
+            movingMeshes = moving;
+        }
+    }
+
+    /// <summary>Evaluates 3D world trigger volumes (portals, pressure plates, horizontal region borders) on entry.</summary>
+    internal static void EvaluateTriggers(
+        CampaignRunner runner,
+        Definition area,
+        WorldPose pose,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        if (!HasPlaceMesh(area))
+        {
+            return;
+        }
+
+        CompiledPlaceMesh mesh = runner.Continuous.PlaceMeshOf(area);
+        if (mesh.Triggers.Count == 0)
+        {
+            return;
+        }
+
+        ContinuousAreaConfig? contConfig = ContinuousAreaConfig.IsContinuous(area)
+            ? runner.Continuous.ConfigOf(area)
+            : null;
+        double bodyHeight = contConfig?.BodyHeight ?? 1.8;
+        SpatialVec3 bMin = contConfig?.BoundsMin ?? mesh.BoundsMin;
+        SpatialVec3 bMax = contConfig?.BoundsMax ?? mesh.BoundsMax;
+
+        PlaceMeshAreaState areaState = StateOf(runner.State.Domains).Area(area.QualifiedId);
+
+        foreach (PlaceTriggerDef trigger in mesh.Triggers)
+        {
+            if (trigger.Once && areaState.FiredTriggers.Contains(trigger.Id))
+            {
+                continue;
+            }
+
+            bool inside = IsInsideTrigger(trigger, pose.Point, bodyHeight, bMin, bMax);
+            bool wasInside = areaState.InsideTriggers.Contains(trigger.Id);
+            if (!inside)
+            {
+                areaState.InsideTriggers.Remove(trigger.Id);
+                continue;
+            }
+
+            if (wasInside)
+            {
+                continue;
+            }
+
+            if (trigger.WhenPath is not null && !runner.IsTrue(area, trigger.WhenPath))
+            {
+                continue;
+            }
+
+            areaState.InsideTriggers.Add(trigger.Id);
+            if (trigger.Once)
+            {
+                areaState.FiredTriggers.Add(trigger.Id);
+            }
+
+            if (trigger.Travel is PlaceTravelDef travel)
+            {
+                bool moved = ExecuteTravel(runner, area, travel, dice, facts);
+                if (moved)
+                {
+                    // Party transitioned to a new area; clear transient inside flags for the old area and stop.
+                    areaState.InsideTriggers.Clear();
+                    return;
+                }
+            }
+
+            if (trigger.EventPath is not null && runner.Rules.References.TryGetValue((area, trigger.EventPath), out Definition? evt))
+            {
+                runner.Chain.Run(evt, dice, facts);
+                if (runner.State.Area != area)
+                {
+                    areaState.InsideTriggers.Clear();
+                    return;
+                }
+            }
+        }
+    }
+
+    internal static bool ExecuteTravel(
+        CampaignRunner runner,
+        Definition owner,
+        PlaceTravelDef travel,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        Definition destArea = runner.Rules.Reference(owner, travel.AreaPath);
+        decimal days = travel.DaysExprPath is not null
+            ? Math.Max(0, runner.Evaluate(owner, travel.DaysExprPath, dice).Number)
+            : Math.Max(0, travel.DaysConst);
+        decimal cost = travel.CostExprPath is not null
+            ? Math.Max(0, runner.Evaluate(owner, travel.CostExprPath, dice).Number)
+            : Math.Max(0, travel.CostConst);
+
+        return ExecuteTravelCore(runner, destArea, travel.Entry, days, travel.Currency, cost, travel.Text,
+            travel.InsufficientEventPath is not null && runner.Rules.References.TryGetValue((owner, travel.InsufficientEventPath), out Definition? insEvt) ? insEvt : null,
+            dice, facts);
+    }
+
+    internal static bool ExecuteTravelCore(
+        CampaignRunner runner,
+        Definition destArea,
+        string entryName,
+        decimal days,
+        string? currency,
+        decimal cost,
+        string? text,
+        Definition? insufficientEvent,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        CampaignState state = runner.State;
+        if (!string.IsNullOrEmpty(currency) && cost > 0)
+        {
+            if (!CurrencyLedger.CanPay(state.Party, currency, cost, runner.Rules.CurrencyExchange))
+            {
+                if (insufficientEvent is not null)
+                {
+                    runner.Chain.Run(insufficientEvent, dice, facts);
+                }
+                else
+                {
+                    facts.Add(new TextFact(string.Create(CultureInfo.InvariantCulture, $"You need {cost:0.##} {currency} to travel there.")));
+                }
+
+                return false;
+            }
+
+            CurrencyLedger.Pay(state.Party, currency, cost, runner.Rules.CurrencyExchange);
+        }
+
+        if (days > 0)
+        {
+            state.ElapsedDays = checked(state.ElapsedDays + days);
+        }
+
+        Definition previousArea = state.Area;
+        if (!string.IsNullOrEmpty(text))
+        {
+            facts.Add(new TextFact(text));
+        }
+
+        runner.ClearPresentation();
+        JsonElement entryJson = destArea.Json.GetProperty("entries").GetProperty(entryName);
+        GridExploration.PlaceAt(state, destArea, entryJson);
+        runner.Actors.SnapScheduled(state.Area);
+        facts.Add(new PlaceTravelFact(previousArea.QualifiedId, destArea.QualifiedId, entryName, days, currency, cost));
+        facts.Add(new ArrivedFact(destArea.Name, state.X, state.Y, state.Facing));
+        runner.SyncTactics(dice, facts);
+        return true;
+    }
+
+    private static bool IsInsideTrigger(
+        PlaceTriggerDef trigger,
+        WorldPoint feet,
+        double bodyHeight,
+        SpatialVec3 boundsMin,
+        SpatialVec3 boundsMax)
+    {
+        if (string.Equals(trigger.Kind, "border", StringComparison.Ordinal))
+        {
+            double m = Math.Max(0.05, trigger.BorderMargin);
+            return trigger.BorderEdge switch
+            {
+                Facing.North => feet.Y <= boundsMin.Y + m,
+                Facing.South => feet.Y >= boundsMax.Y - m,
+                Facing.West => feet.X <= boundsMin.X + m,
+                Facing.East => feet.X >= boundsMax.X - m,
+                _ => false,
+            };
+        }
+
+        if (trigger.MinTales is not SpatialVec3 min || trigger.MaxTales is not SpatialVec3 max)
+        {
+            return false;
+        }
+
+        bool horiz = feet.X >= min.X && feet.X <= max.X && feet.Y >= min.Y && feet.Y <= max.Y;
+        if (!horiz)
+        {
+            return false;
+        }
+
+        // Overlap vertical body span [feet.Z, feet.Z + bodyHeight] with [min.Z, max.Z].
+        return feet.Z <= max.Z && (feet.Z + bodyHeight) >= min.Z;
+    }
+
+    private static void RunDoorsClockStep(DomainContext context, ClockTick tick)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        CampaignRunner runner = campaign.Runner;
+        Definition area = runner.State.Area;
+        if (!HasPlaceMesh(area))
+        {
+            return;
+        }
+
+        PlaceMeshAreaState? areaState = Find(runner.State.Domains)?.FindArea(area.QualifiedId);
+        if (areaState is null || areaState.Doors.Count == 0)
+        {
+            return;
+        }
+
+        CompiledPlaceMesh mesh = runner.Continuous.PlaceMeshOf(area);
+        double dtSeconds = tick.StepMs / 1000.0;
+        long nowMs = runner.State.Clock.ElapsedMs;
+
+        foreach ((string doorId, PlaceDoorState live) in areaState.Doors)
+        {
+            live.LastStepProgressDelta = 0;
+            live.LastStepSeconds = dtSeconds;
+            if (!mesh.Doors.TryGetValue(doorId, out PlaceDoorDef? def))
+            {
+                continue;
+            }
+
+            if (live.TargetOpen && live.Progress >= 1.0 && live.AutoCloseAtMs is long closeAt && nowMs >= closeAt)
+            {
+                live.TargetOpen = false;
+                live.AutoCloseAtMs = null;
+            }
+
+            double target = live.TargetOpen ? 1.0 : 0.0;
+            if (Math.Abs(live.Progress - target) < 1e-6)
+            {
+                live.Progress = target;
+                continue;
+            }
+
+            double before = live.Progress;
+            double delta = def.DurationMs <= 0 ? 1.0 : (double)tick.StepMs / def.DurationMs;
+            live.Progress = target > live.Progress
+                ? Math.Min(1.0, live.Progress + delta)
+                : Math.Max(0.0, live.Progress - delta);
+            live.LastStepProgressDelta = live.Progress - before;
+            if (live.TargetOpen && live.Progress >= 1.0 && def.AutoCloseMs > 0)
+            {
+                live.AutoCloseAtMs = nowMs + def.AutoCloseMs;
+            }
+
+            areaState.DirtyCollisionDoors.Add(doorId);
+            areaState.CollisionRevision++;
+            areaState.VisualRevision++;
+        }
+    }
+
+    private static IDefinition? RunPlaceDoorEvent(DomainContext context, IDefinition definition)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition evt = (Definition)definition;
+        Definition targetArea = evt.Json.TryGetProperty("area", out _)
+            ? campaign.Rules.Reference(evt, "$.area")
+            : campaign.Campaign.Area;
+        string doorId = evt.Json.GetProperty("door").GetString()!;
+        string action = evt.Json.TryGetProperty("action", out JsonElement aEl) ? aEl.GetString()! : "toggle";
+        bool instant = evt.Json.TryGetProperty("instant", out JsonElement iEl) && iEl.GetBoolean();
+        SetDoor(campaign.Runner, targetArea, doorId, action, instant, campaign.FactSink);
+        return evt.Json.TryGetProperty("next", out _) ? campaign.Rules.Reference(evt, "$.next") : null;
+    }
+
+    private static IDefinition? RunPlaceSwitchEvent(DomainContext context, IDefinition definition)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition evt = (Definition)definition;
+        Definition targetArea = evt.Json.TryGetProperty("area", out _)
+            ? campaign.Rules.Reference(evt, "$.area")
+            : campaign.Campaign.Area;
+        string switchId = evt.Json.GetProperty("switch").GetString()!;
+        bool? visible = evt.Json.TryGetProperty("visible", out JsonElement vEl) ? vEl.GetBoolean() : null;
+        bool? solid = evt.Json.TryGetProperty("solid", out JsonElement sEl) ? sEl.GetBoolean() : null;
+        string? material = evt.Json.TryGetProperty("material", out JsonElement mEl) ? mEl.GetString() : null;
+        SetSwitch(campaign.Runner, targetArea, switchId, visible, solid, material, campaign.FactSink);
+        return evt.Json.TryGetProperty("next", out _) ? campaign.Rules.Reference(evt, "$.next") : null;
+    }
+
+    private static IDefinition? RunPlaceLightEvent(DomainContext context, IDefinition definition)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition evt = (Definition)definition;
+        Definition targetArea = evt.Json.TryGetProperty("area", out _)
+            ? campaign.Rules.Reference(evt, "$.area")
+            : campaign.Campaign.Area;
+        string lightId = evt.Json.GetProperty("light").GetString()!;
+        string action = evt.Json.TryGetProperty("action", out JsonElement aEl) ? aEl.GetString()! : "toggle";
+        SetLight(campaign.Runner, targetArea, lightId, action, campaign.FactSink);
+        return evt.Json.TryGetProperty("next", out _) ? campaign.Rules.Reference(evt, "$.next") : null;
+    }
+
+    private static IDefinition? RunTravelEvent(DomainContext context, IDefinition definition)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition evt = (Definition)definition;
+        JsonElement json = evt.Json;
+        string entry = json.GetProperty("entry").GetString()!;
+        PlaceTravelDef travel = new(
+            AreaPath: "$.area",
+            Entry: entry,
+            DaysExprPath: json.TryGetProperty("days", out _) ? "$.days" : null,
+            DaysConst: 0,
+            Currency: json.TryGetProperty("currency", out JsonElement curEl) ? curEl.GetString() : null,
+            CostExprPath: json.TryGetProperty("cost", out _) ? "$.cost" : null,
+            CostConst: 0,
+            Text: json.TryGetProperty("text", out JsonElement tEl) ? tEl.GetString() : null,
+            InsufficientEventPath: json.TryGetProperty("insufficient_event", out _) ? "$.insufficient_event" : null);
+        bool moved = ExecuteTravel(campaign.Runner, evt, travel, campaign.Dice!, campaign.FactSink);
+        return moved && json.TryGetProperty("next", out _) ? campaign.Rules.Reference(evt, "$.next") : null;
+    }
+
+    private static void ApplySetPlaceDoorScript(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = ResolveScriptArea(campaign, json);
+        string doorId = RequireText(json, "door");
+        string action = json.TryGetProperty("action", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String ? aEl.GetString()! : "toggle";
+        bool instant = json.TryGetProperty("instant", out JsonElement iEl) && iEl.ValueKind == JsonValueKind.True;
+        if (!SetDoor(campaign.Runner, area, doorId, action, instant, campaign.FactSink))
+        {
+            throw new ScriptRefusedException($"Area '{area.QualifiedId}' has no place_mesh door '{doorId}'.");
+        }
+    }
+
+    private static void ApplySetPlaceSwitchScript(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = ResolveScriptArea(campaign, json);
+        string switchId = RequireText(json, "switch");
+        bool? visible = json.TryGetProperty("visible", out JsonElement vEl) && vEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? vEl.GetBoolean() : null;
+        bool? solid = json.TryGetProperty("solid", out JsonElement sEl) && sEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? sEl.GetBoolean() : null;
+        string? material = json.TryGetProperty("material", out JsonElement mEl) && mEl.ValueKind == JsonValueKind.String ? mEl.GetString() : null;
+        if (!SetSwitch(campaign.Runner, area, switchId, visible, solid, material, campaign.FactSink))
+        {
+            throw new ScriptRefusedException($"Area '{area.QualifiedId}' has no place_mesh switch '{switchId}'.");
+        }
+    }
+
+    private static void ApplySetPlaceLightScript(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = ResolveScriptArea(campaign, json);
+        string lightId = RequireText(json, "light");
+        string action = json.TryGetProperty("action", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String ? aEl.GetString()! : "toggle";
+        if (!SetLight(campaign.Runner, area, lightId, action, campaign.FactSink))
+        {
+            throw new ScriptRefusedException($"Area '{area.QualifiedId}' has no place_mesh light '{lightId}'.");
+        }
+    }
+
+    private static void ApplyTravelScript(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        string areaId = RequireText(json, "area");
+        Definition destArea = campaign.Rules.Find(DefinitionTypes.Area, areaId, out _)
+            ?? throw new ScriptValueException($"travel names area \"{areaId}\", which isn't a loaded area.");
+        string entry = RequireText(json, "entry");
+        decimal days = json.TryGetProperty("days", out JsonElement dEl) && dEl.TryGetDecimal(out decimal d) ? d : 0;
+        string? currency = json.TryGetProperty("currency", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.String ? cEl.GetString() : null;
+        decimal cost = json.TryGetProperty("cost", out JsonElement costEl) && costEl.TryGetDecimal(out decimal cv) ? cv : 0;
+        string? text = json.TryGetProperty("text", out JsonElement tEl) && tEl.ValueKind == JsonValueKind.String ? tEl.GetString() : null;
+        if (!ExecuteTravelCore(campaign.Runner, destArea, entry, days, currency, cost, text, null, campaign.Dice!, campaign.FactSink))
+        {
+            throw new ScriptRefusedException("Cannot afford travel cost.");
+        }
+    }
+
+    private static Definition ResolveScriptArea(CampaignContext campaign, JsonElement json)
+    {
+        if (json.TryGetProperty("area", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String)
+        {
+            string id = aEl.GetString()!;
+            return campaign.Rules.Find(DefinitionTypes.Area, id, out _)
+                ?? throw new ScriptValueException($"area \"{id}\" is not a loaded area.");
+        }
+
+        return campaign.Campaign.Area;
+    }
+
+    private static string RequireText(JsonElement json, string field) =>
+        json.TryGetProperty(field, out JsonElement value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()!
+            : throw new ScriptValueException($"the operation needs {field}, as text");
+
+    private static void CheckAreas(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
+    {
+        RuleSet? rules = definitions as RuleSet;
+        foreach (Definition area in definitions.OfType("area").Cast<Definition>())
+        {
+            bool explicitRenderer = area.Json.TryGetProperty("renderer", out JsonElement rendererEl) && rendererEl.GetString() == Kind;
+            bool hasBlock = area.Json.TryGetProperty("place_mesh", out JsonElement pm);
+            if (!explicitRenderer && !hasBlock)
+            {
+                continue;
+            }
+
+            void Problem(string path, string message)
+            {
+                (string module, string file, string jsonPath) = area.DiagnosticLocation(path);
+                report(new ModuleDiagnostic("area.place_mesh", message, module, file, jsonPath));
+            }
+
+            if (explicitRenderer && !hasBlock)
+            {
+                Problem("$.renderer", "The place_mesh renderer draws from \"place_mesh\", and this area has none.");
+                continue;
+            }
+
+            if (pm.TryGetProperty("eye_height", out JsonElement ehEl) && ehEl.GetDouble() <= 0)
+            {
+                Problem("$.place_mesh.eye_height", "eye_height must be > 0.");
+            }
+
+            HashSet<string> materialIds = new(StringComparer.Ordinal);
+            int materialCount = 0;
+            if (pm.TryGetProperty("materials", out JsonElement matsEl))
+            {
+                int i = 0;
+                foreach (JsonElement m in matsEl.EnumerateArray())
+                {
+                    string id = m.GetProperty("id").GetString()!;
+                    if (!materialIds.Add(id))
+                    {
+                        Problem($"$.place_mesh.materials[{i}].id", $"Duplicate material ID '{id}'.");
+                    }
+
+                    if (m.TryGetProperty("roughness", out JsonElement rEl) && (rEl.GetDouble() < 0 || rEl.GetDouble() > 1))
+                    {
+                        Problem($"$.place_mesh.materials[{i}].roughness", "roughness must be in [0, 1].");
+                    }
+
+                    if (m.TryGetProperty("color", out JsonElement cEl) && !AreaTerrain.TryParseColor(cEl.GetString(), out _, out _, out _))
+                    {
+                        Problem($"$.place_mesh.materials[{i}].color", $"'{cEl.GetString()}' is not a valid hex color (#rgb or #rrggbb).");
+                    }
+
+                    if (m.TryGetProperty("emissive_color", out JsonElement ecEl) && !AreaTerrain.TryParseColor(ecEl.GetString(), out _, out _, out _))
+                    {
+                        Problem($"$.place_mesh.materials[{i}].emissive_color", $"'{ecEl.GetString()}' is not a valid hex color (#rgb or #rrggbb).");
+                    }
+
+                    i++;
+                }
+
+                materialCount = i;
+            }
+
+            HashSet<string> doorIds = new(StringComparer.Ordinal);
+            if (pm.TryGetProperty("doors", out JsonElement doorsEl))
+            {
+                int i = 0;
+                foreach (JsonElement d in doorsEl.EnumerateArray())
+                {
+                    string id = d.GetProperty("id").GetString()!;
+                    if (!doorIds.Add(id))
+                    {
+                        Problem($"$.place_mesh.doors[{i}].id", $"Duplicate door ID '{id}'.");
+                    }
+
+                    if (d.TryGetProperty("duration_ms", out JsonElement durEl) && durEl.GetInt32() < 0)
+                    {
+                        Problem($"$.place_mesh.doors[{i}].duration_ms", "duration_ms must be >= 0.");
+                    }
+
+                    i++;
+                }
+            }
+
+            HashSet<string> switchIds = new(StringComparer.Ordinal);
+            if (pm.TryGetProperty("switches", out JsonElement switchesEl))
+            {
+                int i = 0;
+                foreach (JsonElement s in switchesEl.EnumerateArray())
+                {
+                    string id = s.GetProperty("id").GetString()!;
+                    if (!switchIds.Add(id))
+                    {
+                        Problem($"$.place_mesh.switches[{i}].id", $"Duplicate switch ID '{id}'.");
+                    }
+
+                    if (s.TryGetProperty("material", out JsonElement smEl) && materialCount > 0 && !materialIds.Contains(smEl.GetString()!))
+                    {
+                        Problem($"$.place_mesh.switches[{i}].material", $"Unknown material '{smEl.GetString()}'.");
+                    }
+
+                    i++;
+                }
+            }
+
+            HashSet<string> lightIds = new(StringComparer.Ordinal);
+            if (pm.TryGetProperty("lights", out JsonElement lightsEl))
+            {
+                int i = 0;
+                foreach (JsonElement l in lightsEl.EnumerateArray())
+                {
+                    string id = l.GetProperty("id").GetString()!;
+                    if (!lightIds.Add(id))
+                    {
+                        Problem($"$.place_mesh.lights[{i}].id", $"Duplicate light ID '{id}'.");
+                    }
+
+                    if (l.TryGetProperty("intensity", out JsonElement inEl) && inEl.GetDouble() <= 0)
+                    {
+                        Problem($"$.place_mesh.lights[{i}].intensity", "intensity must be > 0.");
+                    }
+
+                    if (l.TryGetProperty("range", out JsonElement rgEl) && rgEl.GetDouble() <= 0)
+                    {
+                        Problem($"$.place_mesh.lights[{i}].range", "range must be > 0.");
+                    }
+
+                    if (l.TryGetProperty("color", out JsonElement cEl) && !AreaTerrain.TryParseColor(cEl.GetString(), out _, out _, out _))
+                    {
+                        Problem($"$.place_mesh.lights[{i}].color", $"'{cEl.GetString()}' is not a valid hex color (#rgb or #rrggbb).");
+                    }
+
+                    i++;
+                }
+            }
+
+            if (pm.TryGetProperty("triggers", out JsonElement triggersEl))
+            {
+                HashSet<string> triggerIds = new(StringComparer.Ordinal);
+                int i = 0;
+                foreach (JsonElement t in triggersEl.EnumerateArray())
+                {
+                    string path = $"$.place_mesh.triggers[{i}]";
+                    string id = t.GetProperty("id").GetString()!;
+                    if (!triggerIds.Add(id))
+                    {
+                        Problem($"{path}.id", $"Duplicate trigger ID '{id}'.");
+                    }
+
+                    string kind = t.GetProperty("kind").GetString()!;
+                    if (kind == "border")
+                    {
+                        if (!t.TryGetProperty("edge", out _))
+                        {
+                            Problem(path, "border trigger requires \"edge\" (north, south, east, or west).");
+                        }
+                    }
+                    else
+                    {
+                        if (!t.TryGetProperty("min", out JsonElement minEl) || !t.TryGetProperty("max", out JsonElement maxEl))
+                        {
+                            Problem(path, $"{kind} trigger requires both \"min\" and \"max\" 3D bounds.");
+                        }
+                        else if (minEl[0].GetDouble() > maxEl[0].GetDouble()
+                            || minEl[1].GetDouble() > maxEl[1].GetDouble()
+                            || minEl[2].GetDouble() > maxEl[2].GetDouble())
+                        {
+                            Problem($"{path}.max", "Trigger max must be >= min on all three axes.");
+                        }
+                    }
+
+                    if (!t.TryGetProperty("event", out _) && !t.TryGetProperty("travel", out _))
+                    {
+                        Problem(path, "Trigger must declare \"event\" and/or \"travel\".");
+                    }
+
+                    if (t.TryGetProperty("travel", out JsonElement trEl) && rules is not null)
+                    {
+                        string areaPath = $"{path}.travel.area";
+                        if (rules.References.TryGetValue((area, areaPath), out Definition? destArea))
+                        {
+                            string entry = trEl.GetProperty("entry").GetString()!;
+                            if (!destArea.Json.TryGetProperty("entries", out JsonElement entries) || !entries.TryGetProperty(entry, out _))
+                            {
+                                Problem($"{path}.travel.entry", $"Destination area '{destArea.QualifiedId}' has no entry named '{entry}'.");
+                            }
+                        }
+                    }
+
+                    i++;
+                }
+            }
+
+            // Validate binary PRMESH02 material group bounds if loaded.
+            if (rules is not null)
+            {
+                void CheckBinary(string keyPath)
+                {
+                    if (!rules.ModuleRules.PlaceMeshes.TryGetValue((area, keyPath), out PlaceMeshBinary? bin))
+                    {
+                        return;
+                    }
+
+                    int effectiveMats = Math.Max(1, materialCount);
+                    foreach (PlaceMeshBinaryPart part in bin.Parts)
+                    {
+                        foreach (PlaceMeshBinaryGroup group in part.Groups)
+                        {
+                            if (group.Material < 0 || group.Material >= effectiveMats)
+                            {
+                                Problem(keyPath, $"Binary mesh references material {group.Material}, but place_mesh.materials declares {materialCount}.");
+                                return;
+                            }
+                        }
+                    }
+                }
+
+                CheckBinary("$.place_mesh.mesh");
+                if (pm.TryGetProperty("objects", out JsonElement objectsEl))
+                {
+                    int objIdx = 0;
+                    foreach (JsonElement obj in objectsEl.EnumerateArray())
+                    {
+                        if (obj.TryGetProperty("scale", out JsonElement scEl) && scEl.GetDouble() <= 0)
+                        {
+                            Problem($"$.place_mesh.objects[{objIdx}].scale", "scale must be > 0.");
+                        }
+
+                        CheckBinary($"$.place_mesh.objects[{objIdx}].mesh");
+                        objIdx++;
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- Commands ----
+
+    private sealed class PlaceDoorCommand : Command<(string DoorId, string Action, bool Instant)>
+    {
+        public override string Verb => "door";
+
+        public override IReadOnlyList<string> Syntax => ["door <id> [open|close|toggle] [instant]"];
+
+        public override string Description => "Open, close, or toggle a sliding door in a place_mesh area.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string DoorId, string Action, bool Instant) parsed)
+        {
+            parsed = default;
+            if (words.Count is < 2 or > 4 || !string.Equals(words[0], "door", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (!HasPlaceMesh(campaign.Campaign.Area))
+            {
+                return false;
+            }
+
+            string doorId = words[1];
+            string action = words.Count >= 3 ? words[2].ToLowerInvariant() : "toggle";
+            bool instant = false;
+            if (action == "instant")
+            {
+                action = "toggle";
+                instant = true;
+            }
+            else if (action is not ("open" or "close" or "toggle"))
+            {
+                return false;
+            }
+
+            if (words.Count == 4)
+            {
+                if (!string.Equals(words[3], "instant", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                instant = true;
+            }
+
+            parsed = (doorId, action, instant);
+            return true;
+        }
+
+        public override void Run(DomainContext context, (string DoorId, string Action, bool Instant) input)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (!SetDoor(campaign.Runner, campaign.Campaign.Area, input.DoorId, input.Action, input.Instant, campaign.FactSink))
+            {
+                context.Emit(new RefusedFact($"No place_mesh door named '{input.DoorId}' in this area."));
+            }
+        }
+    }
+
+    private sealed class PlaceSwitchCommand : Command<(string SwitchId, bool? Visible, bool? Solid, string? Material)>
+    {
+        public override string Verb => "switch";
+
+        public override IReadOnlyList<string> Syntax => ["switch <id> [show|hide|solid|ethereal|material <mat>]"];
+
+        public override string Description => "Toggle visibility, passability, or material of an event-addressable place_mesh switch.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string SwitchId, bool? Visible, bool? Solid, string? Material) parsed)
+        {
+            parsed = default;
+            if (words.Count < 3 || !string.Equals(words[0], "switch", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (!HasPlaceMesh(campaign.Campaign.Area))
+            {
+                return false;
+            }
+
+            string switchId = words[1];
+            bool? visible = null;
+            bool? solid = null;
+            string? material = null;
+            for (int i = 2; i < words.Count; i++)
+            {
+                string tok = words[i].ToLowerInvariant();
+                switch (tok)
+                {
+                    case "show": visible = true; break;
+                    case "hide": visible = false; break;
+                    case "solid": solid = true; break;
+                    case "ethereal": solid = false; break;
+                    case "material":
+                        if (i + 1 >= words.Count) return false;
+                        material = words[++i];
+                        break;
+                    default:
+                        return false;
+                }
+            }
+
+            parsed = (switchId, visible, solid, material);
+            return true;
+        }
+
+        public override void Run(DomainContext context, (string SwitchId, bool? Visible, bool? Solid, string? Material) input)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (!SetSwitch(campaign.Runner, campaign.Campaign.Area, input.SwitchId, input.Visible, input.Solid, input.Material, campaign.FactSink))
+            {
+                context.Emit(new RefusedFact($"No place_mesh switch named '{input.SwitchId}' in this area."));
+            }
+        }
+    }
+
+    private sealed class PlaceLightCommand : Command<(string LightId, string Action)>
+    {
+        public override string Verb => "light";
+
+        public override IReadOnlyList<string> Syntax => ["light <id> [on|off|toggle]"];
+
+        public override string Description => "Turn a stationary point light on, off, or toggle it in a place_mesh area.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string LightId, string Action) parsed)
+        {
+            parsed = default;
+            if (words.Count is < 2 or > 3 || !string.Equals(words[0], "light", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (!HasPlaceMesh(campaign.Campaign.Area))
+            {
+                return false;
+            }
+
+            string action = words.Count == 3 ? words[2].ToLowerInvariant() : "toggle";
+            if (action is not ("on" or "off" or "toggle"))
+            {
+                return false;
+            }
+
+            parsed = (words[1], action);
+            return true;
+        }
+
+        public override void Run(DomainContext context, (string LightId, string Action) input)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (!SetLight(campaign.Runner, campaign.Campaign.Area, input.LightId, input.Action, campaign.FactSink))
+            {
+                context.Emit(new RefusedFact($"No place_mesh light named '{input.LightId}' in this area."));
+            }
+        }
+    }
+
+    private sealed class PlaceInspectCommand : Command<bool>
+    {
+        public override string Verb => "place";
+
+        public override IReadOnlyList<string> Syntax => ["place"];
+
+        public override string Description => "Report doors, switches, lights, and trigger volumes in the current place_mesh area.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out bool parsed)
+        {
+            parsed = true;
+            if (words.Count != 1 || !string.Equals(words[0], "place", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            return HasPlaceMesh(campaign.Campaign.Area);
+        }
+
+        public override void Run(DomainContext context, bool input)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            Definition area = campaign.Campaign.Area;
+            CompiledPlaceMesh mesh = campaign.Runner.Continuous.PlaceMeshOf(area);
+            IReadOnlyList<AreaPointLight> activeLights = ActiveLights(campaign.Runner, area);
+            context.Emit(new TextFact(
+                $"{area.Name}: {mesh.Parts.Count} parts, {mesh.Doors.Count} doors, {mesh.Switches.Count} switches, {activeLights.Count}/{mesh.Lights.Count} lights active, {mesh.Triggers.Count} triggers."));
+        }
+    }
+}

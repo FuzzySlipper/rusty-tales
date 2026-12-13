@@ -308,9 +308,22 @@ public sealed record ContinuousAreaConfig(
             AddPart("terrain", (verts, tris) => EmitTerrainGrid(verts, tris, terrain));
         }
 
-        // 2. Inline geometry: flat floor plane, solid axis-aligned boxes, and sloped wedge ramps.
+        // 2. Optional PlaceMesh multi-part geometry (static, doors, switches, placed buildings/bridges).
+        if (CompiledPlaceMesh.HasPlaceMesh(area))
+        {
+            CompiledPlaceMesh placeMesh = runner is not null
+                ? runner.Continuous.PlaceMeshOf(area)
+                : CompiledPlaceMesh.Build(area, rules);
+            PlaceMeshAreaState? areaState = runner is not null
+                ? PlaceMeshDomain.Find(runner.State.Domains)?.FindArea(area.QualifiedId)
+                : null;
+            placeMesh.AppendCollisionParts(areaState, vertices, triangles, parts);
+        }
+
+        // 3. Inline geometry: flat floor plane, solid axis-aligned boxes, and sloped wedge ramps.
         ContinuousGeometry? geo = Geometry;
-        bool hasFloor = geo?.FloorZ is not null || (geo is null && !area.Json.TryGetProperty("terrain", out _));
+        bool hasFloor = geo?.FloorZ is not null
+            || (geo is null && !area.Json.TryGetProperty("terrain", out _) && !area.Json.TryGetProperty("place_mesh", out _));
         if (hasFloor)
         {
             double fz = geo?.FloorZ ?? 0.0;

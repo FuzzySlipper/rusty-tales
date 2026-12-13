@@ -27,6 +27,7 @@ public sealed class TerrainAreaRenderer : IAreaRenderer
     private readonly IEngineContext _engine;
     private readonly SceneArt _art;
     private readonly SceneEye _eye;
+    private readonly PlaceMeshOverlay? _placeMesh;
     private string? _areaKey;
     private AreaTerrain? _terrain;
     private VoxelSurfaceMaterials? _materials;
@@ -39,11 +40,19 @@ public sealed class TerrainAreaRenderer : IAreaRenderer
     private Vector2 _focus = new(float.NaN);
 
     public TerrainAreaRenderer(SceneServices services)
+        : this(services, composePlaceMesh: true)
+    {
+    }
+
+    internal TerrainAreaRenderer(SceneServices services, bool composePlaceMesh)
     {
         _engine = services.Engine;
         _art = services.Art;
         _eye = services.Eye;
+        _placeMesh = composePlaceMesh ? new PlaceMeshOverlay(services) : null;
     }
+
+    public PlaceMeshOverlay? PlaceMesh => _placeMesh;
 
     public string Kind => TerrainDomain.Kind;
 
@@ -60,6 +69,7 @@ public sealed class TerrainAreaRenderer : IAreaRenderer
 
         AreaTerrain terrain = _terrain!;
         Update();
+        _placeMesh?.Show(scene, facts);
         return new AreaLayout(1f, (float)terrain.EyeHeightInCells, terrain.Width, terrain.Height, null, SmoothGround: true);
     }
 
@@ -97,13 +107,19 @@ public sealed class TerrainAreaRenderer : IAreaRenderer
         _terrain = null;
         _areaKey = null;
         _focus = new Vector2(float.NaN);
+        _placeMesh?.Leave();
     }
 
     public void ReleaseRetired()
     {
+        _placeMesh?.ReleaseRetired();
     }
 
-    public void Dispose() => Leave();
+    public void Dispose()
+    {
+        Leave();
+        _placeMesh?.Dispose();
+    }
 
     private void Open(AreaScene scene)
     {

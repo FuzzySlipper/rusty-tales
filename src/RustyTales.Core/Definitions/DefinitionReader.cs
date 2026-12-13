@@ -958,6 +958,7 @@ public static partial class DefinitionReader
             bool hasMap = root.TryGetProperty("map", out JsonElement mapEl);
             bool hasTilemap = root.TryGetProperty("tilemap", out JsonElement tilemapEl);
             bool hasContinuous = root.TryGetProperty("continuous", out JsonElement continuousEl);
+            bool hasPlaceMesh = root.TryGetProperty("place_mesh", out _);
 
             Campaigns.AreaMap? map = null;
             int width = 0;
@@ -992,9 +993,14 @@ public static partial class DefinitionReader
             {
                 (width, height) = Domains.ContinuousAreaConfig.GridExtentOf(continuousEl);
             }
+            else if (hasPlaceMesh)
+            {
+                width = 32;
+                height = 32;
+            }
             else
             {
-                Error("area.map", "$", "An area needs \"map\", \"tilemap\", or \"continuous\".");
+                Error("area.map", "$", "An area needs \"map\", \"tilemap\", \"continuous\", or \"place_mesh\".");
                 return;
             }
 

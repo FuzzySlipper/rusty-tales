@@ -69,7 +69,7 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
             for (int i = 0; i < parts.Count; i++)
             {
                 SpatialCollisionPart part = parts[i];
-                ulong id = (ulong)(i + 1);
+                ulong id = part.PartId != 0 ? part.PartId : (ulong)(i + 1);
                 assets[i] = new StaticMeshAsset(id, part.VertexStart, part.VertexCount, part.TriangleStart, part.TriangleCount);
                 instances[i] = new StaticMeshInstance(id, id, identity);
                 if (!string.IsNullOrEmpty(part.SurfaceId))
@@ -86,6 +86,70 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
             }
 
             spatial.ReplaceCollision(new CollisionReplaceRequest(session, assets, positions, localTriangles, instances));
+        }
+
+        public void ApplyCollisionResidency(SpatialCollisionResidency update)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            ArgumentNullException.ThrowIfNull(update);
+
+            ulong[] removed = update.RemovePartIds.Count > 0 ? update.RemovePartIds.ToArray() : [];
+            foreach (ulong removedId in removed)
+            {
+                _partSurfaces.Remove(removedId);
+            }
+
+            Vector3[] positions = new Vector3[update.Vertices.Count];
+            for (int i = 0; i < update.Vertices.Count; i++)
+            {
+                SpatialVec3 v = update.Vertices[i];
+                positions[i] = new Vector3((float)v.X, (float)v.Y, (float)v.Z);
+            }
+
+            Triangle[] localTriangles = new Triangle[update.Triangles.Count];
+            for (int i = 0; i < update.Triangles.Count; i++)
+            {
+                SpatialTriangle t = update.Triangles[i];
+                localTriangles[i] = new Triangle(t.A, t.B, t.C);
+            }
+
+            StaticMeshAsset[] assets = new StaticMeshAsset[update.UpsertParts.Count];
+            StaticMeshInstance[] instances = new StaticMeshInstance[update.UpsertParts.Count];
+            Transform identity = new(Vector3.Zero, Quaternion.Identity, Vector3.One);
+
+            for (int i = 0; i < update.UpsertParts.Count; i++)
+            {
+                SpatialCollisionPart part = update.UpsertParts[i];
+                ulong id = part.PartId != 0
+                    ? part.PartId
+                    : throw new ArgumentException("ApplyCollisionResidency requires an explicit non-zero PartId on every upserted part.", nameof(update));
+                assets[i] = new StaticMeshAsset(id, part.VertexStart, part.VertexCount, part.TriangleStart, part.TriangleCount);
+                instances[i] = new StaticMeshInstance(id, id, identity);
+                if (!string.IsNullOrEmpty(part.SurfaceId))
+                {
+                    _partSurfaces[id] = part.SurfaceId;
+                }
+                else
+                {
+                    _partSurfaces.Remove(id);
+                }
+
+                uint end = part.TriangleStart + part.TriangleCount;
+                for (uint ti = part.TriangleStart; ti < end; ti++)
+                {
+                    Triangle t = localTriangles[ti];
+                    localTriangles[ti] = new Triangle(t.A - part.VertexStart, t.B - part.VertexStart, t.C - part.VertexStart);
+                }
+            }
+
+            spatial.ApplyCollisionResidency(new CollisionResidencyRequest(
+                session,
+                assets,
+                positions,
+                localTriangles,
+                instances,
+                removed,
+                removed));
         }
 
         public SpatialStepResult ProposeCharacterStep(
@@ -192,13 +256,21 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
                 StepSeconds: (float)command.StepSeconds,
                 Sequence: command.Sequence);
 
+            CharacterMeshInstance[] movingMeshes = command.MovingMeshes is { Count: > 0 } moving
+                ? moving.Select(m => new CharacterMeshInstance(
+                    m.InstanceId,
+                    m.EntityId,
+                    new Vector3((float)m.LinearVelocity.X, (float)m.LinearVelocity.Y, (float)m.LinearVelocity.Z),
+                    new Vector3((float)m.AngularVelocity.X, (float)m.AngularVelocity.Y, (float)m.AngularVelocity.Z))).ToArray()
+                : [];
+
             CharacterStepReceipt receipt = spatial.ProposeCharacterStep(new CharacterStepRequest(
                 session,
                 new Vector3((float)bodyCenter.X, (float)bodyCenter.Y, (float)bodyCenter.Z),
                 motion,
                 default,
                 ReadOnlyMemory<CharacterObstacle>.Empty,
-                ReadOnlyMemory<CharacterMeshInstance>.Empty,
+                movingMeshes,
                 controller,
                 ctrlCmd));
 

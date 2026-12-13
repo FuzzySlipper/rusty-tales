@@ -42,7 +42,9 @@ public sealed class TerrainDomain : ITalesDomain
     {
         foreach (Definition area in definitions.OfType("area").Cast<Definition>())
         {
-            bool terrainArea = area.Json.TryGetProperty("renderer", out JsonElement renderer) && renderer.GetString() == Kind;
+            string? rendererName = area.Json.TryGetProperty("renderer", out JsonElement renderer) ? renderer.GetString() : null;
+            bool terrainArea = rendererName == Kind;
+            bool placeMeshWithTerrain = rendererName == PlaceMeshDomain.Kind;
             bool hasTerrain = area.Json.TryGetProperty("terrain", out JsonElement terrain);
             if (!terrainArea && !hasTerrain)
             {
@@ -61,9 +63,9 @@ public sealed class TerrainDomain : ITalesDomain
                 continue;
             }
 
-            if (!terrainArea)
+            if (!terrainArea && !placeMeshWithTerrain)
             {
-                Problem("$.terrain", "Only the terrain renderer reads \"terrain\". Add \"renderer\": \"terrain\", or remove the block.");
+                Problem("$.terrain", "Only the terrain or place_mesh renderer reads \"terrain\". Add \"renderer\": \"terrain\", or remove the block.");
                 continue;
             }
 

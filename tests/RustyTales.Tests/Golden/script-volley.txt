@@ -148,6 +148,10 @@ Records (fields above that are records, or lists of them):
 Operations:
   { "op": "step_body", "body": "party", "direction": "forward", "speed_ms": 150 }: Starts a grid-legal timed step for a tactical body on the game clock, obeying walls, doors and occupancy (refusing via script_refused if blocked).
   { "op": "interrupt_action", "actor": "Ada" }: Interrupts an actor's (or a whole body's) interruptible timed action in the current tactical area, as an order.
+  { "op": "set_place_door", "door": "portcullis", "action": "open" }: Opens, closes, or toggles a place_mesh sliding door from a script.
+  { "op": "set_place_switch", "switch": "bridge", "visible": true, "solid": true, "material": "glow" }: Updates a place_mesh switchable face group's visibility, passability (solid/ethereal), and/or material from a script.
+  { "op": "set_place_light", "light": "brazier", "action": "off" }: Turns a toggleable place_mesh stationary light on, off, or toggles it from a script.
+  { "op": "travel", "area": "world:harbor", "entry": "dock", "days": 2, "currency": "gold", "cost": 20 }: Performs a costed area transition (advancing days and optionally charging currency) from a script.
   { "op": "set_variable", "variable": "crypt:gate_open", "value": true }: Sets a campaign variable, as a set event does, with a variable fact; the value has the variable's value_type.
   { "op": "run_operations", "operations": "crypt:scald", "creature": "Ada" }: Runs an operations definition on a creature: a party member by name, or a member of a body in the tactical area by ID (rats.1).
   { "op": "run_event", "event": "crypt:collapse" }: Runs an event and the chain it starts; while the game waits for the player (a menu, a choice) it is queued and runs once nothing waits.

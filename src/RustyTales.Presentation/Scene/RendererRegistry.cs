@@ -46,6 +46,7 @@ public sealed class RendererRegistry
         registry.AddArea(VoxelDomain.Kind, services => new VoxelAreaRenderer(services));
         registry.AddArea(TerrainDomain.Kind, services => new TerrainAreaRenderer(services));
         registry.AddArea(MeshKitDomain.Kind, services => new MeshKitAreaRenderer(services));
+        registry.AddArea(PlaceMeshDomain.Kind, services => new PlaceMeshAreaRenderer(services));
         registry.AddArea(ContinuousWorldDomain.Kind, services => new ContinuousAreaRenderer(services));
         registry.AddFigure(RendererKinds.Billboard, services => new BillboardFigureRenderer(services));
         registry.AddFigure(RendererKinds.Vdtm, services => new VdtmFigureRenderer(services));

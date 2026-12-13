@@ -2125,6 +2125,13 @@ public sealed partial class RuleSetBuilder
             return true;
         }
 
+        if (area.Json.TryGetProperty("place_mesh", out _))
+        {
+            width = 32;
+            height = 32;
+            return true;
+        }
+
         width = 0;
         height = 0;
         return false;
@@ -2390,6 +2397,12 @@ public sealed partial class RuleSetBuilder
             bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.GetBoolean();
             (int cw, int ch) = Domains.ContinuousAreaConfig.GridExtentOf(continuous);
             return AreaMap.FromPassabilityLive(cw, ch, (_, _) => true, (_, _) => false, wrap);
+        }
+
+        if (area.Json.TryGetProperty("place_mesh", out _))
+        {
+            bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.GetBoolean();
+            return AreaMap.FromPassabilityLive(32, 32, (_, _) => true, (_, _) => false, wrap);
         }
 
         return null;

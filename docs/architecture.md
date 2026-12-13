@@ -115,8 +115,8 @@ What the view window draws is made by renderers chosen by kind, in
   top of `Place`. `BoxFigure` stands in where there is no art.
 - `RendererRegistry` holds the factories by kind; `BuiltIn()` registers
   `edge_walls`, `tilemap`, `billboard`, `vdtm`, `rigged_glb` and
-  `directional_stills`, and `voxels`, `terrain`, `mesh_kit` and `continuous`, which the
-  built-in `VoxelDomain`, `TerrainDomain`, `MeshKitDomain` and `ContinuousWorldDomain` declare, and
+  `directional_stills`, and `voxels`, `terrain`, `mesh_kit`, `place_mesh` and `continuous`, which the
+  built-in `VoxelDomain`, `TerrainDomain`, `MeshKitDomain`, `PlaceMeshDomain` and `ContinuousWorldDomain` declare, and
   `Open` makes one scene's
   `SceneRenderers` over `SceneServices` (the Engine, the scene's `SceneIds`,
   its `SceneArt`, and its `SceneEye`: where the camera stands, which
@@ -406,6 +406,12 @@ or operation, world), and flattens what they added. `TalesDomains`
 `terrain` block), `MeshKitDomain` (the `mesh_kit` area renderer kind, the
 reusable `mesh_kit` definition type and the checks on an area's `mesh_kit`
 block), `TacticsDomain` (tactics on the grid, real-time or stepped, below),
+`PlaceMeshDomain` (the `place_mesh` area renderer kind, binary `PRMESH02` / inline
+multi-part 3D geometry composable onto `terrain` heightfields via `PlaceMeshOverlay`,
+animated sliding doors synced with Engine `ApplyCollisionResidency` and
+`CharacterMeshInstance`, event-addressable switchable face groups, distance-budgeted
+stationary point lights in `SceneLights`, and 3D world trigger volumes with costed
+`travel`),
 `ContinuousWorldDomain` (continuous 3D spatial areas over `ISpatialBackend`,
 `continuous_position` save section, `continuous` area renderer kind, free-look
 and held-input movement, surface/fall/leap/flight rules),

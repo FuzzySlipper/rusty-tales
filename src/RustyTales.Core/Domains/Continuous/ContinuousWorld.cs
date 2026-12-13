@@ -13,8 +13,10 @@ namespace RustyTales.Core.Domains;
 public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallback) : ISpatialWorld, IDisposable
 {
     private readonly Dictionary<Definition, ContinuousAreaConfig> _configs = [];
+    private readonly Dictionary<Definition, CompiledPlaceMesh> _placeMeshes = [];
     private Definition? _sessionArea;
     private ISpatialSession? _session;
+    private long _syncedPlaceRevision;
 
     public ContinuousAreaConfig ConfigOf(Definition area)
     {
@@ -25,6 +27,17 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         }
 
         return config;
+    }
+
+    public CompiledPlaceMesh PlaceMeshOf(Definition area)
+    {
+        if (!_placeMeshes.TryGetValue(area, out CompiledPlaceMesh? mesh))
+        {
+            mesh = CompiledPlaceMesh.Build(area, runner.Rules, runner);
+            _placeMeshes[area] = mesh;
+        }
+
+        return mesh;
     }
 
     /// <summary>Opens (or reuses) the live Engine <see cref="ISpatialSession"/> for <paramref name="area"/>.</summary>
@@ -38,6 +51,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         _session?.Dispose();
         _session = null;
         _sessionArea = null;
+        _syncedPlaceRevision = 0;
 
         ISpatialBackend backend = runner.SpatialBackend
             ?? throw new InvalidOperationException(
@@ -47,8 +61,23 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         ISpatialSession session = backend.OpenSession(config.ToSessionOptions());
         SpatialCollisionMesh mesh = config.BuildCollisionMesh(area, runner.Rules, runner);
         session.ReplaceCollision(mesh);
+        if (PlaceMeshDomain.Find(runner.State.Domains)?.FindArea(area.QualifiedId) is PlaceMeshAreaState areaState)
+        {
+            areaState.DirtyCollisionDoors.Clear();
+            areaState.DirtyCollisionSwitches.Clear();
+            _syncedPlaceRevision = areaState.CollisionRevision;
+        }
+
         _session = session;
         _sessionArea = area;
+        return session;
+    }
+
+    /// <summary>Syncs any dynamic door/switch collision changes into the active session and returns moving door descriptors.</summary>
+    public ISpatialSession SyncPlaceCollision(Definition area, out IReadOnlyList<SpatialMovingMesh> movingMeshes)
+    {
+        ISpatialSession session = SessionFor(area);
+        PlaceMeshDomain.SyncDynamicCollision(runner, area, session, ref _syncedPlaceRevision, out movingMeshes);
         return session;
     }
 
@@ -90,7 +119,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
             return gridFallback.InSight(from, to);
         }
 
-        ISpatialSession session = SessionFor(area);
+        ISpatialSession session = SyncPlaceCollision(area, out _);
         SpatialSegmentHit hit = session.CastSegment(ToEnginePoint(from), ToEnginePoint(to));
         return !hit.Hit;
     }
@@ -107,7 +136,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
             return gridFallback.Trace(from, to);
         }
 
-        ISpatialSession session = SessionFor(area);
+        ISpatialSession session = SyncPlaceCollision(area, out _);
         SpatialSegmentHit hit = session.CastSegment(ToEnginePoint(from), ToEnginePoint(to));
         if (!hit.Hit)
         {
@@ -130,7 +159,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         }
 
         ContinuousAreaConfig config = ConfigOf(area);
-        ISpatialSession session = SessionFor(area);
+        ISpatialSession session = SyncPlaceCollision(area, out IReadOnlyList<SpatialMovingMesh> movingMeshes);
         double dx = to.Point.X - from.Point.X;
         double dy = to.Point.Y - from.Point.Y;
         double dist = Math.Sqrt((dx * dx) + (dy * dy));
@@ -155,7 +184,8 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
             FlightSpeed: 0.0,
             FlightAcceleration: 0.0,
             FlightDrag: 0.0,
-            StepSeconds: stepSeconds);
+            StepSeconds: stepSeconds,
+            MovingMeshes: movingMeshes);
         SpatialStepResult result = session.ProposeCharacterStep(bodyCenter, default, cmd, config.ToSessionOptions());
         WorldPoint reached = FromEngineBodyCenter(area.QualifiedId, result.PositionAfter, config.BodyCenterHeight);
         return new MoveResult(new WorldPose(reached, to.Yaw, to.Pitch), result.BlockedHorizontal, result.BlockedHorizontal ? "collision" : null);
@@ -195,7 +225,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         ContinuousAreaConfig config = ConfigOf(area);
         if (runner.SpatialBackend is not null)
         {
-            ISpatialSession session = SessionFor(area);
+            ISpatialSession session = SyncPlaceCollision(area, out _);
             double topY = Math.Max(point.Z + config.BodyHeight, config.BoundsMax.Z + 1.0);
             double bottomY = config.BoundsMin.Z - 2.0;
             SpatialSegmentHit hit = session.CastSegment(

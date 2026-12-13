@@ -36,7 +36,11 @@ public sealed class SceneLights : IDisposable
     // The party's torch where an area authors none: first person, and overhead while a member carries a light.
     private static readonly AreaCarriedLight FirstPersonTorch = new("#ffcc8a", 1.9f, 7.0f, 1.4f, false, null);
 
+    /// <summary>Total Engine fragment point-light budget (including the party's carried light).</summary>
+    public const int MaxPointLights = 40;
+
     private readonly IEngineContext _engine;
+    private readonly SceneIds _ids;
     private readonly SceneArt _art;
     private readonly ulong _hemisphereId;
     private readonly ulong _sunId;
@@ -46,6 +50,9 @@ public sealed class SceneLights : IDisposable
     private readonly Light _key;
     private readonly Light _sun;
     private readonly Light _carried;
+    private readonly List<(ulong Id, Light Handle)> _stationary = [];
+    private IReadOnlyList<AreaPointLight> _areaPointLights = [];
+    private IReadOnlyList<AreaPointLight> _selectedPointLights = [];
     private string? _fillKey;
     private string? _sunKey;
     private string? _skyKey;
@@ -60,6 +67,7 @@ public sealed class SceneLights : IDisposable
     public SceneLights(IEngineContext engine, SceneIds ids, SceneArt art)
     {
         _engine = engine;
+        _ids = ids;
         _art = art;
         _hemisphereId = ids.Lights.Take();
         _sunId = ids.Lights.Take();
@@ -107,6 +115,9 @@ public sealed class SceneLights : IDisposable
     /// <summary>Whether the shown first-person area is open to daylight, so the party needs no torch.</summary>
     public bool Daylight { get; private set; }
 
+    /// <summary>Stationary point lights currently active inside the Engine's distance budget.</summary>
+    public IReadOnlyList<AreaPointLight> ActiveStationaryLights => _selectedPointLights;
+
     /// <summary>Lights a scene that isn't an area (combat, the title, the paperdoll on its own): the neutral fill, no sun, no torch, the dark background.</summary>
     public void ShowNeutral()
     {
@@ -117,11 +128,18 @@ public sealed class SceneLights : IDisposable
         Daylight = false;
         _carriedLight = null;
         Carry(false, Vector3.Zero);
+        _areaPointLights = [];
+        ClearStationaryLights();
     }
 
     /// <summary>Lights the area the party stands in.</summary>
-    public void ShowArea(RuleSet rules, ModuleSet set, Definition area, bool dark, bool overhead, AreaLighting lighting, AreaSky sky)
+    public void ShowArea(RuleSet rules, ModuleSet set, Definition area, bool dark, bool overhead, AreaLighting lighting, AreaSky sky, IReadOnlyList<AreaPointLight>? stationaryLights = null)
     {
+        _areaPointLights = dark || stationaryLights is null ? [] : stationaryLights;
+        if (_areaPointLights.Count == 0)
+        {
+            ClearStationaryLights();
+        }
         _overhead = overhead;
         float keyScale = 1f;
         if (dark)
@@ -175,8 +193,119 @@ public sealed class SceneLights : IDisposable
         }
     }
 
-    /// <summary>Places the party's light: at the eye in first person, above the party's spot overhead.</summary>
-    public void Carry(Vector3 eye) => Carry(_carriedLit, _overhead ? new Vector3(eye.X, 1.9f, eye.Z) : eye + new Vector3(0, 0.1f, 0));
+    /// <summary>Places the party's light and updates distance-budgeted stationary point lights relative to <paramref name="eye"/>.</summary>
+    public void Carry(Vector3 eye)
+    {
+        Carry(_carriedLit, _overhead ? new Vector3(eye.X, 1.9f, eye.Z) : eye + new Vector3(0, 0.1f, 0));
+        UpdateStationaryLights(eye);
+    }
+
+    /// <summary>
+    /// Selects the nearest active stationary point lights within the Engine's fragment point-light budget
+    /// (<see cref="MaxPointLights"/> minus carried light) and updates retained Engine handles only when changed.
+    /// </summary>
+    public void UpdateStationaryLights(Vector3 observerPosition, IReadOnlyList<AreaPointLight>? overrideLights = null)
+    {
+        IReadOnlyList<AreaPointLight> source = overrideLights ?? _areaPointLights;
+        if (source.Count == 0)
+        {
+            ClearStationaryLights();
+            return;
+        }
+
+        int carriedUsed = _carriedLit && _carriedLight is not null ? 1 : 0;
+        int capacity = Math.Max(0, MaxPointLights - carriedUsed);
+        List<AreaPointLight> selected = source
+            .Where(l => l.Range > 0f && float.IsFinite(l.Range)
+                && l.Intensity > 0f && float.IsFinite(l.Intensity)
+                && float.IsFinite(l.Position.X) && float.IsFinite(l.Position.Y) && float.IsFinite(l.Position.Z))
+            .OrderBy(l => Vector3.DistanceSquared(l.Position, observerPosition))
+            .ThenBy(l => l.Id, StringComparer.Ordinal)
+            .Take(capacity)
+            .ToList();
+
+        if (SamePointLights(selected))
+        {
+            return;
+        }
+
+        _selectedPointLights = selected;
+        ApplyStationaryLights(selected);
+    }
+
+    private bool SamePointLights(IReadOnlyList<AreaPointLight> selected)
+    {
+        if (_selectedPointLights.Count != selected.Count)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < selected.Count; i++)
+        {
+            if (_selectedPointLights[i] != selected[i])
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private void ApplyStationaryLights(IReadOnlyList<AreaPointLight> selected)
+    {
+        for (int i = 0; i < selected.Count; i++)
+        {
+            AreaPointLight point = selected[i];
+            if (!AreaMaterials.TryParseHexColor(point.Color, out Vector3 color))
+            {
+                color = Vector3.One;
+            }
+
+            LightDescriptor descriptor = new(
+                LightKind.Point,
+                color,
+                point.Intensity,
+                true,
+                point.Position,
+                -Vector3.UnitY,
+                true,
+                point.Range,
+                0f,
+                0f,
+                0f,
+                LightShadowIntent.Disabled);
+
+            if (i < _stationary.Count)
+            {
+                (ulong id, Light handle) = _stationary[i];
+                _engine.Graphics.UpdateLight(new LightUpdateRequest(handle, new LightRequest(id, false, 0, descriptor)));
+            }
+            else
+            {
+                ulong id = _ids.Lights.Take();
+                Light handle = _engine.Graphics.CreateLight(new LightRequest(id, false, 0, descriptor));
+                _stationary.Add((id, handle));
+            }
+        }
+
+        for (int i = selected.Count; i < _stationary.Count; i++)
+        {
+            (ulong id, Light handle) = _stationary[i];
+            LightDescriptor off = new(LightKind.Point, Vector3.One, 0f, false, Vector3.Zero, -Vector3.UnitY, true, 1f, 0f, 0f, 0f, LightShadowIntent.Disabled);
+            _engine.Graphics.UpdateLight(new LightUpdateRequest(handle, new LightRequest(id, false, 0, off)));
+        }
+    }
+
+    private void ClearStationaryLights()
+    {
+        if (_selectedPointLights.Count == 0)
+        {
+            return;
+        }
+
+        _selectedPointLights = [];
+        ApplyStationaryLights([]);
+    }
 
     private void Carry(bool lit, Vector3 position)
     {
@@ -374,6 +503,12 @@ public sealed class SceneLights : IDisposable
         }
 
         _plainSkies.Clear();
+        foreach ((ulong _, Light handle) in _stationary)
+        {
+            handle.Dispose();
+        }
+
+        _stationary.Clear();
         _carried.Dispose();
         _sun.Dispose();
         _key.Dispose();

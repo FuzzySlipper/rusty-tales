@@ -6,13 +6,28 @@ public readonly record struct SpatialVec3(double X, double Y, double Z);
 /// <summary>One indexed collision triangle into a <see cref="SpatialCollisionMesh"/>'s vertex buffer.</summary>
 public readonly record struct SpatialTriangle(uint A, uint B, uint C);
 
-/// <summary>One sub-part of a <see cref="SpatialCollisionMesh"/> carrying an optional named surface tag.</summary>
+/// <summary>One sub-part of a <see cref="SpatialCollisionMesh"/> carrying an optional named surface tag and stable identity.</summary>
 public readonly record struct SpatialCollisionPart(
     uint VertexStart,
     uint VertexCount,
     uint TriangleStart,
     uint TriangleCount,
-    string? SurfaceId = null);
+    string? SurfaceId = null,
+    ulong PartId = 0);
+
+/// <summary>Atomic incremental update to resident static/door/switch collision parts in an <see cref="ISpatialSession"/>.</summary>
+public sealed record SpatialCollisionResidency(
+    IReadOnlyList<SpatialVec3> Vertices,
+    IReadOnlyList<SpatialTriangle> Triangles,
+    IReadOnlyList<SpatialCollisionPart> UpsertParts,
+    IReadOnlyList<ulong> RemovePartIds);
+
+/// <summary>One moving collision-resident mesh instance admitted into <see cref="ISpatialSession.ProposeCharacterStep"/> for support and carry.</summary>
+public readonly record struct SpatialMovingMesh(
+    ulong InstanceId,
+    ulong EntityId,
+    SpatialVec3 LinearVelocity,
+    SpatialVec3 AngularVelocity = default);
 
 /// <summary>Static 3D triangle mesh admitted into an <see cref="ISpatialSession"/> for collision and segment casts.</summary>
 public sealed record SpatialCollisionMesh(
@@ -54,7 +69,8 @@ public sealed record SpatialStepCommand(
     double StepSeconds,
     double SpeedScale = 1.0,
     double JumpScale = 1.0,
-    ulong Sequence = 1);
+    ulong Sequence = 1,
+    IReadOnlyList<SpatialMovingMesh>? MovingMeshes = null);
 
 /// <summary>
 /// Transient solver continuation carried between continuous character steps (velocity, grounded state,
@@ -97,6 +113,9 @@ public interface ISpatialSession : IDisposable
 {
     /// <summary>Replaces all static collision geometry in this session.</summary>
     void ReplaceCollision(SpatialCollisionMesh mesh);
+
+    /// <summary>Atomically upserts and/or removes selected collision parts (e.g., sliding doors or toggleable switch geometry).</summary>
+    void ApplyCollisionResidency(SpatialCollisionResidency update);
 
     /// <summary>Resolves one character movement step from <paramref name="bodyCenter"/> with <paramref name="continuation"/>.</summary>
     SpatialStepResult ProposeCharacterStep(

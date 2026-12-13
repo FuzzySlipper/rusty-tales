@@ -43,7 +43,7 @@ public sealed class RendererContractTests
 
         // A kind is registered once; a native domain adds kinds of its own beside the built-in ones.
         RendererRegistry registry = RendererRegistry.BuiltIn();
-        Assert.Equal(["continuous", "edge_walls", "mesh_kit", "terrain", "tilemap", "voxels"], registry.AreaKinds.Order());
+        Assert.Equal(["continuous", "edge_walls", "mesh_kit", "place_mesh", "terrain", "tilemap", "voxels"], registry.AreaKinds.Order());
         Assert.Equal(["billboard", "directional_stills", "rigged_glb", "vdtm"], registry.FigureKinds.Order());
         Assert.Throws<InvalidOperationException>(() => registry.AddFigure("vdtm", services => new VdtmFigureRenderer(services)));
         Assert.Throws<InvalidOperationException>(() => registry.AddArea("voxels", services => new EdgeWallAreaRenderer(services)));

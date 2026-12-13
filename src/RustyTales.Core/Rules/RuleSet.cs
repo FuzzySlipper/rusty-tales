@@ -73,6 +73,11 @@ public sealed class RuleSet : IDefinitionLookup
             rules.MapImages[asset] = map;
         }
 
+        foreach (((Definition Area, string Path) key, Domains.PlaceMeshBinary bin) in ModuleRules.PlaceMeshes)
+        {
+            rules.PlaceMeshes[key] = bin;
+        }
+
         rules.ModuleRules = ModuleRules;
         return rules;
     }
@@ -219,6 +224,12 @@ public sealed class RuleSet : IDefinitionLookup
     /// be able to read its modules once they are loaded.
     /// </summary>
     public Dictionary<Definition, Kernel.Modules.PngRgba> MapImages { get; } = [];
+
+    /// <summary>
+    /// Decoded <c>PRMESH02</c> binary place meshes loaded alongside module files,
+    /// keyed by <c>(area, jsonPath)</c> so both Core collision and Presentation rendering share them without runtime I/O.
+    /// </summary>
+    public Dictionary<(Definition Area, string Path), Domains.PlaceMeshBinary> PlaceMeshes { get; } = [];
 
     /// <summary>
     /// The still image or sheet that represents a picture-slot <paramref name="asset"/>

@@ -45,6 +45,9 @@ public static class TalesDomains
         new Tactics.TacticsDomain(),
 
         // After tactics, whose plain movement verbs take the words in a tactical area.
+        // PlaceMeshDomain registers before ContinuousWorldDomain so sliding doors advance
+        // and update moving collision before continuous character steps run.
+        new PlaceMeshDomain(),
         new ContinuousWorldDomain(),
         new GridWorldDomain(),
         new ScriptsDomain(),

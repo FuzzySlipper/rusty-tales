@@ -327,11 +327,20 @@ internal sealed class SceneView : IDisposable
                 AreaSky sky = runner.Lighting.EvaluateSky(state.Area);
                 bool isOverhead = AutoTiler.ViewOf(state.Area) == "overhead" && rules.AreaTilemaps.ContainsKey(state.Area);
                 _showingOverhead = isOverhead;
-                _lights.ShowArea(rules, session.Set, state.Area, dark, isOverhead, lighting, sky);
+                IReadOnlyList<AreaPointLight> stationaryLights = PlaceMeshDomain.ActiveLights(runner, state.Area);
+                _lights.ShowArea(rules, session.Set, state.Area, dark, isOverhead, lighting, sky, stationaryLights);
                 // Seed the shared eye position before opening a new area so retained terrain streamers focus on the party cell on frame 0.
                 if (_cameraAreaId != state.Area.QualifiedId)
                 {
-                    _sceneEye.Position = new Vector3(state.X + 0.5f, (float)runner.Grid.GroundAt(state.Area, state.X, state.Y), state.Y + 0.5f);
+                    if (ContinuousWorldDomain.ActivePose(state) is WorldPose initPose)
+                    {
+                        float eh = (float)ContinuousAreaConfig.Read(state.Area).EyeHeight;
+                        _sceneEye.Position = new Vector3((float)initPose.Point.X, (float)(initPose.Point.Z + eh), (float)initPose.Point.Y);
+                    }
+                    else
+                    {
+                        _sceneEye.Position = new Vector3(state.X + 0.5f, (float)runner.Grid.GroundAt(state.Area, state.X, state.Y), state.Y + 0.5f);
+                    }
                 }
 
                 SceneFacts scene = new(facts, jointAttachments);

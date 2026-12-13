@@ -172,7 +172,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         }
 
         ContinuousAreaConfig config = runner.Continuous.ConfigOf(area);
-        ISpatialSession session = runner.Continuous.SessionFor(area);
+        ISpatialSession session = runner.Continuous.SyncPlaceCollision(area, out IReadOnlyList<SpatialMovingMesh> movingMeshes);
 
         // Apply turning and pitch before solving horizontal movement so the solver receives the new heading.
         if (turnDeltaDegrees != 0)
@@ -227,7 +227,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             StepSeconds: stepSeconds,
             SpeedScale: speedScale,
             JumpScale: jumpScale,
-            Sequence: ++pose.Sequence);
+            Sequence: ++pose.Sequence,
+            MovingMeshes: movingMeshes);
 
         SpatialContinuation priorContinuation = pose.Continuation;
         int priorSteps = pose.StepsAdmitted;
@@ -328,6 +329,12 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             && runner.Rules.References.TryGetValue((area, resolvedSurface.OnEnterEventPath), out Definition? surfaceEvent))
         {
             runner.Chain.Run(surfaceEvent, dice, facts);
+        }
+
+        // Trigger 3D world trigger volumes (portals, pressure plates, horizontal region borders).
+        if (runner.State.Area == area)
+        {
+            PlaceMeshDomain.EvaluateTriggers(runner, area, pose.Pose, dice, facts);
         }
     }
 
@@ -560,9 +567,14 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             double strafe = payload.Direction == "strafe_right" ? 1 : payload.Direction == "strafe_left" ? -1 : 0;
             double vertical = payload.Direction == "up" ? 1 : payload.Direction == "down" ? -1 : 0;
 
+            Definition startArea = runner.State.Area;
             for (int i = 0; i < steps; i++)
             {
                 StepOnce(runner, forward, strafe, 0, 0, vertical, false, false, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: i == steps - 1);
+                if (runner.State.Area != startArea)
+                {
+                    break;
+                }
             }
         }
     }
@@ -819,9 +831,14 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             double stepSeconds = stepMs / 1000.0;
             double vertical = payload.Mode == "up" ? 1.0 : -1.0;
 
+            Definition startArea = runner.State.Area;
             for (int i = 0; i < steps; i++)
             {
                 StepOnce(runner, 0, 0, 0, 0, vertical, false, false, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: i == steps - 1);
+                if (runner.State.Area != startArea)
+                {
+                    break;
+                }
             }
         }
     }
@@ -892,6 +909,10 @@ public sealed class ContinuousWorldDomain : ITalesDomain
 
                 pose.Yaw = targetYaw;
                 StepOnce(runner, 1.0, 0.0, 0, 0, vertical, false, false, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: false);
+                if (runner.State.Area != area)
+                {
+                    return;
+                }
 
                 double moved = Math.Sqrt(((pose.X - prevX) * (pose.X - prevX)) + ((pose.Y - prevY) * (pose.Y - prevY)) + ((pose.Z - prevZ) * (pose.Z - prevZ)));
                 if (moved < 1e-4)

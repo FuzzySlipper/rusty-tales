@@ -13,6 +13,7 @@ public sealed partial class RuleSetBuilder
         foreach (Definition area in _rules.OfType(DefinitionTypes.Area))
         {
             CheckAreaRenderer(area);
+            CheckPlaceMeshFiles(area);
         }
 
         foreach (Definition kit in _rules.OfType(Domains.MeshKitDomain.KitType))
@@ -277,6 +278,76 @@ public sealed partial class RuleSetBuilder
             if (GlbModel.Read(bytes, out string? problem) is null)
             {
                 Error(kit, "mesh_kit.mesh", path, $"Mesh kit piece '{file}' {problem}");
+            }
+        }
+    }
+
+    private void CheckPlaceMeshFiles(Definition area)
+    {
+        if (!_readFiles || !area.Json.TryGetProperty("place_mesh", out JsonElement pm))
+        {
+            return;
+        }
+
+        ModuleSource source = _manifests[area.Module].Source;
+        if (pm.TryGetProperty("mesh", out JsonElement rootMesh) && rootMesh.ValueKind == JsonValueKind.String)
+        {
+            LoadPlaceMeshBinary(area, source, "$.place_mesh.mesh", rootMesh.GetString()!);
+        }
+
+        if (pm.TryGetProperty("objects", out JsonElement objectsEl))
+        {
+            int idx = 0;
+            foreach (JsonElement obj in objectsEl.EnumerateArray())
+            {
+                if (obj.TryGetProperty("mesh", out JsonElement objMesh) && objMesh.ValueKind == JsonValueKind.String)
+                {
+                    LoadPlaceMeshBinary(area, source, $"$.place_mesh.objects[{idx}].mesh", objMesh.GetString()!);
+                }
+
+                idx++;
+            }
+        }
+    }
+
+    private void LoadPlaceMeshBinary(Definition area, ModuleSource source, string path, string file)
+    {
+        if (file.Split('/').Any(part => part is "" or "." or "..") || file.Contains('\\', StringComparison.Ordinal) || file.Contains(':', StringComparison.Ordinal))
+        {
+            Error(area, "area.place_mesh", path, $"'{file}' must be a relative path inside the module, with forward slashes.");
+        }
+        else if (InSource(file))
+        {
+            Error(area, "area.place_mesh", path, SourceProblem(file));
+        }
+        else if (source.Excludes(file))
+        {
+            Error(area, "area.place_mesh", path, ExcludedProblem(file));
+        }
+        else if (!source.Contains(file))
+        {
+            Error(area, "area.place_mesh", path, $"There is no place mesh file '{file}' in module '{area.Module}' ({source.PathOf(file)}).");
+        }
+        else
+        {
+            byte[] bytes;
+            try
+            {
+                bytes = source.Read(file);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Error(area, "area.place_mesh", path, $"Can't read '{file}': {exception.Message}");
+                return;
+            }
+
+            try
+            {
+                _rules.PlaceMeshes[(area, path)] = Domains.PlaceMeshBinary.Read(bytes, file);
+            }
+            catch (InvalidDataException invalid)
+            {
+                Error(area, "area.place_mesh", path, invalid.Message);
             }
         }
     }

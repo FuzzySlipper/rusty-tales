@@ -1,0 +1,1136 @@
+using System.Numerics;
+using System.Text.Json;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Domains;
+
+/// <summary>One authored material in an area's <c>place_mesh.materials</c> list.</summary>
+public sealed record PlaceMeshMaterialDef(
+    int Index,
+    string Id,
+    string? TexturePath,
+    string? Color,
+    float Roughness,
+    string AlphaMode,
+    float AlphaCutoff,
+    bool Emissive,
+    string? EmissiveColor,
+    float EmissiveIntensity,
+    bool DoubleSided,
+    float UvScaleU,
+    float UvScaleV);
+
+/// <summary>Material index range inside one compiled place-mesh part.</summary>
+public readonly record struct CompiledPlaceMeshGroup(int MaterialIndex, uint Start, uint Count);
+
+/// <summary>
+/// One independently drawable and collidable part of a compiled <see cref="CompiledPlaceMesh"/>:
+/// static geometry, a movable door part, or an event-addressable switchable face group.
+/// All vertex positions, normals, and travel vectors are in Engine world axes (X east, Y up, Z south).
+/// </summary>
+public sealed record CompiledPlaceMeshPart(
+    string Id,
+    ulong CollisionPartId,
+    string? DoorId,
+    string? SwitchId,
+    string? SurfaceId,
+    bool StartsHidden,
+    bool StartsEthereal,
+    bool Solid,
+    bool RestOpen,
+    Vector3[] Positions,
+    Vector3[] Normals,
+    Vector2[] Uvs,
+    Vector3[] Travel,
+    uint[] Indices,
+    IReadOnlyList<CompiledPlaceMeshGroup> Groups)
+{
+    /// <summary>Returns vertex positions with door <paramref name="offsetFactor"/> applied.</summary>
+    public Vector3[] DisplacedPositions(double offsetFactor)
+    {
+        if (Math.Abs(offsetFactor) < 1e-6)
+        {
+            return Positions;
+        }
+
+        float f = (float)offsetFactor;
+        Vector3[] moved = new Vector3[Positions.Length];
+        for (int i = 0; i < Positions.Length; i++)
+        {
+            moved[i] = Positions[i] + (Travel[i] * f);
+        }
+
+        return moved;
+    }
+
+    /// <summary>Average travel vector across this part's vertices, used for Engine <c>CharacterMeshInstance</c> velocity.</summary>
+    public Vector3 AverageTravel()
+    {
+        if (Travel.Length == 0)
+        {
+            return Vector3.Zero;
+        }
+
+        Vector3 sum = Vector3.Zero;
+        for (int i = 0; i < Travel.Length; i++)
+        {
+            sum += Travel[i];
+        }
+
+        return sum / Travel.Length;
+    }
+}
+
+/// <summary>Authored door metadata for a place mesh.</summary>
+public sealed record PlaceDoorDef(
+    string Id,
+    int? PartIndex,
+    Vector3 TravelEngine,
+    int DurationMs,
+    bool StartsOpen,
+    bool RestOpen,
+    int AutoCloseMs);
+
+/// <summary>Authored event-addressable switchable face-group metadata for a place mesh.</summary>
+public sealed record PlaceSwitchDef(
+    string Id,
+    int? PartIndex,
+    bool StartsHidden,
+    bool StartsEthereal,
+    string? InitialMaterial);
+
+/// <summary>Authored stationary point light in an area's <c>place_mesh.lights</c>.</summary>
+public sealed record PlaceLightDef(
+    string Id,
+    SpatialVec3 PositionTales,
+    string Color,
+    float Intensity,
+    float Range,
+    bool StartsOn,
+    string? WhenPath);
+
+/// <summary>Evaluated active point light ready for <c>SceneLights</c> distance-budget selection (Engine coordinates).</summary>
+public readonly record struct AreaPointLight(
+    string Id,
+    Vector3 Position,
+    string Color,
+    float Intensity,
+    float Range);
+
+/// <summary>Costed area transition attached to a 3D trigger volume or <c>travel</c> event.</summary>
+public sealed record PlaceTravelDef(
+    string AreaPath,
+    string Entry,
+    string? DaysExprPath,
+    decimal DaysConst,
+    string? Currency,
+    string? CostExprPath,
+    decimal CostConst,
+    string? Text,
+    string? InsufficientEventPath);
+
+/// <summary>One 3D trigger volume (entrance portal, floor pressure plate, or horizontal region border).</summary>
+public sealed record PlaceTriggerDef(
+    string Id,
+    string Kind,
+    SpatialVec3? MinTales,
+    SpatialVec3? MaxTales,
+    Facing? BorderEdge,
+    double BorderMargin,
+    string? WhenPath,
+    bool Once,
+    string? EventPath,
+    PlaceTravelDef? Travel);
+
+/// <summary>
+/// Fully compiled <c>area.place_mesh</c> geometry, materials, doors, switches, stationary lights,
+/// and 3D trigger volumes. Shared by <see cref="ContinuousWorld"/> (Engine spatial collision) and
+/// Presentation (<c>PlaceMeshAreaRenderer</c> / <c>TerrainAreaRenderer</c> / <c>SceneLights</c>).
+/// </summary>
+public sealed class CompiledPlaceMesh
+{
+    /// <summary>Collision part ID base so place-mesh parts never collide with default sequential static IDs (1..N).</summary>
+    public const ulong FirstCollisionPartId = 1_000_000UL;
+
+    public CompiledPlaceMesh(
+        double eyeHeight,
+        SpatialVec3 boundsMin,
+        SpatialVec3 boundsMax,
+        IReadOnlyList<PlaceMeshMaterialDef> materials,
+        IReadOnlyList<CompiledPlaceMeshPart> parts,
+        IReadOnlyDictionary<string, PlaceDoorDef> doors,
+        IReadOnlyDictionary<string, PlaceSwitchDef> switches,
+        IReadOnlyList<PlaceLightDef> lights,
+        IReadOnlyList<PlaceTriggerDef> triggers)
+    {
+        EyeHeight = eyeHeight;
+        BoundsMin = boundsMin;
+        BoundsMax = boundsMax;
+        Materials = materials;
+        Parts = parts;
+        Doors = doors;
+        Switches = switches;
+        Lights = lights;
+        Triggers = triggers;
+    }
+
+    public double EyeHeight { get; }
+
+    public SpatialVec3 BoundsMin { get; }
+
+    public SpatialVec3 BoundsMax { get; }
+
+    public IReadOnlyList<PlaceMeshMaterialDef> Materials { get; }
+
+    public IReadOnlyList<CompiledPlaceMeshPart> Parts { get; }
+
+    public IReadOnlyDictionary<string, PlaceDoorDef> Doors { get; }
+
+    public IReadOnlyDictionary<string, PlaceSwitchDef> Switches { get; }
+
+    public IReadOnlyList<PlaceLightDef> Lights { get; }
+
+    public IReadOnlyList<PlaceTriggerDef> Triggers { get; }
+
+    public int ResolveMaterialIndex(string? nameOrIndex, int fallback = 0)
+    {
+        if (string.IsNullOrEmpty(nameOrIndex))
+        {
+            return Math.Clamp(fallback, 0, Math.Max(0, Materials.Count - 1));
+        }
+
+        for (int i = 0; i < Materials.Count; i++)
+        {
+            if (string.Equals(Materials[i].Id, nameOrIndex, StringComparison.Ordinal))
+            {
+                return i;
+            }
+        }
+
+        if (int.TryParse(nameOrIndex, out int numeric) && numeric >= 0 && numeric < Materials.Count)
+        {
+            return numeric;
+        }
+
+        return Math.Clamp(fallback, 0, Math.Max(0, Materials.Count - 1));
+    }
+
+    public static bool HasPlaceMesh(Definition? area) =>
+        area is not null && area.Json.TryGetProperty("place_mesh", out _);
+
+    /// <summary>Compiles <c>area.place_mesh</c> into Engine-axis geometry and metadata.</summary>
+    public static CompiledPlaceMesh Build(Definition area, RuleSet rules, CampaignRunner? runner = null)
+    {
+        JsonElement pm = area.Json.GetProperty("place_mesh");
+        double eyeHeight = pm.TryGetProperty("eye_height", out JsonElement ehEl)
+            ? ehEl.GetDouble()
+            : ContinuousAreaConfig.IsContinuous(area)
+                ? ContinuousAreaConfig.Read(area).EyeHeight
+                : 1.5;
+
+        List<PlaceMeshMaterialDef> materials = ReadMaterials(pm);
+        if (materials.Count == 0)
+        {
+            materials.Add(new PlaceMeshMaterialDef(0, "default", null, "#888888", 0.95f, "opaque", 0.5f, false, null, 0f, true, 1f, 1f));
+        }
+
+        Dictionary<string, int> materialById = new(StringComparer.Ordinal);
+        for (int i = 0; i < materials.Count; i++)
+        {
+            materialById[materials[i].Id] = i;
+        }
+
+        Dictionary<string, PlaceDoorDef> doors = ReadDoors(pm);
+        Dictionary<int, PlaceDoorDef> doorByIndex = [];
+        foreach (PlaceDoorDef d in doors.Values)
+        {
+            if (d.PartIndex is int pi)
+            {
+                doorByIndex[pi] = d;
+            }
+        }
+
+        Dictionary<string, PlaceSwitchDef> switches = ReadSwitches(pm);
+        Dictionary<int, PlaceSwitchDef> switchByIndex = [];
+        foreach (PlaceSwitchDef sw in switches.Values)
+        {
+            if (sw.PartIndex is int pi)
+            {
+                switchByIndex[pi] = sw;
+            }
+        }
+
+        List<PlaceLightDef> lights = ReadLights(pm);
+        List<PlaceTriggerDef> triggers = ReadTriggers(pm);
+
+        AreaTerrain? terrain = runner is not null && area.Json.TryGetProperty("terrain", out _)
+            ? AreaTerrain.Of(rules, runner, area)
+            : null;
+
+        List<CompiledPlaceMeshPart> parts = [];
+        ulong nextPartId = FirstCollisionPartId;
+
+        // 1. Optional root binary PRMESH02 mesh file.
+        if (pm.TryGetProperty("mesh", out JsonElement rootMeshEl) && rootMeshEl.ValueKind == JsonValueKind.String)
+        {
+            string meshFile = rootMeshEl.GetString()!;
+            bool talesAxes = pm.TryGetProperty("axes", out JsonElement axesEl) && string.Equals(axesEl.GetString(), "tales", StringComparison.OrdinalIgnoreCase);
+            if (rules.ModuleRules.PlaceMeshes.TryGetValue((area, "$.place_mesh.mesh"), out PlaceMeshBinary? bin))
+            {
+                AppendBinaryMesh(bin, "root", Matrix4x4.Identity, talesAxes, materialById, doors, doorByIndex, switches, switchByIndex, parts, ref nextPartId);
+            }
+        }
+
+        // 2. Optional root inline parts (Tales axes).
+        if (pm.TryGetProperty("parts", out JsonElement rootPartsEl))
+        {
+            int idx = 0;
+            foreach (JsonElement partEl in rootPartsEl.EnumerateArray())
+            {
+                AppendInlinePart(partEl, $"part_{idx}", Matrix4x4.Identity, materialById, materials, doors, switches, parts, ref nextPartId);
+                idx++;
+            }
+        }
+
+        // 3. Optional placed 3D objects (for outdoor terrain buildings/bridges/docks or modular interiors).
+        if (pm.TryGetProperty("objects", out JsonElement objectsEl))
+        {
+            int objIndex = 0;
+            foreach (JsonElement objEl in objectsEl.EnumerateArray())
+            {
+                string objId = objEl.TryGetProperty("id", out JsonElement idEl) ? idEl.GetString()! : $"obj_{objIndex}";
+                SpatialVec3 posTales = objEl.TryGetProperty("pos", out JsonElement posEl)
+                    ? new SpatialVec3(posEl[0].GetDouble(), posEl[1].GetDouble(), posEl[2].GetDouble())
+                    : new SpatialVec3(0, 0, 0);
+                if (terrain is not null && objEl.TryGetProperty("ground_snap", out JsonElement snapEl) && snapEl.GetBoolean())
+                {
+                    posTales = posTales with { Z = posTales.Z + terrain.GroundAt(posTales.X, posTales.Y) };
+                }
+
+                float yawDeg = objEl.TryGetProperty("yaw", out JsonElement yawEl) ? (float)yawEl.GetDouble() : 0f;
+                float pitchDeg = objEl.TryGetProperty("pitch", out JsonElement pitchEl) ? (float)pitchEl.GetDouble() : 0f;
+                float rollDeg = objEl.TryGetProperty("roll", out JsonElement rollEl) ? (float)rollEl.GetDouble() : 0f;
+                float scale = objEl.TryGetProperty("scale", out JsonElement scaleEl) ? (float)scaleEl.GetDouble() : 1f;
+
+                // Tales clockwise yaw around +Y in Engine axes is -yaw radians around +Y.
+                Matrix4x4 xform = Matrix4x4.CreateScale(scale)
+                    * Matrix4x4.CreateFromYawPitchRoll(-yawDeg * (MathF.PI / 180f), pitchDeg * (MathF.PI / 180f), rollDeg * (MathF.PI / 180f))
+                    * Matrix4x4.CreateTranslation((float)posTales.X, (float)posTales.Z, (float)posTales.Y);
+
+                if (objEl.TryGetProperty("mesh", out JsonElement objMeshEl) && objMeshEl.ValueKind == JsonValueKind.String)
+                {
+                    bool talesAxes = objEl.TryGetProperty("axes", out JsonElement axesEl) && string.Equals(axesEl.GetString(), "tales", StringComparison.OrdinalIgnoreCase);
+                    if (rules.ModuleRules.PlaceMeshes.TryGetValue((area, $"$.place_mesh.objects[{objIndex}].mesh"), out PlaceMeshBinary? bin))
+                    {
+                        AppendBinaryMesh(bin, objId, xform, talesAxes, materialById, doors, doorByIndex, switches, switchByIndex, parts, ref nextPartId);
+                    }
+                }
+
+                if (objEl.TryGetProperty("parts", out JsonElement objPartsEl))
+                {
+                    int pIdx = 0;
+                    foreach (JsonElement partEl in objPartsEl.EnumerateArray())
+                    {
+                        AppendInlinePart(partEl, $"{objId}_part_{pIdx}", xform, materialById, materials, doors, switches, parts, ref nextPartId);
+                        pIdx++;
+                    }
+                }
+
+                objIndex++;
+            }
+        }
+
+        (SpatialVec3 bMin, SpatialVec3 bMax) = ComputeBounds(area, parts);
+        return new CompiledPlaceMesh(eyeHeight, bMin, bMax, materials, parts, doors, switches, lights, triggers);
+    }
+
+    /// <summary>Appends all currently solid parts of this place mesh into a static collision builder.</summary>
+    public void AppendCollisionParts(
+        PlaceMeshAreaState? areaState,
+        List<SpatialVec3> vertices,
+        List<SpatialTriangle> triangles,
+        List<SpatialCollisionPart> parts)
+    {
+        foreach (CompiledPlaceMeshPart part in Parts)
+        {
+            if (!IsPartSolid(part, areaState))
+            {
+                continue;
+            }
+
+            double offsetFactor = DoorOffsetFactor(part, areaState);
+            Vector3[] positions = part.DisplacedPositions(offsetFactor);
+            EmitCollisionPart(part, positions, vertices, triangles, parts);
+        }
+    }
+
+    /// <summary>Computes the current door offset multiplier in [0, 1] for <paramref name="part"/>.</summary>
+    public double DoorOffsetFactor(CompiledPlaceMeshPart part, PlaceMeshAreaState? areaState)
+    {
+        if (part.DoorId is null)
+        {
+            return 0.0;
+        }
+
+        double openProgress;
+        if (areaState is not null && areaState.Doors.TryGetValue(part.DoorId, out PlaceDoorState? live))
+        {
+            openProgress = live.Progress;
+        }
+        else if (Doors.TryGetValue(part.DoorId, out PlaceDoorDef? def))
+        {
+            openProgress = def.StartsOpen ? 1.0 : 0.0;
+        }
+        else
+        {
+            openProgress = 0.0;
+        }
+
+        // RestOpen (PRMESH02 convention): travel carries open -> closed, so offsetFactor = 1 - openProgress.
+        // RestClosed (inline JSON convention): travel carries closed -> open, so offsetFactor = openProgress.
+        return part.RestOpen ? 1.0 - openProgress : openProgress;
+    }
+
+    public bool IsPartHidden(CompiledPlaceMeshPart part, PlaceMeshAreaState? areaState)
+    {
+        if (part.SwitchId is not null)
+        {
+            if (areaState is not null && areaState.Switches.TryGetValue(part.SwitchId, out PlaceSwitchState? live) && live.Hidden is bool h)
+            {
+                return h;
+            }
+
+            if (Switches.TryGetValue(part.SwitchId, out PlaceSwitchDef? def))
+            {
+                return def.StartsHidden || part.StartsHidden;
+            }
+        }
+
+        return part.StartsHidden;
+    }
+
+    public bool IsPartSolid(CompiledPlaceMeshPart part, PlaceMeshAreaState? areaState)
+    {
+        if (!part.Solid)
+        {
+            return false;
+        }
+
+        if (part.SwitchId is not null)
+        {
+            if (areaState is not null && areaState.Switches.TryGetValue(part.SwitchId, out PlaceSwitchState? live) && live.Ethereal is bool eth)
+            {
+                return !eth;
+            }
+
+            if (Switches.TryGetValue(part.SwitchId, out PlaceSwitchDef? def))
+            {
+                return !def.StartsEthereal && !part.StartsEthereal;
+            }
+        }
+
+        return !part.StartsEthereal;
+    }
+
+    public int? SwitchMaterialOverride(CompiledPlaceMeshPart part, PlaceMeshAreaState? areaState)
+    {
+        if (part.SwitchId is null)
+        {
+            return null;
+        }
+
+        string? matName = null;
+        if (areaState is not null && areaState.Switches.TryGetValue(part.SwitchId, out PlaceSwitchState? live) && live.Material is not null)
+        {
+            matName = live.Material;
+        }
+        else if (Switches.TryGetValue(part.SwitchId, out PlaceSwitchDef? def))
+        {
+            matName = def.InitialMaterial;
+        }
+
+        return matName is null ? null : ResolveMaterialIndex(matName);
+    }
+
+    internal static void EmitCollisionPart(
+        CompiledPlaceMeshPart part,
+        Vector3[] positions,
+        List<SpatialVec3> vertices,
+        List<SpatialTriangle> triangles,
+        List<SpatialCollisionPart> parts)
+    {
+        if (positions.Length == 0 || part.Indices.Length < 3)
+        {
+            return;
+        }
+
+        uint vStart = (uint)vertices.Count;
+        uint tStart = (uint)triangles.Count;
+        for (int i = 0; i < positions.Length; i++)
+        {
+            Vector3 v = positions[i];
+            vertices.Add(new SpatialVec3(v.X, v.Y, v.Z));
+        }
+
+        for (int i = 0; i + 2 < part.Indices.Length; i += 3)
+        {
+            triangles.Add(new SpatialTriangle(
+                vStart + part.Indices[i],
+                vStart + part.Indices[i + 1],
+                vStart + part.Indices[i + 2]));
+        }
+
+        uint vCount = (uint)vertices.Count - vStart;
+        uint tCount = (uint)triangles.Count - tStart;
+        if (vCount > 0 && tCount > 0)
+        {
+            parts.Add(new SpatialCollisionPart(vStart, vCount, tStart, tCount, part.SurfaceId, part.CollisionPartId));
+        }
+    }
+
+    private static List<PlaceMeshMaterialDef> ReadMaterials(JsonElement pm)
+    {
+        List<PlaceMeshMaterialDef> list = [];
+        if (!pm.TryGetProperty("materials", out JsonElement matsEl))
+        {
+            return list;
+        }
+
+        int i = 0;
+        foreach (JsonElement m in matsEl.EnumerateArray())
+        {
+            string id = m.TryGetProperty("id", out JsonElement idEl) ? idEl.GetString()! : $"mat_{i}";
+            string? texPath = m.TryGetProperty("texture", out _) ? $"$.place_mesh.materials[{i}].texture" : null;
+            string? color = m.TryGetProperty("color", out JsonElement cEl) ? cEl.GetString() : null;
+            float roughness = m.TryGetProperty("roughness", out JsonElement rEl) ? (float)rEl.GetDouble() : 1.0f;
+            string alphaMode = m.TryGetProperty("alpha_mode", out JsonElement aEl) ? aEl.GetString()! : "opaque";
+            float alphaCutoff = m.TryGetProperty("alpha_cutoff", out JsonElement acEl) ? (float)acEl.GetDouble() : 0.5f;
+            bool emissive = m.TryGetProperty("emissive", out JsonElement emEl) && emEl.GetBoolean();
+            string? emissiveColor = m.TryGetProperty("emissive_color", out JsonElement ecEl) ? ecEl.GetString() : null;
+            float emissiveIntensity = m.TryGetProperty("emissive_intensity", out JsonElement eiEl)
+                ? (float)eiEl.GetDouble()
+                : (emissive || emissiveColor is not null ? 1.0f : 0f);
+            bool doubleSided = !m.TryGetProperty("double_sided", out JsonElement dsEl) || dsEl.GetBoolean();
+            float uvU = 1f;
+            float uvV = 1f;
+            if (m.TryGetProperty("uv_scale", out JsonElement uvEl) && uvEl.GetArrayLength() >= 2)
+            {
+                uvU = (float)uvEl[0].GetDouble();
+                uvV = (float)uvEl[1].GetDouble();
+            }
+
+            list.Add(new PlaceMeshMaterialDef(
+                i, id, texPath, color, roughness, alphaMode, alphaCutoff,
+                emissive || emissiveColor is not null, emissiveColor, emissiveIntensity, doubleSided, uvU, uvV));
+            i++;
+        }
+
+        return list;
+    }
+
+    private static Dictionary<string, PlaceDoorDef> ReadDoors(JsonElement pm)
+    {
+        Dictionary<string, PlaceDoorDef> dict = new(StringComparer.Ordinal);
+        if (!pm.TryGetProperty("doors", out JsonElement doorsEl))
+        {
+            return dict;
+        }
+
+        foreach (JsonElement d in doorsEl.EnumerateArray())
+        {
+            string id = d.GetProperty("id").GetString()!;
+            int? partIndex = d.TryGetProperty("part_index", out JsonElement piEl) ? piEl.GetInt32() : null;
+            Vector3 travelEngine = Vector3.Zero;
+            if (d.TryGetProperty("travel", out JsonElement tEl) && tEl.GetArrayLength() >= 3)
+            {
+                // Authored travel in Tales (X east, Y south, Z up) -> Engine (X, Z, Y).
+                travelEngine = new Vector3((float)tEl[0].GetDouble(), (float)tEl[2].GetDouble(), (float)tEl[1].GetDouble());
+            }
+
+            int durationMs = d.TryGetProperty("duration_ms", out JsonElement durEl) ? Math.Max(0, durEl.GetInt32()) : 500;
+            bool startsOpen = d.TryGetProperty("starts_open", out JsonElement soEl) && soEl.GetBoolean();
+            bool restOpen = d.TryGetProperty("rest_state", out JsonElement rsEl)
+                ? string.Equals(rsEl.GetString(), "open", StringComparison.OrdinalIgnoreCase)
+                : partIndex is not null;
+            int autoCloseMs = d.TryGetProperty("auto_close_ms", out JsonElement acEl) ? Math.Max(0, acEl.GetInt32()) : 0;
+            dict[id] = new PlaceDoorDef(id, partIndex, travelEngine, durationMs, startsOpen, restOpen, autoCloseMs);
+        }
+
+        return dict;
+    }
+
+    private static Dictionary<string, PlaceSwitchDef> ReadSwitches(JsonElement pm)
+    {
+        Dictionary<string, PlaceSwitchDef> dict = new(StringComparer.Ordinal);
+        if (!pm.TryGetProperty("switches", out JsonElement swEl))
+        {
+            return dict;
+        }
+
+        foreach (JsonElement s in swEl.EnumerateArray())
+        {
+            string id = s.GetProperty("id").GetString()!;
+            int? partIndex = s.TryGetProperty("part_index", out JsonElement piEl) ? piEl.GetInt32() : null;
+            bool startsHidden = s.TryGetProperty("starts_hidden", out JsonElement shEl) && shEl.GetBoolean();
+            bool startsEthereal = s.TryGetProperty("starts_ethereal", out JsonElement seEl) && seEl.GetBoolean();
+            string? initialMat = s.TryGetProperty("material", out JsonElement mEl) ? mEl.GetString() : null;
+            dict[id] = new PlaceSwitchDef(id, partIndex, startsHidden, startsEthereal, initialMat);
+        }
+
+        return dict;
+    }
+
+    private static List<PlaceLightDef> ReadLights(JsonElement pm)
+    {
+        List<PlaceLightDef> list = [];
+        if (!pm.TryGetProperty("lights", out JsonElement lightsEl))
+        {
+            return list;
+        }
+
+        int i = 0;
+        foreach (JsonElement l in lightsEl.EnumerateArray())
+        {
+            string id = l.GetProperty("id").GetString()!;
+            JsonElement posEl = l.GetProperty("pos");
+            SpatialVec3 pos = new(posEl[0].GetDouble(), posEl[1].GetDouble(), posEl[2].GetDouble());
+            string color = l.TryGetProperty("color", out JsonElement cEl) ? cEl.GetString()! : "#ffddaa";
+            float intensity = l.TryGetProperty("intensity", out JsonElement inEl) ? (float)inEl.GetDouble() : 2.0f;
+            float range = l.TryGetProperty("range", out JsonElement rgEl) ? (float)rgEl.GetDouble() : 10.0f;
+            bool startsOn = !l.TryGetProperty("starts_on", out JsonElement onEl) || onEl.GetBoolean();
+            string? whenPath = l.TryGetProperty("when", out _) ? $"$.place_mesh.lights[{i}].when" : null;
+            list.Add(new PlaceLightDef(id, pos, color, intensity, range, startsOn, whenPath));
+            i++;
+        }
+
+        return list;
+    }
+
+    private static List<PlaceTriggerDef> ReadTriggers(JsonElement pm)
+    {
+        List<PlaceTriggerDef> list = [];
+        if (!pm.TryGetProperty("triggers", out JsonElement triggersEl))
+        {
+            return list;
+        }
+
+        int i = 0;
+        foreach (JsonElement t in triggersEl.EnumerateArray())
+        {
+            string id = t.GetProperty("id").GetString()!;
+            string kind = t.GetProperty("kind").GetString()!;
+            SpatialVec3? min = t.TryGetProperty("min", out JsonElement minEl)
+                ? new SpatialVec3(minEl[0].GetDouble(), minEl[1].GetDouble(), minEl[2].GetDouble())
+                : null;
+            SpatialVec3? max = t.TryGetProperty("max", out JsonElement maxEl)
+                ? new SpatialVec3(maxEl[0].GetDouble(), maxEl[1].GetDouble(), maxEl[2].GetDouble())
+                : null;
+            Facing? edge = null;
+            if (t.TryGetProperty("edge", out JsonElement edgeEl) && Facings.TryParse(edgeEl.GetString()!, out Facing parsed))
+            {
+                edge = parsed;
+            }
+
+            double margin = t.TryGetProperty("margin", out JsonElement marginEl) ? marginEl.GetDouble() : 0.5;
+            string? whenPath = t.TryGetProperty("when", out _) ? $"$.place_mesh.triggers[{i}].when" : null;
+            bool once = t.TryGetProperty("once", out JsonElement onceEl) && onceEl.GetBoolean();
+            string? eventPath = t.TryGetProperty("event", out _) ? $"$.place_mesh.triggers[{i}].event" : null;
+
+            PlaceTravelDef? travel = null;
+            if (t.TryGetProperty("travel", out JsonElement trEl))
+            {
+                string trBase = $"$.place_mesh.triggers[{i}].travel";
+                string? daysExpr = null;
+                decimal daysConst = 0;
+                if (trEl.TryGetProperty("days", out JsonElement dEl))
+                {
+                    if (dEl.ValueKind == JsonValueKind.Number)
+                    {
+                        daysConst = dEl.GetDecimal();
+                    }
+                    else
+                    {
+                        daysExpr = $"{trBase}.days";
+                    }
+                }
+
+                string? costExpr = null;
+                decimal costConst = 0;
+                if (trEl.TryGetProperty("cost", out JsonElement cEl))
+                {
+                    if (cEl.ValueKind == JsonValueKind.Number)
+                    {
+                        costConst = cEl.GetDecimal();
+                    }
+                    else
+                    {
+                        costExpr = $"{trBase}.cost";
+                    }
+                }
+
+                travel = new PlaceTravelDef(
+                    AreaPath: $"{trBase}.area",
+                    Entry: trEl.GetProperty("entry").GetString()!,
+                    DaysExprPath: daysExpr,
+                    DaysConst: daysConst,
+                    Currency: trEl.TryGetProperty("currency", out JsonElement curEl) ? curEl.GetString() : null,
+                    CostExprPath: costExpr,
+                    CostConst: costConst,
+                    Text: trEl.TryGetProperty("text", out JsonElement txEl) ? txEl.GetString() : null,
+                    InsufficientEventPath: trEl.TryGetProperty("insufficient_event", out _) ? $"{trBase}.insufficient_event" : null);
+            }
+
+            list.Add(new PlaceTriggerDef(id, kind, min, max, edge, margin, whenPath, once, eventPath, travel));
+            i++;
+        }
+
+        return list;
+    }
+
+    private static void AppendBinaryMesh(
+        PlaceMeshBinary bin,
+        string prefix,
+        Matrix4x4 xform,
+        bool talesAxes,
+        Dictionary<string, int> materialById,
+        Dictionary<string, PlaceDoorDef> doors,
+        Dictionary<int, PlaceDoorDef> doorByIndex,
+        Dictionary<string, PlaceSwitchDef> switches,
+        Dictionary<int, PlaceSwitchDef> switchByIndex,
+        List<CompiledPlaceMeshPart> output,
+        ref ulong nextPartId)
+    {
+        bool hasTransform = xform != Matrix4x4.Identity;
+        Matrix4x4.Invert(xform, out Matrix4x4 inv);
+        Matrix4x4 normalMatrix = Matrix4x4.Transpose(inv);
+
+        ReadOnlySpan<Vector3> allPos = bin.Positions.Span;
+        ReadOnlySpan<Vector3> allNorm = bin.Normals.Span;
+        ReadOnlySpan<Vector2> allUv = bin.Uvs.Span;
+        ReadOnlySpan<Vector3> allTravel = bin.Travel.Span;
+        ReadOnlySpan<uint> allIdx = bin.Indices.Span;
+
+        for (int p = 0; p < bin.Parts.Count; p++)
+        {
+            PlaceMeshBinaryPart bp = bin.Parts[p];
+            Vector3[] positions = new Vector3[bp.VertexCount];
+            Vector3[] normals = new Vector3[bp.VertexCount];
+            Vector2[] uvs = new Vector2[bp.VertexCount];
+            Vector3[] travel = new Vector3[bp.VertexCount];
+
+            for (int v = 0; v < bp.VertexCount; v++)
+            {
+                Vector3 rawPos = allPos[bp.VertexStart + v];
+                Vector3 rawNorm = allNorm[bp.VertexStart + v];
+                Vector3 rawTrv = allTravel[bp.VertexStart + v];
+                if (talesAxes)
+                {
+                    rawPos = new Vector3(rawPos.X, rawPos.Z, rawPos.Y);
+                    rawNorm = new Vector3(rawNorm.X, rawNorm.Z, rawNorm.Y);
+                    rawTrv = new Vector3(rawTrv.X, rawTrv.Z, rawTrv.Y);
+                }
+
+                positions[v] = hasTransform ? Vector3.Transform(rawPos, xform) : rawPos;
+                Vector3 n = hasTransform ? Vector3.TransformNormal(rawNorm, normalMatrix) : rawNorm;
+                normals[v] = n.LengthSquared() > 1e-8f ? Vector3.Normalize(n) : Vector3.UnitY;
+                uvs[v] = allUv[bp.VertexStart + v];
+                travel[v] = hasTransform ? Vector3.TransformNormal(rawTrv, xform) : rawTrv;
+            }
+
+            uint[] indices = allIdx.Slice(bp.IndexStart, bp.IndexCount).ToArray();
+            List<CompiledPlaceMeshGroup> groups = new(bp.Groups.Count);
+            foreach (PlaceMeshBinaryGroup g in bp.Groups)
+            {
+                groups.Add(new CompiledPlaceMeshGroup(g.Material, (uint)g.Start, (uint)g.Count));
+            }
+
+            string? doorId = null;
+            bool restOpen = true;
+            if (bp.Door is int dIdx)
+            {
+                if (doorByIndex.TryGetValue(dIdx, out PlaceDoorDef? dDef))
+                {
+                    doorId = dDef.Id;
+                    restOpen = dDef.RestOpen;
+                }
+                else
+                {
+                    doorId = $"door_{dIdx}";
+                }
+            }
+
+            string? switchId = null;
+            bool startsEthereal = false;
+            if (bp.Switch is int sIdx)
+            {
+                if (switchByIndex.TryGetValue(sIdx, out PlaceSwitchDef? sDef))
+                {
+                    switchId = sDef.Id;
+                    startsEthereal = sDef.StartsEthereal;
+                }
+                else
+                {
+                    switchId = $"switch_{sIdx}";
+                }
+            }
+
+            output.Add(new CompiledPlaceMeshPart(
+                Id: $"{prefix}_p{p}",
+                CollisionPartId: nextPartId++,
+                DoorId: doorId,
+                SwitchId: switchId,
+                SurfaceId: null,
+                StartsHidden: bp.StartsHidden,
+                StartsEthereal: startsEthereal,
+                Solid: true,
+                RestOpen: restOpen,
+                Positions: positions,
+                Normals: normals,
+                Uvs: uvs,
+                Travel: travel,
+                Indices: indices,
+                Groups: groups));
+        }
+    }
+
+    private static void AppendInlinePart(
+        JsonElement partEl,
+        string defaultId,
+        Matrix4x4 xform,
+        Dictionary<string, int> materialById,
+        List<PlaceMeshMaterialDef> materials,
+        Dictionary<string, PlaceDoorDef> doors,
+        Dictionary<string, PlaceSwitchDef> switches,
+        List<CompiledPlaceMeshPart> output,
+        ref ulong nextPartId)
+    {
+        string id = partEl.TryGetProperty("id", out JsonElement idEl) ? idEl.GetString()! : defaultId;
+        string? doorId = partEl.TryGetProperty("door", out JsonElement dEl) ? dEl.GetString() : null;
+        string? switchId = partEl.TryGetProperty("switch", out JsonElement sEl) ? sEl.GetString() : null;
+        string? surfaceId = partEl.TryGetProperty("surface", out JsonElement sfEl) ? sfEl.GetString() : null;
+        bool startsHidden = partEl.TryGetProperty("starts_hidden", out JsonElement shEl) && shEl.GetBoolean();
+        bool startsEthereal = partEl.TryGetProperty("starts_ethereal", out JsonElement seEl) && seEl.GetBoolean();
+        bool solid = !partEl.TryGetProperty("solid", out JsonElement solEl) || solEl.GetBoolean();
+
+        int defaultMat = ResolveMat(partEl, "material", materialById, materials.Count, 0);
+
+        PlaceDoorDef? doorDef = doorId is not null && doors.TryGetValue(doorId, out PlaceDoorDef? dd) ? dd : null;
+        bool restOpen = doorDef?.RestOpen ?? false;
+        Vector3 defaultTravel = doorDef?.TravelEngine ?? Vector3.Zero;
+
+        if (switchId is not null && switches.TryGetValue(switchId, out PlaceSwitchDef? sd))
+        {
+            startsHidden |= sd.StartsHidden;
+            startsEthereal |= sd.StartsEthereal;
+        }
+
+        List<Vector3> positions = [];
+        List<Vector3> normals = [];
+        List<Vector2> uvs = [];
+        List<Vector3> travel = [];
+        List<uint> indices = [];
+        List<CompiledPlaceMeshGroup> groups = [];
+
+        // Raw indexed vertices/indices.
+        if (partEl.TryGetProperty("vertices", out JsonElement vertsEl) && partEl.TryGetProperty("indices", out JsonElement idxEl))
+        {
+            int count = vertsEl.GetArrayLength();
+            bool hasNormals = partEl.TryGetProperty("normals", out JsonElement normsEl) && normsEl.GetArrayLength() == count;
+            bool hasUvs = partEl.TryGetProperty("uvs", out JsonElement uvsEl) && uvsEl.GetArrayLength() == count;
+            bool hasTravel = partEl.TryGetProperty("travel", out JsonElement trvEl) && trvEl.GetArrayLength() == count;
+
+            for (int i = 0; i < count; i++)
+            {
+                JsonElement v = vertsEl[i];
+                // Tales (X east, Y south, Z up) -> Engine (X, Z, Y)
+                positions.Add(new Vector3((float)v[0].GetDouble(), (float)v[2].GetDouble(), (float)v[1].GetDouble()));
+                if (hasNormals)
+                {
+                    JsonElement n = normsEl[i];
+                    normals.Add(Vector3.Normalize(new Vector3((float)n[0].GetDouble(), (float)n[2].GetDouble(), (float)n[1].GetDouble())));
+                }
+                else
+                {
+                    normals.Add(Vector3.UnitY);
+                }
+
+                uvs.Add(hasUvs ? new Vector2((float)uvsEl[i][0].GetDouble(), (float)uvsEl[i][1].GetDouble()) : Vector2.Zero);
+                travel.Add(hasTravel
+                    ? new Vector3((float)trvEl[i][0].GetDouble(), (float)trvEl[i][2].GetDouble(), (float)trvEl[i][1].GetDouble())
+                    : defaultTravel);
+            }
+
+            foreach (JsonElement idxVal in idxEl.EnumerateArray())
+            {
+                indices.Add(idxVal.GetUInt32());
+            }
+
+            if (partEl.TryGetProperty("groups", out JsonElement groupsEl))
+            {
+                foreach (JsonElement g in groupsEl.EnumerateArray())
+                {
+                    int matIdx = ResolveMat(g, "material", materialById, materials.Count, defaultMat);
+                    groups.Add(new CompiledPlaceMeshGroup(matIdx, g.GetProperty("start").GetUInt32(), g.GetProperty("count").GetUInt32()));
+                }
+            }
+            else if (indices.Count > 0)
+            {
+                groups.Add(new CompiledPlaceMeshGroup(defaultMat, 0u, (uint)indices.Count));
+            }
+        }
+
+        // High-level boxes, ramps, quads (group triangles by material).
+        Dictionary<int, List<(Vector3 P, Vector3 N, Vector2 Uv, Vector3 T)>> byMat = [];
+
+        void AddTri(int mat, Vector3 a, Vector3 b, Vector3 c, Vector2 uvA, Vector2 uvB, Vector2 uvC, Vector3? explicitNormal = null)
+        {
+            Vector3 n = explicitNormal ?? ComputeNormal(a, b, c);
+            if (!byMat.TryGetValue(mat, out var list))
+            {
+                list = [];
+                byMat[mat] = list;
+            }
+
+            PlaceMeshMaterialDef mDef = materials[mat];
+            Vector2 s = new(mDef.UvScaleU, mDef.UvScaleV);
+            list.Add((a, n, uvA * s, defaultTravel));
+            list.Add((b, n, uvB * s, defaultTravel));
+            list.Add((c, n, uvC * s, defaultTravel));
+        }
+
+        void AddQuad(int mat, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector2 uvA, Vector2 uvB, Vector2 uvC, Vector2 uvD)
+        {
+            Vector3 n = ComputeNormal(a, b, c);
+            AddTri(mat, a, b, c, uvA, uvB, uvC, n);
+            AddTri(mat, a, c, d, uvA, uvC, uvD, n);
+        }
+
+        if (partEl.TryGetProperty("boxes", out JsonElement boxesEl))
+        {
+            foreach (JsonElement boxEl in boxesEl.EnumerateArray())
+            {
+                int mat = ResolveMat(boxEl, "material", materialById, materials.Count, defaultMat);
+                JsonElement minEl = boxEl.GetProperty("min");
+                JsonElement maxEl = boxEl.GetProperty("max");
+                float x0 = (float)minEl[0].GetDouble(), x1 = (float)maxEl[0].GetDouble();
+                float z0 = (float)minEl[1].GetDouble(), z1 = (float)maxEl[1].GetDouble();
+                float y0 = (float)minEl[2].GetDouble(), y1 = (float)maxEl[2].GetDouble();
+                float dx = MathF.Max(0.01f, x1 - x0);
+                float dy = MathF.Max(0.01f, y1 - y0);
+                float dz = MathF.Max(0.01f, z1 - z0);
+                if (boxEl.TryGetProperty("uv_scale", out JsonElement buv) && buv.GetArrayLength() >= 2)
+                {
+                    dx *= (float)buv[0].GetDouble();
+                    dy *= (float)buv[1].GetDouble();
+                    dz *= (float)buv[0].GetDouble();
+                }
+
+                // Top (+Y)
+                AddQuad(mat, new(x0, y1, z0), new(x0, y1, z1), new(x1, y1, z1), new(x1, y1, z0), new(0, 0), new(0, dz), new(dx, dz), new(dx, 0));
+                // Bottom (-Y)
+                AddQuad(mat, new(x0, y0, z0), new(x1, y0, z0), new(x1, y0, z1), new(x0, y0, z1), new(0, 0), new(dx, 0), new(dx, dz), new(0, dz));
+                // North (-Z)
+                AddQuad(mat, new(x0, y0, z0), new(x0, y1, z0), new(x1, y1, z0), new(x1, y0, z0), new(0, 0), new(0, dy), new(dx, dy), new(dx, 0));
+                // South (+Z)
+                AddQuad(mat, new(x1, y0, z1), new(x1, y1, z1), new(x0, y1, z1), new(x0, y0, z1), new(0, 0), new(0, dy), new(dx, dy), new(dx, 0));
+                // West (-X)
+                AddQuad(mat, new(x0, y0, z1), new(x0, y1, z1), new(x0, y1, z0), new(x0, y0, z0), new(0, 0), new(0, dy), new(dz, dy), new(dz, 0));
+                // East (+X)
+                AddQuad(mat, new(x1, y0, z0), new(x1, y1, z0), new(x1, y1, z1), new(x1, y0, z1), new(0, 0), new(0, dy), new(dz, dy), new(dz, 0));
+            }
+        }
+
+        if (partEl.TryGetProperty("ramps", out JsonElement rampsEl))
+        {
+            foreach (JsonElement rampEl in rampsEl.EnumerateArray())
+            {
+                int mat = ResolveMat(rampEl, "material", materialById, materials.Count, defaultMat);
+                JsonElement minEl = rampEl.GetProperty("min");
+                JsonElement maxEl = rampEl.GetProperty("max");
+                Facings.TryParse(rampEl.GetProperty("rise_toward").GetString()!, out Facing rise);
+                float x0 = (float)minEl[0].GetDouble(), x1 = (float)maxEl[0].GetDouble();
+                float z0 = (float)minEl[1].GetDouble(), z1 = (float)maxEl[1].GetDouble();
+                float y0 = (float)minEl[2].GetDouble(), y1 = (float)maxEl[2].GetDouble();
+                Vector3 nw0 = new(x0, y0, z0), ne0 = new(x1, y0, z0), sw0 = new(x0, y0, z1), se0 = new(x1, y0, z1);
+                Vector3 nw1 = new(x0, y1, z0), ne1 = new(x1, y1, z0), sw1 = new(x0, y1, z1), se1 = new(x1, y1, z1);
+                Vector2 u00 = new(0, 0), u01 = new(0, 1), u11 = new(1, 1), u10 = new(1, 0);
+
+                AddQuad(mat, nw0, ne0, se0, sw0, u00, u10, u11, u01);
+                switch (rise)
+                {
+                    case Facing.East:
+                        AddQuad(mat, nw0, sw0, se1, ne1, u00, u01, u11, u10);
+                        AddQuad(mat, ne0, ne1, se1, se0, u00, u01, u11, u10);
+                        AddTri(mat, nw0, ne1, ne0, u00, u11, u10);
+                        AddTri(mat, se0, se1, sw0, u00, u01, u10);
+                        break;
+                    case Facing.West:
+                        AddQuad(mat, nw1, sw1, se0, ne0, u00, u01, u11, u10);
+                        AddQuad(mat, sw0, sw1, nw1, nw0, u00, u01, u11, u10);
+                        AddTri(mat, nw0, nw1, ne0, u00, u01, u10);
+                        AddTri(mat, se0, sw1, sw0, u00, u11, u10);
+                        break;
+                    case Facing.South:
+                        AddQuad(mat, nw0, sw1, se1, ne0, u00, u01, u11, u10);
+                        AddQuad(mat, se0, se1, sw1, sw0, u00, u01, u11, u10);
+                        AddTri(mat, sw0, sw1, nw0, u00, u01, u10);
+                        AddTri(mat, ne0, se1, se0, u00, u11, u10);
+                        break;
+                    default:
+                        AddQuad(mat, nw1, sw0, se0, ne1, u00, u01, u11, u10);
+                        AddQuad(mat, nw0, nw1, ne1, ne0, u00, u01, u11, u10);
+                        AddTri(mat, sw0, nw1, nw0, u00, u11, u10);
+                        AddTri(mat, ne0, ne1, se0, u00, u01, u10);
+                        break;
+                }
+            }
+        }
+
+        if (partEl.TryGetProperty("quads", out JsonElement quadsEl))
+        {
+            foreach (JsonElement quadEl in quadsEl.EnumerateArray())
+            {
+                int mat = ResolveMat(quadEl, "material", materialById, materials.Count, defaultMat);
+                JsonElement c = quadEl.GetProperty("corners");
+                Vector3 a = new((float)c[0][0].GetDouble(), (float)c[0][2].GetDouble(), (float)c[0][1].GetDouble());
+                Vector3 b = new((float)c[1][0].GetDouble(), (float)c[1][2].GetDouble(), (float)c[1][1].GetDouble());
+                Vector3 c3 = new((float)c[2][0].GetDouble(), (float)c[2][2].GetDouble(), (float)c[2][1].GetDouble());
+                Vector3 d = new((float)c[3][0].GetDouble(), (float)c[3][2].GetDouble(), (float)c[3][1].GetDouble());
+                Vector2 ua = new(0, 0), ub = new(1, 0), uc = new(1, 1), ud = new(0, 1);
+                if (quadEl.TryGetProperty("uvs", out JsonElement qUvs) && qUvs.GetArrayLength() >= 4)
+                {
+                    ua = new((float)qUvs[0][0].GetDouble(), (float)qUvs[0][1].GetDouble());
+                    ub = new((float)qUvs[1][0].GetDouble(), (float)qUvs[1][1].GetDouble());
+                    uc = new((float)qUvs[2][0].GetDouble(), (float)qUvs[2][1].GetDouble());
+                    ud = new((float)qUvs[3][0].GetDouble(), (float)qUvs[3][1].GetDouble());
+                }
+
+                AddQuad(mat, a, b, c3, d, ua, ub, uc, ud);
+            }
+        }
+
+        foreach ((int mat, var verts) in byMat.OrderBy(kv => kv.Key))
+        {
+            uint groupStart = (uint)indices.Count;
+            foreach (var item in verts)
+            {
+                uint vIdx = (uint)positions.Count;
+                positions.Add(item.P);
+                normals.Add(item.N);
+                uvs.Add(item.Uv);
+                travel.Add(item.T);
+                indices.Add(vIdx);
+            }
+
+            groups.Add(new CompiledPlaceMeshGroup(mat, groupStart, (uint)verts.Count));
+        }
+
+        if (positions.Count == 0 || indices.Count == 0)
+        {
+            return;
+        }
+
+        Vector3[] posArr = positions.ToArray();
+        Vector3[] normArr = normals.ToArray();
+        Vector3[] trvArr = travel.ToArray();
+        if (xform != Matrix4x4.Identity)
+        {
+            Matrix4x4.Invert(xform, out Matrix4x4 inv);
+            Matrix4x4 normalMatrix = Matrix4x4.Transpose(inv);
+            for (int i = 0; i < posArr.Length; i++)
+            {
+                posArr[i] = Vector3.Transform(posArr[i], xform);
+                Vector3 n = Vector3.TransformNormal(normArr[i], normalMatrix);
+                normArr[i] = n.LengthSquared() > 1e-8f ? Vector3.Normalize(n) : Vector3.UnitY;
+                trvArr[i] = Vector3.TransformNormal(trvArr[i], xform);
+            }
+        }
+
+        output.Add(new CompiledPlaceMeshPart(
+            Id: id,
+            CollisionPartId: nextPartId++,
+            DoorId: doorId,
+            SwitchId: switchId,
+            SurfaceId: surfaceId,
+            StartsHidden: startsHidden,
+            StartsEthereal: startsEthereal,
+            Solid: solid,
+            RestOpen: restOpen,
+            Positions: posArr,
+            Normals: normArr,
+            Uvs: uvs.ToArray(),
+            Travel: trvArr,
+            Indices: indices.ToArray(),
+            Groups: groups));
+    }
+
+    private static int ResolveMat(JsonElement obj, string prop, Dictionary<string, int> byId, int count, int fallback)
+    {
+        if (!obj.TryGetProperty(prop, out JsonElement el))
+        {
+            return fallback;
+        }
+
+        if (el.ValueKind == JsonValueKind.Number)
+        {
+            return Math.Clamp(el.GetInt32(), 0, Math.Max(0, count - 1));
+        }
+
+        if (el.ValueKind == JsonValueKind.String)
+        {
+            string s = el.GetString()!;
+            if (byId.TryGetValue(s, out int idx))
+            {
+                return idx;
+            }
+
+            if (int.TryParse(s, out int parsed))
+            {
+                return Math.Clamp(parsed, 0, Math.Max(0, count - 1));
+            }
+        }
+
+        return fallback;
+    }
+
+    private static Vector3 ComputeNormal(Vector3 a, Vector3 b, Vector3 c)
+    {
+        Vector3 cross = Vector3.Cross(b - a, c - a);
+        return cross.LengthSquared() > 1e-8f ? Vector3.Normalize(cross) : Vector3.UnitY;
+    }
+
+    private static (SpatialVec3 Min, SpatialVec3 Max) ComputeBounds(Definition area, List<CompiledPlaceMeshPart> parts)
+    {
+        if (ContinuousAreaConfig.IsContinuous(area))
+        {
+            ContinuousAreaConfig cfg = ContinuousAreaConfig.Read(area);
+            return (cfg.BoundsMin, cfg.BoundsMax);
+        }
+
+        if (parts.Count == 0)
+        {
+            return (new SpatialVec3(0, 0, 0), new SpatialVec3(32, 32, 16));
+        }
+
+        double minX = double.PositiveInfinity, minY = double.PositiveInfinity, minZ = double.PositiveInfinity;
+        double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity, maxZ = double.NegativeInfinity;
+        foreach (CompiledPlaceMeshPart part in parts)
+        {
+            foreach (Vector3 v in part.Positions)
+            {
+                // Engine (X, Y up, Z south) -> Tales (X, Y=Z, Z=Y)
+                if (v.X < minX) minX = v.X;
+                if (v.X > maxX) maxX = v.X;
+                if (v.Z < minY) minY = v.Z;
+                if (v.Z > maxY) maxY = v.Z;
+                if (v.Y < minZ) minZ = v.Y;
+                if (v.Y > maxZ) maxZ = v.Y;
+            }
+        }
+
+        return (new SpatialVec3(minX, minY, minZ), new SpatialVec3(maxX, maxY, maxZ));
+    }
+}

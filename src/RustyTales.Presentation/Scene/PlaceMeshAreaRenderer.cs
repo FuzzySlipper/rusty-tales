@@ -1,0 +1,314 @@
+using System.Numerics;
+using Rusty.Engine;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
+
+namespace RustyTales.Presentation.Scene;
+
+/// <summary>
+/// Reusable multi-part 3D place-mesh presenter shared by <see cref="PlaceMeshAreaRenderer"/>
+/// (indoor dungeons &amp; interiors) and <see cref="TerrainAreaRenderer"/> (outdoor heightfields
+/// composed with placed buildings, bridges, docks, doors, and switches).
+/// </summary>
+public sealed class PlaceMeshOverlay : IDisposable
+{
+    private static readonly Transform Identity = new(Vector3.Zero, Quaternion.Identity, Vector3.One);
+
+    private readonly IEngineContext _engine;
+    private readonly SceneArt _art;
+    private readonly IdBlock _partIds;
+    private readonly List<IDisposable> _retired = [];
+    private string? _areaKey;
+    private CompiledPlaceMesh? _compiled;
+    private readonly List<Material> _materials = [];
+    private readonly List<DrawnPart> _parts = [];
+
+    public PlaceMeshOverlay(SceneServices services)
+    {
+        _engine = services.Engine;
+        _art = services.Art;
+        _partIds = services.Ids.Objects.Reserve(4096);
+    }
+
+    public int DrawnPartCount => _parts.Count;
+
+    public int VisiblePartCount => _parts.Count(p => !p.Hidden);
+
+    public int MaterialCount => _materials.Count;
+
+    public void Show(AreaScene scene, SceneFacts facts)
+    {
+        if (!PlaceMeshDomain.HasPlaceMesh(scene.Area))
+        {
+            Leave();
+            return;
+        }
+
+        string areaKey = AreaBuildKey.AreaIdentity(scene.Set, scene.Runner, scene.Area);
+        if (areaKey != _areaKey)
+        {
+            Leave();
+            _areaKey = areaKey;
+            Open(scene);
+        }
+
+        if (_compiled is null)
+        {
+            return;
+        }
+
+        PlaceMeshAreaState? areaState = PlaceMeshDomain.Find(scene.Runner.State.Domains)?.FindArea(scene.Area.QualifiedId);
+        SyncDynamicParts(_compiled, areaState);
+
+        for (int i = 0; i < _parts.Count; i++)
+        {
+            DrawnPart part = _parts[i];
+            ulong objectId = _partIds[(ulong)i];
+            facts.Appearances.Add(new AppearanceFact(objectId, false, 0, Identity, part.Appearance, Visible: !part.Hidden, RenderLayer.Scene));
+        }
+    }
+
+    public void Leave()
+    {
+        foreach (DrawnPart part in _parts)
+        {
+            _retired.Add(part.Appearance);
+            _retired.Add(part.Mesh);
+        }
+
+        _parts.Clear();
+        foreach (Material mat in _materials)
+        {
+            _retired.Add(mat);
+        }
+
+        _materials.Clear();
+        _compiled = null;
+        _areaKey = null;
+    }
+
+    public void ReleaseRetired() => AreaMaterials.Release(_retired);
+
+    public void Dispose()
+    {
+        Leave();
+        ReleaseRetired();
+    }
+
+    private void Open(AreaScene scene)
+    {
+        CompiledPlaceMesh mesh = PlaceMeshDomain.MeshOf(scene.Runner, scene.Area);
+        _compiled = mesh;
+
+        foreach (PlaceMeshMaterialDef matDef in mesh.Materials)
+        {
+            _materials.Add(BuildMaterial(scene, matDef));
+        }
+
+        PlaceMeshAreaState? areaState = PlaceMeshDomain.Find(scene.Runner.State.Domains)?.FindArea(scene.Area.QualifiedId);
+        foreach (CompiledPlaceMeshPart part in mesh.Parts)
+        {
+            double offset = mesh.DoorOffsetFactor(part, areaState);
+            bool hidden = mesh.IsPartHidden(part, areaState);
+            int? matOverride = mesh.SwitchMaterialOverride(part, areaState);
+            _parts.Add(BuildPart(part, offset, hidden, matOverride));
+        }
+    }
+
+    private void SyncDynamicParts(CompiledPlaceMesh mesh, PlaceMeshAreaState? areaState)
+    {
+        for (int i = 0; i < _parts.Count; i++)
+        {
+            DrawnPart drawn = _parts[i];
+            CompiledPlaceMeshPart part = drawn.Part;
+            if (part.DoorId is null && part.SwitchId is null)
+            {
+                continue;
+            }
+
+            double nextOffset = mesh.DoorOffsetFactor(part, areaState);
+            bool nextHidden = mesh.IsPartHidden(part, areaState);
+            int? nextMat = mesh.SwitchMaterialOverride(part, areaState);
+
+            bool geomChanged = Math.Abs(nextOffset - drawn.OffsetFactor) > 1e-5 || nextMat != drawn.MaterialOverride;
+            if (!geomChanged)
+            {
+                if (nextHidden != drawn.Hidden)
+                {
+                    _parts[i] = drawn with { Hidden = nextHidden };
+                }
+
+                continue;
+            }
+
+            DrawnPart replaced = BuildPart(part, nextOffset, nextHidden, nextMat);
+            _retired.Add(drawn.Appearance);
+            _retired.Add(drawn.Mesh);
+            _parts[i] = replaced;
+        }
+    }
+
+    private Material BuildMaterial(AreaScene scene, PlaceMeshMaterialDef def)
+    {
+        RenderResource? texture = null;
+        if (def.TexturePath is not null)
+        {
+            Definition asset = scene.Rules.Reference(scene.Area, def.TexturePath);
+            texture = _art.RepeatingTextureFor(scene.Set, asset);
+        }
+
+        Color baseColor = new(1f, 1f, 1f, 1f);
+        if (!string.IsNullOrEmpty(def.Color) && AreaMaterials.TryParseHexColor(def.Color, out Vector3 parsedColor))
+        {
+            baseColor = new Color(parsedColor.X, parsedColor.Y, parsedColor.Z, 1f);
+        }
+        else if (texture is null)
+        {
+            baseColor = new Color(0.55f, 0.55f, 0.55f, 1f);
+        }
+
+        Vector3 emissionColor = Vector3.Zero;
+        float emissionIntensity = 0f;
+        if (def.Emissive)
+        {
+            emissionColor = !string.IsNullOrEmpty(def.EmissiveColor) && AreaMaterials.TryParseHexColor(def.EmissiveColor, out Vector3 parsedEm)
+                ? parsedEm
+                : Vector3.One;
+            emissionIntensity = def.EmissiveIntensity > 0f ? def.EmissiveIntensity : 1f;
+        }
+
+        MaterialAlphaMode alphaMode = def.AlphaMode.ToLowerInvariant() switch
+        {
+            "cutout" or "mask" => MaterialAlphaMode.Mask,
+            "blend" => MaterialAlphaMode.Blend,
+            _ => MaterialAlphaMode.Opaque,
+        };
+
+        return _engine.Graphics.CreateMaterial(new MaterialRequest(
+            baseColor,
+            texture is null ? default : new RenderResourceReference(texture),
+            Math.Clamp(def.Roughness, 0f, 1f),
+            new Color(1f, 1f, 1f, 1f),
+            emissionColor,
+            emissionIntensity,
+            def.DoubleSided,
+            alphaMode,
+            Math.Clamp(def.AlphaCutoff, 0f, 1f)));
+    }
+
+    private DrawnPart BuildPart(CompiledPlaceMeshPart part, double offsetFactor, bool hidden, int? materialOverride)
+    {
+        Vector3[] positions = part.DisplacedPositions(offsetFactor);
+        int matLimit = Math.Max(0, _materials.Count - 1);
+
+        MeshGroup[] groups = new MeshGroup[part.Groups.Count];
+        HashSet<int> usedMats = [];
+        for (int i = 0; i < part.Groups.Count; i++)
+        {
+            CompiledPlaceMeshGroup g = part.Groups[i];
+            int matIdx = Math.Clamp(materialOverride ?? g.MaterialIndex, 0, matLimit);
+            groups[i] = new MeshGroup((uint)matIdx, g.Start, g.Count);
+            usedMats.Add(matIdx);
+        }
+
+        MeshMaterialBinding[] bindings = usedMats
+            .OrderBy(idx => idx)
+            .Select(idx => new MeshMaterialBinding((uint)idx, _materials[idx]))
+            .ToArray();
+
+        MeshResource resource = _engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(
+            positions,
+            part.Normals,
+            part.Uvs,
+            part.Indices,
+            groups,
+            bindings));
+        try
+        {
+            Appearance appearance = _engine.Graphics.CreateMeshAppearance(resource);
+            return new DrawnPart(part, offsetFactor, hidden, materialOverride, resource, appearance);
+        }
+        catch
+        {
+            resource.Dispose();
+            throw;
+        }
+    }
+
+    private sealed record DrawnPart(
+        CompiledPlaceMeshPart Part,
+        double OffsetFactor,
+        bool Hidden,
+        int? MaterialOverride,
+        MeshResource Mesh,
+        Appearance Appearance);
+}
+
+/// <summary>
+/// Built-in <c>place_mesh</c> area renderer: draws multi-part 3D indoor dungeons/interiors
+/// (and optionally composes a <see cref="TerrainAreaRenderer"/> heightfield underneath when
+/// <c>area.terrain</c> is also present).
+/// </summary>
+public sealed class PlaceMeshAreaRenderer : IAreaRenderer
+{
+    private readonly SceneServices _services;
+    private readonly PlaceMeshOverlay _overlay;
+    private TerrainAreaRenderer? _terrain;
+
+    public PlaceMeshAreaRenderer(SceneServices services)
+    {
+        _services = services;
+        _overlay = new PlaceMeshOverlay(services);
+    }
+
+    public string Kind => PlaceMeshDomain.Kind;
+
+    public PlaceMeshOverlay Overlay => _overlay;
+
+    public AreaLayout Show(AreaScene scene, SceneFacts facts)
+    {
+        AreaLayout? terrainLayout = null;
+        if (scene.Area.Json.TryGetProperty("terrain", out _))
+        {
+            _terrain ??= new TerrainAreaRenderer(_services, composePlaceMesh: false);
+            terrainLayout = _terrain.Show(scene, facts);
+        }
+        else if (_terrain is not null)
+        {
+            _terrain.Leave();
+        }
+
+        _overlay.Show(scene, facts);
+
+        if (terrainLayout is AreaLayout tl)
+        {
+            return tl;
+        }
+
+        CompiledPlaceMesh mesh = PlaceMeshDomain.MeshOf(scene.Runner, scene.Area);
+        int width = Math.Max(1, (int)Math.Ceiling(mesh.BoundsMax.X - mesh.BoundsMin.X));
+        int height = Math.Max(1, (int)Math.Ceiling(mesh.BoundsMax.Y - mesh.BoundsMin.Y));
+        return new AreaLayout(1f, (float)mesh.EyeHeight, width, height, null, SmoothGround: true);
+    }
+
+    public bool Tick(PlaybackFrames frames) => _terrain?.Tick(frames) == true;
+
+    public void Leave()
+    {
+        _overlay.Leave();
+        _terrain?.Leave();
+    }
+
+    public void ReleaseRetired()
+    {
+        _overlay.ReleaseRetired();
+        _terrain?.ReleaseRetired();
+    }
+
+    public void Dispose()
+    {
+        _overlay.Dispose();
+        _terrain?.Dispose();
+        _terrain = null;
+    }
+}
