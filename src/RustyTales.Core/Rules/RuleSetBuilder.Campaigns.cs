@@ -1667,6 +1667,7 @@ public sealed partial class RuleSetBuilder
             return;
         }
 
+        bool directionalStills = RendererKinds.FigureKindOf(asset) == RendererKinds.DirectionalStills;
         foreach (JsonProperty animation in animations.EnumerateObject())
         {
             string at = $"$.animations.{animation.Name}";
@@ -1676,15 +1677,18 @@ public sealed partial class RuleSetBuilder
                 Error(asset, "asset.sheet", $"{at}.frames", "An animation plays at least one frame.");
             }
 
-            int index = 0;
-            foreach (JsonElement frame in played.EnumerateArray())
+            if (!directionalStills)
             {
-                if (frame.GetInt32() < 0 || frame.GetInt32() >= count)
+                int index = 0;
+                foreach (JsonElement frame in played.EnumerateArray())
                 {
-                    Error(asset, "asset.sheet", $"{at}.frames[{index}]", $"Frame {frame.GetInt32()} isn't in the sheet; frames are 0 to {count - 1}.");
-                }
+                    if (frame.GetInt32() < 0 || frame.GetInt32() >= count)
+                    {
+                        Error(asset, "asset.sheet", $"{at}.frames[{index}]", $"Frame {frame.GetInt32()} isn't in the sheet; frames are 0 to {count - 1}.");
+                    }
 
-                index++;
+                    index++;
+                }
             }
 
             if (animation.Value.GetProperty("fps").GetDouble() <= 0)

@@ -20,7 +20,8 @@ public sealed class Interactions(CampaignRunner runner)
 
     /// <summary>
     /// Lists explicit <c>interact: true</c> cell events and triggers currently reachable
-    /// at the party's cell and facing.
+    /// at the party's cell and facing (falling back to an impassable facing cell in
+    /// overhead tilemap areas when the current cell has none).
     /// </summary>
     public IReadOnlyList<AvailableInteraction> AvailableInteractions()
     {
@@ -30,7 +31,24 @@ public sealed class Interactions(CampaignRunner runner)
         string facingName = Facings.Name(State.Facing);
         List<AvailableInteraction> list = [];
 
-        if (runner.Grid.CellOf(area, px, py) is (JsonElement cell, int cellIndex))
+        CollectInteractions(area, px, py, facingName, forceDirection: null, list);
+
+        if (list.Count == 0 && Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))
+        {
+            AreaMap map = runner.Grid.Map(area);
+            (int nx, int ny) = map.StepFrom(px, py, State.Facing);
+            if (map.Contains(nx, ny) && !runner.Grid.IsTilemapCellPassable(area, tilemap, nx, ny, out _))
+            {
+                CollectInteractions(area, nx, ny, facingName, forceDirection: State.Facing, list);
+            }
+        }
+
+        return list;
+    }
+
+    private void CollectInteractions(Definition area, int cx, int cy, string facingName, Facing? forceDirection, List<AvailableInteraction> list)
+    {
+        if (runner.Grid.CellOf(area, cx, cy) is (JsonElement cell, int cellIndex))
         {
             ResolvedCellPrefab? prefab = runner.Prefabs.ResolveCellPrefab(area, cellIndex);
             bool hasCellInteract = cell.TryGetProperty("interact", out JsonElement cellInteract) && cellInteract.GetBoolean()
@@ -43,7 +61,7 @@ public sealed class Interactions(CampaignRunner runner)
                 && (!cell.TryGetProperty("when", out _) || runner.IsTrue(area, $"$.cells[{cellIndex}].when")))
             {
                 bool fired = cell.TryGetProperty("once", out JsonElement cellOnce) && cellOnce.GetBoolean()
-                    && State.Fired.Contains($"{area.QualifiedId}@{px},{py}");
+                    && State.Fired.Contains($"{area.QualifiedId}@{cx},{cy}");
                 if (!fired)
                 {
                     string label = cell.TryGetProperty("label", out JsonElement labelEl) && !string.IsNullOrWhiteSpace(labelEl.GetString())
@@ -51,9 +69,10 @@ public sealed class Interactions(CampaignRunner runner)
                         : !string.IsNullOrWhiteSpace(prefab?.Label)
                             ? prefab!.Label!
                             : "Examine";
-                    Facing? dir = cell.TryGetProperty("facing", out JsonElement fEl) && Facings.TryParse(fEl.GetString()!, out Facing parsed)
-                        ? parsed
-                        : null;
+                    Facing? dir = forceDirection
+                        ?? (cell.TryGetProperty("facing", out JsonElement fEl) && Facings.TryParse(fEl.GetString()!, out Facing parsed)
+                            ? parsed
+                            : null);
                     list.Add(new AvailableInteraction(label, dir, dir is Facing d ? $"interact {Facings.Name(d)}" : "interact"));
                 }
             }
@@ -67,7 +86,7 @@ public sealed class Interactions(CampaignRunner runner)
                 if (trigger.TryGetProperty("interact", out JsonElement trigInteract) && trigInteract.GetBoolean())
                 {
                     JsonElement at = trigger.GetProperty("at");
-                    if (at[0].GetInt32() == px && at[1].GetInt32() == py
+                    if (at[0].GetInt32() == cx && at[1].GetInt32() == cy
                         && (!trigger.TryGetProperty("facing", out JsonElement trigFacing) || trigFacing.GetString() == facingName)
                         && (!trigger.TryGetProperty("when", out _) || runner.IsTrue(area, $"$.triggers[{index}].when")))
                     {
@@ -77,9 +96,10 @@ public sealed class Interactions(CampaignRunner runner)
                             string label = trigger.TryGetProperty("label", out JsonElement labelEl) && !string.IsNullOrWhiteSpace(labelEl.GetString())
                                 ? labelEl.GetString()!
                                 : "Interact";
-                            Facing? dir = trigger.TryGetProperty("facing", out JsonElement fEl) && Facings.TryParse(fEl.GetString()!, out Facing parsed)
-                                ? parsed
-                                : null;
+                            Facing? dir = forceDirection
+                                ?? (trigger.TryGetProperty("facing", out JsonElement fEl) && Facings.TryParse(fEl.GetString()!, out Facing parsed)
+                                    ? parsed
+                                    : null);
                             list.Add(new AvailableInteraction(label, dir, dir is Facing d ? $"interact {Facings.Name(d)}" : "interact"));
                         }
                     }
@@ -88,8 +108,6 @@ public sealed class Interactions(CampaignRunner runner)
                 index++;
             }
         }
-
-        return list;
     }
 
     internal void Interact(string? direction, DiceRoller dice, List<PlayFact> facts)
@@ -118,9 +136,36 @@ public sealed class Interactions(CampaignRunner runner)
         int px = State.X;
         int py = State.Y;
         string facingName = Facings.Name(targetFacing);
+        bool activated = TryActivateAt(area, px, py, px, py, facingName, dice, facts);
+
+        // When a direction was given and the current cell had no matching interaction,
+        // fall back to the adjacent cell one step in that direction (so closed/impassable
+        // overhead doors, chests, and fixtures can be interacted with from beside them).
+        if (!activated && direction is not null)
+        {
+            AreaMap map = runner.Grid.Map(area);
+            (int nx, int ny) = map.StepFrom(px, py, targetFacing);
+            bool wallBlocked = !Rules.AreaTilemaps.ContainsKey(area)
+                && AreaMap.EffectiveEdge(runner.Grid.EdgeFor(map, px, py, targetFacing), targetFacing) == Edge.Wall;
+            if (map.Contains(nx, ny) && !wallBlocked)
+            {
+                activated = TryActivateAt(area, nx, ny, px, py, facingName, dice, facts);
+            }
+        }
+
+        if (!activated && !quietRefusal)
+        {
+            facts.Add(new RefusedFact($"there is nothing to interact with facing {facingName}."));
+        }
+
+        return activated;
+    }
+
+    private bool TryActivateAt(Definition area, int cx, int cy, int originX, int originY, string facingName, DiceRoller dice, List<PlayFact> facts)
+    {
         bool activated = false;
 
-        if (runner.Grid.CellOf(area, px, py) is (JsonElement cell, int cellIndex))
+        if (runner.Grid.CellOf(area, cx, cy) is (JsonElement cell, int cellIndex))
         {
             ResolvedCellPrefab? prefab = runner.Prefabs.ResolveCellPrefab(area, cellIndex);
             bool hasCellInteract = cell.TryGetProperty("interact", out JsonElement cellInteract) && cellInteract.GetBoolean()
@@ -133,7 +178,7 @@ public sealed class Interactions(CampaignRunner runner)
                 && (!cell.TryGetProperty("when", out _) || runner.IsTrue(area, $"$.cells[{cellIndex}].when")))
             {
                 bool once = cell.TryGetProperty("once", out JsonElement onceEl) && onceEl.GetBoolean();
-                string key = $"{area.QualifiedId}@{px},{py}";
+                string key = $"{area.QualifiedId}@{cx},{cy}";
                 if (!once || State.Fired.Add(key))
                 {
                     activated = true;
@@ -145,13 +190,13 @@ public sealed class Interactions(CampaignRunner runner)
             }
         }
 
-        if (!State.Ended && !runner.IsAwaitingInput() && State.Area == area && State.X == px && State.Y == py
+        if (!State.Ended && !runner.IsAwaitingInput() && State.Area == area && State.X == originX && State.Y == originY
             && area.Json.TryGetProperty("triggers", out JsonElement triggers))
         {
             int index = 0;
             foreach (JsonElement trigger in triggers.EnumerateArray())
             {
-                if (State.Ended || runner.IsAwaitingInput() || State.Area != area || State.X != px || State.Y != py)
+                if (State.Ended || runner.IsAwaitingInput() || State.Area != area || State.X != originX || State.Y != originY)
                 {
                     break;
                 }
@@ -160,7 +205,7 @@ public sealed class Interactions(CampaignRunner runner)
                 {
                     string path = $"$.triggers[{index}]";
                     JsonElement at = trigger.GetProperty("at");
-                    if (at[0].GetInt32() == px && at[1].GetInt32() == py
+                    if (at[0].GetInt32() == cx && at[1].GetInt32() == cy
                         && (!trigger.TryGetProperty("facing", out JsonElement trigFacing) || trigFacing.GetString() == facingName)
                         && (!trigger.TryGetProperty("when", out _) || runner.IsTrue(area, $"{path}.when")))
                     {
@@ -201,11 +246,6 @@ public sealed class Interactions(CampaignRunner runner)
 
                 index++;
             }
-        }
-
-        if (!activated && !quietRefusal)
-        {
-            facts.Add(new RefusedFact($"there is nothing to interact with facing {facingName}."));
         }
 
         return activated;

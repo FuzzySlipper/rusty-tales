@@ -229,6 +229,7 @@ internal sealed class SceneView : IDisposable
 
         // Host time when the update has it; an inspection or held-time manual step has none, and moves by its steps.
         _presentSeconds = hostSeconds > 0 ? hostSeconds : _admittedSeconds;
+        _frames.SetDelta(_admittedSeconds);
     }
 
     /// <summary>Shows the session: the area around the party while playing, the fight on the combat screen, nothing otherwise.</summary>
@@ -520,7 +521,9 @@ internal sealed class SceneView : IDisposable
 
         if (_showingPaperdoll)
         {
+            _frames.SetDelta(_presentSeconds);
             changed |= _paperdoll.Tick(_frames, _presentSeconds);
+            _frames.SetDelta(_admittedSeconds);
         }
 
         bool emitTactical = false;

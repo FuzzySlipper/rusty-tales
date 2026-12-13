@@ -1,0 +1,35 @@
+$ tales play --campaign door-camp --modules . --seed 1 --script doors.script
+seed 1
+  The party is in Manor Wing at [1, 0], facing east.
+> look
+  Manor Wing [1, 0], facing east. east: wall; south: open; west: wall; north: wall; Here: Oak Door (east) (use read, press, or interact).
+> east
+  Can't: the Oak Door blocks the way east.
+> interact
+  Can't: there is nothing to interact with facing east.
+> interact north
+  Can't: there is nothing to interact with facing north.
+> interact west
+  Can't: there is nothing to interact with facing west.
+> interact east
+  door_open is now true.
+  The oak door swings open.
+> east
+  The party moves to [2, 0], facing east.
+> interact south
+  Can't: there is nothing to interact with facing south.
+> west
+  The party moves to [1, 0], facing west.
+> south
+  The party moves to [1, 1], facing south.
+> interact east
+  chest_opened is now true.
+  You lift the chest lid from the west side.
+> south
+  The party moves to [1, 2], facing south.
+> interact east
+  The iron lever clicks into place.
+> look
+  Manor Wing [1, 2], facing south. south: wall; west: wall; north: open; east: wall.
+[exit 0]
+

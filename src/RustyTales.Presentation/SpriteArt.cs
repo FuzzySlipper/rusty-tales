@@ -18,16 +18,20 @@ public sealed class SpriteArt : IDisposable
     private readonly Dictionary<string, (SpritePlaybackFrame[] Frames, bool Loop)> _animations = [];
     private readonly Dictionary<string, string> _clips = [];
 
-    private SpriteArt(IGraphicsService graphics, SpriteAtlas atlas, Vector2 pivot, bool facesRight, float height)
+    private SpriteArt(IGraphicsService graphics, SpriteAtlas atlas, int frameCount, Vector2 pivot, bool facesRight, float height)
     {
         _graphics = graphics;
         Atlas = atlas;
+        FrameCount = frameCount;
         Pivot = pivot;
         FacesRight = facesRight;
         Height = height;
     }
 
     public SpriteAtlas Atlas { get; }
+
+    /// <summary>Total number of atlas frames admitted from the sheet (0 to FrameCount - 1).</summary>
+    public int FrameCount { get; }
 
     /// <summary>The anchor as a fraction of the frame, from its lower left.</summary>
     public Vector2 Pivot { get; }
@@ -65,7 +69,7 @@ public sealed class SpriteArt : IDisposable
         Vector2 pivot = json.TryGetProperty("anchor", out JsonElement anchor)
             ? new Vector2((anchor[0].GetInt32() + 0.5f) / frameWidth, 1 - ((anchor[1].GetInt32() + 1f) / frameHeight))
             : new Vector2(0.5f, 0);
-        SpriteArt art = new(graphics, graphics.CreateSpriteAtlas(new SpriteAtlasCreateRequest(texture, frames)), pivot, json.GetProperty("faces").GetString() == "right", height);
+        SpriteArt art = new(graphics, graphics.CreateSpriteAtlas(new SpriteAtlasCreateRequest(texture, frames)), count, pivot, json.GetProperty("faces").GetString() == "right", height);
         if (json.TryGetProperty("animations", out JsonElement animations))
         {
             foreach (JsonProperty animation in animations.EnumerateObject())
@@ -112,6 +116,21 @@ public sealed class SpriteArt : IDisposable
             played.Loop ? SpritePlaybackLoopMode.Loop : SpritePlaybackLoopMode.OneShot, 1));
         _graphics.ControlSpritePlayback(new SpritePlaybackControlRequest(playback, SpritePlaybackControl.Start));
         return playback;
+    }
+
+    /// <summary>Looks up a declared animation's frame sequence and loop flag.</summary>
+    public bool TryGetAnimation(string animation, out SpritePlaybackFrame[] frames, out bool loop)
+    {
+        if (_animations.TryGetValue(animation, out (SpritePlaybackFrame[] Frames, bool Loop) entry))
+        {
+            frames = entry.Frames;
+            loop = entry.Loop;
+            return true;
+        }
+
+        frames = [];
+        loop = true;
+        return false;
     }
 
     /// <summary>The puppet clip <paramref name="animation"/> plays: its "clip", or a clip of the same name.</summary>

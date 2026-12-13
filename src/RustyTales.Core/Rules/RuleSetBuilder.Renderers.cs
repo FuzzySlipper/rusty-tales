@@ -74,6 +74,27 @@ public sealed partial class RuleSetBuilder
         if (frames < views || frames % views != 0)
         {
             Error(asset, "asset.figure", "$.figure.views", $"The sheet has {frames} frames, which isn't a whole number of poses of {views} views each.");
+            return;
+        }
+
+        if (asset.Json.TryGetProperty("animations", out JsonElement animations))
+        {
+            int poses = frames / views;
+            foreach (JsonProperty animation in animations.EnumerateObject())
+            {
+                JsonElement played = animation.Value.GetProperty("frames");
+                int index = 0;
+                foreach (JsonElement poseEl in played.EnumerateArray())
+                {
+                    int pose = poseEl.GetInt32();
+                    if (pose < 0 || (pose + 1) * views > frames)
+                    {
+                        Error(asset, "asset.figure", $"$.animations.{animation.Name}.frames[{index}]", $"Pose {pose} isn't in the directional_stills sheet; poses are 0 to {poses - 1} ({frames} frames across {views} views each).");
+                    }
+
+                    index++;
+                }
+            }
         }
     }
 
