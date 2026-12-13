@@ -618,13 +618,22 @@ export function createOverlay(send, ui) {
   };
 }
 
-/** A small table: each row's cells are text, { text, number } or { node }. */
+/** A small table: each row's cells are text, a DOM node, { text, number } or { node }. */
 function table(rows) {
   return element('table', {}, ...rows.map((cells) => element('tr', {}, ...cells.map((cell) => {
     if (cell?.node) {
       return element('td', { class: 'gb-act' }, cell.node);
     }
 
+    if (isDomNode(cell)) {
+      return element('td', {}, cell);
+    }
+
     return cell?.number ? element('td', { class: 'gb-num' }, cell.text) : element('td', {}, String(cell));
   }))));
+}
+
+function isDomNode(value) {
+  return (typeof Node !== 'undefined' && value instanceof Node)
+    || (typeof value === 'object' && value !== null && typeof value.nodeType === 'number');
 }
