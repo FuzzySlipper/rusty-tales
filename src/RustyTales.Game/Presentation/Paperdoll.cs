@@ -52,7 +52,7 @@ public sealed class Paperdoll : IDisposable
             _held = look?.Params ?? new Dictionary<string, int>();
             if (look is not null)
             {
-                _figure = _renderers.CreateFigure(new FigureRequest(look.Rules, look.Set, look.Asset, _held, FigureBillboard.Facing));
+                _figure = _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(look.Rules, look.Set, look.Asset, _held, FigureBillboard.Facing));
                 _figure?.Play("idle", loop: true);
             }
         }

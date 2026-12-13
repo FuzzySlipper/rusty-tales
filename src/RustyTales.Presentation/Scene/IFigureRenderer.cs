@@ -1,15 +1,14 @@
 using System.Numerics;
 using Rusty.Engine;
-using RustyTales.Core.Definitions;
-using RustyTales.Core.Modules;
-using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Presentation.Scene;
 
 /// <summary>
 /// Makes figures of one kind: the asset a figure slot names is drawn by the
 /// renderer registered for its figure kind
-/// (<see cref="Core.Definitions.RendererKinds.FigureKindOf"/>): a billboard
+/// (<see cref="RendererKinds.FigureKindOf"/>): a billboard
 /// sheet, a VDTM puppet, a rigged glTF model, or a kind a native domain
 /// registers. Monsters and classes in combat, actors and props in an area,
 /// the overhead party token and the paperdoll are all made here.
@@ -35,9 +34,8 @@ public enum FigureBillboard
 
 /// <summary>What a figure is made from: the asset, the wardrobe choices it wears (params of the asset's <c>wardrobe</c>), and how a flat one turns.</summary>
 public sealed record FigureRequest(
-    RuleSet Rules,
-    ModuleSet Set,
-    Definition Asset,
+    ISceneResources Resources,
+    IDefinition Asset,
     IReadOnlyDictionary<string, int> Wardrobe,
     FigureBillboard Billboard);
 

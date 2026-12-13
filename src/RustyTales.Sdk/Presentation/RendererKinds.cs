@@ -1,15 +1,11 @@
 using System.Text.Json;
-using RustyTales.Sdk;
-using RustyTales.Sdk.Presentation;
+using RustyTales.Kernel.Definitions;
 
-namespace RustyTales.Core.Definitions;
+namespace RustyTales.Sdk.Presentation;
 
 /// <summary>
-/// The renderer kinds module data can name, and which kind draws a given
-/// area or figure asset. An area or asset may name its kind; without one, its
-/// shape says: an area with a tilemap is drawn as a tilemap, else from its
-/// edge-wall map; a sheet as a billboard, or as its VDTM puppet when it names
-/// one.
+/// Built-in renderer kind constants and kind resolution over <see cref="IDefinition"/>,
+/// shared by <c>RustyTales.Core</c>, <c>RustyTales.Presentation</c>, and baked domains.
 /// </summary>
 public static class RendererKinds
 {
@@ -45,8 +41,8 @@ public static class RendererKinds
     public static RendererKind? Find(RendererSubject subject, string name, DomainRegistry domains) =>
         All(domains).FirstOrDefault(kind => kind.Subject == subject && kind.Name == name);
 
-    /// <summary>The kind that draws <paramref name="area"/>: its "renderer", else tilemap for a tilemap area, else continuous for a mapless continuous area, else edge walls.</summary>
-    public static string AreaKindOf(Definition area)
+    /// <summary>The kind that draws <paramref name="area"/>: its "renderer", else tilemap for a tilemap area, else place_mesh/continuous for mapless 3D areas, else edge walls.</summary>
+    public static string AreaKindOf(IDefinition area)
     {
         if (area.Json.TryGetProperty("renderer", out JsonElement renderer))
         {
@@ -60,19 +56,19 @@ public static class RendererKinds
 
         if (area.Json.TryGetProperty("place_mesh", out _) && !area.Json.TryGetProperty("terrain", out _))
         {
-            return RustyTales.Core.Domains.PlaceMeshDomain.Kind;
+            return "place_mesh";
         }
 
         if (!area.Json.TryGetProperty("map", out _) && area.Json.TryGetProperty("continuous", out _))
         {
-            return RustyTales.Core.Domains.ContinuousWorldDomain.Kind;
+            return "continuous";
         }
 
         return EdgeWalls;
     }
 
     /// <summary>The kind that draws the figure asset: its "figure.kind", else VDTM for a sheet naming one, else billboard.</summary>
-    public static string FigureKindOf(Definition asset)
+    public static string FigureKindOf(IDefinition asset)
     {
         if (asset.Json.TryGetProperty("figure", out JsonElement figure) && figure.TryGetProperty("kind", out JsonElement kind))
         {

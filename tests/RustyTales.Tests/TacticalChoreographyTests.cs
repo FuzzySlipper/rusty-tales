@@ -9,6 +9,7 @@ using RustyTales.Game;
 using RustyTales.Game.Presentation;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Presentation.Scene;
+using RustyTales.Sdk.Presentation;
 using Xunit;
 
 namespace RustyTales.Tests;

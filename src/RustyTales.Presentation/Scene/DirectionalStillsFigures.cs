@@ -1,6 +1,6 @@
 using System.Numerics;
 using Rusty.Engine;
-using RustyTales.Core.Definitions;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Presentation.Scene;
 
@@ -15,7 +15,7 @@ public sealed class DirectionalStillsFigureRenderer(SceneServices services) : IF
 
     public IFigure? Create(FigureRequest request)
     {
-        if (services.Art.SpriteArtOf(request.Rules, request.Set, request.Asset) is not SpriteArt art)
+        if (services.Art.SpriteArtOf(request.Resources, request.Asset) is not SpriteArt art)
         {
             return null;
         }

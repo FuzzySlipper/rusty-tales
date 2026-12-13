@@ -17,6 +17,7 @@ using RustyTales.Presentation;
 using RustyTales.Presentation.Scene;
 using RustyTales.Presentation.Spatial;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Tests;
 
@@ -69,7 +70,7 @@ public sealed class PlaceMesh3DTests
 
                 // Initial render: room geometry + closed portcullis + hidden magic_bridge switch + solid barrier switch.
                 SceneFacts initialFacts = new([], []);
-                renderer.Show(new AreaScene(rules, set, runner, dungeon, AreaViewMode.FirstPerson, false, areaLight), initialFacts);
+                renderer.Show(GameAreaScene.Create(rules, set, runner, dungeon, AreaViewMode.FirstPerson, false, areaLight), initialFacts);
                 Assert.True(renderer.Overlay.DrawnPartCount >= 4);
                 Assert.Equal(4, renderer.Overlay.MaterialCount); // stone, grate (cutout), glow (emissive), wood
                 // One switch (magic_bridge) starts hidden, so VisiblePartCount < DrawnPartCount.
@@ -114,14 +115,14 @@ public sealed class PlaceMesh3DTests
                 Assert.InRange(doorState.Progress, 0.35, 0.65);
 
                 SceneFacts midFacts = new([], []);
-                renderer.Show(new AreaScene(rules, set, runner, dungeon, AreaViewMode.FirstPerson, false, areaLight), midFacts);
+                renderer.Show(GameAreaScene.Create(rules, set, runner, dungeon, AreaViewMode.FirstPerson, false, areaLight), midFacts);
                 renderer.ReleaseRetired();
 
                 runner.Execute("wait 350ms", DeterministicRandom.Shared);
                 Assert.Equal(1.0, doorState.Progress, 4);
 
                 SceneFacts openFacts = new([], []);
-                renderer.Show(new AreaScene(rules, set, runner, dungeon, AreaViewMode.FirstPerson, false, areaLight), openFacts);
+                renderer.Show(GameAreaScene.Create(rules, set, runner, dungeon, AreaViewMode.FirstPerson, false, areaLight), openFacts);
                 renderer.ReleaseRetired();
 
                 // Now sight is clear and walking through the open doorway into Room B succeeds!
@@ -141,7 +142,7 @@ public sealed class PlaceMesh3DTests
                 Assert.Equal("glow", bridgeState.Material);
 
                 SceneFacts switchFacts = new([], []);
-                renderer.Show(new AreaScene(rules, set, runner, dungeon, AreaViewMode.FirstPerson, false, areaLight), switchFacts);
+                renderer.Show(GameAreaScene.Create(rules, set, runner, dungeon, AreaViewMode.FirstPerson, false, areaLight), switchFacts);
                 renderer.ReleaseRetired();
                 Assert.Equal(visibleBeforeSwitch + 1, renderer.Overlay.VisiblePartCount);
 
@@ -238,7 +239,7 @@ public sealed class PlaceMesh3DTests
                 // Render outdoor terrain heightfield + composed place_mesh bridge & inn building together.
                 AreaLighting areaLight = runner.Lighting.EvaluateLighting(valley);
                 SceneFacts facts = new([], []);
-                AreaLayout layout = terrainRenderer.Show(new AreaScene(rules, set, runner, valley, AreaViewMode.FirstPerson, false, areaLight), facts);
+                AreaLayout layout = terrainRenderer.Show(GameAreaScene.Create(rules, set, runner, valley, AreaViewMode.FirstPerson, false, areaLight), facts);
                 Assert.True(layout.SmoothGround);
                 Assert.NotNull(terrainRenderer.PlaceMesh);
                 Assert.True(terrainRenderer.PlaceMesh!.DrawnPartCount >= 2, "Expected composed place_mesh bridge & inn building parts.");

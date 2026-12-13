@@ -284,7 +284,7 @@ public sealed class Continuous3DWorldTests
 
                 List<AppearanceFact> facts = [];
                 AreaLayout layout = renderer.Show(
-                    new AreaScene(rules, set, runner, state.Area, AreaViewMode.FirstPerson, Dark: false, runner.Lighting.EvaluateLighting()),
+                    GameAreaScene.Create(rules, set, runner, state.Area, AreaViewMode.FirstPerson, dark: false, runner.Lighting.EvaluateLighting()),
                     new SceneFacts(facts, []));
 
                 Assert.Single(facts);

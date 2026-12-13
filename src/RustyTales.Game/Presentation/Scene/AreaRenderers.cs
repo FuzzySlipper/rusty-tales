@@ -6,6 +6,7 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Presentation.Scene;
 
@@ -42,13 +43,14 @@ public sealed class EdgeWallAreaRenderer : IAreaRenderer
 
     public AreaLayout Show(AreaScene scene, SceneFacts facts)
     {
-        AreaMap map = scene.Runner.Grid.PlayerMap(scene.Area);
-        string key = AreaBuildKey.Of(scene.Set, scene.Runner, scene.Area);
+        GameAreaContext ctx = scene.Game();
+        AreaMap map = ctx.Runner.Grid.PlayerMap(ctx.Area);
+        string key = AreaBuildKey.Of(ctx.Set, ctx.Runner, ctx.Area);
         if (key != _key)
         {
             Leave();
             _key = key;
-            Build(scene, map);
+            Build(ctx, map);
         }
 
         if (_appearance is not null)
@@ -84,15 +86,15 @@ public sealed class EdgeWallAreaRenderer : IAreaRenderer
         _plain.Dispose();
     }
 
-    private void Build(AreaScene scene, AreaMap map)
+    private void Build(GameAreaContext ctx, AreaMap map)
     {
-        RuleSet rules = scene.Rules;
-        Definition area = scene.Area;
+        RuleSet rules = ctx.Rules;
+        Definition area = ctx.Area;
         Definition? wallSet = area.Json.TryGetProperty("wall_set", out _) ? rules.Reference(area, "$.wall_set") : null;
-        SceneArt.Art? art = wallSet is null ? null : _art.ArtFor(scene.Set, wallSet);
+        SceneArt.Art? art = wallSet is null ? null : _art.ArtFor(ctx.Set, wallSet);
         Dictionary<string, UvRect> frames = art is null ? AreaMaterials.PlainFrames() : SceneArt.Regions(wallSet!, rules.ImageSizes[wallSet!]);
         bool hasSky = area.Json.TryGetProperty("sky", out _);
-        AreaGeometry geometry = AreaMesh.Build(map, frames, includeFloor: true, includeCeiling: !hasSky, pitCells: AreaMaterials.PitCells(scene.Runner, area));
+        AreaGeometry geometry = AreaMesh.Build(map, frames, includeFloor: true, includeCeiling: !hasSky, pitCells: AreaMaterials.PitCells(ctx.Runner, area));
         Material textured = art?.Material ?? _plain;
         _mesh = AreaMaterials.Mesh(_engine.Graphics, geometry, slot => slot switch
         {
@@ -173,23 +175,24 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
 
     public AreaLayout Show(AreaScene scene, SceneFacts facts)
     {
-        ResolvedTilemap tilemap = scene.Rules.AreaTilemaps[scene.Area];
+        GameAreaContext ctx = scene.Game();
+        ResolvedTilemap tilemap = ctx.Rules.AreaTilemaps[ctx.Area];
         bool chunked = tilemap.Width > ChunkThreshold || tilemap.Height > ChunkThreshold;
         if (chunked)
         {
-            ShowChunked(scene, tilemap, facts);
+            ShowChunked(scene, ctx, tilemap, facts);
         }
         else
         {
-            string key = $"{scene.View}|{AreaBuildKey.Of(scene.Set, scene.Runner, scene.Area)}";
+            string key = $"{scene.View}|{AreaBuildKey.Of(ctx.Set, ctx.Runner, ctx.Area)}";
             if (key != _key)
             {
                 Leave();
                 _key = key;
-                Build(scene, tilemap);
+                Build(scene, ctx, tilemap);
             }
 
-            UpdateTint(scene.Lighting);
+            UpdateTint(ctx.Lighting);
             if (_tiles is not null)
             {
                 facts.Appearances.Add(new AppearanceFact(_tilesObject, false, 0, Placed, _tiles, true, RenderLayer.Scene));
@@ -203,7 +206,7 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
 
         if (scene.View == AreaViewMode.Overhead)
         {
-            ShowFog(scene, tilemap, facts);
+            ShowFog(ctx, tilemap, facts);
         }
         else
         {
@@ -297,12 +300,12 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         }
     }
 
-    private void ShowChunked(AreaScene scene, ResolvedTilemap tilemap, SceneFacts facts)
+    private void ShowChunked(AreaScene scene, GameAreaContext ctx, ResolvedTilemap tilemap, SceneFacts facts)
     {
-        RuleSet rules = scene.Rules;
-        ModuleSet set = scene.Set;
-        CampaignRunner runner = scene.Runner;
-        Definition area = scene.Area;
+        RuleSet rules = ctx.Rules;
+        ModuleSet set = ctx.Set;
+        CampaignRunner runner = ctx.Runner;
+        Definition area = ctx.Area;
         string areaKey = $"{scene.View}|{AreaBuildKey.AreaIdentity(set, runner, area)}";
         if (areaKey != _chunkAreaKey)
         {
@@ -331,7 +334,7 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
             }
         }
 
-        UpdateTint(scene.Lighting);
+        UpdateTint(ctx.Lighting);
 
         IReadOnlyDictionary<char, int>? frameOverrides = runner.Lighting.ResolveDynamicTileFrames(area);
         IReadOnlyDictionary<char, bool>? passabilityOverrides = runner.Lighting.ResolveDynamicTilePassability(area);
@@ -498,12 +501,12 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         _plain.Dispose();
     }
 
-    private void Build(AreaScene scene, ResolvedTilemap tilemap)
+    private void Build(AreaScene scene, GameAreaContext ctx, ResolvedTilemap tilemap)
     {
-        RuleSet rules = scene.Rules;
-        ModuleSet set = scene.Set;
-        CampaignRunner runner = scene.Runner;
-        Definition area = scene.Area;
+        RuleSet rules = ctx.Rules;
+        ModuleSet set = ctx.Set;
+        CampaignRunner runner = ctx.Runner;
+        Definition area = ctx.Area;
         IReadOnlyDictionary<char, int>? frameOverrides = runner.Lighting.ResolveDynamicTileFrames(area);
         IReadOnlyDictionary<char, bool>? passabilityOverrides = runner.Lighting.ResolveDynamicTilePassability(area);
         HashSet<(int X, int Y)>? opened = AreaMaterials.CellsIn(runner.State.OpenedCells, area);
@@ -585,17 +588,17 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         new(tint, texture, 0.95f, new Color(1, 1, 1, 1), Vector3.Zero, 0, false, MaterialAlphaMode.Mask, 0.5f);
 
     /// <summary>Masks the cells the party can't see from above.</summary>
-    private void ShowFog(AreaScene scene, ResolvedTilemap tilemap, SceneFacts facts)
+    private void ShowFog(GameAreaContext ctx, ResolvedTilemap tilemap, SceneFacts facts)
     {
-        AreaLighting lighting = scene.Lighting;
+        AreaLighting lighting = ctx.Lighting;
         if (lighting.VisibleCells is null)
         {
             RetireFog();
             return;
         }
 
-        CampaignState state = scene.Runner.State;
-        string key = $"{scene.Area.QualifiedId}@{state.X},{state.Y}@{lighting.EffectiveRadius}@{lighting.LineOfSight}@{string.Join(',', state.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', state.ClosedCells.Order(StringComparer.Ordinal))}";
+        CampaignState state = ctx.Runner.State;
+        string key = $"{ctx.Area.QualifiedId}@{state.X},{state.Y}@{lighting.EffectiveRadius}@{lighting.LineOfSight}@{string.Join(',', state.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', state.ClosedCells.Order(StringComparer.Ordinal))}";
         if (key != _fogKey)
         {
             RetireFog();

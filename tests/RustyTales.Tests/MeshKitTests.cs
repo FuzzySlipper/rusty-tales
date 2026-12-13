@@ -287,13 +287,13 @@ public sealed class MeshKitTests
             using MeshKitAreaRenderer renderer = new(services);
             try
             {
-                AreaScene scene = new(
+                AreaScene scene = GameAreaScene.Create(
                     session.Rules!,
                     session.Set!,
                     session.Runner!,
                     session.Runner!.State.Area,
                     AreaViewMode.FirstPerson,
-                    Dark: false,
+                    dark: false,
                     session.Runner.Lighting.EvaluateLighting(session.Runner.State.Area));
 
                 SceneFacts firstFacts = new();

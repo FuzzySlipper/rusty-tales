@@ -1,7 +1,7 @@
 using System.Numerics;
 using System.Text.Json;
 using Rusty.Engine;
-using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Definitions;
 
 namespace RustyTales.Presentation;
 
@@ -47,7 +47,7 @@ public sealed class SpriteArt : IDisposable
     public IReadOnlyCollection<string> Animations => _animations.Keys;
 
     /// <summary>Admits a checked figure sheet's frames from its <paramref name="texture"/>.</summary>
-    public static SpriteArt Admit(IGraphicsService graphics, RenderResource texture, Definition asset, (int Width, int Height) image)
+    public static SpriteArt Admit(IGraphicsService graphics, RenderResource texture, IDefinition asset, (int Width, int Height) image)
     {
         JsonElement json = asset.Json;
         int frameWidth = json.GetProperty("frame_size")[0].GetInt32();

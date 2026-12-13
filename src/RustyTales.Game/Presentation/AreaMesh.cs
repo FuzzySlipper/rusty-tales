@@ -5,9 +5,6 @@ using RustyTales.Core.Definitions;
 
 namespace RustyTales.Presentation;
 
-/// <summary>A wall set's frames as texture coordinates: left, top, right, bottom (V runs down the image).</summary>
-public readonly record struct UvRect(float U0, float V0, float U1, float V1);
-
 /// <summary>Generated geometry for one area: one mesh group per material slot.</summary>
 public sealed record AreaGeometry(Vector3[] Positions, Vector3[] Normals, Vector2[] Uvs, uint[] Indices, IReadOnlyList<(uint Slot, uint Start, uint Count)> Groups);
 

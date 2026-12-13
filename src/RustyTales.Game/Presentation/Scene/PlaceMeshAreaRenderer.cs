@@ -38,18 +38,19 @@ public sealed class PlaceMeshOverlay : IDisposable
 
     public void Show(AreaScene scene, SceneFacts facts)
     {
-        if (!PlaceMeshDomain.HasPlaceMesh(scene.Area))
+        GameAreaContext ctx = scene.Game();
+        if (!PlaceMeshDomain.HasPlaceMesh(ctx.Area))
         {
             Leave();
             return;
         }
 
-        string areaKey = AreaBuildKey.AreaIdentity(scene.Set, scene.Runner, scene.Area);
+        string areaKey = AreaBuildKey.AreaIdentity(ctx.Set, ctx.Runner, ctx.Area);
         if (areaKey != _areaKey)
         {
             Leave();
             _areaKey = areaKey;
-            Open(scene);
+            Open(ctx);
         }
 
         if (_compiled is null)
@@ -57,7 +58,7 @@ public sealed class PlaceMeshOverlay : IDisposable
             return;
         }
 
-        PlaceMeshAreaState? areaState = PlaceMeshDomain.Find(scene.Runner.State.Domains)?.FindArea(scene.Area.QualifiedId);
+        PlaceMeshAreaState? areaState = PlaceMeshDomain.Find(ctx.Runner.State.Domains)?.FindArea(ctx.Area.QualifiedId);
         SyncDynamicParts(_compiled, areaState);
 
         for (int i = 0; i < _parts.Count; i++)
@@ -95,17 +96,17 @@ public sealed class PlaceMeshOverlay : IDisposable
         ReleaseRetired();
     }
 
-    private void Open(AreaScene scene)
+    private void Open(GameAreaContext ctx)
     {
-        CompiledPlaceMesh mesh = PlaceMeshDomain.MeshOf(scene.Runner, scene.Area);
+        CompiledPlaceMesh mesh = PlaceMeshDomain.MeshOf(ctx.Runner, ctx.Area);
         _compiled = mesh;
 
         foreach (PlaceMeshMaterialDef matDef in mesh.Materials)
         {
-            _materials.Add(BuildMaterial(scene, matDef));
+            _materials.Add(BuildMaterial(ctx, matDef));
         }
 
-        PlaceMeshAreaState? areaState = PlaceMeshDomain.Find(scene.Runner.State.Domains)?.FindArea(scene.Area.QualifiedId);
+        PlaceMeshAreaState? areaState = PlaceMeshDomain.Find(ctx.Runner.State.Domains)?.FindArea(ctx.Area.QualifiedId);
         foreach (CompiledPlaceMeshPart part in mesh.Parts)
         {
             double offset = mesh.DoorOffsetFactor(part, areaState);
@@ -148,13 +149,13 @@ public sealed class PlaceMeshOverlay : IDisposable
         }
     }
 
-    private Material BuildMaterial(AreaScene scene, PlaceMeshMaterialDef def)
+    private Material BuildMaterial(GameAreaContext ctx, PlaceMeshMaterialDef def)
     {
         RenderResource? texture = null;
         if (def.TexturePath is not null)
         {
-            Definition asset = scene.Rules.Reference(scene.Area, def.TexturePath);
-            texture = _art.RepeatingTextureFor(scene.Set, asset);
+            Definition asset = ctx.Rules.Reference(ctx.Area, def.TexturePath);
+            texture = _art.RepeatingTextureFor(ctx.Set, asset);
         }
 
         Color baseColor = new(1f, 1f, 1f, 1f);
@@ -285,7 +286,8 @@ public sealed class PlaceMeshAreaRenderer : IAreaRenderer
             return tl;
         }
 
-        CompiledPlaceMesh mesh = PlaceMeshDomain.MeshOf(scene.Runner, scene.Area);
+        GameAreaContext ctx = scene.Game();
+        CompiledPlaceMesh mesh = PlaceMeshDomain.MeshOf(ctx.Runner, ctx.Area);
         int width = Math.Max(1, (int)Math.Ceiling(mesh.BoundsMax.X - mesh.BoundsMin.X));
         int height = Math.Max(1, (int)Math.Ceiling(mesh.BoundsMax.Y - mesh.BoundsMin.Y));
         return new AreaLayout(1f, (float)mesh.EyeHeight, width, height, null, SmoothGround: true);

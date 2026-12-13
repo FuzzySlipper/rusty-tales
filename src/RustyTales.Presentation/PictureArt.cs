@@ -1,8 +1,8 @@
 using System.Numerics;
 using System.Text.Json;
 using Rusty.Engine;
-using RustyTales.Core.Definitions;
-using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Presentation;
 
@@ -36,12 +36,12 @@ public sealed class PictureArt : IDisposable
     public bool Animated => _animation is not null;
 
     /// <summary>Admits a checked picture asset's frames from its <paramref name="texture"/>.</summary>
-    public static PictureArt Admit(IGraphicsService graphics, RenderResource texture, Definition asset, (int Width, int Height) image)
+    public static PictureArt Admit(IGraphicsService graphics, RenderResource texture, IDefinition asset, (int Width, int Height) image)
     {
         JsonElement json = asset.Json;
         (int frameWidth, int frameHeight) = image;
         int count = 1;
-        if (Media.MediaOf(asset) == "sheet")
+        if (AssetMedia.MediaOf(asset) == "sheet")
         {
             frameWidth = json.GetProperty("frame_size")[0].GetInt32();
             frameHeight = json.GetProperty("frame_size")[1].GetInt32();

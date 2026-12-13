@@ -44,8 +44,9 @@ public sealed class MeshKitAreaRenderer : IAreaRenderer
 
     public AreaLayout Show(AreaScene scene, SceneFacts facts)
     {
-        Definition area = scene.Area;
-        string key = AreaBuildKey.Of(scene.Set, scene.Runner, area);
+        GameAreaContext ctx = scene.Game();
+        Definition area = ctx.Area;
+        string key = AreaBuildKey.Of(ctx.Set, ctx.Runner, area);
         if (key != _key)
         {
             Leave();
@@ -98,15 +99,16 @@ public sealed class MeshKitAreaRenderer : IAreaRenderer
 
     private void Build(AreaScene scene)
     {
-        RuleSet rules = scene.Rules;
-        ModuleSet set = scene.Set;
-        Definition area = scene.Area;
+        GameAreaContext ctx = scene.Game();
+        RuleSet rules = ctx.Rules;
+        ModuleSet set = ctx.Set;
+        Definition area = ctx.Area;
         Definition kitDef = rules.Reference(area, "$.mesh_kit.kit");
         bool hasMap = area.Json.TryGetProperty("map", out _);
-        AreaMap? playerMap = hasMap ? scene.Runner.Grid.PlayerMap(area) : null;
-        AreaMap? authoredMap = hasMap ? scene.Runner.Grid.Map(area) : null;
+        AreaMap? playerMap = hasMap ? ctx.Runner.Grid.PlayerMap(area) : null;
+        AreaMap? authoredMap = hasMap ? ctx.Runner.Grid.Map(area) : null;
         bool sky = area.Json.TryGetProperty("sky", out _);
-        HashSet<(int X, int Y)>? pitCells = AreaMaterials.PitCells(scene.Runner, area);
+        HashSet<(int X, int Y)>? pitCells = AreaMaterials.PitCells(ctx.Runner, area);
 
         AreaMeshKit meshKit = AreaMeshKit.Read(area, kitDef, playerMap?.Width ?? 0, playerMap?.Height ?? 0);
         _meshKit = meshKit;
@@ -116,13 +118,13 @@ public sealed class MeshKitAreaRenderer : IAreaRenderer
             authoredMap,
             sky,
             pitCells,
-            scene.Runner.State.Seed);
+            ctx.Runner.State.Seed);
         if (placements.Count == 0)
         {
             return;
         }
 
-        ModuleSource kitSource = SceneArt.SourceOf(set, kitDef);
+        ModuleSource kitSource = SceneArtExtensions.SourceOf(set, kitDef);
         CombinedAreaMesh combined = MeshKitGeometry.Build(placements, meshKit, path => LoadGlb(kitSource, path));
         if (combined.Indices.Length == 0 || combined.Groups.Count == 0)
         {

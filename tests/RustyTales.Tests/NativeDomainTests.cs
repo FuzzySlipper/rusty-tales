@@ -170,11 +170,11 @@ public sealed class NativeDomainTests
     [Fact]
     public void The_baked_game_renderers_draw_every_kind_the_domain_declares()
     {
-        RendererRegistry renderers = RendererRegistry.BuiltIn();
+        RendererRegistry renderers = GameRenderers.BuiltIn();
         VolleyRenderers.Register(renderers);
         renderers.CheckAgainst(Baked);
 
-        InvalidOperationException missing = Assert.Throws<InvalidOperationException>(() => RendererRegistry.BuiltIn().CheckAgainst(Baked));
+        InvalidOperationException missing = Assert.Throws<InvalidOperationException>(() => GameRenderers.BuiltIn().CheckAgainst(Baked));
         Assert.Contains(Ranks.Kind, missing.Message, StringComparison.Ordinal);
     }
 

@@ -139,7 +139,7 @@ internal sealed class SceneView : IDisposable
     /// <param name="renderers">The renderers to draw with, by kind; the built-in ones without it. They must match the domains the library loads modules with.</param>
     public SceneView(IEngineContext engine, ModuleLibrary library, RendererRegistry? renderers = null)
     {
-        renderers ??= RendererRegistry.BuiltIn();
+        renderers ??= GameRenderers.BuiltIn();
         renderers.CheckAgainst(library.Domains);
         _engine = engine;
         _library = library;
@@ -344,7 +344,8 @@ internal sealed class SceneView : IDisposable
                 }
 
                 SceneFacts scene = new(facts, jointAttachments);
-                AreaLayout layout = ShowArea(new AreaScene(rules, session.Set, runner, state.Area, isOverhead ? AreaViewMode.Overhead : AreaViewMode.FirstPerson, dark, lighting), scene);
+                AreaScene areaScene = GameAreaScene.Create(rules, session.Set, runner, state.Area, isOverhead ? AreaViewMode.Overhead : AreaViewMode.FirstPerson, dark, lighting);
+                AreaLayout layout = ShowArea(areaScene, scene);
                 _overheadLayout = isOverhead ? layout : null;
                 ShowProps(runner, state.Area, scene, dark, lighting);
                 _prefabs.Sync(rules, session.Set, runner, state.Area, dark, lighting, isOverhead, facts, isOverhead ? null : Floor);
@@ -356,7 +357,7 @@ internal sealed class SceneView : IDisposable
                 float facingRadians = (int)state.Facing * MathF.PI / 2f;
                 Vector3 ahead = new(MathF.Sin(facingRadians), 0f, -MathF.Cos(facingRadians));
                 Vector3 eye = new(state.X + 0.5f, Floor(state.X, state.Y) + layout.EyeHeight, state.Y + 0.5f);
-                _tactical.Show(new AreaScene(rules, session.Set, runner, state.Area, isOverhead ? AreaViewMode.Overhead : AreaViewMode.FirstPerson, dark, lighting), news, GroundUnder, eye, ahead);
+                _tactical.Show(areaScene, news, GroundUnder, eye, ahead);
                 TacticalFigures.PartyMove? party = _tactical.Party;
                 int partyX = party?.X ?? state.X;
                 int partyY = party?.Y ?? state.Y;
@@ -370,7 +371,7 @@ internal sealed class SceneView : IDisposable
                     Vector3 continuousEye = new((float)cPose.Point.X, (float)(cPose.Point.Z + eyeHeight), (float)cPose.Point.Y);
                     SetContinuousCamera(state.Area.QualifiedId, continuousEye, cPose.Yaw, cPose.Pitch, state.Clock.StepMs / 1000.0);
                     (Vector3 fpEye, double fpYaw, _) = CameraAt(_worldSeconds);
-                    _formationView.Sync(new AreaScene(rules, session.Set, runner, state.Area, AreaViewMode.FirstPerson, dark, lighting), news, eyeHeight, fpEye, fpYaw, Gliding);
+                    _formationView.Sync(GameAreaScene.Create(rules, session.Set, runner, state.Area, AreaViewMode.FirstPerson, dark, lighting), news, eyeHeight, fpEye, fpYaw, Gliding);
                 }
                 else if (isOverhead)
                 {
@@ -384,7 +385,7 @@ internal sealed class SceneView : IDisposable
                     _eyeOverGround = layout.SmoothGround ? layout.EyeHeight : null;
                     SetFirstPersonCamera(state.Area.QualifiedId, new Vector3(partyX + 0.5f, Floor(partyX, partyY) + layout.EyeHeight, partyY + 0.5f), (int)partyFacing * 90, party);
                     (Vector3 fpEye, double fpYaw, _) = CameraAt(_worldSeconds);
-                    _formationView.Sync(new AreaScene(rules, session.Set, runner, state.Area, AreaViewMode.FirstPerson, dark, lighting), news, layout.EyeHeight, fpEye, fpYaw, Gliding);
+                    _formationView.Sync(areaScene, news, layout.EyeHeight, fpEye, fpYaw, Gliding);
                 }
 
                 if (isOverhead)
@@ -832,7 +833,7 @@ internal sealed class SceneView : IDisposable
         {
             RetirePartyLeader();
             _partyLeaderKey = key;
-            _partyLeader = (sheet is null ? null : _renderers.CreateFigure(new FigureRequest(rules, set, sheet, held, FigureBillboard.Facing)))
+            _partyLeader = (sheet is null ? null : _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(rules, set, sheet, held, FigureBillboard.Facing)))
                 ?? new BoxFigure(_engine.Graphics, _ids.Objects.Take(), new Color(0.28f, 0.55f, 0.92f, 1f), new Vector3(0.42f, 0.72f, 0.42f));
             _partyLeader.Play("idle", loop: true);
         }
@@ -994,6 +995,7 @@ internal sealed class SceneView : IDisposable
     /// </summary>
     private AreaLayout ShowArea(AreaScene area, SceneFacts facts)
     {
+        GameAreaContext ctx = area.Game();
         IAreaRenderer renderer = _renderers.AreaFor(area.Area);
         if (renderer != _areaRenderer)
         {
@@ -1001,16 +1003,16 @@ internal sealed class SceneView : IDisposable
             _areaRenderer = renderer;
         }
 
-        _areaKey = AreaBuildKey.Of(area.Set, area.Runner, area.Area);
+        _areaKey = area.BuildKey;
         _layout = renderer.Show(area, facts);
-        _groundArea = (area.Runner, area.Area);
-        string figuresKey = $"{AreaBuildKey.AreaIdentity(area.Set, area.Runner, area.Area)}@{area.View}";
+        _groundArea = (ctx.Runner, ctx.Area);
+        string figuresKey = $"{AreaBuildKey.AreaIdentity(ctx.Set, ctx.Runner, ctx.Area)}@{area.View}";
         if (figuresKey != _figuresKey)
         {
             RetireAreaFigures();
             _figuresKey = figuresKey;
-            BuildProps(area.Rules, area.Set, area.Area, area.View == AreaViewMode.Overhead);
-            BuildActors(area.Rules, area.Set, area.Area, area.View == AreaViewMode.Overhead);
+            BuildProps(ctx.Rules, ctx.Set, ctx.Area, area.View == AreaViewMode.Overhead);
+            BuildActors(ctx.Rules, ctx.Set, ctx.Area, area.View == AreaViewMode.Overhead);
         }
 
         return _layout;
@@ -1043,7 +1045,7 @@ internal sealed class SceneView : IDisposable
     /// <summary>A figure for an area's prop or actor: turned to the camera, and lifted a hair off the tiles from above.</summary>
     private IFigure? AreaFigure(RuleSet rules, ModuleSet set, Definition asset, bool overhead)
     {
-        return _renderers.CreateFigure(new FigureRequest(rules, set, asset, NoWardrobe, overhead ? FigureBillboard.Facing : FigureBillboard.Upright));
+        return _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(rules, set, asset, NoWardrobe, overhead ? FigureBillboard.Facing : FigureBillboard.Upright));
     }
 
     /// <summary>Each cell's prop and each area object, standing at its cell's centre.</summary>

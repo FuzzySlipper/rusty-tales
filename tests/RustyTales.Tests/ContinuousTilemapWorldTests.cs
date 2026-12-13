@@ -185,7 +185,7 @@ public sealed class ContinuousTilemapWorldTests
             AreaLighting lighting1 = runner.Lighting.EvaluateLighting(area);
             List<AppearanceFact> facts1 = [];
             AreaLayout layout1 = renderer.Show(
-                new AreaScene(rules, set, runner, area, AreaViewMode.Overhead, Dark: false, lighting1),
+                GameAreaScene.Create(rules, set, runner, area, AreaViewMode.Overhead, dark: false, lighting1),
                 new SceneFacts(facts1, []));
 
             Assert.Equal(256, layout1.Width);
@@ -201,7 +201,7 @@ public sealed class ContinuousTilemapWorldTests
             AreaLighting lighting2 = runner.Lighting.EvaluateLighting(area);
             List<AppearanceFact> facts2 = [];
             renderer.Show(
-                new AreaScene(rules, set, runner, area, AreaViewMode.Overhead, Dark: false, lighting2),
+                GameAreaScene.Create(rules, set, runner, area, AreaViewMode.Overhead, dark: false, lighting2),
                 new SceneFacts(facts2, []));
 
             Assert.InRange(facts2.Count, 2, 25);

@@ -32,13 +32,14 @@ public sealed class ContinuousAreaRenderer : IAreaRenderer
 
     public AreaLayout Show(AreaScene scene, SceneFacts facts)
     {
-        ContinuousAreaConfig config = ContinuousAreaConfig.Read(scene.Area);
-        string key = AreaBuildKey.AreaIdentity(scene.Set, scene.Runner, scene.Area);
+        GameAreaContext ctx = scene.Game();
+        ContinuousAreaConfig config = ContinuousAreaConfig.Read(ctx.Area);
+        string key = AreaBuildKey.AreaIdentity(ctx.Set, ctx.Runner, ctx.Area);
         if (key != _key)
         {
             Leave();
             _key = key;
-            SpatialCollisionMesh collision = config.BuildCollisionMesh(scene.Area, scene.Rules, scene.Runner);
+            SpatialCollisionMesh collision = config.BuildCollisionMesh(ctx.Area, ctx.Rules, ctx.Runner);
             if (collision.Vertices.Count > 0 && collision.Triangles.Count > 0)
             {
                 AreaGeometry geo = BuildPreviewGeometry(collision);

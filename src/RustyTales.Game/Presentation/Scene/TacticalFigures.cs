@@ -102,9 +102,10 @@ public sealed class TacticalFigures : IDisposable
     public void Show(AreaScene scene, IReadOnlyList<PlayFact> news, Func<float, float, float> groundAt, Vector3 eye, Vector3 look)
     {
         Party = null;
-        RuleSet rules = scene.Rules;
-        CampaignRunner runner = scene.Runner;
-        string areaId = scene.Area.QualifiedId;
+        GameAreaContext ctx = scene.Game();
+        RuleSet rules = ctx.Rules;
+        CampaignRunner runner = ctx.Runner;
+        string areaId = ctx.Area.QualifiedId;
         TacticsState state = TacticsDomain.StateOf(runner.State.Domains);
         if (TacticsArea.Find(rules, areaId) is not TacticsArea setup || !state.Areas.TryGetValue(areaId, out SortedDictionary<string, TacticalBody>? bodies))
         {
@@ -491,8 +492,9 @@ public sealed class TacticalFigures : IDisposable
 
     private IFigure Figure(AreaScene scene, BodyPlacement placement)
     {
-        if (scene.Rules.Figures.TryGetValue((Definition)placement.Body, out Definition? sheet)
-            && _renderers.CreateFigure(new FigureRequest(scene.Rules, scene.Set, sheet, NoWardrobe, FigureBillboard.Upright)) is IFigure figure)
+        GameAreaContext ctx = scene.Game();
+        if (ctx.Rules.Figures.TryGetValue((Definition)placement.Body, out Definition? sheet)
+            && _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(ctx.Rules, ctx.Set, sheet, NoWardrobe, FigureBillboard.Upright)) is IFigure figure)
         {
             return figure;
         }
@@ -515,7 +517,8 @@ public sealed class TacticalFigures : IDisposable
         }
 
         // Earlier phases' FX play out unless the action is cut short.
-        RuleSet rules = scene.Rules;
+        GameAreaContext ctx = scene.Game();
+        RuleSet rules = ctx.Rules;
         if (rules.Find(TacticsActionTypes.TimedAction, phase.Action, out _) is not Definition action
             || !rules.TimedActionFxCues.TryGetValue(action, out Definition? cue)
             || !cue.Json.TryGetProperty(phase.Phase, out JsonElement beat))
@@ -534,7 +537,7 @@ public sealed class TacticalFigures : IDisposable
                 ? drawn.Figure.Anchor(socket)
                 : eye + (look * 0.55f) - new Vector3(0f, 0.25f, 0f);
             float decal = beat.TryGetProperty("decal_duration", out JsonElement decalEl) ? (float)decalEl.GetDouble() : 6f;
-            CombatChoreography.PlayedFx played = _fx.Play(rules, scene.Set, fx, anchor + (facing * forward), MathF.Max(seconds, PhaseFxSeconds), decal);
+            CombatChoreography.PlayedFx played = _fx.Play(rules, ctx.Set, fx, anchor + (facing * forward), MathF.Max(seconds, PhaseFxSeconds), decal);
             (string, string) key = (phase.Body, phase.Actor);
             if (!_actorFx.TryGetValue(key, out List<CombatChoreography.PlayedFx>? list))
             {
@@ -546,7 +549,7 @@ public sealed class TacticalFigures : IDisposable
 
         if (rules.TryReference(cue, $"{path}.sound") is Definition sound)
         {
-            _playSound(scene.Set, sound);
+            _playSound(ctx.Set, sound);
         }
 
         if (drawn is not null && beat.TryGetProperty("lunge", out JsonElement lungeEl) && lungeEl.GetDouble() > 0)
@@ -561,7 +564,8 @@ public sealed class TacticalFigures : IDisposable
     /// </summary>
     private void PlayHit(AreaScene scene, BodyHitFact hit, Vector3 cell, Vector3? party)
     {
-        RuleSet rules = scene.Rules;
+        GameAreaContext ctx = scene.Game();
+        RuleSet rules = ctx.Rules;
         if (rules.Find(TacticsActionTypes.TimedAction, hit.Source, out _) is not Definition action
             || !rules.TimedActionFxCues.TryGetValue(action, out Definition? cue)
             || !cue.Json.TryGetProperty("hit", out JsonElement beat))
@@ -574,12 +578,12 @@ public sealed class TacticalFigures : IDisposable
             Vector3 at = party
                 ?? (_bodies.TryGetValue(hit.Struck, out Drawn? drawn) ? drawn.Figure.Anchor(beat.TryGetProperty("socket", out JsonElement socket) ? socket.GetString() : null) : cell + new Vector3(0f, 0.6f, 0f));
             float decal = beat.TryGetProperty("decal_duration", out JsonElement decalEl) ? (float)decalEl.GetDouble() : 6f;
-            _fx.Play(rules, scene.Set, fx, at, PhaseFxSeconds, decal);
+            _fx.Play(rules, ctx.Set, fx, at, PhaseFxSeconds, decal);
         }
 
         if (rules.TryReference(cue, "$.hit.sound") is Definition sound)
         {
-            _playSound(scene.Set, sound);
+            _playSound(ctx.Set, sound);
         }
     }
 

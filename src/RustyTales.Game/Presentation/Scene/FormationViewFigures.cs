@@ -71,8 +71,9 @@ public sealed class FormationViewFigures : IDisposable
     /// </summary>
     public void Sync(AreaScene scene, IReadOnlyList<PlayFact> news, float eyeHeight, Vector3 eye, double yawDegrees, bool gliding)
     {
+        GameAreaContext ctx = scene.Game();
         if (scene.View != AreaViewMode.FirstPerson
-            || PartyFormation.Of(scene.Rules, scene.Runner.State) is not PartyFormation formation
+            || PartyFormation.Of(ctx.Rules, ctx.Runner.State) is not PartyFormation formation
             || formation.Shape.FirstPerson is not FormationFirstPerson config)
         {
             Clear();
@@ -84,7 +85,7 @@ public sealed class FormationViewFigures : IDisposable
 
         IReadOnlyDictionary<string, string> committed = formation.Committed();
         Dictionary<string, (Character Member, FormationPosition Position)> active = new(StringComparer.Ordinal);
-        foreach (Character member in scene.Runner.State.Party)
+        foreach (Character member in ctx.Runner.State.Party)
         {
             if (!committed.TryGetValue(member.Name, out string? coord)
                 || formation.Shape.Position(coord) is not FormationPosition pos
@@ -105,7 +106,7 @@ public sealed class FormationViewFigures : IDisposable
 
         foreach ((string name, (Character member, FormationPosition pos)) in active)
         {
-            FigureDress? dress = CharacterFigure.Dress(scene.Rules, member);
+            FigureDress? dress = CharacterFigure.Dress(ctx.Rules, member);
             string dressKey = dress is not null ? $"sheet:{dress.Sheet.QualifiedId}" : $"fallback:{name}";
             IReadOnlyDictionary<string, int> wardrobe = dress?.Params ?? NoWardrobe;
 
@@ -116,10 +117,10 @@ public sealed class FormationViewFigures : IDisposable
                     RetireSlot(name);
                 }
 
-                IFigure figure = (dress is null ? null : _renderers.CreateFigure(new FigureRequest(scene.Rules, scene.Set, dress.Sheet, wardrobe, FigureBillboard.Upright)))
+                IFigure figure = (dress is null ? null : _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(ctx.Rules, ctx.Set, dress.Sheet, wardrobe, FigureBillboard.Upright)))
                     ?? new BoxFigure(_engine.Graphics, _ids.Objects.Take(), new Color(0.28f, 0.55f, 0.92f, 1f), new Vector3(0.30f, 0.70f, 0.30f));
                 SocketAttachments attachments = new(_attachmentHost, _ids);
-                attachments.Sync(scene.Rules, scene.Set, dress?.MountedAttachments);
+                attachments.Sync(ctx.Rules, ctx.Set, dress?.MountedAttachments);
                 slot = new SlotFigure(figure, attachments, dressKey, pos);
                 slot.Stand("idle");
                 _slots[name] = slot;
@@ -128,14 +129,14 @@ public sealed class FormationViewFigures : IDisposable
             {
                 slot.Position = pos;
                 slot.Figure.Wear(wardrobe, _retired);
-                slot.Attachments.Sync(scene.Rules, scene.Set, dress?.MountedAttachments);
+                slot.Attachments.Sync(ctx.Rules, ctx.Set, dress?.MountedAttachments);
             }
         }
 
         // Drive timed action clips on party members standing in the front rank.
-        string areaId = scene.Area.QualifiedId;
-        string? partyBodyId = TacticsArea.Find(scene.Rules, areaId)?.Party?.Id;
-        long nowMs = scene.Runner.State.Clock.ElapsedMs;
+        string areaId = ctx.Area.QualifiedId;
+        string? partyBodyId = TacticsArea.Find(ctx.Rules, areaId)?.Party?.Id;
+        long nowMs = ctx.Runner.State.Clock.ElapsedMs;
         if (partyBodyId is not null)
         {
             foreach (PlayFact fact in news)

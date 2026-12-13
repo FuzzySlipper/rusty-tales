@@ -1,8 +1,7 @@
 using System.Numerics;
 using System.Text.Json;
 using Rusty.Engine;
-using RustyTales.Core.Characters;
-using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Presentation;
@@ -234,7 +233,7 @@ public sealed class VdtmArt : IDisposable
         IModuleReader library,
         ModuleSource source,
         VdtmShader shader,
-        Definition sprite,
+        IDefinition sprite,
         string descriptorPath)
     {
         return library.ReadModule(source.Location, bundle =>
@@ -248,7 +247,7 @@ public sealed class VdtmArt : IDisposable
                 loaded[descriptorPath] = baseVariant;
                 owned.Add(baseVariant);
 
-                Dictionary<string, IReadOnlyList<string>> sheetWardrobe = CharacterFigure.Wardrobe(sprite);
+                Dictionary<string, IReadOnlyList<string>> sheetWardrobe = ReadWardrobe(sprite);
                 Dictionary<(string Param, int Index), VdtmVariant> wardrobeMap = [];
                 foreach ((string param, Dictionary<string, string> choices) in variantPaths)
                 {
@@ -648,6 +647,20 @@ public sealed class VdtmArt : IDisposable
     private static Vector2 ReadVec2(JsonElement array) => new((float)array[0].GetDouble(), (float)array[1].GetDouble());
 
     private static Vector3 ReadVec3(JsonElement array) => new((float)array[0].GetDouble(), (float)array[1].GetDouble(), (float)array[2].GetDouble());
+
+    private static Dictionary<string, IReadOnlyList<string>> ReadWardrobe(IDefinition sheet)
+    {
+        Dictionary<string, IReadOnlyList<string>> wardrobe = [];
+        if (sheet.Json.TryGetProperty("wardrobe", out JsonElement declared))
+        {
+            foreach (JsonProperty param in declared.EnumerateObject())
+            {
+                wardrobe[param.Name] = param.Value.EnumerateArray().Select(choice => choice.GetString()!).ToList();
+            }
+        }
+
+        return wardrobe;
+    }
 }
 
 /// <summary>

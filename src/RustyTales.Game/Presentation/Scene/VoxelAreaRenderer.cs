@@ -41,22 +41,23 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
 
     public AreaLayout Show(AreaScene scene, SceneFacts facts)
     {
-        Definition area = scene.Area;
+        GameAreaContext ctx = scene.Game();
+        Definition area = ctx.Area;
         bool sky = area.Json.TryGetProperty("sky", out _);
-        string areaKey = $"{AreaBuildKey.AreaIdentity(scene.Set, scene.Runner, area)}@{sky}";
+        string areaKey = $"{AreaBuildKey.AreaIdentity(ctx.Set, ctx.Runner, area)}@{sky}";
         if (areaKey != _areaKey)
         {
             Leave();
             _areaKey = areaKey;
             _sky = sky;
-            Open(scene);
+            Open(ctx);
         }
 
-        string key = AreaBuildKey.Of(scene.Set, scene.Runner, area);
+        string key = AreaBuildKey.Of(ctx.Set, ctx.Runner, area);
         if (key != _key)
         {
             _key = key;
-            Build(scene);
+            Build(ctx);
         }
 
         AreaVoxels voxels = _voxels!;
@@ -86,19 +87,19 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
 
     public void Dispose() => Leave();
 
-    private void Open(AreaScene scene)
+    private void Open(GameAreaContext ctx)
     {
-        Definition area = scene.Area;
-        Definition surfaceSet = scene.Rules.Reference(area, "$.voxels.surfaces");
-        AreaMap map = scene.Runner.Grid.PlayerMap(area);
+        Definition area = ctx.Area;
+        Definition surfaceSet = ctx.Rules.Reference(area, "$.voxels.surfaces");
+        AreaMap map = ctx.Runner.Grid.PlayerMap(area);
         _voxels = AreaVoxels.Read(area, surfaceSet.QualifiedId, map.Width, map.Height);
         double voxelMetres = _voxels.CellSize / _voxels.Resolution;
-        _materials = VoxelSurfaceMaterials.Create(_engine, _art, scene.Rules, scene.Set, surfaceSet, voxelMetres);
+        _materials = VoxelSurfaceMaterials.Create(_engine, _art, ctx.Rules, ctx.Set, surfaceSet, voxelMetres);
         _session = _engine.Spatial.CreateSession(new SpatialSessionConfig(1.0 / _voxels.Resolution, ChunkVoxels, VoxelSurfaceMode.GreedyCubes));
     }
 
     /// <summary>Builds the area's voxels as the party now knows it and edits in only those that changed.</summary>
-    private void Build(AreaScene scene)
+    private void Build(GameAreaContext ctx)
     {
         if (_materials is null)
         {
@@ -106,7 +107,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         }
 
         Dictionary<(int X, int Y, int Z), VoxelBlock> built = VoxelArchitecture.Build(
-            _voxels!, scene.Runner.Grid.PlayerMap(scene.Area), scene.Runner.Grid.Map(scene.Area), _sky);
+            _voxels!, ctx.Runner.Grid.PlayerMap(ctx.Area), ctx.Runner.Grid.Map(ctx.Area), _sky);
         List<VoxelEdit> edits = [];
         foreach (((int x, int y, int z), VoxelBlock block) in built)
         {

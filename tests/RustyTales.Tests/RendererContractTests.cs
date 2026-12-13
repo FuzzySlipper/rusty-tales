@@ -42,13 +42,24 @@ public sealed class RendererContractTests
         Assert.Equal("rigged_glb", RendererKinds.FigureKindOf(Parse("""{ "type": "asset", "id": "m", "media": "model", "file": "m.glb", "figure": { "kind": "rigged_glb", "height": 1 } }""")));
 
         // A kind is registered once; a native domain adds kinds of its own beside the built-in ones.
-        RendererRegistry registry = RendererRegistry.BuiltIn();
+        RendererRegistry registry = GameRenderers.BuiltIn();
         Assert.Equal(["continuous", "edge_walls", "mesh_kit", "place_mesh", "terrain", "tilemap", "voxels"], registry.AreaKinds.Order());
         Assert.Equal(["billboard", "directional_stills", "rigged_glb", "vdtm"], registry.FigureKinds.Order());
         Assert.Throws<InvalidOperationException>(() => registry.AddFigure("vdtm", services => new VdtmFigureRenderer(services)));
         Assert.Throws<InvalidOperationException>(() => registry.AddArea("voxels", services => new EdgeWallAreaRenderer(services)));
         registry.AddArea("heightfield", services => new EdgeWallAreaRenderer(services));
         Assert.Contains("heightfield", registry.AreaKinds);
+    }
+
+    [Fact]
+    public void PresentationAssemblyDoesNotReferenceCore()
+    {
+        string[] referenced = typeof(RendererRegistry).Assembly.GetReferencedAssemblies()
+            .Select(name => name.Name!)
+            .ToArray();
+        Assert.Contains("RustyTales.Kernel", referenced);
+        Assert.Contains("RustyTales.Sdk", referenced);
+        Assert.DoesNotContain("RustyTales.Core", referenced);
     }
 
     [Fact]
@@ -173,8 +184,8 @@ public sealed class RendererContractTests
 
             SceneIds ids = new();
             using SceneArt art = new(engine, library);
-            using SceneRenderers renderers = RendererRegistry.BuiltIn().Open(new SceneServices(engine, ids, art));
-            IFigure figure = renderers.CreateFigure(new FigureRequest(rules, set, sentinel, new Dictionary<string, int>(), FigureBillboard.Facing))!;
+            using SceneRenderers renderers = GameRenderers.BuiltIn().Open(new SceneServices(engine, ids, art));
+            IFigure figure = renderers.CreateFigure(GameAreaScene.CreateFigureRequest(rules, set, sentinel, new Dictionary<string, int>(), FigureBillboard.Facing))!;
             RiggedGlbFigure rigged = Assert.IsType<RiggedGlbFigure>(figure);
 
             // The Engine read the model's skin and clips; the figure plays the authored map's clips.
@@ -283,11 +294,11 @@ public sealed class RendererContractTests
 
         // The host registers a renderer for each declared kind, and the scene refuses renderers that don't match the domains.
         List<string> drawn = [];
-        RendererRegistry renderers = RendererRegistry.BuiltIn();
+        RendererRegistry renderers = GameRenderers.BuiltIn();
         renderers.AddArea("test_strata", services => new StrataAreaRenderer(services, drawn));
         renderers.AddFigure("test_totem", services => new TotemFigureRenderer(services, drawn));
         renderers.CheckAgainst(domains);
-        InvalidOperationException undrawn = Assert.Throws<InvalidOperationException>(() => RendererRegistry.BuiltIn().CheckAgainst(domains));
+        InvalidOperationException undrawn = Assert.Throws<InvalidOperationException>(() => GameRenderers.BuiltIn().CheckAgainst(domains));
         Assert.Contains("area renderer kind 'test_strata', but no renderer", undrawn.Message, StringComparison.Ordinal);
         Assert.Contains("figure renderer kind 'test_totem', but no renderer", undrawn.Message, StringComparison.Ordinal);
         InvalidOperationException undeclared = Assert.Throws<InvalidOperationException>(() => renderers.CheckAgainst(TalesDomains.Default));

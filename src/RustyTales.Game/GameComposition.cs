@@ -22,7 +22,7 @@ internal static class GameComposition
 
     public static RendererRegistry Renderers()
     {
-        RendererRegistry renderers = RendererRegistry.BuiltIn();
+        RendererRegistry renderers = GameRenderers.BuiltIn();
         BakedRenderers.Register(renderers);
         return renderers;
     }

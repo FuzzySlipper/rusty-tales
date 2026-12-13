@@ -202,8 +202,8 @@ public sealed class SocketAttachmentsTests
             Definition swordItem = rules.OfType(DefinitionTypes.Item).Single(i => i.Id == "broadsword");
             SceneIds ids = new();
             using SceneArt sceneArt = new(vdtmEngine, vdtmLibrary);
-            using SceneRenderers renderers = RendererRegistry.BuiltIn().Open(new SceneServices(vdtmEngine, ids, sceneArt));
-            IFigure figure = renderers.CreateFigure(new FigureRequest(rules, activeSet!, boneGuardSheet, new Dictionary<string, int>(), FigureBillboard.Facing))!;
+            using SceneRenderers renderers = GameRenderers.BuiltIn().Open(new SceneServices(vdtmEngine, ids, sceneArt));
+            IFigure figure = renderers.CreateFigure(GameAreaScene.CreateFigureRequest(rules, activeSet!, boneGuardSheet, new Dictionary<string, int>(), FigureBillboard.Facing))!;
             VdtmFigureView vdtmFigure = Assert.IsType<VdtmFigureView>(figure);
             EnvironmentalFx fxTex = new(vdtmEngine, ids);
             AttachmentHost attHost = new(vdtmEngine, vdtmLibrary, fxTex, (_, _) => null);

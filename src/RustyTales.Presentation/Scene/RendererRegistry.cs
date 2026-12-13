@@ -1,7 +1,6 @@
 using System.Numerics;
 using Rusty.Engine;
-using RustyTales.Core.Definitions;
-using RustyTales.Core.Domains;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Sdk;
 using RustyTales.Sdk.Presentation;
 
@@ -25,29 +24,20 @@ public sealed class SceneEye
 }
 
 /// <summary>
-/// The area and figure renderers the Game can draw with, by kind. Tales adds
-/// its built-in kinds (<see cref="BuiltIn"/>); a native domain baked into
-/// Tales adds the kinds it declares, in the host's known registration order,
-/// before the scene opens. A kind is registered once.
+/// The area and figure renderers a host can draw with, by kind.
+/// <see cref="BuiltInFigures"/> adds the Core-free figure renderers; the Game
+/// adds the built-in area renderers and any native domain renderers, in the
+/// host's known registration order, before the scene opens. A kind is registered once.
 /// </summary>
 public sealed class RendererRegistry
 {
     private readonly Dictionary<string, Func<SceneServices, IAreaRenderer>> _areas = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Func<SceneServices, IFigureRenderer>> _figures = new(StringComparer.Ordinal);
 
-    /// <summary>A registry holding the renderers Tales draws with itself: its built-in kinds and the kinds its built-in domains declare.</summary>
-    public static RendererRegistry BuiltIn()
+    /// <summary>A registry pre-populated with the built-in Core-free figure renderers.</summary>
+    public static RendererRegistry BuiltInFigures()
     {
         RendererRegistry registry = new();
-        registry.AddArea(RendererKinds.EdgeWalls, services => new EdgeWallAreaRenderer(services));
-        registry.AddArea(RendererKinds.Tilemap, services => new TilemapAreaRenderer(services));
-
-        // The kinds Tales' own built-in domains declare.
-        registry.AddArea(VoxelDomain.Kind, services => new VoxelAreaRenderer(services));
-        registry.AddArea(TerrainDomain.Kind, services => new TerrainAreaRenderer(services));
-        registry.AddArea(MeshKitDomain.Kind, services => new MeshKitAreaRenderer(services));
-        registry.AddArea(PlaceMeshDomain.Kind, services => new PlaceMeshAreaRenderer(services));
-        registry.AddArea(ContinuousWorldDomain.Kind, services => new ContinuousAreaRenderer(services));
         registry.AddFigure(RendererKinds.Billboard, services => new BillboardFigureRenderer(services));
         registry.AddFigure(RendererKinds.Vdtm, services => new VdtmFigureRenderer(services));
         registry.AddFigure(RendererKinds.RiggedGlb, services => new RiggedGlbFigureRenderer(services));
@@ -138,7 +128,7 @@ public sealed class SceneRenderers : IDisposable
     public IEnumerable<IAreaRenderer> Areas => _areas.Values;
 
     /// <summary>The renderer that draws <paramref name="area"/>.</summary>
-    public IAreaRenderer AreaFor(Definition area)
+    public IAreaRenderer AreaFor(IDefinition area)
     {
         string kind = RendererKinds.AreaKindOf(area);
         if (_areas.TryGetValue(kind, out IAreaRenderer? renderer))

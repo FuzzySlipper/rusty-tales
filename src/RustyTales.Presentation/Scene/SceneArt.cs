@@ -1,10 +1,9 @@
 using System.Numerics;
 using System.Text.Json;
 using Rusty.Engine;
-using RustyTales.Core.Definitions;
-using RustyTales.Core.Modules;
-using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Presentation.Scene;
 
@@ -33,17 +32,13 @@ public sealed class SceneArt : IDisposable
 
     public IModuleReader Library => _library;
 
-    /// <summary>The source the module holding <paramref name="definition"/> was loaded from.</summary>
-    public static ModuleSource SourceOf(ModuleSet set, Definition definition) =>
-        set.LoadOrder.First(loaded => loaded.Manifest.Id == definition.Module).Manifest.Source;
-
     /// <summary>The product's <c>vdtm.wgsl</c> shader, opened on first use.</summary>
     public VdtmShader VdtmShader => _vdtmShader ??= VdtmShader.Load(_engine.Graphics);
 
     /// <summary>The image asset's texture and plain material, or null when its module is no longer there.</summary>
-    public Art? ArtFor(ModuleSet set, Definition asset)
+    public Art? ArtFor(ISceneResources resources, IDefinition asset)
     {
-        ModuleSource source = SourceOf(set, asset);
+        ModuleSource source = resources.SourceOf(asset);
         string key = $"{asset.QualifiedId}@{source.CacheKey}";
         if (_art.TryGetValue(key, out Art? cached))
         {
@@ -68,16 +63,16 @@ public sealed class SceneArt : IDisposable
     }
 
     /// <summary>The image asset's texture opened to repeat across a surface (a voxel face or mesh kit), or null when its module is no longer there.</summary>
-    public RenderResource? RepeatingTextureFor(ModuleSet set, Definition asset) =>
-        RepeatingTextureFor(set, asset, TextureColorSpace.Srgb);
+    public RenderResource? RepeatingTextureFor(ISceneResources resources, IDefinition asset) =>
+        RepeatingTextureFor(resources, asset, TextureColorSpace.Srgb);
 
     /// <summary>The image asset's texture opened linear to repeat across a surface (a normal, occlusion or ORM map), or null when its module is no longer there.</summary>
-    public RenderResource? LinearRepeatingTextureFor(ModuleSet set, Definition asset) =>
-        RepeatingTextureFor(set, asset, TextureColorSpace.Linear);
+    public RenderResource? LinearRepeatingTextureFor(ISceneResources resources, IDefinition asset) =>
+        RepeatingTextureFor(resources, asset, TextureColorSpace.Linear);
 
-    private RenderResource? RepeatingTextureFor(ModuleSet set, Definition asset, TextureColorSpace colorSpace)
+    private RenderResource? RepeatingTextureFor(ISceneResources resources, IDefinition asset, TextureColorSpace colorSpace)
     {
-        ModuleSource source = SourceOf(set, asset);
+        ModuleSource source = resources.SourceOf(asset);
         string key = $"{asset.QualifiedId}@{source.CacheKey}@{colorSpace}";
         if (_repeating.TryGetValue(key, out RenderResource? cached))
         {
@@ -99,42 +94,42 @@ public sealed class SceneArt : IDisposable
     }
 
     /// <summary>The SHA-256 of the asset's file, in lowercase hex, which the Engine's authored catalogs pin a texture by; null when its module is no longer there.</summary>
-    public string? ContentHashOf(ModuleSet set, Definition asset)
+    public string? ContentHashOf(ISceneResources resources, IDefinition asset)
     {
         string file = asset.Json.GetProperty("file").GetString()!;
-        byte[]? bytes = _library.ReadModule(SourceOf(set, asset).Location, bundle => bundle.ReadBytes(file).ToArray());
+        byte[]? bytes = _library.ReadModule(resources.SourceOf(asset).Location, bundle => bundle.ReadBytes(file).ToArray());
         return bytes is null ? null : Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
     }
 
     /// <summary>The asset's texture, or null.</summary>
-    public RenderResource? TextureFor(ModuleSet set, Definition asset) => ArtFor(set, asset)?.Texture;
+    public RenderResource? TextureFor(ISceneResources resources, IDefinition asset) => ArtFor(resources, asset)?.Texture;
 
     /// <summary>The asset as a picture over the view window (using a video's fallback still where video can't draw).</summary>
-    public PictureArt? PictureOf(RuleSet rules, ModuleSet set, Definition asset)
+    public PictureArt? PictureOf(ISceneResources resources, IDefinition asset)
     {
-        if (rules.PictureStill(asset) is not Definition still || ArtFor(set, still) is not Art art)
+        if (resources.PictureStill(asset) is not IDefinition still || ArtFor(resources, still) is not Art art)
         {
             return null;
         }
 
-        art.Picture ??= PictureArt.Admit(_engine.Graphics, art.Texture, still, rules.ImageSizes[still]);
+        art.Picture ??= PictureArt.Admit(_engine.Graphics, art.Texture, still, resources.ImageSizeOf(still));
         return art.Picture;
     }
 
     /// <summary>A figure sheet's frames and animations, and the VDTM puppet it names.</summary>
-    public SpriteArt? SpriteArtOf(RuleSet rules, ModuleSet set, Definition sprite)
+    public SpriteArt? SpriteArtOf(ISceneResources resources, IDefinition sprite)
     {
-        if (Media.MediaOf(sprite) != "sheet" || ArtFor(set, sprite) is not Art art)
+        if (AssetMedia.MediaOf(sprite) != "sheet" || ArtFor(resources, sprite) is not Art art)
         {
             return null;
         }
 
         if (art.Figures is null)
         {
-            art.Figures = SpriteArt.Admit(_engine.Graphics, art.Texture, sprite, rules.ImageSizes[sprite]);
+            art.Figures = SpriteArt.Admit(_engine.Graphics, art.Texture, sprite, resources.ImageSizeOf(sprite));
             if (sprite.Json.TryGetProperty("vdtm", out JsonElement vdtm))
             {
-                art.Figures.Vdtm = VdtmArt.Load(_engine, _library, SourceOf(set, sprite), VdtmShader, sprite, vdtm.GetString()!);
+                art.Figures.Vdtm = VdtmArt.Load(_engine, _library, resources.SourceOf(sprite), VdtmShader, sprite, vdtm.GetString()!);
             }
         }
 
@@ -146,10 +141,10 @@ public sealed class SceneArt : IDisposable
     /// keeps: <paramref name="load"/> runs the first time, and its result (null
     /// when it can't be opened) is returned from then on and disposed with the scene.
     /// </summary>
-    public T? ModelFor<T>(ModuleSet set, Definition asset, Func<ModuleSource, T?> load)
+    public T? ModelFor<T>(ISceneResources resources, IDefinition asset, Func<ModuleSource, T?> load)
         where T : class, IDisposable
     {
-        ModuleSource source = SourceOf(set, asset);
+        ModuleSource source = resources.SourceOf(asset);
         string key = $"{typeof(T).Name}:{asset.QualifiedId}@{source.CacheKey}";
         if (!_models.TryGetValue(key, out IDisposable? model))
         {
@@ -161,7 +156,7 @@ public sealed class SceneArt : IDisposable
     }
 
     /// <summary>A wall set's named regions as texture rectangles.</summary>
-    public static Dictionary<string, UvRect> Regions(Definition wallSet, (int Width, int Height) size)
+    public static Dictionary<string, UvRect> Regions(IDefinition wallSet, (int Width, int Height) size)
     {
         Dictionary<string, UvRect> frames = [];
         foreach (JsonProperty frame in wallSet.Json.GetProperty("regions").EnumerateObject())

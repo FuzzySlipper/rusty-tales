@@ -878,7 +878,7 @@ public sealed class CombatScene : IDisposable
             return null;
         }
 
-        return _renderers.CreateFigure(new FigureRequest(look.Rules, look.Set, look.Asset, look.Params, FigureBillboard.Facing));
+        return _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(look.Rules, look.Set, look.Asset, look.Params, FigureBillboard.Facing));
     }
 
     private static float SolidYawFor(string presentation, Vector3 spot, bool faceRight, int width)

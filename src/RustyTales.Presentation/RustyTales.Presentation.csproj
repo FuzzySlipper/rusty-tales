@@ -1,8 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Engine-facing renderers: area meshes, sprites, VDTM figures, prefabs,
-       attachments, FX and vignettes. The reference to RustyTales.Core is
-       temporary staging: rendering moves onto Kernel/Sdk contracts in later
-       campaign tasks, and the reference goes then. -->
+  <!-- Engine-facing generic presentation layer: sprites, pictures, VDTM puppets,
+       rigged glTF figures, directional stills, meshes, spatial queries, and the
+       renderer registry. References only Rusty.Engine, Kernel and Sdk (zero Core). -->
   <PropertyGroup>
     <RootNamespace>RustyTales.Presentation</RootNamespace>
   </PropertyGroup>
@@ -11,7 +10,7 @@
     <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
     <ProjectReference Include="../RustyTales.Kernel/RustyTales.Kernel.csproj" />
     <ProjectReference Include="../RustyTales.Sdk/RustyTales.Sdk.csproj" />
-    <ProjectReference Include="../RustyTales.Core/RustyTales.Core.csproj" />
+    <InternalsVisibleTo Include="RustyTales.Game" />
     <InternalsVisibleTo Include="RustyTales.Tests" />
   </ItemGroup>
 </Project>

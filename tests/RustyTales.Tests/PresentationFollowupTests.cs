@@ -126,7 +126,7 @@ public sealed class PresentationFollowupTests
             SceneIds ids = new();
             SceneArt art = new(engine, library);
             SceneServices services = new(engine, ids, art);
-            SceneRenderers renderers = RendererRegistry.BuiltIn().Open(services);
+            SceneRenderers renderers = GameRenderers.BuiltIn().Open(services);
             using EnvironmentalFx envFx = new(engine, ids);
             using CombatChoreography fx = new(engine, ids, envFx, art.TextureFor);
             using Appearance shotLook = engine.Graphics.CreatePrimitive(new PrimitiveAppearanceRequest(PrimitiveGeometry.Cube, false, new Color(1f, 1f, 0f, 1f)));
@@ -134,7 +134,7 @@ public sealed class PresentationFollowupTests
 
             CampaignRunner runner = session.Runner!;
             Definition area = runner.State.Area;
-            AreaScene areaScene = new(session.Rules!, session.Set!, runner, area, AreaViewMode.FirstPerson, false, runner.Lighting.EvaluateLighting(area));
+            AreaScene areaScene = GameAreaScene.Create(session.Rules!, session.Set!, runner, area, AreaViewMode.FirstPerson, false, runner.Lighting.EvaluateLighting(area));
 
             // 1. Place-before-FX on initial spawn with elevated ground Y = 2.5f + ActionPhaseFact in the very first Show().
             List<PlayFact> startNews = runner.Execute("act quick_jab skel_archer", DeterministicRandom.Shared);

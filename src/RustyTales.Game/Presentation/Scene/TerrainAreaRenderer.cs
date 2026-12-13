@@ -58,13 +58,14 @@ public sealed class TerrainAreaRenderer : IAreaRenderer
 
     public AreaLayout Show(AreaScene scene, SceneFacts facts)
     {
-        Definition area = scene.Area;
-        string areaKey = AreaBuildKey.AreaIdentity(scene.Set, scene.Runner, area);
+        GameAreaContext ctx = scene.Game();
+        Definition area = ctx.Area;
+        string areaKey = AreaBuildKey.AreaIdentity(ctx.Set, ctx.Runner, area);
         if (areaKey != _areaKey)
         {
             Leave();
             _areaKey = areaKey;
-            Open(scene);
+            Open(ctx);
         }
 
         AreaTerrain terrain = _terrain!;
@@ -121,15 +122,15 @@ public sealed class TerrainAreaRenderer : IAreaRenderer
         _placeMesh?.Dispose();
     }
 
-    private void Open(AreaScene scene)
+    private void Open(GameAreaContext ctx)
     {
-        Definition area = scene.Area;
-        AreaTerrain terrain = AreaTerrain.Of(scene.Rules, scene.Runner, area);
+        Definition area = ctx.Area;
+        AreaTerrain terrain = AreaTerrain.Of(ctx.Rules, ctx.Runner, area);
         _terrain = terrain;
-        Definition surfaceSet = scene.Rules.Reference(area, "$.terrain.surfaces");
+        Definition surfaceSet = ctx.Rules.Reference(area, "$.terrain.surfaces");
 
         // The heightfield's unit is a metre, so the surfaces repeat every "size" of them.
-        _materials = VoxelSurfaceMaterials.Create(_engine, _art, scene.Rules, scene.Set, surfaceSet, 1);
+        _materials = VoxelSurfaceMaterials.Create(_engine, _art, ctx.Rules, ctx.Set, surfaceSet, 1);
         if (_materials is null)
         {
             return;
@@ -170,17 +171,17 @@ public sealed class TerrainAreaRenderer : IAreaRenderer
             default, tileSize, VegetationTileCells, 64, VegetationFocus.At(0, 0, 0), RenderLayer.Scene, Vector3.Zero, scale));
         foreach (TerrainGrowth growth in terrain.Vegetation)
         {
-            Grow(scene, area, growth);
+            Grow(ctx, area, growth);
         }
 
         _vegetation = new VegetationStreamer(_engine, _field, new GrowthSampler(terrain), _ => { }, 8, 0);
     }
 
     /// <summary>Sets one vegetation layer growing: its picture standing upright on its bottom edge, sized in metres.</summary>
-    private void Grow(AreaScene scene, Definition area, TerrainGrowth growth)
+    private void Grow(GameAreaContext ctx, Definition area, TerrainGrowth growth)
     {
-        Definition asset = scene.Rules.Reference(area, $"{growth.Path}.sprite");
-        if (_art.TextureFor(scene.Set, asset) is not RenderResource texture || !scene.Rules.ImageSizes.TryGetValue(asset, out (int Width, int Height) image))
+        Definition asset = ctx.Rules.Reference(area, $"{growth.Path}.sprite");
+        if (_art.TextureFor(ctx.Set, asset) is not RenderResource texture || !ctx.Rules.ImageSizes.TryGetValue(asset, out (int Width, int Height) image))
         {
             return;
         }

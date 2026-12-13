@@ -1,8 +1,9 @@
 using System.Numerics;
 using System.Text.Json;
 using Rusty.Engine;
-using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Presentation.Scene;
 
@@ -17,7 +18,7 @@ public sealed class RiggedGlbFigureRenderer(SceneServices services) : IFigureRen
 
     public IFigure? Create(FigureRequest request)
     {
-        RiggedGlbArt? art = services.Art.ModelFor(request.Set, request.Asset, source => RiggedGlbArt.Load(services.Engine, services.Art.Library, source, request.Asset));
+        RiggedGlbArt? art = services.Art.ModelFor(request.Resources, request.Asset, source => RiggedGlbArt.Load(services.Engine, services.Art.Library, source, request.Asset));
         if (art is null)
         {
             return null;
@@ -98,7 +99,7 @@ public sealed class RiggedGlbArt : IDisposable
     }
 
     /// <summary>Opens the asset's model through the Engine; null when its module is no longer there.</summary>
-    public static RiggedGlbArt? Load(IEngineContext engine, IModuleReader library, ModuleSource source, Definition asset)
+    public static RiggedGlbArt? Load(IEngineContext engine, IModuleReader library, ModuleSource source, IDefinition asset)
     {
         string file = asset.Json.GetProperty("file").GetString()!;
         RenderResource? mesh = library.ReadModule(source.Location, bundle =>
@@ -132,10 +133,10 @@ public sealed class RiggedGlbArt : IDisposable
             foreach (JsonProperty entry in socketsEl.EnumerateObject())
             {
                 JsonElement socket = entry.Value;
-                Vector3 offset = EnvironmentalFx.OptionalVec3(socket, "offset", Vector3.Zero);
-                Vector3 rotation = EnvironmentalFx.OptionalVec3(socket, "rotation", Vector3.Zero);
-                float scale = EnvironmentalFx.OptionalFloat(socket, "scale", 1f);
-                Transform grip = new(offset, SocketAttachments.EulerDegreesToQuaternion(rotation), new Vector3(scale));
+                Vector3 offset = OptionalVec3(socket, "offset", Vector3.Zero);
+                Vector3 rotation = OptionalVec3(socket, "rotation", Vector3.Zero);
+                float scale = OptionalFloat(socket, "scale", 1f);
+                Transform grip = new(offset, EulerDegreesToQuaternion(rotation), new Vector3(scale));
                 sockets[entry.Name] = (socket.GetProperty("joint").GetString()!, grip);
             }
         }
@@ -156,6 +157,17 @@ public sealed class RiggedGlbArt : IDisposable
     }
 
     public void Dispose() => Mesh.Dispose();
+
+    private static float OptionalFloat(JsonElement obj, string name, float fallback) =>
+        obj.TryGetProperty(name, out JsonElement el) ? (float)el.GetDouble() : fallback;
+
+    private static Vector3 OptionalVec3(JsonElement obj, string name, Vector3 fallback) =>
+        obj.TryGetProperty(name, out JsonElement el) && el.ValueKind == JsonValueKind.Array && el.GetArrayLength() >= 3
+            ? new Vector3((float)el[0].GetDouble(), (float)el[1].GetDouble(), (float)el[2].GetDouble())
+            : fallback;
+
+    private static Quaternion EulerDegreesToQuaternion(Vector3 deg) =>
+        Quaternion.CreateFromYawPitchRoll(deg.Y * ToRadians, deg.X * ToRadians, deg.Z * ToRadians);
 }
 
 /// <summary>One rigged model on screen: its animated appearance and the Engine animation instance posing it.</summary>

@@ -11,6 +11,7 @@ using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Presentation;
 using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Cli;
