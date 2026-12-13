@@ -40,8 +40,8 @@ public sealed class DirectionalStillsFigure : IFigure
     private readonly SpriteArt _art;
     private readonly int _views;
     private readonly int _frameCount;
-    private readonly Appearance _appearance;
-    private readonly SpritePlayback _playback;
+    private readonly Appearance? _appearance;
+    private readonly SpritePlayback? _playback;
     private readonly ulong _objectId;
     private float _yaw;
     private int _view;
@@ -63,12 +63,16 @@ public sealed class DirectionalStillsFigure : IFigure
         _views = views;
         _frameCount = Math.Max(views, art.FrameCount);
         _objectId = objectId;
-        _appearance = art.CreateFigure(BillboardMode.Cylindrical);
-        SpritePlaybackFrame[] frames = Enumerable.Range(0, _frameCount).Select(index => new SpritePlaybackFrame((uint)index, 3600)).ToArray();
-        _playback = graphics.CreateSpritePlayback(new SpritePlaybackCreateRequest(
-            _appearance, art.Atlas, frames, ReadOnlyMemory<SpritePlaybackMarker>.Empty, SpritePlaybackLoopMode.Loop, 1));
-        graphics.ControlSpritePlayback(new SpritePlaybackControlRequest(_playback, SpritePlaybackControl.Start));
-        graphics.ControlSpritePlayback(new SpritePlaybackControlRequest(_playback, SpritePlaybackControl.Pause));
+        if (!art.IsLit)
+        {
+            _appearance = art.CreateFigure(BillboardMode.Cylindrical);
+            SpritePlaybackFrame[] frames = Enumerable.Range(0, _frameCount).Select(index => new SpritePlaybackFrame((uint)index, 3600)).ToArray();
+            _playback = graphics.CreateSpritePlayback(new SpritePlaybackCreateRequest(
+                _appearance, art.Atlas, frames, ReadOnlyMemory<SpritePlaybackMarker>.Empty, SpritePlaybackLoopMode.Loop, 1));
+            graphics.ControlSpritePlayback(new SpritePlaybackControlRequest(_playback, SpritePlaybackControl.Start));
+            graphics.ControlSpritePlayback(new SpritePlaybackControlRequest(_playback, SpritePlaybackControl.Pause));
+        }
+
         Placement = new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One);
     }
 
@@ -160,14 +164,22 @@ public sealed class DirectionalStillsFigure : IFigure
     public void Emit(bool visible, SceneFacts facts)
     {
         Show(_pose, ViewFrom(_eye.Position));
-        facts.Appearances.Add(new AppearanceFact(_objectId, false, 0, Placement, _appearance, visible, RenderLayer.Scene));
+        if (_art.IsLit)
+        {
+            Quaternion rot = SpriteArt.BillboardRotation(Placement.Translation, _art.Height * Placement.Scale.Y, _eye.Position, BillboardMode.Cylindrical);
+            Transform world = new(Placement.Translation, rot, Placement.Scale);
+            facts.Appearances.Add(new AppearanceFact(_objectId, false, 0, world, _art.LitFrameAppearance(_frame, mirrored: false), visible, RenderLayer.Scene));
+            return;
+        }
+
+        facts.Appearances.Add(new AppearanceFact(_objectId, false, 0, Placement, _appearance!, visible, RenderLayer.Scene));
     }
 
     /// <summary>Advances the active pose animation and turns to the view the camera sees now; true when the picture changed.</summary>
     public bool Tick(PlaybackFrames frames)
     {
         bool changed = Step(frames.DeltaSeconds);
-        return frames.Advance(_playback) || changed;
+        return (_playback is SpritePlayback playback && frames.Advance(playback)) || changed;
     }
 
     /// <summary>Advances the pose clock by <paramref name="deltaSeconds"/> and updates the displayed <c>pose * views + view</c> frame; true when the displayed frame changed.</summary>
@@ -183,8 +195,15 @@ public sealed class DirectionalStillsFigure : IFigure
 
     public void Retire(List<IDisposable> retired)
     {
-        retired.Add(_playback);
-        retired.Add(_appearance);
+        if (_playback is not null)
+        {
+            retired.Add(_playback);
+        }
+
+        if (_appearance is not null)
+        {
+            retired.Add(_appearance);
+        }
     }
 
     /// <summary>The atlas frame index for <paramref name="pose"/> seen from <paramref name="view"/>.</summary>
@@ -276,7 +295,11 @@ public sealed class DirectionalStillsFigure : IFigure
         _pose = pose;
         _view = view;
         _frame = frame;
-        _graphics.SelectSpritePlaybackFrame(new SpritePlaybackFrameSelectionRequest(_playback, (uint)frame));
+        if (_playback is not null)
+        {
+            _graphics.SelectSpritePlaybackFrame(new SpritePlaybackFrameSelectionRequest(_playback, (uint)frame));
+        }
+
         return true;
     }
 }

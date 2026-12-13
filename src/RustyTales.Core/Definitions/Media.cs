@@ -31,7 +31,7 @@ public static class Media
     public static IReadOnlyList<string> FontFormats { get; } = ["TrueType (.ttf)", "OpenType (.otf)", "WOFF (.woff)", "WOFF2 (.woff2)"];
 
     /// <summary>The fields only a sheet has.</summary>
-    public static IReadOnlyList<string> SheetFields { get; } = ["frame_size", "frame_count", "animations", "faces", "anchor", "height", "puppet", "vdtm", "wardrobe"];
+    public static IReadOnlyList<string> SheetFields { get; } = ["frame_size", "frame_count", "animations", "faces", "anchor", "height", "puppet", "vdtm", "wardrobe", "normal", "lit", "roughness", "normal_scale"];
 
     /// <summary>The fields only a model has.</summary>
     public static IReadOnlyList<string> ModelFields { get; } = ["figure"];

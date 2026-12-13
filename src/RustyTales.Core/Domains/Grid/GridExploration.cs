@@ -98,18 +98,32 @@ public sealed class GridExploration(CampaignRunner runner)
         bool passedIllusory = raw == Edge.Illusory && edge == Edge.Illusory;
         if (edge is Edge.Wall or Edge.Secret)
         {
+            if (AreaMap.IsOneWay(raw))
+            {
+                facts.Add(new RefusedFact($"a one-way passage blocks the way {Facings.Name(direction)}."));
+                return;
+            }
+
             if (edge == Edge.Wall
                 && Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? blockedTilemap)
-                && blockedTilemap.HasConditionalPassability)
+                && (blockedTilemap.HasConditionalPassability || blockedTilemap.HasDirectionalPassability))
             {
                 (int bx, int by) = map.StepFrom(State.X, State.Y, direction);
-                if (map.Contains(bx, by)
-                    && !IsTilemapCellPassable(area, blockedTilemap, bx, by, out TileGlyph? blockingGlyph)
-                    && blockingGlyph is not null
-                    && (blockingGlyph.PassableWhenPath is not null || blockedTilemap.CellPassableWhenPaths.ContainsKey((bx, by))))
+                if (map.Contains(bx, by))
                 {
-                    facts.Add(new RefusedFact($"the {blockingGlyph.Name} blocks the way {Facings.Name(direction)}."));
-                    return;
+                    if (!IsTilemapCellPassable(area, blockedTilemap, bx, by, out TileGlyph? blockingGlyph)
+                        && blockingGlyph is not null
+                        && (blockingGlyph.PassableWhenPath is not null || blockedTilemap.CellPassableWhenPaths.ContainsKey((bx, by))))
+                    {
+                        facts.Add(new RefusedFact($"the {blockingGlyph.Name} blocks the way {Facings.Name(direction)}."));
+                        return;
+                    }
+
+                    if (!blockedTilemap.AllowsExit(State.X, State.Y, direction) || !blockedTilemap.AllowsEntry(bx, by, direction))
+                    {
+                        facts.Add(new RefusedFact($"a one-way passage blocks the way {Facings.Name(direction)}."));
+                        return;
+                    }
                 }
             }
 
@@ -137,14 +151,22 @@ public sealed class GridExploration(CampaignRunner runner)
 
         if (area.Json.TryGetProperty("map", out _)
             && Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? hybridTilemap)
-            && (hybridTilemap.HasConditionalPassability || State.HasOpenedCellsIn(area) || State.HasClosedCellsIn(area))
-            && !IsTilemapCellPassable(area, hybridTilemap, x, y, out TileGlyph? hybridBlocker))
+            && (hybridTilemap.HasConditionalPassability || hybridTilemap.HasDirectionalPassability || State.HasOpenedCellsIn(area) || State.HasClosedCellsIn(area)))
         {
-            facts.Add(new RefusedFact(hybridBlocker is not null
-                && (hybridBlocker.PassableWhenPath is not null || hybridTilemap.CellPassableWhenPaths.ContainsKey((x, y)))
-                ? $"the {hybridBlocker.Name} blocks the way {Facings.Name(direction)}."
-                : $"a wall blocks the way {Facings.Name(direction)}."));
-            return;
+            if (!IsTilemapCellPassable(area, hybridTilemap, x, y, out TileGlyph? hybridBlocker))
+            {
+                facts.Add(new RefusedFact(hybridBlocker is not null
+                    && (hybridBlocker.PassableWhenPath is not null || hybridTilemap.CellPassableWhenPaths.ContainsKey((x, y)))
+                    ? $"the {hybridBlocker.Name} blocks the way {Facings.Name(direction)}."
+                    : $"a wall blocks the way {Facings.Name(direction)}."));
+                return;
+            }
+
+            if (!hybridTilemap.AllowsExit(State.X, State.Y, direction) || !hybridTilemap.AllowsEntry(x, y, direction))
+            {
+                facts.Add(new RefusedFact($"a one-way passage blocks the way {Facings.Name(direction)}."));
+                return;
+            }
         }
 
         IReadOnlyList<ActiveActor> blockingActors = runner.Actors.At(State.Area, x, y);
@@ -977,7 +999,8 @@ public sealed class GridExploration(CampaignRunner runner)
                 openN,
                 openE,
                 openS,
-                openW);
+                openW,
+                tilemap.HasDirectionalPassability ? tilemap.DirectionalEdge : null);
         }
 
         if (!_maps.TryGetValue(area, out AreaMap? map))

@@ -17,20 +17,35 @@ public sealed class BillboardFigureRenderer(SceneServices services) : IFigureRen
         }
 
         BillboardMode mode = request.Billboard == FigureBillboard.Facing ? BillboardMode.Spherical : BillboardMode.Cylindrical;
-        return new BillboardFigure(art, art.CreateFigure(mode), services.Ids.Objects.Take());
+        return art.IsLit
+            ? new BillboardFigure(art, services.Eye, mode, services.Ids.Objects.Take())
+            : new BillboardFigure(art, art.CreateFigure(mode), services.Ids.Objects.Take());
     }
 }
 
-/// <summary>A sheet figure: one sprite appearance and the frame playback of its current animation.</summary>
+/// <summary>
+/// A sheet figure: an unlit Engine sprite appearance + playback when unlit,
+/// or a camera-oriented lit PBR quad selecting frames from <see cref="SpriteArt.LitFrameAppearance"/>
+/// when the sheet enables <c>lit</c> or <c>normal</c>.
+/// </summary>
 public sealed class BillboardFigure : IFigure
 {
     private readonly SpriteArt _art;
-    private readonly Appearance _appearance;
+    private readonly Appearance? _appearance;
+    private readonly SceneEye? _eye;
+    private readonly BillboardMode _billboardMode;
     private readonly ulong _objectId;
     private SpritePlayback? _playback;
     private string? _animation;
     private bool _faceRight = true;
     private float _height;
+    private float _poseScale = 1f;
+
+    // Lit-quad animation state (used only when _art.IsLit is true).
+    private SpritePlaybackFrame[]? _litFrames;
+    private bool _litLoop = true;
+    private double _litElapsed;
+    private int _litFrameIndex;
 
     internal BillboardFigure(SpriteArt art, Appearance appearance, ulong objectId)
     {
@@ -40,6 +55,17 @@ public sealed class BillboardFigure : IFigure
         _faceRight = art.FacesRight;
         _height = art.Height;
         Placement = new Transform(Vector3.Zero, Quaternion.Identity, art.Scale(art.FacesRight));
+    }
+
+    internal BillboardFigure(SpriteArt art, SceneEye eye, BillboardMode mode, ulong objectId)
+    {
+        _art = art;
+        _eye = eye;
+        _billboardMode = mode;
+        _objectId = objectId;
+        _faceRight = art.FacesRight;
+        _height = art.Height;
+        Placement = new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One);
     }
 
     public string Kind => RendererKinds.Billboard;
@@ -63,13 +89,34 @@ public sealed class BillboardFigure : IFigure
             return;
         }
 
+        if (_art.IsLit)
+        {
+            if (!_art.TryGetAnimation(animation, out SpritePlaybackFrame[] frames, out bool defaultLoop) || frames.Length == 0)
+            {
+                return;
+            }
+
+            bool shouldLoop = loop ?? defaultLoop;
+            if (_litFrames is not null && _animation == animation && _litLoop && shouldLoop)
+            {
+                return;
+            }
+
+            _animation = animation;
+            _litFrames = frames;
+            _litLoop = shouldLoop;
+            _litElapsed = 0;
+            _litFrameIndex = (int)frames[0].FrameId;
+            return;
+        }
+
         if (_playback is not null && _animation == animation && _art.Loops(animation))
         {
             return;
         }
 
         // A sheet's animation says whether it loops; the frames are its own.
-        if (_art.Play(_appearance, animation) is SpritePlayback next)
+        if (_appearance is not null && _art.Play(_appearance, animation) is SpritePlayback next)
         {
             _playback?.Dispose();
             _playback = next;
@@ -79,13 +126,44 @@ public sealed class BillboardFigure : IFigure
 
     public IReadOnlyList<ulong> Objects => [_objectId];
 
-    public void PlayTimed(string animation, float durationSeconds, float elapsedSeconds) => Play(animation, loop: false);
+    public void PlayTimed(string animation, float durationSeconds, float elapsedSeconds)
+    {
+        if (!_art.IsLit)
+        {
+            Play(animation, loop: false);
+            return;
+        }
+
+        if (!_art.TryGetAnimation(animation, out SpritePlaybackFrame[] frames, out _) || frames.Length == 0)
+        {
+            return;
+        }
+
+        _animation = animation;
+        _litFrames = frames;
+        _litLoop = false;
+        double total = Math.Max(0, durationSeconds);
+        double clamped = Math.Clamp(elapsedSeconds, 0, total);
+        if (total <= 0)
+        {
+            _litFrameIndex = (int)frames[^1].FrameId;
+            _litElapsed = 0;
+            return;
+        }
+
+        int step = Math.Clamp((int)Math.Floor((clamped / total) * frames.Length), 0, frames.Length - 1);
+        _litFrameIndex = (int)frames[step].FrameId;
+        _litElapsed = clamped;
+    }
 
     public Transform Place(FigurePose pose)
     {
         _faceRight = pose.FaceRight;
+        _poseScale = pose.Scale;
         _height = _art.Height * pose.Scale;
-        Placement = new Transform(pose.Ground, Quaternion.Identity, _art.Scale(pose.FaceRight) * pose.Scale);
+        Placement = _art.IsLit
+            ? new Transform(pose.Ground, Quaternion.Identity, new Vector3(pose.Scale))
+            : new Transform(pose.Ground, Quaternion.Identity, _art.Scale(pose.FaceRight) * pose.Scale);
         return Placement;
     }
 
@@ -95,10 +173,64 @@ public sealed class BillboardFigure : IFigure
 
     public void Emit(bool visible, SceneFacts facts)
     {
-        facts.Appearances.Add(new AppearanceFact(_objectId, false, 0, Placement, _appearance, visible, RenderLayer.Scene));
+        if (_art.IsLit)
+        {
+            Quaternion rot = SpriteArt.BillboardRotation(Placement.Translation, _height, _eye!.Position, _billboardMode);
+            Transform world = new(Placement.Translation, rot, new Vector3(_poseScale));
+            bool mirrored = _faceRight != _art.FacesRight;
+            Appearance litAppearance = _art.LitFrameAppearance(_litFrameIndex, mirrored);
+            facts.Appearances.Add(new AppearanceFact(_objectId, false, 0, world, litAppearance, visible, RenderLayer.Scene));
+            return;
+        }
+
+        facts.Appearances.Add(new AppearanceFact(_objectId, false, 0, Placement, _appearance!, visible, RenderLayer.Scene));
     }
 
-    public bool Tick(PlaybackFrames frames) => _playback is SpritePlayback playback && frames.Advance(playback);
+    public bool Tick(PlaybackFrames frames)
+    {
+        if (_art.IsLit)
+        {
+            return AdvanceLitFrame(frames.DeltaSeconds);
+        }
+
+        return _playback is SpritePlayback playback && frames.Advance(playback);
+    }
+
+    private bool AdvanceLitFrame(double deltaSeconds)
+    {
+        if (_litFrames is null || _litFrames.Length <= 1 || deltaSeconds <= 0)
+        {
+            return false;
+        }
+
+        _litElapsed += deltaSeconds;
+        double total = 0;
+        for (int i = 0; i < _litFrames.Length; i++)
+        {
+            total += Math.Max(1e-4, _litFrames[i].DurationSeconds);
+        }
+
+        double t = _litLoop ? (_litElapsed % total) : Math.Min(_litElapsed, total);
+        double accum = 0;
+        int nextFrame = (int)_litFrames[^1].FrameId;
+        for (int i = 0; i < _litFrames.Length; i++)
+        {
+            accum += Math.Max(1e-4, _litFrames[i].DurationSeconds);
+            if (t < accum)
+            {
+                nextFrame = (int)_litFrames[i].FrameId;
+                break;
+            }
+        }
+
+        if (nextFrame == _litFrameIndex)
+        {
+            return false;
+        }
+
+        _litFrameIndex = nextFrame;
+        return true;
+    }
 
     public FigureSocket? Socket(string name) => null;
 
@@ -126,6 +258,9 @@ public sealed class BillboardFigure : IFigure
             _playback = null;
         }
 
-        retired.Add(_appearance);
+        if (_appearance is not null)
+        {
+            retired.Add(_appearance);
+        }
     }
 }

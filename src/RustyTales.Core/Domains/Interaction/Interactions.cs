@@ -37,7 +37,9 @@ public sealed class Interactions(CampaignRunner runner)
         {
             AreaMap map = runner.Grid.Map(area);
             (int nx, int ny) = map.StepFrom(px, py, State.Facing);
-            if (map.Contains(nx, ny) && !runner.Grid.IsTilemapCellPassable(area, tilemap, nx, ny, out _))
+            if (map.Contains(nx, ny)
+                && !runner.Grid.IsTilemapCellPassable(area, tilemap, nx, ny, out _)
+                && tilemap.AllowsEntry(nx, ny, State.Facing))
             {
                 CollectInteractions(area, nx, ny, facingName, forceDirection: State.Facing, list);
             }
@@ -145,8 +147,19 @@ public sealed class Interactions(CampaignRunner runner)
         {
             AreaMap map = runner.Grid.Map(area);
             (int nx, int ny) = map.StepFrom(px, py, targetFacing);
-            bool wallBlocked = !Rules.AreaTilemaps.ContainsKey(area)
+            bool hasTilemap = Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? interactTilemap);
+            bool wallBlocked = !hasTilemap
                 && AreaMap.EffectiveEdge(runner.Grid.EdgeFor(map, px, py, targetFacing), targetFacing) == Edge.Wall;
+            if (map.Contains(nx, ny) && hasTilemap && !interactTilemap!.AllowsEntry(nx, ny, targetFacing))
+            {
+                if (!quietRefusal)
+                {
+                    facts.Add(new RefusedFact($"the one-way passage cannot be opened from the {Facings.Name(Facings.Opposite(targetFacing))}."));
+                }
+
+                return false;
+            }
+
             if (map.Contains(nx, ny) && !wallBlocked)
             {
                 activated = TryActivateAt(area, nx, ny, px, py, facingName, dice, facts);

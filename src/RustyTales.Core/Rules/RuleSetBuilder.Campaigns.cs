@@ -411,8 +411,10 @@ public sealed partial class RuleSetBuilder
                 }
             }
 
-            IReadOnlyDictionary<(int X, int Y), string>? cellPassableWhenPaths = ReadCellPassableWhenPaths(area);
-            if (CheckTilemap(area, tilemapEl, "$.tilemap", expectedW, expectedH, cellPassableWhenPaths) is Campaigns.ResolvedTilemap resolved)
+            (IReadOnlyDictionary<(int X, int Y), string>? cellPassableWhenPaths,
+             IReadOnlyDictionary<(int X, int Y), Facing>? cellOneWay,
+             IReadOnlyDictionary<(int X, int Y), IReadOnlySet<Facing>>? cellPassableFrom) = ReadCellPassabilityOverrides(area);
+            if (CheckTilemap(area, tilemapEl, "$.tilemap", expectedW, expectedH, cellPassableWhenPaths, cellOneWay, cellPassableFrom) is Campaigns.ResolvedTilemap resolved)
             {
                 _rules.AreaTilemaps[area] = resolved;
                 if (!area.Json.TryGetProperty("map", out _))
@@ -750,28 +752,68 @@ public sealed partial class RuleSetBuilder
         }
     }
 
-    private static IReadOnlyDictionary<(int X, int Y), string>? ReadCellPassableWhenPaths(Definition area)
+    private (
+        IReadOnlyDictionary<(int X, int Y), string>? PassableWhenPaths,
+        IReadOnlyDictionary<(int X, int Y), Facing>? OneWay,
+        IReadOnlyDictionary<(int X, int Y), IReadOnlySet<Facing>>? PassableFrom) ReadCellPassabilityOverrides(Definition area)
     {
         if (!area.Json.TryGetProperty("cells", out JsonElement cellsEl))
         {
-            return null;
+            return (null, null, null);
         }
 
         Dictionary<(int X, int Y), string>? paths = null;
+        Dictionary<(int X, int Y), Facing>? oneWay = null;
+        Dictionary<(int X, int Y), IReadOnlySet<Facing>>? passableFrom = null;
         int index = 0;
         foreach (JsonElement cell in cellsEl.EnumerateArray())
         {
+            JsonElement at = cell.GetProperty("at");
+            (int x, int y) = (at[0].GetInt32(), at[1].GetInt32());
+
             if (cell.TryGetProperty("passable_when", out _))
             {
-                JsonElement at = cell.GetProperty("at");
                 paths ??= [];
-                paths[(at[0].GetInt32(), at[1].GetInt32())] = $"$.cells[{index}].passable_when";
+                paths[(x, y)] = $"$.cells[{index}].passable_when";
+            }
+
+            bool hasOneWay = cell.TryGetProperty("one_way", out JsonElement oneWayEl);
+            bool hasPassableFrom = cell.TryGetProperty("passable_from", out JsonElement passableFromEl);
+            if (hasOneWay && hasPassableFrom)
+            {
+                Error(area, "area.cell.directional", $"$.cells[{index}]", "A cell cannot declare both \"one_way\" and \"passable_from\"; choose one.");
+            }
+            else if (hasOneWay && Facings.TryParse(oneWayEl.GetString() ?? "", out Facing dir))
+            {
+                oneWay ??= [];
+                oneWay[(x, y)] = dir;
+            }
+            else if (hasPassableFrom)
+            {
+                if (passableFromEl.GetArrayLength() == 0)
+                {
+                    Error(area, "area.cell.directional", $"$.cells[{index}].passable_from", "passable_from must name at least one cardinal side (north, east, south, west).");
+                }
+                else
+                {
+                    HashSet<Facing> sides = [];
+                    foreach (JsonElement sideEl in passableFromEl.EnumerateArray())
+                    {
+                        if (Facings.TryParse(sideEl.GetString() ?? "", out Facing side))
+                        {
+                            sides.Add(side);
+                        }
+                    }
+
+                    passableFrom ??= [];
+                    passableFrom[(x, y)] = sides;
+                }
             }
 
             index++;
         }
 
-        return paths;
+        return (paths, oneWay, passableFrom);
     }
 
     private Campaigns.ResolvedTilemap? CheckTilemap(
@@ -780,7 +822,9 @@ public sealed partial class RuleSetBuilder
         string path,
         int? expectedWidth,
         int? expectedHeight,
-        IReadOnlyDictionary<(int X, int Y), string>? cellPassableWhenPaths = null)
+        IReadOnlyDictionary<(int X, int Y), string>? cellPassableWhenPaths = null,
+        IReadOnlyDictionary<(int X, int Y), Facing>? cellOneWay = null,
+        IReadOnlyDictionary<(int X, int Y), IReadOnlySet<Facing>>? cellPassableFrom = null)
     {
         if (!_rules.References.TryGetValue((owner, $"{path}.tileset"), out Definition? tilesetDef)
             || !_rules.Tilesets.TryGetValue(tilesetDef, out Campaigns.TilesetDefinition? tileset))
@@ -879,7 +923,7 @@ public sealed partial class RuleSetBuilder
             }
         }
 
-        return valid ? Campaigns.AutoTiler.Resolve(tileset, layers, zoom, cellPassableWhenPaths) : null;
+        return valid ? Campaigns.AutoTiler.Resolve(tileset, layers, zoom, cellPassableWhenPaths, cellOneWay, cellPassableFrom) : null;
     }
 
     /// <summary>An audio asset's file is one the Engine decodes, and it has no picture fields.</summary>
@@ -1035,7 +1079,7 @@ public sealed partial class RuleSetBuilder
 
         if (sheet)
         {
-            CheckSheet(asset, width, height);
+            CheckSheet(asset, source, width, height);
             CheckPuppet(asset, source);
         }
         else
@@ -1648,7 +1692,7 @@ public sealed partial class RuleSetBuilder
     }
 
     /// <summary>A sprite sheet is a whole grid of equal frames; its animations play frames it has.</summary>
-    private void CheckSheet(Definition asset, int width, int height)
+    private void CheckSheet(Definition asset, ModuleSource source, int width, int height)
     {
         JsonElement json = asset.Json;
         if (!json.TryGetProperty("frame_size", out _))
@@ -1659,6 +1703,40 @@ public sealed partial class RuleSetBuilder
         if (json.TryGetProperty("height", out JsonElement standing) && standing.GetDouble() <= 0)
         {
             Error(asset, "asset.sheet", "$.height", "height must be more than 0 cells.");
+        }
+
+        if (json.TryGetProperty("roughness", out JsonElement roughnessEl))
+        {
+            double roughness = roughnessEl.GetDouble();
+            if (roughness < 0 || roughness > 1)
+            {
+                Error(asset, "asset.sheet", "$.roughness", "roughness must be between 0 and 1.");
+            }
+        }
+
+        if (json.TryGetProperty("normal_scale", out JsonElement normalScaleEl) && normalScaleEl.GetDouble() < 0)
+        {
+            Error(asset, "asset.sheet", "$.normal_scale", "normal_scale must be nonnegative.");
+        }
+
+        if (json.TryGetProperty("normal", out JsonElement normalEl) && normalEl.GetString() is string normalFile)
+        {
+            try
+            {
+                byte[] normalBytes = source.Read(normalFile);
+                if (PngImage.Read(normalBytes, out int normalWidth, out int normalHeight) is string problem)
+                {
+                    Error(asset, "asset.normal", "$.normal", $"'{normalFile}' {problem} Save it as an 8-bit RGBA PNG.");
+                }
+                else if (normalWidth != width || normalHeight != height)
+                {
+                    Error(asset, "asset.normal", "$.normal", $"Normal sheet '{normalFile}' is {normalWidth} x {normalHeight}, but albedo sheet is {width} x {height}; both must match pixel-for-pixel.");
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Error(asset, "asset.normal", "$.normal", $"Can't read normal sheet '{normalFile}': {exception.Message}");
+            }
         }
 
         if (!json.TryGetProperty("frame_size", out JsonElement size))

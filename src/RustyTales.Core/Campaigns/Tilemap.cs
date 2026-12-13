@@ -134,13 +134,21 @@ public sealed class ResolvedTilemap : IGridTopology
     private static readonly IReadOnlyDictionary<(int X, int Y), string> EmptyCellPassableWhenPaths =
         new Dictionary<(int X, int Y), string>();
 
+    private static readonly IReadOnlyDictionary<(int X, int Y), Facing> EmptyCellOneWay =
+        new Dictionary<(int X, int Y), Facing>();
+
+    private static readonly IReadOnlyDictionary<(int X, int Y), IReadOnlySet<Facing>> EmptyCellPassableFrom =
+        new Dictionary<(int X, int Y), IReadOnlySet<Facing>>();
+
     public ResolvedTilemap(
         TilesetDefinition tileset,
         int width,
         int height,
         double? zoom,
         IReadOnlyList<ResolvedTileLayer> layers,
-        IReadOnlyDictionary<(int X, int Y), string>? cellPassableWhenPaths = null)
+        IReadOnlyDictionary<(int X, int Y), string>? cellPassableWhenPaths = null,
+        IReadOnlyDictionary<(int X, int Y), Facing>? cellOneWay = null,
+        IReadOnlyDictionary<(int X, int Y), IReadOnlySet<Facing>>? cellPassableFrom = null)
     {
         Tileset = tileset;
         Width = width;
@@ -150,6 +158,12 @@ public sealed class ResolvedTilemap : IGridTopology
         CellPassableWhenPaths = cellPassableWhenPaths is { Count: > 0 }
             ? cellPassableWhenPaths
             : EmptyCellPassableWhenPaths;
+        CellOneWay = cellOneWay is { Count: > 0 }
+            ? cellOneWay
+            : EmptyCellOneWay;
+        CellPassableFrom = cellPassableFrom is { Count: > 0 }
+            ? cellPassableFrom
+            : EmptyCellPassableFrom;
     }
 
     public TilesetDefinition Tileset { get; }
@@ -167,8 +181,85 @@ public sealed class ResolvedTilemap : IGridTopology
     /// <summary>Per-cell <c>area.cells[].passable_when</c> expression paths keyed by cell coordinate.</summary>
     public IReadOnlyDictionary<(int X, int Y), string> CellPassableWhenPaths { get; }
 
+    /// <summary>Per-cell <c>area.cells[].one_way</c> allowed travel directions keyed by cell coordinate.</summary>
+    public IReadOnlyDictionary<(int X, int Y), Facing> CellOneWay { get; }
+
+    /// <summary>Per-cell <c>area.cells[].passable_from</c> allowed approach sides keyed by cell coordinate.</summary>
+    public IReadOnlyDictionary<(int X, int Y), IReadOnlySet<Facing>> CellPassableFrom { get; }
+
+    /// <summary>True when any cell declares directional (<c>one_way</c> or <c>passable_from</c>) passability.</summary>
+    public bool HasDirectionalPassability => CellOneWay.Count > 0 || CellPassableFrom.Count > 0;
+
     /// <summary>True when either the tileset has a glyph-level <c>passable_when</c> or this area has per-cell <c>passable_when</c> overrides.</summary>
     public bool HasConditionalPassability => Tileset.HasConditionalPassability || CellPassableWhenPaths.Count > 0;
+
+    /// <summary>Whether moving in <paramref name="moveDirection"/> is allowed to enter cell (<paramref name="x"/>, <paramref name="y"/>).</summary>
+    public bool AllowsEntry(int x, int y, Facing moveDirection)
+    {
+        if (CellOneWay.TryGetValue((x, y), out Facing allowedDirection))
+        {
+            return moveDirection == allowedDirection;
+        }
+
+        if (CellPassableFrom.TryGetValue((x, y), out IReadOnlySet<Facing>? allowedSides))
+        {
+            return allowedSides.Contains(Facings.Opposite(moveDirection));
+        }
+
+        return true;
+    }
+
+    /// <summary>Whether moving in <paramref name="moveDirection"/> is allowed to leave cell (<paramref name="x"/>, <paramref name="y"/>).</summary>
+    public bool AllowsExit(int x, int y, Facing moveDirection)
+    {
+        if (CellOneWay.TryGetValue((x, y), out Facing allowedDirection))
+        {
+            return moveDirection == allowedDirection;
+        }
+
+        if (CellPassableFrom.TryGetValue((x, y), out IReadOnlySet<Facing>? allowedSides))
+        {
+            return !allowedSides.Contains(moveDirection);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Computes an explicit directional <see cref="Edge"/> between adjacent passable cells
+    /// (<paramref name="x"/>, <paramref name="y"/>) and (<paramref name="nx"/>, <paramref name="ny"/>),
+    /// or null when both directions are unobstructed (normal Open/Door edge).
+    /// </summary>
+    public Edge? DirectionalEdge(int x, int y, Facing facing, int nx, int ny)
+    {
+        if (!HasDirectionalPassability)
+        {
+            return null;
+        }
+
+        bool forwardOk = AllowsExit(x, y, facing) && AllowsEntry(nx, ny, facing);
+        Facing reverse = Facings.Opposite(facing);
+        bool reverseOk = AllowsExit(nx, ny, reverse) && AllowsEntry(x, y, reverse);
+        if (forwardOk && reverseOk)
+        {
+            return null;
+        }
+
+        if (!forwardOk && !reverseOk)
+        {
+            return Edge.Wall;
+        }
+
+        return OneWayEdgeFor(forwardOk ? facing : reverse);
+    }
+
+    private static Edge OneWayEdgeFor(Facing allowedDirection) => allowedDirection switch
+    {
+        Facing.North => Edge.OneWayNorth,
+        Facing.South => Edge.OneWaySouth,
+        Facing.East => Edge.OneWayEast,
+        _ => Edge.OneWayWest,
+    };
 
     public bool Contains(GridCell cell) => cell.X >= 0 && cell.Y >= 0 && cell.X < Width && cell.Y < Height;
 
@@ -237,9 +328,20 @@ public sealed class ResolvedTilemap : IGridTopology
             return false;
         }
 
-        int dx = Math.Abs(to.X - from.X);
-        int dy = Math.Abs(to.Y - from.Y);
-        return dx + dy == 1 && TraitsAt(to).Passable;
+        int dx = to.X - from.X;
+        int dy = to.Y - from.Y;
+        if (Math.Abs(dx) + Math.Abs(dy) != 1 || !TraitsAt(to).Passable)
+        {
+            return false;
+        }
+
+        if (!HasDirectionalPassability)
+        {
+            return true;
+        }
+
+        Facing moveDir = dx == 1 ? Facing.East : dx == -1 ? Facing.West : dy == 1 ? Facing.South : Facing.North;
+        return AllowsExit(from.X, from.Y, moveDir) && AllowsEntry(to.X, to.Y, moveDir);
     }
 
     public bool BlocksSightBetween(GridCell from, GridCell to) => false;
@@ -338,7 +440,8 @@ public sealed class ResolvedTilemap : IGridTopology
             openNorth,
             openEast,
             openSouth,
-            openWest);
+            openWest,
+            HasDirectionalPassability ? DirectionalEdge : null);
     }
 }
 
@@ -380,7 +483,9 @@ public static class AutoTiler
         TilesetDefinition tileset,
         IReadOnlyList<IReadOnlyList<string>> layers,
         double? zoom,
-        IReadOnlyDictionary<(int X, int Y), string>? cellPassableWhenPaths = null)
+        IReadOnlyDictionary<(int X, int Y), string>? cellPassableWhenPaths = null,
+        IReadOnlyDictionary<(int X, int Y), Facing>? cellOneWay = null,
+        IReadOnlyDictionary<(int X, int Y), IReadOnlySet<Facing>>? cellPassableFrom = null)
     {
         int height = layers.Count > 0 ? layers[0].Count : 0;
         int width = height > 0 ? layers[0][0].Length : 0;
@@ -410,7 +515,7 @@ public static class AutoTiler
             resolvedLayers.Add(new ResolvedTileLayer(width, height, rows.ToList(), cells));
         }
 
-        return new ResolvedTilemap(tileset, width, height, zoom, resolvedLayers, cellPassableWhenPaths);
+        return new ResolvedTilemap(tileset, width, height, zoom, resolvedLayers, cellPassableWhenPaths, cellOneWay, cellPassableFrom);
     }
 
     /// <summary>Computes the frame index and bitmask for a single cell given a 3×3 neighborhood predicate.</summary>

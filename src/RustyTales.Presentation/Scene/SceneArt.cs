@@ -126,7 +126,25 @@ public sealed class SceneArt : IDisposable
 
         if (art.Figures is null)
         {
-            art.Figures = SpriteArt.Admit(_engine.Graphics, art.Texture, sprite, resources.ImageSizeOf(sprite));
+            RenderResource? normalTexture = null;
+            if (sprite.Json.TryGetProperty("normal", out JsonElement normalEl)
+                && normalEl.ValueKind == JsonValueKind.String
+                && normalEl.GetString() is string normalFile)
+            {
+                ModuleSource source = resources.SourceOf(sprite);
+                normalTexture = _library.ReadModule(source.Location, bundle =>
+                {
+                    using ContentReference reference = bundle.OpenReference(normalFile);
+                    return _engine.Graphics.OpenResourceFromContent(new RenderResourceContentRequest(
+                        reference,
+                        TextureSampling.Filter(sprite),
+                        TextureWrap.Clamp,
+                        TextureColorSpace.Linear)).Handle;
+                });
+                art.NormalTexture = normalTexture;
+            }
+
+            art.Figures = SpriteArt.Admit(_engine.Graphics, art.Texture, sprite, resources.ImageSizeOf(sprite), normalTexture);
             if (sprite.Json.TryGetProperty("vdtm", out JsonElement vdtm))
             {
                 art.Figures.Vdtm = VdtmArt.Load(_engine, _library, resources.SourceOf(sprite), VdtmShader, sprite, vdtm.GetString()!);
@@ -185,6 +203,7 @@ public sealed class SceneArt : IDisposable
         foreach (Art art in _art.Values)
         {
             art.Figures?.Dispose();
+            art.NormalTexture?.Dispose();
             art.Picture?.Dispose();
             art.AlphaMaskMaterial?.Dispose();
             art.Material.Dispose();
@@ -200,6 +219,8 @@ public sealed class SceneArt : IDisposable
     public sealed class Art(RenderResource texture, Material material)
     {
         public RenderResource Texture { get; } = texture;
+
+        public RenderResource? NormalTexture { get; set; }
 
         public Material Material { get; } = material;
 

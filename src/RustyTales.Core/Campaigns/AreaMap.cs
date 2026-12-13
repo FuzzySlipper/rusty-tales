@@ -84,6 +84,8 @@ public static class Facings
 
     public static Facing Turn(Facing facing, int quarterTurnsClockwise) => (Facing)(((int)facing + quarterTurnsClockwise % 4 + 4) % 4);
 
+    public static Facing Opposite(Facing facing) => Turn(facing, 2);
+
     public static (int Dx, int Dy) Step(Facing facing)
     {
         return facing switch
@@ -114,6 +116,7 @@ public sealed class AreaMap : IGridTopology
     private readonly Edge[,]? _vertical;
     private readonly Func<int, int, bool>? _livePassable;
     private readonly Func<int, int, bool>? _liveDoor;
+    private readonly Func<int, int, Facing, int, int, Edge?>? _liveDirectionalEdge;
     private readonly Func<int, int, Facing, Edge>? _liveEdge;
     private readonly bool _openNorth;
     private readonly bool _openEast;
@@ -138,13 +141,15 @@ public sealed class AreaMap : IGridTopology
         bool openNorth,
         bool openEast,
         bool openSouth,
-        bool openWest)
+        bool openWest,
+        Func<int, int, Facing, int, int, Edge?>? liveDirectionalEdge = null)
     {
         Width = width;
         Height = height;
         Wrap = wrap;
         _livePassable = livePassable;
         _liveDoor = liveDoor;
+        _liveDirectionalEdge = liveDirectionalEdge;
         _openNorth = openNorth;
         _openEast = openEast;
         _openSouth = openSouth;
@@ -327,6 +332,11 @@ public sealed class AreaMap : IGridTopology
             return Edge.Wall;
         }
 
+        if (_liveDirectionalEdge?.Invoke(x, y, facing, nx, ny) is Edge directional)
+        {
+            return directional;
+        }
+
         return (_liveDoor!(x, y) || _liveDoor(nx, ny)) ? Edge.Door : Edge.Open;
     }
 
@@ -366,7 +376,8 @@ public sealed class AreaMap : IGridTopology
         bool openNorth = false,
         bool openEast = false,
         bool openSouth = false,
-        bool openWest = false)
+        bool openWest = false,
+        Func<int, int, Facing, int, int, Edge?>? directionalEdge = null)
     {
         return new AreaMap(
             Math.Max(1, width),
@@ -377,7 +388,8 @@ public sealed class AreaMap : IGridTopology
             openNorth,
             openEast,
             openSouth,
-            openWest);
+            openWest,
+            directionalEdge);
     }
 
     /// <summary>

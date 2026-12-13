@@ -8,30 +8,58 @@ namespace RustyTales.Presentation;
 /// <summary>
 /// A sheet asset used as a figure, admitted to the Engine: an atlas of its frames sized in
 /// world units (a cell is 1), the pivot its anchor stands on, and its
-/// animations as playback frames. Figures made from it are billboards turned
-/// to the camera around the vertical axis; <see cref="Scale"/> flips one to
-/// face the other way, since the art faces only one.
+/// animations as playback frames. By default figures are unlit Engine sprites;
+/// when <c>"lit": true</c> or <c>"normal"</c> is declared on the sheet asset,
+/// figures draw as lit alpha-masked PBR quads with explicit tangent basis
+/// oriented to the camera (handling mirrored billboards cleanly) so they shade
+/// against scene ambient/fill, carried light, area point lights and FX flashes.
 /// </summary>
 public sealed class SpriteArt : IDisposable
 {
     private readonly IGraphicsService _graphics;
     private readonly Dictionary<string, (SpritePlaybackFrame[] Frames, bool Loop)> _animations = [];
     private readonly Dictionary<string, string> _clips = [];
+    private readonly UvRect[] _frameRects;
+    private readonly Material? _litMaterial;
+    private readonly Dictionary<(int Frame, bool Mirrored), (MeshResource Mesh, Appearance Appearance)> _litQuads = [];
 
-    private SpriteArt(IGraphicsService graphics, SpriteAtlas atlas, int frameCount, Vector2 pivot, bool facesRight, float height)
+    private SpriteArt(
+        IGraphicsService graphics,
+        SpriteAtlas atlas,
+        int frameCount,
+        Vector2 frameSizeWorld,
+        Vector2 pivot,
+        bool facesRight,
+        float height,
+        UvRect[] frameRects,
+        bool isLit,
+        float roughness,
+        float normalScale,
+        bool hasNormalMap,
+        Material? litMaterial)
     {
         _graphics = graphics;
         Atlas = atlas;
         FrameCount = frameCount;
+        FrameSizeWorld = frameSizeWorld;
         Pivot = pivot;
         FacesRight = facesRight;
         Height = height;
+        _frameRects = frameRects;
+        IsLit = isLit;
+        Roughness = roughness;
+        NormalScale = normalScale;
+        HasNormalMap = hasNormalMap;
+        _litMaterial = litMaterial;
     }
 
     public SpriteAtlas Atlas { get; }
 
     /// <summary>Total number of atlas frames admitted from the sheet (0 to FrameCount - 1).</summary>
     public int FrameCount { get; }
+
+    /// <summary>Width and height of one frame in world cell units.</summary>
+    public Vector2 FrameSizeWorld { get; }
 
     /// <summary>The anchor as a fraction of the frame, from its lower left.</summary>
     public Vector2 Pivot { get; }
@@ -41,13 +69,45 @@ public sealed class SpriteArt : IDisposable
     /// <summary>How tall a frame stands, in cells.</summary>
     public float Height { get; }
 
+    /// <summary>Whether figures from this sheet use lit alpha-masked PBR quads instead of unlit sprites.</summary>
+    public bool IsLit { get; }
+
+    /// <summary>PBR roughness for lit sheets (default 0.85).</summary>
+    public float Roughness { get; }
+
+    /// <summary>Normal-map intensity multiplier for lit sheets (default 1.0).</summary>
+    public float NormalScale { get; }
+
+    /// <summary>Whether a linear normal atlas was admitted alongside the albedo atlas.</summary>
+    public bool HasNormalMap { get; }
+
     /// <summary>The sheet's live GPU Bone-Local VDTM figure, when it names one; drawn in 3D with GPU skinning and calibrated orbit atlases.</summary>
     public VdtmArt? Vdtm { get; set; }
 
     public IReadOnlyCollection<string> Animations => _animations.Keys;
 
-    /// <summary>Admits a checked figure sheet's frames from its <paramref name="texture"/>.</summary>
-    public static SpriteArt Admit(IGraphicsService graphics, RenderResource texture, IDefinition asset, (int Width, int Height) image)
+    /// <summary>UV rectangle of <paramref name="frameIndex"/> in the sheet atlas.</summary>
+    public UvRect FrameUvRect(int frameIndex) => _frameRects[Math.Clamp(frameIndex, 0, Math.Max(0, _frameRects.Length - 1))];
+
+    /// <summary>Whether <paramref name="asset"/> requests lit PBR rendering (<c>lit: true</c> or a <c>normal</c> sheet).</summary>
+    public static bool RequestsLit(IDefinition asset)
+    {
+        JsonElement json = asset.Json;
+        if (json.TryGetProperty("normal", out JsonElement normalEl) && normalEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(normalEl.GetString()))
+        {
+            return true;
+        }
+
+        return json.TryGetProperty("lit", out JsonElement litEl) && litEl.ValueKind == JsonValueKind.True;
+    }
+
+    /// <summary>Admits a checked figure sheet's frames from its <paramref name="texture"/> and optional <paramref name="normalTexture"/>.</summary>
+    public static SpriteArt Admit(
+        IGraphicsService graphics,
+        RenderResource texture,
+        IDefinition asset,
+        (int Width, int Height) image,
+        RenderResource? normalTexture = null)
     {
         JsonElement json = asset.Json;
         int frameWidth = json.GetProperty("frame_size")[0].GetInt32();
@@ -58,18 +118,59 @@ public sealed class SpriteArt : IDisposable
         Vector2 size = new(height * frameWidth / frameHeight, height);
 
         SpriteAtlasFrame[] frames = new SpriteAtlasFrame[count];
+        UvRect[] rects = new UvRect[count];
         for (int index = 0; index < count; index++)
         {
             int x = index % columns * frameWidth;
             int y = index / columns * frameHeight;
             frames[index] = TextureSampling.Frame(asset, (uint)index, x, y, frameWidth, frameHeight, image, size);
+            rects[index] = TextureSampling.Region(asset, x, y, frameWidth, frameHeight, image);
         }
 
         // The anchor pixel's bottom edge stands on the floor, at its centre across.
         Vector2 pivot = json.TryGetProperty("anchor", out JsonElement anchor)
             ? new Vector2((anchor[0].GetInt32() + 0.5f) / frameWidth, 1 - ((anchor[1].GetInt32() + 1f) / frameHeight))
             : new Vector2(0.5f, 0);
-        SpriteArt art = new(graphics, graphics.CreateSpriteAtlas(new SpriteAtlasCreateRequest(texture, frames)), count, pivot, json.GetProperty("faces").GetString() == "right", height);
+
+        bool isLit = RequestsLit(asset);
+        float roughness = json.TryGetProperty("roughness", out JsonElement roughEl) ? Math.Clamp((float)roughEl.GetDouble(), 0f, 1f) : 0.85f;
+        float normalScale = json.TryGetProperty("normal_scale", out JsonElement nsEl) ? Math.Max(0f, (float)nsEl.GetDouble()) : 1.0f;
+        bool hasNormal = normalTexture is not null;
+
+        Material? litMaterial = null;
+        if (isLit)
+        {
+            RenderResourceReference normalRef = normalTexture is RenderResource nrm ? (RenderResourceReference)nrm : default;
+            litMaterial = graphics.CreateMaterial(new MaterialRequest(
+                new Color(1, 1, 1, 1),
+                texture,
+                roughness,
+                new Color(1, 1, 1, 1),
+                Vector3.Zero,
+                0f,
+                true,
+                MaterialAlphaMode.Mask,
+                0.5f,
+                0f,
+                normalRef,
+                normalScale));
+        }
+
+        SpriteArt art = new(
+            graphics,
+            graphics.CreateSpriteAtlas(new SpriteAtlasCreateRequest(texture, frames)),
+            count,
+            size,
+            pivot,
+            json.GetProperty("faces").GetString() == "right",
+            height,
+            rects,
+            isLit,
+            roughness,
+            normalScale,
+            hasNormal,
+            litMaterial);
+
         if (json.TryGetProperty("animations", out JsonElement animations))
         {
             foreach (JsonProperty animation in animations.EnumerateObject())
@@ -88,7 +189,120 @@ public sealed class SpriteArt : IDisposable
     }
 
     /// <summary>
-    /// A new figure showing frame 0, standing on its anchor. Cylindrical
+    /// Returns the cached lit PBR quad <see cref="Appearance"/> for <paramref name="frameIndex"/>
+    /// and horizontal mirror state <paramref name="mirrored"/>.
+    /// </summary>
+    public Appearance LitFrameAppearance(int frameIndex, bool mirrored)
+    {
+        if (_litMaterial is null)
+        {
+            throw new InvalidOperationException("LitFrameAppearance requires a lit or normal-mapped SpriteArt.");
+        }
+
+        int clamped = Math.Clamp(frameIndex, 0, Math.Max(0, FrameCount - 1));
+        (int, bool) key = (clamped, mirrored);
+        if (_litQuads.TryGetValue(key, out (MeshResource Mesh, Appearance Appearance) cached))
+        {
+            return cached.Appearance;
+        }
+
+        LitQuadGeometry quad = BuildLitQuad(FrameSizeWorld, Pivot, FrameUvRect(clamped), mirrored);
+        MeshResource mesh = _graphics.CreateMeshResource(new MeshResourceCreateRequest(
+            quad.Positions,
+            quad.Normals,
+            quad.Uvs,
+            quad.Colors,
+            quad.Indices,
+            new[] { new MeshGroup(0, 0, (uint)quad.Indices.Length) },
+            new[] { new MeshMaterialBinding(0, _litMaterial) },
+            quad.Tangents));
+        Appearance appearance = _graphics.CreateMeshAppearance(mesh);
+        _litQuads[key] = (mesh, appearance);
+        return appearance;
+    }
+
+    /// <summary>
+    /// Builds a front-facing (+Z) quad standing on <paramref name="pivot"/> with explicit glTF-convention
+    /// tangents so normal maps transform accurately into camera space both unmirrored and horizontally mirrored.
+    /// </summary>
+    public static LitQuadGeometry BuildLitQuad(Vector2 frameSize, Vector2 pivot, UvRect uv, bool mirrored)
+    {
+        float left = -pivot.X * frameSize.X;
+        float right = (1f - pivot.X) * frameSize.X;
+        float bottom = -pivot.Y * frameSize.Y;
+        float top = (1f - pivot.Y) * frameSize.Y;
+
+        float uLeft = mirrored ? uv.U1 : uv.U0;
+        float uRight = mirrored ? uv.U0 : uv.U1;
+        float vTop = uv.V0;
+        float vBottom = uv.V1;
+
+        // Positive CCW winding facing +Z. Tangent points along +U, bitangent B = cross(N, T) * w points along +V (-Y).
+        // Unmirrored: +U is +X, so T = (+1, 0, 0), w = -1 => B = (0, -1, 0).
+        // Mirrored:   +U is -X, so T = (-1, 0, 0), w = +1 => B = (0, -1, 0) (flips X normal component while keeping Y upright).
+        Vector4 tangent = mirrored ? new Vector4(-1f, 0f, 0f, 1f) : new Vector4(1f, 0f, 0f, -1f);
+
+        Vector3[] positions =
+        [
+            new(left, bottom, 0f),
+            new(right, bottom, 0f),
+            new(right, top, 0f),
+            new(left, top, 0f),
+        ];
+        Vector3[] normals = [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ];
+        Vector2[] uvs =
+        [
+            new(uLeft, vBottom),
+            new(uRight, vBottom),
+            new(uRight, vTop),
+            new(uLeft, vTop),
+        ];
+        Color[] colors = [new(1, 1, 1, 1), new(1, 1, 1, 1), new(1, 1, 1, 1), new(1, 1, 1, 1)];
+        Vector4[] tangents = [tangent, tangent, tangent, tangent];
+        uint[] indices = [0, 1, 2, 0, 2, 3];
+        return new LitQuadGeometry(positions, normals, uvs, colors, tangents, indices);
+    }
+
+    /// <summary>
+    /// Computes the billboard rotation that turns local +Z toward <paramref name="eye"/>
+    /// (around +Y for cylindrical billboards, or full 3D look-at for spherical billboards).
+    /// </summary>
+    public static Quaternion BillboardRotation(Vector3 ground, float height, Vector3 eye, BillboardMode mode)
+    {
+        if (mode == BillboardMode.Cylindrical)
+        {
+            float dx = eye.X - ground.X;
+            float dz = eye.Z - ground.Z;
+            if ((dx * dx) + (dz * dz) < 1e-8f)
+            {
+                return Quaternion.Identity;
+            }
+
+            float yaw = MathF.Atan2(dx, dz);
+            return Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw);
+        }
+
+        Vector3 center = ground + new Vector3(0f, height * 0.5f, 0f);
+        Vector3 forward = eye - center;
+        if (forward.LengthSquared() < 1e-8f)
+        {
+            return Quaternion.Identity;
+        }
+
+        Vector3 z = Vector3.Normalize(forward);
+        Vector3 upHint = MathF.Abs(Vector3.Dot(z, Vector3.UnitY)) > 0.995f ? -Vector3.UnitZ : Vector3.UnitY;
+        Vector3 x = Vector3.Normalize(Vector3.Cross(upHint, z));
+        Vector3 y = Vector3.Cross(z, x);
+        Matrix4x4 basis = new(
+            x.X, x.Y, x.Z, 0f,
+            y.X, y.Y, y.Z, 0f,
+            z.X, z.Y, z.Z, 0f,
+            0f, 0f, 0f, 1f);
+        return Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(basis));
+    }
+
+    /// <summary>
+    /// A new unlit figure showing frame 0, standing on its anchor. Cylindrical
     /// figures turn to the camera around the vertical axis (for the level
     /// camera); spherical ones face it fully, so they stay upright under a
     /// camera looking down (combat).
@@ -144,7 +358,24 @@ public sealed class SpriteArt : IDisposable
 
     public void Dispose()
     {
+        foreach ((MeshResource mesh, Appearance appearance) in _litQuads.Values)
+        {
+            appearance.Dispose();
+            mesh.Dispose();
+        }
+
+        _litQuads.Clear();
+        _litMaterial?.Dispose();
         Vdtm?.Dispose();
         Atlas.Dispose();
     }
 }
+
+/// <summary>CPU-side geometry of one lit normal-mapped billboard quad frame.</summary>
+public sealed record LitQuadGeometry(
+    Vector3[] Positions,
+    Vector3[] Normals,
+    Vector2[] Uvs,
+    Color[] Colors,
+    Vector4[] Tangents,
+    uint[] Indices);
