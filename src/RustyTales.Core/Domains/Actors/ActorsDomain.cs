@@ -237,17 +237,17 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
             AreaMap map = AutoTiler.MapOf(rules, area);
             foreach (JsonProperty actorEntry in areaEntry.Value.EnumerateObject())
             {
-                ReadActor(actorEntry, $"{areaPath}.{actorEntry.Name}", area, map, state, context);
+                ReadActor(actorEntry, $"{areaPath}.{actorEntry.Name}", rules, area, map, state, context);
             }
         }
 
         return state;
     }
 
-    private static void ReadActor(JsonProperty entry, string path, Definition area, AreaMap map, ActorPlaces state, StateReadContext context)
+    private static void ReadActor(JsonProperty entry, string path, RuleSet rules, Definition area, AreaMap map, ActorPlaces state, StateReadContext context)
     {
         string actor = entry.Name;
-        if (!AreaActors.Declares(area, actor))
+        if (!AreaActors.CanAppearIn(rules, area, actor))
         {
             context.Dropped(path, $"'{actor}' is not an actor of area '{area.QualifiedId}'.");
             return;

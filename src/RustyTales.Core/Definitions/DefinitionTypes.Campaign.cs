@@ -181,6 +181,8 @@ public static partial class DefinitionTypes
     [
         new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), true, "Guard expression for this schedule slot; the first matching slot wins."),
         new("present", new BooleanKind(), false, "If false, the actor is absent/indoors during this slot (default true)."),
+        new("area", new ReferenceKind("area"), false, "Optional target area for this schedule slot. While active, the actor is absent from its declaring area and present in the target area."),
+        new("entry", new TextKind(), false, "Optional entry point name in the target area whose cell is used as the anchor when at is omitted (requires area)."),
         new("at", new ListKind(new IntegerKind(), 2), false, "Target anchor cell [x, y] during this slot (overrides the base actor's at)."),
         new("movement", new EnumKind(["still", "wander", "patrol", "chase"]), false, "Movement mode during this slot: \"still\", \"wander\", \"patrol\", or \"chase\"."),
         new("radius", new IntegerKind(), false, "Optional Manhattan wander radius (>= 0) around the active at cell when movement is \"wander\"."),

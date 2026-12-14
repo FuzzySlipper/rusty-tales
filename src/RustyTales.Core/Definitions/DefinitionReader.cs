@@ -1181,13 +1181,14 @@ public static partial class DefinitionReader
                                 Error("area.actor", slotPath, $"Schedule slot {slotIndex} on actor '{actorId}' cannot set both \"event\" and \"scene\"; give at most one.");
                             }
 
-                            if (slot.TryGetProperty("at", out JsonElement slotAt))
+                            bool hasTargetArea = slot.TryGetProperty("area", out _);
+                            if (!hasTargetArea && slot.TryGetProperty("at", out JsonElement slotAt))
                             {
                                 CheckInside(width, height, slotAt[0].GetInt32(), slotAt[1].GetInt32(), $"{slotPath}.at");
                             }
 
                             string slotMovement = slot.TryGetProperty("movement", out JsonElement slotMoveEl) ? slotMoveEl.GetString()! : baseMovement;
-                            CheckActorMovementFields(slot, actorId, slotPath, slotMovement, hasBaseWaypoints, width, height);
+                            CheckActorMovementFields(slot, actorId, slotPath, slotMovement, hasBaseWaypoints, width, height, checkBounds: !hasTargetArea);
                             slotIndex++;
                         }
                     }
@@ -1448,7 +1449,8 @@ public static partial class DefinitionReader
             string effectiveMovement,
             bool hasInheritedWaypoints,
             int width,
-            int height)
+            int height,
+            bool checkBounds = true)
         {
             if (container.TryGetProperty("radius", out JsonElement radiusEl) && radiusEl.GetInt32() < 0)
             {
@@ -1471,10 +1473,13 @@ public static partial class DefinitionReader
                 else
                 {
                     hasLocalWaypoints = true;
-                    for (int wpIdx = 0; wpIdx < count; wpIdx++)
+                    if (checkBounds)
                     {
-                        JsonElement pt = waypoints[wpIdx];
-                        CheckInside(width, height, pt[0].GetInt32(), pt[1].GetInt32(), $"{path}.waypoints[{wpIdx}]");
+                        for (int wpIdx = 0; wpIdx < count; wpIdx++)
+                        {
+                            JsonElement pt = waypoints[wpIdx];
+                            CheckInside(width, height, pt[0].GetInt32(), pt[1].GetInt32(), $"{path}.waypoints[{wpIdx}]");
+                        }
                     }
                 }
             }

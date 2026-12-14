@@ -2248,20 +2248,25 @@ public sealed partial class RuleSetBuilder
 
     private void CheckAreaActors(Definition area)
     {
-        if (area.Json.TryGetProperty("map", out _)
-            || !_rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? resolvedTilemap)
-            || !area.Json.TryGetProperty("actors", out JsonElement actors))
+        if (!area.Json.TryGetProperty("actors", out JsonElement actors))
         {
             return;
         }
+
+        ResolvedTilemap? homeTilemap = !area.Json.TryGetProperty("map", out _) && _rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? resolved)
+            ? resolved
+            : null;
 
         int index = 0;
         foreach (JsonElement actor in actors.EnumerateArray())
         {
             string path = $"$.actors[{index}]";
             string id = actor.GetProperty("id").GetString()!;
-            CheckActorTilePassable(area, id, actor.GetProperty("at"), $"{path}.at", resolvedTilemap);
-            CheckActorWaypointsPassable(area, id, actor, path, resolvedTilemap);
+            if (homeTilemap is not null)
+            {
+                CheckActorTilePassable(area, id, actor.GetProperty("at"), $"{path}.at", homeTilemap);
+                CheckActorWaypointsPassable(area, id, actor, path, homeTilemap);
+            }
 
             if (actor.TryGetProperty("schedule", out JsonElement schedule))
             {
@@ -2269,18 +2274,83 @@ public sealed partial class RuleSetBuilder
                 foreach (JsonElement slot in schedule.EnumerateArray())
                 {
                     string slotPath = $"{path}.schedule[{slotIdx}]";
-                    if (slot.TryGetProperty("at", out JsonElement slotAt))
+                    bool hasArea = slot.TryGetProperty("area", out _);
+                    bool hasEntry = slot.TryGetProperty("entry", out JsonElement entryEl);
+                    bool isAbsent = slot.TryGetProperty("present", out JsonElement presentEl) && !presentEl.GetBoolean();
+                    if (hasEntry && !hasArea)
                     {
-                        CheckActorTilePassable(area, id, slotAt, $"{slotPath}.at", resolvedTilemap);
+                        Error(area, "area.actor", $"{slotPath}.entry", $"Actor '{id}' schedule slot specifies \"entry\" without \"area\".");
                     }
 
-                    CheckActorWaypointsPassable(area, id, slot, slotPath, resolvedTilemap);
+                    Definition? targetArea = area;
+                    if (hasArea)
+                    {
+                        if (!_rules.References.TryGetValue((area, $"{slotPath}.area"), out targetArea))
+                        {
+                            slotIdx++;
+                            continue;
+                        }
+
+                        if (hasEntry)
+                        {
+                            CheckEntry(area, $"{slotPath}.area", entryEl.GetString()!, $"{slotPath}.entry");
+                        }
+
+                        if (targetArea != area && !isAbsent && !slot.TryGetProperty("at", out _) && !hasEntry)
+                        {
+                            Error(area, "area.actor", slotPath, $"Actor '{id}' schedule slot targets another area '{targetArea.QualifiedId}' and must specify \"at\" or \"entry\".");
+                        }
+                    }
+
+                    AreaMap? targetMap = hasArea ? AutoTiler.MapOf(_rules, targetArea!) : null;
+                    ResolvedTilemap? targetTilemap = !targetArea!.Json.TryGetProperty("map", out _) && _rules.AreaTilemaps.TryGetValue(targetArea, out ResolvedTilemap? tMap)
+                        ? tMap
+                        : null;
+
+                    if (slot.TryGetProperty("at", out JsonElement slotAt))
+                    {
+                        bool inBounds = targetMap is null || CheckActorPointInMap(area, slotAt, $"{slotPath}.at", targetMap);
+                        if (inBounds && targetTilemap is not null)
+                        {
+                            CheckActorTilePassable(area, id, slotAt, $"{slotPath}.at", targetTilemap);
+                        }
+                    }
+
+                    if (slot.TryGetProperty("waypoints", out JsonElement slotWaypoints))
+                    {
+                        int wpIdx = 0;
+                        foreach (JsonElement point in slotWaypoints.EnumerateArray())
+                        {
+                            string wpPath = $"{slotPath}.waypoints[{wpIdx}]";
+                            bool inBounds = targetMap is null || CheckActorPointInMap(area, point, wpPath, targetMap);
+                            if (inBounds && targetTilemap is not null)
+                            {
+                                CheckActorTilePassable(area, id, point, wpPath, targetTilemap);
+                            }
+
+                            wpIdx++;
+                        }
+                    }
+
                     slotIdx++;
                 }
             }
 
             index++;
         }
+    }
+
+    private bool CheckActorPointInMap(Definition area, JsonElement at, string path, AreaMap map)
+    {
+        int x = at[0].GetInt32();
+        int y = at[1].GetInt32();
+        if (map.Contains(x, y))
+        {
+            return true;
+        }
+
+        Error(area, "area.cell", path, $"[{x}, {y}] is outside the map, which is {map.Width} wide and {map.Height} high (x 0 to {map.Width - 1}, y 0 to {map.Height - 1}).");
+        return false;
     }
 
     private void CheckActorWaypointsPassable(Definition area, string actorId, JsonElement container, string path, ResolvedTilemap resolvedTilemap)

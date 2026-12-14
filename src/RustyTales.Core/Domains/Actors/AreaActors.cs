@@ -40,39 +40,146 @@ public sealed class AreaActors(CampaignRunner runner)
 
     private ActorPlaces Places => ActorsDomain.StateOf(State.Domains);
 
+    private Dictionary<string, List<(Definition HomeArea, int ActorIndex)>>? _incomingByArea;
+
     /// <summary>Whether <paramref name="area"/> declares an actor <paramref name="actorId"/>.</summary>
     internal static bool Declares(Definition area, string actorId) =>
         area.Json.TryGetProperty("actors", out JsonElement actors)
         && actors.EnumerateArray().Any(actor => actor.GetProperty("id").GetString() == actorId);
 
+    /// <summary>
+    /// Whether <paramref name="actorId"/> can legitimately appear in <paramref name="area"/>:
+    /// either declared there or scheduled there from another area's <c>schedule</c>.
+    /// </summary>
+    internal static bool CanAppearIn(RuleSet rules, Definition area, string actorId)
+    {
+        if (Declares(area, actorId))
+        {
+            return true;
+        }
+
+        foreach (Definition otherArea in rules.OfType(DefinitionTypes.Area))
+        {
+            if (otherArea == area || !otherArea.Json.TryGetProperty("actors", out JsonElement actors))
+            {
+                continue;
+            }
+
+            int actorIdx = 0;
+            foreach (JsonElement actor in actors.EnumerateArray())
+            {
+                if (actor.GetProperty("id").GetString() == actorId && actor.TryGetProperty("schedule", out JsonElement schedule))
+                {
+                    int slotIdx = 0;
+                    foreach (JsonElement _ in schedule.EnumerateArray())
+                    {
+                        if (rules.References.TryGetValue((otherArea, $"$.actors[{actorIdx}].schedule[{slotIdx}].area"), out Definition? target)
+                            && target == area)
+                        {
+                            return true;
+                        }
+
+                        slotIdx++;
+                    }
+                }
+
+                actorIdx++;
+            }
+        }
+
+        return false;
+    }
+
+    private Dictionary<string, List<(Definition HomeArea, int ActorIndex)>> IncomingByArea()
+    {
+        if (_incomingByArea is not null)
+        {
+            return _incomingByArea;
+        }
+
+        Dictionary<string, List<(Definition HomeArea, int ActorIndex)>> incoming = new(StringComparer.Ordinal);
+        foreach (Definition homeArea in runner.Rules.OfType(DefinitionTypes.Area).OrderBy(a => a.QualifiedId, StringComparer.Ordinal))
+        {
+            if (!homeArea.Json.TryGetProperty("actors", out JsonElement actors))
+            {
+                continue;
+            }
+
+            int actorIdx = 0;
+            foreach (JsonElement actor in actors.EnumerateArray())
+            {
+                if (actor.TryGetProperty("schedule", out JsonElement schedule))
+                {
+                    HashSet<string>? seenTargets = null;
+                    int slotIdx = 0;
+                    foreach (JsonElement _ in schedule.EnumerateArray())
+                    {
+                        if (runner.Rules.References.TryGetValue((homeArea, $"$.actors[{actorIdx}].schedule[{slotIdx}].area"), out Definition? target)
+                            && target != homeArea)
+                        {
+                            seenTargets ??= new HashSet<string>(StringComparer.Ordinal);
+                            if (seenTargets.Add(target.QualifiedId))
+                            {
+                                if (!incoming.TryGetValue(target.QualifiedId, out List<(Definition, int)>? list))
+                                {
+                                    list = [];
+                                    incoming[target.QualifiedId] = list;
+                                }
+
+                                list.Add((homeArea, actorIdx));
+                            }
+                        }
+
+                        slotIdx++;
+                    }
+                }
+
+                actorIdx++;
+            }
+        }
+
+        _incomingByArea = incoming;
+        return incoming;
+    }
+
     /// <summary>The actors present in <paramref name="area"/> (or the current area), with any active schedule slot resolved.</summary>
     public IReadOnlyList<ActiveActor> InArea(Definition? area = null)
     {
         Definition targetArea = area ?? State.Area;
-        if (!targetArea.Json.TryGetProperty("actors", out JsonElement actorsEl))
+        List<ActiveActor> list = [];
+        if (targetArea.Json.TryGetProperty("actors", out JsonElement actorsEl))
         {
-            return [];
+            int index = 0;
+            foreach (JsonElement actor in actorsEl.EnumerateArray())
+            {
+                if (Present(targetArea, targetArea, actor, index) is ActiveActor present)
+                {
+                    list.Add(present);
+                }
+
+                index++;
+            }
         }
 
-        List<ActiveActor> list = [];
-        int index = 0;
-        foreach (JsonElement actor in actorsEl.EnumerateArray())
+        if (IncomingByArea().TryGetValue(targetArea.QualifiedId, out List<(Definition HomeArea, int ActorIndex)>? incoming))
         {
-            if (Present(targetArea, actor, index) is ActiveActor present)
+            foreach ((Definition homeArea, int actorIndex) in incoming)
             {
-                list.Add(present);
+                JsonElement actor = homeArea.Json.GetProperty("actors")[actorIndex];
+                if (Present(homeArea, targetArea, actor, actorIndex) is ActiveActor present)
+                {
+                    list.Add(present);
+                }
             }
-
-            index++;
         }
 
         return list;
     }
 
-    private ActiveActor? Present(Definition area, JsonElement actor, int index)
+    private ActiveActor? Present(Definition homeArea, Definition requestedArea, JsonElement actor, int index)
     {
         string path = $"$.actors[{index}]";
-        if (actor.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{path}.when"))
+        if (actor.TryGetProperty("when", out _) && !runner.IsTrue(homeArea, $"{path}.when"))
         {
             return null;
         }
@@ -85,7 +192,7 @@ public sealed class AreaActors(CampaignRunner runner)
             int slotIndex = 0;
             foreach (JsonElement slot in scheduleEl.EnumerateArray())
             {
-                if (runner.IsTrue(area, $"{path}.schedule[{slotIndex}].when"))
+                if (runner.IsTrue(homeArea, $"{path}.schedule[{slotIndex}].when"))
                 {
                     activeSlot = slot;
                     slotPath = $"{path}.schedule[{slotIndex}]";
@@ -97,6 +204,14 @@ public sealed class AreaActors(CampaignRunner runner)
         }
 
         if (activeSlot is JsonElement matched && matched.TryGetProperty("present", out JsonElement presentEl) && !presentEl.GetBoolean())
+        {
+            return null;
+        }
+
+        Definition effectiveArea = activeSlot is JsonElement areaSlot && areaSlot.TryGetProperty("area", out _)
+            ? runner.Rules.Reference(homeArea, $"{slotPath}.area")
+            : homeArea;
+        if (effectiveArea != requestedArea)
         {
             return null;
         }
@@ -115,11 +230,26 @@ public sealed class AreaActors(CampaignRunner runner)
         }
 
         string id = actor.GetProperty("id").GetString()!;
-        Field("at", out JsonElement homeAt, out _);
-        (int homeX, int homeY) = (homeAt[0].GetInt32(), homeAt[1].GetInt32());
-        (int x, int y) = Places.PositionOf(area, id, (homeX, homeY));
+        int homeX;
+        int homeY;
+        if (activeSlot is JsonElement slotWithAnchor && slotWithAnchor.TryGetProperty("at", out JsonElement slotAt))
+        {
+            (homeX, homeY) = (slotAt[0].GetInt32(), slotAt[1].GetInt32());
+        }
+        else if (activeSlot is JsonElement slotWithEntry && slotWithEntry.TryGetProperty("entry", out JsonElement entryEl))
+        {
+            JsonElement entryAt = effectiveArea.Json.GetProperty("entries").GetProperty(entryEl.GetString()!).GetProperty("at");
+            (homeX, homeY) = (entryAt[0].GetInt32(), entryAt[1].GetInt32());
+        }
+        else
+        {
+            JsonElement baseAt = actor.GetProperty("at");
+            (homeX, homeY) = (baseAt[0].GetInt32(), baseAt[1].GetInt32());
+        }
+
+        (int x, int y) = Places.PositionOf(effectiveArea, id, (homeX, homeY));
         Field("sprite", out _, out string spritePath);
-        Definition sprite = runner.Rules.Reference(area, spritePath);
+        Definition sprite = runner.Rules.Reference(homeArea, spritePath);
         string movement = Field("movement", out JsonElement moveEl, out _) ? moveEl.GetString()! : "still";
         int? radius = Field("radius", out JsonElement radiusEl, out _) ? radiusEl.GetInt32() : null;
         IReadOnlyList<(int X, int Y)> waypoints = Field("waypoints", out JsonElement waypointsEl, out _) ? ReadWaypoints(waypointsEl) : [];
@@ -131,11 +261,11 @@ public sealed class AreaActors(CampaignRunner runner)
         Definition? evt = null;
         if (activeSlot is JsonElement slotForEvent && (slotForEvent.TryGetProperty("event", out _) || slotForEvent.TryGetProperty("scene", out _)))
         {
-            evt = runner.Rules.Reference(area, slotForEvent.TryGetProperty("event", out _) ? $"{slotPath}.event" : $"{slotPath}.scene");
+            evt = runner.Rules.Reference(homeArea, slotForEvent.TryGetProperty("event", out _) ? $"{slotPath}.event" : $"{slotPath}.scene");
         }
         else if (actor.TryGetProperty("event", out _) || actor.TryGetProperty("scene", out _))
         {
-            evt = runner.Rules.Reference(area, actor.TryGetProperty("event", out _) ? $"{path}.event" : $"{path}.scene");
+            evt = runner.Rules.Reference(homeArea, actor.TryGetProperty("event", out _) ? $"{path}.event" : $"{path}.scene");
         }
 
         return new ActiveActor(id, actor.GetProperty("name").GetString()!, x, y, sprite, movement, evt, index, homeX, homeY, radius, waypoints, chaseRange, chaseSight, onContact, hasSchedule);

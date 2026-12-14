@@ -1060,5 +1060,236 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         Assert.Contains("\"chase_range\"", schema);
         Assert.Contains("\"chase_sight\"", schema);
         Assert.Contains("\"on_contact\"", schema);
+        Assert.Contains("\"area\"", schema);
+        Assert.Contains("\"entry\"", schema);
+    }
+
+    [Fact]
+    public void CrossAreaScheduleTransitions_MoveAndSnapBetweenAreas_AndPersistAcrossSaves()
+    {
+        using TempModules scratch = new();
+        WriteFixtureRuleset(scratch.Root);
+        WriteFixtureArt(scratch.Root);
+        string campDir = Path.Combine(scratch.Root, "cross-area-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "cross-area-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Cross Area Schedule Fixture",
+              "requires": [{ "id": "watch-rules", "version": "^0.1.0" }, { "id": "watch-art", "version": "^0.1.0" }],
+              "provenance": "Original test fixture."
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), $$"""
+            [
+              { "type": "variable", "id": "phase", "value_type": "text", "initial": "'day'" },
+              {{ScoutNpcJson("scout", "Scout")}},
+              {
+                "type": "tileset",
+                "id": "town_tiles",
+                "name": "Town Tiles",
+                "sheet": "watch-art:tile_sheet",
+                "tiles": {
+                  ".": { "name": "Cobble", "passable": true, "tile": 0 },
+                  "#": { "name": "Wall", "passable": false, "blocks_sight": true, "tile": 1 }
+                }
+              },
+              { "type": "event", "id": "baker_town_talk", "kind": "text", "text": "Heading home along the square." },
+              { "type": "event", "id": "baker_shop_talk", "kind": "text", "text": "Fresh bread behind the counter!" },
+              { "type": "event", "id": "enter_shop", "kind": "teleport", "area": "shop", "entry": "door" },
+              { "type": "event", "id": "exit_shop", "kind": "teleport", "area": "town", "entry": "start" },
+              {
+                "type": "area",
+                "id": "town",
+                "name": "Market Town",
+                "view": "overhead",
+                "tilemap": {
+                  "tileset": "town_tiles",
+                  "layers": [
+                    [
+                      "#######",
+                      "#.....#",
+                      "#.....#",
+                      "#.....#",
+                      "#######"
+                    ]
+                  ]
+                },
+                "actors": [
+                  {
+                    "id": "baker",
+                    "name": "Baker",
+                    "at": [1, 1],
+                    "sprite": "watch-art:awake_sheet",
+                    "movement": "still",
+                    "event": "baker_town_talk",
+                    "schedule": [
+                      {
+                        "when": "campaign.var.phase == 'day'",
+                        "area": "shop",
+                        "entry": "counter",
+                        "movement": "wander",
+                        "radius": 1,
+                        "event": "baker_shop_talk"
+                      },
+                      {
+                        "when": "campaign.var.phase == 'night'",
+                        "at": [1, 1],
+                        "movement": "wander",
+                        "radius": 1,
+                        "sprite": "watch-art:asleep_sheet"
+                      }
+                    ]
+                  }
+                ],
+                "entries": { "start": { "at": [1, 3], "facing": "north" } }
+              },
+              {
+                "type": "area",
+                "id": "shop",
+                "name": "Bakery Shop",
+                "map": [
+                  "+--+--+--+",
+                  "|        |",
+                  "+  +  +  +",
+                  "|        |",
+                  "+--+--+--+"
+                ],
+                "entries": {
+                  "door": { "at": [0, 1], "facing": "east" },
+                  "counter": { "at": [2, 0], "facing": "west" }
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "cross_area",
+                "name": "Cross Area",
+                "start": { "area": "town", "entry": "start" },
+                "party": { "min": 1, "max": 2 },
+                "starting_party": ["scout"],
+                "actions": [
+                  { "id": "enter_shop", "label": "Enter Shop", "event": "enter_shop" },
+                  { "id": "exit_shop", "label": "Exit Shop", "event": "exit_shop" }
+                ]
+              }
+            ]
+            """);
+
+        ModuleSet set = LoadValid(campDir, scratch.Root);
+        RuleSet rules = set.Rules!;
+        CampaignRunner runner = StartCampaign(set, seed: 21);
+
+        // In day: baker is declared in town, scheduled into shop -> absent in town, present at shop 'counter' [2, 0]
+        Assert.DoesNotContain(runner.Actors.InArea(), a => a.Id == "baker");
+
+        runner.Execute("act enter_shop", DeterministicRandom.Shared);
+        ActiveActor shopBaker = Assert.Single(runner.Actors.InArea(), a => a.Id == "baker");
+        Assert.Equal((2, 0), (shopBaker.X, shopBaker.Y));
+        Assert.Equal("baker_shop_talk", shopBaker.Event!.Id);
+
+        // Walk adjacent to [1, 0] (note baker may take a wander step within radius 1, so check talk or step & save/load!)
+        runner.Execute("north", DeterministicRandom.Shared);
+        ActiveActor bakerInShopBeforeSave = Assert.Single(runner.Actors.InArea(), a => a.Id == "baker");
+        (int savedX, int savedY) = (bakerInShopBeforeSave.X, bakerInShopBeforeSave.Y);
+        Assert.True(Math.Abs(savedX - 2) + Math.Abs(savedY - 0) <= 1);
+
+        // Save/load preserves cross-area actor state in shop with zero dropped warnings
+        string saveJson = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> saveProblems = [];
+        CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(saveJson), "cross-area.json", set, saveProblems)!;
+        Assert.Empty(saveProblems);
+
+        CampaignRunner resumed = new(rules, restored);
+        ActiveActor restoredBaker = Assert.Single(resumed.Actors.InArea(), a => a.Id == "baker");
+        Assert.Equal((savedX, savedY), (restoredBaker.X, restoredBaker.Y));
+        Assert.Equal("baker_shop_talk", restoredBaker.Event!.Id);
+
+        // If the baker stayed adjacent or moved within radius 1, wait/step until talkable or check adjacent cell
+        if (Math.Abs(resumed.State.X - restoredBaker.X) + Math.Abs(resumed.State.Y - restoredBaker.Y) == 1)
+        {
+            Assert.Contains(resumed.Execute("talk baker", DeterministicRandom.Shared).OfType<TextFact>(), t => t.Text.Contains("Fresh bread behind the counter!"));
+        }
+
+        // Flip to night: baker disappears from shop immediately and snaps to town [1, 1] on entry
+        resumed.State.Variables["phase"] = Value.Of("night");
+        Assert.DoesNotContain(resumed.Actors.InArea(), a => a.Id == "baker");
+
+        resumed.Execute("act exit_shop", DeterministicRandom.Shared);
+        ActiveActor townBaker = Assert.Single(resumed.Actors.InArea(), a => a.Id == "baker");
+        Assert.Equal((1, 1), (townBaker.X, townBaker.Y));
+        Assert.Equal("asleep_sheet", townBaker.Sprite.Id);
+        Assert.Equal("baker_town_talk", townBaker.Event!.Id);
+    }
+
+    [Fact]
+    public void CrossAreaScheduleValidation_CatchesBadEntryAndMissingAnchor()
+    {
+        using TempModules scratch = new();
+        WriteFixtureRuleset(scratch.Root);
+        WriteFixtureArt(scratch.Root);
+        string badDir = Path.Combine(scratch.Root, "bad-cross-actors");
+        Directory.CreateDirectory(badDir);
+        File.WriteAllText(Path.Combine(badDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "bad-cross-actors",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Bad Cross Actors Fixture",
+              "requires": [{ "id": "watch-rules", "version": "^0.1.0" }, { "id": "watch-art", "version": "^0.1.0" }],
+              "provenance": "Original test fixture."
+            }
+            """);
+        File.WriteAllText(Path.Combine(badDir, "campaign.json"), """
+            [
+              { "type": "event", "id": "hi", "kind": "text", "text": "Hi." },
+              {
+                "type": "area",
+                "id": "room",
+                "name": "Room",
+                "map": ["+--+", "|  |", "+--+"],
+                "actors": [
+                  {
+                    "id": "traveler",
+                    "name": "Traveler",
+                    "at": [0, 0],
+                    "sprite": "watch-art:awake_sheet",
+                    "event": "hi",
+                    "schedule": [
+                      { "when": "true", "entry": "door" },
+                      { "when": "true", "area": "other", "entry": "missing_entry" },
+                      { "when": "true", "area": "other" },
+                      { "when": "true", "area": "other", "at": [9, 9] }
+                    ]
+                  }
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "area",
+                "id": "other",
+                "name": "Other",
+                "map": ["+--+", "|  |", "+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "campaign",
+                "id": "bad_cross",
+                "name": "Bad Cross",
+                "start": { "area": "room", "entry": "start" },
+                "party": { "min": 1, "max": 1 }
+              }
+            ]
+            """);
+
+        ModuleSet badSet = ModuleLoader.Load(badDir, [scratch.Root]);
+        Assert.False(badSet.IsValid);
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.actor" && d.JsonPath!.EndsWith(".actors[0].schedule[0].entry"));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.entry" && d.JsonPath!.EndsWith(".actors[0].schedule[1].entry"));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.actor" && d.JsonPath!.EndsWith(".actors[0].schedule[2]"));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.cell" && d.JsonPath!.EndsWith(".actors[0].schedule[3].at"));
     }
 }
