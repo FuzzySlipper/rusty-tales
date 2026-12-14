@@ -622,24 +622,28 @@ public sealed partial class CombatRunner
     /// </summary>
     private void CountDown(Combatant combatant, bool atStart)
     {
-        foreach (Definition condition in combatant.ConditionRounds.Keys.ToList())
+        foreach (Conditions.ActiveCondition entry in combatant.ActiveConditions.Entries.ToList())
         {
+            if (entry.Expiry.Kind != Conditions.ConditionExpiryKind.Rounds)
+            {
+                continue;
+            }
+
+            Definition condition = entry.Condition;
             bool endsAtStart = condition.Json.TryGetProperty("rounds_end", out JsonElement end) && end.GetString() == "turn_start";
             if (endsAtStart != atStart || (!atStart && combatant.AppliedThisTurn.Contains(condition)))
             {
                 continue;
             }
 
-            decimal left = combatant.ConditionRounds[condition] - 1;
+            decimal left = entry.Expiry.DecimalValue - 1;
             if (left > 0)
             {
-                combatant.ConditionRounds[condition] = left;
+                entry.Expiry = Conditions.ConditionExpiry.Rounds(left);
                 continue;
             }
 
-            combatant.ConditionRounds.Remove(condition);
-            combatant.Creature.Conditions.Remove(condition);
-            combatant.Creature.ConditionValues.Remove(condition);
+            combatant.ActiveConditions.Remove(condition);
             Record(new ConditionFact(combatant.DisplayName, condition.Name, false, null, condition), subject: combatant);
         }
     }
@@ -1526,7 +1530,7 @@ public sealed partial class CombatRunner
             RunOperations(applied, onApply, "$.on_apply", ConditionScope(who, applied), who, null, source ?? actor);
             if (IsInstant(applied))
             {
-                who.Creature.ConditionValues.Remove(applied);
+                who.Creature.InstantConditionValues.Remove(applied);
 
                 // An instant condition records nothing of its own, so the dice its values rolled show with what it did first.
                 if (rollsApplied > before && _facts.Count > factsApplied)
@@ -1612,7 +1616,7 @@ public sealed partial class CombatRunner
             {
                 // An instant condition is never held: its values last only while its on_apply runs (see Run).
                 Definition condition = _rules.Reference(owner, $"{path}.condition");
-                who.Creature.ConditionValues[condition] = operation.TryGetProperty("values", out JsonElement given)
+                who.Creature.InstantConditionValues[condition] = operation.TryGetProperty("values", out JsonElement given)
                     ? given.EnumerateObject().ToDictionary(value => value.Name, value => Number(owner, $"{path}.values.{value.Name}", scope))
                     : [];
                 break;
@@ -1622,22 +1626,16 @@ public sealed partial class CombatRunner
             {
                 Definition condition = _rules.Reference(owner, $"{path}.condition");
                 decimal? rounds = operation.TryGetProperty("rounds", out _) ? Number(owner, $"{path}.rounds", scope) : null;
-                if (!who.Creature.Conditions.Contains(condition))
-                {
-                    who.Creature.Conditions.Add(condition);
-                }
-
                 // Values are worked out now, by whoever applies the condition; the rest keep their defaults.
-                who.Creature.ConditionValues.Remove(condition);
-                if (operation.TryGetProperty("values", out JsonElement values))
+                Dictionary<string, decimal>? boundValues = operation.TryGetProperty("values", out JsonElement values)
+                    ? values.EnumerateObject().ToDictionary(value => value.Name, value => Number(owner, $"{path}.values.{value.Name}", scope))
+                    : null;
+                Conditions.ConditionExpiry? expiry = rounds is decimal timed
+                    ? Conditions.ConditionExpiry.Rounds(timed)
+                    : null;
+                who.ActiveConditions.Apply(condition, expiry, boundValues, replaceValues: true, replaceExpiry: false);
+                if (rounds is decimal)
                 {
-                    who.Creature.ConditionValues[condition] = values.EnumerateObject()
-                        .ToDictionary(value => value.Name, value => Number(owner, $"{path}.values.{value.Name}", scope));
-                }
-
-                if (rounds is decimal timed)
-                {
-                    who.ConditionRounds[condition] = timed;
                     if (who == _turn)
                     {
                         who.AppliedThisTurn.Add(condition);
@@ -1645,7 +1643,7 @@ public sealed partial class CombatRunner
                 }
                 else
                 {
-                    who.ConditionRounds.Remove(condition);
+                    who.ActiveConditions.ClearExpiry(condition, Conditions.ConditionExpiryKind.Rounds);
                 }
 
                 Record(new ConditionFact(who.DisplayName, condition.Name, true, rounds, condition), before, who);
@@ -1831,10 +1829,8 @@ public sealed partial class CombatRunner
             default:
             {
                 Definition condition = _rules.Reference(owner, $"{path}.condition");
-                if (who.Creature.Conditions.Remove(condition))
+                if (who.ActiveConditions.Remove(condition))
                 {
-                    who.ConditionRounds.Remove(condition);
-                    who.Creature.ConditionValues.Remove(condition);
                     Record(new ConditionFact(who.DisplayName, condition.Name, false, null, condition), subject: who);
                 }
 

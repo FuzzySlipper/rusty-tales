@@ -84,7 +84,7 @@ public sealed class RestTests
         Definition dead = set.Rules!.Find(DefinitionTypes.Condition, "dead", out _)!;
         Definition hitPoints = set.Rules.Find(DefinitionTypes.Track, "hit_points", out _)!;
         decimal livingMax = new Evaluator(set.Rules, null).TrackMax(party[1].ToCreature(), hitPoints);
-        party[0].Conditions.Add(dead);
+        party[0].ActiveConditions.Apply(dead);
         party[0].Tracks["hit_points"].Current = 0;
         party[0].Tracks["death_failures"].Current = 3;
         party[0].Prepared = [];

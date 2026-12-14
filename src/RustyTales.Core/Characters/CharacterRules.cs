@@ -475,7 +475,7 @@ public static partial class CharacterRules
         // live character state and must not be treated as creation context at
         // a later save boundary.
         baseline.Equipment.Clear();
-        baseline.Conditions.Clear();
+        baseline.ActiveConditions.Clear();
         Evaluator evaluator = new(rules, null);
         try
         {

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Definitions;
 
@@ -119,10 +120,12 @@ public sealed class Creature
     /// <summary>Persistent character advancement bonuses added after authored modifiers.</summary>
     public Dictionary<string, decimal> AdvancementBonuses { get; } = [];
 
-    public List<Definition> Conditions => Durable.Conditions;
+    public ConditionSet ActiveConditions => Durable.ActiveConditions;
 
-    /// <summary>Values conditions were applied with, by condition; a condition without an entry has its defaults.</summary>
-    public Dictionary<Definition, Dictionary<string, decimal>> ConditionValues => Durable.ConditionValues;
+    public IReadOnlyList<Definition> Conditions => Durable.Conditions;
+
+    /// <summary>Transient values for an instant condition while its <c>on_apply</c> runs (never persisted).</summary>
+    internal Dictionary<Definition, Dictionary<string, decimal>> InstantConditionValues { get; } = [];
 
     /// <summary>How many times the creature has rolled each check (by ID) since its latest turn began, read as self.rolled.&lt;check&gt;.</summary>
     public Dictionary<string, int> Rolled { get; } = [];
@@ -292,7 +295,12 @@ public sealed class Creature
 
                     break;
                 case "conditions":
-                    ReadList(rules, DefinitionTypes.Condition, property.Value, at, creature.Conditions, errors);
+                    List<Definition> conditions = [];
+                    ReadList(rules, DefinitionTypes.Condition, property.Value, at, conditions, errors);
+                    foreach (Definition cond in conditions)
+                    {
+                        creature.ActiveConditions.Apply(cond);
+                    }
                     break;
                 case "features":
                     ReadList(rules, DefinitionTypes.Feature, property.Value, at, creature.Features, errors);

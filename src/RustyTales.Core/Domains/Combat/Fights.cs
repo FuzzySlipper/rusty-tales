@@ -673,6 +673,16 @@ public sealed class Fights(CampaignRunner runner)
                 }
             }
 
+            foreach (Conditions.ActiveCondition entry in member.Creature.ActiveConditions.Entries)
+            {
+                if (entry.Expiry.Kind == Conditions.ConditionExpiryKind.Rounds)
+                {
+                    entry.Expiry = Conditions.ConditionExpiry.Permanent;
+                }
+
+                entry.Values.Clear();
+            }
+
             SceneOperations.Sync(character, member.Creature);
             character.Prepared = member.Preparing.Count == 0 ? character.Prepared : member.Prepared.ToList();
 

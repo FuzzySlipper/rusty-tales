@@ -87,12 +87,9 @@ public sealed class Upkeep(CampaignRunner runner)
 
     private void ExpireCharacterStepConditions(Character character, int? member, List<PlayFact> facts)
     {
-        foreach ((Definition condition, long expiry) in character.ConditionExpirySteps
-            .Where(entry => entry.Value <= State.ElapsedSteps)
-            .ToList())
+        foreach (Definition condition in character.ActiveConditions.ExpireAtSteps(State.ElapsedSteps))
         {
-            character.ConditionExpirySteps.Remove(condition);
-            if (character.Conditions.Remove(condition) && member is int activeMember)
+            if (member is int activeMember)
             {
                 facts.Add(new SceneConditionFact(activeMember, character.Name, condition.Name, false));
             }
@@ -107,16 +104,14 @@ public sealed class Upkeep(CampaignRunner runner)
             int member = index + 1;
             foreach (Definition condition in character.Conditions.ToList())
             {
-                bool stepTimed = character.ConditionExpirySteps.ContainsKey(condition);
+                bool stepTimed = character.ActiveConditions.TryGetExpirySteps(condition, out _);
                 bool magicTagged = PartyStatus.HasDefinitionTag(condition, "magic");
                 if (!stepTimed && !magicTagged)
                 {
                     continue;
                 }
 
-                character.ConditionExpirySteps.Remove(condition);
-                character.ConditionExpiryDays.Remove(condition);
-                if (character.Conditions.Remove(condition))
+                if (character.ActiveConditions.Remove(condition))
                 {
                     facts.Add(new SceneConditionFact(member, character.Name, condition.Name, false));
                 }
@@ -139,12 +134,9 @@ public sealed class Upkeep(CampaignRunner runner)
 
     private void ExpireCharacterConditions(Character character, int? member, List<PlayFact> facts)
     {
-        foreach ((Definition condition, decimal expiry) in character.ConditionExpiryDays
-            .Where(entry => entry.Value <= State.ElapsedDays)
-            .ToList())
+        foreach (Definition condition in character.ActiveConditions.ExpireAtDays(State.ElapsedDays))
         {
-            character.ConditionExpiryDays.Remove(condition);
-            if (character.Conditions.Remove(condition) && member is int activeMember)
+            if (member is int activeMember)
             {
                 facts.Add(new SceneConditionFact(activeMember, character.Name, condition.Name, false));
             }

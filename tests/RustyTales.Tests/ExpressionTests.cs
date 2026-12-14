@@ -169,7 +169,10 @@ public sealed class ExpressionTests
             Level = 1,
         };
         creature.Values["str"] = str;
-        creature.Conditions.AddRange(conditions.Select(id => rules.Find(DefinitionTypes.Condition, id, out _)!));
+        foreach (string id in conditions)
+        {
+            creature.ActiveConditions.Apply(rules.Find(DefinitionTypes.Condition, id, out _)!);
+        }
         return creature;
     }
 }

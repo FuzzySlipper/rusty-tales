@@ -1037,10 +1037,7 @@ public static class CharacterImport
                 continue;
             }
 
-            if (!character.Conditions.Contains(condition))
-            {
-                character.Conditions.Add(condition);
-            }
+            character.ActiveConditions.Apply(condition);
         }
     }
 

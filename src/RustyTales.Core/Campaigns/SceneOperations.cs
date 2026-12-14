@@ -295,30 +295,23 @@ public sealed class SceneOperations(CampaignRunner runner)
                 {
                     (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
                     Definition condition = Rules.Reference(owner, $"{path}.condition");
-                    if (!affectedCreature.Conditions.Contains(condition))
-                    {
-                        affectedCreature.Conditions.Add(condition);
-                    }
-
-                    DurableCombatantState timers = affectedCharacter?.Durable ?? affectedCreature.Durable;
-                    timers.ConditionExpiryDays.Remove(condition);
-                    timers.ConditionExpirySteps.Remove(condition);
-                    timers.ConditionExpiryMs.Remove(condition);
+                    Conditions.ConditionExpiry expiry = Conditions.ConditionExpiry.Permanent;
                     if (operation.TryGetProperty("duration_ms", out _))
                     {
                         // The operation's own clock duration: it ends when the game clock reaches it.
                         decimal ms = CampaignRunner.Located(owner, $"{path}.duration_ms", () => Math.Max(0, evaluator.Evaluate(Rules.Expression(owner, $"{path}.duration_ms"), CurrentScope()).Number));
-                        timers.ConditionExpiryMs[condition] = checked(State.Clock.ElapsedMs + (long)Math.Ceiling(ms));
+                        expiry = Conditions.ConditionExpiry.GameMs(checked(State.Clock.ElapsedMs + (long)Math.Ceiling(ms)));
                     }
                     else if (durationSteps is long steps)
                     {
-                        timers.ConditionExpirySteps[condition] = checked(State.ElapsedSteps + steps);
+                        expiry = Conditions.ConditionExpiry.Steps(checked(State.ElapsedSteps + steps));
                     }
                     else if (durationDays is decimal duration)
                     {
-                        timers.ConditionExpiryDays[condition] = checked(State.ElapsedDays + duration);
+                        expiry = Conditions.ConditionExpiry.Days(checked(State.ElapsedDays + duration));
                     }
 
+                    affectedCreature.ActiveConditions.Apply(condition, expiry, replaceExpiry: true);
                     facts.Add(new SceneConditionFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, condition.Name, true)
                     {
                         Rolls = dice.Rolls.Skip(before).ToList(),
@@ -329,11 +322,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                 {
                     (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
                     Definition condition = Rules.Reference(owner, $"{path}.condition");
-                    DurableCombatantState timers = affectedCharacter?.Durable ?? affectedCreature.Durable;
-                    timers.ConditionExpiryDays.Remove(condition);
-                    timers.ConditionExpirySteps.Remove(condition);
-                    timers.ConditionExpiryMs.Remove(condition);
-                    if (affectedCreature.Conditions.Remove(condition) && !quietBasic)
+                    if (affectedCreature.ActiveConditions.Remove(condition) && !quietBasic)
                     {
                         facts.Add(new SceneConditionFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, condition.Name, false)
                         {
@@ -928,11 +917,8 @@ public sealed class SceneOperations(CampaignRunner runner)
                 character.Tracks[id] = new TrackValue { Current = value.Current, Max = value.Max };
             }
 
-            character.Conditions.Clear();
-            character.Conditions.AddRange(creature.Conditions);
+            creature.ActiveConditions.CopyInto(character.ActiveConditions);
         }
-
-        character.Durable.DropLostConditions();
     }
 
     private static int RemoveItemCopies(Pack pack, Definition item, int remaining)

@@ -404,16 +404,13 @@ public sealed partial class CombatRunner
             }
         }
 
-        foreach (Definition condition in member.Creature.Conditions)
+        foreach (Conditions.ActiveCondition entry in member.ActiveConditions.Entries)
         {
-            member.ConditionRounds.TryGetValue(condition, out decimal rounds);
-            Dictionary<string, decimal> values = member.Creature.ConditionValues.TryGetValue(condition, out Dictionary<string, decimal>? conditionValues)
-                ? new(conditionValues, StringComparer.Ordinal)
-                : [];
+            decimal? rounds = entry.Expiry.Kind == Conditions.ConditionExpiryKind.Rounds ? entry.Expiry.DecimalValue : null;
             state.Conditions.Add(new CombatConditionState(
-                condition.QualifiedId,
-                member.ConditionRounds.ContainsKey(condition) ? rounds : null,
-                values));
+                entry.Condition.QualifiedId,
+                rounds,
+                new Dictionary<string, decimal>(entry.Values, StringComparer.Ordinal)));
         }
 
         foreach (CombatItemCopy copy in member.Items)
@@ -517,19 +514,14 @@ public sealed partial class CombatRunner
         }
 
         member.Creature.Position = state.Position;
-        member.Creature.Conditions.Clear();
-        member.Creature.ConditionValues.Clear();
-        member.ConditionRounds.Clear();
+        member.ActiveConditions.Clear();
         foreach (CombatConditionState condition in state.Conditions)
         {
             Definition definition = Resolve(DefinitionTypes.Condition, condition.ConditionId);
-            member.Creature.Conditions.Add(definition);
-            if (condition.Rounds is decimal rounds)
-            {
-                member.ConditionRounds[definition] = rounds;
-            }
-
-            member.Creature.ConditionValues[definition] = new Dictionary<string, decimal>(condition.Values, StringComparer.Ordinal);
+            Conditions.ConditionExpiry expiry = condition.Rounds is decimal rounds
+                ? Conditions.ConditionExpiry.Rounds(rounds)
+                : Conditions.ConditionExpiry.Permanent;
+            member.ActiveConditions.Apply(definition, expiry, condition.Values, replaceValues: true, replaceExpiry: true);
         }
 
         member.AppliedThisTurn.Clear();

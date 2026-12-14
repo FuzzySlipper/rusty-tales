@@ -244,7 +244,14 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             }
         }
 
-        if (creature.ConditionValues.TryGetValue(condition, out Dictionary<string, decimal>? given))
+        if (creature.InstantConditionValues.TryGetValue(condition, out Dictionary<string, decimal>? instantGiven))
+        {
+            foreach ((string name, decimal value) in instantGiven)
+            {
+                values[name] = value;
+            }
+        }
+        else if (creature.ActiveConditions.TryGetValues(condition, out IReadOnlyDictionary<string, decimal> given))
         {
             foreach ((string name, decimal value) in given)
             {

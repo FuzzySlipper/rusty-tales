@@ -222,9 +222,7 @@ public sealed partial class CombatRunner
 
         if (!keepConditions)
         {
-            who.Creature.Conditions.Clear();
-            who.ConditionRounds.Clear();
-            who.Creature.ConditionValues.Clear();
+            who.ActiveConditions.Clear();
         }
 
         who.ApplyMonsterUsesAndReactions(_rules, _combat, monster);

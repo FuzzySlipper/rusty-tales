@@ -62,7 +62,7 @@ public sealed class ExplorationStepTests
         Definition poisoned = rules.Find(DefinitionTypes.Condition, "rules:poisoned", out _)!;
         Definition lit = rules.Find(DefinitionTypes.Condition, "rules:lit", out _)!;
         Definition regenRing = rules.Find(DefinitionTypes.Item, "rules:regen_ring", out _)!;
-        hero.Conditions.Add(poisoned);
+        hero.ActiveConditions.Apply(poisoned);
         hero.Equipment.Add(ItemCopy.Default(regenRing));
 
         CampaignState state = CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [hero], 12);
@@ -73,7 +73,8 @@ public sealed class ExplorationStepTests
         List<PlayFact> cast = runner.Execute("cast 1 rules:lantern_light", DeterministicRandom.Shared);
         Assert.Single(cast.OfType<SpellCastFact>());
         Assert.Contains(lit, hero.Conditions);
-        Assert.Equal(2, hero.ConditionExpirySteps[lit]);
+        Assert.True(hero.ActiveConditions.TryGetExpirySteps(lit, out long litSteps));
+        Assert.Equal(2, litSteps);
 
         // Step 1: poisoned (-1 HP) + regen_ring (+2 HP) => 13 HP; lit still active (expires at step 2).
         List<PlayFact> step1 = runner.Execute("forward", DeterministicRandom.Shared);
@@ -87,7 +88,8 @@ public sealed class ExplorationStepTests
         CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(saveJson), "steps.json", set, saveProblems)!;
         Assert.Empty(saveProblems);
         Assert.Equal(1, restored.ElapsedSteps);
-        Assert.Equal(2, restored.Party[0].ConditionExpirySteps[lit]);
+        Assert.True(restored.Party[0].ActiveConditions.TryGetExpirySteps(lit, out long restoredSteps));
+        Assert.Equal(2, restoredSteps);
 
         // Step 2: ticks again (14 HP) and expires lit condition!
         CampaignRunner resumed = new(rules, restored);

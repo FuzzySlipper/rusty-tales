@@ -72,8 +72,7 @@ public sealed class DurableCombatantStateTests
         runner.Begin(DeterministicRandom.Shared);
         Definition warded = rules.Find(DefinitionTypes.Condition, "tale:warded", out _)!;
         Character keeper = runner.State.Party[0];
-        keeper.Conditions.Add(warded);
-        keeper.Durable.ConditionExpiryMs[warded] = 500;
+        keeper.ActiveConditions.Apply(warded, RustyTales.Core.Conditions.ConditionExpiry.GameMs(500));
 
         runner.Advance(300, DeterministicRandom.Shared);
         Assert.Contains(warded, keeper.Conditions);
@@ -83,7 +82,8 @@ public sealed class DurableCombatantStateTests
         List<ModuleDiagnostic> problems = [];
         CampaignState loaded = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "warded.json", set, problems)!;
         Assert.Empty(problems);
-        Assert.Equal(500, loaded.Party[0].Durable.ConditionExpiryMs[warded]);
+        Assert.True(loaded.Party[0].ActiveConditions.TryGetExpiryMs(warded, out long loadedMs));
+        Assert.Equal(500, loadedMs);
         CampaignRunner resumed = new(rules, loaded);
 
         List<PlayFact> early = resumed.Advance(180, DeterministicRandom.Shared);
@@ -92,9 +92,53 @@ public sealed class DurableCombatantStateTests
 
         List<PlayFact> reached = resumed.Advance(20, DeterministicRandom.Shared);
         Assert.DoesNotContain(warded, loaded.Party[0].Conditions);
-        Assert.Empty(loaded.Party[0].Durable.ConditionExpiryMs);
+        Assert.False(loaded.Party[0].ActiveConditions.TryGetExpiryMs(warded, out _));
         SceneConditionFact ended = Assert.Single(reached.OfType<SceneConditionFact>());
         Assert.False(ended.Applied);
         Assert.Equal("Warded", ended.Condition);
+    }
+
+    [Fact]
+    public void ConditionSetEnforcesSingleExpiryUnitAndExclusiveSlotReplacement()
+    {
+        using TempModules modules = new();
+        string campaign = DomainContractTests.WriteBeacons(modules, """
+            [
+              { "type": "beacon", "id": "hill", "name": "Hill" },
+              { "type": "condition", "id": "burning", "name": "Burning", "slot": "thermal", "modifiers": [] },
+              { "type": "condition", "id": "soaked", "name": "Soaked", "slot": "thermal", "modifiers": [] },
+              { "type": "condition", "id": "blessed", "name": "Blessed", "modifiers": [] }
+            ]
+            """, """{ "mode": "real_time", "step_ms": 20 }""");
+        ModuleSet set = ModuleLoader.Load(campaign, [], domains: DomainContractTests.Domains);
+        Assert.True(set.Diagnostics.Count == 0, string.Join("\n", set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition burning = rules.Find(DefinitionTypes.Condition, "tale:burning", out _)!;
+        Definition soaked = rules.Find(DefinitionTypes.Condition, "tale:soaked", out _)!;
+        Definition blessed = rules.Find(DefinitionTypes.Condition, "tale:blessed", out _)!;
+
+        RustyTales.Core.Combat.DurableCombatantState durable = new();
+        durable.ActiveConditions.Apply(burning, RustyTales.Core.Conditions.ConditionExpiry.GameMs(500));
+        durable.ActiveConditions.Apply(blessed, RustyTales.Core.Conditions.ConditionExpiry.Steps(4));
+        Assert.Equal([burning, blessed], durable.Conditions);
+
+        // Applying soaked in the same "thermal" slot replaces burning while leaving unslotted blessed intact.
+        List<RustyTales.Core.Conditions.ActiveCondition> evicted = durable.ActiveConditions.Apply(soaked, RustyTales.Core.Conditions.ConditionExpiry.Days(1));
+        Assert.Single(evicted);
+        Assert.Equal(burning, evicted[0].Condition);
+        Assert.Equal([blessed, soaked], durable.Conditions);
+
+        // Rejects saves that specify two different expiry units on the same condition instance.
+        using System.Text.Json.JsonDocument badJson = System.Text.Json.JsonDocument.Parse("""
+            {
+              "tracks": { "tale:hp": { "current": 10, "max": 10 } },
+              "conditions": ["tale:blessed"],
+              "condition_expiry_steps": { "tale:blessed": 4 },
+              "condition_expiry_ms": { "tale:blessed": 500 }
+            }
+            """);
+        List<string> errors = [];
+        RustyTales.Core.Combat.DurableCombatantState.Read(badJson.RootElement, "$", rules, (path, msg) => errors.Add($"{path}: {msg}"));
+        Assert.Contains(errors, e => e.Contains("at most one expiry unit", StringComparison.Ordinal));
     }
 }

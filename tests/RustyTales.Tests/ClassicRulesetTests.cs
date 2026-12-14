@@ -90,7 +90,7 @@ public sealed class ClassicRulesetTests
     {
         Creature fighter = Character("fighter", 1);
         Creature blessed = Character("fighter", 1);
-        blessed.Conditions.Add(Find(DefinitionTypes.Condition, "blessed"));
+        blessed.ActiveConditions.Apply(Find(DefinitionTypes.Condition, "blessed"));
         Creature target = new("target") { Monster = Find(DefinitionTypes.Monster, "skeleton") };
 
         CheckResult plain = Check("attack", fighter, target, seed: 9);

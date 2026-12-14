@@ -34,14 +34,14 @@ public sealed class TacticsMemberTimerTests
         // The archer is dazed until 500 ms of game time.
         Definition dazed = rules.Find(DefinitionTypes.Condition, "phased-rules:dazed", out _)!;
         BodyMember archer = Member(runner.State);
-        archer.State.Conditions.Add(dazed);
-        archer.State.ConditionExpiryMs[dazed] = 500;
+        archer.State.ActiveConditions.Apply(dazed, RustyTales.Core.Conditions.ConditionExpiry.GameMs(500));
 
         List<ModuleDiagnostic> problems = [];
         CampaignState loaded = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "mid.json", set, problems)!;
         Assert.Empty(problems);
         CampaignRunner resumed = new(rules, loaded);
-        Assert.Equal(500, Member(loaded).State.ConditionExpiryMs[dazed]);
+        Assert.True(Member(loaded).State.ActiveConditions.TryGetExpiryMs(dazed, out long loadedDazeMs));
+        Assert.Equal(500, loadedDazeMs);
 
         Assert.Empty(resumed.Execute("wait 460ms", DeterministicRandom.Shared).OfType<MemberConditionEndedFact>());
         Assert.Contains(dazed, Member(loaded).State.Conditions);
@@ -49,7 +49,7 @@ public sealed class TacticsMemberTimerTests
         MemberConditionEndedFact ended = Assert.Single(resumed.Execute("wait 40ms", DeterministicRandom.Shared).OfType<MemberConditionEndedFact>());
         Assert.Equal("Skeleton Archer is no longer Dazed at 500 ms.", ended.Describe());
         Assert.DoesNotContain(dazed, Member(loaded).State.Conditions);
-        Assert.Empty(Member(loaded).State.ConditionExpiryMs);
+        Assert.False(Member(loaded).State.ActiveConditions.TryGetExpiryMs(dazed, out _));
     }
 
     [Fact]
@@ -64,7 +64,8 @@ public sealed class TacticsMemberTimerTests
         facts.AddRange(runner.Execute("wait 800ms", DeterministicRandom.Shared));
         BodyHitFact hit = Assert.Single(facts.OfType<BodyHitFact>(), fact => fact.Struck == "skel_archer");
         Assert.Contains(dazed, Member(runner.State).State.Conditions);
-        Assert.Equal(hit.AtMs + 600, Member(runner.State).State.ConditionExpiryMs[dazed]);
+        Assert.True(Member(runner.State).State.ActiveConditions.TryGetExpiryMs(dazed, out long hitDazeMs));
+        Assert.Equal(hit.AtMs + 600, hitDazeMs);
 
         long until = hit.AtMs + 600 - runner.State.Clock.ElapsedMs;
         List<PlayFact> later = runner.Execute($"wait {until}ms", DeterministicRandom.Shared);
@@ -84,13 +85,14 @@ public sealed class TacticsMemberTimerTests
         runner.Execute("wait 900ms", DeterministicRandom.Shared);
         RustyTales.Core.Characters.Character alden = runner.State.Party[0];
         Assert.Contains(dazed, alden.Conditions);
-        Assert.Equal(1260, alden.Durable.ConditionExpiryMs[dazed]);
+        Assert.True(alden.ActiveConditions.TryGetExpiryMs(dazed, out long aldenDazeMs));
+        Assert.Equal(1260, aldenDazeMs);
 
         runner.Execute("wait 340ms", DeterministicRandom.Shared);
         Assert.Contains(dazed, alden.Conditions);
         runner.Execute("wait 40ms", DeterministicRandom.Shared);
         Assert.DoesNotContain(dazed, alden.Conditions);
-        Assert.Empty(alden.Durable.ConditionExpiryMs);
+        Assert.False(alden.ActiveConditions.TryGetExpiryMs(dazed, out _));
     }
 
     [Fact]

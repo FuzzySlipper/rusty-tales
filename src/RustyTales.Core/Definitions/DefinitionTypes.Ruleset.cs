@@ -331,6 +331,7 @@ public static partial class DefinitionTypes
         [
             new("name", new TextKind(), true, "Display name."),
             new("description", new TextKind(), false, "What the condition means in play."),
+            new("slot", new TextKind(), false, "Optional exclusive slot name (for example \"thermal\"). Applying a condition in a slot replaces any other active condition occupying the same slot on that holder."),
             new("values", new MapKind(new TextKind(), new NumberKind()), false, "Numbers the condition is applied with, and their defaults, read in its own fields as condition.<name>: { \"amount\": 5 } for \"ongoing 5\". apply_condition may give others."),
             Shared.Tags,
             new("modifiers", new ListKind(new ModifierKind(Roots.Self | Roots.Condition)), true, "Stat, check, track and damage_type modifiers while the condition lasts."),

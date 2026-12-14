@@ -277,7 +277,7 @@ public sealed class CombatOperationResumeTests
             DiceRoller dice = new(new EngineRandom(engine.Random), seed, scope);
             Evaluator evaluator = new(rules, dice);
             Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Conditioned", evaluator);
-            attacker.Creature.Conditions.Add(rules.Find(DefinitionTypes.Condition, "focus", out _)!);
+            attacker.ActiveConditions.Apply(rules.Find(DefinitionTypes.Condition, "focus", out _)!);
             attacker.Creature.Track("hit_points").Current = 5;
             Combatant guard = Combatant.FromMonster(rules, guardDefinition, "Guard", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
@@ -299,7 +299,7 @@ public sealed class CombatOperationResumeTests
                 activeDice = new DiceRoller(new EngineRandom(engine.Random), seed, scope, saved.NextRandomKey);
                 Evaluator restoredEvaluator = new(rules, activeDice);
                 Combatant restoredAttacker = Combatant.FromMonster(rules, attackerDefinition, "Conditioned", restoredEvaluator);
-                restoredAttacker.Creature.Conditions.Add(rules.Find(DefinitionTypes.Condition, "focus", out _)!);
+                restoredAttacker.ActiveConditions.Apply(rules.Find(DefinitionTypes.Condition, "focus", out _)!);
                 active = CombatRunner.Restore(rules, combat,
                 [
                     new CombatSide("Attackers", [restoredAttacker]),

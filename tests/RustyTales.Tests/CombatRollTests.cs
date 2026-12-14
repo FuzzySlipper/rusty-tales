@@ -312,7 +312,7 @@ public sealed class CombatRollTests
             Combatant actor = Combatant.FromMonster(rules, one, one.Name, evaluator);
             if (firstCondition is not null)
             {
-                actor.Creature.Conditions.Add(firstCondition);
+                actor.ActiveConditions.Apply(firstCondition);
             }
 
             return CombatRunner.Run(rules, combat,
@@ -386,7 +386,7 @@ public sealed class CombatRollTests
             Evaluator evaluator = new(rules, dice);
             Combatant attacker = Combatant.FromMonster(rules, rules.Find(DefinitionTypes.Monster, "attacker", out _ )!, "Attacker", evaluator);
             Combatant defender = Combatant.FromMonster(rules, rules.Find(DefinitionTypes.Monster, "shield_bearer", out _ )!, "Shield bearer", evaluator);
-            defender.Creature.Conditions.Add(rules.Find(DefinitionTypes.Condition, "shield_spell", out _ )!);
+            defender.ActiveConditions.Apply(rules.Find(DefinitionTypes.Condition, "shield_spell", out _ )!);
             return CombatRunner.Run(rules, rules.Find(DefinitionTypes.Combat, "probe", out _ )!,
             [
                 new CombatSide("Attackers", [attacker]),

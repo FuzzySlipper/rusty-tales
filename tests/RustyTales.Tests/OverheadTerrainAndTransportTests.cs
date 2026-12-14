@@ -641,7 +641,7 @@ public sealed class OverheadTerrainAndTransportTests
         Assert.True(state.Variables["found_relic"].Boolean);
         Assert.Contains(captain.Conditions, c => c.Id == "mire_blight");
         Assert.DoesNotContain(navigator.Conditions, c => c.Id == "mire_blight");
-        Assert.Contains(captain.ConditionExpirySteps.Keys, c => c.QualifiedId == "voyage-rules:mire_blight");
+        Assert.Contains(captain.ActiveConditions.Entries, e => e.Condition.QualifiedId == "voyage-rules:mire_blight" && e.Expiry.Kind == RustyTales.Core.Conditions.ConditionExpiryKind.Steps);
 
         decimal captainBeforeMagma = Track(captain, "vigor");
         decimal navBeforeMagma = Track(navigator, "vigor");
@@ -660,8 +660,7 @@ public sealed class OverheadTerrainAndTransportTests
 
         // Step South onto Cinder [4, 1] (member: "random", damage 2):
         // Clear mire_blight first so we measure only Cinder damage cleanly.
-        captain.Conditions.Clear();
-        captain.ConditionExpirySteps.Clear();
+        captain.ActiveConditions.Clear();
         state.X = 4;
         state.Y = 0;
         decimal totalBeforeCinder = Track(captain, "vigor") + Track(navigator, "vigor");

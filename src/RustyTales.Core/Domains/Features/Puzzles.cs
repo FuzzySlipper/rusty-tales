@@ -508,7 +508,7 @@ public sealed class Puzzles(CampaignRunner runner)
             }
 
             bool endsAtStart = condition.Json.TryGetProperty("rounds_end", out JsonElement endEl) && endEl.GetString() == "turn_start";
-            if (endsAtStart && character.ConditionRounds.TryGetValue(condition, out decimal rounds) && rounds <= 1)
+            if (endsAtStart && character.ActiveConditions.TryGetRounds(condition, out decimal rounds) && rounds <= 1)
             {
                 continue;
             }

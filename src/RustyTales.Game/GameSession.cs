@@ -2342,8 +2342,7 @@ internal sealed class GameSession(ModuleLibrary library)
                 }
             }
 
-            member.Conditions.Clear();
-            member.ConditionExpiryDays.Clear();
+            member.ActiveConditions.Clear();
         }
 
         return true;

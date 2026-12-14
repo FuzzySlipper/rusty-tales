@@ -89,9 +89,7 @@ public sealed class PartyStatus(CampaignRunner runner)
         Evaluator evaluator = new(Rules, null);
         foreach (Character character in State.Party)
         {
-            character.Conditions.Clear();
-            character.ConditionExpiryDays.Clear();
-            character.ConditionExpirySteps.Clear();
+            character.ActiveConditions.Clear();
             Creature creature = character.ToCreature();
             foreach (Definition track in Rules.Tracks.Values)
             {

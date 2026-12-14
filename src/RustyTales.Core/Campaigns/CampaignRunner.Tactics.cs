@@ -218,7 +218,6 @@ public sealed partial class CampaignRunner
 
         Creature creature = Combatant.FromMonsterState(_rules, monster, member.Name, member.State).Creature;
         ApplyCreatureOperations(owner, path, operations, creature, dice, facts);
-        member.State.DropLostConditions();
         Definition? combat = DefeatedRule.DefaultCombat(_rules);
         Evaluator evaluator = new(_rules, dice);
         bool down = combat is not null
@@ -268,7 +267,6 @@ public sealed partial class CampaignRunner
             Creature defenderCreature = Combatant.FromMonsterState(_rules, defenderMonster, defenderBodyMember.Name, defenderBodyMember.State).Creature;
             decimal hpBefore = new Evaluator(_rules, null).TrackCurrent(defenderCreature, primaryTrack);
             Operations.ApplyCombatAction(combatAction, attacker, attackerChar, attackerMember, weapon, defenderCreature, null, 0, dice, facts);
-            defenderBodyMember.State.DropLostConditions();
             Evaluator eval = new(_rules, dice);
             decimal hpAfter = eval.TrackCurrent(defenderCreature, primaryTrack);
             Definition? combat = DefeatedRule.DefaultCombat(_rules);

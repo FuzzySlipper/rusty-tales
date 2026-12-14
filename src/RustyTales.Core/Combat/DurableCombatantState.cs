@@ -1,4 +1,5 @@
 using System.Text.Json;
+using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 
@@ -6,10 +7,10 @@ namespace RustyTales.Core.Combat;
 
 /// <summary>
 /// What a creature carries from one fight into the next and through saves: its
-/// tracks, conditions with the values they were applied with and when they end,
-/// the casts it has left and, for a monster member, whether it fell (a party
-/// member is out of the fight by <see cref="DefeatedRule"/>, read live from its
-/// tracks, and stores no flag). A party member keeps one on its
+/// tracks, active conditions (with their bound values, single-unit expiry, slot,
+/// and periodic emission tick), the casts it has left and, for a monster member,
+/// whether it fell (a party member is out of the fight by <see cref="DefeatedRule"/>,
+/// read live from its tracks, and stores no flag). A party member keeps one on its
 /// <see cref="Characters.Character"/>, a tactics body's member on its
 /// <see cref="Domains.Tactics.BodyMember"/>. The tactics domain acts on it
 /// directly; a fight's own turn state (budgets, the action timeline) is not here.
@@ -19,25 +20,11 @@ public sealed class DurableCombatantState
     /// <summary>Track values by track ID.</summary>
     public Dictionary<string, TrackValue> Tracks { get; } = [];
 
-    public List<Definition> Conditions { get; } = [];
+    /// <summary>Single source of truth for all active conditions, their values, slots, and timers.</summary>
+    public ConditionSet ActiveConditions { get; } = new();
 
-    /// <summary>Values a condition was applied with; a condition without an entry has its defaults.</summary>
-    public Dictionary<Definition, Dictionary<string, decimal>> ConditionValues { get; } = [];
-
-    /// <summary>Combat rounds left on a round-timed condition.</summary>
-    public Dictionary<Definition, decimal> ConditionRounds { get; } = [];
-
-    /// <summary>The exploration step count at which a step-timed condition ends.</summary>
-    public Dictionary<Definition, long> ConditionExpirySteps { get; } = [];
-
-    /// <summary>The fictional campaign day at which a day-timed condition ends.</summary>
-    public Dictionary<Definition, decimal> ConditionExpiryDays { get; } = [];
-
-    /// <summary>
-    /// The campaign clock time, in whole milliseconds, at which a condition ends.
-    /// The combatants domain's clock step ends it when the game clock reaches it.
-    /// </summary>
-    public Dictionary<Definition, long> ConditionExpiryMs { get; } = [];
+    /// <summary>Read-only view of active condition definitions in hold order.</summary>
+    public IReadOnlyList<Definition> Conditions => ActiveConditions.Definitions;
 
     /// <summary>Casts left of the spells it has a number of times a day.</summary>
     public Dictionary<Definition, int> CastsLeft { get; } = [];
@@ -62,48 +49,13 @@ public sealed class DurableCombatantState
             into.Tracks[id] = new TrackValue { Current = value.Current, Max = value.Max };
         }
 
-        into.Conditions.Clear();
-        into.Conditions.AddRange(Conditions);
-        into.ConditionValues.Clear();
-        foreach ((Definition condition, Dictionary<string, decimal> values) in ConditionValues)
-        {
-            into.ConditionValues[condition] = new Dictionary<string, decimal>(values, StringComparer.Ordinal);
-        }
-
-        Replace(into.ConditionRounds, ConditionRounds);
-        Replace(into.ConditionExpirySteps, ConditionExpirySteps);
-        Replace(into.ConditionExpiryDays, ConditionExpiryDays);
-        Replace(into.ConditionExpiryMs, ConditionExpiryMs);
+        ActiveConditions.CopyInto(into.ActiveConditions);
         Replace(into.CastsLeft, CastsLeft);
         into.Defeated = Defeated;
     }
 
     /// <summary>Ends the conditions whose clock-millisecond timer is at or before <paramref name="nowMs"/>, and returns them.</summary>
-    public List<Definition> ExpireAt(long nowMs)
-    {
-        List<Definition> ended = ConditionExpiryMs.Where(entry => entry.Value <= nowMs).Select(entry => entry.Key).ToList();
-        foreach (Definition condition in ended)
-        {
-            Conditions.Remove(condition);
-        }
-
-        if (ended.Count > 0)
-        {
-            DropLostConditions();
-        }
-
-        return ended;
-    }
-
-    /// <summary>Forgets the values and timers of conditions no longer held.</summary>
-    public void DropLostConditions()
-    {
-        Drop(ConditionValues);
-        Drop(ConditionRounds);
-        Drop(ConditionExpirySteps);
-        Drop(ConditionExpiryDays);
-        Drop(ConditionExpiryMs);
-    }
+    public List<Definition> ExpireAt(long nowMs) => ActiveConditions.ExpireAtMs(nowMs);
 
     /// <summary>Writes <c>"tracks": { id: { "current"?, "max"? } }</c>.</summary>
     public void WriteTracks(Utf8JsonWriter writer)
@@ -132,38 +84,11 @@ public sealed class DurableCombatantState
     /// Writes <c>"conditions"</c> and, where it has them, <c>condition_values</c>,
     /// <c>condition_rounds</c>, <c>condition_expiry_steps</c>,
     /// <c>condition_expiry_days</c>, <c>condition_expiry_ms</c>,
-    /// <c>casts_left</c> and <c>"defeated": true</c>.
+    /// <c>condition_next_emit_ms</c>, <c>casts_left</c> and <c>"defeated": true</c>.
     /// </summary>
     public void WriteConditions(Utf8JsonWriter writer)
     {
-        writer.WriteStartArray("conditions");
-        foreach (Definition condition in Conditions)
-        {
-            writer.WriteStringValue(condition.QualifiedId);
-        }
-
-        writer.WriteEndArray();
-        WriteMap(writer, "condition_expiry_days", ConditionExpiryDays, (name, value) => writer.WriteNumber(name, value));
-        WriteMap(writer, "condition_expiry_steps", ConditionExpirySteps, (name, value) => writer.WriteNumber(name, value));
-        WriteMap(writer, "condition_rounds", ConditionRounds, (name, value) => writer.WriteNumber(name, value));
-        if (ConditionValues.Count > 0)
-        {
-            writer.WriteStartObject("condition_values");
-            foreach ((Definition condition, Dictionary<string, decimal> values) in ConditionValues.OrderBy(entry => entry.Key.QualifiedId, StringComparer.Ordinal))
-            {
-                writer.WriteStartObject(condition.QualifiedId);
-                foreach ((string key, decimal value) in values.OrderBy(entry => entry.Key, StringComparer.Ordinal))
-                {
-                    writer.WriteNumber(key, value);
-                }
-
-                writer.WriteEndObject();
-            }
-
-            writer.WriteEndObject();
-        }
-
-        WriteMap(writer, "condition_expiry_ms", ConditionExpiryMs, (name, value) => writer.WriteNumber(name, value));
+        ActiveConditions.WriteFields(writer);
         WriteMap(writer, "casts_left", CastsLeft, (name, value) => writer.WriteNumber(name, value));
         if (Defeated)
         {
@@ -175,7 +100,7 @@ public sealed class DurableCombatantState
     public static IReadOnlyList<string> Fields { get; } =
     [
         "tracks", "conditions", "condition_values", "condition_rounds", "condition_expiry_steps",
-        "condition_expiry_days", "condition_expiry_ms", "casts_left", "defeated",
+        "condition_expiry_days", "condition_expiry_ms", "condition_next_emit_ms", "casts_left", "defeated",
     ];
 
     /// <summary>
@@ -257,90 +182,7 @@ public sealed class DurableCombatantState
 
     private void ReadConditions(JsonElement json, string at, RuleSet rules, Action<string, string> error, Action<string, string> missing)
     {
-        if (!json.TryGetProperty("conditions", out JsonElement conditions))
-        {
-            // None held.
-        }
-        else if (conditions.ValueKind != JsonValueKind.Array)
-        {
-            error($"{at}.conditions", "conditions must be an array of the condition IDs held.");
-        }
-        else
-        {
-            int index = 0;
-            foreach (JsonElement entry in conditions.EnumerateArray())
-            {
-                string path = $"{at}.conditions[{index}]";
-                index++;
-                if (Find(rules, DefinitionTypes.Condition, entry, path, error, missing) is Definition condition)
-                {
-                    Conditions.Add(condition);
-                }
-            }
-        }
-
-        ReadHeld(json, at, "condition_values", rules, error, missing, (condition, value, path) =>
-        {
-            if (value.ValueKind != JsonValueKind.Object)
-            {
-                error(path, "condition_values entries must be objects mapping value names to numbers.");
-                return;
-            }
-
-            Dictionary<string, decimal> values = new(StringComparer.Ordinal);
-            foreach (JsonProperty entry in value.EnumerateObject())
-            {
-                if (entry.Value.ValueKind != JsonValueKind.Number)
-                {
-                    error($"{path}.{entry.Name}", "condition_values values must be numbers.");
-                    continue;
-                }
-
-                values[entry.Name] = entry.Value.GetDecimal();
-            }
-
-            ConditionValues[condition] = values;
-        });
-        ReadHeld(json, at, "condition_rounds", rules, error, missing, (condition, value, path) =>
-        {
-            if (value.ValueKind != JsonValueKind.Number || value.GetDecimal() <= 0)
-            {
-                error(path, "condition_rounds values must be positive numbers.");
-                return;
-            }
-
-            ConditionRounds[condition] = value.GetDecimal();
-        });
-        ReadHeld(json, at, "condition_expiry_steps", rules, error, missing, (condition, value, path) =>
-        {
-            if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out long steps) || steps < 0)
-            {
-                error(path, "condition_expiry_steps values must be nonnegative whole numbers: the step count at which the condition ends.");
-                return;
-            }
-
-            ConditionExpirySteps[condition] = steps;
-        });
-        ReadHeld(json, at, "condition_expiry_days", rules, error, missing, (condition, value, path) =>
-        {
-            if (value.ValueKind != JsonValueKind.Number || value.GetDecimal() < 0)
-            {
-                error(path, "condition_expiry_days values must be nonnegative numbers: the campaign day on which the condition ends.");
-                return;
-            }
-
-            ConditionExpiryDays[condition] = value.GetDecimal();
-        });
-        ReadHeld(json, at, "condition_expiry_ms", rules, error, missing, (condition, value, path) =>
-        {
-            if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out long ms) || ms < 0)
-            {
-                error(path, "condition_expiry_ms values must be nonnegative whole numbers: the clock time, in milliseconds, at which the condition ends.");
-                return;
-            }
-
-            ConditionExpiryMs[condition] = ms;
-        });
+        ActiveConditions.ReadFields(json, at, rules, error, missing);
 
         if (json.TryGetProperty("casts_left", out JsonElement casts))
         {
@@ -382,55 +224,6 @@ public sealed class DurableCombatantState
         }
     }
 
-    /// <summary>Reads a map keyed by held conditions.</summary>
-    private void ReadHeld(JsonElement json, string at, string name, RuleSet rules, Action<string, string> error, Action<string, string> missing, Action<Definition, JsonElement, string> read)
-    {
-        if (!json.TryGetProperty(name, out JsonElement map))
-        {
-            return;
-        }
-
-        if (map.ValueKind != JsonValueKind.Object)
-        {
-            error($"{at}.{name}", $"{name} must be an object keyed by held condition IDs.");
-            return;
-        }
-
-        foreach (JsonProperty entry in map.EnumerateObject())
-        {
-            string path = $"{at}.{name}.{entry.Name}";
-            if (rules.Find(DefinitionTypes.Condition, entry.Name, out string? problem) is not Definition condition)
-            {
-                missing(path, problem!);
-            }
-            else if (!Conditions.Contains(condition))
-            {
-                error(path, $"{condition.QualifiedId} is in {name} but not in conditions.");
-            }
-            else
-            {
-                read(condition, entry.Value, path);
-            }
-        }
-    }
-
-    private static Definition? Find(RuleSet rules, Kernel.Definitions.DefinitionType type, JsonElement value, string path, Action<string, string> error, Action<string, string> missing)
-    {
-        if (value.ValueKind != JsonValueKind.String)
-        {
-            error(path, $"Expected a {type.Name} ID.");
-            return null;
-        }
-
-        Definition? found = rules.Find(type, value.GetString()!, out string? problem);
-        if (found is null)
-        {
-            missing(path, problem!);
-        }
-
-        return found;
-    }
-
     private static void WriteMap<T>(Utf8JsonWriter writer, string name, Dictionary<Definition, T> map, Action<string, T> write)
     {
         if (map.Count == 0)
@@ -453,14 +246,6 @@ public sealed class DurableCombatantState
         foreach ((Definition key, T value) in from)
         {
             into[key] = value;
-        }
-    }
-
-    private void Drop<T>(Dictionary<Definition, T> map)
-    {
-        foreach (Definition condition in map.Keys.Where(condition => !Conditions.Contains(condition)).ToList())
-        {
-            map.Remove(condition);
         }
     }
 }

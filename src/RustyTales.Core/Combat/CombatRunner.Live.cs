@@ -1611,11 +1611,7 @@ public sealed partial class CombatRunner
             clone.AdvancementBonuses[key] = value;
         }
 
-        clone.Conditions.AddRange(source.Conditions);
-        foreach ((Definition condition, Dictionary<string, decimal> values) in source.ConditionValues)
-        {
-            clone.ConditionValues[condition] = new Dictionary<string, decimal>(values);
-        }
+        source.ActiveConditions.CopyInto(clone.ActiveConditions);
 
         foreach ((string key, int value) in source.Rolled)
         {

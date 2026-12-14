@@ -24,7 +24,7 @@ public sealed class TempleTests
         Assert.Empty(set.Diagnostics);
         var party = ShopTests.Party(modules, campaign, set);
         var condition = set.Rules!.Find(DefinitionTypes.Condition, "ill", out _)!;
-        party[1].Conditions.Add(condition);
+        party[1].ActiveConditions.Apply(condition);
         party[0].Tracks["hit_points"].Current = 0;
         party[1].Tracks["hit_points"].Current = 1;
         CampaignRunner runner = new(set.Rules, CampaignRunner.NewState(set.Rules, set.Rules.Find(DefinitionTypes.Campaign, "tale", out _)!, party, 1));

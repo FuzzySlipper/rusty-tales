@@ -370,15 +370,10 @@ internal sealed partial class TacticalWorld
                 if (pain.Condition is Definition painCond)
                 {
                     DurableCombatantState durable = hitActor.Member?.Durable ?? hitActor.Fighter!.State;
-                    if (!durable.Conditions.Contains(painCond))
-                    {
-                        durable.Conditions.Add(painCond);
-                    }
-
-                    if (pain.DurationMs is int durMs && durMs > 0)
-                    {
-                        durable.ConditionExpiryMs[painCond] = NowMs + durMs;
-                    }
+                    Conditions.ConditionExpiry? painExpiry = pain.DurationMs is int durMs && durMs > 0
+                        ? Conditions.ConditionExpiry.GameMs(NowMs + durMs)
+                        : null;
+                    durable.ActiveConditions.Apply(painCond, painExpiry);
                 }
             }
         }

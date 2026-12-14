@@ -111,11 +111,7 @@ public sealed class Resting(CampaignRunner runner)
                 .ToList();
             foreach (Definition condition in cleared)
             {
-                character.Conditions.Remove(condition);
-                character.ConditionExpiryDays.Remove(condition);
-                character.ConditionExpirySteps.Remove(condition);
-                character.ConditionRounds.Remove(condition);
-                character.ConditionValues.Remove(condition);
+                character.ActiveConditions.Remove(condition);
                 facts.Add(new SceneConditionFact(index + 1, character.Name, condition.Name, false));
             }
         }

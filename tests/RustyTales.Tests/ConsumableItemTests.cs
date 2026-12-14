@@ -91,7 +91,8 @@ public sealed class ConsumableItemTests
             List<PlayFact> used = runner.Execute($"use 1 {item.QualifiedId}", new EngineRandom(engine.Random));
             Assert.Contains(used, fact => fact is SceneConditionFact { Applied: true });
             Assert.Contains(condition, party[0].Conditions);
-            Assert.Equal(1, party[0].ConditionExpiryDays[condition]);
+            Assert.True(party[0].ActiveConditions.TryGetExpiryDays(condition, out decimal expDays1));
+            Assert.Equal(1, expDays1);
 
             List<ModuleDiagnostic> saveProblems = [];
             CampaignState restored = SaveFile.Read(
@@ -100,7 +101,8 @@ public sealed class ConsumableItemTests
                 set,
                 saveProblems)!;
             Assert.Empty(saveProblems);
-            Assert.Equal(1, restored.Party[0].ConditionExpiryDays[condition]);
+            Assert.True(restored.Party[0].ActiveConditions.TryGetExpiryDays(condition, out decimal expDays2));
+            Assert.Equal(1, expDays2);
 
             CampaignRunner resumed = new(set.Rules, restored);
             List<PlayFact> rested = resumed.Execute("forward", new EngineRandom(engine.Random));
@@ -132,19 +134,20 @@ public sealed class ConsumableItemTests
         {
             runner.Begin(new EngineRandom(engine.Random));
             Assert.Contains(runner.Execute("use 1 rules:draught", new EngineRandom(engine.Random)), fact => fact is SceneConditionFact { Applied: true });
-            Assert.Equal(1, party[0].ConditionExpiryDays[condition]);
+            Assert.True(party[0].ActiveConditions.TryGetExpiryDays(condition, out decimal expDays3));
+            Assert.Equal(1, expDays3);
 
             TempleDomain.StateOf(state.Domains).Open = temple;
             List<PlayFact> facts = runner.Execute("serve 1 1", new EngineRandom(engine.Random));
             Assert.Contains(facts, fact => fact is TextFact { Text: "A receives Cure for 1 gold." });
             Assert.DoesNotContain(condition, party[0].Conditions);
-            Assert.DoesNotContain(condition, party[0].ConditionExpiryDays.Keys);
+            Assert.False(party[0].ActiveConditions.TryGetExpiryDays(condition, out _));
 
             List<ModuleDiagnostic> problems = [];
             CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(state, set)), "temple-expiry-save.json", set, problems)!;
             Assert.Empty(problems);
             Assert.DoesNotContain(condition, restored.Party[0].Conditions);
-            Assert.DoesNotContain(condition, restored.Party[0].ConditionExpiryDays.Keys);
+            Assert.False(restored.Party[0].ActiveConditions.TryGetExpiryDays(condition, out _));
         });
     }
 
@@ -216,18 +219,19 @@ public sealed class ConsumableItemTests
         {
             runner.Begin(new EngineRandom(engine.Random));
             Assert.Contains(runner.Execute("use 1 tale:draught", new EngineRandom(engine.Random)), fact => fact is SceneConditionFact { Applied: true });
-            Assert.Equal(20, party[0].ConditionExpiryDays[condition]);
+            Assert.True(party[0].ActiveConditions.TryGetExpiryDays(condition, out decimal expDays4));
+            Assert.Equal(20, expDays4);
 
             List<PlayFact> facts = runner.Execute("forward", new EngineRandom(engine.Random));
             Assert.Contains(facts, fact => fact is FightFact);
             Assert.DoesNotContain(condition, party[0].Conditions);
-            Assert.DoesNotContain(condition, party[0].ConditionExpiryDays.Keys);
+            Assert.False(party[0].ActiveConditions.TryGetExpiryDays(condition, out _));
 
             List<ModuleDiagnostic> problems = [];
             CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(state, set)), "combat-expiry-save.json", set, problems)!;
             Assert.Empty(problems);
             Assert.DoesNotContain(condition, restored.Party[0].Conditions);
-            Assert.DoesNotContain(condition, restored.Party[0].ConditionExpiryDays.Keys);
+            Assert.False(restored.Party[0].ActiveConditions.TryGetExpiryDays(condition, out _));
         });
     }
 

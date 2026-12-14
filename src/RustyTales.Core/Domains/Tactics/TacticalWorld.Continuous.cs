@@ -780,7 +780,6 @@ internal sealed partial class TacticalWorld
                         }
                         else if (hitActor.Fighter is BodyMember bm)
                         {
-                            bm.State.DropLostConditions();
                             Definition? combat = Combat.DefeatedRule.DefaultCombat(_context.Rules);
                             fell = combat is not null
                                 ? CampaignRunner.Located(combat, "$.defeated", () => evaluator.Evaluate(_context.Rules.Expression(combat, "$.defeated"), creature, null).Boolean)

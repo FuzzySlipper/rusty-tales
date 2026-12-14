@@ -642,7 +642,7 @@ public sealed class StructuralMutationAndRosterTests
             Character c = StartingMember(rules, campaign, "Alden");
             c.Attributes["vit"] = 4;
             c.Tracks["hit_points"].Current = 0;
-            c.Conditions.Add(dead);
+            c.ActiveConditions.Apply(dead);
             CampaignState s = CampaignRunner.NewState(rules, campaign, [c], seed);
             CampaignRunner r = new(rules, s);
             r.RunEvent(temple, DeterministicRandom.Shared);
@@ -673,7 +673,7 @@ public sealed class StructuralMutationAndRosterTests
             Character lucky = StartingMember(rules, campaign, "Alden");
             lucky.Attributes["vit"] = 18;
             lucky.Tracks["hit_points"].Current = 0;
-            lucky.Conditions.Add(dead);
+            lucky.ActiveConditions.Apply(dead);
             CampaignState s = CampaignRunner.NewState(rules, campaign, [lucky], seed);
             CampaignRunner r = new(rules, s);
             r.RunEvent(temple, DeterministicRandom.Shared);

@@ -1,3 +1,4 @@
+using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Modules;
@@ -219,19 +220,9 @@ public sealed class Character
     /// <summary>The prepared copies not yet cast since the last rest that prepared spells; null when all of them are left.</summary>
     public List<Definition>? Prepared { get; set; }
 
-    public List<Definition> Conditions => Durable.Conditions;
+    public ConditionSet ActiveConditions => Durable.ActiveConditions;
 
-    /// <summary>Absolute fictional campaign days when durable conditions end, keyed on this character's conditions.</summary>
-    public Dictionary<Definition, decimal> ConditionExpiryDays => Durable.ConditionExpiryDays;
-
-    /// <summary>Absolute exploration step counts when step-timed durable conditions end, keyed on this character's conditions.</summary>
-    public Dictionary<Definition, long> ConditionExpirySteps => Durable.ConditionExpirySteps;
-
-    /// <summary>Rounds remaining for round-timed conditions held across a fight's rounds, keyed on this character's conditions.</summary>
-    public Dictionary<Definition, decimal> ConditionRounds => Durable.ConditionRounds;
-
-    /// <summary>Explicit numeric values bound when a condition was applied, keyed on this character's conditions.</summary>
-    public Dictionary<Definition, Dictionary<string, decimal>> ConditionValues => Durable.ConditionValues;
+    public IReadOnlyList<Definition> Conditions => Durable.Conditions;
 
     public Definition? Npc { get; set; }
 

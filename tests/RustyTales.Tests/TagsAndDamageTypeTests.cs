@@ -105,7 +105,7 @@ public sealed class TagsAndDamageTypeTests
         Evaluator eval = new(rules, null);
         Creature golem = new("golem");
         golem.Become(rules, ironGolem);
-        golem.Conditions.Add(stoneForm);
+        golem.ActiveConditions.Apply(stoneForm);
         // 11 physical: -2 flat DR -> 9, * 0.5 stone_form -> floor(4.5) = 4.
         Assert.Equal(4m, eval.AdjustDamage(golem, null, "physical", 11m));
 

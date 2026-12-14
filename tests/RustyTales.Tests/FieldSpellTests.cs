@@ -155,7 +155,8 @@ public sealed class FieldSpellTests
         Definition wardCondition = rules.Find(DefinitionTypes.Condition, "rules:warded", out _)!;
         Assert.Contains(wardCondition, a.Conditions);
         Assert.Contains(wardCondition, b.Conditions);
-        Assert.Equal(1, a.ConditionExpiryDays[wardCondition]);
+        Assert.True(a.ActiveConditions.TryGetExpiryDays(wardCondition, out decimal wardDays));
+        Assert.Equal(1, wardDays);
 
         // FieldSpellsOf reports remaining MP accurately (2 MP left -> recall is castable, party_ward is castable).
         IReadOnlyList<FieldSpellOffer> offers = runner.Spells.FieldSpellsOf(a);
@@ -408,10 +409,8 @@ public sealed class FieldSpellTests
         caster.Spells.Add(bloodMend);
         caster.Tracks["hp"].Current = 12;
         ally.Tracks["hp"].Current = 10;
-        caster.Conditions.Add(focused);
-        caster.ConditionExpiryDays[focused] = 5;
-        ally.Conditions.Add(focused);
-        ally.ConditionExpiryDays[focused] = 5;
+        caster.ActiveConditions.Apply(focused, RustyTales.Core.Conditions.ConditionExpiry.Days(5));
+        ally.ActiveConditions.Apply(focused, RustyTales.Core.Conditions.ConditionExpiry.Days(5));
 
         CampaignState state = CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [caster, ally], 19);
         CampaignRunner runner = new(rules, state);
@@ -423,15 +422,18 @@ public sealed class FieldSpellTests
         Assert.Equal(15, ally.Tracks["hp"].Current);
         Assert.DoesNotContain(warded, caster.Conditions);
         Assert.Contains(drained, caster.Conditions);
-        Assert.Equal(1, caster.ConditionExpiryDays[drained]);
+        Assert.True(caster.ActiveConditions.TryGetExpiryDays(drained, out decimal drainedDays));
+        Assert.Equal(1, drainedDays);
         Assert.DoesNotContain(focused, caster.Conditions);
-        Assert.False(caster.ConditionExpiryDays.ContainsKey(focused));
+        Assert.False(caster.ActiveConditions.TryGetExpiryDays(focused, out _));
 
         Assert.Contains(warded, ally.Conditions);
-        Assert.Equal(1, ally.ConditionExpiryDays[warded]);
+        Assert.True(ally.ActiveConditions.TryGetExpiryDays(warded, out decimal allyWardDays));
+        Assert.Equal(1, allyWardDays);
         Assert.DoesNotContain(drained, ally.Conditions);
         Assert.Contains(focused, ally.Conditions);
-        Assert.Equal(5, ally.ConditionExpiryDays[focused]);
+        Assert.True(ally.ActiveConditions.TryGetExpiryDays(focused, out decimal allyFocusDays));
+        Assert.Equal(5, allyFocusDays);
 
         SceneHealFact healFact = Assert.Single(distinctCast.OfType<SceneHealFact>());
         Assert.Equal(2, healFact.Member);
@@ -451,9 +453,11 @@ public sealed class FieldSpellTests
         List<PlayFact> selfCast = runner.Execute("cast 1 blood_mend 1", DeterministicRandom.Shared);
         Assert.Equal(13, caster.Tracks["hp"].Current);
         Assert.Contains(warded, caster.Conditions);
-        Assert.Equal(1, caster.ConditionExpiryDays[warded]);
+        Assert.True(caster.ActiveConditions.TryGetExpiryDays(warded, out decimal selfWardDays));
+        Assert.Equal(1, selfWardDays);
         Assert.Contains(drained, caster.Conditions);
-        Assert.Equal(1, caster.ConditionExpiryDays[drained]);
+        Assert.True(caster.ActiveConditions.TryGetExpiryDays(drained, out decimal selfDrainedDays));
+        Assert.Equal(1, selfDrainedDays);
         Assert.Equal(1, Assert.Single(selfCast.OfType<SceneHealFact>()).Member);
         Assert.Equal(1, Assert.Single(selfCast.OfType<SceneDamageFact>()).Member);
     }

@@ -172,8 +172,8 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
     /// <summary>Fled the field: out of the fight, though not felled, and back in it never.</summary>
     public bool Escaped { get; set; }
 
-    /// <summary>Rounds left for timed conditions; a condition without an entry lasts until removed.</summary>
-    public Dictionary<Definition, decimal> ConditionRounds => Creature.Durable.ConditionRounds;
+    /// <summary>Active conditions held by this combatant.</summary>
+    public Conditions.ConditionSet ActiveConditions => Creature.ActiveConditions;
 
     /// <summary>Timed conditions applied during this creature's own current turn; they start counting at its next turn's end.</summary>
     public HashSet<Definition> AppliedThisTurn { get; } = [];
