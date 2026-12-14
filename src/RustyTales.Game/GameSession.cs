@@ -897,8 +897,12 @@ internal sealed class GameSession(ModuleLibrary library)
 
     private Dictionary<string, double> SkinLayoutValues()
     {
-        return ActiveSkin is var (_, skin) && skin.Json.TryGetProperty("layout", out JsonElement layout)
-            ? layout.EnumerateObject().ToDictionary(part => part.Name, part => part.Value.GetDouble())
+        return ActiveSkin is var (_, skin)
+            && skin.Json.TryGetProperty("layout", out JsonElement layout)
+            && layout.ValueKind == JsonValueKind.Object
+            ? layout.EnumerateObject()
+                .Where(part => part.Name != "preset" && part.Value.ValueKind == JsonValueKind.Number)
+                .ToDictionary(part => part.Name, part => part.Value.GetDouble())
             : [];
     }
 

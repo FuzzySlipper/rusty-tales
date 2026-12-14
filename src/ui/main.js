@@ -19,6 +19,7 @@ import { createPortraits } from './panels/portraits.js';
 import { createMap } from './panels/map.js';
 import { createControls } from './panels/controls.js';
 import { createCombatOverlay } from './panels/combatOverlay.js';
+import { createViewmodel } from './panels/viewmodel.js';
 import { createOverlay } from './panels/overlays.js';
 import { createInventory } from './panels/inventory.js';
 import { createWorkbench } from './panels/workbench.js';
@@ -127,6 +128,7 @@ export function mountProductUi(root, context) {
     (memberId, text, kind, stagger) => portraits.spawnFloat(memberId, text, kind, stagger),
     () => portraits.clearFloats(),
   );
+  const viewmodel = createViewmodel(viewSurface);
   const unsubSelection = controls.onSelectionChange(() => combatOverlay.refresh());
   const view = element('section', { class: 'gb-panel gb-view', 'aria-label': 'View' }, viewSurface);
   const fxPreviewBadge = element('div', { class: 'gb-fx-preview-badge' });
@@ -224,6 +226,7 @@ export function mountProductUi(root, context) {
     videoSkip.hidden = !projection.video?.active;
     workbench.render(projection);
     applySkin(projection.skin);
+    frame.dataset.layoutPreset = projection.skin?.layoutPreset ?? 'classic';
     showLayout(projection.layout);
     applyUiScale(projection.uiScale);
     const fxActive = Boolean(projection.fxPreview?.active);
@@ -269,6 +272,7 @@ export function mountProductUi(root, context) {
       logRow.dataset.hasDock = hudState?.beside_log ? 'true' : 'false';
       controls.render(projection);
       combatOverlay.render(projection);
+      viewmodel.render(projection);
       overlay.render(projection, open);
       syncOverlayPause();
       if (open !== null || overlay.hasModulePanel()) {
@@ -577,6 +581,7 @@ export function mountProductUi(root, context) {
       map.dispose();
       unsubSelection();
       combatOverlay.dispose();
+      viewmodel.dispose();
       overlay.dispose();
       inventory.dispose();
       workbench.dispose();

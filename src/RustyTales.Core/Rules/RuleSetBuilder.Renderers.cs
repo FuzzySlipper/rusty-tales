@@ -59,6 +59,36 @@ public sealed partial class RuleSetBuilder
         }
 
         int views = viewsJson.GetInt32();
+        int storedViews = views;
+        bool hasViewFrames = figure.TryGetProperty("view_frames", out JsonElement vfJson);
+        if (hasViewFrames)
+        {
+            storedViews = vfJson.GetInt32();
+            if (storedViews < 1 || storedViews > views)
+            {
+                Error(asset, "asset.figure", "$.figure.view_frames", $"view_frames ({storedViews}) must be from 1 to views ({views}).");
+                return;
+            }
+        }
+
+        bool hasMirror = figure.TryGetProperty("mirror", out JsonElement mirrorJson);
+        if (hasMirror)
+        {
+            foreach (JsonProperty entry in mirrorJson.EnumerateObject())
+            {
+                if (!int.TryParse(entry.Name, out int targetView) || targetView < 0 || targetView >= views)
+                {
+                    Error(asset, "asset.figure", $"$.figure.mirror.{entry.Name}", $"Mirror key '{entry.Name}' must be a view index from 0 to {views - 1}.");
+                }
+
+                int sourceView = entry.Value.GetInt32();
+                if (sourceView < 0 || sourceView >= storedViews)
+                {
+                    Error(asset, "asset.figure", $"$.figure.mirror.{entry.Name}", $"Mirrored source view {sourceView} must be from 0 to {storedViews - 1}.");
+                }
+            }
+        }
+
         if (asset.Json.TryGetProperty("vdtm", out _))
         {
             Error(asset, "asset.figure", "$.vdtm", "A directional_stills sheet draws its own views; it names no VDTM puppet.");
@@ -72,25 +102,37 @@ public sealed partial class RuleSetBuilder
         int frames = asset.Json.TryGetProperty("frame_count", out JsonElement count)
             ? count.GetInt32()
             : image.Width / frameSize[0].GetInt32() * (image.Height / frameSize[1].GetInt32());
-        if (frames < views || frames % views != 0)
+
+        bool hasNonDirectional = asset.Json.TryGetProperty("animations", out JsonElement animations)
+            && animations.EnumerateObject().Any(a => a.Value.TryGetProperty("directional", out JsonElement dirEl) && dirEl.ValueKind == JsonValueKind.False);
+
+        if (frames < storedViews || (!hasNonDirectional && !hasMirror && !hasViewFrames && frames % storedViews != 0))
         {
-            Error(asset, "asset.figure", "$.figure.views", $"The sheet has {frames} frames, which isn't a whole number of poses of {views} views each.");
+            Error(asset, "asset.figure", "$.figure.views", $"The sheet has {frames} frames, which isn't a whole number of poses of {storedViews} views each.");
             return;
         }
 
-        if (asset.Json.TryGetProperty("animations", out JsonElement animations))
+        if (asset.Json.TryGetProperty("animations", out animations))
         {
-            int poses = frames / views;
+            int poses = frames / storedViews;
             foreach (JsonProperty animation in animations.EnumerateObject())
             {
+                bool directional = !animation.Value.TryGetProperty("directional", out JsonElement dirEl) || dirEl.GetBoolean();
                 JsonElement played = animation.Value.GetProperty("frames");
                 int index = 0;
                 foreach (JsonElement poseEl in played.EnumerateArray())
                 {
                     int pose = poseEl.GetInt32();
-                    if (pose < 0 || (pose + 1) * views > frames)
+                    if (directional)
                     {
-                        Error(asset, "asset.figure", $"$.animations.{animation.Name}.frames[{index}]", $"Pose {pose} isn't in the directional_stills sheet; poses are 0 to {poses - 1} ({frames} frames across {views} views each).");
+                        if (pose < 0 || (pose + 1) * storedViews > frames)
+                        {
+                            Error(asset, "asset.figure", $"$.animations.{animation.Name}.frames[{index}]", $"Pose {pose} isn't in the directional_stills sheet; poses are 0 to {poses - 1} ({frames} frames across {storedViews} views each).");
+                        }
+                    }
+                    else if (pose < 0 || pose >= frames)
+                    {
+                        Error(asset, "asset.figure", $"$.animations.{animation.Name}.frames[{index}]", $"Frame {pose} isn't in the sheet; frames are 0 to {frames - 1}.");
                     }
 
                     index++;

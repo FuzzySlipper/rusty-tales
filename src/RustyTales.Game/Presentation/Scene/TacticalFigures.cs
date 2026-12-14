@@ -122,10 +122,34 @@ public sealed class TacticalFigures : IDisposable
         SlotLayout layout = SlotLayout.For(rules, setup.Area, runner.State.Campaign);
         string? partyBody = setup.Party?.Id;
         long nowMs = runner.State.Clock.ElapsedMs;
+        SortedSet<string>? defeatedIds = state.Defeated.GetValueOrDefault(areaId);
         foreach ((string id, Drawn drawn) in _bodies.ToList())
         {
             if (!bodies.ContainsKey(id))
             {
+                if (defeatedIds is not null && defeatedIds.Contains(id))
+                {
+                    if (!drawn.Dead)
+                    {
+                        string? deathClip = drawn.Figure.HasAnimation("death") ? "death"
+                            : drawn.Figure.HasAnimation("die") ? "die"
+                            : null;
+                        if (deathClip is not null)
+                        {
+                            drawn.Dead = true;
+                            drawn.Standing = null;
+                            drawn.MotionKey = null;
+                            CancelBodyLunges(id);
+                            drawn.Figure.Play(deathClip, loop: false);
+                            continue;
+                        }
+                    }
+                    else
+                    {
+                        continue;
+                    }
+                }
+
                 drawn.Figure.Retire(_retired);
                 _bodies.Remove(id);
                 CancelBodyLunges(id);
@@ -162,6 +186,12 @@ public sealed class TacticalFigures : IDisposable
                 : body.Motion is BodyMotion motion
                     ? Place(layout, motion.X, motion.Y, motion.Slots, motion.Facing, groundAt)
                     : PoseOf(body.Pose);
+            bool movedContinuous = body.HasWorldPose
+                && drawn.HasLastGround
+                && Vector3.DistanceSquared(shown.Ground, drawn.LastGround) > 1e-6f;
+            drawn.MovedThisShow = movedContinuous;
+            drawn.LastGround = shown.Ground;
+            drawn.HasLastGround = true;
             drawn.Facing = new Vector3(MathF.Sin(shown.Yaw), 0f, MathF.Cos(shown.Yaw));
             drawn.Figure.Place(new FigurePose(shown.Ground, shown.Yaw, FaceRight(drawn.Figure, shown.Yaw)));
         }
@@ -201,6 +231,19 @@ public sealed class TacticalFigures : IDisposable
                     FinishAction(done.Body, done.Actor);
                     break;
                 case BodyHitFact hit when hit.Area == areaId:
+                    if (_bodies.TryGetValue(hit.Struck, out Drawn? struckDrawn) && !struckDrawn.Dead)
+                    {
+                        string? painClip = struckDrawn.Figure.HasAnimation("pain") ? "pain"
+                            : struckDrawn.Figure.HasAnimation("hit") ? "hit"
+                            : null;
+                        if (painClip is not null)
+                        {
+                            struckDrawn.PainUntilMs = nowMs + 300;
+                            struckDrawn.Standing = null;
+                            struckDrawn.Figure.Play(painClip, loop: false);
+                        }
+                    }
+
                     PlayHit(scene, hit, new Vector3(hit.X + 0.5f, groundAt(hit.X + 0.5f, hit.Y + 0.5f), hit.Y + 0.5f), hit.Struck == partyBody ? eye + (look * 0.45f) : null);
                     break;
             }
@@ -236,9 +279,23 @@ public sealed class TacticalFigures : IDisposable
             }
 
             bool acting = body.Actors.Values.Any(actor => actor.Action is not null);
-            if (!acting)
+            bool pained = nowMs < drawn.PainUntilMs
+                || (body.Members is not null && body.Members.Values.Any(m =>
+                    m.State.Conditions.Any(c => c.Id is "pained" or "pain")));
+            if (pained && !acting && !drawn.Dead)
             {
-                bool walking = body.Motion is { Kind: not "turn" } && drawn.Figure.HasAnimation("walk");
+                string? painClip = drawn.Figure.HasAnimation("pain") ? "pain"
+                    : drawn.Figure.HasAnimation("hit") ? "hit"
+                    : null;
+                if (painClip is not null && drawn.Standing != painClip)
+                {
+                    drawn.Standing = painClip;
+                    drawn.Figure.Play(painClip, loop: false);
+                }
+            }
+            else if (!acting && !drawn.Dead)
+            {
+                bool walking = (body.Motion is { Kind: not "turn" } || drawn.MovedThisShow) && drawn.Figure.HasAnimation("walk");
                 drawn.Stand(walking ? "walk" : "idle");
             }
         }
@@ -511,7 +568,10 @@ public sealed class TacticalFigures : IDisposable
         if (drawn is not null)
         {
             string local = phase.Action[(phase.Action.IndexOf(':') + 1)..];
-            string clip = drawn.Figure.HasAnimation($"{local}.{phase.Phase}") ? $"{local}.{phase.Phase}" : phase.Phase;
+            string clip = drawn.Figure.HasAnimation($"{local}.{phase.Phase}") ? $"{local}.{phase.Phase}"
+                : drawn.Figure.HasAnimation(phase.Phase) ? phase.Phase
+                : (phase.Phase is "windup" or "commit" or "effect") && drawn.Figure.HasAnimation("attack") ? "attack"
+                : phase.Phase;
             drawn.Figure.PlayTimed(clip, seconds, elapsed);
             drawn.Standing = null;
         }
@@ -662,6 +722,19 @@ public sealed class TacticalFigures : IDisposable
 
         /// <summary>Which way the body faces as a flat unit vector, where it stands now (flat figures don't turn their placement).</summary>
         public Vector3 Facing { get; set; } = Vector3.UnitZ;
+
+        /// <summary>Last world position shown, used to drive continuous 3D walk animation.</summary>
+        public Vector3 LastGround { get; set; }
+
+        public bool HasLastGround { get; set; }
+
+        public bool MovedThisShow { get; set; }
+
+        /// <summary>Whether this figure is playing/holding its death clip as a defeated corpse.</summary>
+        public bool Dead { get; set; }
+
+        /// <summary>Clock ms until which a hit-triggered pain recoil clip holds before returning to idle/walk.</summary>
+        public long PainUntilMs { get; set; }
     }
 
     /// <summary>A tween to start after the publish: a move from <paramref name="From"/> to <paramref name="To"/>, or a lunge layered over it by the action <paramref name="Owner"/>.</summary>

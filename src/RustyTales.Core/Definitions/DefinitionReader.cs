@@ -533,6 +533,26 @@ public static partial class DefinitionReader
 
                     Error("definition.field-value", path, $"Expected {yawKind.Describe()}, but this is {Show(value)}.");
                     break;
+                case SkinLayoutFieldKind skinLayout:
+                    if (value.ValueKind == JsonValueKind.String)
+                    {
+                        string preset = value.GetString()!;
+                        if (!SkinLayout.Presets.Contains(preset, StringComparer.Ordinal))
+                        {
+                            Error("definition.field-value", path, $"'{preset}' is not a skin layout preset; presets are {string.Join(", ", SkinLayout.Presets)}.");
+                        }
+
+                        break;
+                    }
+
+                    if (value.ValueKind == JsonValueKind.Object)
+                    {
+                        ReadObject(value, skinLayout.ObjectShape.Fields, path, "a layout");
+                        break;
+                    }
+
+                    Error("definition.field-type", path, $"Expected {skinLayout.Describe()}, but this is {Show(value)}.");
+                    break;
                 case MemberSelectorKind selector:
                     if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _))
                     {

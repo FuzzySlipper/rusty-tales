@@ -75,7 +75,9 @@ public static partial class DefinitionTypes
     [
         new("kind", new TextKind(), true, "The figure renderer that draws the asset: \"rigged_glb\" for a model, \"directional_stills\" for a sheet of views, or a kind a native domain registers (`tales schema renderers`)."),
         new("height", new NumberKind(), false, "A model: how tall the figure stands, in cells, from the model's lowest point to its highest; the model is scaled to it. Required for a model; a sheet stands its own \"height\"."),
-        new("views", new IntegerKind(), false, "directional_stills: how many views of the figure the sheet holds, evenly around it (1, 2, 4, 8 or 16). Frame p * views + v is pose p seen from view v: view 0 from in front, then each a turn of 360 / views degrees clockwise (from above) around the figure, so of 8, view 2 is its right side, 4 its back and 6 its left."),
+        new("views", new IntegerKind(), false, "directional_stills: how many views of the figure the sheet holds, evenly around it (1, 2, 4, 8 or 16). Frame p * view_frames + v is pose p seen from view v: view 0 from in front, then each a turn of 360 / views degrees clockwise (from above) around the figure, so of 8, view 2 is its right side, 4 its back and 6 its left."),
+        new("view_frames", new IntegerKind(), false, "directional_stills: optional number of unique stored views per pose when symmetric angles are mirrored (for example 5 unique views for an 8-angle Doom-style sheet with mirror { \"5\": 3, \"6\": 2, \"7\": 1 }). Defaults to \"views\"."),
+        new("mirror", new MapKind(new TextKind(), new IntegerKind()), false, "directional_stills: optional map from view index (as string, e.g. \"5\", \"6\", \"7\") to a source view index rendered horizontally mirrored (for symmetric Doom-style sprite sheets)."),
         new("facing", new NumberKind(), false, "Degrees about +Y that turn the model to look along +Z (glTF's forward). Defaults to 0; 180 for a model authored looking along -Z."),
         new("clips", new MapKind(new TextKind(), new ObjectKind(
         [
@@ -114,6 +116,7 @@ public static partial class DefinitionTypes
                 new("frames", new ListKind(new IntegerKind()), true, "Frame numbers in play order, counting from 0."),
                 new("fps", new NumberKind(), true, "Frames per second."),
                 new("loop", new BooleanKind(), false, "Repeat (true, the default) or play once and hold the last frame."),
+                new("directional", new BooleanKind(), false, "directional_stills only: whether frame numbers are pose indices expanded across all views (true, the default) or raw atlas frame indices shown identically from every angle (false, ideal for death/explosion clips)."),
                 new("clip", new TextKind(), false, "With a \"puppet\" or \"vdtm\": the clip this animation plays, when its name differs (a \"hit\" animation baked from the clip \"recoil\")."),
             ])), false, "sheet only: named animations such as idle, walk, attack, hit or die. A picture plays the first; a figure picks by name. Without any, it shows frame 0."),
             new("faces", new EnumKind(["left", "right"]), false, "sheet only: which way the art faces; the renderer flips it to face the other way. A figure needs it."),
@@ -1128,9 +1131,11 @@ public static partial class DefinitionTypes
             new("reticle", new ReferenceKind("asset", "picture"), false, "Optional themeable targeting reticle graphic overlaid on combat targets."),
             new("cursor", new ReferenceKind("asset", "picture"), false, "Optional themeable tactical tile cursor / AoE highlight graphic."),
             new("marker", new ReferenceKind("asset", "picture"), false, "Optional themeable minimap / compass marker graphic."),
-            new("layout", new ObjectKind(SkinLayout.Parts.Select(part => new Field(
-                part.Name, new NumberKind(), false, $"{part.Description}; {part.Minimum} to {part.Maximum}, {part.Default} when left out.")).ToList()), false,
-                "The panels' proportions for this skin; any left out keep the Game's own. The player's own layout overrides them."),
+            new("layout", new SkinLayoutFieldKind(new ObjectKind(SkinLayout.Parts.Select(part => new Field(
+                part.Name, new NumberKind(), false, $"{part.Description}; {part.Minimum} to {part.Maximum}, {part.Default} when left out."))
+                .Append(new Field("preset", new EnumKind(SkinLayout.Presets), false, "UI layout preset: \"classic\" (default Gold Box framed panels) or \"full_viewport\" (full-screen 3D viewport with compact bottom FPS status bar and modal overlays)."))
+                .ToList())), false,
+                "The panels' layout preset (\"classic\" or \"full_viewport\") or proportions object (with optional \"preset\"). Any proportions left out keep the Game's own; the player's own layout overrides them."),
             new("sounds", SkinSoundsFieldKind, false, "Optional UI sound cues (click, menu_open, menu_close, buy, sell, page_turn, refuse) played on the UI audio bus while this skin is active."),
         ],
         """

@@ -1,0 +1,147 @@
+import { element } from '../dom.js';
+
+/**
+ * First-person weapon viewmodel and FPS reticle mounted inside `.gb-view-surface`.
+ * Non-interactive (`pointer-events: none`); reads `projection.viewmodel` and `projection.camera`.
+ */
+export function createViewmodel(viewSurface) {
+  const sprite = element('div', { class: 'gb-viewmodel-sprite', hidden: true });
+  const flash = element('div', { class: 'gb-viewmodel-flash', hidden: true });
+  const rig = element('div', { class: 'gb-viewmodel-rig' }, flash, sprite);
+  const reticle = element('div', { class: 'gb-fps-reticle', 'aria-hidden': 'true', hidden: true });
+  const layer = element('div', { class: 'gb-viewmodel-layer', 'aria-hidden': 'true' }, reticle, rig);
+  viewSurface.append(layer);
+
+  let lastItemId = null;
+  let lastClip = null;
+  let clipStartedAt = performance.now();
+  let currentVm = null;
+  let rafId = 0;
+
+  const paintSheet = (el, pic, frameIndex) => {
+    if (!pic || !pic.url) {
+      el.hidden = true;
+      return;
+    }
+
+    el.hidden = false;
+    el.style.imageRendering = pic.sampling === 'linear' ? 'auto' : 'pixelated';
+    const frameW = pic.frame?.[0] ?? pic.width;
+    const frameH = pic.frame?.[1] ?? pic.height;
+    const cols = Math.max(1, Math.floor(pic.width / Math.max(1, frameW)));
+    const rows = Math.max(1, Math.floor(pic.height / Math.max(1, frameH)));
+    const idx = Math.max(0, frameIndex | 0);
+    const col = idx % cols;
+    const row = Math.floor(idx / cols) % rows;
+    el.style.aspectRatio = `${frameW} / ${frameH}`;
+    el.style.backgroundImage = `url("${pic.url}")`;
+    el.style.backgroundSize = `${cols * 100}% ${rows * 100}%`;
+    const posX = cols > 1 ? (col / (cols - 1)) * 100 : 0;
+    const posY = rows > 1 ? (row / (rows - 1)) * 100 : 0;
+    el.style.backgroundPosition = `${posX}% ${posY}%`;
+  };
+
+  const frameFor = (vm, now) => {
+    const anims = vm.sheet?.animations;
+    const clip = (anims && vm.clip && anims[vm.clip]) ? anims[vm.clip] : vm.sheet?.animation;
+    const frames = clip?.frames;
+    if (!Array.isArray(frames) || frames.length === 0) {
+      return 0;
+    }
+    if (frames.length === 1) {
+      return frames[0];
+    }
+
+    if (vm.phase && vm.phase !== 'idle' && vm.phaseDurationMs > 0) {
+      const frac = Math.min(0.9999, Math.max(0, (vm.phaseElapsedMs ?? 0) / vm.phaseDurationMs));
+      return frames[Math.floor(frac * frames.length)];
+    }
+
+    const fps = Number(clip.fps) > 0 ? Number(clip.fps) : 6;
+    const elapsedSec = Math.max(0, (now - clipStartedAt) / 1000);
+    const step = Math.floor(elapsedSec * fps);
+    return clip.loop !== false
+      ? frames[step % frames.length]
+      : frames[Math.min(step, frames.length - 1)];
+  };
+
+  const tick = (now) => {
+    if (currentVm) {
+      paintSheet(sprite, currentVm.sheet, frameFor(currentVm, now));
+      const showFlash = Boolean(currentVm.muzzleFlash) && (currentVm.phase === 'effect' || currentVm.clip === 'fire');
+      if (showFlash) {
+        paintSheet(flash, currentVm.muzzleFlash, 0);
+      } else {
+        flash.hidden = true;
+      }
+      rafId = window.requestAnimationFrame(tick);
+    } else {
+      rafId = 0;
+    }
+  };
+
+  const render = (view) => {
+    const playing = view?.screen === 'play';
+    const isFps = playing && view?.camera?.controls === 'fps';
+    reticle.hidden = !isFps;
+
+    const vm = playing ? view?.viewmodel ?? null : null;
+    if (!vm || !vm.sheet?.url) {
+      currentVm = null;
+      sprite.hidden = true;
+      flash.hidden = true;
+      rig.classList.remove('is-moving', 'is-raising');
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      lastItemId = null;
+      lastClip = null;
+      return;
+    }
+
+    const itemChanged = vm.itemId !== lastItemId;
+    const clipChanged = vm.clip !== lastClip;
+    if (itemChanged || clipChanged) {
+      clipStartedAt = performance.now();
+    }
+    if (itemChanged) {
+      rig.classList.remove('is-raising');
+      void rig.offsetWidth;
+      rig.classList.add('is-raising');
+    }
+    lastItemId = vm.itemId;
+    lastClip = vm.clip;
+    currentVm = vm;
+
+    const scale = Number(vm.scale ?? 1);
+    const bob = Number(vm.bobAmplitude ?? 1);
+    const offsetY = Number(vm.offsetY ?? 0);
+    rig.style.setProperty('--gb-vm-scale', String(scale));
+    rig.style.setProperty('--gb-vm-bob', String(bob));
+    rig.style.setProperty('--gb-vm-offset-y', `${offsetY}%`);
+    rig.classList.toggle('is-moving', Boolean(vm.moving) && bob > 0);
+
+    paintSheet(sprite, vm.sheet, frameFor(vm, performance.now()));
+    const showFlash = Boolean(vm.muzzleFlash) && (vm.phase === 'effect' || vm.clip === 'fire');
+    if (showFlash) {
+      paintSheet(flash, vm.muzzleFlash, 0);
+    } else {
+      flash.hidden = true;
+    }
+
+    if (!rafId) {
+      rafId = window.requestAnimationFrame(tick);
+    }
+  };
+
+  const dispose = () => {
+    if (rafId) {
+      window.cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    layer.remove();
+  };
+
+  return { render, dispose };
+}

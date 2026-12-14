@@ -342,9 +342,11 @@ public sealed partial class RuleSetBuilder
             }
         }
 
-        if (skin.Json.TryGetProperty("layout", out JsonElement layout))
+        if (skin.Json.TryGetProperty("layout", out JsonElement layout) && layout.ValueKind == JsonValueKind.Object)
         {
-            Dictionary<string, double> values = layout.EnumerateObject().ToDictionary(part => part.Name, part => part.Value.GetDouble());
+            Dictionary<string, double> values = layout.EnumerateObject()
+                .Where(part => part.Name != "preset" && part.Value.ValueKind == JsonValueKind.Number)
+                .ToDictionary(part => part.Name, part => part.Value.GetDouble());
             foreach ((string part, string problem) in SkinLayout.Problems(values))
             {
                 Error(skin, "skin.layout", $"$.layout.{part}", problem);

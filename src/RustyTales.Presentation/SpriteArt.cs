@@ -19,6 +19,7 @@ public sealed class SpriteArt : IDisposable
     private readonly IGraphicsService _graphics;
     private readonly Dictionary<string, (SpritePlaybackFrame[] Frames, bool Loop)> _animations = [];
     private readonly Dictionary<string, string> _clips = [];
+    private readonly Dictionary<string, bool> _directional = [];
     private readonly UvRect[] _frameRects;
     private readonly Material? _litMaterial;
     private readonly Dictionary<(int Frame, bool Mirrored), (MeshResource Mesh, Appearance Appearance)> _litQuads = [];
@@ -180,8 +181,10 @@ public sealed class SpriteArt : IDisposable
                     .Select(frame => new SpritePlaybackFrame((uint)frame.GetInt32(), seconds))
                     .ToArray();
                 bool loop = !animation.Value.TryGetProperty("loop", out JsonElement repeat) || repeat.GetBoolean();
+                bool directional = !animation.Value.TryGetProperty("directional", out JsonElement dirEl) || dirEl.GetBoolean();
                 art._animations[animation.Name] = (played, loop);
                 art._clips[animation.Name] = animation.Value.TryGetProperty("clip", out JsonElement clip) ? clip.GetString()! : animation.Name;
+                art._directional[animation.Name] = directional;
             }
         }
 
@@ -349,6 +352,9 @@ public sealed class SpriteArt : IDisposable
 
     /// <summary>The puppet clip <paramref name="animation"/> plays: its "clip", or a clip of the same name.</summary>
     public string ClipOf(string animation) => _clips.GetValueOrDefault(animation, animation);
+
+    /// <summary>Whether <paramref name="animation"/> expands pose indices across directional views (true by default; false for view-invariant clips such as death).</summary>
+    public bool IsDirectional(string animation) => _directional.GetValueOrDefault(animation, true);
 
     /// <summary>Whether <paramref name="animation"/> repeats; an animation the sheet doesn't have loops.</summary>
     public bool Loops(string animation) => !_animations.TryGetValue(animation, out (SpritePlaybackFrame[] Frames, bool Loop) played) || played.Loop;

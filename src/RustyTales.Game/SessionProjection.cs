@@ -277,6 +277,7 @@ internal static partial class SessionProjection
                 ["mouseSensitivity"] = ContinuousAreaConfig.ResolveMouseSensitivity(state.Campaign),
                 ["invertY"] = ContinuousAreaConfig.ResolveInvertY(state.Campaign),
             };
+            projection["viewmodel"] = Viewmodel(runner, state, imageUrl);
             projection["floorItems"] = new JsonArray(runner.Puzzles.FloorItemsInArea(state.Area)
                 .Where(stack => !runner.Grid.IsDarkAtParty()
                     && runner.Lighting.IsCellVisible(stack.X, stack.Y, lighting)
@@ -1662,7 +1663,151 @@ internal static partial class SessionProjection
             ["reticle"] = Whole("reticle"),
             ["cursor"] = Whole("cursor"),
             ["marker"] = Whole("marker"),
+            ["layoutPreset"] = SkinLayout.ResolvePreset(skin),
             ["hasSounds"] = skin.Json.TryGetProperty("sounds", out _),
+        };
+    }
+
+    /// <summary>First-person held-weapon viewmodel projected from the party leader's active equipped item and running tactical action.</summary>
+    private static JsonObject? Viewmodel(CampaignRunner runner, CampaignState state, Func<Definition, string?> imageUrl)
+    {
+        RuleSet rules = runner.Rules;
+        Character? leader = state.Party.FirstOrDefault();
+        if (leader is null)
+        {
+            return null;
+        }
+
+        ItemCopy? equipped = leader.Equipment.Copies.FirstOrDefault(copy =>
+                copy.Item.Json.TryGetProperty("viewmodel", out _)
+                && copy.Item.Json.TryGetProperty("kind", out JsonElement k)
+                && string.Equals(k.GetString(), "weapon", StringComparison.Ordinal))
+            ?? leader.Equipment.Copies.FirstOrDefault(copy => copy.Item.Json.TryGetProperty("viewmodel", out _));
+        if (equipped is null || !equipped.Item.Json.TryGetProperty("viewmodel", out JsonElement vm))
+        {
+            return null;
+        }
+
+        Definition? sheetAsset = rules.TryReference(equipped.Item, "$.viewmodel.sheet");
+        if (sheetAsset is null || Picture(rules, sheetAsset, imageUrl) is not JsonObject sheetPic)
+        {
+            return null;
+        }
+
+        // Attach every named animation from the sheet so the UI can play idle/windup/fire/reload/raise.
+        JsonObject allAnims = [];
+        if (rules.PictureStill(sheetAsset) is Definition still
+            && still.Json.TryGetProperty("animations", out JsonElement animationsEl)
+            && animationsEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty anim in animationsEl.EnumerateObject())
+            {
+                allAnims[anim.Name] = new JsonObject
+                {
+                    ["frames"] = new JsonArray(anim.Value.GetProperty("frames").EnumerateArray().Select(f => (JsonNode)f.GetInt32()).ToArray()),
+                    ["fps"] = anim.Value.GetProperty("fps").GetDouble(),
+                    ["loop"] = !anim.Value.TryGetProperty("loop", out JsonElement rep) || rep.GetBoolean(),
+                };
+            }
+        }
+
+        sheetPic["animations"] = allAnims;
+
+        JsonObject? muzzleFlash = rules.TryReference(equipped.Item, "$.viewmodel.muzzle_flash") is Definition flashAsset
+            ? Picture(rules, flashAsset, imageUrl)
+            : null;
+
+        Dictionary<string, string> clipMap = new(StringComparer.Ordinal);
+        if (vm.TryGetProperty("clips", out JsonElement clipsEl) && clipsEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty entry in clipsEl.EnumerateObject())
+            {
+                if (entry.Value.GetString() is string target && !string.IsNullOrWhiteSpace(target))
+                {
+                    clipMap[entry.Name] = target;
+                }
+            }
+        }
+
+        string phase = "idle";
+        string? actionId = null;
+        long phaseElapsedMs = 0;
+        long phaseDurationMs = 0;
+        bool bodyMoving = false;
+        if (TacticsDomain.Find(state.Domains) is TacticsState tactics
+            && tactics.Areas.TryGetValue(state.Area.QualifiedId, out SortedDictionary<string, TacticalBody>? bodies)
+            && TacticsArea.Find(rules, state.Area.QualifiedId) is TacticsArea setup
+            && setup.Party is BodyPlacement partyPlacement
+            && bodies.TryGetValue(partyPlacement.Id, out TacticalBody? partyBody))
+        {
+            bodyMoving = partyBody.Motion is { Kind: not "turn" };
+            RunningAction? running = partyBody.Actors.Values.Select(a => a.Action).FirstOrDefault(a => a is not null);
+            if (running is not null)
+            {
+                phase = running.PhaseName;
+                actionId = running.Action;
+                phaseElapsedMs = Math.Max(0, state.Clock.ElapsedMs - running.PhaseStartMs);
+                phaseDurationMs = running.Phase >= 0 && running.Phase < running.Durations.Count ? running.Durations[running.Phase] : 0;
+            }
+        }
+
+        bool moving = bodyMoving || runner.HeldInputs.Any(h => h is "forward" or "back" or "strafe_left" or "strafe_right" or "strafe-left" or "strafe-right");
+
+        string ResolveClip(string stateName)
+        {
+            if (clipMap.TryGetValue(stateName, out string? mapped) && allAnims.ContainsKey(mapped))
+            {
+                return mapped;
+            }
+
+            if (allAnims.ContainsKey(stateName))
+            {
+                return stateName;
+            }
+
+            string[] fallbacks = stateName switch
+            {
+                "effect" => ["fire", "attack", "idle"],
+                "commit" => ["fire", "windup", "idle"],
+                "windup" => ["windup", "fire", "idle"],
+                "recovery" => ["reload", "recovery", "idle"],
+                _ => ["idle"],
+            };
+            foreach (string candidate in fallbacks)
+            {
+                if (clipMap.TryGetValue(candidate, out string? mappedFallback) && allAnims.ContainsKey(mappedFallback))
+                {
+                    return mappedFallback;
+                }
+
+                if (allAnims.ContainsKey(candidate))
+                {
+                    return candidate;
+                }
+            }
+
+            return allAnims.Select(kv => kv.Key).FirstOrDefault() ?? "idle";
+        }
+
+        double scale = vm.TryGetProperty("scale", out JsonElement scaleEl) ? Math.Clamp(scaleEl.GetDouble(), 0.25, 3.0) : 1.0;
+        double bobAmplitude = vm.TryGetProperty("bob_amplitude", out JsonElement bobEl) ? Math.Clamp(bobEl.GetDouble(), 0.0, 3.0) : 1.0;
+        double offsetY = vm.TryGetProperty("offset_y", out JsonElement offEl) ? Math.Clamp(offEl.GetDouble(), -50.0, 50.0) : 0.0;
+
+        return new JsonObject
+        {
+            ["itemId"] = equipped.Item.QualifiedId,
+            ["itemName"] = equipped.DisplayName,
+            ["sheet"] = sheetPic,
+            ["muzzleFlash"] = muzzleFlash,
+            ["phase"] = phase,
+            ["actionId"] = actionId,
+            ["clip"] = ResolveClip(phase),
+            ["phaseElapsedMs"] = phaseElapsedMs,
+            ["phaseDurationMs"] = phaseDurationMs,
+            ["moving"] = moving,
+            ["scale"] = scale,
+            ["bobAmplitude"] = bobAmplitude,
+            ["offsetY"] = offsetY,
         };
     }
 

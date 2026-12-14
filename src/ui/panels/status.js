@@ -14,11 +14,21 @@ export function createStatus(ui, send) {
     title: 'Pause or resume the real-time clock (Space)',
     hidden: '',
   });
+  const sheetBtn = button('Sheet', () => ui.toggle({ kind: 'member', index: 0 }), {
+    class: 'gb-status-menu',
+    title: 'Open Character Sheet',
+    hidden: '',
+  });
+  const bagBtn = button('Bag', () => send?.({ action: 'inventory', member: 0 }), {
+    class: 'gb-status-menu',
+    title: 'Open Inventory',
+    hidden: '',
+  });
   const menu = button('≡ Menu', () => ui.toggle({ kind: 'menu' }), {
     class: 'gb-status-menu',
     title: 'Save, Workbench, quit, skin and layout',
   });
-  const topRow = element('div', { class: 'gb-status-row' }, compass, where, clockBtn, menu);
+  const topRow = element('div', { class: 'gb-status-row' }, compass, where, clockBtn, sheetBtn, bagBtn, menu);
 
   const meta = element('span', { class: 'gb-muted gb-status-day' });
   const topHud = element('div', { class: 'gb-status-hud', hidden: '' });
@@ -67,8 +77,12 @@ export function createStatus(ui, send) {
     meta.textContent = metaText;
     meta.hidden = !metaText;
 
+    const fullViewport = view.screen === 'play' && view.skin?.layoutPreset === 'full_viewport';
+    sheetBtn.hidden = !fullViewport || !(view.party?.length > 0);
+    bagBtn.hidden = !fullViewport || !(view.party?.length > 0);
+
     const hudItems = view.screen === 'play'
-      ? (view.hud ?? []).filter((entry) => entry.slot === 'top')
+      ? (view.hud ?? []).filter((entry) => entry.slot === 'top' || (fullViewport && entry.slot === 'context'))
       : [];
     const hudKey = JSON.stringify(hudItems);
     if (hudKey !== shownTopHud) {

@@ -67,6 +67,101 @@ export const BASE_LOOK = `
   grid-template-rows: auto var(--gb-main-rows) auto auto;
   grid-template-areas: "status" "view" "log" "controls" "portraits";
 }
+/* Full-viewport FPS HUD preset: full-screen 3D viewport with compact bottom status strip; modals stay full-stage. */
+.gb-frame[data-screen="play"][data-layout-preset="full_viewport"] {
+  padding: 0;
+  gap: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas: "view" "status";
+}
+.gb-frame[data-screen="play"][data-layout-preset="full_viewport"] .gb-view {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.gb-frame[data-screen="play"][data-layout-preset="full_viewport"] .gb-log-row,
+.gb-frame[data-screen="play"][data-layout-preset="full_viewport"] .gb-side {
+  display: none;
+}
+.gb-frame[data-screen="play"][data-layout-preset="full_viewport"] .gb-status {
+  grid-area: status;
+  border-radius: 0;
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+  padding: .35em .8em;
+}
+.gb-frame[data-screen="play"][data-layout-preset="full_viewport"] .gb-overlay,
+.gb-frame[data-screen="play"][data-layout-preset="full_viewport"] .gb-inventory {
+  grid-area: 1 / 1 / 3 / 2;
+  margin: .8em;
+}
+/* First-person weapon viewmodel & FPS reticle inside the 3D viewport surface. */
+.gb-viewmodel-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 3;
+}
+.gb-fps-reticle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  transform: translate(-50%, -50%);
+}
+.gb-fps-reticle::before,
+.gb-fps-reticle::after {
+  content: "";
+  position: absolute;
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.9);
+}
+.gb-fps-reticle::before { left: 6px; top: 0; width: 2px; height: 14px; }
+.gb-fps-reticle::after { left: 0; top: 6px; width: 14px; height: 2px; }
+.gb-viewmodel-rig {
+  --gb-vm-scale: 1;
+  --gb-vm-bob: 1;
+  --gb-vm-offset-y: 0%;
+  position: absolute;
+  left: 50%;
+  bottom: var(--gb-vm-offset-y);
+  height: calc(44% * var(--gb-vm-scale));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.gb-viewmodel-rig.is-moving {
+  animation: gb-vm-bob 0.65s ease-in-out infinite;
+}
+.gb-viewmodel-rig.is-raising {
+  animation: gb-vm-raise 0.22s ease-out 1;
+}
+.gb-viewmodel-sprite {
+  height: 100%;
+  background-repeat: no-repeat;
+}
+.gb-viewmodel-flash {
+  position: absolute;
+  bottom: 42%;
+  height: 55%;
+  background-repeat: no-repeat;
+  filter: brightness(1.35) drop-shadow(0 0 12px rgba(255, 210, 90, 0.85));
+}
+@keyframes gb-vm-bob {
+  0%, 100% { transform: translate(-50%, 0); }
+  25% { transform: translate(calc(-50% + 10px * var(--gb-vm-bob)), calc(6px * var(--gb-vm-bob))); }
+  50% { transform: translate(-50%, calc(10px * var(--gb-vm-bob))); }
+  75% { transform: translate(calc(-50% - 10px * var(--gb-vm-bob)), calc(6px * var(--gb-vm-bob))); }
+}
+@keyframes gb-vm-raise {
+  0% { transform: translate(-50%, 45%); }
+  100% { transform: translate(-50%, 0); }
+}
 /* Title and party screens: one framed sheet over the whole stage (after the arrangements, which it overrides). */
 .gb-frame[data-screen="title"], .gb-frame[data-screen="party"] { background: var(--gb-inset); grid-template: minmax(0, 1fr) / minmax(0, 1fr); grid-template-areas: none; }
 .gb-frame[data-screen="fx-preview"] { background: transparent; grid-template: minmax(0, 1fr) / minmax(0, 1fr); grid-template-areas: none; padding: 0; gap: 0; }

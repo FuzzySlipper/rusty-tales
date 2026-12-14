@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json;
 using Rusty.Engine;
 using RustyTales.Sdk.Presentation;
 
@@ -20,8 +21,23 @@ public sealed class DirectionalStillsFigureRenderer(SceneServices services) : IF
             return null;
         }
 
-        int views = request.Asset.Json.GetProperty("figure").GetProperty("views").GetInt32();
-        return new DirectionalStillsFigure(services.Engine.Graphics, services.Eye, art, views, services.Ids.Objects.Take());
+        JsonElement fig = request.Asset.Json.GetProperty("figure");
+        int views = fig.GetProperty("views").GetInt32();
+        int storedViews = fig.TryGetProperty("view_frames", out JsonElement vf) ? vf.GetInt32() : views;
+        Dictionary<int, int>? mirror = null;
+        if (fig.TryGetProperty("mirror", out JsonElement mirrorEl) && mirrorEl.ValueKind == JsonValueKind.Object)
+        {
+            mirror = [];
+            foreach (JsonProperty entry in mirrorEl.EnumerateObject())
+            {
+                if (int.TryParse(entry.Name, out int targetView))
+                {
+                    mirror[targetView] = entry.Value.GetInt32();
+                }
+            }
+        }
+
+        return new DirectionalStillsFigure(services.Engine.Graphics, services.Eye, art, views, services.Ids.Objects.Take(), storedViews, mirror);
     }
 }
 
@@ -39,6 +55,8 @@ public sealed class DirectionalStillsFigure : IFigure
     private readonly SceneEye _eye;
     private readonly SpriteArt _art;
     private readonly int _views;
+    private readonly int _storedViews;
+    private readonly IReadOnlyDictionary<int, int>? _mirror;
     private readonly int _frameCount;
     private readonly Appearance? _appearance;
     private readonly SpritePlayback? _playback;
@@ -47,6 +65,8 @@ public sealed class DirectionalStillsFigure : IFigure
     private int _view;
     private int _pose;
     private int _frame;
+    private bool _mirrored;
+    private bool _directional = true;
 
     private string? _animation;
     private int[]? _poses;
@@ -55,13 +75,22 @@ public sealed class DirectionalStillsFigure : IFigure
     private bool _timed;
     private double _elapsed;
 
-    internal DirectionalStillsFigure(IGraphicsService graphics, SceneEye eye, SpriteArt art, int views, ulong objectId)
+    internal DirectionalStillsFigure(
+        IGraphicsService graphics,
+        SceneEye eye,
+        SpriteArt art,
+        int views,
+        ulong objectId,
+        int? storedViews = null,
+        IReadOnlyDictionary<int, int>? mirror = null)
     {
         _graphics = graphics;
         _eye = eye;
         _art = art;
         _views = views;
-        _frameCount = Math.Max(views, art.FrameCount);
+        _storedViews = Math.Clamp(storedViews ?? views, 1, views);
+        _mirror = mirror;
+        _frameCount = Math.Max(_storedViews, art.FrameCount);
         _objectId = objectId;
         if (!art.IsLit)
         {
@@ -93,8 +122,14 @@ public sealed class DirectionalStillsFigure : IFigure
     /// <summary>The pose index showing now (0 when no animation is active).</summary>
     public int Pose => _pose;
 
-    /// <summary>The atlas frame index showing now (<c>Pose * views + View</c>).</summary>
+    /// <summary>The atlas frame index showing now (<c>Pose * storedViews + sourceView</c>, or raw <c>Pose</c> for non-directional clips).</summary>
     public int Frame => _frame;
+
+    /// <summary>Whether the currently displayed view is horizontally mirrored.</summary>
+    public bool Mirrored => _mirrored;
+
+    /// <summary>Whether the currently active animation expands poses across viewing angles.</summary>
+    public bool IsDirectionalClip => _directional;
 
     /// <summary>The currently active animation name, or null when static on pose 0.</summary>
     public string? ActiveAnimation => _animation;
@@ -118,6 +153,7 @@ public sealed class DirectionalStillsFigure : IFigure
         _poses = frames.Select(frame => (int)frame.FrameId).ToArray();
         _frameSeconds = frames[0].DurationSeconds > 0 ? frames[0].DurationSeconds : 1.0 / 6.0;
         _loop = shouldLoop;
+        _directional = _art.IsDirectional(animation);
         _timed = false;
         _elapsed = 0;
         Show(_poses[0], _view);
@@ -135,6 +171,7 @@ public sealed class DirectionalStillsFigure : IFigure
         _animation = animation;
         _poses = frames.Select(frame => (int)frame.FrameId).ToArray();
         _loop = false;
+        _directional = _art.IsDirectional(animation);
         _timed = true;
         if (durationSeconds <= 0f)
         {
@@ -168,11 +205,14 @@ public sealed class DirectionalStillsFigure : IFigure
         {
             Quaternion rot = SpriteArt.BillboardRotation(Placement.Translation, _art.Height * Placement.Scale.Y, _eye.Position, BillboardMode.Cylindrical);
             Transform world = new(Placement.Translation, rot, Placement.Scale);
-            facts.Appearances.Add(new AppearanceFact(_objectId, false, 0, world, _art.LitFrameAppearance(_frame, mirrored: false), visible, RenderLayer.Scene));
+            facts.Appearances.Add(new AppearanceFact(_objectId, false, 0, world, _art.LitFrameAppearance(_frame, mirrored: _mirrored), visible, RenderLayer.Scene));
             return;
         }
 
-        facts.Appearances.Add(new AppearanceFact(_objectId, false, 0, Placement, _appearance!, visible, RenderLayer.Scene));
+        Transform placement = _mirrored
+            ? new Transform(Placement.Translation, Placement.Rotation, new Vector3(-Placement.Scale.X, Placement.Scale.Y, Placement.Scale.Z))
+            : Placement;
+        facts.Appearances.Add(new AppearanceFact(_objectId, false, 0, placement, _appearance!, visible, RenderLayer.Scene));
     }
 
     /// <summary>Advances the active pose animation and turns to the view the camera sees now; true when the picture changed.</summary>
@@ -208,6 +248,17 @@ public sealed class DirectionalStillsFigure : IFigure
 
     /// <summary>The atlas frame index for <paramref name="pose"/> seen from <paramref name="view"/>.</summary>
     public static int AtlasFrame(int pose, int view, int views) => (pose * views) + view;
+
+    /// <summary>Resolves a viewing angle against an optional mirror table, returning the stored source view index and whether to horizontally flip it.</summary>
+    public static (int SourceView, bool Mirrored) ResolveView(int view, int storedViews, IReadOnlyDictionary<int, int>? mirror)
+    {
+        if (mirror is not null && mirror.TryGetValue(view, out int source))
+        {
+            return (Math.Clamp(source, 0, Math.Max(0, storedViews - 1)), true);
+        }
+
+        return (Math.Clamp(view, 0, Math.Max(0, storedViews - 1)), false);
+    }
 
     /// <summary>The pose index active at <paramref name="elapsedSeconds"/> along <paramref name="poses"/>.</summary>
     public static int PoseAt(IReadOnlyList<int> poses, double frameSeconds, bool loop, double elapsedSeconds)
@@ -286,8 +337,21 @@ public sealed class DirectionalStillsFigure : IFigure
 
     private bool Show(int pose, int view)
     {
-        int frame = Math.Clamp(AtlasFrame(pose, view, _views), 0, _frameCount - 1);
-        if (pose == _pose && view == _view && frame == _frame)
+        int frame;
+        bool mirrored;
+        if (_directional)
+        {
+            (int sourceView, bool isMirrored) = ResolveView(view, _storedViews, _mirror);
+            frame = Math.Clamp(AtlasFrame(pose, sourceView, _storedViews), 0, _frameCount - 1);
+            mirrored = isMirrored;
+        }
+        else
+        {
+            frame = Math.Clamp(pose, 0, _frameCount - 1);
+            mirrored = false;
+        }
+
+        if (pose == _pose && view == _view && frame == _frame && mirrored == _mirrored)
         {
             return false;
         }
@@ -295,6 +359,7 @@ public sealed class DirectionalStillsFigure : IFigure
         _pose = pose;
         _view = view;
         _frame = frame;
+        _mirrored = mirrored;
         if (_playback is not null)
         {
             _graphics.SelectSpritePlaybackFrame(new SpritePlaybackFrameSelectionRequest(_playback, (uint)frame));

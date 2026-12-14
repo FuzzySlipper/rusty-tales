@@ -11,6 +11,32 @@ public sealed record SkinLayoutPart(string Name, string Label, double Minimum, d
 /// </summary>
 public static class SkinLayout
 {
+    /// <summary>Named UI layout presets a skin may select.</summary>
+    public static IReadOnlyList<string> Presets { get; } = ["classic", "full_viewport"];
+
+    /// <summary>Resolves the active layout preset (<c>"classic"</c> or <c>"full_viewport"</c>) from a skin definition.</summary>
+    public static string ResolvePreset(Definition? skin)
+    {
+        if (skin is null || !skin.Json.TryGetProperty("layout", out System.Text.Json.JsonElement layout))
+        {
+            return "classic";
+        }
+
+        if (layout.ValueKind == System.Text.Json.JsonValueKind.String)
+        {
+            return layout.GetString() ?? "classic";
+        }
+
+        if (layout.ValueKind == System.Text.Json.JsonValueKind.Object
+            && layout.TryGetProperty("preset", out System.Text.Json.JsonElement presetEl)
+            && presetEl.ValueKind == System.Text.Json.JsonValueKind.String)
+        {
+            return presetEl.GetString() ?? "classic";
+        }
+
+        return "classic";
+    }
+
     public static IReadOnlyList<SkinLayoutPart> Parts { get; } =
     [
         new("log_share", "Log share", 0.15, 0.7, 0.36, "How much of the main column the text log under the view takes"),
