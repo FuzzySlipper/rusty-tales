@@ -25,19 +25,5 @@
       { "id": "skins", "label": "UI Skins", "runtime": "skins" },
       { "id": "fonts", "label": "Fonts", "runtime": "fonts" }
     ]
-  },
-  "plugins": [
-    {
-      "id": "rusty-tales",
-      "label": "Rusty Tales Workbench Bridge",
-      "tabLabel": "Playtest",
-      "icon": "🎮",
-      "uiModule": "plugin/playtest.mjs",
-      "slots": ["inspector", "tab", "playtest"],
-      "apiProxy": {
-        "prefix": "/ext/rusty-tales",
-        "targetUrl": "http://127.0.0.1:4173/m/jrpg-art"
-      }
-    }
-  ]
+  }
 }
