@@ -13,16 +13,40 @@ public sealed record ActionAimedFact(string Area, string Body, string Actor, str
 }
 
 /// <summary>An actor's action struck nothing at its effect.</summary>
-/// <param name="Reason"><c>no target</c> (no body in reach) or <c>wall</c> (a wall stood between it and the body it aimed at).</param>
-public sealed record ActionMissedFact(string Area, string Body, string Actor, string Name, string Action, string ActionName, string Reason, long AtMs) : PlayFact
+/// <param name="Reason"><c>no target</c> (no body in reach), <c>wall</c> (hit wall/geometry), or <c>range</c> (reached max range without hitting anything).</param>
+public sealed record ActionMissedFact(
+    string Area,
+    string Body,
+    string Actor,
+    string Name,
+    string Action,
+    string ActionName,
+    string Reason,
+    long AtMs,
+    double? ImpactX = null,
+    double? ImpactY = null,
+    double? ImpactZ = null) : PlayFact
 {
     public override string Kind => "action_missed";
 
-    public override (string Key, object Value)? Details => ("missed", new { area = Area, body = Body, actor = Actor, name = Name, action = Action, reason = Reason, at_ms = AtMs });
+    public override (string Key, object Value)? Details => ("missed", new
+    {
+        area = Area,
+        body = Body,
+        actor = Actor,
+        name = Name,
+        action = Action,
+        reason = Reason,
+        at_ms = AtMs,
+        impact = ImpactX is double ix && ImpactY is double iy && ImpactZ is double iz ? new[] { ix, iy, iz } : null,
+    });
 
-    public override string Describe() => Reason == "wall"
-        ? $"{Name}'s {ActionName} strikes the wall."
-        : $"{Name}'s {ActionName} has nothing in reach.";
+    public override string Describe() => Reason switch
+    {
+        "wall" => $"{Name}'s {ActionName} strikes the wall.",
+        "range" => $"{Name}'s {ActionName} reaches max range without hitting anything.",
+        _ => $"{Name}'s {ActionName} has nothing in reach.",
+    };
 }
 
 /// <summary>

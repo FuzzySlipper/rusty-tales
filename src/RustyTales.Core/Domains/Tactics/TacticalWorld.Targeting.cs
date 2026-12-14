@@ -206,6 +206,11 @@ internal sealed partial class TacticalWorld
             return EligibleAllies(actor, shape).Count == 0 ? "no ally in reach" : null;
         }
 
+        if (!shape.RequireTarget)
+        {
+            return null;
+        }
+
         return Aimable(actor, shape).Count == 0 ? "nothing in reach" : null;
     }
 
@@ -298,7 +303,12 @@ internal sealed partial class TacticalWorld
         List<Reach> aimable = Aimable(actor, shape);
         if (at is null)
         {
-            return Select(actor, action, aimable) is string chosen ? (chosen, null) : (null, "nothing in reach");
+            if (Select(actor, action, aimable) is string chosen)
+            {
+                return (chosen, null);
+            }
+
+            return shape.RequireTarget ? (null, "nothing in reach") : (null, null);
         }
 
         if (Body(at) is null)
@@ -342,6 +352,12 @@ internal sealed partial class TacticalWorld
             }
 
             HitActor(actor.Body, targetAlly, action.Definition, actor, null);
+            return;
+        }
+
+        if (IsContinuous && !shape.IsArea && (shape.IsCrosshair || shape.Pellets > 1 || !shape.RequireTarget))
+        {
+            StrikeContinuousCrosshair(actor, action, running, shape);
             return;
         }
 

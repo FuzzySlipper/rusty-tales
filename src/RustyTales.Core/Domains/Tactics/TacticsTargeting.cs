@@ -51,6 +51,12 @@ public static class TacticsTargeting
             new("select", new EnumKind(Policies), false, "Which reachable body it aims at when no actor is named: nearest (fewest steps, then nearest straight ahead; default), farthest, or centre (nearest straight ahead, then fewest steps). Ties go to the body ID. The tactics.select_target hook may pick another."),
             new("cell_ms", new IntegerKind(), false, "A travelling shot (a bolt, an arrow): it leaves at the effect and crosses one cell every cell_ms milliseconds, striking the first body that blocks shots in the cell it enters. Without it (and without units_per_sec) the shot is hitscan: it strikes at once."),
             new("units_per_sec", new NumberKind(), false, "Continuous 3D projectile speed in world units per second (> 0); uses 3D CastSegment wall checks and ray-body collision."),
+            new("aim", new EnumKind(["auto", "crosshair"]), false, "How continuous 3D shots aim: \"auto\" (default: shape cone/line target selection) or \"crosshair\" (true 3D raycast from the actor's eye along (yaw, pitch) against world geometry and body bounding cylinders)."),
+            new("require_target", new BooleanKind(), false, "Whether starting this action requires an acquired target in reach (default true). Set false for free-fire weapons that spend ammo, emit noise, and fire along the crosshair/facing ray even into open space or walls."),
+            new("vertical_assist_deg", new NumberKind(), false, "Optional vertical auto-aim assist half-angle in degrees (0 to 90, default 0): when a shootable body lies along the yaw ray within ±vertical_assist_deg of the crosshair pitch with unobstructed LOS, snaps the shot pitch onto that body's vertical center."),
+            new("pellets", new IntegerKind(), false, "Number of independent pellets/rays fired per shot (>= 1, default 1). Each pellet draws deterministic spread offsets via ITalesRandom and resolves hits independently."),
+            new("spread_deg", new NumberKind(), false, "Horizontal half-spread angle in degrees (>= 0, default 0) for multi-pellet or imprecise shots."),
+            new("spread_pitch_deg", new NumberKind(), false, "Vertical half-spread angle in degrees (>= 0, default 0) for multi-pellet or imprecise shots."),
         ]),
         false,
         "What the action aims at. It is aimed when it starts (`act <action> [actor] at <body>` names the body) and strikes at the effect: a line from the actor's cell to the aimed body's strikes the first body that blocks shots on the way (which may not be the one aimed at). Without target, the action aims at nothing.");
@@ -180,6 +186,26 @@ public static class TacticsTargeting
             report("$.target.radius", "target.radius must be >= 0.");
         }
 
+        if (target.TryGetProperty("pellets", out JsonElement pelEl) && pelEl.GetInt32() < 1)
+        {
+            report("$.target.pellets", "target.pellets is at least 1.");
+        }
+
+        if (target.TryGetProperty("vertical_assist_deg", out JsonElement vaEl) && (vaEl.GetDouble() < 0 || vaEl.GetDouble() > 90))
+        {
+            report("$.target.vertical_assist_deg", "target.vertical_assist_deg must be in [0, 90] degrees.");
+        }
+
+        if (target.TryGetProperty("spread_deg", out JsonElement sdEl) && sdEl.GetDouble() < 0)
+        {
+            report("$.target.spread_deg", "target.spread_deg must be >= 0.");
+        }
+
+        if (target.TryGetProperty("spread_pitch_deg", out JsonElement spdEl) && spdEl.GetDouble() < 0)
+        {
+            report("$.target.spread_pitch_deg", "target.spread_pitch_deg must be >= 0.");
+        }
+
         if (target.TryGetProperty("lanes", out _) && shape is not ("lane" or "area"))
         {
             report("$.target.lanes", "lanes is for the lane and area shapes only.");
@@ -235,7 +261,13 @@ public sealed record TargetShape(
     double ConeAngle = 45.0,
     double Radius = 0.0,
     double ElevationTolerance = 45.0,
-    double? UnitsPerSec = null)
+    double? UnitsPerSec = null,
+    string Aim = "auto",
+    bool RequireTarget = true,
+    double VerticalAssistDeg = 0.0,
+    int Pellets = 1,
+    double SpreadDeg = 0.0,
+    double SpreadPitchDeg = 0.0)
 {
     public static TargetShape? Of(IDefinition action)
     {
@@ -261,8 +293,16 @@ public sealed record TargetShape(
             ConeAngle: target.TryGetProperty("cone_angle", out JsonElement caEl) ? caEl.GetDouble() : 45.0,
             Radius: radius,
             ElevationTolerance: target.TryGetProperty("elevation_tolerance", out JsonElement etEl) ? etEl.GetDouble() : 45.0,
-            UnitsPerSec: target.TryGetProperty("units_per_sec", out JsonElement upsEl) ? upsEl.GetDouble() : null);
+            UnitsPerSec: target.TryGetProperty("units_per_sec", out JsonElement upsEl) ? upsEl.GetDouble() : null,
+            Aim: target.TryGetProperty("aim", out JsonElement aimEl) ? aimEl.GetString()! : "auto",
+            RequireTarget: !target.TryGetProperty("require_target", out JsonElement reqEl) || reqEl.GetBoolean(),
+            VerticalAssistDeg: target.TryGetProperty("vertical_assist_deg", out JsonElement vaEl) ? vaEl.GetDouble() : 0.0,
+            Pellets: target.TryGetProperty("pellets", out JsonElement pelEl) ? Math.Max(1, pelEl.GetInt32()) : 1,
+            SpreadDeg: target.TryGetProperty("spread_deg", out JsonElement sdEl) ? Math.Max(0.0, sdEl.GetDouble()) : 0.0,
+            SpreadPitchDeg: target.TryGetProperty("spread_pitch_deg", out JsonElement spdEl) ? Math.Max(0.0, spdEl.GetDouble()) : 0.0);
     }
+
+    public bool IsCrosshair => string.Equals(Aim, "crosshair", StringComparison.Ordinal);
 
     public int RangeCells => Math.Max(0, (int)Math.Ceiling(Range));
 

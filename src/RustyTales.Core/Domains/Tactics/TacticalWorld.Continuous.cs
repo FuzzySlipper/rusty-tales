@@ -26,6 +26,11 @@ internal sealed partial class TacticalWorld
     internal double YawOf(TacticalBody body) =>
         body.Yaw ?? ((int)body.Facing * 90.0);
 
+    internal double PitchOf(TacticalBody body) =>
+        PlacementOf(body).Party
+            ? ContinuousWorldDomain.Find(Campaign.Domains)?.Pitch ?? 0.0
+            : 0.0;
+
     internal double Distance3D(TacticalBody a, TacticalBody b)
     {
         SpatialVec3 pa = WorldPosOf(a);
@@ -364,6 +369,339 @@ internal sealed partial class TacticalWorld
         int endY = (int)Math.Floor(start.Y + (dy * maxDist));
         _context.Emit(new ProjectileMotionFact(Area.QualifiedId, shot.Id, shot.Body, shot.Actor, shot.Source, self.X, self.Y, endX, endY, equivCellMs, shot.StartMs, estDurationMs));
         _state.Projectiles.Add(shot);
+    }
+
+    /// <summary>
+    /// Fires a continuous 3D crosshair / free-fire / multi-pellet shot from <paramref name="actor"/>'s
+    /// eye along (yaw, pitch), with optional <c>vertical_assist_deg</c> and deterministic per-pellet
+    /// spread via <see cref="DiceRoller"/>.
+    /// </summary>
+    internal void StrikeContinuousCrosshair(Actor actor, TimedAction action, RunningAction running, TargetShape shape)
+    {
+        TacticalBody self = actor.Body;
+        WorldPoint eye = EyePointOf(self);
+        double baseYaw = YawOf(self);
+        double basePitch = PitchOf(self);
+
+        // If an explicit target body was aimed and mode is "auto" (e.g., spread shotgun in auto mode), orient toward it.
+        if (!shape.IsCrosshair && running.Target is string aimedId && Body(aimedId) is TacticalBody aimedBody)
+        {
+            WorldPoint dest = CenterPointOf(aimedBody);
+            double dx = dest.X - eye.X;
+            double dy = dest.Y - eye.Y;
+            double dz = dest.Z - eye.Z;
+            double horiz = Math.Sqrt((dx * dx) + (dy * dy));
+            if (horiz > 1e-5)
+            {
+                baseYaw = Math.Atan2(dx, -dy) * (180.0 / Math.PI);
+                basePitch = Math.Atan2(dz, horiz) * (180.0 / Math.PI);
+            }
+        }
+
+        // Classic FPS vertical auto-aim assist: snap pitch onto a shootable body along the yaw ray within ±vertical_assist_deg.
+        if (shape.VerticalAssistDeg > 0)
+        {
+            if (FindVerticalAssistPitch(self, eye, baseYaw, basePitch, shape) is double assistedPitch)
+            {
+                basePitch = assistedPitch;
+            }
+        }
+
+        double? projectileSpeed = shape.UnitsPerSec is double ups
+            ? ups
+            : shape.CellMs is int cMs ? 1000.0 / Math.Max(1, cMs) : null;
+
+        int pellets = Math.Max(1, shape.Pellets);
+        bool anyBodyHit = false;
+        bool anyWallHit = false;
+        WorldPoint lastImpact = eye;
+
+        for (int p = 0; p < pellets; p++)
+        {
+            if (Over || !_bodies.ContainsKey(self.Id))
+            {
+                break;
+            }
+
+            double yawOffset = shape.SpreadDeg > 0
+                ? (((_context.Dice.Roll(1, 20001) - 10001) / 10000.0) * shape.SpreadDeg)
+                : 0.0;
+            double pitchOffset = shape.SpreadPitchDeg > 0
+                ? (((_context.Dice.Roll(1, 20001) - 10001) / 10000.0) * shape.SpreadPitchDeg)
+                : 0.0;
+
+            double yaw = baseYaw + yawOffset;
+            double pitch = Math.Clamp(basePitch + pitchOffset, -89.0, 89.0);
+            (double dx, double dy, double dz) = DirectionFromYawPitch(yaw, pitch);
+
+            if (projectileSpeed is double speed)
+            {
+                LooseContinuousRay(action.Definition, actor, self, eye, dx, dy, dz, shape, speed, running.Target);
+                anyBodyHit = true; // Projectile handles its own wall/body/range resolution in flight.
+                continue;
+            }
+
+            WorldPoint far = new(Area.QualifiedId, eye.X + (dx * shape.Range), eye.Y + (dy * shape.Range), eye.Z + (dz * shape.Range));
+            SightLine trace = _context.Runner.World.Trace(eye, far);
+            bool hitWall = trace.Blocked && trace.Points.Count > 0;
+            WorldPoint wallEnd = hitWall ? trace.Points[^1] : far;
+
+            TacticalBody? bestBody = null;
+            double bestT = double.PositiveInfinity;
+            WorldPoint impactPoint = wallEnd;
+
+            foreach (TacticalBody candidate in _bodies.Values.ToList())
+            {
+                if (candidate == self || !Stops(candidate, "shots"))
+                {
+                    continue;
+                }
+
+                if (shape.Foes && !IsHostile(self, candidate))
+                {
+                    continue;
+                }
+
+                BodyPlacement placement = PlacementOf(candidate);
+                SpatialVec3 basePos = WorldPosOf(candidate);
+                if (SegmentHitsCylinder(eye, wallEnd, basePos, Math.Max(0.35, placement.Radius), placement.Height, out double t)
+                    && t < bestT)
+                {
+                    bestT = t;
+                    bestBody = candidate;
+                    impactPoint = new WorldPoint(
+                        Area.QualifiedId,
+                        eye.X + ((wallEnd.X - eye.X) * t),
+                        eye.Y + ((wallEnd.Y - eye.Y) * t),
+                        eye.Z + ((wallEnd.Z - eye.Z) * t));
+                }
+            }
+
+            if (bestBody is not null)
+            {
+                anyBodyHit = true;
+                if (shape.Radius > 0)
+                {
+                    ApplySplashHit(impactPoint, shape.Radius, self.Id, action.Definition, actor, 0);
+                }
+                else
+                {
+                    Hit(bestBody, action.Definition, actor, null, BlowFrom(actor, (self.X, self.Y)));
+                }
+            }
+            else
+            {
+                if (hitWall)
+                {
+                    anyWallHit = true;
+                }
+
+                lastImpact = wallEnd;
+            }
+        }
+
+        if (!anyBodyHit)
+        {
+            _context.Emit(new ActionMissedFact(
+                Area.QualifiedId,
+                actor.Body.Id,
+                actor.Id,
+                actor.Name,
+                action.Id,
+                action.Name,
+                anyWallHit ? "wall" : "range",
+                NowMs,
+                lastImpact.X,
+                lastImpact.Y,
+                lastImpact.Z));
+        }
+    }
+
+    private double? FindVerticalAssistPitch(TacticalBody self, WorldPoint eye, double yawDeg, double pitchDeg, TargetShape shape)
+    {
+        double yawRad = yawDeg * (Math.PI / 180.0);
+        double fwdX = Math.Sin(yawRad);
+        double fwdY = -Math.Cos(yawRad);
+        double rightX = Math.Cos(yawRad);
+        double rightY = Math.Sin(yawRad);
+
+        double bestDist = double.PositiveInfinity;
+        double? bestPitch = null;
+        foreach (TacticalBody candidate in _bodies.Values)
+        {
+            if (candidate == self || !Stops(candidate, "shots"))
+            {
+                continue;
+            }
+
+            if (shape.Foes && !IsHostile(self, candidate))
+            {
+                continue;
+            }
+
+            BodyPlacement placement = PlacementOf(candidate);
+            WorldPoint center = CenterPointOf(candidate);
+            double dx = center.X - eye.X;
+            double dy = center.Y - eye.Y;
+            double dz = center.Z - eye.Z;
+            double ahead = (dx * fwdX) + (dy * fwdY);
+            double side = (dx * rightX) + (dy * rightY);
+            double horiz = Math.Sqrt((dx * dx) + (dy * dy));
+            double dist3D = Math.Sqrt((horiz * horiz) + (dz * dz));
+            if (ahead <= 0 || dist3D > shape.Range || Math.Abs(side) > Math.Max(0.35, placement.Radius) + 0.35)
+            {
+                continue;
+            }
+
+            double targetPitch = Math.Atan2(dz, Math.Max(1e-4, horiz)) * (180.0 / Math.PI);
+            if (Math.Abs(targetPitch - pitchDeg) > shape.VerticalAssistDeg)
+            {
+                continue;
+            }
+
+            if (shape.Sight && _context.Runner.World.Trace(eye, center).Blocked)
+            {
+                continue;
+            }
+
+            if (dist3D < bestDist)
+            {
+                bestDist = dist3D;
+                bestPitch = targetPitch;
+            }
+        }
+
+        return bestPitch;
+    }
+
+    private void LooseContinuousRay(Definition source, Actor? by, TacticalBody self, WorldPoint start, double dx, double dy, double dz, TargetShape shape, double speedUnitsPerSec, string? aimed)
+    {
+        double maxDist = Math.Max(1.0, shape.Range);
+        long estDurationMs = (long)Math.Ceiling((maxDist / Math.Max(0.1, speedUnitsPerSec)) * 1000.0);
+        int equivCellMs = Math.Max(1, (int)Math.Round(1000.0 / Math.Max(0.1, speedUnitsPerSec)));
+
+        Projectile shot = new()
+        {
+            Id = _state.NextProjectile++,
+            Area = Area.QualifiedId,
+            Body = by?.Body.Id,
+            Actor = by?.Id,
+            Source = source.QualifiedId,
+            FromEvent = by is null,
+            Aimed = aimed,
+            FromX = self.X,
+            FromY = self.Y,
+            Path = [],
+            Walled = false,
+            CellMs = equivCellMs,
+            StartMs = NowMs,
+            Continuous = true,
+            PosX = start.X,
+            PosY = start.Y,
+            PosZ = start.Z,
+            DirX = dx,
+            DirY = dy,
+            DirZ = dz,
+            SpeedUnitsPerSec = speedUnitsPerSec,
+            MaxDistance = maxDist,
+            TraveledDistance = 0,
+            SplashRadius = shape.Radius,
+            LastStepMs = NowMs,
+            Charge = _state.ActiveActionCharge,
+            HeldMs = _state.ActiveActionHeldMs,
+        };
+
+        int endX = (int)Math.Floor(start.X + (dx * maxDist));
+        int endY = (int)Math.Floor(start.Y + (dy * maxDist));
+        _context.Emit(new ProjectileMotionFact(Area.QualifiedId, shot.Id, shot.Body, shot.Actor, shot.Source, self.X, self.Y, endX, endY, equivCellMs, shot.StartMs, estDurationMs));
+        _state.Projectiles.Add(shot);
+    }
+
+    private static (double Dx, double Dy, double Dz) DirectionFromYawPitch(double yawDeg, double pitchDeg)
+    {
+        double yawRad = yawDeg * (Math.PI / 180.0);
+        double pitchRad = pitchDeg * (Math.PI / 180.0);
+        double cosPitch = Math.Cos(pitchRad);
+        return (Math.Sin(yawRad) * cosPitch, -Math.Cos(yawRad) * cosPitch, Math.Sin(pitchRad));
+    }
+
+    /// <summary>Exact 3D segment vs upright bounding cylinder (<c>z in [basePos.Z, basePos.Z + height]</c>, radius <c>radius</c>).</summary>
+    private static bool SegmentHitsCylinder(WorldPoint a, WorldPoint b, SpatialVec3 basePos, double radius, double height, out double hitT)
+    {
+        hitT = double.PositiveInfinity;
+        double dx = b.X - a.X;
+        double dy = b.Y - a.Y;
+        double dz = b.Z - a.Z;
+        double ox = a.X - basePos.X;
+        double oy = a.Y - basePos.Y;
+        double zMin = basePos.Z;
+        double zMax = basePos.Z + Math.Max(0.2, height);
+
+        double qa = (dx * dx) + (dy * dy);
+        double qb = 2.0 * ((ox * dx) + (oy * dy));
+        double qc = (ox * ox) + (oy * oy) - (radius * radius);
+
+        double tEnter = 0.0;
+        double tExit = 1.0;
+
+        if (qa < 1e-10)
+        {
+            if (qc > 0)
+            {
+                return false;
+            }
+        }
+        else
+        {
+            double disc = (qb * qb) - (4.0 * qa * qc);
+            if (disc < 0)
+            {
+                return false;
+            }
+
+            double sqrtDisc = Math.Sqrt(disc);
+            double t0 = (-qb - sqrtDisc) / (2.0 * qa);
+            double t1 = (-qb + sqrtDisc) / (2.0 * qa);
+            tEnter = Math.Max(tEnter, t0);
+            tExit = Math.Min(tExit, t1);
+            if (tEnter > tExit)
+            {
+                return false;
+            }
+        }
+
+        // Clip [tEnter, tExit] against [zMin, zMax].
+        if (Math.Abs(dz) < 1e-10)
+        {
+            if (a.Z < zMin || a.Z > zMax)
+            {
+                return false;
+            }
+        }
+        else
+        {
+            double tz0 = (zMin - a.Z) / dz;
+            double tz1 = (zMax - a.Z) / dz;
+            if (tz0 > tz1)
+            {
+                (tz0, tz1) = (tz1, tz0);
+            }
+
+            tEnter = Math.Max(tEnter, tz0);
+            tExit = Math.Min(tExit, tz1);
+            if (tEnter > tExit)
+            {
+                return false;
+            }
+        }
+
+        if (tExit < 0.0 || tEnter > 1.0)
+        {
+            return false;
+        }
+
+        hitT = Math.Clamp(tEnter, 0.0, 1.0);
+        return true;
     }
 
     /// <summary>Advances all continuous 3D projectiles in this area to <paramref name="endMs"/> using Engine <c>CastSegment</c> and 3D ray-body collision.</summary>
