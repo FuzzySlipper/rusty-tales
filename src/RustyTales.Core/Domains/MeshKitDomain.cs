@@ -22,6 +22,20 @@ public sealed class MeshKitDomain : ITalesDomain
     /// <summary>The area renderer kind.</summary>
     public const string Kind = "mesh_kit";
 
+    /// <summary>Shared PBR surface-material specification used by <c>mesh_kit.materials</c> and <c>prefab.materials</c>.</summary>
+    public static ObjectKind MaterialSpecFieldKind { get; } = new(
+    [
+        new("texture", new ReferenceKind("asset", "surface"), false, "Optional base-color image asset (surface slot)."),
+        new("normal", new ReferenceKind("asset", "surface"), false, "Optional tangent-space normal map image asset (surface slot, loaded linear)."),
+        new("normal_scale", new NumberKind(), false, "Normal map strength (>= 0; defaults to 1)."),
+        new("color", new TextKind(), false, "Base color / tint as #rgb or #rrggbb. Defaults to #ffffff."),
+        new("roughness", new NumberKind(), false, "Roughness from 0 (polished) to 1 (matte). Defaults to 0.9."),
+        new("metalness", new NumberKind(), false, "Metalness from 0 to 1. Defaults to 0."),
+        new("glow", new TextKind(), false, "Optional emissive color as #rgb or #rrggbb. Defaults to none."),
+        new("alpha_mode", new EnumKind(AreaMeshKit.AlphaModes), false, "Alpha blending mode: \"opaque\" (default), \"mask\" or \"blend\"."),
+        new("alpha_cutoff", new NumberKind(), false, "Alpha mask threshold in [0, 1] when alpha_mode is \"mask\". Defaults to 0.5."),
+    ]);
+
     public static ObjectKind PieceLightFieldKind { get; } = new(
     [
         new("offset", new ListKind(new NumberKind(), 3), true, "Light offset [x, y, z] in piece-local kit metres before scaling by 1 / cell_size and rotating by the piece's placement yaw."),
@@ -63,18 +77,7 @@ public sealed class MeshKitDomain : ITalesDomain
             new("eye_height", new NumberKind(), false, "First-person eye height above the floor, in metres (> 0; defaults to half a cell)."),
             new("edge_placement", new EnumKind(AreaMeshKit.EdgePlacementModes), false, "How edge-wall map pieces are placed: \"shared\" (default: one solid piece per shared grid edge, zero z-fighting) or \"per_cell\" (one inward-facing facade per cell edge)."),
             new("default_material", new TextKind(), false, "Optional fallback material name from \"materials\" used when a piece and its .glb primitive material name do not match a kit material."),
-            new("materials", new MapKind(new TextKind(), new ObjectKind(
-            [
-                new("texture", new ReferenceKind("asset", "surface"), false, "Optional base-color image asset (surface slot)."),
-                new("normal", new ReferenceKind("asset", "surface"), false, "Optional tangent-space normal map image asset (surface slot, loaded linear)."),
-                new("normal_scale", new NumberKind(), false, "Normal map strength (>= 0; defaults to 1)."),
-                new("color", new TextKind(), false, "Base color / tint as #rgb or #rrggbb. Defaults to #ffffff."),
-                new("roughness", new NumberKind(), false, "Roughness from 0 (polished) to 1 (matte). Defaults to 0.9."),
-                new("metalness", new NumberKind(), false, "Metalness from 0 to 1. Defaults to 0."),
-                new("glow", new TextKind(), false, "Optional emissive color as #rgb or #rrggbb. Defaults to none."),
-                new("alpha_mode", new EnumKind(AreaMeshKit.AlphaModes), false, "Alpha blending mode: \"opaque\" (default), \"mask\" or \"blend\"."),
-                new("alpha_cutoff", new NumberKind(), false, "Alpha mask threshold in [0, 1] when alpha_mode is \"mask\". Defaults to 0.5."),
-            ])), false, "Named PBR materials bound to kit pieces by piece.material or by matching each .glb primitive's material name. All primitives sharing a material merge into one drawcall group."),
+            new("materials", new MapKind(new TextKind(), MaterialSpecFieldKind), false, "Named PBR materials bound to kit pieces by piece.material or by matching each .glb primitive's material name. All primitives sharing a material merge into one drawcall group."),
             new("pieces", new MapKind(new TextKind(), new ObjectKind(
             [
                 new("mesh", new TextKind(), true, "Module-relative path to a static binary glTF (.glb) mesh outside source/."),

@@ -1,8 +1,21 @@
 using System.Buffers.Binary;
 using System.Numerics;
 using System.Text.Json;
+using Rusty.Engine;
 
 namespace RustyTales.Presentation;
+
+/// <summary>Embedded image bytes decoded from a glTF 2.0 <c>images[]</c> entry (via <c>bufferView</c> or <c>data:</c> URI).</summary>
+public sealed record GlbImage(
+    byte[] Bytes,
+    string MimeType,
+    string? Name);
+
+/// <summary>Texture entry decoded from glTF 2.0 <c>textures[]</c> and optional <c>samplers[]</c>.</summary>
+public sealed record GlbTexture(
+    int ImageIndex,
+    TextureFilter Filter,
+    TextureWrap Wrap);
 
 /// <summary>Material metadata read from a binary glTF (.glb) primitive.</summary>
 public sealed record GlbMaterialInfo(
@@ -12,7 +25,12 @@ public sealed record GlbMaterialInfo(
     float Metalness,
     Vector3 Emissive,
     string AlphaMode,
-    float AlphaCutoff)
+    float AlphaCutoff,
+    bool DoubleSided = false,
+    int? BaseColorTextureIndex = null,
+    int? NormalTextureIndex = null,
+    float NormalScale = 1f,
+    int? EmissiveTextureIndex = null)
 {
     public static GlbMaterialInfo Default { get; } = new(
         Name: null,
@@ -34,8 +52,11 @@ public sealed record GlbPrimitive(
     uint[] Indices,
     GlbMaterialInfo Material);
 
-/// <summary>Static triangle geometry decoded from a binary glTF 2.0 (.glb) file.</summary>
-public sealed record GlbMesh(IReadOnlyList<GlbPrimitive> Primitives)
+/// <summary>Static triangle geometry and embedded texture metadata decoded from a binary glTF 2.0 (.glb) file.</summary>
+public sealed record GlbMesh(
+    IReadOnlyList<GlbPrimitive> Primitives,
+    IReadOnlyList<GlbImage>? Images = null,
+    IReadOnlyList<GlbTexture>? Textures = null)
 {
     private const int ComponentByte = 5120;
     private const int ComponentUnsignedByte = 5121;
@@ -108,6 +129,8 @@ public sealed record GlbMesh(IReadOnlyList<GlbPrimitive> Primitives)
             List<byte[]> buffers = ReadBuffers(root, binSlice);
             List<BufferView> bufferViews = ReadBufferViews(root);
             List<Accessor> accessors = ReadAccessors(root);
+            List<GlbImage> images = ReadImages(root, buffers, bufferViews);
+            List<GlbTexture> textures = ReadTextures(root);
             List<GlbMaterialInfo> materials = ReadMaterials(root);
 
             List<GlbPrimitive> primitives = [];
@@ -135,7 +158,7 @@ public sealed record GlbMesh(IReadOnlyList<GlbPrimitive> Primitives)
             }
 
             problem = null;
-            return new GlbMesh(primitives);
+            return new GlbMesh(primitives, images, textures);
         }
     }
 
@@ -524,6 +547,180 @@ public sealed record GlbMesh(IReadOnlyList<GlbPrimitive> Primitives)
         return list;
     }
 
+    /// <summary>
+    /// Computes glTF-convention vertex tangents (<c>xyz</c> along +U, <c>w</c> bitangent handedness)
+    /// from positions, normals, UVs and triangle indices when a normal-mapped mesh omits <c>TANGENT</c>.
+    /// </summary>
+    public static Vector4[] ComputeTangents(Vector3[] positions, Vector3[] normals, Vector2[] uvs, uint[] indices)
+    {
+        int count = positions.Length;
+        Vector3[] tan1 = new Vector3[count];
+        Vector3[] tan2 = new Vector3[count];
+
+        for (int i = 0; i + 2 < indices.Length; i += 3)
+        {
+            uint i0 = indices[i];
+            uint i1 = indices[i + 1];
+            uint i2 = indices[i + 2];
+            if (i0 >= (uint)count || i1 >= (uint)count || i2 >= (uint)count)
+            {
+                continue;
+            }
+
+            Vector3 p0 = positions[i0];
+            Vector3 p1 = positions[i1];
+            Vector3 p2 = positions[i2];
+            Vector2 w0 = i0 < (uint)uvs.Length ? uvs[i0] : Vector2.Zero;
+            Vector2 w1 = i1 < (uint)uvs.Length ? uvs[i1] : Vector2.Zero;
+            Vector2 w2 = i2 < (uint)uvs.Length ? uvs[i2] : Vector2.Zero;
+
+            Vector3 e1 = p1 - p0;
+            Vector3 e2 = p2 - p0;
+            float du1 = w1.X - w0.X;
+            float dv1 = w1.Y - w0.Y;
+            float du2 = w2.X - w0.X;
+            float dv2 = w2.Y - w0.Y;
+            float det = (du1 * dv2) - (du2 * dv1);
+            if (MathF.Abs(det) < 1e-8f)
+            {
+                continue;
+            }
+
+            float invDet = 1f / det;
+            Vector3 sdir = ((e1 * dv2) - (e2 * dv1)) * invDet;
+            Vector3 tdir = ((e2 * du1) - (e1 * du2)) * invDet;
+
+            tan1[i0] += sdir;
+            tan1[i1] += sdir;
+            tan1[i2] += sdir;
+            tan2[i0] += tdir;
+            tan2[i1] += tdir;
+            tan2[i2] += tdir;
+        }
+
+        Vector4[] tangents = new Vector4[count];
+        for (int i = 0; i < count; i++)
+        {
+            Vector3 n = i < normals.Length && normals[i].LengthSquared() > 1e-12f
+                ? Vector3.Normalize(normals[i])
+                : Vector3.UnitY;
+            Vector3 t = tan1[i] - (n * Vector3.Dot(n, tan1[i]));
+            if (t.LengthSquared() > 1e-10f)
+            {
+                t = Vector3.Normalize(t);
+                float w = Vector3.Dot(Vector3.Cross(n, t), tan2[i]) < 0f ? -1f : 1f;
+                tangents[i] = new Vector4(t, w);
+            }
+            else
+            {
+                Vector3 fallbackAxis = MathF.Abs(n.Y) < 0.99f ? Vector3.UnitY : Vector3.UnitX;
+                Vector3 fallbackT = Vector3.Normalize(Vector3.Cross(fallbackAxis, n));
+                tangents[i] = new Vector4(fallbackT, 1f);
+            }
+        }
+
+        return tangents;
+    }
+
+    private static List<GlbImage> ReadImages(JsonElement root, List<byte[]> buffers, List<BufferView> bufferViews)
+    {
+        List<GlbImage> list = [];
+        if (!root.TryGetProperty("images", out JsonElement imagesEl) || imagesEl.ValueKind != JsonValueKind.Array)
+        {
+            return list;
+        }
+
+        foreach (JsonElement img in imagesEl.EnumerateArray())
+        {
+            string? name = img.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String
+                ? nameEl.GetString()
+                : null;
+            string mimeType = img.TryGetProperty("mimeType", out JsonElement mimeEl) && mimeEl.ValueKind == JsonValueKind.String
+                ? mimeEl.GetString()!
+                : "image/png";
+            byte[] bytes = [];
+
+            if (img.TryGetProperty("bufferView", out JsonElement bvEl) && bvEl.ValueKind == JsonValueKind.Number)
+            {
+                int bvIdx = bvEl.GetInt32();
+                if (bvIdx >= 0 && bvIdx < bufferViews.Count)
+                {
+                    BufferView bv = bufferViews[bvIdx];
+                    if (bv.Buffer >= 0 && bv.Buffer < buffers.Count)
+                    {
+                        byte[] buf = buffers[bv.Buffer];
+                        if (bv.ByteOffset >= 0 && bv.ByteLength > 0 && bv.ByteOffset + bv.ByteLength <= buf.Length)
+                        {
+                            bytes = buf.AsSpan(bv.ByteOffset, bv.ByteLength).ToArray();
+                        }
+                    }
+                }
+            }
+            else if (img.TryGetProperty("uri", out JsonElement uriEl) && uriEl.ValueKind == JsonValueKind.String)
+            {
+                string uri = uriEl.GetString()!;
+                int comma = uri.IndexOf(",", StringComparison.Ordinal);
+                if (uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && comma > 0)
+                {
+                    string header = uri[5..comma];
+                    int semi = header.IndexOf(';', StringComparison.Ordinal);
+                    if (semi > 0)
+                    {
+                        mimeType = header[..semi];
+                    }
+
+                    try
+                    {
+                        bytes = Convert.FromBase64String(uri[(comma + 1)..]);
+                    }
+                    catch (FormatException)
+                    {
+                        bytes = [];
+                    }
+                }
+            }
+
+            list.Add(new GlbImage(bytes, mimeType, name));
+        }
+
+        return list;
+    }
+
+    private static List<GlbTexture> ReadTextures(JsonElement root)
+    {
+        List<(TextureFilter Filter, TextureWrap Wrap)> samplers = [];
+        if (root.TryGetProperty("samplers", out JsonElement samplersEl) && samplersEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement s in samplersEl.EnumerateArray())
+            {
+                int mag = s.TryGetProperty("magFilter", out JsonElement magEl) && magEl.ValueKind == JsonValueKind.Number ? magEl.GetInt32() : 9729;
+                int min = s.TryGetProperty("minFilter", out JsonElement minEl) && minEl.ValueKind == JsonValueKind.Number ? minEl.GetInt32() : 9729;
+                TextureFilter filter = mag == 9728 || min is 9728 or 9984 or 9986 ? TextureFilter.Nearest : TextureFilter.Linear;
+                int wrapS = s.TryGetProperty("wrapS", out JsonElement wsEl) && wsEl.ValueKind == JsonValueKind.Number ? wsEl.GetInt32() : 10497;
+                TextureWrap wrap = wrapS == 33071 ? TextureWrap.Clamp : TextureWrap.Repeat;
+                samplers.Add((filter, wrap));
+            }
+        }
+
+        List<GlbTexture> textures = [];
+        if (!root.TryGetProperty("textures", out JsonElement texturesEl) || texturesEl.ValueKind != JsonValueKind.Array)
+        {
+            return textures;
+        }
+
+        foreach (JsonElement tex in texturesEl.EnumerateArray())
+        {
+            int source = tex.TryGetProperty("source", out JsonElement srcEl) && srcEl.ValueKind == JsonValueKind.Number ? srcEl.GetInt32() : -1;
+            int samplerIdx = tex.TryGetProperty("sampler", out JsonElement sampEl) && sampEl.ValueKind == JsonValueKind.Number ? sampEl.GetInt32() : -1;
+            (TextureFilter filter, TextureWrap wrap) = samplerIdx >= 0 && samplerIdx < samplers.Count
+                ? samplers[samplerIdx]
+                : (TextureFilter.Linear, TextureWrap.Repeat);
+            textures.Add(new GlbTexture(source, filter, wrap));
+        }
+
+        return textures;
+    }
+
     private static List<GlbMaterialInfo> ReadMaterials(JsonElement root)
     {
         List<GlbMaterialInfo> list = [];
@@ -540,11 +737,19 @@ public sealed record GlbMesh(IReadOnlyList<GlbPrimitive> Primitives)
             Vector4 baseColor = Vector4.One;
             float roughness = 0.9f;
             float metalness = 0f;
+            int? baseColorTex = null;
             if (mat.TryGetProperty("pbrMetallicRoughness", out JsonElement pbr))
             {
                 if (pbr.TryGetProperty("baseColorFactor", out JsonElement bc) && bc.GetArrayLength() == 4)
                 {
                     baseColor = new Vector4(bc[0].GetSingle(), bc[1].GetSingle(), bc[2].GetSingle(), bc[3].GetSingle());
+                }
+
+                if (pbr.TryGetProperty("baseColorTexture", out JsonElement bcTex)
+                    && bcTex.TryGetProperty("index", out JsonElement bcTexIdx)
+                    && bcTexIdx.ValueKind == JsonValueKind.Number)
+                {
+                    baseColorTex = bcTexIdx.GetInt32();
                 }
 
                 if (pbr.TryGetProperty("roughnessFactor", out JsonElement rf))
@@ -558,17 +763,53 @@ public sealed record GlbMesh(IReadOnlyList<GlbPrimitive> Primitives)
                 }
             }
 
+            int? normalTex = null;
+            float normalScale = 1f;
+            if (mat.TryGetProperty("normalTexture", out JsonElement normTexEl))
+            {
+                if (normTexEl.TryGetProperty("index", out JsonElement normIdx) && normIdx.ValueKind == JsonValueKind.Number)
+                {
+                    normalTex = normIdx.GetInt32();
+                }
+
+                if (normTexEl.TryGetProperty("scale", out JsonElement normScaleEl) && normScaleEl.ValueKind == JsonValueKind.Number)
+                {
+                    normalScale = Math.Max(0f, normScaleEl.GetSingle());
+                }
+            }
+
             Vector3 emissive = Vector3.Zero;
             if (mat.TryGetProperty("emissiveFactor", out JsonElement ef) && ef.GetArrayLength() == 3)
             {
                 emissive = new Vector3(ef[0].GetSingle(), ef[1].GetSingle(), ef[2].GetSingle());
             }
 
+            int? emissiveTex = null;
+            if (mat.TryGetProperty("emissiveTexture", out JsonElement emTexEl)
+                && emTexEl.TryGetProperty("index", out JsonElement emIdx)
+                && emIdx.ValueKind == JsonValueKind.Number)
+            {
+                emissiveTex = emIdx.GetInt32();
+            }
+
             string alphaMode = mat.TryGetProperty("alphaMode", out JsonElement am) && am.ValueKind == JsonValueKind.String
                 ? am.GetString()!.ToLowerInvariant()
                 : "opaque";
             float alphaCutoff = mat.TryGetProperty("alphaCutoff", out JsonElement ac) ? ac.GetSingle() : 0.5f;
-            list.Add(new GlbMaterialInfo(name, baseColor, roughness, metalness, emissive, alphaMode, alphaCutoff));
+            bool doubleSided = mat.TryGetProperty("doubleSided", out JsonElement ds) && ds.ValueKind == JsonValueKind.True;
+            list.Add(new GlbMaterialInfo(
+                name,
+                baseColor,
+                roughness,
+                metalness,
+                emissive,
+                alphaMode,
+                alphaCutoff,
+                doubleSided,
+                baseColorTex,
+                normalTex,
+                normalScale,
+                emissiveTex));
         }
 
         return list;

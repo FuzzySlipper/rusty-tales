@@ -368,171 +368,183 @@ public sealed class SocketAttachments : IDisposable
     {
         ModuleSource source = set.LoadOrder.First(loaded => loaded.Manifest.Id == moduleId).Manifest.Source;
         byte[]? bytes = _host.Library.ReadModule(source.Location, bundle => bundle.ReadBytes(file).ToArray());
-        return bytes is null ? null : LoadGlbStaticMesh(_host.Engine.Graphics, bytes, tint, graphicsHandles);
+        return bytes is null ? null : LoadGlbStaticMesh(_host.Engine, bytes, tint, graphicsHandles);
     }
 
-    internal static Appearance? LoadGlbStaticMesh(IGraphicsService graphics, byte[] bytes, Color tint, List<IDisposable> graphicsHandles)
+    internal static Appearance? LoadGlbStaticMesh(IGraphicsService graphics, byte[] bytes, Color tint, List<IDisposable> graphicsHandles) =>
+        LoadGlbStaticMesh(graphics, content: null, bytes, tint, graphicsHandles, materialOverride: null);
+
+    internal static Appearance? LoadGlbStaticMesh(
+        IEngineContext engine,
+        byte[] bytes,
+        Color tint,
+        List<IDisposable> graphicsHandles,
+        Func<string?, (Material Material, bool HasNormalMap)?>? materialOverride = null) =>
+        LoadGlbStaticMesh(engine.Graphics, engine.Content, bytes, tint, graphicsHandles, materialOverride);
+
+    internal static Appearance? LoadGlbStaticMesh(
+        IGraphicsService graphics,
+        IContentService? content,
+        byte[] bytes,
+        Color tint,
+        List<IDisposable> graphicsHandles,
+        Func<string?, (Material Material, bool HasNormalMap)?>? materialOverride = null)
     {
-        if (bytes.Length < 20
-            || bytes[0] != (byte)'g'
-            || bytes[1] != (byte)'l'
-            || bytes[2] != (byte)'T'
-            || bytes[3] != (byte)'F')
+        GlbMesh? decoded = GlbMesh.Read(bytes, out _);
+        if (decoded is null || decoded.Primitives.Count == 0)
         {
             return null;
         }
 
-        // Parse binary glTF 2.0 chunks: JSON (0x4E4F534A) and BIN (0x004E4942).
-        int offset = 12;
-        ReadOnlyMemory<byte> jsonChunk = default;
-        ReadOnlyMemory<byte> binChunk = default;
-        while (offset + 8 <= bytes.Length)
+        IReadOnlyList<GlbImage> images = decoded.Images ?? [];
+        IReadOnlyList<GlbTexture> textures = decoded.Textures ?? [];
+        Dictionary<(int TexIdx, TextureColorSpace Space), RenderResource?> loadedTextures = [];
+
+        RenderResource? OpenEmbeddedTexture(int? texIdx, TextureColorSpace colorSpace)
         {
-            uint chunkLen = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset, 4));
-            uint chunkType = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset + 4, 4));
-            offset += 8;
-            if (offset + chunkLen > (uint)bytes.Length)
+            if (texIdx is not int idx || content is null || idx < 0 || idx >= textures.Count)
             {
-                break;
+                return null;
             }
 
-            if (chunkType == 0x4E4F534Au)
+            (int, TextureColorSpace) key = (idx, colorSpace);
+            if (loadedTextures.TryGetValue(key, out RenderResource? cached))
             {
-                jsonChunk = bytes.AsMemory(offset, (int)chunkLen);
-            }
-            else if (chunkType == 0x004E4942u)
-            {
-                binChunk = bytes.AsMemory(offset, (int)chunkLen);
+                return cached;
             }
 
-            offset += (int)chunkLen;
+            GlbTexture tex = textures[idx];
+            if (tex.ImageIndex < 0 || tex.ImageIndex >= images.Count)
+            {
+                loadedTextures[key] = null;
+                return null;
+            }
+
+            GlbImage img = images[tex.ImageIndex];
+            if (img.Bytes.Length == 0)
+            {
+                loadedTextures[key] = null;
+                return null;
+            }
+
+            string ext = img.MimeType.ToLowerInvariant() switch
+            {
+                "image/jpeg" or "image/jpg" => ".jpg",
+                "image/webp" => ".webp",
+                _ => ".png",
+            };
+            string virtualPath = $"glb-embedded-{idx}-{(colorSpace == TextureColorSpace.Linear ? "lin" : "srgb")}{ext}";
+            using ContentReference contentRef = content.AdmitReference(new ContentAdmissionRequest(virtualPath, img.Bytes, Array.Empty<ContentSourceFile>()));
+            RenderResource resource = graphics.OpenResourceFromContent(new RenderResourceContentRequest(contentRef, tex.Filter, tex.Wrap, colorSpace)).Handle;
+            graphicsHandles.Add(resource);
+            loadedTextures[key] = resource;
+            return resource;
         }
 
-        if (jsonChunk.IsEmpty || binChunk.IsEmpty)
-        {
-            return null;
-        }
-
-        using JsonDocument doc = JsonDocument.Parse(jsonChunk);
-        JsonElement root = doc.RootElement;
-        if (!root.TryGetProperty("meshes", out JsonElement meshesEl) || meshesEl.GetArrayLength() == 0
-            || !root.TryGetProperty("accessors", out JsonElement accessorsEl)
-            || !root.TryGetProperty("bufferViews", out JsonElement viewsEl))
-        {
-            return null;
-        }
-
-        ReadOnlySpan<byte> bin = binChunk.Span;
         List<Vector3> positions = [];
         List<Vector3> normals = [];
         List<Vector2> uvs = [];
         List<Color> colors = [];
+        List<Vector4> tangents = [];
         List<uint> indices = [];
         List<MeshGroup> groups = [];
         List<MeshMaterialBinding> bindings = [];
-        Dictionary<int, ushort> materialSlotByIndex = [];
+        Dictionary<GlbMaterialInfo, (ushort Slot, bool HasNormalMap)> materialSlotByInfo = [];
         ushort nextSlot = 0;
+        bool anyTangents = false;
 
-        foreach (JsonElement meshEl in meshesEl.EnumerateArray())
+        foreach (GlbPrimitive prim in decoded.Primitives)
         {
-            if (!meshEl.TryGetProperty("primitives", out JsonElement primsEl))
+            if (prim.Positions.Length == 0 || prim.Indices.Length < 3)
             {
                 continue;
             }
 
-            foreach (JsonElement prim in primsEl.EnumerateArray())
+            GlbMaterialInfo matInfo = prim.Material;
+            if (!materialSlotByInfo.TryGetValue(matInfo, out (ushort Slot, bool HasNormalMap) slotInfo))
             {
-                if (!prim.TryGetProperty("attributes", out JsonElement attrsEl)
-                    || !attrsEl.TryGetProperty("POSITION", out JsonElement posAccEl))
+                ushort slot = nextSlot++;
+                Material material;
+                bool hasNormal;
+                if (materialOverride?.Invoke(matInfo.Name) is (Material overridden, bool overrideNormal))
                 {
-                    continue;
-                }
-
-                uint baseVertex = (uint)positions.Count;
-                Vector3[] primPos = ReadGlbVec3(accessorsEl[posAccEl.GetInt32()], viewsEl, bin);
-                if (primPos.Length == 0)
-                {
-                    continue;
-                }
-
-                Vector3[] primNorm = attrsEl.TryGetProperty("NORMAL", out JsonElement normAccEl)
-                    ? ReadGlbVec3(accessorsEl[normAccEl.GetInt32()], viewsEl, bin)
-                    : [];
-                Vector2[] primUv = attrsEl.TryGetProperty("TEXCOORD_0", out JsonElement uvAccEl)
-                    ? ReadGlbVec2(accessorsEl[uvAccEl.GetInt32()], viewsEl, bin)
-                    : [];
-
-                int matIdx = prim.TryGetProperty("material", out JsonElement matEl) ? matEl.GetInt32() : -1;
-                if (!materialSlotByIndex.TryGetValue(matIdx, out ushort slot))
-                {
-                    slot = nextSlot++;
-                    materialSlotByIndex[matIdx] = slot;
-                    Color baseColor = tint;
-                    float roughness = 0.65f;
-                    if (matIdx >= 0
-                        && root.TryGetProperty("materials", out JsonElement matsEl)
-                        && matIdx < matsEl.GetArrayLength())
-                    {
-                        JsonElement matDef = matsEl[matIdx];
-                        if (matDef.TryGetProperty("pbrMetallicRoughness", out JsonElement pbr))
-                        {
-                            if (pbr.TryGetProperty("baseColorFactor", out JsonElement bc) && bc.GetArrayLength() >= 4)
-                            {
-                                baseColor = new Color(
-                                    (float)bc[0].GetDouble() * tint.R,
-                                    (float)bc[1].GetDouble() * tint.G,
-                                    (float)bc[2].GetDouble() * tint.B,
-                                    (float)bc[3].GetDouble() * tint.A);
-                            }
-
-                            if (pbr.TryGetProperty("roughnessFactor", out JsonElement rf))
-                            {
-                                roughness = (float)rf.GetDouble();
-                            }
-                        }
-                    }
-
-                    Material material = graphics.CreateMaterial(new MaterialRequest(
-                        baseColor,
-                        default,
-                        roughness,
-                        new Color(1f, 1f, 1f, 1f),
-                        Vector3.Zero,
-                        0f,
-                        false));
-                    graphicsHandles.Add(material);
-                    bindings.Add(new MeshMaterialBinding(slot, material));
-                }
-
-                for (int i = 0; i < primPos.Length; i++)
-                {
-                    positions.Add(primPos[i]);
-                    normals.Add(i < primNorm.Length ? primNorm[i] : Vector3.UnitY);
-                    uvs.Add(i < primUv.Length ? primUv[i] : Vector2.Zero);
-                    colors.Add(new Color(1f, 1f, 1f, 1f));
-                }
-
-                uint firstIndex = (uint)indices.Count;
-                if (prim.TryGetProperty("indices", out JsonElement idxAccEl))
-                {
-                    foreach (uint idx in ReadGlbIndices(accessorsEl[idxAccEl.GetInt32()], viewsEl, bin))
-                    {
-                        indices.Add(baseVertex + idx);
-                    }
+                    material = overridden;
+                    hasNormal = overrideNormal;
                 }
                 else
                 {
-                    for (uint i = 0; i < (uint)primPos.Length; i++)
+                    RenderResource? albedoTex = OpenEmbeddedTexture(matInfo.BaseColorTextureIndex, TextureColorSpace.Srgb);
+                    RenderResource? normalTex = OpenEmbeddedTexture(matInfo.NormalTextureIndex, TextureColorSpace.Linear);
+                    hasNormal = normalTex is not null;
+
+                    Color factor = new(
+                        matInfo.BaseColor.X * tint.R,
+                        matInfo.BaseColor.Y * tint.G,
+                        matInfo.BaseColor.Z * tint.B,
+                        matInfo.BaseColor.W * tint.A);
+                    Color baseColor = albedoTex is not null ? new Color(1f, 1f, 1f, 1f) : factor;
+                    Color matTint = albedoTex is not null ? factor : new Color(1f, 1f, 1f, 1f);
+                    float emissionIntensity = matInfo.Emissive == Vector3.Zero ? 0f : 1f;
+                    MaterialAlphaMode alphaMode = matInfo.AlphaMode switch
                     {
-                        indices.Add(baseVertex + i);
-                    }
+                        "mask" => MaterialAlphaMode.Mask,
+                        "blend" => MaterialAlphaMode.Blend,
+                        _ => MaterialAlphaMode.Opaque,
+                    };
+
+                    material = graphics.CreateMaterial(new MaterialRequest(
+                        baseColor,
+                        albedoTex is not null ? new RenderResourceReference(albedoTex) : default,
+                        Math.Clamp(matInfo.Roughness, 0f, 1f),
+                        matTint,
+                        matInfo.Emissive,
+                        emissionIntensity,
+                        matInfo.DoubleSided,
+                        alphaMode,
+                        Math.Clamp(matInfo.AlphaCutoff, 0f, 1f),
+                        Math.Clamp(matInfo.Metalness, 0f, 1f),
+                        normalTex is not null ? new RenderResourceReference(normalTex) : default,
+                        Math.Max(0f, matInfo.NormalScale)));
+                    graphicsHandles.Add(material);
                 }
 
-                uint indexCount = (uint)indices.Count - firstIndex;
-                if (indexCount >= 3)
-                {
-                    groups.Add(new MeshGroup(slot, firstIndex, indexCount));
-                }
+                slotInfo = (slot, hasNormal);
+                materialSlotByInfo[matInfo] = slotInfo;
+                bindings.Add(new MeshMaterialBinding(slot, material));
+            }
+
+            uint baseVertex = (uint)positions.Count;
+            Vector4[]? primTangents = prim.Tangents;
+            if (primTangents is null && slotInfo.HasNormalMap)
+            {
+                primTangents = GlbMesh.ComputeTangents(prim.Positions, prim.Normals, prim.Uvs, prim.Indices);
+            }
+
+            if (primTangents is not null)
+            {
+                anyTangents = true;
+            }
+
+            for (int i = 0; i < prim.Positions.Length; i++)
+            {
+                positions.Add(prim.Positions[i]);
+                normals.Add(i < prim.Normals.Length ? prim.Normals[i] : Vector3.UnitY);
+                uvs.Add(i < prim.Uvs.Length ? prim.Uvs[i] : Vector2.Zero);
+                Vector4 vc = i < prim.Colors.Length ? prim.Colors[i] : Vector4.One;
+                colors.Add(new Color(vc.X, vc.Y, vc.Z, vc.W));
+                tangents.Add(primTangents is not null && i < primTangents.Length ? primTangents[i] : new Vector4(1f, 0f, 0f, 1f));
+            }
+
+            uint firstIndex = (uint)indices.Count;
+            foreach (uint idx in prim.Indices)
+            {
+                indices.Add(baseVertex + idx);
+            }
+
+            uint indexCount = (uint)indices.Count - firstIndex;
+            if (indexCount >= 3)
+            {
+                groups.Add(new MeshGroup(slotInfo.Slot, firstIndex, indexCount));
             }
         }
 
@@ -541,121 +553,30 @@ public sealed class SocketAttachments : IDisposable
             return null;
         }
 
-        MeshResource mesh = graphics.CreateMeshResource(new MeshResourceCreateRequest(
-            positions.ToArray(),
-            normals.ToArray(),
-            uvs.ToArray(),
-            colors.ToArray(),
-            indices.ToArray(),
-            groups.ToArray(),
-            bindings.ToArray()));
+        MeshResourceCreateRequest meshReq = anyTangents
+            ? new MeshResourceCreateRequest(
+                positions.ToArray(),
+                normals.ToArray(),
+                uvs.ToArray(),
+                colors.ToArray(),
+                indices.ToArray(),
+                groups.ToArray(),
+                bindings.ToArray(),
+                tangents.ToArray())
+            : new MeshResourceCreateRequest(
+                positions.ToArray(),
+                normals.ToArray(),
+                uvs.ToArray(),
+                colors.ToArray(),
+                indices.ToArray(),
+                groups.ToArray(),
+                bindings.ToArray());
+
+        MeshResource mesh = graphics.CreateMeshResource(meshReq);
         graphicsHandles.Add(mesh);
         Appearance appearance = graphics.CreateMeshAppearance(mesh);
         graphicsHandles.Add(appearance);
         return appearance;
-    }
-
-    private static Vector3[] ReadGlbVec3(JsonElement accessor, JsonElement views, ReadOnlySpan<byte> bin)
-    {
-        if (!accessor.TryGetProperty("bufferView", out JsonElement bvEl))
-        {
-            return [];
-        }
-
-        JsonElement view = views[bvEl.GetInt32()];
-        int count = accessor.GetProperty("count").GetInt32();
-        int baseOffset = (view.TryGetProperty("byteOffset", out JsonElement vo) ? vo.GetInt32() : 0)
-            + (accessor.TryGetProperty("byteOffset", out JsonElement ao) ? ao.GetInt32() : 0);
-        int stride = view.TryGetProperty("byteStride", out JsonElement bs) ? bs.GetInt32() : 12;
-        Vector3[] result = new Vector3[count];
-        for (int i = 0; i < count; i++)
-        {
-            int o = baseOffset + (i * stride);
-            if (o + 12 > bin.Length)
-            {
-                break;
-            }
-
-            result[i] = new Vector3(
-                BinaryPrimitives.ReadSingleLittleEndian(bin.Slice(o, 4)),
-                BinaryPrimitives.ReadSingleLittleEndian(bin.Slice(o + 4, 4)),
-                BinaryPrimitives.ReadSingleLittleEndian(bin.Slice(o + 8, 4)));
-        }
-
-        return result;
-    }
-
-    private static Vector2[] ReadGlbVec2(JsonElement accessor, JsonElement views, ReadOnlySpan<byte> bin)
-    {
-        if (!accessor.TryGetProperty("bufferView", out JsonElement bvEl))
-        {
-            return [];
-        }
-
-        JsonElement view = views[bvEl.GetInt32()];
-        int count = accessor.GetProperty("count").GetInt32();
-        int baseOffset = (view.TryGetProperty("byteOffset", out JsonElement vo) ? vo.GetInt32() : 0)
-            + (accessor.TryGetProperty("byteOffset", out JsonElement ao) ? ao.GetInt32() : 0);
-        int stride = view.TryGetProperty("byteStride", out JsonElement bs) ? bs.GetInt32() : 8;
-        Vector2[] result = new Vector2[count];
-        for (int i = 0; i < count; i++)
-        {
-            int o = baseOffset + (i * stride);
-            if (o + 8 > bin.Length)
-            {
-                break;
-            }
-
-            result[i] = new Vector2(
-                BinaryPrimitives.ReadSingleLittleEndian(bin.Slice(o, 4)),
-                BinaryPrimitives.ReadSingleLittleEndian(bin.Slice(o + 4, 4)));
-        }
-
-        return result;
-    }
-
-    private static uint[] ReadGlbIndices(JsonElement accessor, JsonElement views, ReadOnlySpan<byte> bin)
-    {
-        if (!accessor.TryGetProperty("bufferView", out JsonElement bvEl))
-        {
-            return [];
-        }
-
-        JsonElement view = views[bvEl.GetInt32()];
-        int count = accessor.GetProperty("count").GetInt32();
-        int componentType = accessor.GetProperty("componentType").GetInt32();
-        int baseOffset = (view.TryGetProperty("byteOffset", out JsonElement vo) ? vo.GetInt32() : 0)
-            + (accessor.TryGetProperty("byteOffset", out JsonElement ao) ? ao.GetInt32() : 0);
-        uint[] result = new uint[count];
-        for (int i = 0; i < count; i++)
-        {
-            if (componentType == 5123)
-            {
-                int o = baseOffset + (i * 2);
-                if (o + 2 <= bin.Length)
-                {
-                    result[i] = BinaryPrimitives.ReadUInt16LittleEndian(bin.Slice(o, 2));
-                }
-            }
-            else if (componentType == 5125)
-            {
-                int o = baseOffset + (i * 4);
-                if (o + 4 <= bin.Length)
-                {
-                    result[i] = BinaryPrimitives.ReadUInt32LittleEndian(bin.Slice(o, 4));
-                }
-            }
-            else if (componentType == 5121)
-            {
-                int o = baseOffset + i;
-                if (o < bin.Length)
-                {
-                    result[i] = bin[o];
-                }
-            }
-        }
-
-        return result;
     }
 
     private Appearance? LoadVdtmSubMesh(ModuleSet set, string moduleId, string vdtmPath, Color tint, List<IDisposable> graphicsHandles)

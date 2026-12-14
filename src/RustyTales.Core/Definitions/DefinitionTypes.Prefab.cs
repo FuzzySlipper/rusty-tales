@@ -61,6 +61,7 @@ public static partial class DefinitionTypes
             new("scale", new NumberKind(), false, "Default uniform scale multiplier (> 0; defaults to 1.0)."),
             new("sprite", new ReferenceKind("asset", "figure"), false, "Default figure sheet asset (mutually exclusive with mesh)."),
             new("mesh", new TextKind(), false, "Default module-relative static binary glTF (.glb) mesh outside source/ (mutually exclusive with sprite)."),
+            new("materials", new MapKind(new TextKind(), Domains.MeshKitDomain.MaterialSpecFieldKind), false, "Optional named PBR surface overrides keyed by glTF material name (or \"*\" for every primitive), letting static .glb props share module surface textures without duplicating embedded PNGs."),
             new("animation", new TextKind(), false, "Default sprite animation name (defaults to \"idle\")."),
             new("fx", new ListKind(new ReferenceKind("fx")), false, "Default looping FX definitions attached to this prefab."),
             new("light", PrefabLightKind, false, "Default dynamic point light attached to this prefab."),

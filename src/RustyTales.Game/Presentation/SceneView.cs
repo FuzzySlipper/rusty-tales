@@ -179,7 +179,7 @@ internal sealed class SceneView : IDisposable
         _fx = new EnvironmentalFx(engine, _ids);
         _fxPreview = new FxPreviewStage(engine, _ids, _fx);
         _vignette = new VignettePlayer(engine, _ids, _fx);
-        _prefabs = new PrefabRenderer(engine, _ids, library, _fx, _art.SpriteArtOf, _art.TextureFor);
+        _prefabs = new PrefabRenderer(engine, _ids, library, _fx, _art.SpriteArtOf, _art.TextureFor, _art.RepeatingTextureFor, _art.LinearRepeatingTextureFor);
         _attachmentHost = new AttachmentHost(engine, library, _fx, _art.TextureFor);
         _combatChoreography = new CombatChoreography(
             engine,

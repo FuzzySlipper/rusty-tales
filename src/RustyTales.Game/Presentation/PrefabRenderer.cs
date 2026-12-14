@@ -26,6 +26,8 @@ public sealed class PrefabRenderer : IDisposable
     private readonly EnvironmentalFx _fxHost;
     private readonly Func<RuleSet, ModuleSet, Definition, SpriteArt?> _spriteArtFor;
     private readonly Func<ModuleSet, Definition, RenderResource?> _textureFor;
+    private readonly Func<ModuleSet, Definition, RenderResource?> _repeatingTextureFor;
+    private readonly Func<ModuleSet, Definition, RenderResource?> _linearRepeatingTextureFor;
 
     private readonly Dictionary<int, LivePrefab> _live = [];
     private readonly List<IDisposable> _retired = [];
@@ -48,7 +50,9 @@ public sealed class PrefabRenderer : IDisposable
         IModuleReader library,
         EnvironmentalFx fxHost,
         Func<RuleSet, ModuleSet, Definition, SpriteArt?> spriteArtFor,
-        Func<ModuleSet, Definition, RenderResource?> textureFor)
+        Func<ModuleSet, Definition, RenderResource?> textureFor,
+        Func<ModuleSet, Definition, RenderResource?>? repeatingTextureFor = null,
+        Func<ModuleSet, Definition, RenderResource?>? linearRepeatingTextureFor = null)
     {
         _engine = engine;
         // Prefab visuals and their fx go round these rings as states change.
@@ -60,6 +64,8 @@ public sealed class PrefabRenderer : IDisposable
         _fxHost = fxHost;
         _spriteArtFor = spriteArtFor;
         _textureFor = textureFor;
+        _repeatingTextureFor = repeatingTextureFor ?? textureFor;
+        _linearRepeatingTextureFor = linearRepeatingTextureFor ?? repeatingTextureFor ?? textureFor;
     }
 
     public int ActiveInstanceCount => _live.Count;
@@ -228,7 +234,8 @@ public sealed class PrefabRenderer : IDisposable
             byte[]? bytes = _library.ReadModule(source.Location, bundle => bundle.ReadBytes(resolved.MeshFile).ToArray());
             if (bytes is not null)
             {
-                visual = SocketAttachments.LoadGlbStaticMesh(_engine.Graphics, bytes, tint, handles);
+                Func<string?, (Material Material, bool HasNormalMap)?>? materialOverride = BuildPrefabMaterialOverride(rules, set, resolved.Prefab, tint, handles);
+                visual = SocketAttachments.LoadGlbStaticMesh(_engine, bytes, tint, handles, materialOverride);
                 if (visual is not null)
                 {
                     visualObjId = AllocObjectId();
@@ -265,6 +272,97 @@ public sealed class PrefabRenderer : IDisposable
             lights,
             decals,
             handles);
+    }
+
+    private Func<string?, (Material Material, bool HasNormalMap)?>? BuildPrefabMaterialOverride(
+        RuleSet rules,
+        ModuleSet set,
+        Definition prefab,
+        Color prefabTint,
+        List<IDisposable> handles)
+    {
+        if (!prefab.Json.TryGetProperty("materials", out JsonElement matsEl) || matsEl.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        Dictionary<string, JsonElement> byName = new(StringComparer.Ordinal);
+        foreach (JsonProperty prop in matsEl.EnumerateObject())
+        {
+            byName[prop.Name] = prop.Value;
+        }
+
+        if (byName.Count == 0)
+        {
+            return null;
+        }
+
+        return matName =>
+        {
+            string? key = matName is not null && byName.ContainsKey(matName) ? matName
+                : byName.ContainsKey("*") ? "*"
+                : null;
+            if (key is null)
+            {
+                return null;
+            }
+
+            JsonElement spec = byName[key];
+            RenderResourceReference texture = default;
+            if (spec.TryGetProperty("texture", out _)
+                && rules.TryReference(prefab, $"$.materials.{key}.texture") is Definition texDef
+                && _repeatingTextureFor(set, texDef) is RenderResource tex)
+            {
+                texture = tex;
+            }
+
+            RenderResourceReference normalMap = default;
+            if (spec.TryGetProperty("normal", out _)
+                && rules.TryReference(prefab, $"$.materials.{key}.normal") is Definition normDef
+                && _linearRepeatingTextureFor(set, normDef) is RenderResource norm)
+            {
+                normalMap = norm;
+            }
+
+            Vector3 rgb = spec.TryGetProperty("color", out JsonElement colorEl) && AreaMaterials.TryParseHexColor(colorEl.GetString(), out Vector3 parsedColor)
+                ? parsedColor
+                : Vector3.One;
+            Vector3 glow = spec.TryGetProperty("glow", out JsonElement glowEl) && AreaMaterials.TryParseHexColor(glowEl.GetString(), out Vector3 parsedGlow)
+                ? parsedGlow
+                : Vector3.Zero;
+            float roughness = spec.TryGetProperty("roughness", out JsonElement rEl) ? Math.Clamp((float)rEl.GetDouble(), 0f, 1f) : 0.9f;
+            float metalness = spec.TryGetProperty("metalness", out JsonElement mEl) ? Math.Clamp((float)mEl.GetDouble(), 0f, 1f) : 0f;
+            float normalScale = spec.TryGetProperty("normal_scale", out JsonElement nsEl) ? Math.Max(0f, (float)nsEl.GetDouble()) : 1f;
+            float alphaCutoff = spec.TryGetProperty("alpha_cutoff", out JsonElement acEl) ? Math.Clamp((float)acEl.GetDouble(), 0f, 1f) : 0.5f;
+            string alphaModeStr = spec.TryGetProperty("alpha_mode", out JsonElement amEl) ? amEl.GetString() ?? "opaque" : "opaque";
+            MaterialAlphaMode alphaMode = alphaModeStr switch
+            {
+                "mask" => MaterialAlphaMode.Mask,
+                "blend" => MaterialAlphaMode.Blend,
+                _ => MaterialAlphaMode.Opaque,
+            };
+
+            Color factor = new(rgb.X * prefabTint.R, rgb.Y * prefabTint.G, rgb.Z * prefabTint.B, prefabTint.A);
+            Color baseColor = texture.Value != 0 ? new Color(1f, 1f, 1f, 1f) : factor;
+            Color matTint = texture.Value != 0 ? factor : new Color(1f, 1f, 1f, 1f);
+            float emissionIntensity = glow == Vector3.Zero ? 0f : 1f;
+
+            Material mat = _engine.Graphics.CreateMaterial(new MaterialRequest(
+                baseColor,
+                texture,
+                roughness,
+                matTint,
+                glow,
+                emissionIntensity,
+                false,
+                alphaMode,
+                alphaCutoff,
+                metalness,
+                normalMap,
+                normalScale));
+            handles.Add(mat);
+            return (mat, normalMap.Value != 0);
+        };
     }
 
     private void AddFxLayers(
