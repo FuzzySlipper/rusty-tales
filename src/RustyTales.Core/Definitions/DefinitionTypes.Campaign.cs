@@ -688,6 +688,28 @@ public static partial class DefinitionTypes
         new("hotbar_items", new ListKind(new TextKind()), false, "Optional ordered list of up to 9 item IDs/tags bound to FPS hotkeys 1-9 (`hotbar <n>`)."),
     ]);
 
+    internal static readonly ObjectKind AskTopicFieldKind = new(
+    [
+        new("keywords", new ListKind(new TextKind()), true, "Primary keyword (first) and optional aliases matched case-insensitively."),
+        new("when", EventTypes.Guard, false, "Matched only while this holds."),
+        new("requires", EventTypes.Guard, false, "Optional prerequisite guard (checked alongside when; may read speaker_attitude(), topic_asked(), speaker_faction(), etc.)."),
+        new("once", new BooleanKind(), false, "If true, this topic entry can only be asked once per speaker (recorded in persistent speaker memory)."),
+        new("attitude_delta", new IntegerKind(), false, "Optional integer adjustment applied to the current speaker's persisted attitude when this topic is asked."),
+        new("text", new TextKind(), false, "Reply text; bracketed words or mentioned topic keywords automatically unlock as clickable topic chips."),
+        new("unlocks", new ListKind(new TextKind()), false, "Optional explicit topic keywords unlocked into the party's known topics when this topic is asked."),
+        new("next", new ReferenceKind("event"), false, "Optional event to run when this topic is asked."),
+        new("exit", new BooleanKind(), false, "If true, leaves the conversation after running this topic instead of staying at the ask prompt."),
+    ]);
+
+    public static DefinitionType TopicTable { get; } = new(
+        "topic-table",
+        "A reusable keyword/topic dialogue registry shared across NPCs and roaming parties (referenced via ask.topic_tables or scene.ask.topic_tables), with per-topic requires, once, attitude_delta, and unlocks.",
+        [
+            new("name", new TextKind(), true, "Display name of this topic table."),
+            new("topics", new ListKind(AskTopicFieldKind), true, "Reusable keyword topic entries."),
+        ],
+        """{ "type": "topic-table", "id": "umpani_lore", "name": "Umpani Topics", "topics": [{ "keywords": ["dark savant", "savant"], "requires": "speaker_attitude() >= 0", "once": true, "attitude_delta": 1, "text": "He seeks the [Astral Dominae].", "unlocks": ["astral dominae"] }] }""");
+
     public static DefinitionType Transport { get; } = new(
         "transport",
         "An overhead mount or vehicle the party can board and dismount (for example a horse, ship, magic carpet, or balloon): supplies a movement speed in cells per step, terrain traversal policy (\"land\" or \"all\"), optional figure sprite override, indoor rule, and board/dismount hooks.",
@@ -875,6 +897,37 @@ public static partial class DefinitionTypes
         new("cursor", new EnumKind(["unlocked", "confined"]), false, "The mouse cursor while playing: \"unlocked\" (the default) moves freely in and out of the window; \"confined\" keeps it inside the game window."),
     ]);
 
+    internal static readonly ObjectKind RoamingPartyRouteStopFieldKind = new(
+    [
+        new("area", new ReferenceKind("area"), true, "Area this route stop lies in."),
+        new("at", new ListKind(new IntegerKind(), 2), true, "Anchor cell [x, y] in that area."),
+        new("wait", new IntegerKind(), false, "Number of clock/turn ticks the roaming party waits at this stop before advancing (whole number >= 1; defaults to 1)."),
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; this route stop is eligible only while true."),
+        new("arrive", new ReferenceKind("event"), false, "Optional event run when the roaming party arrives at this stop while the player is in the same area."),
+        new("depart", new ReferenceKind("event"), false, "Optional event run when the roaming party departs this stop while the player is in the same area."),
+    ]);
+
+    internal static readonly ListKind RoamingPartiesFieldKind = new(new ObjectKind(
+    [
+        new("id", new TextKind(), true, "Unique persistent ID for this roaming party across the campaign."),
+        new("name", new TextKind(), true, "Display name shown in look, talk, and dialogue."),
+        new("sprite", new ReferenceKind("asset", "figure"), true, "Figure sheet asset drawn whenever this roaming party is in the current area."),
+        new("faction", new TextKind(), false, "Optional faction identifier (for example \"umpani\" or \"trynnies\"), passed into dialogue and slices."),
+        new("attitude", new IntegerKind(), false, "Initial persisted attitude toward the party (whole number; defaults to 0)."),
+        new("hostile", new BooleanKind(), false, "If true, contacting this roaming party starts combat unless an authored dialogue/contact event intercepts it."),
+        new("state", new EnumKind(["roaming", "waiting", "departed", "defeated", "joined"]), false, "Starting lifecycle state: \"roaming\" (default, advances along route), \"waiting\" (stationary in place), \"departed\", \"defeated\", or \"joined\"."),
+        new("members", new ListKind(new ReferenceKind("monster")), false, "Optional monster roster used if this roaming party enters combat without an explicit encounter reference."),
+        new("encounter", new ReferenceKind("encounter"), false, "Optional encounter started when this roaming party fights."),
+        new("combat", new ReferenceKind("combat"), false, "Optional combat definition used when this roaming party fights; defaults to the ruleset's sole combat."),
+        new("items", new ListKind(new ReferenceKind("item")), false, "Optional items carried by this roaming party (awarded as spoils if defeated in combat)."),
+        new("currency", new ReferenceKind("currency"), false, "Optional currency carried by this roaming party."),
+        new("currency_amount", new NumberKind(), false, "Optional starting currency amount carried by this roaming party."),
+        new("event", new ReferenceKind("event"), false, "Optional event (or lowered scene) run when talking to or contacting this roaming party."),
+        new("scene", new ReferenceKind("event"), false, "Optional scene ID (alias for event) run when talking to or contacting this roaming party."),
+        new("on_contact", new BooleanKind(), false, "If true, automatically triggers contact (event/scene or hostile combat) when adjacent or colliding with the party."),
+        new("route", new ListKind(RoamingPartyRouteStopFieldKind), true, "Ordered list of cross-area route stops cycled deterministically on the campaign clock/turn tick."),
+    ]));
+
     public static DefinitionType Campaign { get; } = new(
         "campaign",
         "Where a campaign starts and who may play it. A campaign module has exactly one.",
@@ -906,6 +959,7 @@ public static partial class DefinitionTypes
             new("codex", CodexFieldKind, false, "Optional declarative Codex / Quest Journal entries (with optional `done` and `steps` objective tracking) surfaced whenever their guard holds, inspectable via `journal`, `codex [category]`, and the Game's Codex/Journal drawer."),
             new("starting_party", new ListKind(new ReferenceKind("npc")), false, "Pre-authored NPC characters who start the campaign as the party. When present, single-player play in the Game skips party creation and `tales play` needs no `--party` files."),
             new("starting_roster", new ListKind(new ReferenceKind("npc")), false, "Optional pre-authored NPC characters who start in the campaign's reserve roster, ready to be added at a tavern event."),
+            new("roaming_parties", RoamingPartiesFieldKind, false, "Optional persistent campaign-level roaming NPC parties that travel across areas along deterministic routes on the campaign clock/turn tick, persist across saves, and integrate with talk, on_contact, dialogue memory, and combat."),
             new("wipe", new ObjectKind(
             [
                 new("area", new ReferenceKind("area"), true, "The hub area to return to after a party wipe."),
@@ -1000,6 +1054,9 @@ public static partial class DefinitionTypes
     [
         new("aliases", new ListKind(new TextKind()), false, "Additional keywords matched case-insensitively to this same topic."),
         new("when", SceneGuard, false, "Matched only while this condition holds."),
+        new("requires", SceneGuard, false, "Optional prerequisite guard (checked alongside when; may read speaker_attitude(), topic_asked(), speaker_faction(), etc.)."),
+        new("once", new BooleanKind(), false, "If true, this topic entry can only be asked once per speaker (recorded in persistent speaker memory)."),
+        new("attitude_delta", new IntegerKind(), false, "Optional integer adjustment applied to the current speaker's persisted attitude when this topic is asked."),
         new("say", new TextKind(), false, "Spoken or narrated reply; words in [brackets] or matching other topic keywords unlock as clickable topic chips."),
         new("speaker", new TextKind(), false, "Optional speaker override for this reply (\"\" for narration)."),
         new("unlocks", new ListKind(new TextKind()), false, "Optional explicit extra topic keywords unlocked as clickable chips when this topic is asked."),
@@ -1015,8 +1072,10 @@ public static partial class DefinitionTypes
     private static readonly ObjectKind SceneAsk = new(
     [
         new("prompt", new TextKind(), false, "Prompt shown when waiting for a topic; defaults to the node's \"say\" line or \"What would you ask?\"."),
+        new("speaker_id", new TextKind(), false, "Optional persistent speaker memory key (defaults to the actor or roaming party talked to)."),
+        new("topic_tables", new ListKind(new ReferenceKind("topic-table")), false, "Optional reusable topic-table definitions merged with this node's keywords."),
         new("suggested", new ListKind(new TextKind()), false, "Starter topic chips offered immediately, for example [\"name\", \"job\", \"health\"]."),
-        new("keywords", new MapKind(new TextKind(), SceneAskEntry), true, "Map of primary keyword -> reply/actions (case-insensitive)."),
+        new("keywords", new MapKind(new TextKind(), SceneAskEntry), false, "Map of primary keyword -> reply/actions (case-insensitive). Optional when topic_tables is provided."),
         new("_default", SceneAskEntry, false, "Optional fallback reply/actions when the player asks an unknown keyword."),
         new("bye", SceneAskEntry, false, "Optional farewell reply/actions when the player says `bye` or `leave`."),
     ]);

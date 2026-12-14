@@ -235,28 +235,31 @@ internal static class SceneLowerer
         if (node.TryGetProperty("ask", out JsonElement ask))
         {
             string askPath = $"{nodePath}.ask";
-            JsonElement keywordsEl = ask.GetProperty("keywords");
+            bool hasTopicTables = ask.TryGetProperty("topic_tables", out JsonElement ttEl) && ttEl.GetArrayLength() > 0;
             int topicCount = 0;
-            foreach (JsonProperty entry in keywordsEl.EnumerateObject())
+            if (ask.TryGetProperty("keywords", out JsonElement keywordsEl))
             {
-                string entryPath = $"{askPath}.keywords.{entry.Name}";
-                if (string.IsNullOrWhiteSpace(entry.Name))
+                foreach (JsonProperty entry in keywordsEl.EnumerateObject())
                 {
-                    Error(scene, diagnostics, "scene.ask", entryPath, "Ask keyword cannot be empty.");
-                    continue;
-                }
+                    string entryPath = $"{askPath}.keywords.{entry.Name}";
+                    if (string.IsNullOrWhiteSpace(entry.Name))
+                    {
+                        Error(scene, diagnostics, "scene.ask", entryPath, "Ask keyword cannot be empty.");
+                        continue;
+                    }
 
-                if (entry.Name != "_default")
-                {
-                    topicCount++;
-                }
+                    if (entry.Name != "_default")
+                    {
+                        topicCount++;
+                    }
 
-                ValidateAskEntry(scene, entry.Value, entryPath, nodes, outEdges, diagnostics);
+                    ValidateAskEntry(scene, entry.Value, entryPath, nodes, outEdges, diagnostics);
+                }
             }
 
-            if (topicCount == 0)
+            if (topicCount == 0 && !hasTopicTables)
             {
-                Error(scene, diagnostics, "scene.ask", $"{askPath}.keywords", "An ask node needs at least one keyword topic in \"keywords\".");
+                Error(scene, diagnostics, "scene.ask", $"{askPath}.keywords", "An ask node needs at least one keyword topic in \"keywords\" or at least one entry in \"topic_tables\".");
             }
 
             if (ask.TryGetProperty("_default", out JsonElement defaultEntry))
@@ -751,6 +754,25 @@ internal static class SceneLowerer
                 askObj["speaker"] = nodeSpeaker;
             }
 
+            if (askElement.TryGetProperty("speaker_id", out JsonElement spkIdEl) && spkIdEl.ValueKind == JsonValueKind.String)
+            {
+                askObj["speaker_id"] = spkIdEl.GetString()!;
+                askOrigins["speaker_id"] = Origin(scene, $"{askPath}.speaker_id");
+            }
+
+            if (askElement.TryGetProperty("topic_tables", out JsonElement topicTablesEl))
+            {
+                JsonArray ttArr = new();
+                for (int tti = 0; tti < topicTablesEl.GetArrayLength(); tti++)
+                {
+                    ttArr.Add(topicTablesEl[tti].GetString()!);
+                    askOrigins[$"$.topic_tables[{tti}]"] = Origin(scene, $"{askPath}.topic_tables[{tti}]");
+                }
+
+                askObj["topic_tables"] = ttArr;
+                askOrigins["topic_tables"] = Origin(scene, $"{askPath}.topic_tables");
+            }
+
             if (askElement.TryGetProperty("suggested", out JsonElement suggestedEl))
             {
                 JsonArray suggestedArr = new();
@@ -773,7 +795,8 @@ internal static class SceneLowerer
             JsonElement? inlineDefault = null;
             string? inlineDefaultPath = null;
             int ti = 0;
-            foreach (JsonProperty kwProp in askElement.GetProperty("keywords").EnumerateObject())
+            if (askElement.TryGetProperty("keywords", out JsonElement askKeywordsEl))
+            foreach (JsonProperty kwProp in askKeywordsEl.EnumerateObject())
             {
                 string entryPath = $"{askPath}.keywords.{kwProp.Name}";
                 if (kwProp.Name == "_default")
@@ -801,6 +824,22 @@ internal static class SceneLowerer
                 {
                     topicObj["when"] = JsonNode.Parse(when.GetRawText());
                     askOrigins[$"$.topics[{ti}].when"] = Origin(scene, $"{entryPath}.when");
+                }
+
+                if (entry.TryGetProperty("requires", out JsonElement reqEl))
+                {
+                    topicObj["requires"] = JsonNode.Parse(reqEl.GetRawText());
+                    askOrigins[$"$.topics[{ti}].requires"] = Origin(scene, $"{entryPath}.requires");
+                }
+
+                if (entry.TryGetProperty("once", out JsonElement onceEl) && onceEl.GetBoolean())
+                {
+                    topicObj["once"] = true;
+                }
+
+                if (entry.TryGetProperty("attitude_delta", out JsonElement attDeltaEl))
+                {
+                    topicObj["attitude_delta"] = attDeltaEl.GetInt32();
                 }
 
                 if (entry.TryGetProperty("unlocks", out JsonElement unlocksEl))

@@ -9,7 +9,23 @@ using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
 
-/// <summary>A conversation waiting for <c>ask &lt;topic&gt;</c> or <c>bye</c>.</summary>
+/// <summary>Persistent per-speaker dialogue memory surviving across areas and saves.</summary>
+public sealed class SpeakerMemory
+{
+    public int Attitude { get; set; }
+
+    public int Meetings { get; set; }
+
+    public string? LastArea { get; set; }
+
+    public long LastStep { get; set; }
+
+    public HashSet<string> AskedTopics { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public HashSet<string> OnceTopics { get; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>A conversation waiting for <c>ask &lt;topic&gt;</c> or <c>bye</c>, plus persistent per-speaker dialogue memory.</summary>
 public sealed class AskWait
 {
     /// <summary>The ask event the party is in, or null when no conversation is open.</summary>
@@ -17,6 +33,35 @@ public sealed class AskWait
 
     /// <summary>Topic keywords unlocked in this conversation, in the order they were found.</summary>
     public List<string> Keywords { get; } = [];
+
+    /// <summary>Persistent speaker ID for the active conversation (actor ID or roaming party ID).</summary>
+    public string? ActiveSpeakerId { get; set; }
+
+    /// <summary>Display name of the active speaker.</summary>
+    public string? ActiveSpeakerName { get; set; }
+
+    /// <summary>Faction of the active speaker (if any).</summary>
+    public string? ActiveSpeakerFaction { get; set; }
+
+    /// <summary>Roaming party ID of the active speaker (if any).</summary>
+    public string? ActiveRoamingPartyId { get; set; }
+
+    /// <summary>Campaign-wide known topics unlocked across conversations.</summary>
+    public HashSet<string> KnownTopics { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Per-speaker persistent memory keyed by speaker/party ID.</summary>
+    public Dictionary<string, SpeakerMemory> Speakers { get; } = new(StringComparer.Ordinal);
+
+    public SpeakerMemory GetOrCreateSpeaker(string speakerId)
+    {
+        if (!Speakers.TryGetValue(speakerId, out SpeakerMemory? memory))
+        {
+            memory = new SpeakerMemory();
+            Speakers[speakerId] = memory;
+        }
+
+        return memory;
+    }
 }
 
 /// <summary>
@@ -31,20 +76,14 @@ public sealed class InteractionDomain : ITalesDomain
     /// <summary>The ask event kind: a conversation that waits for topics.</summary>
     public static DefinitionType Ask { get; } = new(
         "ask",
-        "Opens a keyword/topic conversation; play waits for `ask <keyword>` or `bye` / `leave`.",
+        "Opens a keyword/topic conversation; play waits for `ask <keyword>`, `topics`, or `bye` / `leave`.",
         [
             new("text", new TextKind(), true, "Prompt shown when the conversation opens."),
             new("speaker", new TextKind(), false, "Optional speaker name shown on the dialogue panel."),
+            new("speaker_id", new TextKind(), false, "Optional persistent speaker memory key (defaults to the actor or roaming party talked to)."),
+            new("topic_tables", new ListKind(new ReferenceKind("topic-table")), false, "Optional reusable topic-table definitions merged with local topics."),
             new("suggested", new ListKind(new TextKind()), false, "Starter topic chips offered immediately (for example [\"name\", \"job\", \"health\"])."),
-            new("topics", new ListKind(new ObjectKind(
-            [
-                new("keywords", new ListKind(new TextKind()), true, "Primary keyword (first) and optional aliases matched case-insensitively."),
-                new("when", EventTypes.Guard, false, "Matched only while this holds."),
-                new("text", new TextKind(), false, "Reply text; bracketed words or mentioned topic keywords automatically unlock as clickable topic chips."),
-                new("unlocks", new ListKind(new TextKind()), false, "Optional explicit topic keywords unlocked as clickable chips when this topic is asked."),
-                new("next", new ReferenceKind("event"), false, "Optional event to run when this topic is asked."),
-                new("exit", new BooleanKind(), false, "If true, leaves the conversation after running this topic instead of staying at the ask prompt."),
-            ])), true, "Keyword topics the player may ask about."),
+            new("topics", new ListKind(DefinitionTypes.AskTopicFieldKind), false, "Keyword topics the player may ask about (optional when topic_tables is provided)."),
             new("default_text", new TextKind(), false, "Fallback reply when an unknown keyword is asked."),
             new("default_next", new ReferenceKind("event"), false, "Optional fallback event when an unknown keyword is asked."),
             new("bye_text", new TextKind(), false, "Optional farewell line emitted on `bye` or `leave`."),
@@ -74,7 +113,10 @@ public sealed class InteractionDomain : ITalesDomain
         domain.Kind(new DefinitionKind("event", Ask, RunAsk));
         domain.Command(new AskCommand("ask"));
         domain.Command(new AskCommand("tell"));
+        domain.Command(new TopicsCommand());
         domain.Command(new ByeCommand());
+        const string dialogueSliceType = "{ speaker_id: string | null; speaker_name: string | null; faction: string | null; roaming_party_id: string | null; attitude: number; known_topics: string[]; asked_topics: string[]; speakers: Record<string, { attitude: number; meetings: number; last_area: string | null; last_step: number; asked_topics: string[]; once_topics: string[] }> }";
+        domain.ProjectionSlice(new ProjectionSlice("dialogue", context => CampaignContext.Of(context).Runner.Asking.ProjectDialogue(), dialogueSliceType));
         foreach (string verb in new[] { "interact", "read", "press", "pull", "examine" })
         {
             domain.Command(new InteractCommand(verb));
@@ -135,6 +177,28 @@ public sealed class InteractionDomain : ITalesDomain
     }
 
     /// <summary><c>bye</c>: leaves the open conversation.</summary>
+    /// <summary><c>topics</c>: lists available conversation topics and campaign-wide known topics.</summary>
+    private sealed class TopicsCommand : Command<bool>
+    {
+        public override string Verb => "topics";
+
+        public override IReadOnlyList<string> Syntax => ["topics"];
+
+        public override string Description => "Lists available topics in the current conversation and known campaign dialogue topics.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out bool payload)
+        {
+            payload = true;
+            return words.Count == 1;
+        }
+
+        public override void Run(DomainContext context, bool payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Asking.ListTopics(campaign.FactSink);
+        }
+    }
+
     private sealed class ByeCommand : Command<bool>
     {
         public override string Verb => "bye";
@@ -334,7 +398,7 @@ public sealed class InteractionDomain : ITalesDomain
 /// </summary>
 public sealed class AskSection : StateSection<AskWait>
 {
-    private static readonly string[] Fields = ["event", "keywords"];
+    private static readonly string[] Fields = ["event", "keywords", "active_speaker", "known_topics", "speakers"];
 
     public override string Id => "ask";
 
@@ -344,21 +408,94 @@ public sealed class AskSection : StateSection<AskWait>
 
     public override void Write(Utf8JsonWriter writer, AskWait state)
     {
-        if (state.Event is not Definition ask)
+        if (state.Event is Definition ask)
         {
-            return;
+            writer.WriteString("event", ask.QualifiedId);
+            if (state.Keywords.Count > 0)
+            {
+                writer.WriteStartArray("keywords");
+                foreach (string keyword in state.Keywords)
+                {
+                    writer.WriteStringValue(keyword);
+                }
+
+                writer.WriteEndArray();
+            }
         }
 
-        writer.WriteString("event", ask.QualifiedId);
-        if (state.Keywords.Count > 0)
+        if (state.ActiveSpeakerId is not null)
         {
-            writer.WriteStartArray("keywords");
-            foreach (string keyword in state.Keywords)
+            writer.WriteStartObject("active_speaker");
+            writer.WriteString("id", state.ActiveSpeakerId);
+            if (state.ActiveSpeakerName is not null)
             {
-                writer.WriteStringValue(keyword);
+                writer.WriteString("name", state.ActiveSpeakerName);
+            }
+
+            if (state.ActiveSpeakerFaction is not null)
+            {
+                writer.WriteString("faction", state.ActiveSpeakerFaction);
+            }
+
+            if (state.ActiveRoamingPartyId is not null)
+            {
+                writer.WriteString("roaming_party", state.ActiveRoamingPartyId);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        if (state.KnownTopics.Count > 0)
+        {
+            writer.WriteStartArray("known_topics");
+            foreach (string topic in state.KnownTopics.Order(StringComparer.OrdinalIgnoreCase))
+            {
+                writer.WriteStringValue(topic);
             }
 
             writer.WriteEndArray();
+        }
+
+        if (state.Speakers.Count > 0)
+        {
+            writer.WriteStartObject("speakers");
+            foreach ((string id, SpeakerMemory mem) in state.Speakers.OrderBy(e => e.Key, StringComparer.Ordinal))
+            {
+                writer.WriteStartObject(id);
+                writer.WriteNumber("attitude", mem.Attitude);
+                writer.WriteNumber("meetings", mem.Meetings);
+                if (mem.LastArea is not null)
+                {
+                    writer.WriteString("last_area", mem.LastArea);
+                }
+
+                writer.WriteNumber("last_step", mem.LastStep);
+                if (mem.AskedTopics.Count > 0)
+                {
+                    writer.WriteStartArray("asked");
+                    foreach (string t in mem.AskedTopics.Order(StringComparer.OrdinalIgnoreCase))
+                    {
+                        writer.WriteStringValue(t);
+                    }
+
+                    writer.WriteEndArray();
+                }
+
+                if (mem.OnceTopics.Count > 0)
+                {
+                    writer.WriteStartArray("once");
+                    foreach (string t in mem.OnceTopics.Order(StringComparer.OrdinalIgnoreCase))
+                    {
+                        writer.WriteStringValue(t);
+                    }
+
+                    writer.WriteEndArray();
+                }
+
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndObject();
         }
     }
 
@@ -367,13 +504,71 @@ public sealed class AskSection : StateSection<AskWait>
         AskWait wait = new();
         if (json.ValueKind != JsonValueKind.Object)
         {
-            context.Error("$", "The ask state must be an object { \"event\"?, \"keywords\"? }.");
+            context.Error("$", "The ask state must be an object { \"event\"?, \"keywords\"?, \"known_topics\"?, \"speakers\"? }.");
             return wait;
         }
 
         foreach (JsonProperty property in json.EnumerateObject().Where(property => !Fields.Contains(property.Name)))
         {
             context.Error($"$.{property.Name}", $"'{property.Name}' is not an ask field. Fields: {string.Join(", ", Fields)}.");
+        }
+
+        if (json.TryGetProperty("active_speaker", out JsonElement activeEl) && activeEl.ValueKind == JsonValueKind.Object)
+        {
+            wait.ActiveSpeakerId = activeEl.TryGetProperty("id", out JsonElement sid) && sid.ValueKind == JsonValueKind.String ? sid.GetString() : null;
+            wait.ActiveSpeakerName = activeEl.TryGetProperty("name", out JsonElement sname) && sname.ValueKind == JsonValueKind.String ? sname.GetString() : null;
+            wait.ActiveSpeakerFaction = activeEl.TryGetProperty("faction", out JsonElement sfac) && sfac.ValueKind == JsonValueKind.String ? sfac.GetString() : null;
+            wait.ActiveRoamingPartyId = activeEl.TryGetProperty("roaming_party", out JsonElement srp) && srp.ValueKind == JsonValueKind.String ? srp.GetString() : null;
+        }
+
+        if (json.TryGetProperty("known_topics", out JsonElement knownEl) && knownEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in knownEl.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                {
+                    wait.KnownTopics.Add(item.GetString()!.Trim());
+                }
+            }
+        }
+
+        if (json.TryGetProperty("speakers", out JsonElement speakersEl) && speakersEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty entry in speakersEl.EnumerateObject())
+            {
+                if (entry.Value.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                JsonElement obj = entry.Value;
+                SpeakerMemory mem = wait.GetOrCreateSpeaker(entry.Name);
+                mem.Attitude = obj.TryGetProperty("attitude", out JsonElement attEl) && attEl.TryGetInt32(out int att) ? att : 0;
+                mem.Meetings = obj.TryGetProperty("meetings", out JsonElement mtEl) && mtEl.TryGetInt32(out int mt) ? mt : 0;
+                mem.LastArea = obj.TryGetProperty("last_area", out JsonElement laEl) && laEl.ValueKind == JsonValueKind.String ? laEl.GetString() : null;
+                mem.LastStep = obj.TryGetProperty("last_step", out JsonElement lsEl) && lsEl.TryGetInt64(out long ls) ? ls : 0;
+                if (obj.TryGetProperty("asked", out JsonElement askedEl) && askedEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement t in askedEl.EnumerateArray())
+                    {
+                        if (t.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(t.GetString()))
+                        {
+                            mem.AskedTopics.Add(t.GetString()!.Trim());
+                        }
+                    }
+                }
+
+                if (obj.TryGetProperty("once", out JsonElement onceEl) && onceEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement t in onceEl.EnumerateArray())
+                    {
+                        if (t.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(t.GetString()))
+                        {
+                            mem.OnceTopics.Add(t.GetString()!.Trim());
+                        }
+                    }
+                }
+            }
         }
 
         if (!json.TryGetProperty("event", out JsonElement id))

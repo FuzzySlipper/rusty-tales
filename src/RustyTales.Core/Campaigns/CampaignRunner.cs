@@ -479,7 +479,7 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if (_state.PendingAsk is not null && !plainLook && verb is not ("ask" or "tell" or "bye" or "leave" or "view" or "status" or "journal" or "codex" or "inspect"))
+        if (_state.PendingAsk is not null && !plainLook && verb is not ("ask" or "tell" or "topics" or "bye" or "leave" or "view" or "status" or "journal" or "codex" or "inspect"))
         {
             if (verb == "give" && AreaObjects.CanAutoCloseAskForGive(command))
             {

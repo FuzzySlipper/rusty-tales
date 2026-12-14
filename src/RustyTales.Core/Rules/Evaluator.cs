@@ -64,7 +64,13 @@ public sealed record Scope(
     Func<int, bool, int>? CountWitnesses = null,
     Func<string, bool>? ActorInSight = null,
     Func<string, string, Value?>? ActorMemory = null,
-    Func<string?, int>? FaultCount = null);
+    Func<string?, int>? FaultCount = null,
+    string? SpeakerId = null,
+    string? SpeakerFaction = null,
+    string? SpeakerRoamingParty = null,
+    Func<string?, int>? SpeakerAttitude = null,
+    Func<string, string?, bool>? TopicAsked = null,
+    Func<string, bool>? TopicKnown = null);
 
 /// <summary>
 /// Evaluates checked expressions against creatures. Dice need a
@@ -1059,6 +1065,45 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                     ?? throw new ExpressionException("fault_count() needs a running campaign, but no fault lookup was given.", call.Column);
                 string? filter = call.Arguments.Count == 1 ? Evaluate(call.Arguments[0]).Text : null;
                 return Value.Of(countFaults(filter));
+            }
+
+            if (call.Function == "speaker_id")
+            {
+                return Value.Of(scope.SpeakerId ?? "");
+            }
+
+            if (call.Function == "speaker_faction")
+            {
+                return Value.Of(scope.SpeakerFaction ?? "");
+            }
+
+            if (call.Function == "speaker_roaming_party")
+            {
+                return Value.Of(scope.SpeakerRoamingParty ?? "");
+            }
+
+            if (call.Function == "speaker_attitude")
+            {
+                Func<string?, int> lookup = scope.SpeakerAttitude
+                    ?? throw new ExpressionException("speaker_attitude() needs a running campaign, but no speaker attitude lookup was given.", call.Column);
+                string? speakerId = call.Arguments.Count == 1 ? Evaluate(call.Arguments[0]).Text : null;
+                return Value.Of((decimal)lookup(speakerId));
+            }
+
+            if (call.Function == "topic_asked")
+            {
+                Func<string, string?, bool> lookup = scope.TopicAsked
+                    ?? throw new ExpressionException("topic_asked() needs a running campaign, but no topic lookup was given.", call.Column);
+                string topic = Evaluate(call.Arguments[0]).Text;
+                string? speakerId = call.Arguments.Count == 2 ? Evaluate(call.Arguments[1]).Text : null;
+                return Value.Of(lookup(topic, speakerId));
+            }
+
+            if (call.Function == "topic_known")
+            {
+                Func<string, bool> lookup = scope.TopicKnown
+                    ?? throw new ExpressionException("topic_known() needs a running campaign, but no known-topic lookup was given.", call.Column);
+                return Value.Of(lookup(Evaluate(call.Arguments[0]).Text));
             }
 
             if (call.Function == "spell_slots")

@@ -527,6 +527,37 @@ public sealed class SceneOperations(CampaignRunner runner)
 
                     break;
                 }
+                case "move_roaming_party":
+                {
+                    string partyId = operation.GetProperty("party").GetString()!;
+                    Definition targetArea = Rules.Reference(owner, $"{path}.area");
+                    JsonElement atEl = operation.GetProperty("at");
+                    int? routeIndex = operation.TryGetProperty("route_index", out JsonElement ri) ? ri.GetInt32() : null;
+                    runner.Actors.MoveRoamingParty(partyId, targetArea, atEl[0].GetInt32(), atEl[1].GetInt32(), routeIndex, facts);
+                    break;
+                }
+                case "set_roaming_state":
+                {
+                    string partyId = operation.GetProperty("party").GetString()!;
+                    string? nextState = operation.TryGetProperty("state", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.String ? stEl.GetString() : null;
+                    bool? hostile = operation.TryGetProperty("hostile", out JsonElement hEl) && hEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? hEl.GetBoolean() : null;
+                    string? faction = operation.TryGetProperty("faction", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String ? fEl.GetString() : null;
+                    runner.Actors.SetRoamingPartyState(partyId, nextState, hostile, faction, facts);
+                    break;
+                }
+                case "set_speaker_attitude":
+                {
+                    string? speaker = operation.TryGetProperty("speaker", out JsonElement spEl) && spEl.ValueKind == JsonValueKind.String ? spEl.GetString() : null;
+                    int? delta = operation.TryGetProperty("delta", out JsonElement dEl) && dEl.TryGetInt32(out int dv) ? dv : null;
+                    int? value = operation.TryGetProperty("value", out JsonElement vEl) && vEl.TryGetInt32(out int vv) ? vv : null;
+                    runner.Asking.AdjustSpeakerAttitude(speaker, delta, value);
+                    break;
+                }
+                case "unlock_topic":
+                {
+                    runner.Asking.UnlockTopic(operation.GetProperty("topic").GetString()!);
+                    break;
+                }
                 case "set_lighting":
                 {
                     bool clear = operation.TryGetProperty("clear", out JsonElement clearEl) && clearEl.GetBoolean();
@@ -873,7 +904,13 @@ public sealed class SceneOperations(CampaignRunner runner)
             CountWitnesses: (radius, los) => runner.Actors.WitnessesAt(activeArea, State.X, State.Y, radius, los).Count,
             ActorInSight: actorId => runner.Actors.IsInSightOfParty(activeArea, actorId),
             ActorMemory: (entity, key) => Domains.ActorsDomain.StateOf(State.Domains).GetMemory(entity, key),
-            FaultCount: filter => Domains.ActorsDomain.StateOf(State.Domains).CountFaults(filter));
+            FaultCount: filter => Domains.ActorsDomain.StateOf(State.Domains).CountFaults(filter),
+            SpeakerId: runner.Asking.ResolveSpeakerId(State.PendingAsk) ?? "",
+            SpeakerFaction: State.Ask.ActiveSpeakerFaction ?? "",
+            SpeakerRoamingParty: State.Ask.ActiveRoamingPartyId ?? "",
+            SpeakerAttitude: id => runner.Asking.SpeakerAttitude(id),
+            TopicAsked: (topic, id) => runner.Asking.HasAskedTopic(topic, id),
+            TopicKnown: topic => runner.Asking.IsTopicKnown(topic));
     }
 
     /// <summary>

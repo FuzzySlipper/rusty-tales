@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
@@ -93,6 +94,32 @@ public sealed class ActorsDomain : ITalesDomain
         ],
         """{ "type": "event", "id": "mark_wanted", "kind": "set_actor_state", "actor": "faction:britain", "key": "wanted", "value": "actor_state('faction:britain', 'wanted') + 1" }""");
 
+    /// <summary>The move_roaming_party event: relocates a persistent roaming party across areas.</summary>
+    public static DefinitionType MoveRoamingParty { get; } = new(
+        "move_roaming_party",
+        "Relocates a persistent campaign roaming party to a named area and [x, y] cell (and optional route stop index), persisted across saves.",
+        [
+            new("party", new TextKind(), true, "Roaming party ID declared in campaign.roaming_parties."),
+            new("area", new ReferenceKind("area"), true, "Destination area."),
+            new("at", new ListKind(new IntegerKind(), 2), true, "Destination [x, y] cell in that area."),
+            new("route_index", new IntegerKind(), false, "Optional 0-based route stop index to resume from."),
+            EventTypes.Next,
+        ],
+        """{ "type": "event", "id": "reroute_patrol", "kind": "move_roaming_party", "party": "umpani_patrol", "area": "world:road", "at": [3, 2] }""");
+
+    /// <summary>The set_roaming_state event: updates a persistent roaming party's status, hostility, or faction.</summary>
+    public static DefinitionType SetRoamingState { get; } = new(
+        "set_roaming_state",
+        "Updates a persistent campaign roaming party's lifecycle state (roaming, waiting, departed, defeated, joined), hostility, or faction.",
+        [
+            new("party", new TextKind(), true, "Roaming party ID declared in campaign.roaming_parties."),
+            new("state", new EnumKind(["roaming", "waiting", "departed", "defeated", "joined"]), false, "Optional new lifecycle state."),
+            new("hostile", new BooleanKind(), false, "Optional new hostility flag."),
+            new("faction", new TextKind(), false, "Optional new faction ID."),
+            EventTypes.Next,
+        ],
+        """{ "type": "event", "id": "dismiss_patrol", "kind": "set_roaming_state", "party": "umpani_patrol", "state": "departed" }""");
+
     public string Id => "actors";
 
     public string Description => "Area actors (NPCs): where they stand, wandering, patrols, chasing and schedules, talking to them, on_contact, move_actor, witness observation, and per-actor memory.";
@@ -109,8 +136,19 @@ public sealed class ActorsDomain : ITalesDomain
         domain.Kind(new DefinitionKind("event", MoveActor, RunMoveActor));
         domain.Kind(new DefinitionKind("event", Observe, RunObserve));
         domain.Kind(new DefinitionKind("event", SetActorState, RunSetActorState));
+        domain.Kind(new DefinitionKind("event", MoveRoamingParty, RunMoveRoamingParty));
+        domain.Kind(new DefinitionKind("event", SetRoamingState, RunSetRoamingState));
+        domain.ClockJump(new ClockJumpHandler("roaming-parties", (context, jump) =>
+        {
+            int ticks = Math.Max(1, (int)Math.Floor(jump.DeltaDays * 24m));
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Actors.AdvanceRoamingParties(ticks, context.Dice, campaign.FactSink);
+        }));
+        const string roamingSliceType = "{ id: string; name: string; area: string; x: number; y: number; route_index: number; wait_remaining: number; state: string; faction: string | null; hostile: boolean; members: string[]; items: string[]; currency: string | null; currency_amount: number }[]";
+        domain.ProjectionSlice(new ProjectionSlice("roaming_parties", context => CampaignContext.Of(context).Runner.Actors.ProjectRoamingParties(), roamingSliceType));
         domain.Fact("world.fault", "An observable fault (theft, trespass, door-forcing, pickpocketing, attack/kill) with its resolving witness list.");
         domain.SetCheck("event.move-actor", CheckMoveActor);
+        domain.SetCheck("campaign.roaming-parties", CheckRoamingParties);
     }
 
     private static IDefinition? RunMoveActor(DomainContext context, IDefinition evt) =>
@@ -124,6 +162,93 @@ public sealed class ActorsDomain : ITalesDomain
 
     private static IDefinition? RunSetActorState(DomainContext context, IDefinition evt) =>
         CampaignContext.Of(context).Runner.Actors.RunSetActorState((Definition)evt);
+
+    private static IDefinition? RunMoveRoamingParty(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition def = (Definition)evt;
+        string partyId = def.Json.GetProperty("party").GetString()!;
+        Definition targetArea = campaign.Rules.Reference(def, "$.area");
+        JsonElement atEl = def.Json.GetProperty("at");
+        int? routeIndex = def.Json.TryGetProperty("route_index", out JsonElement ri) ? ri.GetInt32() : null;
+        campaign.Runner.Actors.MoveRoamingParty(partyId, targetArea, atEl[0].GetInt32(), atEl[1].GetInt32(), routeIndex, campaign.FactSink);
+        return campaign.Runner.Chain.Next(def, "$.next");
+    }
+
+    private static IDefinition? RunSetRoamingState(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition def = (Definition)evt;
+        string partyId = def.Json.GetProperty("party").GetString()!;
+        string? nextState = def.Json.TryGetProperty("state", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.String ? stEl.GetString() : null;
+        bool? hostile = def.Json.TryGetProperty("hostile", out JsonElement hEl) && hEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? hEl.GetBoolean() : null;
+        string? faction = def.Json.TryGetProperty("faction", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String ? fEl.GetString() : null;
+        campaign.Runner.Actors.SetRoamingPartyState(partyId, nextState, hostile, faction, campaign.FactSink);
+        return campaign.Runner.Chain.Next(def, "$.next");
+    }
+
+    private static void CheckRoamingParties(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
+    {
+        RuleSet rules = CampaignContext.RulesOf(definitions);
+        foreach (Definition campaign in rules.OfType(DefinitionTypes.Campaign))
+        {
+            if (!campaign.Json.TryGetProperty("roaming_parties", out JsonElement partiesEl))
+            {
+                continue;
+            }
+
+            void Error(string path, string message)
+            {
+                (string module, string file, string jsonPath) = campaign.DiagnosticLocation(path);
+                report(new ModuleDiagnostic("campaign.roaming-parties", message, module, file, jsonPath));
+            }
+
+            HashSet<string> seenIds = new(StringComparer.Ordinal);
+            for (int i = 0; i < partiesEl.GetArrayLength(); i++)
+            {
+                JsonElement party = partiesEl[i];
+                string partyPath = $"$.roaming_parties[{i}]";
+                string id = party.GetProperty("id").GetString()!;
+                if (string.IsNullOrWhiteSpace(id))
+                {
+                    Error($"{partyPath}.id", "Roaming party id must be non-empty.");
+                }
+                else if (!seenIds.Add(id))
+                {
+                    Error($"{partyPath}.id", $"Duplicate roaming party id '{id}'.");
+                }
+
+                JsonElement route = party.GetProperty("route");
+                if (route.GetArrayLength() == 0)
+                {
+                    Error($"{partyPath}.route", $"Roaming party '{id}' needs at least one route stop.");
+                    continue;
+                }
+
+                for (int r = 0; r < route.GetArrayLength(); r++)
+                {
+                    JsonElement stop = route[r];
+                    string stopPath = $"{partyPath}.route[{r}]";
+                    if (stop.TryGetProperty("wait", out JsonElement waitEl) && waitEl.GetInt32() < 1)
+                    {
+                        Error($"{stopPath}.wait", "Route stop wait must be at least 1 tick.");
+                    }
+
+                    if (rules.References.TryGetValue((campaign, $"{stopPath}.area"), out Definition? stopArea))
+                    {
+                        JsonElement at = stop.GetProperty("at");
+                        int x = at[0].GetInt32();
+                        int y = at[1].GetInt32();
+                        AreaMap map = AutoTiler.MapOf(rules, stopArea);
+                        if (!map.Contains(x, y))
+                        {
+                            Error($"{stopPath}.at", $"Route stop [{x}, {y}] is outside area '{stopArea.QualifiedId}' ({map.Width}×{map.Height}).");
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     private static void CheckMoveActor(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
     {
@@ -186,6 +311,12 @@ public sealed class ActorPlaces
 
     /// <summary>Persistent log of witnessed faults across the campaign.</summary>
     public List<FaultRecord> Faults { get; } = [];
+
+    /// <summary>Persistent state of campaign-level roaming NPC parties keyed by roaming party ID.</summary>
+    public Dictionary<string, RoamingPartyState> RoamingParties { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>If a live combat was started against a roaming party, its ID so victory marks it defeated.</summary>
+    public string? ActiveRoamingCombatId { get; set; }
 
     public Value? GetMemory(string entity, string key) =>
         Memory.TryGetValue(entity, out Dictionary<string, Value>? entries) && entries.TryGetValue(key, out Value value)
@@ -374,6 +505,52 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
 
             writer.WriteEndArray();
         }
+
+        if (state.RoamingParties.Count > 0)
+        {
+            writer.WriteStartObject("$roaming");
+            foreach ((string id, RoamingPartyState rp) in state.RoamingParties.OrderBy(e => e.Key, StringComparer.Ordinal))
+            {
+                writer.WriteStartObject(id);
+                writer.WriteString("area", rp.AreaId);
+                writer.WriteNumber("x", rp.X);
+                writer.WriteNumber("y", rp.Y);
+                writer.WriteNumber("route_index", rp.RouteIndex);
+                writer.WriteNumber("wait_remaining", rp.WaitRemaining);
+                writer.WriteString("state", rp.Status);
+                writer.WriteBoolean("hostile", rp.Hostile);
+                if (rp.Faction is not null)
+                {
+                    writer.WriteString("faction", rp.Faction);
+                }
+
+                if (rp.CarriedItems.Count > 0)
+                {
+                    writer.WriteStartArray("items");
+                    foreach (string itemId in rp.CarriedItems)
+                    {
+                        writer.WriteStringValue(itemId);
+                    }
+
+                    writer.WriteEndArray();
+                }
+
+                if (rp.CurrencyId is not null)
+                {
+                    writer.WriteString("currency", rp.CurrencyId);
+                    writer.WriteNumber("currency_amount", rp.CurrencyAmount);
+                }
+
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndObject();
+        }
+
+        if (state.ActiveRoamingCombatId is not null)
+        {
+            writer.WriteString("$active_roaming_combat", state.ActiveRoamingCombatId);
+        }
     }
 
     public override ActorPlaces Read(JsonElement json, StateReadContext context)
@@ -397,6 +574,22 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
             if (areaEntry.Name == "$faults")
             {
                 ReadFaults(areaEntry.Value, state, context);
+                continue;
+            }
+
+            if (areaEntry.Name == "$roaming")
+            {
+                ReadRoaming(areaEntry.Value, state, context);
+                continue;
+            }
+
+            if (areaEntry.Name == "$active_roaming_combat")
+            {
+                if (areaEntry.Value.ValueKind == JsonValueKind.String)
+                {
+                    state.ActiveRoamingCombatId = areaEntry.Value.GetString();
+                }
+
                 continue;
             }
 
@@ -558,6 +751,61 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
             }
 
             state.Faults.Add(new FaultRecord(kind, area, x, y, owner, actor, witnesses));
+        }
+    }
+
+    private static void ReadRoaming(JsonElement json, ActorPlaces state, StateReadContext context)
+    {
+        if (json.ValueKind != JsonValueKind.Object)
+        {
+            context.Dropped("$.$roaming", "$roaming must be an object mapping roaming party IDs to their state.");
+            return;
+        }
+
+        foreach (JsonProperty entry in json.EnumerateObject())
+        {
+            if (entry.Value.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            JsonElement obj = entry.Value;
+            string area = obj.TryGetProperty("area", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String ? aEl.GetString()! : "";
+            int x = obj.TryGetProperty("x", out JsonElement xEl) && xEl.TryGetInt32(out int xv) ? xv : 0;
+            int y = obj.TryGetProperty("y", out JsonElement yEl) && yEl.TryGetInt32(out int yv) ? yv : 0;
+            int routeIndex = obj.TryGetProperty("route_index", out JsonElement riEl) && riEl.TryGetInt32(out int riv) ? riv : 0;
+            int waitRemaining = obj.TryGetProperty("wait_remaining", out JsonElement wEl) && wEl.TryGetInt32(out int wv) ? wv : 1;
+            string status = obj.TryGetProperty("state", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.String ? sEl.GetString()! : "roaming";
+            bool hostile = obj.TryGetProperty("hostile", out JsonElement hEl) && hEl.ValueKind == JsonValueKind.True;
+            string? faction = obj.TryGetProperty("faction", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String ? fEl.GetString() : null;
+            List<string> items = [];
+            if (obj.TryGetProperty("items", out JsonElement iEl) && iEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement it in iEl.EnumerateArray())
+                {
+                    if (it.ValueKind == JsonValueKind.String)
+                    {
+                        items.Add(it.GetString()!);
+                    }
+                }
+            }
+
+            string? currencyId = obj.TryGetProperty("currency", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.String ? cEl.GetString() : null;
+            decimal currencyAmount = obj.TryGetProperty("currency_amount", out JsonElement caEl) && caEl.TryGetDecimal(out decimal cav) ? cav : 0m;
+            state.RoamingParties[entry.Name] = new RoamingPartyState
+            {
+                AreaId = area,
+                X = x,
+                Y = y,
+                RouteIndex = routeIndex,
+                WaitRemaining = waitRemaining,
+                Status = status,
+                Hostile = hostile,
+                Faction = faction,
+                CarriedItems = items,
+                CurrencyId = currencyId,
+                CurrencyAmount = currencyAmount,
+            };
         }
     }
 

@@ -29,14 +29,17 @@ public sealed record ActiveActor(
     bool OnContact = false,
     bool HasSchedule = false,
     int AwarenessRadius = 8,
-    Definition? OnWitness = null);
+    Definition? OnWitness = null,
+    string? RoamingPartyId = null,
+    string? Faction = null,
+    bool IsHostile = false);
 
 /// <summary>
 /// An area's NPC actors (<see cref="ActorsDomain"/>) over the runner: who is
 /// present and where, their steps (schedules, wandering, patrols, chasing),
 /// <c>on_contact</c>, <c>talk</c>, <c>tick</c> and <c>move_actor</c>.
 /// </summary>
-public sealed class AreaActors(CampaignRunner runner)
+public sealed partial class AreaActors(CampaignRunner runner)
 {
     private CampaignState State => runner.State;
 
@@ -176,6 +179,7 @@ public sealed class AreaActors(CampaignRunner runner)
             }
         }
 
+        list.AddRange(ActiveRoamingActorsInArea(targetArea));
         return list;
     }
 
@@ -292,7 +296,13 @@ public sealed class AreaActors(CampaignRunner runner)
             evt = runner.Rules.Reference(homeArea, actor.TryGetProperty("event", out _) ? $"{path}.event" : $"{path}.scene");
         }
 
-        return new ActiveActor(id, actor.GetProperty("name").GetString()!, x, y, sprite, movement, evt, index, homeX, homeY, radius, waypoints, chaseRange, chaseSight, onContact, hasSchedule, awarenessRadius, onWitness);
+        string? actorFaction = actor.TryGetProperty("owner", out JsonElement ownerEl)
+            && ownerEl.ValueKind == JsonValueKind.String
+            && ownerEl.GetString()!.StartsWith("faction:", StringComparison.OrdinalIgnoreCase)
+            ? ownerEl.GetString()![8..]
+            : null;
+
+        return new ActiveActor(id, actor.GetProperty("name").GetString()!, x, y, sprite, movement, evt, index, homeX, homeY, radius, waypoints, chaseRange, chaseSight, onContact, hasSchedule, awarenessRadius, onWitness, Faction: actorFaction);
     }
 
     private static IReadOnlyList<(int X, int Y)> ReadWaypoints(JsonElement waypointsEl)
@@ -670,6 +680,12 @@ public sealed class AreaActors(CampaignRunner runner)
     /// </summary>
     internal bool Step(DiceRoller dice, List<PlayFact> facts)
     {
+        AdvanceRoamingParties(1, dice, facts);
+        if (State.Ended || runner.IsAwaitingInput())
+        {
+            return true;
+        }
+
         IReadOnlyList<ActiveActor> actors = InArea();
         if (actors.Count == 0)
         {
@@ -720,10 +736,9 @@ public sealed class AreaActors(CampaignRunner runner)
 
         foreach ((ActiveActor nearby, Facing dir) in Adjacent())
         {
-            if (nearby.OnContact && nearby.Event is not null && grid.CanCross(nearby.X, nearby.Y, Facings.Turn(dir, 2)))
+            if (nearby.OnContact && (nearby.Event is not null || (nearby.IsHostile && nearby.RoamingPartyId is not null)) && grid.CanCross(nearby.X, nearby.Y, Facings.Turn(dir, 2)))
             {
-                runner.Chain.Run(nearby.Event, dice, facts);
-                runner.PartyStatus.EnsureEmptyPartyWipeFallback(State.Area, dice, facts);
+                EngageRoamingActor(nearby, dice, facts);
                 runner.Puzzles.SyncWeightedTriggers(State.Area, dice, facts);
                 return true;
             }
@@ -981,13 +996,13 @@ public sealed class AreaActors(CampaignRunner runner)
     private void BeginTalk(ActiveActor actor, Facing direction, DiceRoller dice, List<PlayFact> facts)
     {
         State.Facing = direction;
-        if (actor.Event is null)
+        if (actor.Event is null && !(actor.IsHostile && actor.RoamingPartyId is not null))
         {
             facts.Add(new RefusedFact($"{actor.Name} has nothing to say."));
             return;
         }
 
-        runner.Chain.Run(actor.Event, dice, facts);
+        EngageRoamingActor(actor, dice, facts);
     }
 
     /// <summary>Passes <paramref name="count"/> grid turns in a turn-based area (<c>tick [n]</c>): each moves the area's actors as a party step does.</summary>

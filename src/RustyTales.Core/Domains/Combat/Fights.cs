@@ -472,6 +472,7 @@ public sealed class Fights(CampaignRunner runner)
             .Select((member, index) => ToFightMember(member, index < pending.Participants.Count ? pending.Participants[index].Id : null))
             .ToList();
         facts.Add(new FightFact(pending.Encounter.Name, result.Track, members, result.Facts, outcome, result.FledSide, _combat.Observe(), pending));
+        runner.Actors.OnRoamingCombatCompleted(outcome, dice, facts);
 
         if (result.TriggerVariableChanges is { Count: > 0 } triggerVars)
         {

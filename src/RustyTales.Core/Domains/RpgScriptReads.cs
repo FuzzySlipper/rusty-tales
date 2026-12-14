@@ -103,9 +103,14 @@ internal static class RpgScriptReads
             (context, args) => QueryExpr(CampaignContext.Of(context), args),
             OptionalCount: 1));
 
-        domain.ProjectionSlice(new ProjectionSlice("party", context => ProjectParty(CampaignContext.Of(context))));
-        domain.ProjectionSlice(new ProjectionSlice("pack", context => ProjectPack(CampaignContext.Of(context))));
-        domain.ProjectionSlice(new ProjectionSlice("balances", context => ProjectBalances(CampaignContext.Of(context))));
+        const string itemCopyType = "{ id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[] }";
+        string partyType = "{ index: number; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; spells: string[]; equipment: " + itemCopyType + "[]; pack: " + itemCopyType + "[] }[]";
+        string packType = "{ shared: boolean; items: " + itemCopyType + "[]; by_member: Record<string, " + itemCopyType + "[]> }";
+        const string balancesType = "{ totals: Record<string, number>; by_member: Record<string, Record<string, number>> }";
+
+        domain.ProjectionSlice(new ProjectionSlice("party", context => ProjectParty(CampaignContext.Of(context)), partyType));
+        domain.ProjectionSlice(new ProjectionSlice("pack", context => ProjectPack(CampaignContext.Of(context)), packType));
+        domain.ProjectionSlice(new ProjectionSlice("balances", context => ProjectBalances(CampaignContext.Of(context)), balancesType));
     }
 
     private static ScriptArg QueryExpr(CampaignContext campaign, IReadOnlyList<Value> args)

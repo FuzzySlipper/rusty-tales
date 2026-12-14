@@ -142,6 +142,14 @@ public static class ScriptDeclarations
         text.AppendLine("/** Reads a value a domain exposes. */");
         text.AppendLine("declare function read(path: ReadPath): number | boolean | string;");
         text.AppendLine("/** Reads a frozen snapshot of a registered domain projection slice (party, pack, balances, skills, tactics, calendar, etc.). */");
+        foreach (ProjectionSlice slice in registry.Slices)
+        {
+            if (!string.IsNullOrWhiteSpace(slice.ScriptType))
+            {
+                text.Append("declare function slice(key: ").Append(Quote(slice.Key)).Append("): ").Append(slice.ScriptType).AppendLine(";");
+            }
+        }
+
         text.AppendLine("declare function slice(key: SliceKey): unknown;");
         foreach (ScriptFunction function in registry.ScriptFunctions)
         {
@@ -291,6 +299,20 @@ public static class ScriptDeclarations
         interface RegExp { }
         interface Boolean { }
         interface Number { toFixed(digits?: number): string; toString(radix?: number): string; }
+        interface NumberConstructor {
+            (value?: number | boolean | string | null): number;
+            readonly NaN: number;
+            readonly MAX_SAFE_INTEGER: number;
+            readonly MIN_SAFE_INTEGER: number;
+            readonly POSITIVE_INFINITY: number;
+            readonly NEGATIVE_INFINITY: number;
+            isFinite(value: unknown): boolean;
+            isNaN(value: unknown): boolean;
+            isInteger(value: unknown): boolean;
+            parseInt(text: string, radix?: number): number;
+            parseFloat(text: string): number;
+        }
+        declare var Number: NumberConstructor;
         interface String {
             readonly length: number;
             readonly [index: number]: string;
@@ -359,7 +381,6 @@ public static class ScriptDeclarations
         declare function isFinite(value: number): boolean;
         declare function parseInt(text: string, radix?: number): number;
         declare function parseFloat(text: string): number;
-        declare function String(value: number | boolean | string): string;
-        declare function Number(value: number | boolean | string): number;
+        declare function String(value?: unknown): string;
         """;
 }

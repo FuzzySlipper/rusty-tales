@@ -477,6 +477,46 @@ public static class OperationTypes
         ],
         """{ "op": "set_transport", "transport": "world:horse" }""");
 
+    public static DefinitionType MoveRoamingParty { get; } = new(
+        "move_roaming_party",
+        "Relocates a persistent campaign roaming party to a specific area and [x, y] cell (and optional route stop index), persisted across saves.",
+        [
+            new("party", new TextKind(), true, "The roaming party ID declared in campaign.roaming_parties."),
+            new("area", new ReferenceKind("area"), true, "Destination area."),
+            new("at", new ListKind(new IntegerKind(), 2), true, "Destination [x, y] cell in that area."),
+            new("route_index", new IntegerKind(), false, "Optional 0-based route stop index to resume from."),
+        ],
+        """{ "op": "move_roaming_party", "party": "umpani_patrol", "area": "world:road", "at": [3, 2] }""");
+
+    public static DefinitionType SetRoamingState { get; } = new(
+        "set_roaming_state",
+        "Updates a persistent campaign roaming party's lifecycle state (roaming, waiting, departed, defeated, joined), hostility, or faction.",
+        [
+            new("party", new TextKind(), true, "The roaming party ID declared in campaign.roaming_parties."),
+            new("state", new EnumKind(["roaming", "waiting", "departed", "defeated", "joined"]), false, "Optional new lifecycle state."),
+            new("hostile", new BooleanKind(), false, "Optional new hostility flag."),
+            new("faction", new TextKind(), false, "Optional new faction ID."),
+        ],
+        """{ "op": "set_roaming_state", "party": "umpani_patrol", "state": "departed" }""");
+
+    public static DefinitionType SetSpeakerAttitude { get; } = new(
+        "set_speaker_attitude",
+        "Adjusts or sets a speaker's persisted dialogue attitude (defaults to the active conversation speaker when speaker is omitted).",
+        [
+            new("speaker", new TextKind(), false, "Optional speaker or roaming party ID; defaults to the active speaker."),
+            new("delta", new IntegerKind(), false, "Optional integer adjustment added to the speaker's attitude."),
+            new("value", new IntegerKind(), false, "Optional explicit integer attitude value."),
+        ],
+        """{ "op": "set_speaker_attitude", "speaker": "umpani_patrol", "delta": 2 }""");
+
+    public static DefinitionType UnlockTopic { get; } = new(
+        "unlock_topic",
+        "Adds a keyword topic to the party's campaign-wide known dialogue topics (survives area transitions and saves).",
+        [
+            new("topic", new TextKind(), true, "Topic keyword to unlock (for example \"astral dominae\")."),
+        ],
+        """{ "op": "unlock_topic", "topic": "astral dominae" }""");
+
     /// <summary>Campaign-safe non-combat operations auto-projected into TypeScript's <c>InlineOp</c> union.</summary>
     public static IReadOnlyList<DefinitionType> CampaignSafe { get; } =
     [
@@ -485,9 +525,10 @@ public static class OperationTypes
         SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState,
         MoveObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem,
         GrantVision, RevealArea, GiveItem, TakeItem, GiveCurrency, TakeCurrency, SetVariable, SetTransport,
+        MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic,
     ];
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, GiveCurrency, TakeCurrency, SetVariable, SetTransport];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

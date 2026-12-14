@@ -7,4 +7,4 @@ namespace RustyTales.Sdk;
 /// top-level key and its JSON, or null when the domain has nothing to show.
 /// Projections read state; they never change it or roll.
 /// </summary>
-public sealed record ProjectionSlice(string Key, Func<DomainContext, JsonNode?> Project);
+public sealed record ProjectionSlice(string Key, Func<DomainContext, JsonNode?> Project, string? ScriptType = null);

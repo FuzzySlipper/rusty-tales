@@ -614,6 +614,78 @@ internal sealed class ExpressionChecker(
             return ExprType.Number;
         }
 
+        if (function.Name is "speaker_id" or "speaker_faction" or "speaker_roaming_party")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException($"{function.Name}() reads active speaker context, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count != 0)
+            {
+                throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            return ExprType.Text;
+        }
+
+        if (function.Name == "speaker_attitude")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException("speaker_attitude() reads persisted speaker attitude, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count > 1)
+            {
+                throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            if (call.Arguments.Count == 1)
+            {
+                Expect(Check(call.Arguments[0]), ExprType.Text, call.Arguments[0].Column, "speaker_attitude()");
+            }
+
+            return ExprType.Number;
+        }
+
+        if (function.Name == "topic_asked")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException("topic_asked() reads per-speaker topic memory, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count is < 1 or > 2)
+            {
+                throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            Expect(Check(call.Arguments[0]), ExprType.Text, call.Arguments[0].Column, "topic_asked()");
+            if (call.Arguments.Count == 2)
+            {
+                Expect(Check(call.Arguments[1]), ExprType.Text, call.Arguments[1].Column, "topic_asked()");
+            }
+
+            return ExprType.Boolean;
+        }
+
+        if (function.Name == "topic_known")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException("topic_known() reads known dialogue topics, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count != 1)
+            {
+                throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            Expect(Check(call.Arguments[0]), ExprType.Text, call.Arguments[0].Column, "topic_known()");
+            return ExprType.Boolean;
+        }
+
         if (function.Name == "spell_slots" && !roots.HasFlag(Roots.Self))
         {
             throw new ExpressionException("spell_slots() reads self's classes, but this field can't read self.", call.Column);

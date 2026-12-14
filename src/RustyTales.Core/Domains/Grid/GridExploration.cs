@@ -236,11 +236,10 @@ public sealed class GridExploration(CampaignRunner runner)
                 return false;
             }
 
-            ActiveActor? contactActor = blockingActors.FirstOrDefault(a => a.OnContact && a.Event is not null);
+            ActiveActor? contactActor = blockingActors.FirstOrDefault(a => a.OnContact && (a.Event is not null || (a.IsHostile && a.RoamingPartyId is not null)));
             if (contactActor is not null)
             {
-                runner.Chain.Run(contactActor.Event!, dice, facts);
-                runner.PartyStatus.EnsureEmptyPartyWipeFallback(State.Area, dice, facts);
+                runner.Actors.EngageRoamingActor(contactActor, dice, facts);
                 return false;
             }
 

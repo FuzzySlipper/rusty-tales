@@ -1264,14 +1264,24 @@ internal sealed class SceneView : IDisposable
 
     private void ShowActors(RuleSet rules, ModuleSet set, CampaignRunner runner, CampaignState state, SceneFacts facts, bool dark, AreaLighting lighting)
     {
+        Definition area = state.Area;
+        Dictionary<string, ActiveActor> active = runner.Actors.InArea(area)
+            .ToDictionary(actor => actor.Id, StringComparer.Ordinal);
+        bool overheadArea = _showingOverhead;
+        foreach (ActiveActor dynActor in active.Values)
+        {
+            if (!_actors.Any(existing => existing.Id == dynActor.Id)
+                && AreaFigure(rules, set, dynActor.Sprite, overheadArea) is IFigure dynFigure)
+            {
+                dynFigure.Play("idle");
+                _actors.Add(new ActorVisual(dynActor.Id, dynActor.Sprite, dynFigure, overheadArea));
+            }
+        }
+
         if (_actors.Count == 0)
         {
             return;
         }
-
-        Definition area = state.Area;
-        Dictionary<string, ActiveActor> active = runner.Actors.InArea(area)
-            .ToDictionary(actor => actor.Id, StringComparer.Ordinal);
         Dictionary<(int X, int Y), int> cellTotals = [];
         if (!dark)
         {

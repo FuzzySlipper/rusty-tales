@@ -111,16 +111,12 @@ public sealed class EconomyHooksAndSlicesTests
             });
 
             command("inspect-party", () => {
-              const members = slice("party") as Array<{
-                class_id: string | null;
-                derived: { power_rating: number };
-                age: number;
-                classes: Array<{ id: string; level: number }>;
-              }>;
+              const members = slice("party");
               const lead = members[0]!;
+              const power = Number(lead.derived["power_rating"]);
               set("last_class_id", lead.class_id ?? "");
-              set("last_derived_power", lead.derived.power_rating);
-              say(`class=${lead.class_id} power=${lead.derived.power_rating} age=${lead.age} clsCount=${lead.classes.length}`);
+              set("last_derived_power", power);
+              say(`class=${lead.class_id} power=${power} age=${lead.age} clsCount=${lead.classes.length}`);
             });
             """);
 

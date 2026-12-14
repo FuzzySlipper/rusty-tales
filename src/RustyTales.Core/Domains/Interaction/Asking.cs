@@ -1,23 +1,130 @@
-using RustyTales.Core.Rules;
-using RustyTales.Core.Campaigns;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
-using RustyTales.Core.Domains;
+using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
-using RustyTales.Kernel.Grids;
 using RustyTales.Kernel.Random;
 
 namespace RustyTales.Core.Domains;
 
-/// <summary>The ask event kind: a conversation that waits for <c>ask &lt;topic&gt;</c> or <c>bye</c>, its topics and what each says.</summary>
+/// <summary>
+/// The ask event kind and persistent per-speaker dialogue registry: waits for
+/// <c>ask &lt;topic&gt;</c>, <c>topics</c>, or <c>bye</c>, merges reusable
+/// <c>topic-table</c> definitions with per-event topics, and tracks per-speaker
+/// asked topics, <c>once</c> gates, attitude, and campaign-wide known topics.
+/// </summary>
 public sealed class Asking(CampaignRunner runner)
 {
     private CampaignState State => runner.State;
 
     private RuleSet Rules => runner.Rules;
 
+    private AskWait Ask => State.Ask;
+
     private static readonly Regex BracketTopicPattern = new(@"\[([^\[\]]{1,40})\]", RegexOptions.Compiled);
+
+    private readonly record struct ResolvedTopic(Definition Owner, string BasePath, JsonElement Json, string PrimaryKeyword);
+
+    /// <summary>Records the active speaker context when talking to an area actor or roaming party.</summary>
+    internal void SetActiveSpeaker(string id, string name, string? faction, string? roamingPartyId, Definition area, long step)
+    {
+        Ask.ActiveSpeakerId = id;
+        Ask.ActiveSpeakerName = name;
+        Ask.ActiveSpeakerFaction = faction;
+        Ask.ActiveRoamingPartyId = roamingPartyId;
+        SpeakerMemory mem = Ask.GetOrCreateSpeaker(id);
+        mem.Meetings++;
+        mem.LastArea = area.QualifiedId;
+        mem.LastStep = step;
+    }
+
+    internal void InitializeSpeakerAttitudeIfUnset(string speakerId, int initialAttitude)
+    {
+        if (!Ask.Speakers.ContainsKey(speakerId))
+        {
+            Ask.GetOrCreateSpeaker(speakerId).Attitude = initialAttitude;
+        }
+    }
+
+    internal string? ResolveSpeakerId(Definition? ask = null)
+    {
+        if (ask is not null && ask.Json.TryGetProperty("speaker_id", out JsonElement sidEl) && sidEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(sidEl.GetString()))
+        {
+            return sidEl.GetString()!.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(Ask.ActiveSpeakerId))
+        {
+            return Ask.ActiveSpeakerId;
+        }
+
+        if (ask is not null && ask.Json.TryGetProperty("speaker", out JsonElement spkEl) && spkEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(spkEl.GetString()))
+        {
+            return spkEl.GetString()!.Trim();
+        }
+
+        return ask?.QualifiedId;
+    }
+
+    public int SpeakerAttitude(string? speakerId = null)
+    {
+        string? resolved = !string.IsNullOrWhiteSpace(speakerId) ? speakerId.Trim() : ResolveSpeakerId(State.PendingAsk);
+        return resolved is not null && Ask.Speakers.TryGetValue(resolved, out SpeakerMemory? mem) ? mem.Attitude : 0;
+    }
+
+    public bool HasAskedTopic(string topic, string? speakerId = null)
+    {
+        string normalized = NormalizeKeyword(topic);
+        if (normalized.Length == 0)
+        {
+            return false;
+        }
+
+        string? resolved = !string.IsNullOrWhiteSpace(speakerId) ? speakerId.Trim() : ResolveSpeakerId(State.PendingAsk);
+        return resolved is not null && Ask.Speakers.TryGetValue(resolved, out SpeakerMemory? mem) && mem.AskedTopics.Contains(normalized);
+    }
+
+    public bool IsTopicKnown(string topic)
+    {
+        string normalized = NormalizeKeyword(topic);
+        return normalized.Length > 0 && Ask.KnownTopics.Contains(normalized);
+    }
+
+    internal void AdjustSpeakerAttitude(string? speakerId, int? delta, int? value)
+    {
+        string? resolved = !string.IsNullOrWhiteSpace(speakerId) ? speakerId.Trim() : ResolveSpeakerId(State.PendingAsk);
+        if (resolved is null)
+        {
+            return;
+        }
+
+        SpeakerMemory mem = Ask.GetOrCreateSpeaker(resolved);
+        if (value is int explicitVal)
+        {
+            mem.Attitude = explicitVal;
+        }
+        else if (delta is int d)
+        {
+            mem.Attitude += d;
+        }
+    }
+
+    internal void UnlockTopic(string topic)
+    {
+        string trimmed = topic.Trim();
+        if (trimmed.Length == 0)
+        {
+            return;
+        }
+
+        Ask.KnownTopics.Add(trimmed);
+        if (State.PendingAsk is not null)
+        {
+            AddDiscoveredKeyword(trimmed);
+        }
+    }
 
     /// <summary>Returns the current keyword/topic ask prompt and available starter/discovered chips, or null.</summary>
     public AskFact? AskPrompt()
@@ -28,12 +135,112 @@ public sealed class Asking(CampaignRunner runner)
         }
 
         string text = ask.Json.GetProperty("text").GetString()!;
-        string? speaker = ask.Json.TryGetProperty("speaker", out JsonElement spk) ? spk.GetString() : null;
+        string? speaker = ask.Json.TryGetProperty("speaker", out JsonElement spk)
+            ? spk.GetString()
+            : Ask.ActiveSpeakerName;
         return new AskFact(text, speaker, AvailableAskTopics(ask));
+    }
+
+    private List<ResolvedTopic> AllTopicsOf(Definition ask)
+    {
+        List<ResolvedTopic> list = [];
+        if (ask.Json.TryGetProperty("topics", out JsonElement localTopics) && localTopics.ValueKind == JsonValueKind.Array)
+        {
+            for (int i = 0; i < localTopics.GetArrayLength(); i++)
+            {
+                JsonElement topic = localTopics[i];
+                JsonElement kws = topic.GetProperty("keywords");
+                string primary = kws.GetArrayLength() > 0 ? NormalizeKeyword(kws[0].GetString()!) : "";
+                list.Add(new ResolvedTopic(ask, $"$.topics[{i}]", topic, primary));
+            }
+        }
+
+        if (ask.Json.TryGetProperty("topic_tables", out JsonElement tablesEl) && tablesEl.ValueKind == JsonValueKind.Array)
+        {
+            for (int ti = 0; ti < tablesEl.GetArrayLength(); ti++)
+            {
+                Definition table = Rules.Reference(ask, $"$.topic_tables[{ti}]");
+                JsonElement tableTopics = table.Json.GetProperty("topics");
+                for (int i = 0; i < tableTopics.GetArrayLength(); i++)
+                {
+                    JsonElement topic = tableTopics[i];
+                    JsonElement kws = topic.GetProperty("keywords");
+                    string primary = kws.GetArrayLength() > 0 ? NormalizeKeyword(kws[0].GetString()!) : "";
+                    list.Add(new ResolvedTopic(table, $"$.topics[{i}]", topic, primary));
+                }
+            }
+        }
+
+        return list;
+    }
+
+    private bool IsTopicEligible(ResolvedTopic topic, SpeakerMemory? speakerMemory)
+    {
+        if (topic.Json.TryGetProperty("once", out JsonElement onceEl)
+            && onceEl.ValueKind == JsonValueKind.True
+            && speakerMemory is not null
+            && topic.PrimaryKeyword.Length > 0
+            && speakerMemory.OnceTopics.Contains(topic.PrimaryKeyword))
+        {
+            return false;
+        }
+
+        if (topic.Json.TryGetProperty("when", out _) && !runner.IsTrue(topic.Owner, $"{topic.BasePath}.when"))
+        {
+            return false;
+        }
+
+        if (topic.Json.TryGetProperty("requires", out _) && !runner.IsTrue(topic.Owner, $"{topic.BasePath}.requires"))
+        {
+            return false;
+        }
+
+        return true;
     }
 
     internal List<string> AvailableAskTopics(Definition ask)
     {
+        List<ResolvedTopic> allTopics = AllTopicsOf(ask);
+        string? speakerId = ResolveSpeakerId(ask);
+        SpeakerMemory? mem = speakerId is not null ? Ask.Speakers.GetValueOrDefault(speakerId) : null;
+
+        // Track which keywords are gated by `once` or `requires` vs eligible so spent `once`
+        // topics and unmet `requires` topics disappear from `topics`, while preserving legacy
+        // `when`-only chip discovery behavior.
+        HashSet<string> gatedKeywords = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> eligibleKeywords = new(StringComparer.OrdinalIgnoreCase);
+        foreach (ResolvedTopic topic in allTopics)
+        {
+            bool hasGate = (topic.Json.TryGetProperty("once", out JsonElement onceEl) && onceEl.ValueKind == JsonValueKind.True)
+                || topic.Json.TryGetProperty("requires", out _);
+            bool eligible = IsTopicEligible(topic, mem);
+            JsonElement kws = topic.Json.GetProperty("keywords");
+            for (int k = 0; k < kws.GetArrayLength(); k++)
+            {
+                string kw = NormalizeKeyword(kws[k].GetString()!);
+                if (kw.Length == 0)
+                {
+                    continue;
+                }
+
+                if (hasGate)
+                {
+                    gatedKeywords.Add(kw);
+                }
+
+                if (eligible)
+                {
+                    eligibleKeywords.Add(kw);
+                }
+            }
+        }
+
+        bool IsAllowedChip(string candidate)
+        {
+            string norm = NormalizeKeyword(candidate);
+            return !gatedKeywords.Contains(norm) || eligibleKeywords.Contains(norm);
+        }
+
         List<string> topics = [];
         HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
 
@@ -42,7 +249,7 @@ public sealed class Asking(CampaignRunner runner)
             foreach (JsonElement item in suggested.EnumerateArray())
             {
                 string kw = item.GetString()!.Trim();
-                if (kw.Length > 0 && seen.Add(kw))
+                if (kw.Length > 0 && IsAllowedChip(kw) && seen.Add(kw))
                 {
                     topics.Add(kw);
                 }
@@ -51,9 +258,18 @@ public sealed class Asking(CampaignRunner runner)
 
         foreach (string discovered in State.DiscoveredAskKeywords)
         {
-            if (seen.Add(discovered))
+            if (IsAllowedChip(discovered) && seen.Add(discovered))
             {
                 topics.Add(discovered);
+            }
+        }
+
+        foreach (string known in Ask.KnownTopics.Order(StringComparer.OrdinalIgnoreCase))
+        {
+            string norm = NormalizeKeyword(known);
+            if (eligibleKeywords.Contains(norm) && seen.Add(known))
+            {
+                topics.Add(known);
             }
         }
 
@@ -64,6 +280,16 @@ public sealed class Asking(CampaignRunner runner)
     {
         State.PendingAsk = ask;
         State.DiscoveredAskKeywords.Clear();
+        if (ask.Json.TryGetProperty("speaker_id", out JsonElement sidEl) && sidEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(sidEl.GetString()))
+        {
+            string sid = sidEl.GetString()!.Trim();
+            if (!string.Equals(Ask.ActiveSpeakerId, sid, StringComparison.Ordinal))
+            {
+                string spkName = ask.Json.TryGetProperty("speaker", out JsonElement spk) && spk.ValueKind == JsonValueKind.String ? spk.GetString()! : sid;
+                SetActiveSpeaker(sid, spkName, Ask.ActiveSpeakerFaction, Ask.ActiveRoamingPartyId, State.Area, State.ElapsedSteps);
+            }
+        }
+
         string text = ask.Json.GetProperty("text").GetString()!;
         DiscoverKeywordsFromText(ask, text);
         facts.Add(AskPrompt()!);
@@ -80,7 +306,7 @@ public sealed class Asking(CampaignRunner runner)
         string query = NormalizeKeyword(rawKeyword);
         if (query.Length == 0)
         {
-            facts.Add(new RefusedFact("ask what? Use `ask <topic>` or `bye`."));
+            facts.Add(new RefusedFact("ask what? Use `ask <topic>`, `topics`, or `bye`."));
             return;
         }
 
@@ -90,19 +316,19 @@ public sealed class Asking(CampaignRunner runner)
             return;
         }
 
-        JsonElement topicsEl = ask.Json.GetProperty("topics");
-        JsonElement? matchedTopic = null;
-        int matchedIndex = -1;
-        for (int i = 0; i < topicsEl.GetArrayLength(); i++)
+        string? speakerId = ResolveSpeakerId(ask);
+        SpeakerMemory? speakerMem = speakerId is not null ? Ask.GetOrCreateSpeaker(speakerId) : null;
+        List<ResolvedTopic> allTopics = AllTopicsOf(ask);
+        ResolvedTopic? matchedTopic = null;
+        foreach (ResolvedTopic topic in allTopics)
         {
-            JsonElement topic = topicsEl[i];
-            if (topic.TryGetProperty("when", out _) && !runner.IsTrue(ask, $"$.topics[{i}].when"))
+            if (!IsTopicEligible(topic, speakerMem))
             {
                 continue;
             }
 
             bool keywordMatch = false;
-            foreach (JsonElement kw in topic.GetProperty("keywords").EnumerateArray())
+            foreach (JsonElement kw in topic.Json.GetProperty("keywords").EnumerateArray())
             {
                 if (string.Equals(NormalizeKeyword(kw.GetString()!), query, StringComparison.OrdinalIgnoreCase))
                 {
@@ -114,7 +340,6 @@ public sealed class Asking(CampaignRunner runner)
             if (keywordMatch)
             {
                 matchedTopic = topic;
-                matchedIndex = i;
                 break;
             }
         }
@@ -124,27 +349,46 @@ public sealed class Asking(CampaignRunner runner)
         bool exitAfter = false;
         Definition? nextEvent = null;
 
-        if (matchedTopic is JsonElement matched)
+        if (matchedTopic is ResolvedTopic matched)
         {
-            exitAfter = matched.TryGetProperty("exit", out JsonElement exitEl) && exitEl.GetBoolean();
-            if (matched.TryGetProperty("text", out JsonElement replyEl))
+            if (speakerMem is not null && matched.PrimaryKeyword.Length > 0)
+            {
+                speakerMem.AskedTopics.Add(matched.PrimaryKeyword);
+                if (matched.Json.TryGetProperty("once", out JsonElement onceEl) && onceEl.ValueKind == JsonValueKind.True)
+                {
+                    speakerMem.OnceTopics.Add(matched.PrimaryKeyword);
+                }
+
+                if (matched.Json.TryGetProperty("attitude_delta", out JsonElement deltaEl) && deltaEl.TryGetInt32(out int delta))
+                {
+                    speakerMem.Attitude += delta;
+                }
+            }
+
+            exitAfter = matched.Json.TryGetProperty("exit", out JsonElement exitEl) && exitEl.GetBoolean();
+            if (matched.Json.TryGetProperty("text", out JsonElement replyEl))
             {
                 string reply = replyEl.GetString()!;
                 facts.Add(new TextFact(reply));
                 DiscoverKeywordsFromText(ask, reply);
             }
 
-            if (matched.TryGetProperty("unlocks", out JsonElement unlocksEl))
+            if (matched.Json.TryGetProperty("unlocks", out JsonElement unlocksEl))
             {
                 foreach (JsonElement kw in unlocksEl.EnumerateArray())
                 {
-                    AddDiscoveredKeyword(kw.GetString()!);
+                    string unlocked = kw.GetString()!.Trim();
+                    if (unlocked.Length > 0)
+                    {
+                        Ask.KnownTopics.Add(unlocked);
+                        AddDiscoveredKeyword(unlocked);
+                    }
                 }
             }
 
-            if (matched.TryGetProperty("next", out _))
+            if (matched.Json.TryGetProperty("next", out _))
             {
-                nextEvent = Rules.Reference(ask, $"$.topics[{matchedIndex}].next");
+                nextEvent = Rules.Reference(matched.Owner, $"{matched.BasePath}.next");
             }
         }
         else
@@ -226,6 +470,70 @@ public sealed class Asking(CampaignRunner runner)
             runner.Chain.Run(Rules.Reference(ask, "$.bye_next"), dice, facts);
         }
     }
+
+    internal void ListTopics(List<PlayFact> facts)
+    {
+        if (State.PendingAsk is Definition ask)
+        {
+            List<string> available = AvailableAskTopics(ask);
+            string? speakerId = ResolveSpeakerId(ask);
+            SpeakerMemory? mem = speakerId is not null ? Ask.Speakers.GetValueOrDefault(speakerId) : null;
+            if (available.Count == 0)
+            {
+                facts.Add(new TextFact("No suggested topics available right now."));
+                return;
+            }
+
+            IEnumerable<string> formatted = available.Select(t =>
+                mem is not null && mem.AskedTopics.Contains(NormalizeKeyword(t))
+                    ? $"{t} (asked)"
+                    : t);
+            facts.Add(new TextFact($"Topics: {string.Join(", ", formatted)}."));
+            return;
+        }
+
+        if (Ask.KnownTopics.Count == 0)
+        {
+            facts.Add(new TextFact("You have no known dialogue topics yet."));
+            return;
+        }
+
+        facts.Add(new TextFact($"Known topics: {string.Join(", ", Ask.KnownTopics.Order(StringComparer.OrdinalIgnoreCase))}."));
+    }
+
+    internal JsonNode ProjectDialogue()
+    {
+        string? speakerId = ResolveSpeakerId(State.PendingAsk);
+        SpeakerMemory? activeMem = speakerId is not null ? Ask.Speakers.GetValueOrDefault(speakerId) : null;
+        JsonObject speakersObj = [];
+        foreach ((string id, SpeakerMemory mem) in Ask.Speakers.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            speakersObj[id] = new JsonObject
+            {
+                ["attitude"] = mem.Attitude,
+                ["meetings"] = mem.Meetings,
+                ["last_area"] = mem.LastArea,
+                ["last_step"] = mem.LastStep,
+                ["asked_topics"] = new JsonArray(mem.AskedTopics.Order(StringComparer.OrdinalIgnoreCase).Select(t => (JsonNode)t).ToArray()),
+                ["once_topics"] = new JsonArray(mem.OnceTopics.Order(StringComparer.OrdinalIgnoreCase).Select(t => (JsonNode)t).ToArray()),
+            };
+        }
+
+        return new JsonObject
+        {
+            ["speaker_id"] = speakerId,
+            ["speaker_name"] = Ask.ActiveSpeakerName,
+            ["faction"] = Ask.ActiveSpeakerFaction,
+            ["roaming_party_id"] = Ask.ActiveRoamingPartyId,
+            ["attitude"] = activeMem?.Attitude ?? 0,
+            ["known_topics"] = new JsonArray(Ask.KnownTopics.Order(StringComparer.OrdinalIgnoreCase).Select(t => (JsonNode)t).ToArray()),
+            ["asked_topics"] = activeMem is not null
+                ? new JsonArray(activeMem.AskedTopics.Order(StringComparer.OrdinalIgnoreCase).Select(t => (JsonNode)t).ToArray())
+                : new JsonArray(),
+            ["speakers"] = speakersObj,
+        };
+    }
+
     internal void DiscoverKeywordsFromText(Definition ask, string text)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -235,9 +543,9 @@ public sealed class Asking(CampaignRunner runner)
 
         // Build lookup of canonical primary keyword for every declared topic keyword/alias.
         Dictionary<string, string> canonical = new(StringComparer.OrdinalIgnoreCase);
-        foreach (JsonElement topic in ask.Json.GetProperty("topics").EnumerateArray())
+        foreach (ResolvedTopic resolved in AllTopicsOf(ask))
         {
-            JsonElement kws = topic.GetProperty("keywords");
+            JsonElement kws = resolved.Json.GetProperty("keywords");
             if (kws.GetArrayLength() == 0)
             {
                 continue;
@@ -263,7 +571,9 @@ public sealed class Asking(CampaignRunner runner)
                 continue;
             }
 
-            AddDiscoveredKeyword(canonical.TryGetValue(raw, out string? primary) ? primary : raw);
+            string discovered = canonical.TryGetValue(raw, out string? primary) ? primary : raw;
+            Ask.KnownTopics.Add(discovered);
+            AddDiscoveredKeyword(discovered);
         }
 
         // 2. Whole-word mentions of any topic keyword/alias unlock its primary keyword.
