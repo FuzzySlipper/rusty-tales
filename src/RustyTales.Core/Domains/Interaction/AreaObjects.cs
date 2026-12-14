@@ -33,6 +33,21 @@ public sealed record ActiveAreaObject(
     IReadOnlyList<ActiveObjectVerb> Verbs,
     bool InReach = true);
 
+/// <summary>Emitted when the party takes (or attempts to take) an item from an owned world object or actor.</summary>
+public sealed record TheftFact(
+    string SourceKind,
+    string SourceId,
+    string Owner,
+    Definition? Item,
+    bool Refused) : PlayFact
+{
+    public override string Kind => "world.theft";
+
+    public override string Describe() => Refused
+        ? $"Refused taking {Item?.Name ?? "item"} from {SourceKind}:{SourceId} (owned by {Owner})."
+        : $"Took {Item?.Name ?? "item"} from {SourceKind}:{SourceId} (owned by {Owner}).";
+}
+
 /// <summary>An area's objects and their verbs, and the verb-noun parser that matches commands such as <c>pull lever</c> or <c>use key on door</c> to them.</summary>
 public sealed class AreaObjects(CampaignRunner runner)
 {
@@ -132,6 +147,220 @@ public sealed class AreaObjects(CampaignRunner runner)
 
         JsonElement at = obj.GetProperty("at");
         return (at[0].GetInt32(), at[1].GetInt32());
+    }
+
+    internal (JsonElement Object, int Index, string Key)? FindObjectById(Definition area, string objectId)
+    {
+        if (!area.Json.TryGetProperty("objects", out JsonElement objects))
+        {
+            return null;
+        }
+
+        int index = 0;
+        foreach (JsonElement obj in objects.EnumerateArray())
+        {
+            if (string.Equals(obj.GetProperty("id").GetString(), objectId, StringComparison.Ordinal))
+            {
+                return (obj, index, $"{area.QualifiedId}@{objectId}");
+            }
+
+            index++;
+        }
+
+        return null;
+    }
+
+    /// <summary>Whether an owner string designates someone other than the party (neither empty, "none", nor "party").</summary>
+    public static bool IsOwnedByOther(string? owner) =>
+        !string.IsNullOrWhiteSpace(owner)
+        && !string.Equals(owner, "none", StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(owner, "party", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Returns the current owner of <paramref name="objectId"/> in <paramref name="area"/> (or <c>"none"</c>).</summary>
+    public string OwnerOfObject(Definition area, string objectId)
+    {
+        string key = $"{area.QualifiedId}@{objectId}";
+        if (State.Features.ObjectStates.TryGetValue(key, out WorldObjectState? state) && !string.IsNullOrWhiteSpace(state.Owner))
+        {
+            return state.Owner;
+        }
+
+        if (FindObjectById(area, objectId) is (JsonElement obj, _, _)
+            && obj.TryGetProperty("owner", out JsonElement ownerEl)
+            && ownerEl.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(ownerEl.GetString()))
+        {
+            return ownerEl.GetString()!;
+        }
+
+        return "none";
+    }
+
+    public string OwnerOfDoor(Definition area, string doorId)
+    {
+        if (area.Json.TryGetProperty("doors", out JsonElement doors))
+        {
+            foreach (JsonElement door in doors.EnumerateArray())
+            {
+                if (string.Equals(door.GetProperty("id").GetString(), doorId, StringComparison.Ordinal)
+                    && door.TryGetProperty("owner", out JsonElement ownerEl)
+                    && ownerEl.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(ownerEl.GetString()))
+                {
+                    return ownerEl.GetString()!;
+                }
+            }
+        }
+
+        return "none";
+    }
+
+    public string OwnerOfActor(Definition area, string actorId)
+    {
+        if (area.Json.TryGetProperty("actors", out JsonElement actors))
+        {
+            foreach (JsonElement actor in actors.EnumerateArray())
+            {
+                if (string.Equals(actor.GetProperty("id").GetString(), actorId, StringComparison.Ordinal)
+                    && actor.TryGetProperty("owner", out JsonElement ownerEl)
+                    && ownerEl.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(ownerEl.GetString()))
+                {
+                    return ownerEl.GetString()!;
+                }
+            }
+        }
+
+        return "none";
+    }
+
+    public string OwnerOfCell(Definition area, int x, int y)
+    {
+        if (runner.Grid.CellOf(area, x, y) is (JsonElement cell, _)
+            && cell.TryGetProperty("owner", out JsonElement ownerEl)
+            && ownerEl.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(ownerEl.GetString()))
+        {
+            return ownerEl.GetString()!;
+        }
+
+        return "none";
+    }
+
+    /// <summary>
+    /// Resolves the owner of <paramref name="target"/> in <paramref name="area"/>:
+    /// <c>"object:&lt;id&gt;"</c>, <c>"door:&lt;id&gt;"</c>, <c>"actor:&lt;id&gt;"</c>, <c>"cell:&lt;x&gt;,&lt;y&gt;"</c>,
+    /// or a bare ID checked against objects, doors, and actors in order. Returns <c>"none"</c> when unowned or unknown.
+    /// </summary>
+    public string OwnerOf(Definition area, string target)
+    {
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            return "none";
+        }
+
+        string trimmed = target.Trim();
+        if (trimmed.StartsWith("object:", StringComparison.OrdinalIgnoreCase))
+        {
+            return OwnerOfObject(area, trimmed[7..]);
+        }
+
+        if (trimmed.StartsWith("door:", StringComparison.OrdinalIgnoreCase))
+        {
+            return OwnerOfDoor(area, trimmed[5..]);
+        }
+
+        if (trimmed.StartsWith("actor:", StringComparison.OrdinalIgnoreCase))
+        {
+            return OwnerOfActor(area, trimmed[6..]);
+        }
+
+        if (trimmed.StartsWith("cell:", StringComparison.OrdinalIgnoreCase))
+        {
+            string[] parts = trimmed[5..].Split(',', StringSplitOptions.TrimEntries);
+            return parts.Length == 2 && int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int cx)
+                && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int cy)
+                ? OwnerOfCell(area, cx, cy)
+                : "none";
+        }
+
+        if (FindObjectById(area, trimmed) is not null)
+        {
+            return OwnerOfObject(area, trimmed);
+        }
+
+        string doorOwner = OwnerOfDoor(area, trimmed);
+        if (!string.Equals(doorOwner, "none", StringComparison.Ordinal))
+        {
+            return doorOwner;
+        }
+
+        return OwnerOfActor(area, trimmed);
+    }
+
+    /// <summary>
+    /// Returns (initializing from authored <c>items</c> on first access) the persisted contents and container
+    /// policy of <paramref name="objectId"/> in <paramref name="area"/>, or null if the object does not exist.
+    /// </summary>
+    public (List<ItemCopy> Contents, int Spaces, decimal? MaxWeight, string Owner, string TheftPolicy, Definition? OnTheft, string Label)? ContainerOf(Definition area, string objectId)
+    {
+        if (FindObjectById(area, objectId) is not (JsonElement obj, int index, string key))
+        {
+            return null;
+        }
+
+        if (!State.Features.ObjectStates.TryGetValue(key, out WorldObjectState? state))
+        {
+            state = new WorldObjectState();
+            State.Features.ObjectStates[key] = state;
+        }
+
+        string owner = OwnerOfObject(area, objectId);
+        if (state.Contents is null)
+        {
+            List<ItemCopy> initial = [];
+            if (obj.TryGetProperty("items", out JsonElement itemsEl) && itemsEl.ValueKind == JsonValueKind.Array)
+            {
+                string? stampOwner = string.Equals(owner, "none", StringComparison.OrdinalIgnoreCase) ? null : owner;
+                int itemIndex = 0;
+                foreach (JsonElement _ in itemsEl.EnumerateArray())
+                {
+                    Definition itemDef = Rules.Reference(area, $"$.objects[{index}].items[{itemIndex}]");
+                    ItemCopy copy = ItemCopy.Default(itemDef);
+                    if (stampOwner is not null)
+                    {
+                        copy = copy.WithOwner(stampOwner);
+                    }
+
+                    initial.Add(copy);
+                    itemIndex++;
+                }
+            }
+
+            state.Contents = initial;
+        }
+
+        int spaces = 16;
+        decimal? maxWeight = null;
+        if (obj.TryGetProperty("container", out JsonElement containerEl) && containerEl.ValueKind == JsonValueKind.Object)
+        {
+            if (containerEl.TryGetProperty("spaces", out JsonElement spacesEl))
+            {
+                spaces = Math.Max(0, spacesEl.GetInt32());
+            }
+
+            if (containerEl.TryGetProperty("max_weight", out JsonElement weightEl))
+            {
+                maxWeight = weightEl.GetDecimal();
+            }
+        }
+
+        string theftPolicy = obj.TryGetProperty("theft_policy", out JsonElement policyEl) && policyEl.ValueKind == JsonValueKind.String
+            ? policyEl.GetString()!
+            : "allow";
+        Rules.References.TryGetValue((area, $"$.objects[{index}].on_theft"), out Definition? onTheft);
+        string label = obj.GetProperty("name").GetString()!;
+        return (state.Contents, spaces, maxWeight, owner, theftPolicy, onTheft, label);
     }
 
     /// <summary>

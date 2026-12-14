@@ -2300,6 +2300,15 @@ public static class ModuleGraphBuilder
                 int ox = at[0].GetInt32();
                 int oy = at[1].GetInt32();
                 string? objId = TryString(objEl, "id");
+                if (TryRef(rules, areaDef, $"$.objects[{objIdx}].on_theft") is Definition theftEvt)
+                {
+                    actorEventIds.Add(theftEvt.QualifiedId);
+                    if (triggersByEvent.TryGetValue(theftEvt.QualifiedId, out List<GraphEventTrigger>? theftTriggers))
+                    {
+                        theftTriggers.Add(new GraphEventTrigger("object", areaDef.QualifiedId, ox, oy, objId, TryString(objEl, "when"), false));
+                    }
+                }
+
                 if (objEl.TryGetProperty("verbs", out JsonElement verbsEl))
                 {
                     int vIdx = 0;

@@ -510,7 +510,8 @@ public static class CharacterFile
     {
         Dictionary<string, JsonElement>? changed = ItemStates.Changed(copy);
         bool hasContents = copy.Contents.Count > 0;
-        if (changed is null && !hasContents)
+        bool hasOwner = copy.Owner is not null;
+        if (changed is null && !hasContents && !hasOwner)
         {
             writer.WriteStringValue(copy.Item.QualifiedId);
             return;
@@ -518,6 +519,10 @@ public static class CharacterFile
 
         writer.WriteStartObject();
         writer.WriteString("item", copy.Item.QualifiedId);
+        if (hasOwner)
+        {
+            writer.WriteString("owner", copy.Owner);
+        }
         if (changed is not null)
         {
             writer.WriteStartObject("state");
@@ -583,9 +588,9 @@ public static class CharacterFile
 
         foreach (JsonProperty property in entry.EnumerateObject())
         {
-            if (property.Name is not ("item" or "state" or "contents"))
+            if (property.Name is not ("item" or "state" or "contents" or "owner"))
             {
-                error($"{at}.{property.Name}", $"'{property.Name}' is not an item entry field. Fields: item, state, contents.");
+                error($"{at}.{property.Name}", $"'{property.Name}' is not an item entry field. Fields: item, state, contents, owner.");
             }
         }
 
@@ -619,6 +624,18 @@ public static class CharacterFile
                 state.EnumerateObject().Select(property => new KeyValuePair<string, JsonElement>(property.Name, property.Value)),
                 $"{at}.state",
                 error);
+        }
+
+        if (entry.TryGetProperty("owner", out JsonElement ownerEl))
+        {
+            if (ownerEl.ValueKind == JsonValueKind.String)
+            {
+                copy = copy.WithOwner(ownerEl.GetString());
+            }
+            else if (ownerEl.ValueKind != JsonValueKind.Null)
+            {
+                error($"{at}.owner", "\"owner\" must be a string (for example \"party\", \"actor:smith\", or \"faction:britain\").");
+            }
         }
 
         if (entry.TryGetProperty("contents", out JsonElement contentsEl))

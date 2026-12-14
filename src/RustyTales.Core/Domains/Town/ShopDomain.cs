@@ -46,6 +46,7 @@ public sealed class ShopDomain : ITalesDomain
             new("repair_fraction", new NumberKind(), false, "Optional fraction of an item's cost (from 0 to 1) charged to repair a broken/damaged carried or equipped item via `repair <n>`."),
             new("repair_state", new TextKind(), false, "Optional per-copy item_state key representing damage/breakage (default \"broken\": true -> false; numeric keys restore to the item's declared start value)."),
             new("restock_days", new NumberKind(), false, "Optional positive number of campaign days between automatic stock and buying-cash refreshes on discrete clock jumps."),
+            new("owner", new TextKind(), false, "Optional owner of this shop's stock (for example \"actor:smith\" or \"faction:britain\"). Purchased items transfer ownership to \"party\"; stolen items retain this owner."),
             new("theft", new ObjectKind(
             [
                 new("when", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional guard controlling whether the acting member may attempt theft."),

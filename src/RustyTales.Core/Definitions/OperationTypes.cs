@@ -334,9 +334,10 @@ public static class OperationTypes
 
     public static DefinitionType SetObjectState { get; } = new(
         "set_object_state",
-        "Sets or clears a named state on a targeted map object or light (for example \"lit\": true for Ignite or false for Douse).",
+        "Sets or clears a named state (or owner) on a targeted or named map object or light (for example \"lit\": true for Ignite, \"owner\": \"'party'\" for ownership transfer).",
         [
-            new("state", new TextKind(), true, "State key to set (for example \"lit\", \"burning\", or a custom key)."),
+            new("object", new TextKind(), false, "Optional map object ID in the current area when not using a spell world target."),
+            new("state", new TextKind(), true, "State key to set (for example \"lit\", \"burning\", \"locked\", \"owner\", or a custom key)."),
             new("value", new ExpressionKind(null, ActionRoots), true, "New boolean, numeric, or string value."),
         ],
         """{ "op": "set_object_state", "state": "lit", "value": "true" }""");
@@ -360,12 +361,17 @@ public static class OperationTypes
 
     public static DefinitionType TransferItem { get; } = new(
         "transfer_item",
-        "Transfers a carried item from a targeted map actor or combatant into the caster's/party's pack (for example Pickpocket).",
+        "Two-way item transfer between party pack, map container objects (\"object:<id>\"), and map actors (\"actor:<id>\" or targeted spell creature), preserving per-copy state and enforcing ownership/container rules.",
         [
-            new("item", new ReferenceKind("item"), false, "Optional specific item ID to transfer; without it, takes the first available carried item."),
+            new("from", new TextKind(), false, "Source container: \"pack\", \"object:<id>\", \"actor:<id>\", or \"target\" (default when targeted by a spell)."),
+            new("to", new TextKind(), false, "Destination container: \"pack\" (default), \"object:<id>\", \"actor:<id>\", or \"target\"."),
+            new("item", new ReferenceKind("item"), false, "Optional specific item ID to transfer; without it, takes the first available item."),
+            new("count", new ExpressionKind(ExprType.Number, ActionRoots), false, "Optional number of copies to transfer (default 1)."),
+            new("policy", new EnumKind(["default", "allow", "refuse", "ignore_owner"]), false, "Ownership check policy when taking from an owned source: \"default\" (source object's theft_policy), \"allow\", \"refuse\", or \"ignore_owner\"."),
+            new("set_owner", new TextKind(), false, "Optional owner value stamped onto each transferred copy (for example \"party\" or \"none\")."),
             new("check", new ReferenceKind("check"), false, "Optional check required to succeed."),
         ],
-        """{ "op": "transfer_item" }""");
+        """{ "op": "transfer_item", "from": "object:shop_chest", "to": "pack", "item": "rules:dagger", "count": "1" }""");
 
     public static DefinitionType CopyItem { get; } = new(
         "copy_item",

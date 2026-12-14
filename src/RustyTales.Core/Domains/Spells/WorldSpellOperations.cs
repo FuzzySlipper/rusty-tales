@@ -497,7 +497,7 @@ internal static class WorldSpellOperations
                 ApplySetObjectVisibility(runner, operation, worldTarget, facts);
                 return true;
             case "transfer_item":
-                ApplyTransferItem(runner, owner, operation, path, worldTarget, selfCharacter, selfMember, selfCreature, evaluator, dice, facts);
+                ApplyTransferItem(runner, owner, operation, path, worldTarget, selfCharacter, selfMember, selfCreature, evaluator, scope, dice, facts);
                 return true;
             case "copy_item":
                 ApplyCopyItem(runner, owner, operation, path, worldTarget, selfCharacter, evaluator, scope, facts);
@@ -762,7 +762,24 @@ internal static class WorldSpellOperations
         Scope scope,
         List<PlayFact> facts)
     {
-        if (target is null || target.Key is null || target.Kind != WorldTargetKind.Object)
+        string? targetKey = null;
+        string? targetLabel = null;
+        if (operation.TryGetProperty("object", out JsonElement explicitObjEl) && explicitObjEl.ValueKind == JsonValueKind.String)
+        {
+            string objectId = explicitObjEl.GetString()!;
+            if (runner.AreaObjects.FindObjectById(runner.State.Area, objectId) is (JsonElement foundObj, _, string foundKey))
+            {
+                targetKey = foundKey;
+                targetLabel = foundObj.GetProperty("name").GetString()!;
+            }
+        }
+        else if (target is not null && target.Key is not null && target.Kind == WorldTargetKind.Object)
+        {
+            targetKey = target.Key;
+            targetLabel = target.Label;
+        }
+
+        if (targetKey is null || targetLabel is null)
         {
             facts.Add(new RefusedFact("there is no map object targeted."));
             return;
@@ -770,7 +787,7 @@ internal static class WorldSpellOperations
 
         string key = operation.GetProperty("state").GetString()!;
         Value value = CampaignRunner.Located(owner, $"{path}.value", () => evaluator.Evaluate(runner.Rules.Expression(owner, $"{path}.value"), scope));
-        WorldObjectState objState = GetOrCreateObjectState(runner.State.Features, target.Key);
+        WorldObjectState objState = GetOrCreateObjectState(runner.State.Features, targetKey);
 
         string strVal = value.Type switch
         {
@@ -780,22 +797,27 @@ internal static class WorldSpellOperations
         };
         objState.Values[key] = strVal;
 
-        if (key.Equals("lit", StringComparison.OrdinalIgnoreCase) || key.Equals("burning", StringComparison.OrdinalIgnoreCase))
+        if (key.Equals("owner", StringComparison.OrdinalIgnoreCase))
+        {
+            objState.Owner = strVal;
+            facts.Add(new TextFact($"{targetLabel} now belongs to {strVal}."));
+        }
+        else if (key.Equals("lit", StringComparison.OrdinalIgnoreCase) || key.Equals("burning", StringComparison.OrdinalIgnoreCase))
         {
             bool lit = value.Type == ExprType.Boolean
                 ? value.Boolean
                 : value.Type == ExprType.Number ? value.Number != 0 : string.Equals(value.Text, "true", StringComparison.OrdinalIgnoreCase);
             objState.Lit = lit;
-            facts.Add(new TextFact(lit ? $"{target.Label} bursts into flame." : $"{target.Label} is extinguished."));
+            facts.Add(new TextFact(lit ? $"{targetLabel} bursts into flame." : $"{targetLabel} is extinguished."));
         }
         else if (key.Equals("locked", StringComparison.OrdinalIgnoreCase) && value.Type == ExprType.Boolean)
         {
             objState.Locked = value.Boolean;
-            facts.Add(new TextFact(value.Boolean ? $"{target.Label} locks tightly." : $"{target.Label} unlocks."));
+            facts.Add(new TextFact(value.Boolean ? $"{targetLabel} locks tightly." : $"{targetLabel} unlocks."));
         }
         else
         {
-            facts.Add(new TextFact($"{target.Label}'s {key} becomes {strVal}."));
+            facts.Add(new TextFact($"{targetLabel}'s {key} becomes {strVal}."));
         }
     }
 
@@ -939,14 +961,16 @@ internal static class WorldSpellOperations
         int? selfMember,
         Creature selfCreature,
         Evaluator evaluator,
+        Scope scope,
         DiceRoller dice,
         List<PlayFact> facts)
     {
-        if (target is null || target.Key is null || target.Kind != WorldTargetKind.Actor)
-        {
-            facts.Add(new RefusedFact("there is no creature targeted to transfer an item from."));
-            return;
-        }
+        string fromSpec = operation.TryGetProperty("from", out JsonElement fromEl) && fromEl.ValueKind == JsonValueKind.String
+            ? fromEl.GetString()!.Trim()
+            : "target";
+        string toSpec = operation.TryGetProperty("to", out JsonElement toEl) && toEl.ValueKind == JsonValueKind.String
+            ? toEl.GetString()!.Trim()
+            : "pack";
 
         if (operation.TryGetProperty("check", out _))
         {
@@ -954,9 +978,271 @@ internal static class WorldSpellOperations
             CheckResult result = evaluator.Check(check, selfCreature, null);
             if (!result.Success)
             {
-                facts.Add(new TextFact($"Failed to lift an item from {target.Label}."));
+                string failTarget = target?.Label ?? fromSpec;
+                facts.Add(new TextFact($"Failed to transfer an item from {failTarget}."));
                 return;
             }
+        }
+
+        Definition? requestedItem = operation.TryGetProperty("item", out _)
+            ? runner.Rules.Reference(owner, $"{path}.item")
+            : null;
+        int requestedCount = 1;
+        if (operation.TryGetProperty("count", out _))
+        {
+            decimal raw = CampaignRunner.Located(owner, $"{path}.count", () => evaluator.Evaluate(runner.Rules.Expression(owner, $"{path}.count"), scope).Number);
+            requestedCount = Math.Max(1, (int)decimal.Truncate(raw));
+        }
+
+        string policyOverride = operation.TryGetProperty("policy", out JsonElement policyEl) && policyEl.ValueKind == JsonValueKind.String
+            ? policyEl.GetString()!
+            : "default";
+        string? setOwner = operation.TryGetProperty("set_owner", out JsonElement setOwnerEl) && setOwnerEl.ValueKind == JsonValueKind.String
+            ? setOwnerEl.GetString()
+            : null;
+
+        // Legacy spell-targeted actor transfer (from: "target" -> to: "pack")
+        if (string.Equals(fromSpec, "target", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(toSpec, "pack", StringComparison.OrdinalIgnoreCase)
+            && (target is null || target.Kind == WorldTargetKind.Actor))
+        {
+            ApplyLegacyActorTransfer(runner, target, requestedItem, requestedCount, policyOverride, setOwner, facts);
+            return;
+        }
+
+        Definition area = runner.State.Area;
+
+        string sourceKind;
+        string sourceId;
+        string sourceLabel;
+        string sourceOwner = "none";
+        string sourceTheftPolicy = "allow";
+        Definition? sourceOnTheft = null;
+        List<ItemCopy>? sourceList = null;
+        bool sourceIsPack = false;
+
+        if (string.Equals(fromSpec, "pack", StringComparison.OrdinalIgnoreCase))
+        {
+            sourceKind = "pack";
+            sourceId = "pack";
+            sourceLabel = "pack";
+            sourceIsPack = true;
+        }
+        else if (fromSpec.StartsWith("object:", StringComparison.OrdinalIgnoreCase)
+            || (string.Equals(fromSpec, "target", StringComparison.OrdinalIgnoreCase) && target?.Kind == WorldTargetKind.Object))
+        {
+            string objId = fromSpec.StartsWith("object:", StringComparison.OrdinalIgnoreCase)
+                ? fromSpec[7..]
+                : target!.Descriptor.GetProperty("id").GetString()!;
+            var srcContainer = runner.AreaObjects.ContainerOf(area, objId);
+            if (srcContainer is null)
+            {
+                facts.Add(new RefusedFact($"container object '{objId}' was not found in '{area.Id}'."));
+                return;
+            }
+
+            sourceKind = "object";
+            sourceId = objId;
+            sourceLabel = srcContainer.Value.Label;
+            sourceOwner = srcContainer.Value.Owner;
+            sourceTheftPolicy = srcContainer.Value.TheftPolicy;
+            sourceOnTheft = srcContainer.Value.OnTheft;
+            sourceList = srcContainer.Value.Contents;
+        }
+        else if (fromSpec.StartsWith("actor:", StringComparison.OrdinalIgnoreCase))
+        {
+            string actorId = fromSpec[6..];
+            sourceKind = "actor";
+            sourceId = actorId;
+            sourceLabel = actorId;
+            sourceOwner = runner.AreaObjects.OwnerOfActor(area, actorId);
+            if (string.Equals(sourceOwner, "none", StringComparison.OrdinalIgnoreCase))
+            {
+                sourceOwner = $"actor:{actorId}";
+            }
+
+            sourceList = GetOrInitActorContainer(runner, area, actorId, sourceOwner);
+            if (sourceList is null)
+            {
+                facts.Add(new RefusedFact($"actor '{actorId}' was not found in '{area.Id}'."));
+                return;
+            }
+        }
+        else
+        {
+            facts.Add(new RefusedFact($"unknown transfer source '{fromSpec}'."));
+            return;
+        }
+
+        string destLabel;
+        List<ItemCopy>? destList = null;
+        int destSpaces = int.MaxValue;
+        decimal? destMaxWeight = null;
+        bool destIsPack = false;
+
+        if (string.Equals(toSpec, "pack", StringComparison.OrdinalIgnoreCase))
+        {
+            destLabel = "pack";
+            destIsPack = true;
+        }
+        else if (toSpec.StartsWith("object:", StringComparison.OrdinalIgnoreCase)
+            || (string.Equals(toSpec, "target", StringComparison.OrdinalIgnoreCase) && target?.Kind == WorldTargetKind.Object))
+        {
+            string objId = toSpec.StartsWith("object:", StringComparison.OrdinalIgnoreCase)
+                ? toSpec[7..]
+                : target!.Descriptor.GetProperty("id").GetString()!;
+            var dstContainer = runner.AreaObjects.ContainerOf(area, objId);
+            if (dstContainer is null)
+            {
+                facts.Add(new RefusedFact($"container object '{objId}' was not found in '{area.Id}'."));
+                return;
+            }
+
+            destLabel = dstContainer.Value.Label;
+            destList = dstContainer.Value.Contents;
+            destSpaces = dstContainer.Value.Spaces;
+            destMaxWeight = dstContainer.Value.MaxWeight;
+        }
+        else if (toSpec.StartsWith("actor:", StringComparison.OrdinalIgnoreCase))
+        {
+            string actorId = toSpec[6..];
+            destLabel = actorId;
+            string actorOwner = runner.AreaObjects.OwnerOfActor(area, actorId);
+            destList = GetOrInitActorContainer(runner, area, actorId, string.Equals(actorOwner, "none", StringComparison.OrdinalIgnoreCase) ? $"actor:{actorId}" : actorOwner);
+            if (destList is null)
+            {
+                facts.Add(new RefusedFact($"actor '{actorId}' was not found in '{area.Id}'."));
+                return;
+            }
+        }
+        else
+        {
+            facts.Add(new RefusedFact($"unknown transfer destination '{toSpec}'."));
+            return;
+        }
+
+        bool takingFromOwned = !sourceIsPack
+            && AreaObjects.IsOwnedByOther(sourceOwner)
+            && !string.Equals(policyOverride, "ignore_owner", StringComparison.OrdinalIgnoreCase);
+        string effectivePolicy = policyOverride is "allow" or "refuse" ? policyOverride : sourceTheftPolicy;
+
+        ItemCopy? firstCandidate = sourceIsPack
+            ? PeekPackItem(runner, requestedItem)
+            : sourceList!.FirstOrDefault(c => requestedItem is null || c.Item == requestedItem);
+        if (firstCandidate is null)
+        {
+            facts.Add(new TextFact($"{sourceLabel} has no matching item to transfer."));
+            return;
+        }
+
+        if (takingFromOwned && string.Equals(effectivePolicy, "refuse", StringComparison.OrdinalIgnoreCase))
+        {
+            facts.Add(new TheftFact(sourceKind, sourceId, sourceOwner, firstCandidate.Item, Refused: true));
+            facts.Add(new RefusedFact($"cannot take {firstCandidate.DisplayName} from {sourceLabel}: owned by {sourceOwner}."));
+            if (sourceOnTheft is not null)
+            {
+                runner.Chain.Run(sourceOnTheft, dice, facts);
+            }
+
+            return;
+        }
+
+        int moved = 0;
+        ItemCopy? lastMoved = null;
+        for (int n = 0; n < requestedCount; n++)
+        {
+            ItemCopy? candidate = sourceIsPack
+                ? PeekPackItem(runner, requestedItem)
+                : sourceList!.FirstOrDefault(c => requestedItem is null || c.Item == requestedItem);
+            if (candidate is null)
+            {
+                break;
+            }
+
+            ItemCopy outgoing = setOwner is not null
+                ? candidate.WithOwner(string.Equals(setOwner, "none", StringComparison.OrdinalIgnoreCase) ? null : setOwner)
+                : candidate;
+
+            if (destIsPack)
+            {
+                if (!runner.Equipment.HasRoom())
+                {
+                    facts.Add(new RefusedFact($"there is no room in the pack for {outgoing.DisplayName}."));
+                    break;
+                }
+            }
+            else
+            {
+                if (destList!.Count >= destSpaces)
+                {
+                    facts.Add(new RefusedFact($"{destLabel} is full ({destSpaces} spaces)."));
+                    break;
+                }
+
+                if (destMaxWeight is decimal limit && destList.Sum(c => c.TotalWeight) + outgoing.TotalWeight > limit)
+                {
+                    facts.Add(new RefusedFact($"{destLabel} cannot hold that much weight (limit {limit})."));
+                    break;
+                }
+            }
+
+            if (sourceIsPack)
+            {
+                if (!TakePackItem(runner, candidate))
+                {
+                    break;
+                }
+            }
+            else
+            {
+                sourceList!.Remove(candidate);
+            }
+
+            if (destIsPack)
+            {
+                runner.Packs.Stow(runner.State, outgoing);
+            }
+            else
+            {
+                destList!.Add(outgoing);
+            }
+
+            lastMoved = outgoing;
+            moved++;
+        }
+
+        if (moved == 0)
+        {
+            return;
+        }
+
+        if (takingFromOwned)
+        {
+            facts.Add(new TheftFact(sourceKind, sourceId, sourceOwner, lastMoved?.Item, Refused: false));
+        }
+
+        string qty = moved > 1 ? $"{moved}x " : "";
+        facts.Add(new TextFact($"Transferred {qty}{lastMoved!.DisplayName} from {sourceLabel} to {destLabel}."));
+
+        if (takingFromOwned && sourceOnTheft is not null)
+        {
+            runner.Chain.Run(sourceOnTheft, dice, facts);
+        }
+    }
+
+    private static void ApplyLegacyActorTransfer(
+        CampaignRunner runner,
+        WorldSpellTarget? target,
+        Definition? requestedItem,
+        int requestedCount,
+        string policyOverride,
+        string? setOwner,
+        List<PlayFact> facts)
+    {
+        if (target is null || target.Key is null || target.Kind != WorldTargetKind.Actor)
+        {
+            facts.Add(new RefusedFact("there is no creature targeted to transfer an item from."));
+            return;
         }
 
         if (target.Descriptor.ValueKind != JsonValueKind.Object
@@ -967,12 +1253,16 @@ internal static class WorldSpellOperations
             return;
         }
 
-        Definition? requestedItem = operation.TryGetProperty("item", out _)
-            ? runner.Rules.Reference(owner, $"{path}.item")
-            : null;
+        string actorId = target.Descriptor.GetProperty("id").GetString()!;
+        string actorOwner = runner.AreaObjects.OwnerOfActor(runner.State.Area, actorId);
+        if (string.Equals(actorOwner, "none", StringComparison.OrdinalIgnoreCase))
+        {
+            actorOwner = $"actor:{actorId}";
+        }
 
+        int moved = 0;
         int count = itemsEl.GetArrayLength();
-        for (int i = 0; i < count; i++)
+        for (int i = 0; i < count && moved < requestedCount; i++)
         {
             string takenKey = $"{target.Key}:{i.ToString(CultureInfo.InvariantCulture)}";
             if (runner.State.Features.ActorTakenItems.Contains(takenKey))
@@ -988,13 +1278,147 @@ internal static class WorldSpellOperations
 
             runner.State.Features.ActorTakenItems.Add(takenKey);
             ItemCopy copy = ItemCopy.Default(itemDef);
+            if (setOwner is not null)
+            {
+                copy = copy.WithOwner(string.Equals(setOwner, "none", StringComparison.OrdinalIgnoreCase) ? null : setOwner);
+            }
+            else if (AreaObjects.IsOwnedByOther(actorOwner))
+            {
+                copy = copy.WithOwner(actorOwner);
+            }
+
             runner.Packs.Stow(runner.State, copy);
+            if (!string.Equals(policyOverride, "ignore_owner", StringComparison.OrdinalIgnoreCase) && AreaObjects.IsOwnedByOther(actorOwner))
+            {
+                facts.Add(new TheftFact("actor", actorId, actorOwner, itemDef, Refused: false));
+            }
 
             facts.Add(new TextFact($"Transferred {copy.DisplayName} from {target.Label}."));
-            return;
+            moved++;
         }
 
-        facts.Add(new TextFact($"{target.Label} has no matching item left to take."));
+        if (moved == 0)
+        {
+            facts.Add(new TextFact($"{target.Label} has no matching item left to take."));
+        }
+    }
+
+    private static List<ItemCopy>? GetOrInitActorContainer(CampaignRunner runner, Definition area, string actorId, string defaultOwner)
+    {
+        if (!area.Json.TryGetProperty("actors", out JsonElement actors))
+        {
+            return null;
+        }
+
+        int index = 0;
+        JsonElement? foundActor = null;
+        foreach (JsonElement actor in actors.EnumerateArray())
+        {
+            if (string.Equals(actor.GetProperty("id").GetString(), actorId, StringComparison.Ordinal))
+            {
+                foundActor = actor;
+                break;
+            }
+
+            index++;
+        }
+
+        if (foundActor is not JsonElement actorEl)
+        {
+            return null;
+        }
+
+        string key = $"actor:{area.QualifiedId}@{actorId}";
+        WorldObjectState objState = GetOrCreateObjectState(runner.State.Features, key);
+        if (objState.Contents is null)
+        {
+            List<ItemCopy> initial = [];
+            if (actorEl.TryGetProperty("items", out JsonElement itemsEl) && itemsEl.ValueKind == JsonValueKind.Array)
+            {
+                string legacyPrefix = $"{area.QualifiedId}@{actorId}";
+                int itemIdx = 0;
+                foreach (JsonElement _ in itemsEl.EnumerateArray())
+                {
+                    if (!runner.State.Features.ActorTakenItems.Contains($"{legacyPrefix}:{itemIdx.ToString(CultureInfo.InvariantCulture)}"))
+                    {
+                        Definition itemDef = runner.Rules.Reference(area, $"$.actors[{index}].items[{itemIdx}]");
+                        ItemCopy copy = ItemCopy.Default(itemDef);
+                        if (AreaObjects.IsOwnedByOther(defaultOwner))
+                        {
+                            copy = copy.WithOwner(defaultOwner);
+                        }
+
+                        initial.Add(copy);
+                    }
+
+                    itemIdx++;
+                }
+            }
+
+            objState.Contents = initial;
+        }
+
+        return objState.Contents;
+    }
+
+    private static ItemCopy? PeekPackItem(CampaignRunner runner, Definition? requestedItem)
+    {
+        if (runner.Packs.Shared)
+        {
+            return runner.State.Inventory.Copies.FirstOrDefault(c => requestedItem is null || c.Item == requestedItem);
+        }
+
+        foreach (Character member in runner.State.Party)
+        {
+            ItemCopy? found = member.Pack.Copies.FirstOrDefault(c => requestedItem is null || c.Item == requestedItem);
+            if (found is not null)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool TakePackItem(CampaignRunner runner, ItemCopy copy)
+    {
+        if (runner.Packs.Shared)
+        {
+            return RemoveCopyFromPack(runner.State.Inventory, copy);
+        }
+
+        foreach (Character member in runner.State.Party)
+        {
+            if (RemoveCopyFromPack(member.Pack, copy))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool RemoveCopyFromPack(Pack pack, ItemCopy copy)
+    {
+        for (int cell = 0; cell < pack.CopyCells.Count; cell++)
+        {
+            if (pack.CopyAt(cell) is ItemCopy existing && ReferenceEquals(existing.Identity, copy.Identity))
+            {
+                pack.Put(cell, (ItemCopy?)null);
+                return true;
+            }
+        }
+
+        for (int cell = 0; cell < pack.CopyCells.Count; cell++)
+        {
+            if (pack.CopyAt(cell) is ItemCopy existing && existing.Equals(copy))
+            {
+                pack.Put(cell, (ItemCopy?)null);
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void ApplyCopyItem(

@@ -597,7 +597,8 @@ public sealed class SceneOperations(CampaignRunner runner)
             AreaEdge: edgeId => runner.Grid.NamedEdgeState(activeArea, edgeId),
             ActionCharge: tactics?.ActiveActionCharge ?? 0m,
             ActionHeldMs: tactics?.ActiveActionHeldMs ?? 0,
-            LocateActor: (id, areaFilter) => runner.Actors.LocateForExpression(id, areaFilter, activeArea));
+            LocateActor: (id, areaFilter) => runner.Actors.LocateForExpression(id, areaFilter, activeArea),
+            OwnerOf: target => runner.AreaObjects.OwnerOf(activeArea, target));
     }
 
     /// <summary>

@@ -21,8 +21,8 @@ public sealed record ItemCopy
 
     private readonly SortedDictionary<string, Value> _state;
 
-    /// <summary>A copy holding <paramref name="state"/> and optional nested <paramref name="contents"/>; keys the item doesn't carry are dropped, and carried keys missing from it take the item's start values.</summary>
-    public ItemCopy(Definition item, IReadOnlyDictionary<string, Value>? state = null, IReadOnlyList<ItemCopy?>? contents = null)
+    /// <summary>A copy holding <paramref name="state"/>, optional nested <paramref name="contents"/>, and optional <paramref name="owner"/>; keys the item doesn't carry are dropped, and carried keys missing from it take the item's start values.</summary>
+    public ItemCopy(Definition item, IReadOnlyDictionary<string, Value>? state = null, IReadOnlyList<ItemCopy?>? contents = null, string? owner = null)
     {
         Item = item;
         _state = new SortedDictionary<string, Value>(StringComparer.Ordinal);
@@ -32,9 +32,13 @@ public sealed record ItemCopy
         }
 
         Contents = TrimContents(contents);
+        Owner = string.IsNullOrWhiteSpace(owner) ? null : owner.Trim();
     }
 
     public Definition Item { get; }
+
+    /// <summary>Optional owner reference for this copy (for example <c>"party"</c>, <c>"actor:smith"</c>, or <c>"faction:britain"</c>; null when unowned).</summary>
+    public string? Owner { get; }
 
     /// <summary>
     /// Which physical copy this is, for as long as the game runs: it survives
@@ -139,9 +143,13 @@ public sealed record ItemCopy
         return -1;
     }
 
-    /// <summary>Returns a copy with <see cref="Contents"/> replaced, preserving identity and state.</summary>
+    /// <summary>Returns a copy with <see cref="Contents"/> replaced, preserving identity, state, and owner.</summary>
     public ItemCopy WithContents(IReadOnlyList<ItemCopy?> contents) =>
-        new(Item, _state, contents) { Identity = Identity };
+        new(Item, _state, contents, Owner) { Identity = Identity };
+
+    /// <summary>Returns a copy with <see cref="Owner"/> replaced, preserving identity, state, and contents.</summary>
+    public ItemCopy WithOwner(string? owner) =>
+        new(Item, _state, Contents, owner) { Identity = Identity };
 
     /// <summary>Returns a copy with container slot <paramref name="cell"/> set to <paramref name="child"/> (null empties the slot).</summary>
     public ItemCopy PutInContainer(int cell, ItemCopy? child)
@@ -177,7 +185,7 @@ public sealed record ItemCopy
         }
 
         Dictionary<string, Value> state = new(_state, StringComparer.Ordinal) { [key] = value };
-        return new ItemCopy(Item, state, Contents) { Identity = Identity };
+        return new ItemCopy(Item, state, Contents, Owner) { Identity = Identity };
     }
 
     public ItemCopy WithIdentified(bool identified) => With(ItemStates.Identified, Value.Of(identified));
@@ -193,8 +201,8 @@ public sealed record ItemCopy
         return identified ? copy : copy.WithIdentified(false);
     }
 
-    /// <summary>Whether every key holds the item's start value and the container is empty, so the copy is written as its bare ID.</summary>
-    public bool IsDefault => Contents.Count == 0 && ItemStates.StartOf(Item).All(entry => _state[entry.Key] == entry.Value);
+    /// <summary>Whether every key holds the item's start value, the container is empty, and no owner is set, so the copy is written as its bare ID.</summary>
+    public bool IsDefault => Owner is null && Contents.Count == 0 && ItemStates.StartOf(Item).All(entry => _state[entry.Key] == entry.Value);
 
     public string DisplayName => Identified ? Item.Name : ItemProperties.UnknownName(Item) ?? Item.Name;
 
@@ -202,6 +210,7 @@ public sealed record ItemCopy
     {
         if (other is null
             || other.Item != Item
+            || !string.Equals(other.Owner, Owner, StringComparison.Ordinal)
             || other._state.Count != _state.Count
             || other.Contents.Count != Contents.Count
             || !_state.All(entry => other._state.TryGetValue(entry.Key, out Value value) && value == entry.Value))
@@ -224,6 +233,7 @@ public sealed record ItemCopy
     {
         HashCode hash = new();
         hash.Add(Item);
+        hash.Add(Owner, StringComparer.Ordinal);
         foreach ((string key, Value value) in _state)
         {
             hash.Add(key);

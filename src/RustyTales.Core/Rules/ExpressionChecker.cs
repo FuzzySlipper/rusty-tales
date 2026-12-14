@@ -255,11 +255,11 @@ internal sealed class ExpressionChecker(
 
             return path.Name switch
             {
-                "id" or "kind" => ExprType.Text,
+                "id" or "kind" or "owner" => ExprType.Text,
                 "weight" or "cost" => ExprType.Number,
                 "tag" => throw new ExpressionException("Read an item's tags as item.tag.<tag>.", path.Column),
                 "state" => throw new ExpressionException("Read a copy's state as item.state.<key>.", path.Column),
-                _ => throw new ExpressionException($"'item.{path.Name}' is not something an item gives. Read item.id, item.kind, item.weight, item.cost, item.tag.<tag> or item.state.<key>.", path.Column),
+                _ => throw new ExpressionException($"'item.{path.Name}' is not something an item gives. Read item.id, item.kind, item.owner, item.weight, item.cost, item.tag.<tag> or item.state.<key>.", path.Column),
             };
         }
 
@@ -513,6 +513,26 @@ internal sealed class ExpressionChecker(
                 "actor_x" or "actor_y" => ExprType.Number,
                 _ => ExprType.Text,
             };
+        }
+
+        if (function.Name is "owner_of" or "owned_by_party" or "owned_by_faction")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException($"{function.Name}() reads world ownership, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count < function.MinArguments || call.Arguments.Count > function.MaxArguments)
+            {
+                throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            foreach (Expr argument in call.Arguments)
+            {
+                Expect(Check(argument), ExprType.Text, argument.Column, $"{function.Name}()");
+            }
+
+            return function.Name == "owner_of" ? ExprType.Text : ExprType.Boolean;
         }
 
         if (function.Name == "spell_slots" && !roots.HasFlag(Roots.Self))

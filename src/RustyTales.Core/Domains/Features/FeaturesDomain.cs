@@ -295,6 +295,10 @@ public sealed class WorldObjectState
 
     public WorldTrapState? Trap { get; set; }
 
+    public string? Owner { get; set; }
+
+    public List<Characters.ItemCopy>? Contents { get; set; }
+
     public Dictionary<string, string> Values { get; } = new(StringComparer.Ordinal);
 }
 
@@ -599,7 +603,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         ReadEdges(json, "unlocked_doors", Edge.Door, state.UnlockedDoors, rules, context);
         ReadEdgeOverrides(json, state.EdgeOverrides, rules, context);
         ReadDoorTraps(json, state.DoorTraps, context);
-        ReadObjectStates(json, state.ObjectStates, context);
+        ReadObjectStates(json, state.ObjectStates, rules, context);
         ReadKeys(json, "actor_taken_items", rules, state.ActorTakenItems, context);
         ReadKeys(json, "pressed_triggers", rules, state.PressedTriggers, context);
         ReadKeys(json, "opened_cells", rules, state.OpenedCells, context);
@@ -767,6 +771,22 @@ public sealed class FeaturesSection : StateSection<FeatureState>
                 WriteTrap(writer, trap);
             }
 
+            if (obj.Owner is string objOwner)
+            {
+                writer.WriteString("owner", objOwner);
+            }
+
+            if (obj.Contents is List<Characters.ItemCopy> contents)
+            {
+                writer.WriteStartArray("contents");
+                foreach (Characters.ItemCopy copy in contents)
+                {
+                    Characters.CharacterFile.WriteItemCopy(writer, copy);
+                }
+
+                writer.WriteEndArray();
+            }
+
             if (obj.Values.Count > 0)
             {
                 writer.WriteStartObject("values");
@@ -784,7 +804,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         writer.WriteEndObject();
     }
 
-    private static void ReadObjectStates(JsonElement json, Dictionary<string, WorldObjectState> states, StateReadContext context)
+    private static void ReadObjectStates(JsonElement json, Dictionary<string, WorldObjectState> states, RuleSet rules, StateReadContext context)
     {
         if (!json.TryGetProperty("object_states", out JsonElement element) || element.ValueKind == JsonValueKind.Null)
         {
@@ -838,6 +858,34 @@ public sealed class FeaturesSection : StateSection<FeatureState>
             if (entry.Value.TryGetProperty("trap", out JsonElement tEl))
             {
                 obj.Trap = ReadTrap(tEl);
+            }
+
+            if (entry.Value.TryGetProperty("owner", out JsonElement ownerEl) && ownerEl.ValueKind == JsonValueKind.String)
+            {
+                obj.Owner = ownerEl.GetString();
+            }
+
+            if (entry.Value.TryGetProperty("contents", out JsonElement contentsEl) && contentsEl.ValueKind == JsonValueKind.Array)
+            {
+                List<Characters.ItemCopy> contents = [];
+                int idx = 0;
+                foreach (JsonElement itemEl in contentsEl.EnumerateArray())
+                {
+                    Characters.ItemCopy? copy = Characters.CharacterFile.ReadItemCopy(
+                        itemEl,
+                        $"$.object_states.{entry.Name}.contents[{idx}]",
+                        rules,
+                        context.Dropped,
+                        context.Dropped);
+                    if (copy is not null)
+                    {
+                        contents.Add(copy);
+                    }
+
+                    idx++;
+                }
+
+                obj.Contents = contents;
             }
 
             if (entry.Value.TryGetProperty("values", out JsonElement vals) && vals.ValueKind == JsonValueKind.Object)

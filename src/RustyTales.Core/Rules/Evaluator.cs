@@ -58,7 +58,8 @@ public sealed record Scope(
     Func<string, Campaigns.Edge?>? AreaEdge = null,
     decimal ActionCharge = 0m,
     long ActionHeldMs = 0,
-    Func<string, string?, (string AreaId, int X, int Y)?>? LocateActor = null);
+    Func<string, string?, (string AreaId, int X, int Y)?>? LocateActor = null,
+    Func<string, string>? OwnerOf = null);
 
 /// <summary>
 /// Evaluates checked expressions against creatures. Dice need a
@@ -770,6 +771,7 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 {
                     "id" => Value.Of(item.Id),
                     "kind" => Value.Of(item.Json.GetProperty("kind").GetString()!),
+                    "owner" => Value.Of(copy.Owner ?? "none"),
                     "weight" => Value.Of(item.Json.GetProperty("weight").GetDecimal()),
                     _ => Value.Of(item.Json.GetProperty("cost").GetDecimal()),
                 };
@@ -990,6 +992,28 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                     "actor_x" => Value.Of(located is (string _, int ax, int _) ? ax : -1),
                     _ => Value.Of(located is (string _, int _, int ay) ? ay : -1),
                 };
+            }
+
+            if (call.Function is "owner_of" or "owned_by_party" or "owned_by_faction")
+            {
+                Func<string, string> ownerLookup = scope.OwnerOf
+                    ?? throw new ExpressionException($"{call.Function}() needs a running campaign, but no ownership lookup was given.", call.Column);
+                string target = Evaluate(call.Arguments[0]).Text;
+                string resolvedOwner = ownerLookup(target);
+                if (call.Function == "owner_of")
+                {
+                    return Value.Of(resolvedOwner);
+                }
+
+                if (call.Function == "owned_by_party")
+                {
+                    return Value.Of(string.Equals(resolvedOwner, "party", StringComparison.OrdinalIgnoreCase));
+                }
+
+                string faction = Evaluate(call.Arguments[1]).Text;
+                bool matchesFaction = string.Equals(resolvedOwner, $"faction:{faction}", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(resolvedOwner, faction, StringComparison.OrdinalIgnoreCase);
+                return Value.Of(matchesFaction);
             }
 
             if (call.Function == "spell_slots")

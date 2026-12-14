@@ -222,7 +222,10 @@ public sealed class Shop(CampaignRunner runner)
             }
 
             CurrencyLedger.Pay(State.Party, offer.Currency.Id, offer.Price, Rules.CurrencyExchange);
-            runner.Packs.Stow(State, offer.Item);
+            ItemCopy purchased = shop.Json.TryGetProperty("owner", out _)
+                ? ItemCopy.Default(offer.Item).WithOwner("party")
+                : ItemCopy.Default(offer.Item);
+            runner.Packs.Stow(State, purchased);
             if (stockVariable is Definition variable && offer.Remaining is decimal remaining)
             {
                 DecrementStock(variable, remaining);
@@ -505,7 +508,13 @@ public sealed class Shop(CampaignRunner runner)
 
         if (succeeded)
         {
-            runner.Packs.Stow(State, offer.Item);
+            string? shopOwner = shop.Json.TryGetProperty("owner", out JsonElement ownerEl) && ownerEl.ValueKind == JsonValueKind.String
+                ? ownerEl.GetString()
+                : null;
+            ItemCopy stolen = string.IsNullOrWhiteSpace(shopOwner)
+                ? ItemCopy.Default(offer.Item)
+                : ItemCopy.Default(offer.Item).WithOwner(shopOwner);
+            runner.Packs.Stow(State, stolen);
             if (stockVariable is Definition variable && offer.Remaining is decimal remaining)
             {
                 DecrementStock(variable, remaining);

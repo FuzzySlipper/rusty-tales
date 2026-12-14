@@ -270,6 +270,15 @@ public static partial class DefinitionTypes
         new("lit", new BooleanKind(), false, "Optional initial lit/burning state (for example torches, braziers, campfires)."),
         new("hidden", new BooleanKind(), false, "If true, this object is concealed until revealed by a spell or search."),
         new("movable", new BooleanKind(), false, "Whether move_object (telekinesis) may move this object (default true)."),
+        new("owner", new TextKind(), false, "Optional owner of this world object: \"party\", \"none\", \"actor:<id>\", or \"faction:<id>\"."),
+        new("theft_policy", new EnumKind(["allow", "refuse"]), false, "Policy when taking items from this owned object: \"allow\" (default: moves the item and emits a TheftFact / runs on_theft) or \"refuse\" (blocks taking and emits TheftFact + RefusedFact)."),
+        new("on_theft", new ReferenceKind("event"), false, "Optional event run when the party takes (or attempts to take) from this owned object."),
+        new("container", new ObjectKind(
+        [
+            new("spaces", new IntegerKind(), false, "Maximum number of item copies this container object holds (default 16)."),
+            new("max_weight", new NumberKind(), false, "Optional maximum combined item weight this container holds."),
+        ]), false, "Optional container capacity turning this object into a persistent item container."),
+        new("items", new ListKind(new ReferenceKind("item")), false, "Optional initial item definitions stored inside this container object."),
         new("trap", new ObjectKind(
         [
             new("damage", new TextKind(), false, "Damage expression rolled when the trap springs (default \"1d6\")."),
@@ -335,6 +344,7 @@ public static partial class DefinitionTypes
         new("item", new ReferenceKind("item"), true, "Item definition resting on the floor."),
         new("count", new IntegerKind(), false, "Number of copies in this floor stack (>= 1, defaults to 1)."),
         new("identified", new BooleanKind(), false, "Whether the item starts identified (defaults to true)."),
+        new("owner", new TextKind(), false, "Optional owner of this floor item stack: \"party\", \"none\", \"actor:<id>\", or \"faction:<id>\"."),
     ]));
 
     internal static readonly ObjectKind CellPitFieldKind = new(
@@ -704,6 +714,7 @@ public static partial class DefinitionTypes
             [
                 new("at", new ListKind(new IntegerKind(), 2), true, "[x, y] of the cell; x west to east and y north to south, from 0."),
                 new("zone", new TextKind(), false, "A zone tag for the cell."),
+                new("owner", new TextKind(), false, "Optional owner of this cell/property: \"party\", \"none\", \"actor:<id>\", or \"faction:<id>\"."),
                 new("darkness", new BooleanKind(), false, "If true, this cell is pitch dark: distant walls, props and automap are obscured unless any party member has a condition or equipped item tagged \"light\"."),
                 new("antimagic", new BooleanKind(), false, "If true, entering this cell dispels step-timed and \"magic\"-tagged conditions and blocks spellcasting while here."),
                 new("spinner", new BooleanKind(), false, "If true, entering this cell silently randomizes the party's facing."),
@@ -750,6 +761,7 @@ public static partial class DefinitionTypes
                 new("scene", new ReferenceKind("event"), false, "Scene ID run when the party talks to this actor (alias for event; give exactly one of event or scene)."),
                 new("schedule", new ListKind(ActorScheduleEntryKind), false, "Optional conditional schedule slots evaluated in order (first matching when wins). Slots snap on area enter and walk 1 cell per step while the party is present."),
                 new("items", new ListKind(new ReferenceKind("item")), false, "Optional items carried by this actor that may be transferred (for example pickpocketed)."),
+                new("owner", new TextKind(), false, "Optional owner or allegiance of this actor: \"party\", \"none\", \"actor:<id>\", or \"faction:<id>\"."),
             ])), false, "Interactive named NPCs standing, wandering, patrolling, chasing or following schedules in this area, talked to with `talk [direction|name]`. They don't fight: creatures that fight are the bodies of the area's tactics definition. Turn-based areas only: a real-time or stepped area's creatures are all tactics bodies."),
             new("search", new ReferenceKind("check"), false, "The ruleset check used by the search command to discover secret doors around the party; when omitted, a check named search is used if the ruleset provides one."),
             new("doors", new ListKind(new ObjectKind(
@@ -763,6 +775,7 @@ public static partial class DefinitionTypes
                 new("force", new ReferenceKind("check"), false, "A check any party member may succeed at to force the door."),
                 new("event", new ReferenceKind("event"), false, "An event chain that may unlock the door; an open event names this door."),
                 new("opening_hours", Domains.ClockDomain.OpeningHoursFieldKind, false, "Optional calendar schedule gating this door or residence."),
+                new("owner", new TextKind(), false, "Optional owner of this door: \"party\", \"none\", \"actor:<id>\", or \"faction:<id>\"."),
                 new("trap", new ObjectKind(
                 [
                     new("damage", new TextKind(), false, "Damage expression rolled when the trap springs (default \"1d6\")."),
