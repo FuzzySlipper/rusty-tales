@@ -1,0 +1,34 @@
+{
+  "description": "Fine-Tune Project #1 (#11691) — strictly HELD-OUT evaluation suite (seeds 7-8). Never include traces from these seeds in train.jsonl.",
+  "runs": [
+    {
+      "label": "qfg-s7-eval",
+      "campaign": "qfg-cover",
+      "seed": 7,
+      "model": "deepseek/deepseek-flash",
+      "goal": "Play So You Want to Be a Hero (in a Minor Key) from start to formal victory (ended: true) with maximum Hero Points (200)."
+    },
+    {
+      "label": "britannia-s7-eval",
+      "campaign": "britannia-cover",
+      "seed": 7,
+      "model": "deepseek/deepseek-flash",
+      "goal": "Play Quest of the Avatar (in a Minor Key) from start to formal victory (ended: true)."
+    },
+    {
+      "label": "darkpools-s7-eval",
+      "campaign": "darkpools-cover",
+      "seed": 7,
+      "model": "deepseek/deepseek-flash",
+      "goal": "Play Citadel of the Dark Pools from start to full victory (ended: true). Prepare at Forward Muster Outpost, manage camp rations and 4-character Gold Box combat, save before risky rooms, and conquer Citadel Malakor."
+    },
+    {
+      "label": "crypt-s7-eval",
+      "campaign": "sample-crypt",
+      "seed": 7,
+      "autoParty": true,
+      "model": "deepseek/deepseek-flash",
+      "goal": "Explore the Sample Crypt dungeon thoroughly, search for doors and treasure, fight tactical encounters cleanly, and clear the dungeon objective."
+    }
+  ]
+}

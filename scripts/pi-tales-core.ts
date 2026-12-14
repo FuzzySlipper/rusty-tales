@@ -2426,3 +2426,499 @@ export function detectThinkingSpiral(
 
   return { spiraled: false };
 }
+
+// ---------------------------------------------------------------------------
+// Fine-Tune Project #1 (#11692): Delegate SFT dataset builder & seed splits
+// ---------------------------------------------------------------------------
+
+export type DatasetExampleKind = "step" | "escalate" | "recovery";
+
+export interface DatasetSftExample extends SftExample {
+  kind: DatasetExampleKind;
+  campaign: string;
+  seed: string;
+  sourceTrace: string;
+  synthetic: boolean;
+  tool: string;
+  escalationReason?: string | null;
+}
+
+export interface TraceDatasetInput {
+  source: string;
+  records: TraceRecord[];
+}
+
+export interface BuildDatasetOptions {
+  track?: "delegate" | "surrogate";
+  trainSeeds?: ReadonlySet<string> | string[];
+  evalSeeds?: ReadonlySet<string> | string[];
+  lowHpPct?: number;
+  maxEscalateRatio?: number;
+  maxRecoveryRatio?: number;
+  shuffleSeed?: number;
+}
+
+export interface DatasetSplitStats {
+  total: number;
+  byKind: Record<DatasetExampleKind, number>;
+  byCampaign: Record<string, number>;
+  bySeed: Record<string, number>;
+  byTool: Record<string, number>;
+  byEscalationReason: Record<string, number>;
+}
+
+export interface DatasetManifest {
+  schemaVersion: number;
+  builtAt: string;
+  track: "delegate" | "surrogate";
+  trainSeeds: string[];
+  evalSeeds: string[];
+  lowHpPct: number;
+  maxEscalateRatio: number;
+  maxRecoveryRatio: number;
+  shuffleSeed: number;
+  sourceTraces: Array<{
+    source: string;
+    split: "train" | "eval" | "skipped";
+    campaign: string | null;
+    seed: string | null;
+    model: string | null;
+    reason?: string;
+  }>;
+  train: DatasetSplitStats;
+  eval: DatasetSplitStats;
+  deduplicatedDropped: number;
+}
+
+export interface BuildDatasetResult {
+  train: DatasetSftExample[];
+  eval: DatasetSftExample[];
+  manifest: DatasetManifest;
+}
+
+export interface SyntheticEscalationCandidate {
+  reason: string;
+  summary: string;
+}
+
+/**
+ * Inspects a pinned `[LIVE GAME STATE]` snapshot (the exact prompt text a
+ * tactical delegate observes) for hard escalation boundaries: open NPC
+ * dialogue, decision menus, campaign end, or party member HP <= threshold.
+ */
+export function inferSyntheticEscalationFromPinnedState(
+  pinnedState: string | null | undefined,
+  lowHpPct = 40,
+): SyntheticEscalationCandidate | null {
+  if (!pinnedState || typeof pinnedState !== "string") return null;
+
+  if (/\[ENDED\]/.test(pinnedState)) {
+    return {
+      reason: "ended",
+      summary: "Campaign reached formal ending ([ENDED]); returning control to strategist.",
+    };
+  }
+
+  // Check alive party HP in Combatants (side=0 or side-1-) or Party line.
+  const combatLine = pinnedState.match(/^Combatants:\s*(.+)$/m)?.[1];
+  if (combatLine) {
+    for (const part of combatLine.split(";")) {
+      if (/\bDEFEATED\b|\bESCAPED\b/i.test(part)) continue;
+      if (!/side=0\b|\(side-1-/i.test(part)) continue;
+      const m = part.match(/^\s*\*?([^(]+)\([^)]*\b(?:HP|Health|hit points)\s+(-?\d+)\/(\d+)/i);
+      if (m) {
+        const name = m[1].trim();
+        const cur = Number(m[2]);
+        const max = Number(m[3]);
+        if (max > 0) {
+          const pct = Math.max(0, Math.round((cur / max) * 100));
+          if (pct <= lowHpPct) {
+            return {
+              reason: "low_hp",
+              summary: `${name} is at ${cur}/${max} HP (${pct}% <= ${lowHpPct}% threshold); escalating to strategist for healing or retreat decision.`,
+            };
+          }
+        }
+      }
+    }
+  } else {
+    const partyLine = pinnedState.match(/^Party:\s*(.+)$/m)?.[1];
+    if (partyLine) {
+      for (const part of partyLine.split(";")) {
+        const m = part.match(/^\s*([^(]+)\([^)]*\b(?:HP|Health|hit points)\s+(-?\d+)\/(\d+)/i);
+        if (m) {
+          const name = m[1].trim();
+          const cur = Number(m[2]);
+          const max = Number(m[3]);
+          if (max > 0) {
+            const pct = Math.max(0, Math.round((cur / max) * 100));
+            if (pct <= lowHpPct) {
+              return {
+                reason: "low_hp",
+                summary: `${name} is at ${cur}/${max} HP (${pct}% <= ${lowHpPct}% threshold); escalating to strategist.`,
+              };
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const askMatch = pinnedState.match(/^Ask\s+([^:]+):\s*topics=\[([^\]]*)\]/m);
+  if (askMatch) {
+    const speaker = askMatch[1].trim();
+    const topics = askMatch[2].trim();
+    return {
+      reason: "npc_dialogue",
+      summary: `NPC dialogue open with ${speaker}${topics ? ` (topics: ${topics})` : ""}; escalating to strategist for conversation choices.`,
+    };
+  }
+
+  const menuMatch = pinnedState.match(/^Menu:\s*(.+)$/m);
+  if (menuMatch) {
+    return {
+      reason: "menu",
+      summary: `Decision menu open (${menuMatch[1].trim().slice(0, 120)}); escalating to strategist to pick a branch.`,
+    };
+  }
+
+  return null;
+}
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function deterministicShuffle<T>(items: T[], seed: number): T[] {
+  const arr = items.slice();
+  const rng = mulberry32(seed);
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function emptySplitStats(): DatasetSplitStats {
+  return {
+    total: 0,
+    byKind: { step: 0, escalate: 0, recovery: 0 },
+    byCampaign: {},
+    bySeed: {},
+    byTool: {},
+    byEscalationReason: {},
+  };
+}
+
+function summarizeSplit(examples: DatasetSftExample[]): DatasetSplitStats {
+  const stats = emptySplitStats();
+  stats.total = examples.length;
+  for (const ex of examples) {
+    stats.byKind[ex.kind] = (stats.byKind[ex.kind] ?? 0) + 1;
+    stats.byCampaign[ex.campaign] = (stats.byCampaign[ex.campaign] ?? 0) + 1;
+    stats.bySeed[ex.seed] = (stats.bySeed[ex.seed] ?? 0) + 1;
+    stats.byTool[ex.tool] = (stats.byTool[ex.tool] ?? 0) + 1;
+    if (ex.escalationReason) {
+      stats.byEscalationReason[ex.escalationReason] = (stats.byEscalationReason[ex.escalationReason] ?? 0) + 1;
+    }
+  }
+  return stats;
+}
+
+function buildUserPromptFromStep(step: TraceStepRecord): string {
+  const parts: string[] = [];
+  if (step.active_goal) {
+    parts.push(`Active Goal:\n${step.active_goal}`);
+  }
+  if (step.pinned_state_packet) {
+    parts.push(step.pinned_state_packet);
+  }
+  return parts.join("\n\n");
+}
+
+function toSeedSet(input: ReadonlySet<string> | string[] | undefined, defaults: string[]): Set<string> {
+  if (!input) return new Set(defaults);
+  return new Set(Array.from(input, (s) => String(s).trim()).filter(Boolean));
+}
+
+/**
+ * Builds deduplicated, strictly seed-isolated train/eval SFT datasets from one
+ * or more Slice 5 traces, mixing clean accepted tactical steps with synthetic
+ * escalation boundary examples and multi-turn refusal-recovery pairs.
+ */
+export function buildDelegateDataset(
+  traceInputs: TraceDatasetInput[],
+  options?: BuildDatasetOptions,
+): BuildDatasetResult {
+  const track = options?.track ?? "delegate";
+  const trainSeeds = toSeedSet(options?.trainSeeds, ["1", "2", "3", "4", "5", "6"]);
+  const evalSeeds = toSeedSet(options?.evalSeeds, ["7", "8", "9", "10"]);
+  const lowHpPct = options?.lowHpPct ?? 40;
+  const maxEscalateRatio = Math.max(0, Math.min(0.5, options?.maxEscalateRatio ?? 0.18));
+  const maxRecoveryRatio = Math.max(0, Math.min(0.5, options?.maxRecoveryRatio ?? 0.12));
+  const shuffleSeed = options?.shuffleSeed ?? 42;
+
+  // Enforce disjoint train and eval seed sets up front so leakage is impossible.
+  for (const s of trainSeeds) {
+    if (evalSeeds.has(s)) {
+      throw new Error(`Seed '${s}' appears in both trainSeeds and evalSeeds; splits must be strictly disjoint.`);
+    }
+  }
+
+  const allowedTools =
+    track === "delegate"
+      ? new Set(["tales_play", "tales_walk_to", "tales_move_steps", "tales_act", "delegate_finish"])
+      : new Set(["tales_plan", "tales_say", "tales_play", "tales_walk_to", "tales_move_steps", "tales_act"]);
+  const systemPrompt = track === "delegate" ? DELEGATE_SFT_SYSTEM : SURROGATE_SFT_SYSTEM;
+
+  const splitBuckets: Record<"train" | "eval", { step: DatasetSftExample[]; escalate: DatasetSftExample[]; recovery: DatasetSftExample[] }> = {
+    train: { step: [], escalate: [], recovery: [] },
+    eval: { step: [], escalate: [], recovery: [] },
+  };
+  const seenKeys: Record<"train" | "eval", Set<string>> = {
+    train: new Set<string>(),
+    eval: new Set<string>(),
+  };
+  let deduplicatedDropped = 0;
+
+  const sourceTraces: DatasetManifest["sourceTraces"] = [];
+
+  const pushUnique = (split: "train" | "eval", bucket: DatasetExampleKind, ex: DatasetSftExample) => {
+    const key = JSON.stringify(ex.messages.map((m) => [m.role, m.content]));
+    if (seenKeys[split].has(key)) {
+      deduplicatedDropped += 1;
+      return;
+    }
+    seenKeys[split].add(key);
+    splitBuckets[split][bucket].push(ex);
+  };
+
+  for (const input of traceInputs) {
+    const header = input.records.find((r): r is TraceHeaderRecord => r.type === "trace_header");
+    const campaign = header?.campaign || "unknown";
+    const seed = header?.seed !== null && header?.seed !== undefined ? String(header.seed).trim() : "";
+    const model = header?.model || null;
+
+    let split: "train" | "eval" | null = null;
+    if (seed && trainSeeds.has(seed)) split = "train";
+    else if (seed && evalSeeds.has(seed)) split = "eval";
+
+    if (!split) {
+      sourceTraces.push({
+        source: input.source,
+        split: "skipped",
+        campaign,
+        seed: seed || null,
+        model,
+        reason: seed ? `seed '${seed}' not in trainSeeds or evalSeeds` : "missing seed in trace_header",
+      });
+      continue;
+    }
+
+    sourceTraces.push({
+      source: input.source,
+      split,
+      campaign,
+      seed,
+      model,
+    });
+
+    const steps = input.records.filter((r): r is TraceStepRecord => r.type === "trace_step");
+
+    for (let i = 0; i < steps.length; i++) {
+      const st = steps[i];
+      if (!st.pinned_state_packet && !st.active_goal) continue;
+      const userPrompt = buildUserPromptFromStep(st);
+
+      // 1. Clean accepted tactical steps (and real delegate escalations).
+      if (allowedTools.has(st.tool_call.name) && st.accepted) {
+        const assistantPayload: Record<string, unknown> = {
+          tool: st.tool_call.name,
+          args: st.tool_call.args,
+        };
+        const isRealEscalate =
+          st.tool_call.name === "delegate_finish" &&
+          String((st.tool_call.args as any)?.status || "").toLowerCase() === "escalate";
+        const kind: DatasetExampleKind = isRealEscalate ? "escalate" : "step";
+        const escReason = isRealEscalate
+          ? String((st.tool_call.args as any)?.reason || st.escalation_label || "delegate_escalated")
+          : null;
+
+        pushUnique(split, kind, {
+          track,
+          kind,
+          campaign,
+          seed,
+          sourceTrace: input.source,
+          synthetic: false,
+          tool: st.tool_call.name,
+          escalationReason: escReason,
+          sessionId: st.sessionId,
+          stepIndex: st.stepIndex,
+          seqs: st.seqs,
+          accepted: true,
+          escalation_label: st.escalation_label,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+            { role: "assistant", content: JSON.stringify(assistantPayload) },
+          ],
+        });
+      }
+
+      // 2. Synthetic escalation boundary examples (delegate track only).
+      if (track === "delegate") {
+        let syntheticEsc = inferSyntheticEscalationFromPinnedState(st.pinned_state_packet, lowHpPct);
+        if (!syntheticEsc && i > 0) {
+          const prev = steps[i - 1];
+          if (
+            prev.areaBefore &&
+            prev.areaAfter &&
+            prev.areaBefore !== prev.areaAfter &&
+            st.pinned_state_packet
+          ) {
+            syntheticEsc = {
+              reason: "area_transition",
+              summary: `Transitioned from ${prev.areaBefore} to ${prev.areaAfter}; escalating to strategist with new area state.`,
+            };
+          } else if (prev.escalation_label === "hazard_damage" && st.pinned_state_packet) {
+            syntheticEsc = {
+              reason: "hazard_damage",
+              summary: "Party took hazard/trap damage on the previous move; escalating to strategist.",
+            };
+          }
+        }
+
+        if (syntheticEsc && st.pinned_state_packet) {
+          const escPayload = {
+            tool: "delegate_finish",
+            args: {
+              status: "escalate",
+              reason: syntheticEsc.reason,
+              summary: syntheticEsc.summary,
+            },
+          };
+          pushUnique(split, "escalate", {
+            track,
+            kind: "escalate",
+            campaign,
+            seed,
+            sourceTrace: input.source,
+            synthetic: true,
+            tool: "delegate_finish",
+            escalationReason: syntheticEsc.reason,
+            sessionId: st.sessionId,
+            stepIndex: st.stepIndex,
+            seqs: [],
+            accepted: true,
+            escalation_label: syntheticEsc.reason,
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: userPrompt },
+              { role: "assistant", content: JSON.stringify(escPayload) },
+            ],
+          });
+        }
+      }
+
+      // 3. Multi-turn refusal-recovery pairs (refused step -> immediately corrected legal step).
+      if (
+        allowedTools.has(st.tool_call.name) &&
+        !st.accepted &&
+        i + 1 < steps.length
+      ) {
+        const next = steps[i + 1];
+        const sameCall =
+          st.tool_call.name === next.tool_call.name &&
+          JSON.stringify(st.tool_call.args) === JSON.stringify(next.tool_call.args);
+        if (allowedTools.has(next.tool_call.name) && next.accepted && !sameCall) {
+          const badAssistant = JSON.stringify({
+            tool: st.tool_call.name,
+            args: st.tool_call.args,
+          });
+          const goodAssistant = JSON.stringify({
+            tool: next.tool_call.name,
+            args: next.tool_call.args,
+          });
+          const feedbackParts = [
+            `Tool result (REFUSED):\n${st.outcome_delta.slice(0, 600)}`,
+            next.pinned_state_packet ? `Updated state:\n${next.pinned_state_packet}` : null,
+            "Do not repeat the refused command. Emit ONE valid corrective JSON tool call.",
+          ].filter(Boolean);
+
+          pushUnique(split, "recovery", {
+            track,
+            kind: "recovery",
+            campaign,
+            seed,
+            sourceTrace: input.source,
+            synthetic: true,
+            tool: next.tool_call.name,
+            escalationReason: null,
+            sessionId: next.sessionId,
+            stepIndex: next.stepIndex,
+            seqs: next.seqs,
+            accepted: true,
+            escalation_label: next.escalation_label,
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: userPrompt },
+              { role: "assistant", content: badAssistant },
+              { role: "user", content: feedbackParts.join("\n\n") },
+              { role: "assistant", content: goodAssistant },
+            ],
+          });
+        }
+      }
+    }
+  }
+
+  const finalizeSplit = (split: "train" | "eval", seedOffset: number): DatasetSftExample[] => {
+    const b = splitBuckets[split];
+    const baseSteps = deterministicShuffle(b.step, shuffleSeed + seedOffset);
+    const escPool = deterministicShuffle(b.escalate, shuffleSeed + seedOffset + 101);
+    const recPool = deterministicShuffle(b.recovery, shuffleSeed + seedOffset + 202);
+
+    // Cap synthetic buckets relative to clean steps so neither dominates the mix.
+    const maxEsc = baseSteps.length > 0
+      ? Math.max(1, Math.floor((baseSteps.length * maxEscalateRatio) / Math.max(0.05, 1 - maxEscalateRatio - maxRecoveryRatio)))
+      : escPool.length;
+    const maxRec = baseSteps.length > 0
+      ? Math.max(1, Math.floor((baseSteps.length * maxRecoveryRatio) / Math.max(0.05, 1 - maxEscalateRatio - maxRecoveryRatio)))
+      : recPool.length;
+
+    const selected = [
+      ...baseSteps,
+      ...escPool.slice(0, maxEsc),
+      ...recPool.slice(0, maxRec),
+    ];
+    return deterministicShuffle(selected, shuffleSeed + seedOffset + 303);
+  };
+
+  const train = finalizeSplit("train", 0);
+  const evalSet = finalizeSplit("eval", 1000);
+
+  const manifest: DatasetManifest = {
+    schemaVersion: TRACE_SCHEMA_VERSION,
+    builtAt: new Date().toISOString(),
+    track,
+    trainSeeds: Array.from(trainSeeds).sort(),
+    evalSeeds: Array.from(evalSeeds).sort(),
+    lowHpPct,
+    maxEscalateRatio,
+    maxRecoveryRatio,
+    shuffleSeed,
+    sourceTraces,
+    train: summarizeSplit(train),
+    eval: summarizeSplit(evalSet),
+    deduplicatedDropped,
+  };
+
+  return { train, eval: evalSet, manifest };
+}

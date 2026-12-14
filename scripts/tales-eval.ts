@@ -18,9 +18,11 @@ import { fileURLToPath } from "node:url";
 import {
   type EvalMetricsRow,
   type SessionRecorderEntry,
+  type TraceDatasetInput,
   type TraceHeaderRecord,
   type TraceRecord,
   type TraceSummaryRecord,
+  buildDelegateDataset,
   computeEvalMetrics,
   exportTraceToSftExamples,
   formatBenchmarkTable,
@@ -133,6 +135,7 @@ function printUsage(): void {
   node scripts/tales-eval.ts validate <trace.jsonl> [--session <session.jsonl>] [--verify-replay] [--tales <bin>] [--json]
   node scripts/tales-eval.ts summary <file1.jsonl> [file2.jsonl ...] [--format markdown|json] [--extended] [--verify-replay]
   node scripts/tales-eval.ts export-sft <trace.jsonl> --out <sft.jsonl> [--track delegate|surrogate] [--include-refused] [--json]
+  node scripts/tales-eval.ts build-dataset <traceOrDir...> --out-dir <dir> [--train-seeds 1,2,3,4,5,6] [--eval-seeds 7,8,9,10] [--track delegate|surrogate] [--low-hp-pct 40] [--max-escalate-ratio 0.18] [--max-recovery-ratio 0.12] [--shuffle-seed 42] [--json]
   node scripts/tales-eval.ts run (--suite <suite.json> | --campaign <id> --seed <n> --model <provider/id>) [options]
 
 Run options:
@@ -335,6 +338,130 @@ function cmdExportSft(argv: string[]): void {
   }
 }
 
+function collectTraceFiles(inputs: string[]): string[] {
+  const found: string[] = [];
+  const walk = (target: string) => {
+    const resolved = path.resolve(target);
+    if (!fs.existsSync(resolved)) {
+      throw new Error(`Input path does not exist: ${target}`);
+    }
+    const stat = fs.statSync(resolved);
+    if (stat.isFile()) {
+      found.push(resolved);
+      return;
+    }
+    if (stat.isDirectory()) {
+      const entries = fs.readdirSync(resolved, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+      for (const e of entries) {
+        const full = path.join(resolved, e.name);
+        if (e.isDirectory()) walk(full);
+        else if (e.isFile() && e.name.endsWith(".trace.jsonl")) found.push(full);
+      }
+    }
+  };
+  for (const inp of inputs) walk(inp);
+  return Array.from(new Set(found));
+}
+
+function cmdBuildDataset(argv: string[]): void {
+  const inputs: string[] = [];
+  let outDir = "";
+  let trainSeedsRaw = "1,2,3,4,5,6";
+  let evalSeedsRaw = "7,8,9,10";
+  let track: "delegate" | "surrogate" = "delegate";
+  let lowHpPct = 40;
+  let maxEscalateRatio = 0.18;
+  let maxRecoveryRatio = 0.12;
+  let shuffleSeed = 42;
+  let jsonOut = false;
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--out-dir") outDir = argv[++i] || "";
+    else if (a === "--train-seeds") trainSeedsRaw = argv[++i] || "";
+    else if (a === "--eval-seeds") evalSeedsRaw = argv[++i] || "";
+    else if (a === "--track") track = (argv[++i] || "delegate") as "delegate" | "surrogate";
+    else if (a === "--low-hp-pct") lowHpPct = Number(argv[++i]);
+    else if (a === "--max-escalate-ratio") maxEscalateRatio = Number(argv[++i]);
+    else if (a === "--max-recovery-ratio") maxRecoveryRatio = Number(argv[++i]);
+    else if (a === "--shuffle-seed") shuffleSeed = Number(argv[++i]);
+    else if (a === "--json") jsonOut = true;
+    else if (!a.startsWith("-")) inputs.push(a);
+    else throw new Error(`Unknown build-dataset argument: ${a}`);
+  }
+
+  if (inputs.length === 0) throw new Error("build-dataset requires at least one .trace.jsonl file or directory.");
+  if (!outDir) throw new Error("build-dataset requires --out-dir <dir>.");
+  if (track !== "delegate" && track !== "surrogate") {
+    throw new Error(`--track must be 'delegate' or 'surrogate', got '${track}'.`);
+  }
+
+  const tracePaths = collectTraceFiles(inputs);
+  if (tracePaths.length === 0) {
+    throw new Error("No *.trace.jsonl files found under the provided inputs.");
+  }
+
+  const traceInputs: TraceDatasetInput[] = [];
+  for (const tp of tracePaths) {
+    const rawRows = readJsonl<TraceRecord>(tp);
+    const schemaErrors = rawRows.flatMap((r) => validateTraceRecord(r.data, r.line));
+    if (schemaErrors.length > 0) {
+      throw new Error(`Trace '${tp}' failed schema validation (${schemaErrors.length} errors):\n${schemaErrors.slice(0, 5).join("\n")}`);
+    }
+    traceInputs.push({ source: tp, records: rawRows.map((r) => r.data) });
+  }
+
+  const parseSeedList = (raw: string) =>
+    raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+  const built = buildDelegateDataset(traceInputs, {
+    track,
+    trainSeeds: parseSeedList(trainSeedsRaw),
+    evalSeeds: parseSeedList(evalSeedsRaw),
+    lowHpPct: Number.isFinite(lowHpPct) ? lowHpPct : 40,
+    maxEscalateRatio: Number.isFinite(maxEscalateRatio) ? maxEscalateRatio : 0.18,
+    maxRecoveryRatio: Number.isFinite(maxRecoveryRatio) ? maxRecoveryRatio : 0.12,
+    shuffleSeed: Number.isFinite(shuffleSeed) ? shuffleSeed : 42,
+  });
+
+  const resolvedOut = path.resolve(outDir);
+  fs.mkdirSync(resolvedOut, { recursive: true });
+  const trainPath = path.join(resolvedOut, "train.jsonl");
+  const evalPath = path.join(resolvedOut, "eval.jsonl");
+  const manifestPath = path.join(resolvedOut, "dataset-manifest.json");
+
+  fs.writeFileSync(
+    trainPath,
+    built.train.map((e) => JSON.stringify(e)).join("\n") + (built.train.length > 0 ? "\n" : ""),
+    "utf8",
+  );
+  fs.writeFileSync(
+    evalPath,
+    built.eval.map((e) => JSON.stringify(e)).join("\n") + (built.eval.length > 0 ? "\n" : ""),
+    "utf8",
+  );
+  fs.writeFileSync(manifestPath, JSON.stringify(built.manifest, null, 2) + "\n", "utf8");
+
+  if (jsonOut) {
+    console.log(JSON.stringify({ ok: true, trainPath, evalPath, manifestPath, manifest: built.manifest }, null, 2));
+  } else {
+    const m = built.manifest;
+    console.log(`Built ${m.track} SFT dataset in ${resolvedOut}`);
+    console.log(`  Train (${m.train.total} examples): steps=${m.train.byKind.step}, escalate=${m.train.byKind.escalate}, recovery=${m.train.byKind.recovery}`);
+    console.log(`    Campaigns: ${JSON.stringify(m.train.byCampaign)} | Seeds: ${JSON.stringify(m.train.bySeed)}`);
+    console.log(`  Eval  (${m.eval.total} examples): steps=${m.eval.byKind.step}, escalate=${m.eval.byKind.escalate}, recovery=${m.eval.byKind.recovery}`);
+    console.log(`    Campaigns: ${JSON.stringify(m.eval.byCampaign)} | Seeds: ${JSON.stringify(m.eval.bySeed)}`);
+    console.log(`  Traces scanned: ${m.sourceTraces.length} (dedup dropped: ${m.deduplicatedDropped})`);
+    const skipped = m.sourceTraces.filter((s) => s.split === "skipped");
+    if (skipped.length > 0) {
+      console.log(`  Skipped traces (${skipped.length}): ${skipped.map((s) => `${path.basename(s.source)} (${s.reason})`).join(", ")}`);
+    }
+  }
+}
+
 interface EvalSuiteRunSpec {
   label?: string;
   campaign: string;
@@ -530,6 +657,7 @@ function main(): void {
   if (sub === "validate") cmdValidate(rest);
   else if (sub === "summary") cmdSummary(rest);
   else if (sub === "export-sft") cmdExportSft(rest);
+  else if (sub === "build-dataset") cmdBuildDataset(rest);
   else if (sub === "run") cmdRun(rest);
   else {
     throw new Error(`Unknown subcommand '${sub}'.`);

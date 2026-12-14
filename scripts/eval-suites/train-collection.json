@@ -1,0 +1,55 @@
+{
+  "description": "Fine-Tune Project #1 (#11691) — fresh teacher trajectory collection suite strictly on TRAINING seeds (1-6). Never overlap with heldout-eval.json (seeds 7-10).",
+  "runs": [
+    {
+      "label": "qfg-s1-dsflash",
+      "campaign": "qfg-cover",
+      "seed": 1,
+      "model": "deepseek/deepseek-flash",
+      "goal": "Play So You Want to Be a Hero (in a Minor Key) from start to formal victory (ended: true) with maximum Hero Points (200). Use tales_walk_to for efficient navigation on revealed maps, manage skills/combat cleanly, and finish the adventure."
+    },
+    {
+      "label": "qfg-s2-dsflash",
+      "campaign": "qfg-cover",
+      "seed": 2,
+      "model": "deepseek/deepseek-flash",
+      "goal": "Play So You Want to Be a Hero (in a Minor Key) from start to formal victory (ended: true) with maximum Hero Points (200). Use tales_walk_to for efficient navigation on revealed maps, manage skills/combat cleanly, and finish the adventure."
+    },
+    {
+      "label": "britannia-s1-dsflash",
+      "campaign": "britannia-cover",
+      "seed": 1,
+      "model": "deepseek/deepseek-flash",
+      "goal": "Play Quest of the Avatar (in a Minor Key) from start to formal victory (ended: true). Explore towns, interview NPCs, recruit companions, mix spells, sail or use moongates, earn Avatarhood and the Bell of Courage, and return to Lord British."
+    },
+    {
+      "label": "britannia-s2-dsflash",
+      "campaign": "britannia-cover",
+      "seed": 2,
+      "model": "deepseek/deepseek-flash",
+      "goal": "Play Quest of the Avatar (in a Minor Key) from start to formal victory (ended: true). Explore towns, interview NPCs, recruit companions, mix spells, sail or use moongates, earn Avatarhood and the Bell of Courage, and return to Lord British."
+    },
+    {
+      "label": "darkpools-s1-dsflash",
+      "campaign": "darkpools-cover",
+      "seed": 1,
+      "model": "deepseek/deepseek-flash",
+      "goal": "Play Citadel of the Dark Pools from start to full victory (ended: true). Prepare your party at the Forward Muster Outpost, manage your limited camp rations, spells, gear, and 4-character tactical Gold Box combat carefully, save before risky rooms/encounters, and conquer Citadel Malakor."
+    },
+    {
+      "label": "darkpools-s2-dsflash",
+      "campaign": "darkpools-cover",
+      "seed": 2,
+      "model": "deepseek/deepseek-flash",
+      "goal": "Play Citadel of the Dark Pools from start to full victory (ended: true). Prepare your party at the Forward Muster Outpost, manage your limited camp rations, spells, gear, and 4-character tactical Gold Box combat carefully, save before risky rooms/encounters, and conquer Citadel Malakor."
+    },
+    {
+      "label": "crypt-s1-dsflash",
+      "campaign": "sample-crypt",
+      "seed": 1,
+      "autoParty": true,
+      "model": "deepseek/deepseek-flash",
+      "goal": "Explore the Sample Crypt dungeon thoroughly, search for hidden doors and treasure, fight tactical encounters cleanly, and clear the dungeon objective."
+    }
+  ]
+}

@@ -7,6 +7,7 @@ import {
   type SessionRecorderEntry,
   type TraceRecord,
   applyPlanAction,
+  buildDelegateDataset,
   buildDelegateTaskPrompt,
   buildStateFingerprint,
   classifyWakeAction,
@@ -26,6 +27,7 @@ import {
   formatPlanInline,
   formatPlanSummary,
   formatWakePrompt,
+  inferSyntheticEscalationFromPinnedState,
   injectPinnedStateIntoMessages,
   isDisallowedCheatCommand,
   isWallBumpText,
@@ -970,4 +972,162 @@ test("detectThinkingSpiral catches char ceilings, time limits, and repetitive th
   const byLoop = detectThinkingSpiral([loopPhrase, loopPhrase, loopPhrase, loopPhrase].join("\n"), 5000);
   assert.equal(byLoop.spiraled, true);
   assert.equal(byLoop.reason, "repetition_loop");
+});
+
+test("inferSyntheticEscalationFromPinnedState and buildDelegateDataset enforce strict seed splits and synthesize escalation & recovery pairs", () => {
+  // Synthetic escalation checks from live pinned state text.
+  const npcEsc = inferSyntheticEscalationFromPinnedState(
+    "[LIVE GAME STATE]\nScreen: play | Location: Britain [5, 2] north\nAsk Lord British: topics=[name, job, virtue] (use ask <topic> or bye)\n[/LIVE GAME STATE]",
+  );
+  assert.equal(npcEsc?.reason, "npc_dialogue");
+
+  const menuEsc = inferSyntheticEscalationFromPinnedState(
+    "[LIVE GAME STATE]\nScreen: play | Location: Shrine [10, 4]\nMenu: 1. Meditate | 2. Leave\n[/LIVE GAME STATE]",
+  );
+  assert.equal(menuEsc?.reason, "menu");
+
+  const hpEsc = inferSyntheticEscalationFromPinnedState(
+    "[LIVE GAME STATE]\nScreen: combat\nCombatants: *Kaelen(side-1-member-1, side=0, [4,2], HP 12/46) ; Orc(side-2-member-1, side=1, [5,2], HP 20/20)\n[/LIVE GAME STATE]",
+    40,
+  );
+  assert.equal(hpEsc?.reason, "low_hp");
+
+  const healthy = inferSyntheticEscalationFromPinnedState(
+    "[LIVE GAME STATE]\nScreen: combat\nCombatants: *Kaelen(side-1-member-1, side=0, [4,2], HP 40/46) ; Orc(side-2-member-1, side=1, [5,2], HP 20/20)\n[/LIVE GAME STATE]",
+    40,
+  );
+  assert.equal(healthy, null);
+
+  const makeTrace = (seed: string, campaign: string): TraceRecord[] => [
+    {
+      schemaVersion: TRACE_SCHEMA_VERSION,
+      type: "trace_header",
+      ts: "2026-12-14T00:00:00Z",
+      sessionId: `${campaign}-s${seed}`,
+      sessionLogPath: null,
+      campaign,
+      seed,
+      model: "deepseek/deepseek-flash",
+      harness: "pi-tales-harness+pin+prune+semantic",
+      mode: "solo",
+    },
+    {
+      schemaVersion: TRACE_SCHEMA_VERSION,
+      type: "trace_step",
+      stepIndex: 1,
+      ts: "2026-12-14T00:00:01Z",
+      role: "strategist",
+      sessionId: `${campaign}-s${seed}`,
+      branch: 0,
+      seqStart: 1,
+      seqEnd: 1,
+      seqs: [1],
+      pinned_state_packet: "[LIVE GAME STATE]\nScreen: play | Location: Guild [4, 4]\nParty: Roland (Fighter 1: HP 60/60)\n[/LIVE GAME STATE]",
+      active_goal: "Walk north to Wolfgang",
+      reasoning_or_plan: null,
+      tool_call: { name: "tales_play", args: { command: "west" } },
+      commands: ["west"],
+      accepted: false,
+      refusedCount: 1,
+      wallBump: true,
+      outcome_delta: "Can't: a wall blocks the way west.",
+      escalation_label: null,
+      screenBefore: "play",
+      screenAfter: "play",
+      areaBefore: "guild",
+      areaAfter: "guild",
+      posBefore: { x: 4, y: 4 },
+      posAfter: { x: 4, y: 4 },
+    },
+    {
+      schemaVersion: TRACE_SCHEMA_VERSION,
+      type: "trace_step",
+      stepIndex: 2,
+      ts: "2026-12-14T00:00:02Z",
+      role: "strategist",
+      sessionId: `${campaign}-s${seed}`,
+      branch: 0,
+      seqStart: 2,
+      seqEnd: 2,
+      seqs: [2],
+      pinned_state_packet: "[LIVE GAME STATE]\nScreen: play | Location: Guild [4, 4]\nParty: Roland (Fighter 1: HP 60/60)\n[/LIVE GAME STATE]",
+      active_goal: "Walk north to Wolfgang",
+      reasoning_or_plan: null,
+      tool_call: { name: "tales_play", args: { command: "north" } },
+      commands: ["north"],
+      accepted: true,
+      refusedCount: 0,
+      wallBump: false,
+      outcome_delta: "Play: guild [4, 3] north",
+      escalation_label: null,
+      screenBefore: "play",
+      screenAfter: "play",
+      areaBefore: "guild",
+      areaAfter: "town",
+      posBefore: { x: 4, y: 4 },
+      posAfter: { x: 4, y: 3 },
+    },
+    {
+      schemaVersion: TRACE_SCHEMA_VERSION,
+      type: "trace_step",
+      stepIndex: 3,
+      ts: "2026-12-14T00:00:03Z",
+      role: "strategist",
+      sessionId: `${campaign}-s${seed}`,
+      branch: 0,
+      seqStart: 3,
+      seqEnd: 3,
+      seqs: [3],
+      pinned_state_packet: "[LIVE GAME STATE]\nScreen: play | Location: Town [5, 0]\nAsk Sheriff Otto: topics=[job, brigands] (use ask <topic> or bye)\n[/LIVE GAME STATE]",
+      active_goal: "Explore town",
+      reasoning_or_plan: null,
+      tool_call: { name: "tales_play", args: { command: "ask brigands" } },
+      commands: ["ask brigands"],
+      accepted: true,
+      refusedCount: 0,
+      wallBump: false,
+      outcome_delta: "Sheriff Otto speaks about the brigands.",
+      escalation_label: null,
+      screenBefore: "play",
+      screenAfter: "play",
+      areaBefore: "town",
+      areaAfter: "town",
+      posBefore: { x: 5, y: 0 },
+      posAfter: { x: 5, y: 0 },
+    },
+  ];
+
+  // Disjoint seed guard throws if train & eval overlap.
+  assert.throws(() =>
+    buildDelegateDataset([], { trainSeeds: ["1", "7"], evalSeeds: ["7", "8"] }),
+  );
+
+  const built = buildDelegateDataset(
+    [
+      { source: "qfg-s1.trace.jsonl", records: makeTrace("1", "qfg-cover") },
+      { source: "qfg-s7.trace.jsonl", records: makeTrace("7", "qfg-cover") },
+      { source: "qfg-s99.trace.jsonl", records: makeTrace("99", "qfg-cover") },
+    ],
+    { trainSeeds: ["1", "2"], evalSeeds: ["7", "8"], maxEscalateRatio: 0.4, maxRecoveryRatio: 0.4 },
+  );
+
+  // Strict seed isolation: train has only seed 1, eval has only seed 7, seed 99 skipped.
+  assert.ok(built.train.length >= 4);
+  assert.ok(built.train.every((e) => e.seed === "1"));
+  assert.ok(built.eval.every((e) => e.seed === "7"));
+  assert.equal(built.manifest.sourceTraces.find((s) => s.seed === "99")?.split, "skipped");
+
+  // Train split contains all 3 example classes: step, escalate (npc_dialogue), recovery (5-msg).
+  assert.ok(built.manifest.train.byKind.step >= 2);
+  assert.ok(built.manifest.train.byKind.escalate >= 1);
+  assert.equal(built.manifest.train.byKind.recovery, 1);
+
+  const recEx = built.train.find((e) => e.kind === "recovery")!;
+  assert.equal(recEx.messages.length, 5);
+  assert.match(recEx.messages[3].content, /REFUSED/);
+  assert.match(recEx.messages[4].content, /"north"/);
+
+  const escEx = built.train.find((e) => e.kind === "escalate")!;
+  assert.equal(escEx.tool, "delegate_finish");
+  assert.equal(escEx.escalationReason, "npc_dialogue");
 });
