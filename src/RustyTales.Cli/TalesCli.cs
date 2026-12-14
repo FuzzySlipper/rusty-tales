@@ -221,10 +221,15 @@ internal static class TalesCli
               --fail-on-refusal turns scripted command refusals into diagnostics and exit code 1.
           tales live list|observe|act|play|history|wake|watch|seat|cmd [...] [--origin <url> | --instance <id>] [--json]
               Experimental proxy-player and external-agent bridge to a running Game's live-debug
-              endpoint: discovers local `rusty dev` sessions, reads SessionProjection JSON (`observe`),
-              dispatches commands (`act`/`play`), inspects recorded command history (`history`),
-              subscribes to push turn wakes (`wake`/`watch`), and attaches/drives co-op companion
-              seats on `PartyTable` (`seat`).
+              endpoint: discovers local `rusty dev` and `tales playtest spawn` sessions, reads
+              SessionProjection JSON (`observe`), dispatches commands (`act`/`play`), inspects
+              recorded command history (`history`), subscribes to push turn wakes (`wake`/`watch`),
+              and attaches/drives co-op companion seats on `PartyTable` (`seat`).
+          tales playtest stage|status|spawn|list|stop [...] [--json]
+              Stages a prebuilt RustyTales.Game product once and spawns sub-second isolated
+              `rusty-product-host` stream + live-debug instances (with per-instance persistence
+              roots and dynamic `tales.workspace` hot-mounting) for concurrent agent playtests
+              and Asset Studio Hub streaming.
           tales replay list|export [...] [--dir <sessions-dir>] [--out <script.txt>] [--branch <latest|all|n>] [--include-refused] [--json]
               Lists recorded live-session JSONL logs (`.runtime/sessions/`) and exports any session
               into a deterministic `tales play --script` file with a ready-to-run command.
@@ -284,6 +289,8 @@ internal static class TalesCli
                 return PlayCommand.Run(args.Skip(1), printer, workingDirectory, domains);
             case "live":
                 return LiveCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
+            case "playtest":
+                return PlaytestCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
             case "replay":
                 return ReplayCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
             case "notes":

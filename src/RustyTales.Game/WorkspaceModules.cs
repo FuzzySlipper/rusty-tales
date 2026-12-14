@@ -21,11 +21,40 @@ internal sealed class WorkspaceModules
 {
     public const string Variable = "TALES_WORKSPACES";
 
-    private readonly List<string> _roots;
+    private List<string> _roots;
 
     public WorkspaceModules(IEnumerable<string> roots)
     {
-        _roots = roots.Select(root => Path.GetFullPath(root)).ToList();
+        _roots = NormalizeRoots(roots);
+    }
+
+    public IReadOnlyList<string> Roots => _roots;
+
+    /// <summary>Replaces the active workspace root list at runtime (used by <c>tales.workspace</c> to hot-mount another repo without restarting the host).</summary>
+    public void SetRoots(IEnumerable<string> roots)
+    {
+        _roots = NormalizeRoots(roots);
+    }
+
+    private static List<string> NormalizeRoots(IEnumerable<string> roots)
+    {
+        List<string> normalized = [];
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (string raw in roots)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                continue;
+            }
+
+            string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(raw.Trim()));
+            if (seen.Add(full))
+            {
+                normalized.Add(full);
+            }
+        }
+
+        return normalized;
     }
 
     public static WorkspaceModules FromEnvironment()

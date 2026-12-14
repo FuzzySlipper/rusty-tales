@@ -57,6 +57,22 @@ internal static class ContentPacker
         return "rusty-live-debug";
     }
 
+    /// <summary>Returns the pinned pair's <c>rusty-product-host</c> executable when installed, else <c>"rusty-product-host"</c> from PATH.</summary>
+    internal static string FindProductHost()
+    {
+        string? pair = PairRusty();
+        if (pair is not null && Path.GetDirectoryName(pair) is string dir)
+        {
+            string candidate = Path.Combine(dir, OperatingSystem.IsWindows() ? "rusty-product-host.exe" : "rusty-product-host");
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return "rusty-product-host";
+    }
+
     /// <summary>The pinned pair's own <c>rusty</c>, recorded at build time, when it is installed here.</summary>
     private static string? PairRusty()
     {

@@ -12,6 +12,36 @@ see [pair-gaming-sherpa.md](pair-gaming-sherpa.md).
 
 ## 1. Launch the Game (Operator / Host side)
 
+### Fast Staged Host (Recommended for Concurrent Agents & Training)
+
+Stage the `RustyTales.Game` binary **once**, then spawn as many isolated
+instances as you want in ~1–3 seconds each (zero MSBuild, isolated
+`--persistence-root` saves/stables and session logs per instance, immune to
+edits on `main`):
+
+```bash
+# Stage once (or whenever RustyTales C# changes)
+tales playtest stage
+
+# Spawn concurrent isolated instances across different workspaces
+tales playtest spawn --instance agent-a --workspace /home/agent/dev/tales-doom --campaign doom-e1m1 --seed 1 --json
+tales playtest spawn --instance agent-b --workspace /home/agent/dev/tales-enroth --campaign enroth-world --seed 1 --json
+
+# All `tales live` commands discover staged instances automatically
+tales live list
+tales live observe --instance agent-a
+
+# Hot-switch a running host to another workspace without restarting
+tales live cmd --instance agent-a tales.workspace /home/agent/dev/tales-rifles
+tales live cmd --instance agent-a tales.start rifles-garrison 1
+
+# Stop one or all staged instances
+tales playtest stop agent-a
+tales playtest stop --all
+```
+
+### Live `rusty dev` Host (When Actively Editing Tales C#)
+
 Start the Game with `--live-debug` and an explicit `--instance` name. If you
 want to load campaigns from another workspace (such as `../classic-tales`),
 pass `TALES_WORKSPACES`:

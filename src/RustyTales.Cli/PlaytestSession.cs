@@ -486,6 +486,23 @@ internal sealed class PlaytestSession : IDisposable
 
     internal static List<SessionInfo> DiscoverRunningSessions()
     {
+        List<SessionInfo> results = [];
+        HashSet<string> seenOrigins = new(StringComparer.OrdinalIgnoreCase);
+
+        void AddUnique(SessionInfo info)
+        {
+            string key = info.Port > 0 ? $"port:{info.Port}" : info.Url.TrimEnd('/');
+            if (seenOrigins.Add(key))
+            {
+                results.Add(info);
+            }
+        }
+
+        foreach (SessionInfo staged in PlaytestCommand.ListLiveSessionInfos())
+        {
+            AddUnique(staged);
+        }
+
         (int exitCode, string stdout, _) = RunProcess(
             ContentPacker.FindRusty(),
             ["dev", "list", "--json"],
@@ -494,16 +511,15 @@ internal sealed class PlaytestSession : IDisposable
             timeoutMs: 5000);
         if (exitCode != 0 || string.IsNullOrWhiteSpace(stdout))
         {
-            return [];
+            return results;
         }
 
         string? jsonSlice = ExtractJsonPayload(stdout);
         if (jsonSlice is null)
         {
-            return [];
+            return results;
         }
 
-        List<SessionInfo> results = [];
         try
         {
             using JsonDocument doc = JsonDocument.Parse(jsonSlice);
@@ -514,7 +530,7 @@ internal sealed class PlaytestSession : IDisposable
                     : default;
             if (array.ValueKind != JsonValueKind.Array)
             {
-                return [];
+                return results;
             }
 
             foreach (JsonElement item in array.EnumerateArray())
@@ -543,7 +559,7 @@ internal sealed class PlaytestSession : IDisposable
                     continue;
                 }
 
-                results.Add(new SessionInfo(
+                AddUnique(new SessionInfo(
                     id,
                     url.TrimEnd('/'),
                     port,
@@ -605,7 +621,7 @@ internal sealed class PlaytestSession : IDisposable
         }
     }
 
-    private static string? ResolveGameProject(string? explicitProject, string modulePath)
+    internal static string? ResolveGameProject(string? explicitProject, string modulePath)
     {
         if (!string.IsNullOrWhiteSpace(explicitProject))
         {

@@ -46,7 +46,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
         _fonts = new UiFonts(_engine, library);
         _audio = new GameAudio(_engine, library);
         _video = new GameVideo(_engine, library);
-        _debug = new TalesDebugModule(_session, _engine, Publish, _view);
+        _debug = new TalesDebugModule(_session, _engine, Publish, _view, workspaces);
         _uiStream = _engine.Ui.OpenStream(new UiStreamRequest(UiStreamId, UiContract));
     }
 

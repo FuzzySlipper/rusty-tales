@@ -25,13 +25,15 @@ public sealed class TalesDebugModule : IDebugCommandModule
     private readonly IEngineContext _engine;
     private readonly Action _publish;
     private readonly SceneView? _view;
+    private readonly WorkspaceModules? _workspaces;
 
-    internal TalesDebugModule(GameSession session, IEngineContext engine, Action publish, SceneView? view = null)
+    internal TalesDebugModule(GameSession session, IEngineContext engine, Action publish, SceneView? view = null, WorkspaceModules? workspaces = null)
     {
         _session = session;
         _engine = engine;
         _publish = publish;
         _view = view;
+        _workspaces = workspaces;
     }
 
     [DebugCommand("tales.help", Description = "List Rusty Tales dev console shortcuts.")]
@@ -43,6 +45,8 @@ public sealed class TalesDebugModule : IDebugCommandModule
             "tales.observe <sections>               Read SessionProjection JSON: 'summary' (compact), 'all' (full), or comma-separated keys (position,log,menu,fight,...)",
             "tales.act <json>                       Dispatch a tales.command.v1 JSON payload through GameCommands and return screen/notes/log delta",
             "tales.campaigns                        List available campaigns",
+            "tales.workspace [status|clear|paths]   Show, clear, or hot-mount authoring workspace root(s) and reload modules without restarting the host",
+            "tales.reload                           Incrementally repack changed workspace modules and refresh the module library",
             "tales.start [campaign] [seed]          Open a campaign, auto-roll a valid party and enter play",
             "tales.play <command>                   Run an ordinary play command (forward, choose 1, leave, ...)",
             "tales.history <tail> <all|refusals>    Inspect the per-session recorded command history and JSONL log path (#11491)",
@@ -88,6 +92,80 @@ public sealed class TalesDebugModule : IDebugCommandModule
         }).ToArray());
         return DebugCommandResult.Success(list.ToJsonString());
     }
+
+    [DebugCommand("tales.workspace", Description = "Show, clear, or hot-mount authoring workspace root(s) and reload modules without restarting the host.")]
+    public DebugCommandResult Workspace(string? spec = null)
+    {
+        if (_workspaces is null)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, "This host does not expose mutable workspace mounting.");
+        }
+
+        string trimmed = spec?.Trim() ?? "";
+        if (trimmed.Length == 0 || string.Equals(trimmed, "status", StringComparison.OrdinalIgnoreCase))
+        {
+            return DebugCommandResult.Success(WorkspaceSnapshot().ToJsonString());
+        }
+
+        if (string.Equals(trimmed, "clear", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "none", StringComparison.OrdinalIgnoreCase))
+        {
+            if (_session.Screen != Screen.Title)
+            {
+                _session.Quit();
+            }
+
+            _workspaces.SetRoots([]);
+            _session.Refresh();
+            _publish();
+            return DebugCommandResult.Success(WorkspaceSnapshot().ToJsonString());
+        }
+
+        string[] parts = trimmed.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        List<string> resolved = [];
+        foreach (string part in parts)
+        {
+            string full = Path.GetFullPath(part);
+            if (!Directory.Exists(full))
+            {
+                return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, $"Workspace directory '{part}' does not exist ({full}).");
+            }
+
+            resolved.Add(full);
+        }
+
+        if (_session.Screen != Screen.Title)
+        {
+            _session.Quit();
+        }
+
+        _workspaces.SetRoots(resolved);
+        _session.Refresh();
+        _publish();
+        return DebugCommandResult.Success(WorkspaceSnapshot().ToJsonString());
+    }
+
+    [DebugCommand("tales.reload", Description = "Incrementally repack changed workspace modules and refresh the module library.")]
+    public DebugCommandResult Reload()
+    {
+        _session.Refresh();
+        _publish();
+        return DebugCommandResult.Success(WorkspaceSnapshot().ToJsonString());
+    }
+
+    private JsonObject WorkspaceSnapshot() => new()
+    {
+        ["workspaces"] = new JsonArray((_workspaces?.Roots ?? []).Select(root => (JsonNode)root).ToArray()),
+        ["screen"] = _session.Screen.ToString().ToLowerInvariant(),
+        ["campaigns"] = new JsonArray(_session.Campaigns.Select(choice => (JsonNode)new JsonObject
+        {
+            ["id"] = choice.Id,
+            ["bundle"] = choice.Bundle,
+            ["title"] = choice.Title,
+            ["version"] = choice.Version.ToString(),
+        }).ToArray()),
+        ["notes"] = new JsonArray(_session.Notes.Select(note => (JsonNode)note).ToArray()),
+    };
 
     [DebugCommand("tales.state", Description = "Inspect the current Rusty Tales session state as JSON.")]
     public DebugCommandResult State()
