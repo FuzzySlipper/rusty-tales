@@ -442,6 +442,14 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
+        if (_state.PendingPrompt is not null && !plainLook && verb is not ("answer" or "cancel" or "leave" or "bye" or "view" or "status" or "journal" or "codex" or "inspect"))
+        {
+            facts.Add(new RefusedFact(Choices.PromptAllowsCancel(_state.PendingPrompt)
+                ? "answer the prompt first (answer <text>, or cancel)."
+                : "answer the prompt first (answer <text>)."));
+            return facts;
+        }
+
         if (OpenGate() is CommandGate gate && !plainLook && !gate.Verbs.Contains(verb) && verb is not ("leave" or "view" or "status" or "journal" or "codex" or "inspect"))
         {
             facts.Add(new RefusedFact(gate.Refusal(Context(dice, facts))));
@@ -462,10 +470,11 @@ public sealed partial class CampaignRunner
             }
         }
 
-        bool leavingPendingService = (verb == "leave" || verb == "bye")
+        bool leavingPendingService = (verb == "leave" || verb == "bye" || verb == "cancel")
             && (OpenGate() is not null
-                || _state.PendingAsk is not null);
-        if (PartyDomain.IsIn(_rules.Domains) && _state.Party.Count == 0 && _state.Domains.Find(TavernDomain.Section)?.Open is null && !leavingPendingService && !plainLook && verb is not ("status" or "choose" or "journal" or "codex" or "inspect"))
+                || _state.PendingAsk is not null
+                || _state.PendingPrompt is not null);
+        if (PartyDomain.IsIn(_rules.Domains) && _state.Party.Count == 0 && _state.Domains.Find(TavernDomain.Section)?.Open is null && !leavingPendingService && !plainLook && verb is not ("status" or "choose" or "answer" or "journal" or "codex" or "inspect"))
         {
             facts.Add(new RefusedFact("the active party is empty; form a party at the tavern first."));
             return facts;
@@ -507,6 +516,11 @@ public sealed partial class CampaignRunner
                     else if (_state.PendingAsk is not null)
                     {
                         Asking.LeaveAsk(dice, facts);
+                        PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                    }
+                    else if (_state.PendingPrompt is not null)
+                    {
+                        Choices.CancelPrompt(dice, facts);
                         PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     }
                     else
@@ -560,6 +574,7 @@ public sealed partial class CampaignRunner
             || _state.PendingAsk is not null
             || _state.PendingCheck is not null
             || _state.PendingPay is not null
+            || _state.PendingPrompt is not null
             || OpenGate() is not null;
     }
 

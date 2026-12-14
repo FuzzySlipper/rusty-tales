@@ -80,6 +80,7 @@ public sealed class PartyMembers(CampaignRunner runner)
             || State.PendingMenu is not null
             || State.PendingCheck is not null
             || State.PendingPay is not null
+            || State.PendingPrompt is not null
             || runner.OpenGate() is not null)
         {
             facts.Add(new RefusedFact("You cannot reorder the party right now."));

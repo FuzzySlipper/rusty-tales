@@ -210,7 +210,7 @@ export function createLog(send, ui) {
       return;
     }
 
-    const asking = Boolean(view.ask);
+    const asking = Boolean(view.ask || view.prompt);
     const busy = Boolean(view.shop || view.temple || view.training || view.tavern || view.vault || asking);
     const choosing = (view.menu ?? []).length > 0;
     const hasRecipes = (view.recipes ?? []).some((recipe) => recipe.available);
@@ -294,10 +294,11 @@ export function createLog(send, ui) {
     const notes = view.notes ?? [];
     const menu = combat ? [] : (view.menu ?? []);
     const ask = combat ? null : (view.ask ?? null);
+    const typedPrompt = combat ? null : (view.prompt ?? null);
     const outcome = combat && view.fight?.done ? view.fight.outcome : null;
     const ended = !combat && Boolean(view.ended);
     const votes = view.table?.votes ?? null;
-    const key = JSON.stringify([lines, notes, menu, ask, outcome, ended, votes, view.table?.leader]);
+    const key = JSON.stringify([lines, notes, menu, ask, typedPrompt, outcome, ended, votes, view.table?.leader]);
     if (key === shown) {
       return;
     }
@@ -337,6 +338,28 @@ export function createLog(send, ui) {
       });
       askPanel.push(chips, askForm);
     }
+    const promptPanel = [];
+    if (typedPrompt) {
+      const answerInput = element('input', {
+        type: 'text',
+        class: 'gb-ask-input',
+        placeholder: 'Type your answer…',
+        'aria-label': 'Answer',
+        autocomplete: 'off',
+      });
+      const answerForm = element('form', { class: 'gb-ask-form' },
+        answerInput,
+        button('Answer', null, { type: 'submit', class: 'gb-choice' }),
+        ...(typedPrompt.allowCancel ? [button('Cancel', () => send({ action: 'play', command: 'cancel' }), { class: 'gb-choice gb-ask-bye' })] : []));
+      answerForm.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const value = answerInput.value.trim();
+        if (!value) return;
+        answerInput.value = '';
+        send({ action: 'play', command: `answer ${value}` });
+      });
+      promptPanel.push(answerForm);
+    }
     page.replaceChildren(
       ...lines.map((line, index) => element('p', { class: index < lines.length - 4 ? 'gb-old' : '' }, line)),
       ...(outcome ? [element('p', { class: 'gb-note' }, outcome)] : []),
@@ -352,6 +375,7 @@ export function createLog(send, ui) {
         return choice;
       }),
       ...askPanel,
+      ...promptPanel,
       ...decide,
       ...exportEnded);
     page.scrollTop = page.scrollHeight;

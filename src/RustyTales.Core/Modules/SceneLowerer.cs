@@ -15,9 +15,9 @@ namespace RustyTales.Core.Modules;
 /// </summary>
 internal static class SceneLowerer
 {
-    private static readonly string[] TerminalFields = ["choices", "ask", "check", "combat", "teleport", "goto", "event", "end"];
+    private static readonly string[] TerminalFields = ["choices", "ask", "answer", "check", "combat", "teleport", "goto", "event", "end"];
     private static readonly string[] EffectFields = ["set", "give", "take", "open", "xp", "treasure"];
-    private static readonly string[] ActionFields = ["branch", "say", "set", "give", "take", "open", "xp", "treasure", "choices", "ask", "check", "combat", "teleport", "goto", "event", "end"];
+    private static readonly string[] ActionFields = ["branch", "say", "set", "give", "take", "open", "xp", "treasure", "choices", "ask", "answer", "check", "combat", "teleport", "goto", "event", "end"];
 
     public static List<Definition> Lower(Definition scene, List<ModuleDiagnostic> diagnostics, DomainRegistry domains)
     {
@@ -270,6 +270,37 @@ internal static class SceneLowerer
             }
         }
 
+        if (node.TryGetProperty("answer", out JsonElement answer))
+        {
+            string answerPath = $"{nodePath}.answer";
+            bool hasAnswerPrompt = answer.TryGetProperty("prompt", out JsonElement answerPrompt) && !string.IsNullOrWhiteSpace(answerPrompt.GetString());
+            if (!hasAnswerPrompt && (!hasSay || hasEffects))
+            {
+                Error(scene, diagnostics, "scene.answer", answerPath,
+                    "Add \"prompt\" for the typed-answer question (required when \"say\" is omitted or effects run before \"answer\").");
+            }
+
+            JsonElement answersEl = answer.GetProperty("answers");
+            if (answersEl.GetArrayLength() == 0)
+            {
+                Error(scene, diagnostics, "scene.answer", $"{answerPath}.answers", "An answer prompt needs at least one accepted answer in \"answers\".");
+            }
+            else
+            {
+                for (int i = 0; i < answersEl.GetArrayLength(); i++)
+                {
+                    if (string.IsNullOrWhiteSpace(answersEl[i].GetString()))
+                    {
+                        Error(scene, diagnostics, "scene.answer", $"{answerPath}.answers[{i}]", "Accepted answers cannot be empty or whitespace.");
+                    }
+                }
+            }
+
+            CheckTargetPair(scene, answer, answerPath, "on_success", "on_success_event", nodes, outEdges, diagnostics);
+            CheckTargetPair(scene, answer, answerPath, "on_failure", "on_failure_event", nodes, outEdges, diagnostics);
+            CheckTargetPair(scene, answer, answerPath, "on_cancel", "on_cancel_event", nodes, outEdges, diagnostics);
+        }
+
         if (node.TryGetProperty("take", out JsonElement take))
         {
             CheckTargetPair(scene, take, $"{nodePath}.take", "on_refused", "on_refused_event", nodes, outEdges, diagnostics);
@@ -371,11 +402,15 @@ internal static class SceneLowerer
         bool hasEffects = EffectFields.Any(field => node.TryGetProperty(field, out _));
         bool hasChoices = node.TryGetProperty("choices", out JsonElement choicesElement);
         bool hasAsk = node.TryGetProperty("ask", out JsonElement askElement);
+        bool hasAnswer = node.TryGetProperty("answer", out JsonElement answerElement);
         bool hasPrompt = node.TryGetProperty("prompt", out JsonElement promptElement);
         JsonElement askPromptElement = default;
         bool hasAskPrompt = hasAsk && askElement.TryGetProperty("prompt", out askPromptElement);
+        JsonElement answerPromptElement = default;
+        bool hasAnswerPrompt = hasAnswer && answerElement.TryGetProperty("prompt", out answerPromptElement);
         bool foldSayIntoMenu = hasSay && hasChoices && !hasPrompt && !hasEffects;
         bool foldSayIntoAsk = hasSay && hasAsk && !hasAskPrompt && !hasEffects;
+        bool foldSayIntoAnswer = hasSay && hasAnswer && !hasAnswerPrompt && !hasEffects;
 
         string? nodeSpeaker = node.TryGetProperty("speaker", out JsonElement speakerEl) ? speakerEl.GetString() : defaultSpeaker;
         string? picture = node.TryGetProperty("picture", out JsonElement picEl) ? picEl.GetString() : defaultPicture;
@@ -409,7 +444,7 @@ internal static class SceneLowerer
             steps.Add(new StepBuilder(obj, origins, IsBranch: true));
         }
 
-        if (hasSay && !foldSayIntoMenu && !foldSayIntoAsk)
+        if (hasSay && !foldSayIntoMenu && !foldSayIntoAsk && !foldSayIntoAnswer)
         {
             JsonObject obj = new()
             {
@@ -844,6 +879,82 @@ internal static class SceneLowerer
             }
 
             steps.Add(new StepBuilder(askObj, askOrigins));
+        }
+        else if (hasAnswer)
+        {
+            string answerPath = $"{nodePath}.answer";
+            string promptText = hasAnswerPrompt
+                ? answerPromptElement.GetString()!
+                : FormatLine(nodeSpeaker, sayElement.GetString()!);
+            JsonArray answersArray = new();
+            foreach (JsonElement item in answerElement.GetProperty("answers").EnumerateArray())
+            {
+                answersArray.Add(item.GetString()!);
+            }
+
+            JsonObject promptObj = new()
+            {
+                ["type"] = "event",
+                ["kind"] = "prompt",
+                ["text"] = promptText,
+                ["answers"] = answersArray,
+            };
+            Dictionary<string, FieldOrigin> promptOrigins = new()
+            {
+                ["$"] = Origin(scene, answerPath),
+                ["text"] = Origin(scene, hasAnswerPrompt ? $"{answerPath}.prompt" : $"{nodePath}.say"),
+                ["answers"] = Origin(scene, $"{answerPath}.answers"),
+            };
+
+            if (!mediaAttached)
+            {
+                AttachMedia(scene, promptObj, promptOrigins, picture, picturePath, sound, $"{nodePath}.sound", music, $"{nodePath}.music");
+                mediaAttached = true;
+            }
+
+            if (answerElement.TryGetProperty("retry", out JsonElement retryEl))
+            {
+                promptObj["retry"] = retryEl.GetBoolean();
+                promptOrigins["retry"] = Origin(scene, $"{answerPath}.retry");
+            }
+
+            if (answerElement.TryGetProperty("failure_text", out JsonElement failTextEl))
+            {
+                promptObj["failure_text"] = FormatLine(nodeSpeaker, failTextEl.GetString()!);
+                promptOrigins["failure_text"] = Origin(scene, $"{answerPath}.failure_text");
+            }
+
+            if (answerElement.TryGetProperty("allow_cancel", out JsonElement allowCancelEl))
+            {
+                promptObj["allow_cancel"] = allowCancelEl.GetBoolean();
+                promptOrigins["allow_cancel"] = Origin(scene, $"{answerPath}.allow_cancel");
+            }
+
+            if (answerElement.TryGetProperty("cancel_text", out JsonElement cancelTextEl))
+            {
+                promptObj["cancel_text"] = FormatLine(nodeSpeaker, cancelTextEl.GetString()!);
+                promptOrigins["cancel_text"] = Origin(scene, $"{answerPath}.cancel_text");
+            }
+
+            if (ResolveTarget(scene.Id, startNode, answerElement, "on_success", "on_success_event", answerPath) is (string okId, string okPath))
+            {
+                promptObj["on_success"] = okId;
+                promptOrigins["on_success"] = Origin(scene, okPath);
+            }
+
+            if (ResolveTarget(scene.Id, startNode, answerElement, "on_failure", "on_failure_event", answerPath) is (string failId, string failPath))
+            {
+                promptObj["on_failure"] = failId;
+                promptOrigins["on_failure"] = Origin(scene, failPath);
+            }
+
+            if (ResolveTarget(scene.Id, startNode, answerElement, "on_cancel", "on_cancel_event", answerPath) is (string cancelId, string cancelPath))
+            {
+                promptObj["on_cancel"] = cancelId;
+                promptOrigins["on_cancel"] = Origin(scene, cancelPath);
+            }
+
+            steps.Add(new StepBuilder(promptObj, promptOrigins));
         }
         else if (node.TryGetProperty("check", out JsonElement check))
         {

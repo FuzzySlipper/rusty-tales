@@ -265,7 +265,7 @@ public static class SaveFile
                 return;
             }
 
-            if (state.PendingMenu is not null || state.PendingAsk is not null || state.PendingCheck is not null || state.PendingPay is not null)
+            if (state.PendingMenu is not null || state.PendingAsk is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingPrompt is not null)
             {
                 Error("$.sections.combat.state.pending", "A save can wait at only one interactive event or combat.");
             }
@@ -306,7 +306,7 @@ public static class SaveFile
             }
 
             if (_rules.Domains.OpenGate(domains) is ({ } gate, _)
-                && (state.PendingMenu is not null || state.PendingAsk is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingCombat is not null))
+                && (state.PendingMenu is not null || state.PendingAsk is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingPrompt is not null || state.PendingCombat is not null))
             {
                 Error($"$.sections.{gate.Kind}", "A save can wait at only one interactive event or combat.");
             }

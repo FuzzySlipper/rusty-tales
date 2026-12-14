@@ -407,7 +407,7 @@ export function createControls(send, ui) {
   const render = (view) => {
     lastView = view;
     const combat = view.screen === 'combat';
-    const asking = Boolean(view.ask);
+    const asking = Boolean(view.ask || view.prompt);
     const busy = Boolean(view.shop || view.temple || view.training || view.tavern || view.vault || asking);
     // A waiting menu, ask, shop, temple or trainer takes a choice first; only Look still works.
     const choosing = (view.menu ?? []).length > 0;

@@ -183,6 +183,8 @@ public sealed class PartyStatus(CampaignRunner runner)
         && State.PendingMenu is null
         && runner.OpenGate() is null
         && State.PendingCheck is null
+        && State.PendingPay is null
+        && State.PendingPrompt is null
         && State.PendingCombat is null;
 
     internal void EnsureEmptyPartyWipeFallback(Definition area, DiceRoller dice, List<PlayFact> facts)

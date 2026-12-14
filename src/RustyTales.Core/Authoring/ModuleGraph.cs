@@ -585,6 +585,29 @@ public static class ModuleGraphBuilder
 
                     break;
                 }
+                case "prompt":
+                {
+                    if (TryRef(rules, evt, "$.on_success") is Definition successNext)
+                    {
+                        AddEdge(successNext.QualifiedId, "prompt_success", "success");
+                    }
+                    else if (TryRef(rules, evt, "$.next") is Definition promptNext)
+                    {
+                        AddEdge(promptNext.QualifiedId, "prompt_success", "success");
+                    }
+
+                    if (TryRef(rules, evt, "$.on_failure") is Definition failNext)
+                    {
+                        AddEdge(failNext.QualifiedId, "prompt_failure", "failure");
+                    }
+
+                    if (TryRef(rules, evt, "$.on_cancel") is Definition cancelNext)
+                    {
+                        AddEdge(cancelNext.QualifiedId, "prompt_cancel", "cancel");
+                    }
+
+                    break;
+                }
                 case "branch":
                 {
                     if (evt.Json.TryGetProperty("branches", out JsonElement branches))
@@ -2583,6 +2606,7 @@ public static class ModuleGraphBuilder
             "text" => Truncate(TryString(evt.Json, "text") ?? "Text", 72),
             "menu" => $"Menu: {Truncate(TryString(evt.Json, "text") ?? evt.Id, 60)}",
             "ask" => $"Ask: {Truncate(TryString(evt.Json, "text") ?? evt.Id, 60)}",
+            "prompt" => $"Prompt: {Truncate(TryString(evt.Json, "text") ?? evt.Id, 60)}",
             "combat" => $"Combat: {TryRef(rules, evt, "$.encounter")?.Name ?? TryString(evt.Json, "encounter") ?? evt.Id}",
             "teleport" when TryString(evt.Json, "generator") is string generator => $"Teleport → generated {generator} instance {TryString(evt.Json, "instance") ?? "main"} ({TryString(evt.Json, "entry")})",
             "teleport" => $"Teleport → {TryRef(rules, evt, "$.area")?.Name ?? TryString(evt.Json, "area")} ({TryString(evt.Json, "entry")})",

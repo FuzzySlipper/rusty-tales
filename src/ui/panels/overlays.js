@@ -240,7 +240,7 @@ export function createOverlay(send, ui) {
             send({ action: 'inventory', member: index });
           }, { 'data-focus-key': `member:${index}:inventory` })),
           ...((who.castable?.length || who.memorisable?.length || who.fieldSpells?.length) ? [element('h3', {}, 'Spells')] : []),
-          ...renderFieldSpells(play, who, index, party, !(view.menu?.length || view.ask || view.shop || view.temple || view.training || view.tavern || view.vault || view.ended)),
+          ...renderFieldSpells(play, who, index, party, !(view.menu?.length || view.ask || view.prompt || view.shop || view.temple || view.training || view.tavern || view.vault || view.ended)),
           ...renderSpells(send, who, index),
           ...renderMemorised(send, who, index))));
   };
@@ -411,7 +411,7 @@ export function createOverlay(send, ui) {
       craftMemberIndex = 0;
     }
 
-    const busy = Boolean(view.menu?.length || view.ask || view.shop || view.temple || view.training || view.tavern || view.vault || view.ended);
+    const busy = Boolean(view.menu?.length || view.ask || view.prompt || view.shop || view.temple || view.training || view.tavern || view.vault || view.ended);
     const chooser = party.length > 1
       ? [row(
         element('span', {}, 'Crafter:'),

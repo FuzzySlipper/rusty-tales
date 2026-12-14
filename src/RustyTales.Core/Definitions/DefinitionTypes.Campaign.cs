@@ -937,6 +937,22 @@ public static partial class DefinitionTypes
         new("bye", SceneAskEntry, false, "Optional farewell reply/actions when the player says `bye` or `leave`."),
     ]);
 
+    private static readonly ObjectKind SceneAnswer = new(
+    [
+        new("prompt", new TextKind(), false, "Optional prompt text shown to the player (defaults to the node's \"say\" line when omitted). Never leaks accepted answers."),
+        new("answers", new ListKind(new TextKind()), true, "One or more accepted answers (normalized for case and whitespace)."),
+        new("on_success", new TextKind(), false, "Local node ID on a matching answer."),
+        new("on_success_event", new ReferenceKind("event"), false, "External event ID on a matching answer."),
+        new("on_failure", new TextKind(), false, "Local node ID on a wrong answer."),
+        new("on_failure_event", new ReferenceKind("event"), false, "External event ID on a wrong answer."),
+        new("retry", new BooleanKind(), false, "If true, a wrong answer keeps the prompt open for another try."),
+        new("failure_text", new TextKind(), false, "Optional narration emitted on a wrong answer."),
+        new("allow_cancel", new BooleanKind(), false, "If true (default), the player may cancel with cancel/leave/bye."),
+        new("on_cancel", new TextKind(), false, "Local node ID when cancelled."),
+        new("on_cancel_event", new ReferenceKind("event"), false, "External event ID when cancelled."),
+        new("cancel_text", new TextKind(), false, "Optional narration emitted when cancelled."),
+    ]);
+
     private static readonly ObjectKind SceneNode = new(
     [
         new("branch", new ListKind(SceneBranch), false, "Conditional redirects checked first, in order; if none match, the rest of the node runs."),
@@ -973,6 +989,7 @@ public static partial class DefinitionTypes
         new("prompt", new TextKind(), false, "Question shown above choices. Required with choices when effects run between say and choices, or when say is omitted."),
         new("choices", new ListKind(SceneChoice), false, "Player dialogue or action options; at least one choice must omit \"when\"."),
         new("ask", SceneAsk, false, "Ultima-style keyword/topic dialogue prompt (`ask <keyword>`, `bye`); starter and discovered keywords appear as clickable chips in the Game UI."),
+        new("answer", SceneAnswer, false, "Typed free-text prompt (`answer <text>`, `cancel`) that normalizes case/whitespace, compares against accepted answers without leaking hints, and branches to local nodes or external events."),
         new("check", new ObjectKind(
         [
             new("check", new ReferenceKind("check"), true, "Ruleset check to roll."),

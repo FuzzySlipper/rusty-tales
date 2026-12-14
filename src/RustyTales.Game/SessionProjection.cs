@@ -281,6 +281,11 @@ internal static partial class SessionProjection
                 ["speaker"] = ask.Speaker,
                 ["topics"] = Strings(ask.Topics),
             } : null;
+            projection["prompt"] = runner.Choices.CurrentPrompt() is PromptFact prompt ? new JsonObject
+            {
+                ["text"] = prompt.Text,
+                ["allowCancel"] = prompt.AllowCancel,
+            } : null;
             projection["lighting"] = new JsonObject
             {
                 ["hasLighting"] = lighting.HasLighting,
@@ -2078,6 +2083,7 @@ internal static partial class SessionProjection
             ?? state?.PendingMenu?.QualifiedId
             ?? state?.PendingCheck?.QualifiedId
             ?? state?.PendingPay?.QualifiedId
+            ?? state?.PendingPrompt?.QualifiedId
             ?? (state is null ? null : session.Runner!.Rules.Domains.OpenGate(state.Domains)?.Opened.QualifiedId)
             ?? state?.ViewEvent?.QualifiedId;
 

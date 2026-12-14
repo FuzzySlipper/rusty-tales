@@ -186,6 +186,26 @@ public sealed record MenuFact(string Text, IReadOnlyList<(int Number, string Lab
     public override string Describe() => $"{Text} {string.Join("  ", Options.Select(option => $"[{option.Number}] {option.Label}"))}";
 }
 
+/// <summary>A free-text typed-answer prompt waiting for <c>answer &lt;text&gt;</c> (or <c>cancel</c> when allowed). Never leaks accepted answers.</summary>
+public sealed record PromptFact(string Text, bool AllowCancel) : PlayFact
+{
+    public override string Kind => "prompt";
+
+    public override string Describe() => AllowCancel
+        ? $"{Text} (answer <text>, or cancel)"
+        : $"{Text} (answer <text>)";
+}
+
+/// <summary>The player's typed answer or cancellation of a waiting prompt.</summary>
+public sealed record AnsweredFact(string Answer, bool Matched, bool Cancelled = false) : PlayFact
+{
+    public override string Kind => "answered";
+
+    public override string Describe() => Cancelled
+        ? "The party steps back from the prompt."
+        : $"The party answers \"{Answer}\".";
+}
+
 public sealed record AskFact(string Text, string? Speaker, IReadOnlyList<string> Topics) : PlayFact
 {
     public override string Kind => "ask";

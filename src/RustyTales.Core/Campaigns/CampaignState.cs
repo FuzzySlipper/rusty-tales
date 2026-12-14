@@ -234,6 +234,13 @@ public sealed class CampaignState
         set => Choice.Pay = value;
     }
 
+    /// <summary>A typed-answer prompt event waiting for <c>answer &lt;text&gt;</c> or <c>cancel</c>.</summary>
+    public Definition? PendingPrompt
+    {
+        get => Choice.Prompt;
+        set => Choice.Prompt = value;
+    }
+
     /// <summary>1-based active party member index last chosen or checked, read by downstream <c>"member": "selected"</c> effects/checks.</summary>
     public int? SelectedMember
     {

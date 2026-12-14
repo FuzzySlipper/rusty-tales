@@ -22,6 +22,143 @@ public sealed class Choices(CampaignRunner runner)
         State.PendingMenu = menu;
     }
 
+    /// <summary>Opens a typed-answer prompt event: emits the prompt text without leaking answers, and waits for <c>answer &lt;text&gt;</c> or <c>cancel</c>.</summary>
+    internal void OpenPrompt(Definition prompt, List<PlayFact> facts)
+    {
+        facts.Add(new PromptFact(prompt.Json.GetProperty("text").GetString()!, PromptAllowsCancel(prompt)));
+        State.PendingPrompt = prompt;
+    }
+
+    /// <summary>The waiting typed-answer prompt, or null when none is open.</summary>
+    public PromptFact? CurrentPrompt() => State.PendingPrompt is Definition prompt
+        ? new PromptFact(prompt.Json.GetProperty("text").GetString()!, PromptAllowsCancel(prompt))
+        : null;
+
+    /// <summary>Whether the given prompt event allows cancellation (default <see langword="true"/>).</summary>
+    public static bool PromptAllowsCancel(Definition prompt) =>
+        !prompt.Json.TryGetProperty("allow_cancel", out JsonElement allowCancel) || allowCancel.GetBoolean();
+
+    /// <summary>Normalizes a typed or authored answer: trims, collapses internal whitespace runs to a single space, and lowercases.</summary>
+    public static string NormalizeAnswer(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return "";
+        }
+
+        System.Text.StringBuilder normalized = new(text.Length);
+        bool inSpace = false;
+        foreach (char c in text.Trim())
+        {
+            if (char.IsWhiteSpace(c))
+            {
+                if (!inSpace)
+                {
+                    normalized.Append(' ');
+                    inSpace = true;
+                }
+            }
+            else
+            {
+                normalized.Append(char.ToLowerInvariant(c));
+                inSpace = false;
+            }
+        }
+
+        return normalized.ToString();
+    }
+
+    internal void Answer(string rawAnswer, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (State.PendingPrompt is not Definition prompt)
+        {
+            facts.Add(new RefusedFact("there is no prompt waiting for an answer."));
+            return;
+        }
+
+        string normalized = NormalizeAnswer(rawAnswer);
+        if (normalized.Length == 0)
+        {
+            facts.Add(new RefusedFact("type an answer: answer <text>."));
+            return;
+        }
+
+        bool matched = false;
+        foreach (JsonElement candidate in prompt.Json.GetProperty("answers").EnumerateArray())
+        {
+            if (string.Equals(NormalizeAnswer(candidate.GetString()!), normalized, StringComparison.Ordinal))
+            {
+                matched = true;
+                break;
+            }
+        }
+
+        string displayAnswer = rawAnswer.Trim();
+        if (matched)
+        {
+            State.PendingPrompt = null;
+            facts.Add(new AnsweredFact(displayAnswer, Matched: true));
+            Definition? successNext = prompt.Json.TryGetProperty("on_success", out _)
+                ? Rules.Reference(prompt, "$.on_success")
+                : (prompt.Json.TryGetProperty("next", out _) ? Rules.Reference(prompt, "$.next") : null);
+            if (successNext is not null)
+            {
+                runner.Chain.Run(successNext, dice, facts);
+            }
+
+            return;
+        }
+
+        bool retry = prompt.Json.TryGetProperty("retry", out JsonElement retryEl) && retryEl.GetBoolean();
+        State.PendingPrompt = null;
+        facts.Add(new AnsweredFact(displayAnswer, Matched: false));
+        if (prompt.Json.TryGetProperty("failure_text", out JsonElement failureTextEl) && !string.IsNullOrEmpty(failureTextEl.GetString()))
+        {
+            facts.Add(new TextFact(failureTextEl.GetString()!));
+        }
+
+        if (prompt.Json.TryGetProperty("on_failure", out _))
+        {
+            runner.Chain.Run(Rules.Reference(prompt, "$.on_failure"), dice, facts);
+        }
+        else if (retry && !prompt.Json.TryGetProperty("failure_text", out _))
+        {
+            facts.Add(new TextFact("That is not the right answer."));
+        }
+
+        if (retry && !State.Ended && !runner.IsAwaitingInput())
+        {
+            State.PendingPrompt = prompt;
+        }
+    }
+
+    internal void CancelPrompt(DiceRoller dice, List<PlayFact> facts)
+    {
+        if (State.PendingPrompt is not Definition prompt)
+        {
+            facts.Add(new RefusedFact("there is no prompt to cancel."));
+            return;
+        }
+
+        if (!PromptAllowsCancel(prompt))
+        {
+            facts.Add(new RefusedFact("you must answer the prompt first (answer <text>)."));
+            return;
+        }
+
+        State.PendingPrompt = null;
+        facts.Add(new AnsweredFact("", Matched: false, Cancelled: true));
+        if (prompt.Json.TryGetProperty("cancel_text", out JsonElement cancelTextEl) && !string.IsNullOrEmpty(cancelTextEl.GetString()))
+        {
+            facts.Add(new TextFact(cancelTextEl.GetString()!));
+        }
+
+        if (prompt.Json.TryGetProperty("on_cancel", out _))
+        {
+            runner.Chain.Run(Rules.Reference(prompt, "$.on_cancel"), dice, facts);
+        }
+    }
+
     internal void Choose(int number, DiceRoller dice, List<PlayFact> facts)
     {
         if (State.PendingCheck is Definition pendingCheck)

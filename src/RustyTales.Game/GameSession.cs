@@ -2274,6 +2274,7 @@ internal sealed class GameSession(ModuleLibrary library)
         state.PendingMenu = null;
         state.PendingCheck = null;
         state.PendingPay = null;
+        state.PendingPrompt = null;
         foreach (CommandGate gate in Runner.Rules.Domains.Gates)
         {
             gate.Close(state.Domains);
@@ -2401,8 +2402,8 @@ internal sealed class GameSession(ModuleLibrary library)
                 continue;
             }
 
-            // Menu options are rendered as clickable choice buttons in the UI, so log only the prompt text.
-            Log.Add(fact is MenuFact menu ? menu.Text : fact.Describe());
+            // Menu options and typed prompts are rendered as interactive controls in the UI, so log only the prompt text.
+            Log.Add(fact is MenuFact menu ? menu.Text : fact is PromptFact promptFact ? promptFact.Text : fact.Describe());
         }
 
         if (Log.Count > LogLines)

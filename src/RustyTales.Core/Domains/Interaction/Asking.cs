@@ -197,6 +197,12 @@ public sealed class Asking(CampaignRunner runner)
 
     internal void LeaveAsk(DiceRoller dice, List<PlayFact> facts)
     {
+        if (State.PendingAsk is null && State.PendingPrompt is not null)
+        {
+            runner.Choices.CancelPrompt(dice, facts);
+            return;
+        }
+
         if (State.PendingAsk is not Definition ask)
         {
             facts.Add(new RefusedFact("you are not in a conversation right now. Use `talk <name|dir>` first, then `ask <topic>`."));
