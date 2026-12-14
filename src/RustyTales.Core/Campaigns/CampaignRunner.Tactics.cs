@@ -185,11 +185,14 @@ public sealed partial class CampaignRunner
         }
 
         bool emittedItems = false;
-        foreach ((string coinId, decimal amount) in currencies)
+        foreach ((string coinId, decimal rawAmount) in currencies)
         {
+            Definition? coinDef = _rules.Currencies.GetValueOrDefault(coinId);
+            decimal amount = coinDef is not null
+                ? Loot.ScaleCurrency("tactics", coinDef, rawAmount, null, facts)
+                : rawAmount;
             if (amount <= 0) continue;
             CurrencyLedger.CreditSplit(_state.Party, coinId, amount);
-            Definition? coinDef = _rules.Currencies.GetValueOrDefault(coinId);
             facts.Add(new TreasureFact(coinDef, amount, emittedItems ? [] : itemNames));
             emittedItems = true;
         }

@@ -19,7 +19,7 @@ public static partial class Panels
     public const string ScriptsSource = "scripts";
 
     public const string BindingHelp =
-        "Text in braces is read from the projection: {field} or {field.sub} from the row or cell being drawn, else from the panel's source; {$.field} from the source itself; {name.field} from what a list or grid's pick, a choice or an input named name holds. A value missing or empty draws as nothing, and an action whose command needs one is unavailable.";
+        "Text in braces is read from the projection: {field} or {field.sub} from the row or cell being drawn, else from the panel's source; {$.field} from the source itself; {$scripts.<module>.<field>} from any loaded module's script state; {name.field} from what a list or grid's pick, a choice or an input named name holds. A value missing or empty draws as nothing, and an action whose command needs one is unavailable.";
 
     private const string Braces = "Braces read the projection: {field} (`tales schema panel-controls`).";
 

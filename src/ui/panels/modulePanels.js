@@ -87,7 +87,14 @@ export function createModulePanels(send, ui) {
 
   const sourceOf = (view, panel) => {
     const source = view?.[panel.source];
-    return panel.source === 'scripts' ? source?.[panel.module] : source;
+    if (panel.source === 'scripts') {
+      const own = source?.[panel.module];
+      return own && typeof own === 'object' ? { ...own, $scripts: source } : own;
+    }
+    if (source && typeof source === 'object' && !Array.isArray(source) && view?.scripts) {
+      return { ...source, $scripts: view.scripts };
+    }
+    return source;
   };
 
   const shows = (view, panel) => {

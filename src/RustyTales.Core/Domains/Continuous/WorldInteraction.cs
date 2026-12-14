@@ -333,6 +333,7 @@ public static class WorldInteraction
                     Definition curr = runner.Rules.Reference(area, $"{path}.currency");
                     decimal amount = CampaignRunner.Located(area, $"{path}.amount", () =>
                         new Evaluator(runner.Rules, dice).Evaluate(runner.Rules.Expression(area, $"{path}.amount"), runner.Operations.Scope()).Number);
+                    amount = runner.Loot.ScaleCurrency("pickup", curr, amount, dice, facts);
                     if (amount > 0)
                     {
                         CurrencyLedger.CreditSplit(runner.State.Party, curr.Id, amount);
@@ -762,6 +763,7 @@ public static class WorldInteraction
             {
                 Definition currency = runner.Rules.Reference(area, $"{basePath}.currency");
                 decimal amount = CampaignRunner.Located(area, $"{basePath}.amount", () => runner.Evaluate(area, $"{basePath}.amount", dice).Number);
+                amount = runner.Loot.ScaleCurrency("corpse", currency, amount, dice, facts);
                 if (amount > 0 && runner.State.Party.Count > 0)
                 {
                     CurrencyLedger.CreditSplit(runner.State.Party, currency.Id, amount);

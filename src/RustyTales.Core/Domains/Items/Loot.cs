@@ -38,11 +38,14 @@ public sealed class Loot(CampaignRunner runner)
             RollLootTableInto(table, dice, currencies, copies, depth: 0);
         }
 
-        foreach ((Definition currency, decimal amount) in currencies)
+        List<KeyValuePair<Definition, decimal>> nonZeroCurrencies = [];
+        foreach ((Definition currency, decimal rawAmount) in currencies)
         {
+            decimal amount = ScaleCurrency("loot_table", currency, rawAmount, dice, facts);
             if (amount > 0)
             {
                 CurrencyLedger.CreditSplit(State.Party, currency.Id, amount);
+                nonZeroCurrencies.Add(new KeyValuePair<Definition, decimal>(currency, amount));
             }
         }
 
@@ -53,7 +56,6 @@ public sealed class Loot(CampaignRunner runner)
 
         List<string> itemNames = copies.Select(copy => copy.DisplayName).ToList();
         List<DiceRoll> rolls = dice.Rolls.Skip(before).ToList();
-        List<KeyValuePair<Definition, decimal>> nonZeroCurrencies = currencies.Where(entry => entry.Value > 0).ToList();
         if (nonZeroCurrencies.Count == 0)
         {
             if (itemNames.Count > 0)
@@ -246,9 +248,13 @@ public sealed class Loot(CampaignRunner runner)
         }
 
         // One owner for money: the characters. Shares split evenly; the remainder goes to the first.
-        if (currency is not null && amount != 0)
+        if (currency is not null && amount > 0)
         {
-            CurrencyLedger.CreditSplit(State.Party, currency.Id, amount);
+            amount = ScaleCurrency("treasure", currency, amount, dice, facts);
+            if (amount > 0)
+            {
+                CurrencyLedger.CreditSplit(State.Party, currency.Id, amount);
+            }
         }
 
         bool unidentified = evt.Json.TryGetProperty("unidentified", out JsonElement unidentifiedFlag) && unidentifiedFlag.GetBoolean();
@@ -278,5 +284,27 @@ public sealed class Loot(CampaignRunner runner)
         }
 
         return runner.Chain.Next(evt, "$.next");
+    }
+
+    internal decimal ScaleCurrency(string source, Definition currency, decimal amount, DiceRoller? dice, List<PlayFact> facts)
+    {
+        if (amount <= 0)
+        {
+            return amount;
+        }
+
+        decimal? mult = Rules.Domains.Ask(
+            RustyTales.Sdk.RpgHooks.LootCurrencyMultiplier,
+            new CampaignContext(runner, dice, facts),
+            new RustyTales.Sdk.LootCurrencyMultiplierQuery(source, currency.QualifiedId, amount))?.Multiplier;
+        if (mult is not decimal factor)
+        {
+            return amount;
+        }
+
+        decimal scaled = checked(amount * Math.Max(0m, factor));
+        return amount == decimal.Truncate(amount)
+            ? decimal.Floor(scaled)
+            : Math.Round(scaled, 2, MidpointRounding.AwayFromZero);
     }
 }

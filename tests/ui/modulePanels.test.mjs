@@ -512,3 +512,36 @@ test('nested list controls, tiles layout, dynamic tabs with remember_by, svg min
 
   panels.dispose();
 });
+
+test('scripts panel can bind fields from both its own module and other modules via $scripts.<module>', () => {
+  const shim = createDomShim();
+  const panels = createModulePanels(() => {}, { refresh: () => {} });
+  const huntPanel = {
+    id: 'enroth-world:hunt',
+    module: 'enroth-world',
+    title: 'Hunt & Standing',
+    source: 'scripts',
+    placement: 'hud',
+    body: [
+      { kind: 'text', text: 'Trophies: {trophies} | Standing: {$scripts.enroth-rules.standing_band}' },
+      { kind: 'text', text: 'Follower: {$scripts.enroth-rules.follower_1}', when: '$scripts.enroth-rules.follower_1' },
+    ],
+  };
+  const view = {
+    screen: 'play',
+    seed: 7,
+    campaignName: 'Enroth',
+    panels: [huntPanel],
+    scripts: {
+      'enroth-world': { trophies: 3 },
+      'enroth-rules': { standing_band: 'Saintly', follower_1: 'Banker' },
+    },
+  };
+
+  assert.equal(panels.hudPanels(view).length, 1);
+  const [, body] = panels.content(view, huntPanel);
+  const texts = body.children.map((n) => n.textContent);
+  assert.deepEqual(texts, ['Trophies: 3 | Standing: Saintly', 'Follower: Banker']);
+
+  panels.dispose();
+});

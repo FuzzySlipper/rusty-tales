@@ -87,7 +87,8 @@ public sealed class Shop(CampaignRunner runner)
             string stockPath = $"$.items[{index}].stock";
             Definition? stockVariable = Rules.References.GetValueOrDefault((shop, stockPath));
             decimal? remaining = StockRemaining(shop, stockPath, stockVariable);
-            offered.Add((new ShopOffer(offered.Count + 1, item, ItemCost(item), currency, Remaining: remaining), stockVariable));
+            decimal price = ApplyPriceMultiplier(shop, "buy", item, ItemCost(item), currency);
+            offered.Add((new ShopOffer(offered.Count + 1, item, price, currency, Remaining: remaining), stockVariable));
         }
 
         return offered;
@@ -138,6 +139,23 @@ public sealed class Shop(CampaignRunner runner)
             "$.cost"));
     }
 
+    private decimal ApplyPriceMultiplier(Definition shop, string action, Definition item, decimal basePrice, Definition currency)
+    {
+        decimal? mult = Rules.Domains.Ask(
+            RustyTales.Sdk.RpgHooks.ShopPriceMultiplier,
+            new CampaignContext(runner, null, []),
+            new RustyTales.Sdk.ShopPriceMultiplierQuery(shop.QualifiedId, action, item.QualifiedId, basePrice, currency.QualifiedId))?.Multiplier;
+        if (mult is not decimal factor)
+        {
+            return basePrice;
+        }
+
+        decimal scaled = checked(basePrice * Math.Max(0m, factor));
+        return scaled == decimal.Truncate(scaled)
+            ? decimal.Truncate(scaled)
+            : Math.Round(scaled, 2, MidpointRounding.AwayFromZero);
+    }
+
     private List<(ShopOffer Offer, Held Held)> Carried()
     {
         Definition shop = Opened.Open!;
@@ -165,8 +183,9 @@ public sealed class Shop(CampaignRunner runner)
         {
             Definition item = held.Item;
             ItemCopy copy = held.Copy;
-            decimal price = CampaignRunner.Located(priceOwner, pricePath, () => checked(ItemCost(item) * fraction));
+            decimal basePrice = CampaignRunner.Located(priceOwner, pricePath, () => checked(ItemCost(item) * fraction));
             Definition currency = Rules.Reference(item, "$.currency");
+            decimal price = ApplyPriceMultiplier(shop, "sell", item, basePrice, currency);
             ShopOffer offer = new(
                 carried.Count + 1,
                 item,
@@ -524,6 +543,9 @@ public sealed class Shop(CampaignRunner runner)
             {
                 Rolls = dice.Rolls.Skip(before).ToList(),
             });
+            context.Raise(
+                RustyTales.Sdk.RpgHooks.ShopTheftResolved,
+                new RustyTales.Sdk.ShopTheftResolvedRaised(shop.QualifiedId, actor.Name, offer.Item.QualifiedId, offer.Price, true));
             facts.Add(Snapshot()!);
             return;
         }
@@ -532,6 +554,9 @@ public sealed class Shop(CampaignRunner runner)
         {
             Rolls = dice.Rolls.Skip(before).ToList(),
         });
+        context.Raise(
+            RustyTales.Sdk.RpgHooks.ShopTheftResolved,
+            new RustyTales.Sdk.ShopTheftResolvedRaised(shop.QualifiedId, actor.Name, offer.Item.QualifiedId, offer.Price, false));
         bool closeOnCaught = !theft.TryGetProperty("close_on_caught", out JsonElement closeEl) || closeEl.GetBoolean();
         if (closeOnCaught)
         {

@@ -219,6 +219,20 @@ public sealed class Advancement(CampaignRunner runner)
     /// </summary>
     internal void Award(Definition owner, string path, decimal amount, bool each, List<bool> standing, DiceRoller dice, List<PlayFact> facts)
     {
+        string source = owner.Type == DefinitionTypes.Event
+            && owner.Json.TryGetProperty("kind", out JsonElement kindEl)
+            && kindEl.ValueKind == JsonValueKind.String
+            ? kindEl.GetString()!
+            : owner.Type.Name;
+        decimal? xpMult = Rules.Domains.Ask(
+            RustyTales.Sdk.RpgHooks.ProgressionXpMultiplier,
+            new CampaignContext(runner, dice, facts),
+            new RustyTales.Sdk.ProgressionXpMultiplierQuery(source, amount, each))?.Multiplier;
+        if (xpMult is decimal factor)
+        {
+            amount = decimal.Floor(checked(amount * Math.Max(0m, factor)));
+        }
+
         string? to = Rules.Advancement?.Json.TryGetProperty("experience_to", out JsonElement split) == true ? split.GetString() : null;
         each = each || to == "each";
         bool toParty = to == "party";

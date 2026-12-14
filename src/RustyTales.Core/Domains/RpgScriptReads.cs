@@ -152,6 +152,8 @@ internal static class RpgScriptReads
 
     private static JsonNode ProjectParty(CampaignContext campaign)
     {
+        Evaluator evaluator = new(campaign.Rules, null);
+        List<Definition> derivedDefs = campaign.Rules.OfType(DefinitionTypes.Derived).OrderBy(d => d.Id, StringComparer.Ordinal).ToList();
         JsonArray members = [];
         for (int index = 0; index < campaign.Campaign.Party.Count; index++)
         {
@@ -169,6 +171,48 @@ internal static class RpgScriptReads
                 attrs[a.Key] = a.Value;
             }
 
+            JsonObject derived = [];
+            if (derivedDefs.Count > 0)
+            {
+                Creature creature = m.ToCreature();
+                foreach (Definition def in derivedDefs)
+                {
+                    try
+                    {
+                        Value val = evaluator.Stat(creature, def.Id);
+                        derived[def.Id] = val.Type switch
+                        {
+                            ExprType.Number => JsonValue.Create(val.Number),
+                            ExprType.Boolean => JsonValue.Create(val.Boolean),
+                            ExprType.Text => JsonValue.Create(val.Text),
+                            _ => null,
+                        };
+                    }
+                    catch (ExpressionException)
+                    {
+                        // Derived values that require combat-only context or dice are omitted from read-only projections.
+                    }
+                }
+            }
+
+            JsonObject skills = [];
+            foreach (KeyValuePair<string, RankedSkill> s in m.RankedSkills.OrderBy(e => e.Key, StringComparer.Ordinal))
+            {
+                skills[s.Key] = new JsonObject { ["level"] = s.Value.Level, ["tier"] = s.Value.Tier };
+            }
+
+            JsonArray classes = [];
+            foreach ((Definition cls, int clsLevel) in m.ClassLevels())
+            {
+                classes.Add(new JsonObject
+                {
+                    ["id"] = cls.QualifiedId,
+                    ["local_id"] = cls.Id,
+                    ["name"] = cls.Name,
+                    ["level"] = clsLevel,
+                });
+            }
+
             JsonObject bals = [];
             foreach (KeyValuePair<string, decimal> b in m.Balances.OrderBy(e => e.Key, StringComparer.Ordinal))
             {
@@ -179,12 +223,18 @@ internal static class RpgScriptReads
             {
                 ["index"] = index + 1,
                 ["name"] = m.Name,
+                ["class_id"] = m.Class?.QualifiedId,
+                ["class_text"] = m.ClassText,
+                ["classes"] = classes,
                 ["level"] = m.Level,
+                ["age"] = m.Age,
                 ["experience"] = m.Experience,
                 ["alive"] = !down,
                 ["down"] = down,
                 ["tracks"] = tracks,
                 ["attributes"] = attrs,
+                ["derived"] = derived,
+                ["skills"] = skills,
                 ["balances"] = bals,
                 ["conditions"] = new JsonArray(m.Conditions.Select(c => (JsonNode)c.QualifiedId).ToArray()),
                 ["spells"] = new JsonArray(m.Spells.Select(s => (JsonNode)s.QualifiedId).ToArray()),

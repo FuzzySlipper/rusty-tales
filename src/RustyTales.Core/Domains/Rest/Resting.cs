@@ -19,6 +19,7 @@ public sealed class Resting(CampaignRunner runner)
     {
         JsonElement json = evt.Json;
         facts.Add(new TextFact(json.GetProperty("text").GetString()!));
+        decimal elapsedDays = 0m;
         if (json.TryGetProperty("resting", out _))
         {
             Definition policy = Rules.Reference(evt, "$.resting");
@@ -36,17 +37,20 @@ public sealed class Resting(CampaignRunner runner)
                     runner.JumpDays(days, "rest", dice, facts, emitFact: false);
                     return true;
                 });
+                elapsedDays += days;
                 int before = dice.Rolls.Count;
                 bool interrupted = json.TryGetProperty("wandering", out _) && CampaignRunner.Located(evt, "$.wandering.when", () => runner.Evaluate(evt, "$.wandering.when", dice).Boolean);
                 facts.Add(new TextFact($"Rest period {period + 1}/{periods} ({policy.Json.GetProperty("unit").GetString()}); campaign time: {CampaignRunner.Fact(State.ElapsedDays)} days{(interrupted ? "; interrupted by a wandering encounter" : "")}.") { Rolls = dice.Rolls.Skip(before).ToList() });
                 if (interrupted)
                 {
+                    RaiseRestCompleted(elapsedDays, interrupted: true, dice, facts);
                     // Use the same campaign combat event and outcome chains; the rest's next is not taken.
                     return Rules.Reference(evt, "$.wandering.event");
                 }
 
                 if (TryRestAmbush(evt, dice, facts, out Definition? ambushNext))
                 {
+                    RaiseRestCompleted(elapsedDays, interrupted: true, dice, facts);
                     return ambushNext;
                 }
 
@@ -55,6 +59,7 @@ public sealed class Resting(CampaignRunner runner)
         }
         else if (TryRestAmbush(evt, dice, facts, out Definition? immediateAmbushNext))
         {
+            RaiseRestCompleted(elapsedDays, interrupted: true, dice, facts);
             return immediateAmbushNext;
         }
 
@@ -85,7 +90,15 @@ public sealed class Resting(CampaignRunner runner)
         }
 
         ClearRestConditions(facts);
+        RaiseRestCompleted(elapsedDays, interrupted: false, dice, facts);
         return runner.Chain.Next(evt, "$.next");
+    }
+
+    private void RaiseRestCompleted(decimal elapsedDays, bool interrupted, DiceRoller dice, List<PlayFact> facts)
+    {
+        new CampaignContext(runner, dice, facts).Raise(
+            RustyTales.Sdk.RpgHooks.RestCompleted,
+            new RustyTales.Sdk.RestCompletedRaised(State.Area.QualifiedId, elapsedDays * 24m, interrupted));
     }
 
     private void ClearRestConditions(List<PlayFact> facts)

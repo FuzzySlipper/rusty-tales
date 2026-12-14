@@ -123,6 +123,106 @@ public static class RpgHooks
         answer => new ShopTheftAnswer(answer?.Boolean),
         answerMayBeNull: true);
 
+    /// <summary>Raised after a shop theft attempt resolves (whether decided by shop.theft or theft.check).</summary>
+    public static EventPoint<ShopTheftResolvedRaised> ShopTheftResolved { get; } = new(
+        "shop.theft_resolved",
+        "Raised after a shop theft attempt resolves (whether decided by shop.theft or by the shop's declared theft.check). Use this to apply reputation penalties, fines, or guard alerts when caught without replacing the stealing check.",
+        [
+            new("shop", ExprType.Text, "The shop event (module:id).", "event"),
+            new("member", ExprType.Text, "The acting party member's name."),
+            new("item", ExprType.Text, "The target item (module:id).", "item"),
+            new("cost", ExprType.Number, "The target item's listed cost."),
+            new("succeeded", ExprType.Boolean, "True if the theft succeeded, false if caught."),
+        ],
+        raised =>
+        [
+            ("shop", ScriptArg.Of(raised.Shop)),
+            ("member", ScriptArg.Of(raised.Member)),
+            ("item", ScriptArg.Of(raised.Item)),
+            ("cost", ScriptArg.Of(raised.Cost)),
+            ("succeeded", ScriptArg.Of(raised.Succeeded)),
+        ]);
+
+    /// <summary>Asked when computing a shop's buy or sell price for an item; return a nonnegative multiplier or null for 1.0.</summary>
+    public static HookPoint<ShopPriceMultiplierQuery, MultiplierAnswer> ShopPriceMultiplier { get; } = new(
+        "shop.price_multiplier",
+        "Asked when computing a shop's buy or sell price for an item (read-only). Return a nonnegative multiplier (for example 0.85 for a 15% buy discount or 1.2 for a 20% sell bonus), or null/undefined to leave the base price unchanged.",
+        [
+            new("shop", ExprType.Text, "The shop event (module:id).", "event"),
+            new("action", ExprType.Text, "Price direction: \"buy\" (party buying from shop) or \"sell\" (party selling to shop)."),
+            new("item", ExprType.Text, "The item being priced (module:id).", "item"),
+            new("base_price", ExprType.Number, "The base price before the multiplier."),
+            new("currency", ExprType.Text, "The currency (module:id).", "currency"),
+        ],
+        query =>
+        [
+            ("shop", ScriptArg.Of(query.Shop)),
+            ("action", ScriptArg.Of(query.Action)),
+            ("item", ScriptArg.Of(query.Item)),
+            ("base_price", ScriptArg.Of(query.BasePrice)),
+            ("currency", ScriptArg.Of(query.Currency)),
+        ],
+        ExprType.Number,
+        answer => new MultiplierAnswer(answer?.Number),
+        readOnly: true,
+        answerMayBeNull: true);
+
+    /// <summary>Asked when currency is awarded from treasure, loot tables, corpses, pickups, or tactical spoils; return a nonnegative multiplier or null for 1.0.</summary>
+    public static HookPoint<LootCurrencyMultiplierQuery, MultiplierAnswer> LootCurrencyMultiplier { get; } = new(
+        "loot.currency_multiplier",
+        "Asked when currency is awarded from treasure, loot tables, corpses, pickups, or tactical spoils (read-only). Return a nonnegative multiplier (for example 1.2 for a +20% banker bonus), or null/undefined to leave the amount unchanged.",
+        [
+            new("source", ExprType.Text, "Origin of the currency award: \"treasure\", \"loot_table\", \"corpse\", \"pickup\", or \"tactics\"."),
+            new("currency", ExprType.Text, "The currency (module:id).", "currency"),
+            new("amount", ExprType.Number, "The base currency amount before the multiplier."),
+        ],
+        query =>
+        [
+            ("source", ScriptArg.Of(query.Source)),
+            ("currency", ScriptArg.Of(query.Currency)),
+            ("amount", ScriptArg.Of(query.Amount)),
+        ],
+        ExprType.Number,
+        answer => new MultiplierAnswer(answer?.Number),
+        readOnly: true,
+        answerMayBeNull: true);
+
+    /// <summary>Asked when experience is awarded to the party; return a nonnegative multiplier or null for 1.0.</summary>
+    public static HookPoint<ProgressionXpMultiplierQuery, MultiplierAnswer> ProgressionXpMultiplier { get; } = new(
+        "progression.xp_multiplier",
+        "Asked before experience is split and awarded to the party (read-only). Return a nonnegative multiplier (for example 1.15 for a +15% instructor bonus), or null/undefined to leave the XP award unchanged.",
+        [
+            new("source", ExprType.Text, "Origin of the XP award (for example \"experience\" or \"combat\")."),
+            new("amount", ExprType.Number, "The base XP amount before the multiplier."),
+            new("each", ExprType.Boolean, "True when each eligible member receives the full amount rather than splitting it."),
+        ],
+        query =>
+        [
+            ("source", ScriptArg.Of(query.Source)),
+            ("amount", ScriptArg.Of(query.Amount)),
+            ("each", ScriptArg.Of(query.Each)),
+        ],
+        ExprType.Number,
+        answer => new MultiplierAnswer(answer?.Number),
+        readOnly: true,
+        answerMayBeNull: true);
+
+    /// <summary>Raised after a rest event finishes or is interrupted by a wandering encounter or camp ambush.</summary>
+    public static EventPoint<RestCompletedRaised> RestCompleted { get; } = new(
+        "rest.completed",
+        "Raised after a rest event completes recovery (interrupted = false) or is cut short by a wandering encounter or camp ambush (interrupted = true).",
+        [
+            new("area", ExprType.Text, "The area where the party rested (module:id).", "area"),
+            new("hours", ExprType.Number, "Total game hours elapsed during the rest attempt (0 for immediate rest)."),
+            new("interrupted", ExprType.Boolean, "True if a wandering encounter or camp ambush interrupted the rest."),
+        ],
+        raised =>
+        [
+            ("area", ScriptArg.Of(raised.Area)),
+            ("hours", ScriptArg.Of(raised.Hours)),
+            ("interrupted", ScriptArg.Of(raised.Interrupted)),
+        ]);
+
     private static IReadOnlyList<ScriptField> RuleQuery(ScriptField own) =>
     [
         new("behavior", ExprType.Text, "The combat behavior (module:id).", "combat-behavior"),
@@ -184,3 +284,21 @@ public sealed record ShopTheftQuery(string Shop, string Member, string Item, dec
 
 /// <summary>Whether the theft succeeded (true), was caught (false), or fell back to the shop's check (null).</summary>
 public sealed record ShopTheftAnswer(bool? Succeeded);
+
+/// <summary>Raised after a shop theft attempt resolves.</summary>
+public sealed record ShopTheftResolvedRaised(string Shop, string Member, string Item, decimal Cost, bool Succeeded);
+
+/// <summary>Asked when computing a shop's buy or sell price for an item.</summary>
+public sealed record ShopPriceMultiplierQuery(string Shop, string Action, string Item, decimal BasePrice, string Currency);
+
+/// <summary>Asked when scaling currency awarded from loot.</summary>
+public sealed record LootCurrencyMultiplierQuery(string Source, string Currency, decimal Amount);
+
+/// <summary>Asked when scaling experience awarded to the party.</summary>
+public sealed record ProgressionXpMultiplierQuery(string Source, decimal Amount, bool Each);
+
+/// <summary>Optional nonnegative multiplier returned by an economy or progression hook (null keeps 1.0).</summary>
+public sealed record MultiplierAnswer(decimal? Multiplier);
+
+/// <summary>Raised when a rest event completes or is interrupted.</summary>
+public sealed record RestCompletedRaised(string Area, decimal Hours, bool Interrupted);
