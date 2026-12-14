@@ -4,7 +4,9 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
 using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
@@ -29,6 +31,17 @@ public sealed class FeaturesDomain : ITalesDomain
     /// <summary>The world features of a running campaign.</summary>
     public static FeatureState StateOf(DomainState state) => state.Get(Section);
 
+    /// <summary>Shared object schema for rewriting one map edge (by named edge/door ID or cell + facing).</summary>
+    public static ObjectKind EdgeRewriteFieldKind { get; } = new(
+    [
+        new("id", new TextKind(), false, "Optional named edge ID (from area.edges or area.doors). Mutually exclusive with at/facing."),
+        new("at", new ListKind(new IntegerKind(), 2), false, "Cell [x, y] of the edge to rewrite (required with facing when id is omitted)."),
+        new("facing", new EnumKind(Facings.Names), false, "Side of the cell (\"north\", \"east\", \"south\", or \"west\"; required with at when id is omitted)."),
+        new("edge", new EnumKind(EdgeNames.Names), false, "Target edge state (\"open\", \"wall\", \"door\", \"secret\", \"illusory\", \"one_way_north\", \"one_way_south\", \"one_way_east\", \"one_way_west\"). Required unless toggle is true."),
+        new("toggle", new BooleanKind(), false, "If true, toggles the edge between \"open\" and closed_edge (default \"wall\")."),
+        new("closed_edge", new EnumKind(EdgeNames.Names), false, "Optional non-open edge state used when toggle closes an open edge (defaults to \"wall\")."),
+    ]);
+
     /// <summary>The open event kind: unlocks and opens a named door in the current area.</summary>
     public static DefinitionType OpenEvent { get; } = new(
         "open",
@@ -42,11 +55,32 @@ public sealed class FeaturesDomain : ITalesDomain
         ],
         """{ "type": "event", "id": "open_gate", "kind": "open", "door": "gate", "next": "through" }""");
 
+    /// <summary>The set_walls event kind: rewrites map edges or cells in an edge-wall or tilemap area at runtime.</summary>
+    public static DefinitionType SetWallsEvent { get; } = new(
+        "set_walls",
+        "Directly rewrites one or more edges (by named edge/door ID or [x, y] + facing) and/or opens/closes cells in an edge-wall or tilemap area, persisting the change across saves and automatically updating collision, sight, automap and 3D/2D rendering.",
+        [
+            new("area", new ReferenceKind("area"), false, "Target area (defaults to the party's current area)."),
+            new("edges", new ListKind(EdgeRewriteFieldKind), false, "List of map edges to open, close, toggle, or set to a specific edge kind."),
+            new("open_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] to open (in edge-wall areas, opens interior edges of the cell; in tilemap areas, makes the cell passable)."),
+            new("close_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] to close (in edge-wall areas, seals the cell with walls; in tilemap areas, makes the cell impassable)."),
+            new("toggle_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] to toggle between open and closed."),
+            new("set", new MapKind(new ReferenceKind("variable"), new ExpressionKind(null, Roots.Campaign | Roots.Area)), false, "Optional campaign or area variables (switch state) to set alongside the wall rewrite."),
+            new("text", new TextKind(), false, "Optional narration emitted when the rewrite runs."),
+            EventTypes.Next,
+            EventTypes.Picture,
+            EventTypes.Sound,
+            EventTypes.Music,
+        ],
+        """{ "type": "event", "id": "clear_rubble", "kind": "set_walls", "edges": [{ "id": "rubble_wall", "edge": "open" }], "text": "The rubble collapses into a clear passage." }""");
+
     public void Register(DomainRegistration domain)
     {
         domain.Kind(new DefinitionKind("event", OpenEvent, OpenByEvent));
+        domain.Kind(new DefinitionKind("event", SetWallsEvent, RunSetWalls));
         domain.StateSection(Section);
         domain.SetCheck("area.features", FeatureChecks.Check);
+        domain.SetCheck("event.set_walls", CheckSetWalls);
         foreach (ICommand command in FeatureCommands.All)
         {
             domain.Command(command);
@@ -54,6 +88,7 @@ public sealed class FeaturesDomain : ITalesDomain
 
         domain.Fact("search", "A search of one wall for a secret door, and whether it was found.");
         domain.Fact("door", "A door opened, or an attempt to open, pick or force one that failed.");
+        domain.Fact("walls_changed", "Map edges or cells rewritten at runtime by set_walls.");
     }
 
     private static IDefinition? OpenByEvent(DomainContext context, IDefinition evt)
@@ -62,6 +97,175 @@ public sealed class FeaturesDomain : ITalesDomain
         Definition open = (Definition)evt;
         campaign.Runner.Doors.OpenByEvent(open, open.Json.GetProperty("door").GetString()!, campaign.FactSink);
         return campaign.Next(open, "$.next");
+    }
+
+    private static IDefinition? RunSetWalls(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition rewrite = (Definition)evt;
+        Definition area = rewrite.Json.TryGetProperty("area", out _)
+            ? campaign.Rules.Reference(rewrite, "$.area")
+            : campaign.Campaign.Area;
+
+        int edgesChanged = 0;
+        if (rewrite.Json.TryGetProperty("edges", out JsonElement edges))
+        {
+            edgesChanged = campaign.Runner.Puzzles.ApplyEdgeRewrites(area, edges, rewrite, "$.edges");
+        }
+
+        int cellsChanged = campaign.Runner.Puzzles.ApplyTriggerCellChanges(area, rewrite.Json);
+
+        if (rewrite.Json.TryGetProperty("set", out JsonElement setMap))
+        {
+            foreach (JsonProperty prop in setMap.EnumerateObject())
+            {
+                string valuePath = $"$.set.{prop.Name}";
+                Definition variable = campaign.Rules.Reference(rewrite, valuePath);
+                Kernel.Expressions.Value value = campaign.Runner.Evaluate(rewrite, valuePath, context.Dice);
+                bool areaScoped = variable.Json.TryGetProperty("scope", out JsonElement scope) && scope.GetString() == "area";
+                if (areaScoped)
+                {
+                    campaign.Campaign.ValuesFor(area)[variable.Id] = value;
+                }
+                else
+                {
+                    campaign.Campaign.Variables[variable.Id] = value;
+                }
+
+                campaign.FactSink.Add(new VariableFact(variable.Id, value));
+            }
+        }
+
+        if (rewrite.Json.TryGetProperty("text", out JsonElement textEl) && !string.IsNullOrEmpty(textEl.GetString()))
+        {
+            campaign.FactSink.Add(new TextFact(textEl.GetString()!));
+        }
+
+        if (edgesChanged > 0 || cellsChanged > 0)
+        {
+            campaign.FactSink.Add(new WallsChangedFact(area.QualifiedId, edgesChanged, cellsChanged));
+        }
+
+        return campaign.Next(rewrite, "$.next");
+    }
+
+    private static void CheckSetWalls(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
+    {
+        RuleSet rules = CampaignContext.RulesOf(definitions);
+        foreach (Definition definition in rules.OfType(DefinitionTypes.Event).Where(evt => evt.Json.GetProperty("kind").GetString() == SetWallsEvent.Name))
+        {
+            void Error(string path, string message)
+            {
+                (string module, string file, string jsonPath) = definition.DiagnosticLocation(path);
+                report(new ModuleDiagnostic("event.set_walls", message, module, file, jsonPath));
+            }
+
+            JsonElement json = definition.Json;
+            bool hasEdges = json.TryGetProperty("edges", out JsonElement edges) && edges.GetArrayLength() > 0;
+            bool hasOpen = json.TryGetProperty("open_cells", out JsonElement openCells) && openCells.GetArrayLength() > 0;
+            bool hasClose = json.TryGetProperty("close_cells", out JsonElement closeCells) && closeCells.GetArrayLength() > 0;
+            bool hasToggle = json.TryGetProperty("toggle_cells", out JsonElement toggleCells) && toggleCells.GetArrayLength() > 0;
+            if (!hasEdges && !hasOpen && !hasClose && !hasToggle)
+            {
+                Error("$", "A set_walls event needs at least one entry in \"edges\", \"open_cells\", \"close_cells\", or \"toggle_cells\".");
+                continue;
+            }
+
+            Definition? targetArea = json.TryGetProperty("area", out _) ? rules.TryReference(definition, "$.area") : null;
+            AreaMap? areaMap = targetArea is not null ? AutoTiler.MapOf(rules, targetArea) : null;
+
+            if (json.TryGetProperty("edges", out JsonElement edgesEl))
+            {
+                ValidateEdgeRewriteList(edgesEl, "$.edges", targetArea, areaMap, Error);
+            }
+
+            if (areaMap is not null)
+            {
+                CheckCellList(json, "open_cells", areaMap, Error);
+                CheckCellList(json, "close_cells", areaMap, Error);
+                CheckCellList(json, "toggle_cells", areaMap, Error);
+            }
+        }
+    }
+
+    internal static void ValidateEdgeRewriteList(
+        JsonElement list,
+        string basePath,
+        Definition? area,
+        AreaMap? map,
+        Action<string, string> error)
+    {
+        int index = 0;
+        foreach (JsonElement entry in list.EnumerateArray())
+        {
+            string entryPath = $"{basePath}[{index}]";
+            bool hasId = entry.TryGetProperty("id", out JsonElement idEl) && !string.IsNullOrWhiteSpace(idEl.GetString());
+            bool hasAt = entry.TryGetProperty("at", out JsonElement atEl);
+            bool hasFacing = entry.TryGetProperty("facing", out JsonElement facingEl);
+            if (hasId && (hasAt || hasFacing))
+            {
+                error(entryPath, "Specify either \"id\" or \"at\" + \"facing\", not both.");
+            }
+            else if (!hasId && (!hasAt || !hasFacing))
+            {
+                error(entryPath, "An edge rewrite needs either \"id\" (a named edge or door) or both \"at\" and \"facing\".");
+            }
+
+            bool hasEdge = entry.TryGetProperty("edge", out _);
+            bool toggle = entry.TryGetProperty("toggle", out JsonElement toggleEl) && toggleEl.GetBoolean();
+            if (!hasEdge && !toggle)
+            {
+                error(entryPath, "An edge rewrite needs \"edge\" or \"toggle\": true.");
+            }
+
+            if (area is not null && map is not null)
+            {
+                if (hasId)
+                {
+                    string edgeId = idEl.GetString()!;
+                    if (GridExploration.FindNamedEdge(area, edgeId) is null)
+                    {
+                        error($"{entryPath}.id", $"Area '{area.Id}' has no named edge or door '{edgeId}'. Declare it in \"edges\" or \"doors\".");
+                    }
+                }
+                else if (hasAt && hasFacing)
+                {
+                    int x = atEl[0].GetInt32();
+                    int y = atEl[1].GetInt32();
+                    if (!map.Contains(x, y))
+                    {
+                        error($"{entryPath}.at", $"Cell [{x}, {y}] is outside area '{area.Id}' ({map.Width}×{map.Height}).");
+                    }
+                    else if (Facings.TryParse(facingEl.GetString()!, out Facing facing) && !map.ContainsEdge(x, y, facing))
+                    {
+                        error($"{entryPath}.facing", $"Edge [{x}, {y}] {facingEl.GetString()} is outside area '{area.Id}'.");
+                    }
+                }
+            }
+
+            index++;
+        }
+    }
+
+    private static void CheckCellList(JsonElement json, string field, AreaMap map, Action<string, string> error)
+    {
+        if (!json.TryGetProperty(field, out JsonElement cells))
+        {
+            return;
+        }
+
+        int i = 0;
+        foreach (JsonElement cell in cells.EnumerateArray())
+        {
+            int x = cell[0].GetInt32();
+            int y = cell[1].GetInt32();
+            if (!map.Contains(x, y))
+            {
+                error($"$.{field}[{i}]", $"Cell [{x}, {y}] is outside the target area ({map.Width}×{map.Height}).");
+            }
+
+            i++;
+        }
     }
 }
 
@@ -180,6 +384,9 @@ public sealed class FeatureState
     /// <summary>Doors explicitly unlocked by spells/operations without opening, as canonical edge keys.</summary>
     public HashSet<string> UnlockedDoors { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Runtime edge-wall rewrites applied by <c>set_walls</c> events or triggers, keyed by canonical edge key "module:area|x,y,facing".</summary>
+    public Dictionary<string, Edge> EdgeOverrides { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Runtime trap state on doors, keyed by canonical edge key.</summary>
     public Dictionary<string, WorldTrapState> DoorTraps { get; } = new(StringComparer.Ordinal);
 
@@ -279,7 +486,7 @@ public sealed class FeatureState
 public sealed class FeaturesSection : StateSection<FeatureState>
 {
     private static readonly string[] Fields =
-        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "door_traps", "object_states", "actor_taken_items", "pressed_triggers", "opened_cells", "closed_cells", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
+        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "object_states", "actor_taken_items", "pressed_triggers", "opened_cells", "closed_cells", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
 
     public override string Id => "features";
 
@@ -294,6 +501,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         WriteKeys(writer, "opened_doors", state.OpenedDoors);
         WriteKeys(writer, "locked_doors", state.LockedDoors);
         WriteKeys(writer, "unlocked_doors", state.UnlockedDoors);
+        WriteEdgeOverrides(writer, state.EdgeOverrides);
         WriteDoorTraps(writer, state.DoorTraps);
         WriteObjectStates(writer, state.ObjectStates);
         WriteKeys(writer, "actor_taken_items", state.ActorTakenItems);
@@ -389,6 +597,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         ReadEdges(json, "opened_doors", Edge.Door, state.OpenedDoors, rules, context);
         ReadEdges(json, "locked_doors", Edge.Door, state.LockedDoors, rules, context);
         ReadEdges(json, "unlocked_doors", Edge.Door, state.UnlockedDoors, rules, context);
+        ReadEdgeOverrides(json, state.EdgeOverrides, rules, context);
         ReadDoorTraps(json, state.DoorTraps, context);
         ReadObjectStates(json, state.ObjectStates, context);
         ReadKeys(json, "actor_taken_items", rules, state.ActorTakenItems, context);
@@ -775,6 +984,71 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         state.RemoteView = new RemoteViewState(areaId, xEl.GetInt32(), yEl.GetInt32(), facing, maxRange, expStep, expMs, movesLeft);
     }
 
+    private static void WriteEdgeOverrides(Utf8JsonWriter writer, Dictionary<string, Edge> overrides)
+    {
+        if (overrides.Count == 0)
+        {
+            return;
+        }
+
+        writer.WriteStartObject("edge_overrides");
+        foreach ((string key, Edge edge) in overrides.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+        {
+            writer.WriteString(key, EdgeNames.Name(edge));
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void ReadEdgeOverrides(JsonElement json, Dictionary<string, Edge> destination, RuleSet rules, StateReadContext context)
+    {
+        if (!json.TryGetProperty("edge_overrides", out JsonElement entries))
+        {
+            return;
+        }
+
+        if (entries.ValueKind != JsonValueKind.Object)
+        {
+            context.Dropped("$.edge_overrides", "edge_overrides must be an object mapping canonical edge keys to edge names.");
+            return;
+        }
+
+        foreach (JsonProperty entry in entries.EnumerateObject())
+        {
+            string at = $"$.edge_overrides.{entry.Name}";
+            string key = entry.Name;
+            int separator = key.IndexOf('|');
+            if (separator <= 0 || separator == key.Length - 1 || key.IndexOf('|', separator + 1) >= 0
+                || !AreaEdge.TryParse(key[(separator + 1)..], out AreaEdge parsed))
+            {
+                context.Dropped(at, "An edge_overrides key must be '<area qualified ID>|<x>,<y>,<facing>'; facing is north, east, south or west.");
+                continue;
+            }
+
+            if (entry.Value.ValueKind != JsonValueKind.String || !EdgeNames.TryParse(entry.Value.GetString(), out Edge edgeValue))
+            {
+                context.Dropped(at, $"edge_overrides value must be one of: {string.Join(", ", EdgeNames.Names)}.");
+                continue;
+            }
+
+            if (rules.Find(DefinitionTypes.Area, key[..separator], out string? problem) is not Definition area)
+            {
+                context.Dropped(at, problem!);
+                continue;
+            }
+
+            AreaMap map = AutoTiler.MapOf(rules, area);
+            AreaEdge canonical = parsed.Canonical;
+            if (!map.ContainsEdge(canonical.X, canonical.Y, canonical.Facing))
+            {
+                context.Dropped(at, $"{canonical.Key} is outside {area.QualifiedId}.");
+                continue;
+            }
+
+            destination[$"{area.QualifiedId}|{canonical.Key}"] = edgeValue;
+        }
+    }
+
     private static void WriteKeys(Utf8JsonWriter writer, string name, HashSet<string> keys)
     {
         if (keys.Count == 0)
@@ -949,6 +1223,30 @@ public sealed record DoorFact(Facing Direction, string Method, bool Opened) : Pl
     public override string Describe() => Opened
         ? $"The party opens the door {Facings.Name(Direction)} ({Method})."
         : $"The party fails to {Method} the door {Facings.Name(Direction)}.";
+}
+
+/// <summary>Map edges or cells rewritten at runtime by <c>set_walls</c>.</summary>
+public sealed record WallsChangedFact(string AreaId, int EdgesChanged, int CellsChanged) : PlayFact
+{
+    public override string Kind => "walls_changed";
+
+    public override string Describe()
+    {
+        List<string> parts = [];
+        if (EdgesChanged > 0)
+        {
+            parts.Add(EdgesChanged == 1 ? "1 wall edge" : $"{EdgesChanged} wall edges");
+        }
+
+        if (CellsChanged > 0)
+        {
+            parts.Add(CellsChanged == 1 ? "1 cell" : $"{CellsChanged} cells");
+        }
+
+        return parts.Count == 0
+            ? "The walls remain unchanged."
+            : $"The stonework shifts ({string.Join(" and ", parts)} changed).";
+    }
 }
 
 /// <summary>The media an event brings: a picture shown, a sound played once, music that loops from now on.</summary>

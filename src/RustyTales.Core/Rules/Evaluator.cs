@@ -54,7 +54,8 @@ public sealed record Scope(
     IEnumerable<Creature>? PartyMembers = null,
     Kernel.Generation.GenScope? Gen = null,
     HitLocationResult? Hit = null,
-    Characters.RankedSkill? Skill = null);
+    Characters.RankedSkill? Skill = null,
+    Func<string, Campaigns.Edge?>? AreaEdge = null);
 
 /// <summary>
 /// Evaluates checked expressions against creatures. Dice need a
@@ -636,6 +637,14 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
 
             if (path.Root == "area")
             {
+                if (path.Key is string edgeKey && path.Name is "edge" or "edge_open")
+                {
+                    Campaigns.Edge? edge = scope.AreaEdge?.Invoke(edgeKey);
+                    return path.Name == "edge_open"
+                        ? Value.Of(edge == Campaigns.Edge.Open)
+                        : Value.Of(edge is Campaigns.Edge found ? Campaigns.EdgeNames.Name(found) : "");
+                }
+
                 string varName = path.Key ?? path.Name;
                 return scope.AreaVariables is not null && scope.AreaVariables.TryGetValue(varName, out Value variable)
                     ? variable

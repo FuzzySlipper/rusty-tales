@@ -232,9 +232,10 @@ public static partial class DefinitionTypes
     [
         new("text", new TextKind(), false, "Optional narration emitted when weight is removed from a weighted pressure plate."),
         new("close", new TextKind(), false, "Optional area door ID to re-close when weight is removed (when omitted, any door opened by the trigger re-closes automatically)."),
-        new("open_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] in this area to open when weight is removed."),
-        new("close_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] in this area to close when weight is removed."),
+        new("open_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] in this area to open when weight is removed (works in both edge-wall and tilemap areas)."),
+        new("close_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] in this area to close when weight is removed (works in both edge-wall and tilemap areas)."),
         new("toggle_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] in this area to toggle when weight is removed."),
+        new("set_walls", new ListKind(Domains.FeaturesDomain.EdgeRewriteFieldKind), false, "Optional map edges to rewrite (by named edge/door ID or [x, y] + facing) when weight is removed."),
         new("set", new MapKind(new ReferenceKind("variable"), new ExpressionKind(null, Roots.Campaign | Roots.Area)), false, "Optional campaign or area variables to set when weight is removed."),
         new("event", new ReferenceKind("event"), false, "Optional event (or lowered scene) to run when weight is removed."),
     ]);
@@ -244,7 +245,9 @@ public static partial class DefinitionTypes
         new("text", new TextKind(), false, "Optional narration emitted when this outcome runs."),
         new("set", new MapKind(new ReferenceKind("variable"), new ExpressionKind(null, Roots.Campaign | Roots.Area)), false, "Optional campaign or area variables to set."),
         new("open", new TextKind(), false, "Optional area door ID to unlock and open."),
-        new("open_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional wall/barrier cells [x, y] in this area to open (make passable)."),
+        new("open_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional wall/barrier cells [x, y] in this area to open (works in both edge-wall and tilemap areas)."),
+        new("close_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] in this area to close (works in both edge-wall and tilemap areas)."),
+        new("set_walls", new ListKind(Domains.FeaturesDomain.EdgeRewriteFieldKind), false, "Optional map edges to rewrite (by named edge/door ID or [x, y] + facing)."),
         new("give", new ReferenceKind("item"), false, "Optional item to grant to the party."),
         new("give_count", new IntegerKind(), false, "Number of copies of give to grant (>= 1, defaults to 1)."),
         new("take", new ReferenceKind("item"), false, "Optional item to take from the party."),
@@ -289,6 +292,8 @@ public static partial class DefinitionTypes
             new("set", new MapKind(new ReferenceKind("variable"), new ExpressionKind(null, Roots.Campaign | Roots.Area)), false, "Optional campaign or area variables to set (when check is omitted)."),
             new("open", new TextKind(), false, "Optional area door ID to unlock and open (when check is omitted)."),
             new("open_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional wall/barrier cells [x, y] to open (when check is omitted)."),
+            new("close_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] to close (when check is omitted)."),
+            new("set_walls", new ListKind(Domains.FeaturesDomain.EdgeRewriteFieldKind), false, "Optional map edges to rewrite (by named edge/door ID or [x, y] + facing, when check is omitted)."),
             new("give", new ReferenceKind("item"), false, "Optional item to grant to the party (when check is omitted)."),
             new("give_count", new IntegerKind(), false, "Number of copies of give to grant (>= 1, defaults to 1)."),
             new("take", new ReferenceKind("item"), false, "Optional item to take from the party (when check is omitted)."),
@@ -313,9 +318,10 @@ public static partial class DefinitionTypes
         new("once", new BooleanKind(), false, "If true (the default for non-weighted triggers), activates only once."),
         new("text", new TextKind(), false, "Optional narration emitted when the trigger activates."),
         new("open", new TextKind(), false, "Optional area door ID to unlock and open when activated."),
-        new("open_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional wall/barrier cells [x, y] in this area to open (make passable) when activated."),
-        new("close_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] in this area to close (restore barrier/impassable state) when activated."),
+        new("open_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional wall/barrier cells [x, y] in this area to open when activated (works in both edge-wall and tilemap areas)."),
+        new("close_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] in this area to close when activated (works in both edge-wall and tilemap areas)."),
         new("toggle_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] in this area to toggle between open and closed when activated."),
+        new("set_walls", new ListKind(Domains.FeaturesDomain.EdgeRewriteFieldKind), false, "Optional map edges to rewrite directly (by named edge/door ID or [x, y] + facing) when activated."),
         new("set", new MapKind(new ReferenceKind("variable"), new ExpressionKind(null, Roots.Campaign | Roots.Area)), false, "Optional campaign or area variables to set when activated."),
         new("event", new ReferenceKind("event"), false, "Optional event (or lowered scene) to run when activated."),
         new("on_release", AreaTriggerReleaseFieldKind, false, "Optional effects run when weight is removed from a weight_triggered pressure plate (if omitted, doors/cells opened by the plate revert automatically)."),
@@ -763,6 +769,12 @@ public static partial class DefinitionTypes
                     new("disarm_dc", new IntegerKind(), false, "Optional disarm difficulty hint."),
                 ]), false, "Optional initial trap armed on this door."),
             ])), false, "Locked door declarations. Each one names a DD map edge and at least one key, pick, force or event mechanism when locked."),
+            new("edges", new ListKind(new ObjectKind(
+            [
+                new("id", new TextKind(), true, "Unique edge ID within this area, referenced by set_walls and area.edge.<id> / area.edge_open.<id> expressions."),
+                new("at", new ListKind(new IntegerKind(), 2), true, "[x, y] of the cell whose side is named."),
+                new("facing", new EnumKind(["north", "east", "south", "west"]), true, "The cell side being named."),
+            ])), false, "Named map edges in this area (for example retractable walls, portcullises, or rubble barriers rewritten by set_walls and queried via area.edge.<id> / area.edge_open.<id>)."),
             new("entries", new MapKind(new TextKind(), new ObjectKind(
             [
                 new("at", new ListKind(new IntegerKind(), 2), true, "[x, y] of the cell."),

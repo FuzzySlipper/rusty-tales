@@ -30,6 +30,60 @@ public enum Edge : byte
     OneWayWest,
 }
 
+/// <summary>Canonical string names for <see cref="Edge"/> values used in JSON definitions, expressions, and saves.</summary>
+public static class EdgeNames
+{
+    public static IReadOnlyList<string> Names { get; } =
+    [
+        "open",
+        "wall",
+        "door",
+        "secret",
+        "illusory",
+        "one_way_north",
+        "one_way_south",
+        "one_way_east",
+        "one_way_west",
+    ];
+
+    public static string Name(Edge edge) => edge switch
+    {
+        Edge.Open => "open",
+        Edge.Wall => "wall",
+        Edge.Door => "door",
+        Edge.Secret => "secret",
+        Edge.Illusory => "illusory",
+        Edge.OneWayNorth => "one_way_north",
+        Edge.OneWaySouth => "one_way_south",
+        Edge.OneWayEast => "one_way_east",
+        Edge.OneWayWest => "one_way_west",
+        _ => "wall",
+    };
+
+    public static bool TryParse(string? text, out Edge edge)
+    {
+        edge = Edge.Wall;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        switch (text.Trim().ToLowerInvariant())
+        {
+            case "open": edge = Edge.Open; return true;
+            case "wall": edge = Edge.Wall; return true;
+            case "door": edge = Edge.Door; return true;
+            case "secret": edge = Edge.Secret; return true;
+            case "illusory": edge = Edge.Illusory; return true;
+            case "one_way_north": edge = Edge.OneWayNorth; return true;
+            case "one_way_south": edge = Edge.OneWaySouth; return true;
+            case "one_way_east": edge = Edge.OneWayEast; return true;
+            case "one_way_west": edge = Edge.OneWayWest; return true;
+            default: return false;
+        }
+    }
+}
+
 public enum Facing
 {
     North,

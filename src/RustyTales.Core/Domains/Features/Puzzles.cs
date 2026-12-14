@@ -6,6 +6,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 
 namespace RustyTales.Core.Domains;
@@ -593,7 +594,7 @@ public sealed class Puzzles(CampaignRunner runner)
     {
         bool hasRelease = trigger.TryGetProperty("on_release", out JsonElement onRelease);
         bool releaseHandledDoor = hasRelease && onRelease.TryGetProperty("close", out _);
-        bool releaseHandledCells = hasRelease && (onRelease.TryGetProperty("open_cells", out _) || onRelease.TryGetProperty("close_cells", out _) || onRelease.TryGetProperty("toggle_cells", out _));
+        bool releaseHandledCells = hasRelease && (onRelease.TryGetProperty("open_cells", out _) || onRelease.TryGetProperty("close_cells", out _) || onRelease.TryGetProperty("toggle_cells", out _) || onRelease.TryGetProperty("set_walls", out _));
 
         if (hasRelease && onRelease.TryGetProperty("text", out JsonElement textEl))
         {
@@ -631,6 +632,11 @@ public sealed class Puzzles(CampaignRunner runner)
                     OpenCellOverride(area, cell[0].GetInt32(), cell[1].GetInt32());
                 }
             }
+
+            if (trigger.TryGetProperty("set_walls", out JsonElement pushedWalls))
+            {
+                ReverseEdgeRewrites(area, pushedWalls);
+            }
         }
 
         if (hasRelease && onRelease.TryGetProperty("set", out JsonElement releaseSet))
@@ -667,23 +673,138 @@ public sealed class Puzzles(CampaignRunner runner)
         State.OpenedCells.Add(cellKey);
     }
 
-    private void CloseCellOverride(Definition area, int cx, int cy)
+    internal void CloseCellOverride(Definition area, int cx, int cy)
     {
         string cellKey = State.CellKey(area, cx, cy);
         State.OpenedCells.Remove(cellKey);
-        if (runner.Grid.IsTilemapCellConditional(area, cx, cy) || runner.Grid.IsTilemapCellPassableWithoutOverrides(area, cx, cy))
+        if (area.Json.TryGetProperty("map", out _)
+            || runner.Grid.IsTilemapCellConditional(area, cx, cy)
+            || runner.Grid.IsTilemapCellPassableWithoutOverrides(area, cx, cy))
         {
             State.ClosedCells.Add(cellKey);
         }
     }
 
-    internal void ApplyTriggerCellChanges(Definition area, JsonElement container)
+    internal void SetEdgeOverride(Definition area, AreaEdge edge, Edge target)
     {
+        string key = State.EdgeKey(area, edge);
+        State.EdgeOverrides[key] = target;
+        State.OpenedDoors.Remove(key);
+        State.FoundSecrets.Remove(key);
+        State.FoundIllusions.Remove(key);
+        State.Features.LockedDoors.Remove(key);
+        State.Features.UnlockedDoors.Remove(key);
+    }
+
+    internal int ApplyEdgeRewrites(Definition area, JsonElement entries, Definition owner, string basePath)
+    {
+        AreaMap map = runner.Grid.Map(area);
+        int changed = 0;
+        int index = 0;
+        foreach (JsonElement entry in entries.EnumerateArray())
+        {
+            AreaEdge? resolved = ResolveRewriteEdge(area, entry, owner, $"{basePath}[{index}]");
+            index++;
+            if (resolved is not AreaEdge edge || !map.Contains(edge.X, edge.Y) || !map.ContainsEdge(edge.X, edge.Y, edge.Facing))
+            {
+                continue;
+            }
+
+            Edge target;
+            if (entry.TryGetProperty("toggle", out JsonElement toggleEl) && toggleEl.GetBoolean())
+            {
+                Edge current = runner.Grid.EdgeFor(area, map, edge.X, edge.Y, edge.Facing);
+                Edge closedEdge = entry.TryGetProperty("closed_edge", out JsonElement closedEl) && EdgeNames.TryParse(closedEl.GetString(), out Edge parsedClosed)
+                    ? parsedClosed
+                    : Edge.Wall;
+                target = current == Edge.Open ? closedEdge : Edge.Open;
+            }
+            else if (entry.TryGetProperty("edge", out JsonElement edgeEl) && EdgeNames.TryParse(edgeEl.GetString(), out Edge parsed))
+            {
+                target = parsed;
+            }
+            else
+            {
+                continue;
+            }
+
+            SetEdgeOverride(area, edge, target);
+            changed++;
+        }
+
+        return changed;
+    }
+
+    private void ReverseEdgeRewrites(Definition area, JsonElement entries)
+    {
+        AreaMap map = runner.Grid.Map(area);
+        foreach (JsonElement entry in entries.EnumerateArray())
+        {
+            AreaEdge? resolved = TryResolveRewriteEdge(area, entry);
+            if (resolved is not AreaEdge edge || !map.Contains(edge.X, edge.Y) || !map.ContainsEdge(edge.X, edge.Y, edge.Facing))
+            {
+                continue;
+            }
+
+            if (entry.TryGetProperty("toggle", out JsonElement toggleEl) && toggleEl.GetBoolean())
+            {
+                Edge current = runner.Grid.EdgeFor(area, map, edge.X, edge.Y, edge.Facing);
+                Edge closedEdge = entry.TryGetProperty("closed_edge", out JsonElement closedEl) && EdgeNames.TryParse(closedEl.GetString(), out Edge parsedClosed)
+                    ? parsedClosed
+                    : Edge.Wall;
+                SetEdgeOverride(area, edge, current == Edge.Open ? closedEdge : Edge.Open);
+            }
+            else if (entry.TryGetProperty("edge", out JsonElement edgeEl) && EdgeNames.TryParse(edgeEl.GetString(), out Edge pushed))
+            {
+                Edge reversed = pushed == Edge.Open ? map.EdgeOf(edge.X, edge.Y, edge.Facing) : Edge.Open;
+                SetEdgeOverride(area, edge, reversed);
+            }
+        }
+    }
+
+    private static AreaEdge? ResolveRewriteEdge(Definition area, JsonElement entry, Definition owner, string path)
+    {
+        if (entry.TryGetProperty("id", out JsonElement idEl) && !string.IsNullOrWhiteSpace(idEl.GetString()))
+        {
+            string id = idEl.GetString()!;
+            return GridExploration.FindNamedEdge(area, id)
+                ?? throw new RuleFailure(new ModuleDiagnostic("event.set_walls", $"Area {area.QualifiedId} has no named edge or door '{id}'.", owner.Module, owner.File, $"{path}.id"));
+        }
+
+        return TryResolveRewriteEdge(area, entry);
+    }
+
+    private static AreaEdge? TryResolveRewriteEdge(Definition area, JsonElement entry)
+    {
+        if (entry.TryGetProperty("id", out JsonElement idEl) && !string.IsNullOrWhiteSpace(idEl.GetString()))
+        {
+            return GridExploration.FindNamedEdge(area, idEl.GetString()!);
+        }
+
+        if (entry.TryGetProperty("at", out JsonElement atEl)
+            && entry.TryGetProperty("facing", out JsonElement facingEl)
+            && Facings.TryParse(facingEl.GetString()!, out Facing facing))
+        {
+            return new AreaEdge(atEl[0].GetInt32(), atEl[1].GetInt32(), facing);
+        }
+
+        return null;
+    }
+
+    internal int ApplyTriggerCellChanges(Definition area, JsonElement container)
+    {
+        int cellsChanged = 0;
+        if (container.TryGetProperty("set_walls", out JsonElement setWalls))
+        {
+            ApplyEdgeRewrites(area, setWalls, area, "$.set_walls");
+        }
+
         if (container.TryGetProperty("open_cells", out JsonElement openCells))
         {
             foreach (JsonElement cell in openCells.EnumerateArray())
             {
                 OpenCellOverride(area, cell[0].GetInt32(), cell[1].GetInt32());
+                cellsChanged++;
             }
         }
 
@@ -692,21 +813,42 @@ public sealed class Puzzles(CampaignRunner runner)
             foreach (JsonElement cell in closeCells.EnumerateArray())
             {
                 CloseCellOverride(area, cell[0].GetInt32(), cell[1].GetInt32());
+                cellsChanged++;
             }
         }
 
         if (container.TryGetProperty("toggle_cells", out JsonElement toggleCells))
         {
+            bool isEdgeWallMap = area.Json.TryGetProperty("map", out _);
+            AreaMap map = runner.Grid.Map(area);
             foreach (JsonElement cell in toggleCells.EnumerateArray())
             {
                 int cx = cell[0].GetInt32();
                 int cy = cell[1].GetInt32();
                 string cellKey = State.CellKey(area, cx, cy);
+                if (isEdgeWallMap)
+                {
+                    bool defaultOpen = HasAnyNonWallInteriorEdge(map, cx, cy);
+                    bool currentlyOpen = !State.ClosedCells.Contains(cellKey)
+                        && (State.OpenedCells.Contains(cellKey) || defaultOpen);
+                    if (currentlyOpen)
+                    {
+                        CloseCellOverride(area, cx, cy);
+                    }
+                    else
+                    {
+                        OpenCellOverride(area, cx, cy);
+                    }
+
+                    cellsChanged++;
+                    continue;
+                }
+
                 bool conditional = runner.Grid.IsTilemapCellConditional(area, cx, cy);
                 bool defaultPassable = runner.Grid.IsTilemapCellPassableWithoutOverrides(area, cx, cy);
-                bool currentlyOpen = !State.ClosedCells.Contains(cellKey)
+                bool openNow = !State.ClosedCells.Contains(cellKey)
                     && (State.OpenedCells.Contains(cellKey) || defaultPassable);
-                if (currentlyOpen)
+                if (openNow)
                 {
                     State.OpenedCells.Remove(cellKey);
                     if (conditional || defaultPassable)
@@ -722,8 +864,26 @@ public sealed class Puzzles(CampaignRunner runner)
                         State.OpenedCells.Add(cellKey);
                     }
                 }
+
+                cellsChanged++;
             }
         }
+
+        return cellsChanged;
+    }
+
+    private static bool HasAnyNonWallInteriorEdge(AreaMap map, int x, int y)
+    {
+        foreach (Facing f in new[] { Facing.North, Facing.East, Facing.South, Facing.West })
+        {
+            (int dx, int dy) = Facings.Step(f);
+            if (map.Contains(x + dx, y + dy) && map.EdgeOf(x, y, f) != Edge.Wall)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Consumes one copy of <paramref name="requiredItem"/> from party packs or equipment.</summary>

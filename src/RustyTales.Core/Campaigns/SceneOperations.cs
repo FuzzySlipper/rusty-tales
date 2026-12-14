@@ -580,18 +580,20 @@ public sealed class SceneOperations(CampaignRunner runner)
 
     internal Scope Scope(Creature? creature = null, Creature? target = null, Definition? area = null)
     {
+        Definition activeArea = area ?? State.Area;
         return new Scope(
             creature,
             target,
             Variables: State.Variables,
             PartyItems: State.CarriedCopies,
-            AreaVariables: State.ValuesFor(area ?? State.Area),
+            AreaVariables: State.ValuesFor(activeArea),
             PartySize: State.Party.Count,
             PartyFacing: Facings.Name(State.Facing),
             CampaignSteps: State.ElapsedSteps,
             CampaignDays: State.ElapsedDays,
             CampaignDate: runner.CurrentDate,
-            PartyMembers: State.Party.Select(character => character.ToCreature()));
+            PartyMembers: State.Party.Select(character => character.ToCreature()),
+            AreaEdge: edgeId => runner.Grid.NamedEdgeState(activeArea, edgeId));
     }
 
     /// <summary>

@@ -88,8 +88,8 @@ public sealed class GridExploration(CampaignRunner runner)
         int startX = State.X;
         int startY = State.Y;
         AreaMap map = Map(area);
-        Edge raw = map.EdgeOf(State.X, State.Y, direction);
-        Edge edge = AreaMap.EffectiveEdge(EdgeFor(map, State.X, State.Y, direction), direction);
+        Edge raw = BaseEdgeFor(area, map, State.X, State.Y, direction);
+        Edge edge = AreaMap.EffectiveEdge(EdgeFor(area, map, State.X, State.Y, direction), direction);
         if (raw == Edge.Door && edge == Edge.Door && !runner.Doors.Open(direction, "move", dice, facts))
         {
             return;
@@ -943,41 +943,60 @@ public sealed class GridExploration(CampaignRunner runner)
         facts.Add(new TextFact($"[{x}, {y}] ({distLabel}, {countLabel}): {string.Join("; ", entries)}{extraSuffix}."));
     }
 
-    /// <summary>Returns the current area's player-facing map, with discovered secrets and illusions revealed.</summary>
+    /// <summary>Returns the current area's player-facing map, with discovered secrets, illusions, opened doors, and runtime wall/cell rewrites applied.</summary>
     public AreaMap PlayerMap(Definition area)
     {
         AreaMap map = Map(area);
-        if (State.FoundSecrets.Count == 0 && State.FoundIllusions.Count == 0 && State.OpenedDoors.Count == 0)
+        bool hasMap = area.Json.TryGetProperty("map", out _);
+        if (State.FoundSecrets.Count == 0
+            && State.FoundIllusions.Count == 0
+            && State.OpenedDoors.Count == 0
+            && !State.HasEdgeOverridesIn(area)
+            && (!hasMap || (!State.HasOpenedCellsIn(area) && !State.HasClosedCellsIn(area))))
         {
             return map;
         }
 
-        return map.WithEdges((x, y, facing, edge) =>
-        {
-            string key = State.EdgeKey(area, new AreaEdge(x, y, facing));
-            if (edge == Edge.Secret && State.FoundSecrets.Contains(key))
-            {
-                return Edge.Door;
-            }
-
-            if (edge == Edge.Illusory && State.FoundIllusions.Contains(key))
-            {
-                return Edge.Open;
-            }
-
-            if (edge == Edge.Door && State.OpenedDoors.Contains(key))
-            {
-                return Edge.Open;
-            }
-
-            return edge;
-        });
+        return map.WithEdges((x, y, facing, _) => EdgeFor(area, map, x, y, facing));
     }
 
-    internal Edge EdgeFor(AreaMap map, int x, int y, Facing facing)
+    /// <summary>Returns the edge before player discoveries (secrets/illusions/opened doors), with <c>set_walls</c> edge overrides and edge-wall cell overrides applied.</summary>
+    internal Edge BaseEdgeFor(Definition area, AreaMap map, int x, int y, Facing facing)
     {
-        Edge edge = map.EdgeOf(x, y, facing);
-        string key = State.EdgeKey(State.Area, new AreaEdge(x, y, facing));
+        string key = State.EdgeKey(area, new AreaEdge(x, y, facing));
+        if (State.EdgeOverrides.TryGetValue(key, out Edge overridden))
+        {
+            return overridden;
+        }
+
+        if (area.Json.TryGetProperty("map", out _))
+        {
+            (int dx, int dy) = Facings.Step(facing);
+            int nx = x + dx;
+            int ny = y + dy;
+            bool hasNeighbor = map.Contains(nx, ny);
+            string hereKey = State.CellKey(area, x, y);
+            string? neighborKey = hasNeighbor ? State.CellKey(area, nx, ny) : null;
+            if (State.ClosedCells.Contains(hereKey) || (neighborKey is not null && State.ClosedCells.Contains(neighborKey)))
+            {
+                return Edge.Wall;
+            }
+
+            if (hasNeighbor && (State.OpenedCells.Contains(hereKey) || State.OpenedCells.Contains(neighborKey!)))
+            {
+                return Edge.Open;
+            }
+        }
+
+        return map.EdgeOf(x, y, facing);
+    }
+
+    internal Edge EdgeFor(AreaMap map, int x, int y, Facing facing) => EdgeFor(State.Area, map, x, y, facing);
+
+    internal Edge EdgeFor(Definition area, AreaMap map, int x, int y, Facing facing)
+    {
+        Edge edge = BaseEdgeFor(area, map, x, y, facing);
+        string key = State.EdgeKey(area, new AreaEdge(x, y, facing));
         return edge switch
         {
             Edge.Secret when State.FoundSecrets.Contains(key) => Edge.Door,
@@ -985,6 +1004,55 @@ public sealed class GridExploration(CampaignRunner runner)
             Edge.Door when State.OpenedDoors.Contains(key) => Edge.Open,
             _ => edge,
         };
+    }
+
+    /// <summary>Looks up a named edge in <paramref name="area"/> (<c>area.edges</c> first, then <c>area.doors</c>).</summary>
+    internal static AreaEdge? FindNamedEdge(Definition area, string id)
+    {
+        if (area.Json.TryGetProperty("edges", out JsonElement edges))
+        {
+            foreach (JsonElement entry in edges.EnumerateArray())
+            {
+                if (entry.GetProperty("id").GetString() == id)
+                {
+                    JsonElement at = entry.GetProperty("at");
+                    Facings.TryParse(entry.GetProperty("facing").GetString()!, out Facing facing);
+                    return new AreaEdge(at[0].GetInt32(), at[1].GetInt32(), facing);
+                }
+            }
+        }
+
+        if (area.Json.TryGetProperty("doors", out JsonElement doors))
+        {
+            foreach (JsonElement entry in doors.EnumerateArray())
+            {
+                if (entry.GetProperty("id").GetString() == id)
+                {
+                    JsonElement at = entry.GetProperty("at");
+                    Facings.TryParse(entry.GetProperty("facing").GetString()!, out Facing facing);
+                    return new AreaEdge(at[0].GetInt32(), at[1].GetInt32(), facing);
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Returns the current effective <see cref="Edge"/> of a named edge or door in <paramref name="area"/>, or null if not declared.</summary>
+    internal Edge? NamedEdgeState(Definition area, string id)
+    {
+        if (FindNamedEdge(area, id) is not AreaEdge edge)
+        {
+            return null;
+        }
+
+        AreaMap map = Map(area);
+        if (!map.Contains(edge.X, edge.Y) || !map.ContainsEdge(edge.X, edge.Y, edge.Facing))
+        {
+            return null;
+        }
+
+        return EdgeFor(area, map, edge.X, edge.Y, edge.Facing);
     }
 
     internal (JsonElement Cell, int Index)? CellOf(Definition area, int x, int y)

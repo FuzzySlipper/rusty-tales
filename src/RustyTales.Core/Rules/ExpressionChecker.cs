@@ -155,6 +155,16 @@ internal sealed class ExpressionChecker(
 
         if (root is Roots.Campaign or Roots.Area)
         {
+            if (root == Roots.Area && path.Key is string edgeKey && path.Name is "edge" or "edge_open")
+            {
+                if (!DefinitionIds.IsValid(edgeKey))
+                {
+                    throw new ExpressionException($"'{edgeKey}' is not a valid edge ID. Use {DefinitionIds.FormatDescription}.", path.Column);
+                }
+
+                return path.Name == "edge_open" ? ExprType.Boolean : ExprType.Text;
+            }
+
             if (root == Roots.Campaign && path.Key is null)
             {
                 return path.Name switch

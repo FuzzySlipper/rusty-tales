@@ -1411,6 +1411,19 @@ public sealed class AreaObjects(CampaignRunner runner)
             }
         }
 
+        if (container.TryGetProperty("close_cells", out JsonElement closeCells))
+        {
+            foreach (JsonElement cell in closeCells.EnumerateArray())
+            {
+                runner.Puzzles.CloseCellOverride(State.Area, cell[0].GetInt32(), cell[1].GetInt32());
+            }
+        }
+
+        if (container.TryGetProperty("set_walls", out JsonElement setWalls))
+        {
+            runner.Puzzles.ApplyEdgeRewrites(State.Area, setWalls, State.Area, $"{path}.set_walls");
+        }
+
         if (container.TryGetProperty("give", out _))
         {
             Definition item = Rules.Reference(State.Area, $"{path}.give");

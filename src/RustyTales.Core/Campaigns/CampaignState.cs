@@ -136,6 +136,21 @@ public sealed class CampaignState
 
     public HashSet<string> ClosedCells => Features.ClosedCells;
 
+    /// <summary>Runtime edge-wall rewrites applied by <c>set_walls</c>, as "module:area|x,y,facing" -> <see cref="Edge"/>.</summary>
+    public Dictionary<string, Edge> EdgeOverrides => Features.EdgeOverrides;
+
+    /// <summary>Whether <see cref="EdgeOverrides"/> has any entries for <paramref name="area"/>.</summary>
+    public bool HasEdgeOverridesIn(Definition area)
+    {
+        if (EdgeOverrides.Count == 0)
+        {
+            return false;
+        }
+
+        string prefix = $"{area.QualifiedId}|";
+        return EdgeOverrides.Keys.Any(key => key.StartsWith(prefix, StringComparison.Ordinal));
+    }
+
     public HashSet<string> ExploredCells => Features.ExploredCells;
 
     public string CellKey(Definition area, int x, int y) => $"{area.QualifiedId}@{x},{y}";

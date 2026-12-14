@@ -1201,6 +1201,81 @@ public static partial class DefinitionReader
                 CheckStepEvents(areaStepEvents, "area.step-event");
             }
 
+            HashSet<string> namedEdgeIds = new(StringComparer.Ordinal);
+            if (root.TryGetProperty("doors", out JsonElement areaDoorsForEdges))
+            {
+                foreach (JsonElement d in areaDoorsForEdges.EnumerateArray())
+                {
+                    if (d.TryGetProperty("id", out JsonElement dId) && dId.ValueKind == JsonValueKind.String)
+                    {
+                        namedEdgeIds.Add(dId.GetString()!);
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("edges", out JsonElement areaEdges))
+            {
+                int ei = 0;
+                HashSet<string> edgeIds = new(StringComparer.Ordinal);
+                foreach (JsonElement edgeEntry in areaEdges.EnumerateArray())
+                {
+                    string edgeId = edgeEntry.GetProperty("id").GetString()!;
+                    if (!DefinitionIds.IsValid(edgeId))
+                    {
+                        Error("area.edge", $"$.edges[{ei}].id", $"'{edgeId}' is not a valid edge ID. Use {DefinitionIds.FormatDescription}.");
+                    }
+                    else if (!edgeIds.Add(edgeId))
+                    {
+                        Error("area.edge", $"$.edges[{ei}].id", $"Edge '{edgeId}' is declared more than once in this area.");
+                    }
+                    else
+                    {
+                        namedEdgeIds.Add(edgeId);
+                    }
+
+                    JsonElement at = edgeEntry.GetProperty("at");
+                    CheckInside(width, height, at[0].GetInt32(), at[1].GetInt32(), $"$.edges[{ei}].at");
+                    ei++;
+                }
+            }
+
+            void CheckEdgeRewrites(JsonElement list, string listPath)
+            {
+                int ri = 0;
+                foreach (JsonElement entry in list.EnumerateArray())
+                {
+                    string entryPath = $"{listPath}[{ri}]";
+                    bool hasId = entry.TryGetProperty("id", out JsonElement idEl) && !string.IsNullOrWhiteSpace(idEl.GetString());
+                    bool hasAt = entry.TryGetProperty("at", out JsonElement atEl);
+                    bool hasFacing = entry.TryGetProperty("facing", out _);
+                    if (hasId && (hasAt || hasFacing))
+                    {
+                        Error("area.trigger", entryPath, "Specify either \"id\" or \"at\" + \"facing\", not both.");
+                    }
+                    else if (!hasId && (!hasAt || !hasFacing))
+                    {
+                        Error("area.trigger", entryPath, "An edge rewrite needs either \"id\" (a named edge or door) or both \"at\" and \"facing\".");
+                    }
+                    else if (hasId && !namedEdgeIds.Contains(idEl.GetString()!))
+                    {
+                        Error("area.trigger", $"{entryPath}.id", $"Edge or door '{idEl.GetString()}' is not declared in this area's \"edges\" or \"doors\".");
+                    }
+                    else if (hasAt)
+                    {
+                        CheckInside(width, height, atEl[0].GetInt32(), atEl[1].GetInt32(), $"{entryPath}.at");
+                    }
+
+                    bool hasEdge = entry.TryGetProperty("edge", out _);
+                    bool toggle = entry.TryGetProperty("toggle", out JsonElement toggleEl) && toggleEl.GetBoolean();
+                    if (!hasEdge && !toggle)
+                    {
+                        Error("area.trigger", entryPath, "An edge rewrite needs \"edge\" or \"toggle\": true.");
+                    }
+
+                    ri++;
+                }
+            }
+
             if (root.TryGetProperty("triggers", out JsonElement areaTriggers))
             {
                 int ti = 0;
@@ -1238,6 +1313,11 @@ public static partial class DefinitionReader
                             CheckInside(width, height, cell[0].GetInt32(), cell[1].GetInt32(), $"{path}.toggle_cells[{ci}]");
                             ci++;
                         }
+                    }
+
+                    if (trigger.TryGetProperty("set_walls", out JsonElement triggerSetWalls))
+                    {
+                        CheckEdgeRewrites(triggerSetWalls, $"{path}.set_walls");
                     }
 
                     bool isWeighted = trigger.TryGetProperty("weight_triggered", out JsonElement weightEl) && weightEl.GetBoolean();
@@ -1288,17 +1368,23 @@ public static partial class DefinitionReader
                                 ci++;
                             }
                         }
+
+                        if (onReleaseEl.TryGetProperty("set_walls", out JsonElement relSetWalls))
+                        {
+                            CheckEdgeRewrites(relSetWalls, $"{path}.on_release.set_walls");
+                        }
                     }
 
                     if (!trigger.TryGetProperty("open", out _)
                         && !trigger.TryGetProperty("open_cells", out _)
                         && !trigger.TryGetProperty("close_cells", out _)
                         && !trigger.TryGetProperty("toggle_cells", out _)
+                        && !trigger.TryGetProperty("set_walls", out _)
                         && !trigger.TryGetProperty("set", out _)
                         && !trigger.TryGetProperty("event", out _)
                         && !trigger.TryGetProperty("text", out _))
                     {
-                        Error("area.trigger", path, "An area trigger needs at least one of \"open\", \"open_cells\", \"close_cells\", \"toggle_cells\", \"set\", \"event\", or \"text\".");
+                        Error("area.trigger", path, "An area trigger needs at least one of \"open\", \"open_cells\", \"close_cells\", \"toggle_cells\", \"set_walls\", \"set\", \"event\", or \"text\".");
                     }
 
                     ti++;

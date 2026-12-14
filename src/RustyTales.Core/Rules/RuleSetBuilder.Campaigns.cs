@@ -2452,6 +2452,27 @@ public sealed partial class RuleSetBuilder
             }
         }
 
+        if (container.TryGetProperty("close_cells", out JsonElement closeCells) && map is not null)
+        {
+            int cellIdx = 0;
+            foreach (JsonElement cell in closeCells.EnumerateArray())
+            {
+                int cx = cell[0].GetInt32();
+                int cy = cell[1].GetInt32();
+                if (!map.Contains(cx, cy))
+                {
+                    Error(area, "area.object", $"{path}.close_cells[{cellIdx}]", $"Cell [{cx}, {cy}] is outside area '{area.Id}' ({map.Width}×{map.Height}).");
+                }
+
+                cellIdx++;
+            }
+        }
+
+        if (container.TryGetProperty("set_walls", out JsonElement setWalls))
+        {
+            Domains.FeaturesDomain.ValidateEdgeRewriteList(setWalls, $"{path}.set_walls", area, map, (p, m) => Error(area, "area.object", p, m));
+        }
+
         if (container.TryGetProperty("give_count", out JsonElement countEl) && countEl.GetInt32() < 1)
         {
             Error(area, "area.object", $"{path}.give_count", "give_count must be at least 1.");

@@ -598,7 +598,10 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         }
 
         CampaignState state = ctx.Runner.State;
-        string key = $"{ctx.Area.QualifiedId}@{state.X},{state.Y}@{lighting.EffectiveRadius}@{lighting.LineOfSight}@{string.Join(',', state.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', state.ClosedCells.Order(StringComparer.Ordinal))}";
+        string edgeKey = state.EdgeOverrides.Count > 0
+            ? string.Join(',', state.EdgeOverrides.OrderBy(e => e.Key, StringComparer.Ordinal).Select(e => $"{e.Key}={EdgeNames.Name(e.Value)}"))
+            : "";
+        string key = $"{ctx.Area.QualifiedId}@{state.X},{state.Y}@{lighting.EffectiveRadius}@{lighting.LineOfSight}@{edgeKey}@{string.Join(',', state.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', state.ClosedCells.Order(StringComparer.Ordinal))}";
         if (key != _fogKey)
         {
             RetireFog();

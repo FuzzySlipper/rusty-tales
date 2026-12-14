@@ -40,7 +40,7 @@ public sealed class Doors(CampaignRunner runner)
     internal bool Open(Facing direction, string method, DiceRoller dice, List<PlayFact> facts)
     {
         AreaMap map = runner.Grid.Map(State.Area);
-        Edge raw = map.EdgeOf(State.X, State.Y, direction);
+        Edge raw = runner.Grid.BaseEdgeFor(State.Area, map, State.X, State.Y, direction);
         if (raw != Edge.Door)
         {
             if (raw == Edge.Secret && State.FoundSecrets.Contains(State.EdgeKey(State.Area, new AreaEdge(State.X, State.Y, direction))))
@@ -241,7 +241,7 @@ public sealed class Doors(CampaignRunner runner)
     private DoorInfo? DoorAt(Facing direction)
     {
         AreaMap map = runner.Grid.Map(State.Area);
-        if (map.EdgeOf(State.X, State.Y, direction) != Edge.Door)
+        if (runner.Grid.BaseEdgeFor(State.Area, map, State.X, State.Y, direction) != Edge.Door)
         {
             return null;
         }
@@ -302,7 +302,8 @@ public sealed class Doors(CampaignRunner runner)
         }
 
         AreaMap map = runner.Grid.Map(area);
-        if (!map.ContainsEdge(door.Edge.X, door.Edge.Y, door.Edge.Facing) || map.EdgeOf(door.Edge.X, door.Edge.Y, door.Edge.Facing) != Edge.Door)
+        if (!map.ContainsEdge(door.Edge.X, door.Edge.Y, door.Edge.Facing)
+            || runner.Grid.BaseEdgeFor(area, map, door.Edge.X, door.Edge.Y, door.Edge.Facing) != Edge.Door)
         {
             throw new RuleFailure(new ModuleDiagnostic("event.open", $"Door '{id}' in {area.QualifiedId} is not a DD map edge.", owner.Module, owner.File, "$.door"));
         }
@@ -341,7 +342,7 @@ public sealed class Doors(CampaignRunner runner)
             return;
         }
 
-        Facing? target = sides.Where(side => map.EdgeOf(State.X, State.Y, side) == Edge.Secret
+        Facing? target = sides.Where(side => runner.Grid.BaseEdgeFor(State.Area, map, State.X, State.Y, side) == Edge.Secret
             && !State.FoundSecrets.Contains(State.EdgeKey(State.Area, new AreaEdge(State.X, State.Y, side)))).Cast<Facing?>().FirstOrDefault();
         if (target is null)
         {

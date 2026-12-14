@@ -591,10 +591,6 @@ public static class ModuleGraphBuilder
                     {
                         AddEdge(successNext.QualifiedId, "prompt_success", "success");
                     }
-                    else if (TryRef(rules, evt, "$.next") is Definition promptNext)
-                    {
-                        AddEdge(promptNext.QualifiedId, "prompt_success", "success");
-                    }
 
                     if (TryRef(rules, evt, "$.on_failure") is Definition failNext)
                     {
@@ -2613,6 +2609,7 @@ public static class ModuleGraphBuilder
             "branch" => $"Branch ({(evt.Json.TryGetProperty("branches", out JsonElement b) ? b.GetArrayLength() : 0)} rules)",
             "check" => $"Check: {TryRef(rules, evt, "$.check")?.Name ?? TryString(evt.Json, "check")}",
             "open" => $"Open door '{TryString(evt.Json, "door")}'",
+            "set_walls" => $"Set walls ({(evt.Json.TryGetProperty("edges", out JsonElement e) ? e.GetArrayLength() : 0)} edges)",
             "set" => $"Set {TryString(evt.Json, "variable")} = {TryString(evt.Json, "value")}",
             "give" => $"Give {TryRef(rules, evt, "$.item")?.Name ?? TryString(evt.Json, "item")}",
             "take" => $"Take {TryRef(rules, evt, "$.item")?.Name ?? TryString(evt.Json, "item")}",
