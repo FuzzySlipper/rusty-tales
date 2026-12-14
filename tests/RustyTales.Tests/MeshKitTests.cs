@@ -535,7 +535,7 @@ public sealed class MeshKitTests
         return campaign;
     }
 
-    private static byte[] BuildQuadGlb(string materialName) =>
+    internal static byte[] BuildQuadGlb(string materialName) =>
         BuildMultiPrimitiveGlb(Vector3.Zero, includeNormals: true, singleMaterialName: materialName);
 
     private static byte[] BuildMultiPrimitiveGlb(Vector3 nodeTranslation, bool includeNormals, string? singleMaterialName = null)

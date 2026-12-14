@@ -163,15 +163,26 @@ public sealed partial class RuleSetBuilder
                 JsonElement check = checks[index];
                 string at = $"$.require[{index}]";
                 bool connected = check.TryGetProperty("connected", out JsonElement kinds);
+                bool separated = check.TryGetProperty("separated_by_locked_door", out JsonElement sepKinds);
                 bool holds = check.TryGetProperty("holds", out _);
-                if (connected == holds)
+                int kindCount = (connected ? 1 : 0) + (separated ? 1 : 0) + (holds ? 1 : 0);
+                if (kindCount != 1)
                 {
-                    Error(generator, "generator.require", at, "Each check gives exactly one of \"connected\" or \"holds\".");
+                    Error(generator, "generator.require", at, "Each check gives exactly one of \"connected\", \"separated_by_locked_door\", or \"holds\".");
                 }
 
-                if (!connected && (check.TryGetProperty("avoid_locked_doors", out _) || check.TryGetProperty("through_doors", out _)))
+                bool hasAvoidLocked = check.TryGetProperty("avoid_locked_doors", out JsonElement avoidLockedEl);
+                bool hasThroughLocked = check.TryGetProperty("through_locked_door", out JsonElement throughLockedEl);
+                bool hasThroughDoors = check.TryGetProperty("through_doors", out JsonElement throughDoorsEl);
+                if (!connected && (hasAvoidLocked || hasThroughLocked || hasThroughDoors))
                 {
-                    Error(generator, "generator.require", at, "\"avoid_locked_doors\" and \"through_doors\" apply only to a \"connected\" check.");
+                    Error(generator, "generator.require", at, "\"avoid_locked_doors\", \"through_locked_door\" and \"through_doors\" apply only to a \"connected\" check.");
+                }
+
+                if (hasThroughLocked && throughLockedEl.GetBoolean()
+                    && ((hasAvoidLocked && avoidLockedEl.GetBoolean()) || (hasThroughDoors && !throughDoorsEl.GetBoolean())))
+                {
+                    Error(generator, "generator.require", at, "\"through_locked_door\": true cannot be combined with \"avoid_locked_doors\": true or \"through_doors\": false.");
                 }
 
                 if (connected)
@@ -184,6 +195,19 @@ public sealed partial class RuleSetBuilder
                     for (int kind = 0; kind < kinds.GetArrayLength(); kind++)
                     {
                         CheckFeatureName(generator, $"{at}.connected[{kind}]", kinds[kind].GetString()!);
+                    }
+                }
+
+                if (separated)
+                {
+                    if (sepKinds.GetArrayLength() < 2)
+                    {
+                        Error(generator, "generator.require", $"{at}.separated_by_locked_door", "Name at least two features, such as [\"entry\", \"exit\"].");
+                    }
+
+                    for (int kind = 0; kind < sepKinds.GetArrayLength(); kind++)
+                    {
+                        CheckFeatureName(generator, $"{at}.separated_by_locked_door[{kind}]", sepKinds[kind].GetString()!);
                     }
                 }
             }
@@ -538,6 +562,35 @@ public sealed partial class RuleSetBuilder
             {
                 string feature = field == "entries" ? entry.Value.GetString()! : entry.Name;
                 CheckFeatureName(generator, $"$.emit.{field}.{entry.Name}", feature);
+            }
+        }
+
+        if (emit.TryGetProperty("mesh_kit_cells", out JsonElement meshKitCells))
+        {
+            Definition? kit = _rules.References.TryGetValue((generator, "$.emit.area.mesh_kit.kit"), out Definition? foundKit)
+                ? foundKit
+                : null;
+            if (kit is null)
+            {
+                Error(generator, "generator.emit", "$.emit.mesh_kit_cells", "\"mesh_kit_cells\" requires \"emit.area.mesh_kit.kit\" naming a mesh_kit definition.");
+            }
+            else
+            {
+                HashSet<string> knownPieces = kit.Json.GetProperty("pieces").EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+                foreach (JsonProperty entry in meshKitCells.EnumerateObject())
+                {
+                    string entryPath = $"$.emit.mesh_kit_cells.{entry.Name}";
+                    CheckFeatureName(generator, entryPath, entry.Name);
+                    foreach (string slot in new[] { "floor", "ceiling", "overlay" })
+                    {
+                        if (entry.Value.TryGetProperty(slot, out JsonElement pieceEl)
+                            && pieceEl.ValueKind == JsonValueKind.String
+                            && !knownPieces.Contains(pieceEl.GetString()!))
+                        {
+                            Error(generator, "generator.emit", $"{entryPath}.{slot}", $"Mesh kit {kit.QualifiedId} has no piece '{pieceEl.GetString()}'. Pieces: {string.Join(", ", knownPieces.Order(StringComparer.Ordinal))}.");
+                        }
+                    }
+                }
             }
         }
 

@@ -520,6 +520,19 @@ public static partial class DefinitionReader
                     }
 
                     break;
+                case MeshKitYawKind yawKind:
+                    if (value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out _))
+                    {
+                        break;
+                    }
+
+                    if (value.ValueKind == JsonValueKind.String && value.GetString() == "auto")
+                    {
+                        break;
+                    }
+
+                    Error("definition.field-value", path, $"Expected {yawKind.Describe()}, but this is {Show(value)}.");
+                    break;
                 case MemberSelectorKind selector:
                     if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _))
                     {

@@ -70,7 +70,8 @@ public static class GeneratorRunner
             GenRandom attemptRandom = new(random, request.Seed, $"tales.gen.{generator.QualifiedId}.{request.Instance}.{attempt}");
             GenCanvas canvas = request.Onto?.Copy() ?? NewCanvas(generator);
             canvas.RegionWalls = IsFirstPerson(generator);
-            GenScope scope = new(canvas, parameters, attempt);
+            JsonElement? emitDoors = generator.Json.GetProperty("emit").TryGetProperty("doors", out JsonElement defaultDoors) ? defaultDoors : null;
+            GenScope scope = new(canvas, parameters, attempt, countLockedDoors: () => CountLockedDoors(canvas, emitDoors));
             List<GenLayerTrace> trace = [];
             JsonElement layers = generator.Json.GetProperty("layers");
             bool stopped = false;
@@ -210,9 +211,23 @@ public static class GeneratorRunner
             {
                 List<string> kinds = connected.EnumerateArray().Select(kind => kind.GetString()!).ToList();
                 bool avoidLockedDoors = check.TryGetProperty("avoid_locked_doors", out JsonElement avoidEl) && avoidEl.GetBoolean();
+                bool throughLockedDoor = check.TryGetProperty("through_locked_door", out JsonElement throughLockedEl) && throughLockedEl.GetBoolean();
                 bool throughDoors = !check.TryGetProperty("through_doors", out JsonElement throughEl) || throughEl.GetBoolean();
                 string label = $"connected [{string.Join(", ", kinds)}]";
-                if (Connected(canvas, kinds, emitDoors, avoidLockedDoors, throughDoors) is string problem)
+                string? problem = throughLockedDoor
+                    ? SeparatedByLockedDoor(canvas, kinds, emitDoors)
+                    : Connected(canvas, kinds, emitDoors, avoidLockedDoors, throughDoors);
+                if (problem is not null)
+                {
+                    failures.Add(new GenCheckFailure(attempt, label, message is null ? problem : $"{message} ({problem})", "$.require"));
+                }
+            }
+
+            if (check.TryGetProperty("separated_by_locked_door", out JsonElement separated))
+            {
+                List<string> kinds = separated.EnumerateArray().Select(kind => kind.GetString()!).ToList();
+                string label = $"separated_by_locked_door [{string.Join(", ", kinds)}]";
+                if (SeparatedByLockedDoor(canvas, kinds, emitDoors) is string problem)
                 {
                     failures.Add(new GenCheckFailure(attempt, label, message is null ? problem : $"{message} ({problem})", "$.require"));
                 }
@@ -327,6 +342,79 @@ public static class GeneratorRunner
         }
 
         return true;
+    }
+
+    /// <summary>Null when all features exist, are reachable from the first normally, and every target feature sits behind at least one locked door from the first.</summary>
+    private static string? SeparatedByLockedDoor(GenCanvas canvas, IReadOnlyList<string> kinds, JsonElement? emitDoors)
+    {
+        if (Connected(canvas, kinds, emitDoors, avoidLockedDoors: false, throughDoors: true) is string unreachable)
+        {
+            return unreachable;
+        }
+
+        List<GenFeature> firsts = canvas.Features.Where(feature => feature.Kind == kinds[0]).ToList();
+        GenFeature origin = firsts[0];
+        bool[] unlockedReachable = ReachableFrom(canvas, emitDoors, origin, avoidLockedDoors: true, throughDoors: true);
+        foreach (string targetKind in kinds.Skip(1))
+        {
+            foreach (GenFeature feature in canvas.Features.Where(f => f.Kind == targetKind))
+            {
+                if (unlockedReachable[(feature.Y * canvas.Width) + feature.X])
+                {
+                    return $"the {feature.Kind} at ({feature.X}, {feature.Y}) can be reached from {origin.Kind} at ({origin.X}, {origin.Y}) without crossing a locked door.";
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static bool[] ReachableFrom(GenCanvas canvas, JsonElement? emitDoors, GenFeature first, bool avoidLockedDoors, bool throughDoors)
+    {
+        bool[] visited = new bool[canvas.Width * canvas.Height];
+        Queue<(int X, int Y)> frontier = new();
+        if (canvas.Passable(first.X, first.Y))
+        {
+            visited[(first.Y * canvas.Width) + first.X] = true;
+            frontier.Enqueue((first.X, first.Y));
+        }
+
+        while (frontier.Count > 0)
+        {
+            (int cx, int cy) = frontier.Dequeue();
+            foreach ((int nx, int ny) in canvas.Orthogonal(cx, cy))
+            {
+                int nextIndex = (ny * canvas.Width) + nx;
+                if (visited[nextIndex] || !canvas.Passable(nx, ny))
+                {
+                    continue;
+                }
+
+                if (!CanCrossForReachability(canvas, emitDoors, (cx, cy), (nx, ny), avoidLockedDoors, throughDoors))
+                {
+                    continue;
+                }
+
+                visited[nextIndex] = true;
+                frontier.Enqueue((nx, ny));
+            }
+        }
+
+        return visited;
+    }
+
+    private static int CountLockedDoors(GenCanvas canvas, JsonElement? emitDoors)
+    {
+        int count = 0;
+        foreach (((int X, int Y) a, (int X, int Y) b, GenEdge edge) in canvas.MarkedEdges())
+        {
+            if (edge == GenEdge.Door && canvas.Passable(a.X, a.Y) && canvas.Passable(b.X, b.Y) && IsLockedDoor(emitDoors, canvas, a, b))
+            {
+                count++;
+            }
+        }
+
+        return count;
     }
 
     private static bool IsLockedDoor(JsonElement? emitDoors, GenCanvas canvas, (int X, int Y) a, (int X, int Y) b)

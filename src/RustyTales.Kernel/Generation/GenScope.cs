@@ -6,7 +6,12 @@ namespace RustyTales.Kernel.Generation;
 /// What a generator rule reads: gen.&lt;field&gt; from the canvas and the run,
 /// and in per-cell rules cell.&lt;field&gt; from the cell being looked at.
 /// </summary>
-public sealed class GenScope(GenCanvas canvas, IReadOnlyDictionary<string, decimal> parameters, int attempt)
+public sealed class GenScope(
+    GenCanvas canvas,
+    IReadOnlyDictionary<string, decimal> parameters,
+    int attempt,
+    Func<int>? countDoors = null,
+    Func<int>? countLockedDoors = null)
 {
     private readonly Dictionary<string, GenTerrain> _terrains = canvas.Terrains.ToDictionary(terrain => terrain.Name, StringComparer.Ordinal);
 
@@ -25,6 +30,8 @@ public sealed class GenScope(GenCanvas canvas, IReadOnlyDictionary<string, decim
             ("width", null) => Value.Of(canvas.Width),
             ("height", null) => Value.Of(canvas.Height),
             ("regions", null) => Value.Of(canvas.RegionCount()),
+            ("doors", null) => Value.Of(countDoors?.Invoke() ?? DefaultDoorCount()),
+            ("locked_doors", null) => Value.Of(countLockedDoors?.Invoke() ?? 0),
             ("attempt", null) => Value.Of(attempt + 1),
             ("param", string name) => parameters.TryGetValue(name, out decimal value)
                 ? Value.Of(value)
@@ -34,6 +41,12 @@ public sealed class GenScope(GenCanvas canvas, IReadOnlyDictionary<string, decim
             _ => throw new ExpressionException($"gen.{path.Name} is not something a generator gives.", path.Column),
         };
     }
+
+    private int DefaultDoorCount() =>
+        canvas.MarkedEdges().Count(entry =>
+            entry.Edge == GenEdge.Door
+            && canvas.Passable(entry.A.X, entry.A.Y)
+            && canvas.Passable(entry.B.X, entry.B.Y));
 
     private Value ReadCell(PathExpr path)
     {

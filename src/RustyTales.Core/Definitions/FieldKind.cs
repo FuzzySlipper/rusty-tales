@@ -223,6 +223,12 @@ public sealed record PatchSetKind : FieldKind
     }
 }
 
+/// <summary>Clockwise yaw in degrees (number) or <c>"auto"</c> (faces the cell's first open side).</summary>
+public sealed record MeshKitYawKind : FieldKind
+{
+    public override string Describe() => "number (clockwise degrees) or \"auto\"";
+}
+
 /// <summary>
 /// Selects an active party member: a positive 1-based whole number, optionally
 /// <c>"choose"</c> (prompt the player to pick a member) or <c>"selected"</c>

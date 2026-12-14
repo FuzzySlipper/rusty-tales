@@ -73,6 +73,14 @@ public static partial class DefinitionTypes
             new("name", new TextKind(), false, "Its name in facts, instead of the body's."),
             new("control", new EnumKind(["player", "none"]), false, "Whether step, turn and dodge may name it (default player)."),
         ]);
+        ObjectKind emittedMeshKitCell = new(
+        [
+            new("floor", new TextKind(), false, "Kit piece ID replacing this cell's floor."),
+            new("ceiling", new TextKind(), false, "Kit piece ID replacing this cell's ceiling."),
+            new("overlay", new TextKind(), false, "Optional kit piece ID placed on this cell."),
+            new("yaw", new MeshKitYawKind(), false, "Clockwise yaw in degrees around +Y (0 = north, 90 = east, 180 = south, 270 = west), or \"auto\" to face the cell's first open side."),
+            new("elevation", new NumberKind(), false, "Optional floor elevation offset for this cell, in cells."),
+        ]);
         ObjectKind emittedTactics = new(
         [
             new("party", emittedTacticsParty, false, "The party body placed in the generated tactical area."),
@@ -96,10 +104,12 @@ public static partial class DefinitionTypes
                 [
                     new("connected", new ListKind(new TextKind()), false, "Feature names that must all be reachable from each other over passable cells, such as [\"entry\", \"exit\"]."),
                     new("avoid_locked_doors", new BooleanKind(), false, "With connected: whether locked door edges (doors declaring locked/key/pick/force/event unless locked is false) block reachability (default false)."),
+                    new("through_locked_door", new BooleanKind(), false, "With connected: requires all named features to be reachable normally AND at least one locked door to separate the first feature from the rest."),
                     new("through_doors", new BooleanKind(), false, "With connected: whether door edges may be crossed at all (default true; set false to require a path without crossing any door)."),
-                    new("holds", new ExpressionKind(ExprType.Boolean, Roots.Gen), false, "A condition on the finished canvas, such as \"gen.count.room >= 4\"."),
+                    new("separated_by_locked_door", new ListKind(new TextKind()), false, "Feature names (2 or more, such as [\"entry\", \"exit\"]) that must be reachable from the first normally, while every path from the first to the others must cross at least one locked door."),
+                    new("holds", new ExpressionKind(ExprType.Boolean, Roots.Gen), false, "A condition on the finished canvas, such as \"gen.count.room >= 4\" or \"gen.locked_doors >= 1\"."),
                     new("message", new TextKind(), false, "What failing this check means, shown when attempts run out."),
-                ])), false, "Checks on the finished canvas; a failed one starts the next attempt. Each gives connected or holds."),
+                ])), false, "Checks on the finished canvas; a failed one starts the next attempt. Each gives connected, separated_by_locked_door, or holds."),
                 new("attempts", new IntegerKind(), false, "How many attempts a seed gets before generation fails (default 1). Each attempt draws afresh, and the same seed always succeeds on the same attempt."),
                 new("emit", new ObjectKind(
                 [
@@ -113,6 +123,7 @@ public static partial class DefinitionTypes
                     new("zoom", new NumberKind(), false, "Overhead: the tilemap's zoom."),
                     new("entries", new MapKind(new TextKind(), new TextKind()), false, "Area entry names to the feature each stands on, such as { \"stairs_down\": \"entry\" }; it faces its first open side."),
                     new("cells", new MapKind(new TextKind(), EmittedCell), false, "Feature names to the area cell fields every cell holding one gets, such as { \"altar\": { \"event\": \"altar\" } }."),
+                    new("mesh_kit_cells", new MapKind(new TextKind(), emittedMeshKitCell), false, "With emit.area.mesh_kit: feature names to area.mesh_kit.cells overrides ({ floor?, ceiling?, overlay?, yaw?, elevation? }), merged cleanly with any explicit area.mesh_kit.cells."),
                     new("doors", EmittedDoor, false, "First-person: default area door fields applied to every door edge the generator marks (such as locked, key, pick, force or event); edge-level door_fields override these."),
                     new("tactics", emittedTactics, false, "Emits a companion tactics definition for the generated area, placing its party body and tactical bodies at named features."),
                 ]), true, "How the finished canvas becomes an area."),

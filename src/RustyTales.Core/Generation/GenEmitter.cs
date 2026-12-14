@@ -73,8 +73,89 @@ public static class GenEmitter
             }
         }
 
+        ApplyMeshKitCells(emit, canvas, area);
         area["entries"] = Entries(generator, emit, canvas, view);
         return area;
+    }
+
+    private static void ApplyMeshKitCells(JsonElement emit, GenCanvas canvas, JsonObject area)
+    {
+        if (!emit.TryGetProperty("mesh_kit_cells", out JsonElement byFeature)
+            || area["mesh_kit"] is not JsonObject meshKitObj)
+        {
+            return;
+        }
+
+        Dictionary<string, JsonElement> templates = byFeature.EnumerateObject()
+            .ToDictionary(entry => entry.Name, entry => entry.Value, StringComparer.Ordinal);
+        SortedDictionary<(int Y, int X), JsonObject> merged = [];
+
+        if (meshKitObj["cells"] is JsonArray existingCells)
+        {
+            foreach (JsonNode? node in existingCells)
+            {
+                if (node is JsonObject obj && obj["at"] is JsonArray at && at.Count == 2)
+                {
+                    int x = at[0]!.GetValue<int>();
+                    int y = at[1]!.GetValue<int>();
+                    merged[(y, x)] = obj.DeepClone().AsObject();
+                }
+            }
+        }
+
+        foreach (GenFeature feature in canvas.Features)
+        {
+            if (!templates.TryGetValue(feature.Kind, out JsonElement template))
+            {
+                continue;
+            }
+
+            (int y, int x) = (feature.Y, feature.X);
+            if (!merged.TryGetValue((y, x), out JsonObject? cell))
+            {
+                cell = new JsonObject { ["at"] = new JsonArray(x, y) };
+                merged[(y, x)] = cell;
+            }
+
+            foreach (JsonProperty prop in template.EnumerateObject())
+            {
+                if (cell.ContainsKey(prop.Name))
+                {
+                    continue;
+                }
+
+                if (prop.Name == "yaw" && prop.Value.ValueKind == JsonValueKind.String
+                    && prop.Value.GetString() == "auto")
+                {
+                    cell["yaw"] = AutoYaw(canvas, x, y);
+                }
+                else
+                {
+                    cell[prop.Name] = JsonNode.Parse(prop.Value.GetRawText());
+                }
+            }
+        }
+
+        if (merged.Count > 0)
+        {
+            meshKitObj["cells"] = new JsonArray(merged.Values.Select(c => (JsonNode)c).ToArray());
+        }
+    }
+
+    private static int AutoYaw(GenCanvas canvas, int x, int y)
+    {
+        (int Yaw, int Dx, int Dy)[] dirs = [(0, 0, -1), (90, 1, 0), (180, 0, 1), (270, -1, 0)];
+        foreach ((int yaw, int dx, int dy) in dirs)
+        {
+            int nx = x + dx;
+            int ny = y + dy;
+            if (canvas.InBounds(nx, ny) && Edge(canvas, (x, y), (nx, ny)) != Side.Wall)
+            {
+                return yaw;
+            }
+        }
+
+        return 0;
     }
 
     /// <summary>
