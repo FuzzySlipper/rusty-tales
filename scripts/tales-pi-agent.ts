@@ -870,6 +870,19 @@ function queryLiveSessionMeta(
   return { sessionId, logPath, campaign, seed, ended, peakProgress };
 }
 
+function resolveGitCommit(): string | null {
+  try {
+    const rev = execFileSync("git", ["-C", REPO_ROOT, "rev-parse", "--short=12", "HEAD"], {
+      encoding: "utf8",
+      timeout: 5000,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return rev || null;
+  } catch {
+    return null;
+  }
+}
+
 function writeTraceLine(traceOut: string, record: TraceHeaderRecord | TraceSummaryRecord, overwrite = false): void {
   if (!traceOut) return;
   fs.mkdirSync(path.dirname(path.resolve(traceOut)), { recursive: true });
@@ -987,6 +1000,7 @@ async function main(): Promise<void> {
       mode: opts.mode,
       seat: opts.seat || null,
       goal: opts.goal || null,
+      gitCommit: resolveGitCommit(),
     };
     writeTraceLine(opts.traceOut, header, true);
     log(`[tales-pi-agent] tracing structured trajectory -> ${path.resolve(opts.traceOut)}`);

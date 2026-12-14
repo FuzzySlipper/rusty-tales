@@ -708,6 +708,7 @@ test("exportTraceToSftExamples, computeEvalMetrics, and formatBenchmarkTable pro
       model: "deepseek/deepseek-flash",
       harness: "pi-tales-harness+pin+prune+semantic",
       mode: "solo",
+      gitCommit: "71ed805eabcd",
     },
     {
       schemaVersion: TRACE_SCHEMA_VERSION,
@@ -1010,6 +1011,7 @@ test("inferSyntheticEscalationFromPinnedState and buildDelegateDataset enforce s
       model: "deepseek/deepseek-flash",
       harness: "pi-tales-harness+pin+prune+semantic",
       mode: "solo",
+      gitCommit: "71ed805eabcd",
     },
     {
       schemaVersion: TRACE_SCHEMA_VERSION,
@@ -1116,6 +1118,7 @@ test("inferSyntheticEscalationFromPinnedState and buildDelegateDataset enforce s
   assert.ok(built.train.every((e) => e.seed === "1"));
   assert.ok(built.eval.every((e) => e.seed === "7"));
   assert.equal(built.manifest.sourceTraces.find((s) => s.seed === "99")?.split, "skipped");
+  assert.equal(built.manifest.sourceTraces.find((s) => s.seed === "1")?.gitCommit, "71ed805eabcd");
 
   // Train split contains all 3 example classes: step, escalate (npc_dialogue), recovery (5-msg).
   assert.ok(built.manifest.train.byKind.step >= 2);

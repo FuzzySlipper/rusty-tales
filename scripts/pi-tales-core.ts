@@ -1650,6 +1650,7 @@ export interface TraceHeaderRecord {
   mode: "solo" | "seat" | "delegate";
   seat?: string | null;
   goal?: string | null;
+  gitCommit?: string | null;
 }
 
 export interface TraceStepRecord {
@@ -2483,6 +2484,7 @@ export interface DatasetManifest {
     campaign: string | null;
     seed: string | null;
     model: string | null;
+    gitCommit?: string | null;
     reason?: string;
   }>;
   train: DatasetSplitStats;
@@ -2704,6 +2706,7 @@ export function buildDelegateDataset(
     const campaign = header?.campaign || "unknown";
     const seed = header?.seed !== null && header?.seed !== undefined ? String(header.seed).trim() : "";
     const model = header?.model || null;
+    const gitCommit = header?.gitCommit ?? null;
 
     let split: "train" | "eval" | null = null;
     if (seed && trainSeeds.has(seed)) split = "train";
@@ -2716,6 +2719,7 @@ export function buildDelegateDataset(
         campaign,
         seed: seed || null,
         model,
+        gitCommit,
         reason: seed ? `seed '${seed}' not in trainSeeds or evalSeeds` : "missing seed in trace_header",
       });
       continue;
@@ -2727,6 +2731,7 @@ export function buildDelegateDataset(
       campaign,
       seed,
       model,
+      gitCommit,
     });
 
     const steps = input.records.filter((r): r is TraceStepRecord => r.type === "trace_step");

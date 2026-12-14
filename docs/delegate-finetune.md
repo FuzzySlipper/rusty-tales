@@ -9,17 +9,47 @@ untuned base model on strictly held-out seeds (`7–10`).
 
 ---
 
+## 0. Isolated Pinned Playtest Worktree (Recommended)
+
+Active edits or builds on `main` can trigger `rusty dev` hot-reloads or drift
+rules/modules mid-experiment. Pin a dedicated sibling git worktree at a
+known-good commit and run all long collection/eval suites from it:
+
+```bash
+# Create ../rusty-tales-playtest pinned to HEAD and build its isolated CLI
+scripts/playtest-env.sh init
+
+# Check pinned commit, build state, and active live instances
+scripts/playtest-env.sh status
+
+# Deliberately roll the pin forward between benchmark rounds
+# (refuses while eval-* / playtest-* instances are active unless --force)
+scripts/playtest-env.sh sync main
+```
+
+Every trace header automatically stamps `gitCommit`, and `tales-eval.ts` /
+`tales-pi-agent.ts` resolve `REPO_ROOT` from their own path — so running
+`node ../rusty-tales-playtest/scripts/tales-eval.ts ...` runs `rusty dev`,
+`tales`, and `modules/` strictly out of the pinned worktree.
+
+---
+
 ## 1. Collect Fresh Teacher Trajectories (Training Seeds `1–6`)
 
 Keep training seeds (`1–6`) and held-out eval seeds (`7–10`) strictly disjoint.
 Reusable suite definitions live in `scripts/eval-suites/`:
 
 ```bash
-# Collect fresh teacher traces on training seeds 1-2 across 4 campaign shapes
-# (qfg-cover, britannia-cover, darkpools-cover, sample-crypt)
-node scripts/tales-eval.ts run \
-  --suite scripts/eval-suites/train-collection.json \
+# Batch 1: training seeds 1-2 across 4 campaign shapes
+node ../rusty-tales-playtest/scripts/tales-eval.ts run \
+  --suite ../rusty-tales-playtest/scripts/eval-suites/train-collection.json \
   --out-dir .runtime/finetune/v1-traces \
+  --verify-replay
+
+# Batch 2: training seeds 3-4 (plus sample-crypt seeds 2-3)
+node ../rusty-tales-playtest/scripts/tales-eval.ts run \
+  --suite ../rusty-tales-playtest/scripts/eval-suites/train-collection-s3-s4.json \
+  --out-dir .runtime/finetune/v1-traces-s3-s4 \
   --verify-replay
 ```
 
@@ -72,7 +102,7 @@ python3 scripts/train-delegate-lora.py \
   --dry-run
 ```
 
-Then run bf16 LoRA training on the 5090 (10–25 minutes for ~3K–5K examples on a
+Then run bf16 LoRA training on the 5090 (~4–10 minutes for ~3K–4K examples on a
 2B–4B dense model; loss is masked strictly onto the final assistant JSON tool
 call via TRL's `completion_only_loss=True`):
 
@@ -87,9 +117,11 @@ python3 scripts/train-delegate-lora.py \
   --merge-out .runtime/finetune/v1-merged \
   --epochs 3 \
   --lr 1.5e-4 \
+  --batch-size 4 \
+  --grad-accum 4 \
   --lora-r 16 \
   --lora-alpha 32 \
-  --max-seq-len 4096
+  --max-seq-len 2048
 ```
 
 ---
