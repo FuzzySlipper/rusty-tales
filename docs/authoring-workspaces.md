@@ -1,4 +1,83 @@
-# Authoring workspaces
+# Authoring Workspaces & Module Best Practices
+
+This guide covers how to organize a downstream Rusty Tales module repository
+(such as a standalone RPG conversion or original campaign workspace), keep
+rulesets, art, and campaigns cleanly separated, write bounded TypeScript where
+data isn't enough, and pair the workspace with a pinned `rusty-tales` commit.
+
+---
+
+## 1. Organizing modules: ruleset vs. art vs. campaign
+
+Split every standalone game or conversion into three independent module kinds,
+each with its own `module.json`, licence, and `PROVENANCE.md`:
+
+| Kind | Typical ID | Owns | Must NOT contain |
+| --- | --- | --- | --- |
+| `ruleset` | `<game>-rules` | Attributes, derived stats, tracks, classes, races, skills, checks, items, spells, monsters, economy/resting/combat definitions, ruleset-generic TS hooks & commands (`shop.price_multiplier`, `loot.currency_multiplier`, `progression.xp_multiplier`, `shop.theft_resolved`, `rest.completed`, custom rules commands) | Campaign IDs, area/map references, quest flags, NPCs, or art/media files |
+| `assets` | `<game>-art` | Runtime sprites, portraits, tilesets, wall sets, meshes, puppets, audio, UI skins, and `source/` (prompts, generator scripts, rig workspaces — excluded from `.rpak` via `.rusty-exclude`) | Ruleset logic or campaign events |
+| `campaign` | `<game>-world` | Areas, maps, encounters, events, scenes, NPCs, shops, quests, campaign variables, campaign HUD panels, and campaign-specific TS scripts | Re-implementations of core ruleset mechanics |
+
+**Why keep `*-rules` campaign-free?**
+- Characters saved to the stable are bound to the ruleset and can move between
+  campaigns built on that ruleset.
+- Rulesets validate and pack on their own without loading any campaign or art.
+- When a campaign event or script needs to trigger a ruleset effect (for example
+  adjusting standing/reputation, hiring a follower, or applying a ruleset status),
+  keep the handler in the campaign script and invoke a ruleset command via
+  `op({ op: "command", line: "..." })` rather than importing campaign IDs into
+  `*-rules`.
+- When a campaign HUD panel needs to show both campaign script state and ruleset
+  script state side by side, bind local fields as `{field}` and the other
+  module's script state as `{$scripts.<module-id>.<field>}` (or
+  `when: "$scripts.<module-id>.<field>"`).
+
+---
+
+## 2. Where logic belongs: data → bounded TS → Tales C#
+
+Follow a strict three-tier rule:
+
+1. **Data first (JSON + expressions).** Author stats, derived values, tracks,
+   items, spells, checks, scenes, shops, loot tables, generators, and UI panels
+   declaratively. Discover exact schemas and examples from the CLI:
+   `tales schema`, `tales schema events`, `tales schema panel`, `tales schema scripts`.
+2. **Bounded TypeScript second (`"scripts"` in `module.json`).** Use TS for
+   module-specific decisions, hooks, lifecycle reactions, timers, and custom
+   commands. Prefer built-in Core state and auto-bridged operations over
+   duplicating gold, inventory, XP, or party stats in parallel script state:
+   - Read live Core state with `slice("party" | "pack" | "balances" | ...)`
+     (`party` includes `class_id`, `class_text`, `classes`, `age`, `skills`,
+     `derived`, `tracks`, `attributes`, `equipment`, `pack`, `spells`,
+     `conditions`) and `expr(expression, member?)`.
+   - Mutate Core state through `op({ op: "apply", creature?, do?, operations? })`
+     (including `give_item`, `take_item`, `give_currency`, `take_currency`,
+     `set_variable`, `alter_stat`, `damage`, `heal`, `apply_condition`, etc.),
+     `op({ op: "command", line })`, and `op({ op: "event", event })`.
+   - Modify economy and progression cleanly via read-only multiplier hooks
+     (`shop.price_multiplier`, `loot.currency_multiplier`,
+     `progression.xp_multiplier`) and react to outcomes via lifecycle events
+     (`shop.theft_resolved`, `rest.completed`, `campaign.event`,
+     `clock.jumped`, `clock.periodic`, `party.defeated`).
+   - Keep **no mouse-only play actions**: every panel button sends a text
+     command reachable from `tales play`, `tales live`, and the in-game console.
+3. **Promote heavy or shared mechanisms to `RustyTales` C#.** When a mechanism
+   is performance-sensitive, structurally deep, or reusable across modules (such
+   as a new generator step, spatial world feature, combat hook, or Engine
+   renderer kind), request or promote it into `RustyTales` C# instead of
+   fighting TS limits.
+
+> **Upstream gaps & coordination:** File concrete upstream gaps as tasks in the
+> Den `rusty-tales` (`rusty-goldbox`) project and post a short note with the
+> task ID(s) on the crew-board feedback thread
+> `den-01M9SWKA4WPAFS5A8YHH0R19C6` (*Module Authoring Feedback, Upstream
+> Requests & Guidance* on the `rusty-tales` board). `rusty-tales.lead` replies
+> there with the commit hash to pair against and any migration notes once work
+> lands.
+
+---
+
+## 3. Workspace layout, staging & export
 
 An authoring workspace keeps editable material beside the runtime module
 directories that will be played and exported. Create one with:
@@ -7,184 +86,173 @@ directories that will be played and exported. Create one with:
 tales workspace new my-campaign
 ```
 
-The generated `tales.json` has two path lists:
+The generated `tales.json` has two path lists (plus an optional `"tales"` pin
+added by `tales workspace pair`):
 
 ```json
 {
   "modules": ["modules"],
   "authoring": {
-    "modules": ["modules/my-campaign", "modules/my-art"],
+    "modules": ["modules/my-rules", "modules/my-art", "modules/my-campaign"],
     "staging": ".tales/staged",
     "exports": "exports"
   }
 }
 ```
 
-The top-level `modules` entries are the dependency search directories used by
-all existing module commands. `authoring.modules` is the explicit list of
-runtime module source directories owned by this workspace. A source directory
-contains `module.json`, runtime definitions and approved runtime media, along
-with any required licence and provenance files. Keep canon, prompt trials,
-reference images, rejected images, scripts and other scratch material in the
-editable roots outside those module directories.
+- Top-level `modules` are the dependency search directories used by module
+  commands.
+- `authoring.modules` is the explicit list of runtime module source directories
+  owned by this workspace. Each contains `module.json`, runtime definitions and
+  approved runtime media, plus its licence and `PROVENANCE.md`.
+- Keep canon, prompt trials, reference paintings, rig workspaces, and generator
+  scripts either in editable roots outside `modules/` or inside
+  `modules/<id>/source/` (excluded from bundles and `.rpak` via
+  `.rusty-exclude`).
+- For art pipelines, review feeds, and multi-project Studio tracking, pair your
+  workspace with [Asset Studio](https://github.com/FuzzySlipper/asset-studio)
+  by adding an `asset-studio.json` manifest (excluded from `.rpak` via
+  `.rusty-exclude`).
 
-`tales workspace build <path>` validates every explicit authored module with
-the normal Core module loader, resolves its requirements from the workspace
-search paths, and replaces `authoring.staging` with one directory per authored
-module. Its JSON result lists every included runtime file and reports
-unresolved requirements with the owning module, manifest path and JSON path.
-The generated staging and export paths must not overlap module sources, module
-search directories or editable roots; this is checked before either generated
-tree is cleaned.
+Key workspace commands (`tales schema workspace --json` describes all of them):
 
-`tales workspace export <path>` runs the build first, cleans the generated
-export directory, and independently packs each staged module as
-`<id>-<version>.rpak` through the pinned Engine `rusty pack-content` command.
-The output lists each generated container. A failed build leaves source and
-editable files untouched and does not pack a new export.
+- `tales workspace build <path>` — validates every authored module, compiles TS
+  scripts, resolves requirements, and writes staged copies to
+  `authoring.staging`.
+- `tales workspace export <path>` — runs `build` and packs each staged module
+  independently into `<id>-<version>.rpak` via the pinned Engine
+  `rusty pack-content`.
+- `tales workspace install <path>` — builds and installs each `.rpak` into the
+  Game's module library (`$TALES_MODULE_LIBRARY`, else XDG data dir). Press
+  **Refresh** on the title screen to pick up updates without restarting.
+- `tales workspace inspect` — shows resolved paths and authored manifests.
 
-`tales workspace install <path>` builds the same way and packs each staged
-module into the Game's module library instead (`$TALES_MODULE_LIBRARY`,
-else the XDG data directory), replacing the same versions installed before.
-Press Refresh on the Game's title screen to see the campaign without a
-restart.
+To play a workspace live while editing without installing, start the Game with
+`TALES_WORKSPACES` naming the workspace directory (multiple separated like
+`PATH`).
 
-To play a workspace while editing it, without installing, start the Game with
-`TALES_WORKSPACES` naming the workspace directory (several separated like
-`PATH`). Each title listing builds it, repacks only modules whose content
-identity changed into `.tales/game/`, and offers those in place of installed
-copies with the same IDs.
+---
 
-Use `tales workspace inspect` to see the resolved paths and authored module
-manifests, and `tales schema workspace --json` to discover the contract and
-the build/export commands from the tool itself.
+## 4. TypeScript scripts (`scripts/`)
 
-## Native module domains
-
-A module may carry its own C# domain in a `native/` folder, declared in its
-`module.json`:
+Declare scripts and persisted script state in `module.json`:
 
 ```json
-"native": { "domain": "Volley.Native.VolleyDomain", "game": "Volley.Native.Game.VolleyRenderers", "sdk": "^0.1.0" }
+"scripts": {
+  "files": ["scripts/rules.ts"],
+  "state": { "standing": 0, "standing_band": "Average" }
+}
 ```
 
-- `native/` (outside `native/game/`) holds the domain: a class implementing
-  `RustyTales.Sdk.ITalesDomain` with a public no-argument constructor, and
-  whatever it uses. It compiles against `RustyTales.Sdk` and the Kernel only.
-  Its `Register` adds definition types, save sections, commands, facts,
-  projection slices, sights, clock steps, generator steps and renderer kinds, the
-  same contracts the built-in domains fill (`tales schema domains`).
-- `native/game/` holds the Engine renderers for the renderer kinds the domain
-  declares: a static class with `public static void Register(RendererRegistry renderers)`,
-  named by `game`. Only the Game compiles it, against `Rusty.Engine` and
-  `RustyTales.Presentation.Scene`; the Game refuses to start when a declared
-  kind has no renderer. Leave `game` out when the domain declares no kinds.
-- `sdk` records the `RustyTales.Sdk` versions the domain is written for.
-  Nothing checks it yet: a baked domain compiles with the Sdk it runs on, so
-  a mismatch is a build error.
+`tales schema scripts` lists every hook, event, operation, query, and root
+available from the loaded domains.
 
-Baked code is linted for determinism (RS0030): no `System.Random`, wall
-clock, threads or tasks, or `System.IO` file access. Use the context's dice,
-the generator layer's `Random`, definitions and save sections.
+- **Compilation at the tool boundary:** `tales module validate`,
+  `tales module pack`, and `tales workspace build|export|install` generate
+  `scripts/out/tales.d.ts` (typed against registered domains and loaded module
+  IDs, so an unknown ID is a compile error), a restricted standard library
+  without `Date` or `Math.random`, a `tsconfig.json`, and compiled `.js` files
+  using the pinned TypeScript (`npx --package typescript@5.9.3 -- tsc`, Node.js
+  20+).
+- **Git hygiene:** add `modules/*/scripts/out/` (or `**/scripts/out/`) to
+  `.gitignore`. Never hand-edit generated `.js` files.
+- **Runtime:** the Game and `tales play` load only the compiled JavaScript in
+  `scripts/out/` and never run Node. After editing `.ts`, re-run
+  `tales module validate` (or `node tales.mjs tales module validate ...`) before
+  reloading; missing compiled JS fails cleanly with `script.not-compiled`.
 
-`native/` is part of the module: staged, packed and in its content identity,
-so a save made before a domain change loads with the usual "module changed"
-note. The domain's save section carries its own version.
+---
 
-A Tales build bakes the native modules of the workspaces it is given:
-`TalesWorkspaces` (an MSBuild property) or `TALES_WORKSPACES` (the
-environment variable the Game reads the same workspaces' content from),
-several separated like `PATH`. Every module in a workspace's
-`authoring.modules` that declares `native` is compiled in, and the
-registration list is generated from the manifests. Nothing is discovered or
-loaded at run time, and without either setting nothing is baked:
+## 5. Pairing a repository with Tales (`tales workspace pair`)
 
-```bash
-dotnet build src/RustyTales.Cli -p:TalesWorkspaces=<workspace>   # a baked tales
-TALES_WORKSPACES=<workspace> rusty dev                           # a baked Game, serving the workspace
-```
-
-`rusty dev` watches each baked module's `native/` folder and rebuilds and
-restarts the Game when it changes; `continue` then reloads a save. A tales or
-Game built without the domain refuses the module with `native.not-baked`,
-naming the command that bakes it. `tales workspace build`, `export` and
-`install` load authored modules under the running tales's domains, so run
-them with a baked tales.
-
-## Scripts
-
-A module may carry TypeScript for small decisions at the points domains
-offer, declared in its `module.json`:
-
-```json
-"scripts": { "files": ["scripts/drill.ts"], "state": { "smoke": false, "volleys": 0 } }
-```
-
-`tales schema scripts` lists the hooks, events, operations and roots the
-running tales's domains offer, and the script API. The volley fixture's
-`modules/volley-tale/scripts/drill.ts` is a worked example.
-
-Scripts are checked and compiled at the tool boundary. `tales module
-validate`, `tales module pack` and `tales workspace build`, `export` and
-`install` write `scripts/out/` beside the sources: `tales.d.ts`, generated
-from the registered domains and the loaded definitions (so an unknown ID is a
-type error), a small standard library without `Date` or `Math.random`, a
-tsconfig, and one `.js` per script. They run the pinned TypeScript
-(`npx --package typescript@5.9.3 -- tsc`, under `cmd.exe` on Windows), which
-needs Node.js 20 or later, and skip it when nothing it reads has changed.
-Git-ignore `scripts/out/`.
-
-The Game and `tales play` load only the compiled JavaScript and never run
-Node. A packed module carries it. A loose module served by `rusty dev` uses
-what `tales module validate` last wrote: run it again after editing a script,
-then reload; a module whose JavaScript is missing doesn't load
-(`script.not-compiled`) and says so.
-
-## Pairing a repository with Tales
-
-A repository that keeps its own modules and native domains (Rusty Rifles,
-Crawler, Underworld) is an authoring workspace of its own, and builds on the
-Tales it records. Lay it out as:
+Every downstream module repository (`tales-enroth`, `tales-wizardry`,
+`tales-rifles`, `tales-ultima`, `tales-doom`, or your own game repo) is an
+authoring workspace that pins the exact `rusty-tales` commit it runs against:
 
 ```text
 my-game/
   tales.json                 modules, authoring.modules, and "tales": { "repository", "commit" }
-  tales.mjs                  the driver `tales workspace pair` writes
-  modules/my-game/
-    module.json              "native": { "domain": "MyGame.Native.MyGameDomain", "game": "MyGame.Native.Game.MyGameRenderers" }
-    native/                  the domain: MyGameDomain.cs, its state, commands, generator steps...
-    native/game/             its Engine renderers
-    *.json                   definitions
-  modules/my-game-art/       an assets module
+  tales.mjs                  the driver written by `tales workspace pair`
+  asset-studio.json          optional Asset Studio Hub manifest
+  .gitignore                 ignores .tales/, **/scripts/out/, exports/
+  modules/
+    my-rules/
+      module.json            kind: "ruleset", optional "scripts"
+      scripts/               bounded TypeScript for ruleset hooks & commands
+      *.json                 ruleset definitions
+    my-art/
+      module.json            kind: "assets"
+      .rusty-exclude         source/**, **/Thumbs.db, asset-studio.json
+      source/                prompts, paintings, rig workspaces (never packed)
+      *.json, sprites/, ...  runtime media & definitions
+    my-world/
+      module.json            kind: "campaign", requires my-rules + my-art
+      scripts/               campaign hooks, quests & panels
+      *.json                 areas, events, scenes, NPCs, panels
+  tests/                     deterministic `tales play` scripts & golden transcripts
 ```
 
-From a Tales checkout at the commit you want, record it and write the driver:
+From a `rusty-tales` checkout at the commit you want to target, pair the
+repository once:
 
 ```bash
 dotnet run --project src/RustyTales.Cli -- workspace pair ../my-game
 ```
 
-That adds `"tales": { "repository": "<origin>", "commit": "<this commit>" }`
-to `tales.json`, writes `tales.mjs`, and ignores `.tales/`. Then, from the
-repository (one `node` invocation, under `sh` or `cmd.exe`):
+That writes `"tales": { "repository": "<origin>", "commit": "<commit>" }` into
+`my-game/tales.json`, writes `my-game/tales.mjs`, and adds `.tales/` to
+`.gitignore`. From inside `my-game/`, run everything through the driver:
 
 ```bash
-node tales.mjs dev                    # rusty dev on the Tales Game, baked with this workspace and serving it
+node tales.mjs tales module validate modules/my-rules
+node tales.mjs tales module validate modules/my-world
+node tales.mjs tales play --campaign modules/my-world --script tests/smoke.script --seed 1 --fail-on-refusal
+node tales.mjs dev                    # rusty dev on the Tales Game serving this workspace
 node tales.mjs dev start --label me   # the same in the background
-node tales.mjs tales module validate modules/my-game
-node tales.mjs tales play --campaign modules/my-game --script smoke.script
-node tales.mjs build --aot            # rusty build on the same
+node tales.mjs build --aot            # NativeAOT fidelity build
 ```
 
-The driver fetches Tales at the recorded commit into `.tales/rusty-tales`,
-runs `rusty install` there (the Engine pair is Tales' pin; the repository
-keeps none of its own), and runs the command with `TALES_WORKSPACES` set to
-the repository. To change Tales and the repository together, set
-`TALES_SOURCE` to your Tales checkout: the driver uses it as it is, warns
-when its commit differs from the record, and `node tales.mjs pin` records its
-commit once the pair works (push that commit first).
+How the driver works:
+- `tales.mjs` fetches `rusty-tales` at the recorded commit into
+  `.tales/rusty-tales`, runs `rusty install` there (inheriting Tales' Engine
+  pin — downstream repos keep no Engine pin of their own), and runs the command
+  with `TALES_WORKSPACES` pointing at the workspace.
+- **Advancing the pin:** to test against a local `rusty-tales` checkout while
+  developing both together, set `TALES_SOURCE=/path/to/rusty-tales`. Once the
+  new Tales commit is pushed to `main` and verified, record it in `tales.json`
+  with:
 
-A repository that needs a newer Engine than Tales pins asks for the pin to
-move in Tales (`rusty update` there, with Tales' checks), then pairs with
-that Tales commit. Never build against a sibling Tales checkout with no
-recorded commit: Tales moves, and nothing would say which pair worked.
+  ```bash
+  TALES_SOURCE=/path/to/rusty-tales node tales.mjs pin
+  ```
+
+- **Never depend on an unrecorded sibling checkout:** Tales moves rapidly, and
+  `tales.json` + `tales.mjs` guarantee that any agent or human can reproduce
+  the exact working pair later.
+- **Engine pin upgrades:** if a downstream repo needs a newer Rusty Engine than
+  Tales pins, advance the pin in `rusty-tales` first (`rusty update` + Tales
+  checks), then pair the downstream repo with that Tales commit.
+
+---
+
+## 6. Native module domains (shelved / legacy reference)
+
+External C# module baking (`"native"` in `module.json`, `native/` and
+`native/game/`, `tales schema native`) is currently **shelved** in favor of
+Data + bounded TypeScript in modules plus promoting heavy or shared mechanisms
+directly into `RustyTales` C#. Do not add new `native/` C# domains in
+downstream repos unless a concrete requirement proves TS + promoted Tales C#
+cannot carry it.
+
+Existing fixture domains (`tests/Fixtures/volley-workspace`) remain supported
+and verified by CI:
+
+```bash
+dotnet build src/RustyTales.Cli -p:TalesWorkspaces=tests/Fixtures/volley-workspace
+TALES_WORKSPACES=$PWD/tests/Fixtures/volley-workspace rusty dev
+```
+
+Baked code compiles against `RustyTales.Sdk` and `RustyTales.Kernel` only, is
+linted for determinism (`RS0030` — no `System.Random`, wall clock, threads, or
+`System.IO`), and is included in the module's staged bundle and content
+identity.

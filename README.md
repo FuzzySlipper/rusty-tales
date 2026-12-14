@@ -23,6 +23,14 @@ or host them in the desktop/browser runtime.
   `IGridTopology` + `GridSearch`, supporting both tilemap-driven tactical
   obstacles/sight/costs and Ultima IV–style `"layout": "from_area"` projection
   from 3D dungeon corridors/doorways or 2D overhead slices.
+- **Integrated [Asset Studio](https://github.com/FuzzySlipper/asset-studio) pipeline & viewers:**
+  [Asset Studio](https://github.com/FuzzySlipper/asset-studio) is built specifically
+  to integrate with Rusty Tales — providing the multi-project Studio Hub (cross-project
+  overview, tasks, docs, review feed, and playtest links), parametric/generative asset
+  pipelines (icons, portraits, tilesets, wall sets, glTF meshes, and Bone-Local VDTM
+  puppets via `asset-studio.json`), and zero-server Web Component viewers
+  (`<as-vdtm-viewer>`, `<as-mesh-viewer>`, `<as-sprite-player>`, `<as-tileset-tester>`)
+  embedded directly inside `tales workbench`.
 - **Tales Workbench (`tales workbench`):** local Studio SPA for inspecting
   navigation flow, 2D auto-tiled maps, event/scene graphs, Art & Assets
   (tileset 3×3 auto-tile seam tester, animated sprites, wall sets, audio, UI
@@ -57,7 +65,10 @@ or host them in the desktop/browser runtime.
   with zero Engine dependency in `RustyTales.Kernel` and `RustyTales.Core`.
 
 See [docs/design.md](docs/design.md) for the module format and runtime contract,
-and [docs/architecture.md](docs/architecture.md) for current code owners.
+[docs/authoring-workspaces.md](docs/authoring-workspaces.md) for module authoring
+best practices (ruleset/art/campaign separation, bounded TypeScript, and paired
+repositories), and [docs/architecture.md](docs/architecture.md) for current code
+owners.
 
 ---
 
@@ -218,41 +229,40 @@ update, and remove published module repositories. Installed containers live in
 `$TALES_MODULE_LIBRARY` (default `$XDG_DATA_HOME/rusty-tales/modules`, or
 `~/.local/share/rusty-tales/modules`).
 
-### 5. Bake a module's own C# domain
+### 5. Bounded TypeScript scripts & pairing a standalone module repository
 
-A module may carry a C# domain in its `native/` folder (`"native"` in its
-`module.json`) for mechanisms data can't express: procedural generation,
-tactical or world simulation. Tales bakes it in at build time: name the
-authoring workspace that owns the module and build. The default build bakes
-nothing.
+Data declares, bounded TypeScript decides, and heavy or shared mechanisms
+promote into `RustyTales` C#. A module can carry TypeScript scripts (`"scripts"`
+in its `module.json`) for module-specific hooks, lifecycle handlers, timers, and
+custom commands — all running in stock Tales with zero custom C# build step.
+`tales module validate` generates a typed `scripts/out/tales.d.ts` from the
+registered domains and loaded definitions and compiles to git-ignored
+`scripts/out/` with the pinned TypeScript via `npx` (Node.js 20+); playing needs
+no Node.
 
 ```bash
-# A baked tales, and a baked Game that serves the same workspace's modules
-dotnet build src/RustyTales.Cli -p:TalesWorkspaces=tests/Fixtures/volley-workspace
-TALES_WORKSPACES=$PWD/tests/Fixtures/volley-workspace rusty dev
+dotnet run --project src/RustyTales.Cli -- module validate tests/Fixtures/volley-workspace/modules/volley-tale
+dotnet run --project src/RustyTales.Cli -- schema scripts
 ```
 
-A repository of its own (such as a game built on Tales) records the Tales
-commit it builds against and builds from its own side:
+A standalone game or conversion repository (`ruleset` + `assets` + `campaign`)
+records the `rusty-tales` commit it targets and runs via its generated
+`tales.mjs` driver:
 
 ```bash
 dotnet run --project src/RustyTales.Cli -- workspace pair ../my-game
-cd ../my-game && node tales.mjs dev
+cd ../my-game
+node tales.mjs tales module validate modules/my-world
+node tales.mjs dev
 ```
 
-See `tales schema native` and [docs/authoring-workspaces.md](docs/authoring-workspaces.md).
-
-A module that only needs small decisions at the hooks and events a domain
-offers can carry TypeScript instead (`"scripts"` in its `module.json`) and
-load in a stock Tales. `tales module validate` typechecks it against the
-generated `scripts/out/tales.d.ts` and compiles it to `scripts/out/` with the
-pinned TypeScript through `npx` (Node.js 20 or later); playing needs no Node.
-
-```bash
-tales module validate tests/Fixtures/volley-workspace/modules/volley-tale
-```
-
-See `tales schema scripts`.
+See [docs/authoring-workspaces.md](docs/authoring-workspaces.md) for the full
+module authoring & paired-workspace playbook (including ruleset vs. campaign
+boundaries, auto-bridged TS APIs, cross-module panel reads, and Asset Studio
+integration). External C# module baking (`"native"` in `module.json`,
+`tales schema native`) is currently shelved in favor of Data + bounded TS +
+promoting shared mechanisms into Tales C#; existing fixtures still verify with
+`dotnet build src/RustyTales.Cli -p:TalesWorkspaces=tests/Fixtures/volley-workspace`.
 
 ### 6. Import a Dungeon Craft (UAF) or FRUA (.DSN) design
 
@@ -352,7 +362,7 @@ rusty build --project src/RustyTales.Game/RustyTales.Game.csproj
 | `src/RustyTales.Core/` | The pure-.NET RPG over the Kernel: definitions and their checks, `patch`/`extends` composition, `scene` lowering, module set loading, rule evaluation, `AreaCombatProjector`, 2D `Tilemap`/`AutoTiler`, generators, characters/stable, combat, campaigns, saves, authoring graph/review store, and genre starter kits, and the built-in domains (`Domains/`) |
 | `src/RustyTales.Cli/` | The `tales` authoring, validation, Workbench Studio (`Workbench/`), `puppet-studio` bridge (`PuppetCommand`, `PuppetStudioSession`), review pin, simulation, playtest, and distribution CLI |
 | `src/RustyTales.Game/` | Engine product: thin Engine adapters, module bundles, live-debug commands, input intents, save slots, the session, hosting and recording, the session-driven scene view, audio and video (`Presentation/`), and session projection |
-| `src/RustyTales.Presentation/` | Engine renderers the Game composes: area and figure renderer contracts with a registry by kind (`Scene/`), 3D & 2D overhead area meshes, sprites, pictures and vignettes, VDTM and rigged glTF figures, prefabs, attachments, FX and multi-style combat scenes (references Core for now) |
+| `src/RustyTales.Presentation/` | Generic Core-free Engine presentation layer the Game composes: area and figure renderer contracts with a registry by kind (`Scene/`), sprites, pictures, VDTM puppets, rigged glTF figures, directional stills, meshes (`BoxMesh`, `GlbMesh`), and `EngineSpatialBackend` (references only `Rusty.Engine`, `Kernel`, and `Sdk`) |
 | `src/ui/` | DOM companion panels (`main.js`, `panels/`, `screens/`, `layout.js`, `look.js`, `svgPaint.js`, `combatOverlay.js`, `workbench.js`) |
 | `modules/` | First-party rulesets (`classic`, `fifth-srd`, `three-action`, `fate-condensed`, `scifi-2d6`, `universal-d100`, `wizardry-rules`, `jrpg-rules`), art packs (`placeholder-art`, `tactical-bestiaire`, `wizardry-art`, `jrpg-art`), and playable showcases (`sample-crypt`, `tactical-expedition`, `wizardry-delve`, `crystal-keep`, `ultima-vale`) |
 | `tales.json` | Workspace module search directories |
