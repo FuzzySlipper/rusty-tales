@@ -150,6 +150,16 @@ export function mountProductUi(root, context) {
     () => portraits.clearFloats(),
   );
   const viewmodel = createViewmodel(viewSurface);
+  const isoPickOverlay = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  isoPickOverlay.setAttribute('class', 'gb-iso-pick-overlay');
+  isoPickOverlay.setAttribute('viewBox', '0 0 1000 1000');
+  isoPickOverlay.setAttribute('preserveAspectRatio', 'none');
+  isoPickOverlay.setAttribute('aria-hidden', 'true');
+  const isoPickPoly = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+  isoPickPoly.setAttribute('class', 'gb-iso-pick-cell');
+  isoPickOverlay.append(isoPickPoly);
+  isoPickOverlay.style.display = 'none';
+  viewSurface.append(isoPickOverlay);
   viewSurface.append(fpsLockHint);
   const unsubSelection = controls.onSelectionChange(() => combatOverlay.refresh());
   const view = element('section', { class: 'gb-panel gb-view', 'aria-label': 'View' }, viewSurface);
@@ -320,10 +330,19 @@ export function mountProductUi(root, context) {
         releasePointerLock();
       }
       syncPointerLockUi();
+      const corners = screen === 'play' ? projection.camera?.selectedCellScreen : null;
+      if (screen === 'play' && projection.camera?.projection === 'orthographic' && Array.isArray(corners) && corners.length === 4) {
+        const pts = corners.map((pt) => `${(Number(pt[0]) * 1000).toFixed(1)},${(Number(pt[1]) * 1000).toFixed(1)}`).join(' ');
+        isoPickPoly.setAttribute('points', pts);
+        isoPickOverlay.style.display = '';
+      } else {
+        isoPickOverlay.style.display = 'none';
+      }
       inventory.render(projection);
       return;
     }
 
+    isoPickOverlay.style.display = 'none';
     const sheetState = shownScreen === screen
       ? {
         scrollTop: sheet.scrollTop,
@@ -402,6 +421,14 @@ export function mountProductUi(root, context) {
   const isFpsControls = () =>
     isContinuousRealTime() && lastView?.camera?.controls === 'fps';
 
+  const isOrthographicPick = () =>
+    lastView?.screen === 'play'
+    && lastView?.camera?.projection === 'orthographic'
+    && !lastView?.ended
+    && !lastView?.inventory?.open
+    && open === null
+    && !overlay.hasModulePanel();
+
   let fpsMouseLocked = false;
   let pendingMouseDx = 0;
   let pendingMouseDy = 0;
@@ -413,7 +440,7 @@ export function mountProductUi(root, context) {
   const syncPointerLockUi = () => {
     const fps = isFpsControls();
     const locked = fps && isPointerLocked();
-    if (fps || dragDrop.isDragging()) {
+    if (fps || dragDrop.isDragging() || isOrthographicPick()) {
       viewSurface.setAttribute('data-rusty-ui-interactive', '');
       if (fps) {
         viewSurface.dataset.fpsCursor = locked ? 'locked' : 'unlocked';
@@ -620,16 +647,34 @@ export function mountProductUi(root, context) {
     }
   };
   const onViewportMouseDown = (ev) => {
-    if (!isFpsControls() || ev.button !== 0) {
+    if (ev.button !== 0) {
       return;
     }
-    if (!isPointerLocked()) {
+    if (isFpsControls()) {
+      if (!isPointerLocked()) {
+        ev.preventDefault();
+        acquirePointerLock();
+        return;
+      }
       ev.preventDefault();
-      acquirePointerLock();
+      triggerPrimaryFire();
+      return;
+    }
+    if (isOrthographicPick() && !dragDrop.isDragging()) {
+      const rect = viewSurface.getBoundingClientRect?.();
+      if (rect && rect.width > 0 && rect.height > 0) {
+        const u = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+        const v = Math.max(0, Math.min(1, 1 - ((ev.clientY - rect.top) / rect.height)));
+        send({ action: 'pick-viewport', u, v });
+      }
+    }
+  };
+  const onViewportWheel = (ev) => {
+    if (!isOrthographicPick() || ev.deltaY === 0) {
       return;
     }
     ev.preventDefault();
-    triggerPrimaryFire();
+    send({ action: 'play', command: ev.deltaY < 0 ? 'camera zoom in' : 'camera zoom out' });
   };
   const onPointerMove = (ev) => {
     if (!isFpsControls() || !isPointerLocked()) {
@@ -707,6 +752,7 @@ export function mountProductUi(root, context) {
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', onBlur);
   viewSurface.addEventListener('mousedown', onViewportMouseDown);
+  viewSurface.addEventListener('wheel', onViewportWheel, { passive: false });
   document.addEventListener('mousemove', onPointerMove);
   document.addEventListener('pointerlockchange', onPointerLockChange);
 
@@ -726,6 +772,7 @@ export function mountProductUi(root, context) {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
       viewSurface.removeEventListener('mousedown', onViewportMouseDown);
+      viewSurface.removeEventListener('wheel', onViewportWheel);
       document.removeEventListener('mousemove', onPointerMove);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       if (mouseLookRaf) {

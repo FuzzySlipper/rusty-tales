@@ -714,6 +714,8 @@ img.gb-picture { object-fit: contain; }
 /* The view: the Engine draws here, so the panel is clear; its shadow paints the gaps around the other panels. */
 .gb-view { grid-area: view; background: transparent; box-shadow: 0 0 0 100vmax var(--gb-inset); }
 .gb-view-surface { position: absolute; inset: 0; }
+.gb-iso-pick-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
+.gb-iso-pick-cell { fill: rgba(242, 200, 96, 0.18); stroke: rgba(255, 224, 130, 0.9); stroke-width: 2.5; vector-effect: non-scaling-stroke; }
 
 /* The log: a journal page under the view, optionally sharing its row with a beside_log HUD dock */
 .gb-log-row { grid-area: log; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gb-gap); min-width: 0; min-height: 0; }

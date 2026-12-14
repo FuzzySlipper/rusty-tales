@@ -250,6 +250,7 @@ internal static partial class SessionProjection
                 ? Math.Clamp(fovOverride, 30.0, 130.0)
                 : ContinuousAreaConfig.ResolveFov(state.Area, state.Campaign);
             string? primaryAction = ResolvePrimaryAction(runner, state);
+            WorldCameraSpec worldCam = WorldCameraDomain.ResolveFor(runner);
 
             projection["camera"] = new JsonObject
             {
@@ -259,6 +260,17 @@ internal static partial class SessionProjection
                 ["mouseSensitivity"] = ContinuousAreaConfig.ResolveMouseSensitivity(state.Campaign),
                 ["invertY"] = ContinuousAreaConfig.ResolveInvertY(state.Campaign),
                 ["hotbarItems"] = ProjectFpsHotbarItems(runner, state, imageUrl),
+                ["preset"] = worldCam.Preset,
+                ["projection"] = worldCam.Projection,
+                ["yaw"] = Math.Round(worldCam.Yaw, 4),
+                ["pitch"] = Math.Round(worldCam.Pitch, 4),
+                ["orthoSize"] = worldCam.OrthoSize is double os ? Math.Round(os, 4) : null,
+                ["zoom"] = Math.Round(worldCam.Zoom, 4),
+                ["distance"] = Math.Round(worldCam.Distance, 4),
+                ["clampBounds"] = worldCam.ClampBounds,
+                ["inputMapping"] = worldCam.InputMapping,
+                ["pan"] = new JsonArray(Math.Round(worldCam.PanX, 4), Math.Round(worldCam.PanZ, 4)),
+                ["selectedCell"] = worldCam.SelectedCell is { } sc ? new JsonArray(sc.X, sc.Y) : null,
             };
             projection["viewmodel"] = Viewmodel(runner, state, imageUrl);
             projection["floorItems"] = new JsonArray(runner.Puzzles.FloorItemsInArea(state.Area)

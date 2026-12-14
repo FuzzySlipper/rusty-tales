@@ -84,7 +84,7 @@ public sealed class GridExploration(CampaignRunner runner)
 
     internal void Move(Facing direction, DiceRoller dice, List<PlayFact> facts)
     {
-        int maxSteps = AutoTiler.ViewOf(State.Area) == "overhead" ? ActiveTransportSpeed() : 1;
+        int maxSteps = AutoTiler.IsTopDownView(State.Area) ? ActiveTransportSpeed() : 1;
         for (int step = 0; step < maxSteps; step++)
         {
             Definition areaBefore = State.Area;
@@ -413,7 +413,7 @@ public sealed class GridExploration(CampaignRunner runner)
         }
 
         if (area == State.Area
-            && AutoTiler.ViewOf(area) == "overhead"
+            && AutoTiler.IsTopDownView(area)
             && ActiveTransportTerrain() == "all")
         {
             return true;
@@ -1376,7 +1376,7 @@ public sealed class GridExploration(CampaignRunner runner)
             && (tilemap.HasConditionalPassability
                 || State.HasOpenedCellsIn(area)
                 || State.HasClosedCellsIn(area)
-                || (area == State.Area && AutoTiler.ViewOf(area) == "overhead" && ActiveTransportTerrain() == "all")))
+                || (area == State.Area && AutoTiler.IsTopDownView(area) && ActiveTransportTerrain() == "all")))
         {
             bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
             (bool openN, bool openE, bool openS, bool openW) = AutoTiler.ExitBordersOf(area);

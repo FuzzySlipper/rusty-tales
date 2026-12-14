@@ -744,7 +744,8 @@ public static partial class DefinitionTypes
         "A map: either a first-person edge-wall grid (\"map\") or an Ultima-style 2D overhead tilemap (\"view\": \"overhead\" with \"tilemap\", and optional \"map\"), plus cell features, optional step wandering policy and named entry points.",
         [
             new("name", new TextKind(), true, "Display name."),
-            new("view", new EnumKind(["first_person", "overhead"]), false, "How this area is explored: \"first_person\" (3D first-person dungeon or outdoor view, the default) or \"overhead\" (2D top-down tilemap view with cardinal movement)."),
+            new("view", new EnumKind(["first_person", "overhead", "isometric"]), false, "How this area is explored: \"first_person\" (3D first-person dungeon or outdoor view, the default), \"overhead\" (2D top-down 72-degree tilemap view with cardinal movement), or \"isometric\" (orthographic 2:1 dimetric axonometric camera at yaw 45 deg / pitch 30 deg, independent of world renderer; customize via \"camera\")."),
+            new("camera", Domains.WorldCameraConfig.FieldKind, false, "Optional world-renderer-agnostic camera settings (preset: isometric/dimetric/true_isometric/overhead/first_person, projection, yaw, pitch, ortho_size, zoom, distance, clamp_bounds, input_mapping, target). Overrides campaign.camera (`tales schema camera`)."),
             new("indoor", new BooleanKind(), false, "If true, this area is indoors: outdoor-only party transports (allow_indoor: false) cannot be boarded here."),
             new("renderer", new TextKind(), false, "The area renderer kind that draws it (`tales schema renderers`): \"edge_walls\" (from its map), \"tilemap\" (from its tilemap), \"voxels\" (from its map and its \"voxels\" block), \"terrain\" (its \"terrain\" block, optionally composed with \"place_mesh\"), \"mesh_kit\" (from its \"mesh_kit\" modular .glb kit), \"place_mesh\" (multi-part 3D place meshes with doors, switches, lights, and triggers), \"continuous\" (inline continuous geometry) or a kind a native domain registers. Omit it to draw a tilemap area as a tilemap and any other from its map."),
             new("generate", new ObjectKind(
@@ -984,11 +985,12 @@ public static partial class DefinitionTypes
             new("rendering", CampaignRenderingFieldKind, false, "Optional renderer features this campaign asks for (shadows, ambient occlusion), applied as the game's defaults when it starts; a player's own video options win."),
             new("camera", new ObjectKind(
             [
+                .. Domains.WorldCameraConfig.FieldKind.Fields,
                 new("fov", new NumberKind(), false, "Default vertical camera field of view in degrees (30 to 130; default 70, or 90 in fps controls mode)."),
                 new("controls", new EnumKind(["standard", "fps"]), false, "Default continuous input profile for continuous areas without an explicit controls field (\"standard\" or \"fps\")."),
                 new("mouse_sensitivity", new NumberKind(), false, "Default pointer-lock mouse-look sensitivity in degrees per pixel (default 0.18)."),
                 new("invert_y", new BooleanKind(), false, "Whether vertical mouse-look is inverted by default (default false)."),
-            ]), false, "Optional campaign-wide camera FOV and FPS mouse-look defaults."),
+            ]), false, "Optional campaign-wide world camera defaults (isometric/overhead/first_person presets, angles, zoom, input mapping, FOV, and FPS mouse-look; `tales schema camera`). Overridden by an area's own camera or view."),
             new("combat_presentation", new EnumKind(["tactical", "first_person", "side_view"]), false, "Default combat framing for this campaign (\"tactical\", \"first_person\" or \"side_view\"), overriding the combat definition's presentation when set."),
             new("combat_layout", new EnumKind(["open", "from_area"]), false, "Default battlefield layout source for encounters without explicit terrain/tilemap: \"open\" (default) or \"from_area\" (project local dungeon corridors/doorways or overhead tilemap slices onto the tactical field)."),
             new("fog_of_war", new EnumKind(["explored", "none"]), false, "Default map/minimap Fog of War mode for areas without an explicit fog_of_war field: \"explored\" (the default) or \"none\"."),

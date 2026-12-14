@@ -71,7 +71,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
         bool changed = false;
         foreach (ProductInputEvent input in update.Input)
         {
-            changed |= GameCommands.Apply(_session, _engine, input);
+            changed |= GameCommands.Apply(_session, _engine, input, _view);
         }
 
         changed |= _session.Installer.Tick(_engine);
@@ -93,6 +93,11 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
         }
 
         _view.Tick();
+        if (_view.NeedsOverlayRepublish())
+        {
+            PublishUiProjection();
+        }
+
         _audio.Update(_session);
 
         return ProductUpdateResult.None;
@@ -182,7 +187,13 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
             table.ViewSent(_session, turn.TurnId);
         }
 
+        PublishUiProjection();
+    }
+
+    private void PublishUiProjection()
+    {
         JsonObject projection = SessionProjection.Build(_session, (set, asset) => _images.Url(set, asset), (set, asset) => _fonts.Url(set, asset));
+        _view.EnrichCameraProjection(projection["camera"] as JsonObject);
         projection["hosting"] = _session.Hosting.Readout(_engine);
         projection["video"] = _video.Readout();
         projection["fxPreview"] = _view.FxPreview.Readout();

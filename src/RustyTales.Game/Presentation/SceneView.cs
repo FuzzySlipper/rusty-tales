@@ -2,6 +2,7 @@ using RustyTales.Kernel.Facts;
 using RustyTales.Core.Domains;
 using System.Numerics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Rusty.Engine;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
@@ -31,7 +32,6 @@ internal sealed class SceneView : IDisposable
 
     private const double FieldOfView = 70;
     private double _activeFieldOfView = FieldOfView;
-    private const double OverheadPitch = 72;
     /// <summary>How long the camera glides over a step or turn that has no timed motion of its own (a turn-based area's).</summary>
     private const double CameraGlideSeconds = 0.165;
     private static readonly IReadOnlyDictionary<string, int> NoWardrobe = new Dictionary<string, int>();
@@ -76,7 +76,15 @@ internal sealed class SceneView : IDisposable
     private ulong? _viewRevision;
     private bool _showingArea;
     private bool _showingOverhead;
+    private bool _isClassicOverhead;
+    private string? _lastCameraPreset;
     private AreaLayout? _overheadLayout;
+    private WorldCameraSpec? _worldCameraSpec;
+    private CameraDescriptor? _lastPublishedCamera;
+    private double _lastPublishedAspect = 16.0 / 9.0;
+    private Vector3 _lastPublishedTarget;
+    private double _lastPublishedOrthoHeight;
+    private string? _lastPublishedQuadKey;
 
     /// <summary>How the area showing now is laid out: where its floor lies, for the camera and the figures standing on it.</summary>
     private AreaLayout _layout = AreaLayout.Grid(1, 1);
@@ -248,7 +256,9 @@ internal sealed class SceneView : IDisposable
         _showingCombat = false;
         _showingArea = false;
         _showingOverhead = false;
+        _isClassicOverhead = false;
         _overheadLayout = null;
+        _worldCameraSpec = null;
         if (_fxPreview.IsActive)
         {
             _fx.Clear();
@@ -330,10 +340,18 @@ internal sealed class SceneView : IDisposable
                 bool dark = runner.Grid.IsDarkAtParty();
                 AreaLighting lighting = runner.Lighting.EvaluateLighting(state.Area);
                 AreaSky sky = runner.Lighting.EvaluateSky(state.Area);
-                bool isOverhead = AutoTiler.ViewOf(state.Area) == "overhead" && rules.AreaTilemaps.ContainsKey(state.Area);
+                WorldCameraSpec cameraSpec = WorldCameraDomain.ResolveFor(runner);
+                bool isOverhead = cameraSpec.IsOrthographic;
+                bool isClassicOverhead = cameraSpec.IsClassicOverhead;
+                bool isTilemap = rules.AreaTilemaps.ContainsKey(state.Area);
+                AreaViewMode areaViewMode = !isOverhead
+                    ? AreaViewMode.FirstPerson
+                    : (isClassicOverhead ? AreaViewMode.Overhead : AreaViewMode.Isometric);
                 _showingOverhead = isOverhead;
+                _isClassicOverhead = isClassicOverhead;
+                _worldCameraSpec = cameraSpec;
                 IReadOnlyList<AreaPointLight> stationaryLights = CollectStationaryLights(session.Set, runner, state.Area);
-                _lights.ShowArea(rules, session.Set, state.Area, dark, isOverhead, lighting, sky, stationaryLights);
+                _lights.ShowArea(rules, session.Set, state.Area, dark, isClassicOverhead, lighting, sky, stationaryLights);
                 // Seed the shared eye position before opening a new area so retained terrain streamers focus on the party cell on frame 0.
                 if (_cameraAreaId != state.Area.QualifiedId)
                 {
@@ -349,13 +367,13 @@ internal sealed class SceneView : IDisposable
                 }
 
                 SceneFacts scene = new(facts, jointAttachments);
-                AreaScene areaScene = GameAreaScene.Create(rules, session.Set, runner, state.Area, isOverhead ? AreaViewMode.Overhead : AreaViewMode.FirstPerson, dark, lighting);
+                AreaScene areaScene = GameAreaScene.Create(rules, session.Set, runner, state.Area, areaViewMode, dark, lighting);
                 AreaLayout layout = ShowArea(areaScene, scene);
                 _overheadLayout = isOverhead ? layout : null;
                 ShowProps(runner, state.Area, scene, dark, lighting);
-                _prefabs.Sync(rules, session.Set, runner, state.Area, dark, lighting, isOverhead, facts, isOverhead ? null : Floor);
-                ShowPlates(runner, state.Area, facts, dark, isOverhead, lighting);
-                ShowFloorItems(runner, state.Area, facts, dark, isOverhead, lighting);
+                _prefabs.Sync(rules, session.Set, runner, state.Area, dark, lighting, isClassicOverhead, facts, isClassicOverhead && isTilemap ? null : Floor);
+                ShowPlates(runner, state.Area, facts, dark, isClassicOverhead, lighting);
+                ShowFloorItems(runner, state.Area, facts, dark, isClassicOverhead, lighting);
                 ShowActors(rules, session.Set, runner, state, scene, dark, lighting);
 
                 // The party's own timed move (a real-time area's step, turn or push) carries the camera over its length.
@@ -373,7 +391,16 @@ internal sealed class SceneView : IDisposable
                 _activeFieldOfView = session.FieldOfViewOverride is double fovOverride
                     ? Math.Clamp(fovOverride, 30.0, 130.0)
                     : ContinuousAreaConfig.ResolveFov(state.Area, state.Campaign);
-                if (continuousPose is WorldPose cPose)
+                if (isOverhead)
+                {
+                    _eyeOverGround = null;
+                    Vector3 focus = continuousPose is WorldPose isoContPose
+                        ? new Vector3((float)isoContPose.Point.X, (float)isoContPose.Point.Z, (float)isoContPose.Point.Y)
+                        : new Vector3(partyX + 0.5f, isClassicOverhead ? 0f : Floor(partyX, partyY), partyY + 0.5f);
+                    SetOverheadCamera(state.Area.QualifiedId, focus, partyFacing, party, cameraSpec);
+                    ShowPartyLeader(rules, session.Set, runner, state, facts, jointAttachments);
+                }
+                else if (continuousPose is WorldPose cPose)
                 {
                     RetirePartyLeader();
                     _eyeOverGround = null;
@@ -382,12 +409,6 @@ internal sealed class SceneView : IDisposable
                     SetContinuousCamera(state.Area.QualifiedId, continuousEye, cPose.Yaw, cPose.Pitch, state.Clock.StepMs / 1000.0);
                     (Vector3 fpEye, double fpYaw, _) = CameraAt(_worldSeconds);
                     _formationView.Sync(GameAreaScene.Create(rules, session.Set, runner, state.Area, AreaViewMode.FirstPerson, dark, lighting), news, eyeHeight, fpEye, fpYaw, Gliding);
-                }
-                else if (isOverhead)
-                {
-                    _eyeOverGround = null;
-                    SetOverheadCamera(state.Area.QualifiedId, new Vector3(partyX + 0.5f, 0f, partyY + 0.5f), partyFacing, party);
-                    ShowPartyLeader(rules, session.Set, runner, state, facts, jointAttachments);
                 }
                 else
                 {
@@ -416,7 +437,7 @@ internal sealed class SceneView : IDisposable
 
                 if (!paperdoll)
                 {
-                    _fx.Show(rules, session.Set, runner, state.Area, _areaKey ?? state.Area.QualifiedId, _art.TextureFor, dark, lighting, facts, _showingOverhead ? null : Floor);
+                    _fx.Show(rules, session.Set, runner, state.Area, _areaKey ?? state.Area.QualifiedId, _art.TextureFor, dark, lighting, facts, _showingOverhead ? null : Floor, suppressFog: _showingOverhead);
                 }
                 else
                 {
@@ -509,6 +530,11 @@ internal sealed class SceneView : IDisposable
         }
 
         PublishScene(facts, jointAttachments);
+        if (_showingArea)
+        {
+            PublishAreaCamera();
+        }
+
         _frames.Published();
 
         // Timed moves start from what was shown before this publish, so they start after it.
@@ -658,11 +684,22 @@ internal sealed class SceneView : IDisposable
     /// </summary>
     private void SetFirstPersonCamera(string areaId, Vector3 targetEye, double targetYaw, TacticalFigures.PartyMove? move)
     {
+        bool presetChanged = _lastCameraPreset is not null && !string.Equals(_lastCameraPreset, WorldCameraPresets.FirstPerson, StringComparison.Ordinal);
+        _lastCameraPreset = WorldCameraPresets.FirstPerson;
+        if (presetChanged)
+        {
+            _cameraCut = true;
+            _cameraAreaId = areaId;
+            _glide = new CameraGlide(targetEye, targetEye, targetYaw, targetYaw, 0, 0, _worldSeconds, 0, false, null);
+            return;
+        }
+
         AimCamera(areaId, targetEye, targetYaw, 0, 1.5f, move);
     }
 
     private void SetContinuousCamera(string areaId, Vector3 targetEye, double targetYaw, double targetPitch, double trackSeconds)
     {
+        _lastCameraPreset = WorldCameraPresets.FirstPerson;
         (Vector3 eye, double currentYaw, double currentPitch) = CameraAt(_worldSeconds);
         if (_glide is not CameraGlide glide || _cameraAreaId != areaId || Vector3.Distance(eye, targetEye) > 4.0f)
         {
@@ -694,7 +731,7 @@ internal sealed class SceneView : IDisposable
             Key: null);
     }
 
-    private void SetOverheadCamera(string areaId, Vector3 targetGround, Facing facing, TacticalFigures.PartyMove? move)
+    private void SetOverheadCamera(string areaId, Vector3 targetGround, Facing facing, TacticalFigures.PartyMove? move, WorldCameraSpec spec)
     {
         _partyLeaderFacing = facing;
         if (facing == Facing.East)
@@ -707,7 +744,19 @@ internal sealed class SceneView : IDisposable
         }
 
         CameraGlide? before = _glide;
-        AimCamera(areaId, targetGround, 0, 0, 1.6f, move);
+        bool presetChanged = !string.Equals(_lastCameraPreset, spec.Preset, StringComparison.Ordinal);
+        _lastCameraPreset = spec.Preset;
+        if (presetChanged)
+        {
+            _cameraCut = true;
+            _cameraAreaId = areaId;
+            _glide = new CameraGlide(targetGround, targetGround, spec.Yaw, spec.Yaw, spec.Pitch, spec.Pitch, _worldSeconds, 0, false, null);
+        }
+        else
+        {
+            AimCamera(areaId, targetGround, spec.Yaw, spec.Pitch, 1.6f, move);
+        }
+
         _leaderTweenPending |= _glide != before && !_cameraCut;
     }
 
@@ -743,6 +792,7 @@ internal sealed class SceneView : IDisposable
     {
         _glide = null;
         _cameraAreaId = null;
+        _lastCameraPreset = null;
         _cameraCut = true;
         _leaderTweenPending = false;
     }
@@ -763,17 +813,45 @@ internal sealed class SceneView : IDisposable
         }
 
         (Vector3 eye, double yaw, double pitch) = CameraAt(_worldSeconds);
+        double aspect = ReadViewportAspect();
         CameraDescriptor descriptor;
-        if (_overheadLayout is AreaLayout tilemap)
+        if (_overheadLayout is AreaLayout layout && _worldCameraSpec is WorldCameraSpec spec)
         {
-            CameraPose pose = OverheadPose(tilemap, eye, out double orthoHeight);
-            descriptor = OrthographicCamera(pose, orthoHeight);
-            _sceneEye.Position = pose.Position;
+            Vector3? targetOverride = spec.TargetOverride is { } t
+                ? new Vector3((float)t.X, (float)t.Y, (float)t.Z)
+                : null;
+            OrthographicWorldCameraParams camParams = new(
+                YawDegrees: yaw,
+                PitchDegrees: pitch,
+                ExplicitOrthoSize: spec.OrthoSize,
+                Zoom: spec.Zoom,
+                Distance: spec.Distance,
+                ClampBounds: spec.ClampBounds,
+                PanX: spec.PanX,
+                PanZ: spec.PanZ,
+                TargetOverride: targetOverride,
+                IsClassicOverhead: spec.IsClassicOverhead);
+            OrthographicCameraFrame frame = WorldCamera.BuildOrthographicFrame(
+                layout,
+                eye,
+                camParams,
+                aspect,
+                spec.IsClassicOverhead ? null : GroundUnder);
+            descriptor = frame.Descriptor;
+            _sceneEye.Position = frame.Pose.Position;
+            _lastPublishedCamera = frame.Descriptor;
+            _lastPublishedAspect = frame.Aspect;
+            _lastPublishedTarget = frame.Target;
+            _lastPublishedOrthoHeight = frame.OrthoHeight;
         }
         else
         {
             descriptor = Camera(new CameraPose(eye, pitch, yaw), _activeFieldOfView);
             _sceneEye.Position = eye;
+            _lastPublishedCamera = descriptor;
+            _lastPublishedAspect = aspect;
+            _lastPublishedTarget = eye;
+            _lastPublishedOrthoHeight = 0;
         }
 
         _lights.Carry(eye);
@@ -781,33 +859,131 @@ internal sealed class SceneView : IDisposable
         _cameraCut = false;
     }
 
-    /// <summary>The overhead camera over <paramref name="focus"/>: held inside the map where the map is wider than the view.</summary>
-    private CameraPose OverheadPose(AreaLayout tilemap, Vector3 focus, out double orthoHeight)
+    private double ReadViewportAspect()
     {
         CameraViewportAnchorReadout anchor = _engine.CameraView.ReadViewportAnchor(new(ViewAnchor));
         CameraSurfaceReadout surface = _engine.CameraView.ReadSurface();
         double width = (anchor.Reported ? anchor.Width : 1) * surface.CssWidth;
         double height = (anchor.Reported ? anchor.Height : 1) * surface.CssHeight;
-        double aspect = Math.Max(0.4, width > 0 && height > 0 ? width / height : 16.0 / 9.0);
+        return Math.Max(0.4, width > 0 && height > 0 ? width / height : 16.0 / 9.0);
+    }
 
-        double pitchRad = OverheadPitch * Math.PI / 180.0;
-        double sinP = Math.Sin(pitchRad);
-        double cosP = Math.Cos(pitchRad);
+    /// <summary>Unprojects a normalized bottom-left viewport coordinate through the active camera via Engine <see cref="CameraQueries.Ray"/>.</summary>
+    public WorldPickResult PickViewport(float u, float v)
+    {
+        if (_lastPublishedCamera is not CameraDescriptor desc)
+        {
+            return new WorldPickResult(false, false, Vector3.Zero, 0, 0, default);
+        }
 
-        double visibleTilesY = tilemap.OverheadZoom ?? Math.Clamp(tilemap.Height + 0.6, 6.5, 13.0);
-        orthoHeight = visibleTilesY * sinP;
-        double visibleTilesX = orthoHeight * aspect;
+        return WorldCamera.PickGround(
+            desc,
+            _lastPublishedAspect,
+            new Vector2(u, v),
+            _isClassicOverhead ? null : GroundUnder,
+            _layout.CellSize,
+            _layout.Width,
+            _layout.Height,
+            _lastPublishedTarget.Y);
+    }
 
-        float cx = tilemap.Width <= visibleTilesX
-            ? tilemap.Width / 2f
-            : Math.Clamp(focus.X, (float)(visibleTilesX / 2.0), (float)(tilemap.Width - (visibleTilesX / 2.0)));
-        float cz = tilemap.Height <= visibleTilesY
-            ? tilemap.Height / 2f
-            : Math.Clamp(focus.Z, (float)(visibleTilesY / 2.0), (float)(tilemap.Height - (visibleTilesY / 2.0)));
+    /// <summary>Projects a world point through the active camera via Engine <see cref="CameraQueries.Project"/>.</summary>
+    public CameraProjectionResult? ProjectWorldPoint(Vector3 worldPoint)
+    {
+        if (_lastPublishedCamera is not CameraDescriptor desc)
+        {
+            return null;
+        }
 
-        Vector3 forward = new(0f, (float)-sinP, (float)-cosP);
-        Vector3 target = new(cx, 0f, cz);
-        return new CameraPose(target - (forward * 18f), -OverheadPitch, 0);
+        return WorldCamera.Project(desc, _lastPublishedAspect, worldPoint);
+    }
+
+    /// <summary>Returns a deterministic JSON readout of the live Engine camera descriptor, aspect, and projected selection diamond.</summary>
+    public JsonObject CameraReadout()
+    {
+        JsonObject obj = new()
+        {
+            ["aspect"] = Math.Round(_lastPublishedAspect, 4),
+            ["orthoHeight"] = Math.Round(_lastPublishedOrthoHeight, 4),
+            ["target"] = new JsonArray(Math.Round(_lastPublishedTarget.X, 4), Math.Round(_lastPublishedTarget.Y, 4), Math.Round(_lastPublishedTarget.Z, 4)),
+        };
+
+        if (_lastPublishedCamera is CameraDescriptor desc)
+        {
+            obj["pose"] = new JsonObject
+            {
+                ["position"] = new JsonArray(Math.Round(desc.Pose.Position.X, 4), Math.Round(desc.Pose.Position.Y, 4), Math.Round(desc.Pose.Position.Z, 4)),
+                ["yaw"] = Math.Round(desc.Pose.YawDegrees, 4),
+                ["pitch"] = Math.Round(desc.Pose.PitchDegrees, 4),
+            };
+            obj["projectionKind"] = desc.Projection.Kind.ToString().ToLowerInvariant();
+            obj["near"] = desc.Projection.Near;
+            obj["far"] = desc.Projection.Far;
+            if (_worldCameraSpec is { SelectedCell: { } cell })
+            {
+                Vector2[] corners = WorldCamera.ProjectCellQuad(
+                    desc,
+                    _lastPublishedAspect,
+                    cell.X,
+                    cell.Y,
+                    _layout.CellSize,
+                    _isClassicOverhead ? null : GroundUnder);
+                JsonArray screenCorners = new();
+                foreach (Vector2 c in corners)
+                {
+                    // Convert Engine bottom-left normalized [0..1] to DOM top-left [0..1] for SVG overlay.
+                    screenCorners.Add(new JsonArray(Math.Round(c.X, 5), Math.Round(1.0 - c.Y, 5)));
+                }
+
+                obj["selectedCellScreen"] = screenCorners;
+            }
+        }
+
+        return obj;
+    }
+
+    /// <summary>Merges live camera readout (pose, aspect, orthoHeight, projected selected cell quad) into <paramref name="cameraProjection"/>.</summary>
+    public void EnrichCameraProjection(JsonObject? cameraProjection)
+    {
+        if (cameraProjection is null || !_showingArea)
+        {
+            _lastPublishedQuadKey = null;
+            return;
+        }
+
+        JsonObject live = CameraReadout();
+        foreach (KeyValuePair<string, JsonNode?> kv in live)
+        {
+            cameraProjection[kv.Key] = kv.Value?.DeepClone();
+        }
+
+        _lastPublishedQuadKey = live.TryGetPropertyValue("selectedCellScreen", out JsonNode? quad)
+            ? quad?.ToJsonString()
+            : null;
+    }
+
+    /// <summary>Whether the projected selected-cell overlay moved since the last UI projection (for example during a camera glide or viewport resize).</summary>
+    public bool NeedsOverlayRepublish()
+    {
+        if (!_showingArea || _lastPublishedCamera is not CameraDescriptor desc || _worldCameraSpec is not { SelectedCell: { } cell })
+        {
+            return false;
+        }
+
+        Vector2[] corners = WorldCamera.ProjectCellQuad(
+            desc,
+            _lastPublishedAspect,
+            cell.X,
+            cell.Y,
+            _layout.CellSize,
+            _isClassicOverhead ? null : GroundUnder);
+        JsonArray screenCorners = new();
+        foreach (Vector2 c in corners)
+        {
+            screenCorners.Add(new JsonArray(Math.Round(c.X, 5), Math.Round(1.0 - c.Y, 5)));
+        }
+
+        return !string.Equals(screenCorners.ToJsonString(), _lastPublishedQuadKey, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -846,12 +1022,14 @@ internal sealed class SceneView : IDisposable
         Definition? sheet = overrideSheet ?? dress?.Sheet;
         IReadOnlyDictionary<string, int> held = dress?.Params ?? NoWardrobe;
 
-        string key = sheet is not null ? $"sprite:{sheet.QualifiedId}" : "fallback:party_leader";
+        string billboardTag = _isClassicOverhead ? "face" : "up";
+        string key = sheet is not null ? $"sprite:{sheet.QualifiedId}:{billboardTag}" : $"fallback:party_leader:{billboardTag}";
         if (_partyLeaderKey != key)
         {
             RetirePartyLeader();
             _partyLeaderKey = key;
-            _partyLeader = (sheet is null ? null : _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(rules, set, sheet, held, FigureBillboard.Facing)))
+            FigureBillboard billboard = _isClassicOverhead ? FigureBillboard.Facing : FigureBillboard.Upright;
+            _partyLeader = (sheet is null ? null : _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(rules, set, sheet, held, billboard)))
                 ?? new BoxFigure(_engine.Graphics, _ids.Objects.Take(), new Color(0.28f, 0.55f, 0.92f, 1f), new Vector3(0.42f, 0.72f, 0.42f));
             _partyLeader.Play("idle", loop: true);
         }
@@ -871,6 +1049,7 @@ internal sealed class SceneView : IDisposable
     /// <summary>Where the overhead party token stands over <paramref name="spot"/>: a solid figure turned to the party's facing, a flat one flipped to its last east or west.</summary>
     private FigurePose PartyLeaderPose(Vector3 spot, IFigure leader)
     {
+        float groundY = _isClassicOverhead ? 0f : spot.Y;
         if (leader.Solid)
         {
             float yaw = _partyLeaderFacing switch
@@ -880,11 +1059,11 @@ internal sealed class SceneView : IDisposable
                 Facing.West => -MathF.PI * 0.5f,
                 _ => 0f,
             };
-            return new FigurePose(new Vector3(spot.X, 0.02f, spot.Z), yaw, _partyLeaderFacingRight);
+            return new FigurePose(new Vector3(spot.X, groundY + (_isClassicOverhead ? 0.02f : 0f), spot.Z), yaw, _partyLeaderFacingRight);
         }
 
-        // Lifted a hair off the tiles, so it never fights the ground for depth.
-        return new FigurePose(new Vector3(spot.X, 0.04f, spot.Z), 0f, _partyLeaderFacingRight);
+        // Lifted a hair off flat tiles so it never fights the ground for depth; grounded cleanly on 3D worlds.
+        return new FigurePose(new Vector3(spot.X, groundY + (_isClassicOverhead ? 0.04f : 0.01f), spot.Z), 0f, _partyLeaderFacingRight);
     }
 
     private void RetirePartyLeader()
@@ -1133,7 +1312,7 @@ internal sealed class SceneView : IDisposable
                 int cellX = at[0].GetInt32();
                 int cellY = at[1].GetInt32();
                 figure.Play("idle");
-                figure.Place(new FigurePose(new Vector3(cellX + 0.5f, overhead ? 0.04f : Floor(cellX, cellY), cellY + 0.5f), PropYaw(cell.GetProperty("prop")), figure.FacesRight));
+                figure.Place(new FigurePose(new Vector3(cellX + 0.5f, Floor(cellX, cellY) + (overhead ? 0.04f : 0f), cellY + 0.5f), PropYaw(cell.GetProperty("prop")), figure.FacesRight));
                 _props.Add(new Prop(figure, cellIndex, cellX, cellY));
             }
         }
@@ -1155,7 +1334,7 @@ internal sealed class SceneView : IDisposable
                 int objX = at[0].GetInt32();
                 int objY = at[1].GetInt32();
                 figure.Play("idle");
-                figure.Place(new FigurePose(new Vector3(objX + 0.5f, overhead ? 0.05f : Floor(objX, objY), objY + 0.5f), 0f, figure.FacesRight));
+                figure.Place(new FigurePose(new Vector3(objX + 0.5f, Floor(objX, objY) + (overhead ? 0.05f : 0f), objY + 0.5f), 0f, figure.FacesRight));
                 _props.Add(new Prop(figure, objectIndex, objX, objY, IsAreaObject: true));
             }
         }
@@ -1267,7 +1446,7 @@ internal sealed class SceneView : IDisposable
         Definition area = state.Area;
         Dictionary<string, ActiveActor> active = runner.Actors.InArea(area)
             .ToDictionary(actor => actor.Id, StringComparer.Ordinal);
-        bool overheadArea = _showingOverhead;
+        bool overheadArea = _isClassicOverhead;
         foreach (ActiveActor dynActor in active.Values)
         {
             if (!_actors.Any(existing => existing.Id == dynActor.Id)
@@ -1322,7 +1501,7 @@ internal sealed class SceneView : IDisposable
                 int slotCount = cellTotals.GetValueOrDefault(cellKey, 1);
                 (float offsetX, float offsetZ, float scaleFactor) = ActorSubCellSlot(slotIndex, slotCount);
 
-                Vector3 ground = new(actor.X + 0.5f + offsetX, visual.Overhead ? 0.04f : GroundUnder(actor.X + 0.5f + offsetX, actor.Y + 0.5f + offsetZ), actor.Y + 0.5f + offsetZ);
+                Vector3 ground = new(actor.X + 0.5f + offsetX, GroundUnder(actor.X + 0.5f + offsetX, actor.Y + 0.5f + offsetZ) + (visual.Overhead ? 0.04f : 0f), actor.Y + 0.5f + offsetZ);
                 // A solid actor turns to face the party.
                 float yaw = MathF.Atan2(state.X + 0.5f - ground.X, state.Y + 0.5f - ground.Z);
                 visual.Figure.Place(new FigurePose(ground, yaw, visual.Figure.FacesRight, scaleFactor));

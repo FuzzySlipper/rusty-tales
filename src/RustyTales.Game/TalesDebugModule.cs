@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -8,8 +9,10 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Rules;
 using RustyTales.Game.Presentation;
+using RustyTales.Presentation.Scene;
 using RustyTales.Sdk;
 
 namespace RustyTales.Game;
@@ -54,6 +57,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             "tales.tp <x> <y> [facing]              Teleport within the current area",
             "tales.event <event>                    Trigger an authored event chain immediately",
             "tales.combat-view <mode>               Switch combat view: tactical, first_person, side_view or auto",
+            "tales.camera [cmd|project|pick ...]    Inspect/set world camera (preset, yaw, pitch, zoom, pan, target, follow, reset) or query project/pick",
             "tales.look <member> <sprite> [k=v...]  Preview a figure sheet and wardrobe choices on a party member",
             "tales.workbench [url]                  Show or set the local CLI Workbench URL for the in-game debug surface",
             "tales.wake <url|off|status>            Configure or inspect the opt-in loopback turn wake hook (#11365)",
@@ -1515,6 +1519,70 @@ public sealed class TalesDebugModule : IDebugCommandModule
         }
 
         return DebugCommandResult.Success(_view.FxPreview.Readout().ToJsonString());
+    }
+
+    [DebugCommand("tales.camera", Description = "Inspect world camera readout as JSON, or pass a camera subcommand (e.g. `tales.camera \"preset isometric\"`).")]
+    public DebugCommandResult Camera(string command = "")
+    {
+        if (_session.Runner is not CampaignRunner runner)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, "No active campaign session.");
+        }
+
+        string trimmed = command.Trim();
+        if (trimmed.Length > 0 && !trimmed.Equals("status", StringComparison.OrdinalIgnoreCase))
+        {
+            Play("camera " + trimmed);
+            _view?.Tick();
+        }
+
+        JsonObject readout = WorldCameraDomain.Project(runner);
+        _view?.EnrichCameraProjection(readout);
+        return DebugCommandResult.Success(readout.ToJsonString());
+    }
+
+    [DebugCommand("tales.camera.project", Description = "Project world point (x, y, z) through the live camera via Engine CameraQueries.Project.")]
+    public DebugCommandResult CameraProject(double x, double y, double z)
+    {
+        if (_view is null)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, "SceneView is unavailable.");
+        }
+
+        CameraProjectionResult? proj = _view.ProjectWorldPoint(new Vector3((float)x, (float)y, (float)z));
+        if (proj is not CameraProjectionResult p)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, "No published camera yet.");
+        }
+
+        return DebugCommandResult.Success(new JsonObject
+        {
+            ["u"] = Math.Round(p.NormalizedPoint.X, 5),
+            ["v"] = Math.Round(p.NormalizedPoint.Y, 5),
+            ["depth"] = Math.Round(p.Depth, 5),
+            ["inFront"] = p.InFront,
+            ["inClip"] = p.InClip,
+        }.ToJsonString());
+    }
+
+    [DebugCommand("tales.camera.pick", Description = "Unproject normalized bottom-left viewport (u, v) onto the area ground/heightfield via Engine CameraQueries.Ray.")]
+    public DebugCommandResult CameraPick(double u, double v)
+    {
+        if (_view is null)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, "SceneView is unavailable.");
+        }
+
+        WorldPickResult pick = _view.PickViewport((float)u, (float)v);
+        return DebugCommandResult.Success(new JsonObject
+        {
+            ["hit"] = pick.Hit,
+            ["inBounds"] = pick.InBounds,
+            ["world"] = new JsonArray(Math.Round(pick.WorldPoint.X, 4), Math.Round(pick.WorldPoint.Y, 4), Math.Round(pick.WorldPoint.Z, 4)),
+            ["cell"] = new JsonArray(pick.CellX, pick.CellY),
+            ["rayOrigin"] = new JsonArray(Math.Round(pick.Ray.Origin.X, 4), Math.Round(pick.Ray.Origin.Y, 4), Math.Round(pick.Ray.Origin.Z, 4)),
+            ["rayDirection"] = new JsonArray(Math.Round(pick.Ray.Direction.X, 4), Math.Round(pick.Ray.Direction.Y, 4), Math.Round(pick.Ray.Direction.Z, 4)),
+        }.ToJsonString());
     }
 
     [DebugCommand("tales.quit", Description = "Return to the title screen.")]

@@ -413,7 +413,7 @@ export function createControls(send, ui) {
     const choosing = (view.menu ?? []).length > 0;
     // At a hosted table only the leader moves the party; anyone may look.
     const follower = !leading(view);
-    syncPad(view.position?.view === 'overhead');
+    syncPad(view.position?.view === 'overhead' || view.position?.view === 'isometric' || view.camera?.projection === 'orthographic');
     for (const control of pad.children) {
       const looking = control.getAttribute('aria-label') === 'Look';
       control.disabled = combat || Boolean(view.ended) || ((busy || choosing || follower) && !looking);

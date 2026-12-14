@@ -146,6 +146,11 @@ internal static class SchemaCommand
             return RenderersTopic(output, domains);
         }
 
+        if (topic == "camera")
+        {
+            return CameraTopic(output);
+        }
+
         if (topic == "style")
         {
             return StyleTopic(output);
@@ -1209,6 +1214,98 @@ internal static class SchemaCommand
     private const string DirectionalStillsExample = """{ "type": "asset", "id": "scarecrow", "media": "sheet", "sampling": "linear", "file": "sprites/scarecrow.png", "frame_size": [256, 384], "faces": "right", "anchor": [128, 383], "height": 0.52, "figure": { "kind": "directional_stills", "views": 8 } }""";
 
     private const string PuppetFigureExample = """{ "type": "asset", "id": "bone_guard", "media": "sheet", "sampling": "linear", "file": "sprites/bone_guard.png", "puppet": "puppets/bone_guard.clm", "frame_size": [150, 160], "faces": "right", "anchor": [60, 159], "height": 1.1, "animations": { "idle": { "frames": [0, 1, 2, 3], "fps": 12 }, "attack": { "frames": [4, 5, 6], "fps": 12, "loop": false } } }""";
+
+    private static int CameraTopic(Output output)
+    {
+        const string areaIsoExample = """
+            {
+              "type": "area",
+              "id": "village",
+              "name": "Village Green",
+              "view": "isometric",
+              "camera": {
+                "preset": "isometric",
+                "zoom": 1.0,
+                "clamp_bounds": true,
+                "input_mapping": "cardinal"
+              }
+            }
+            """;
+
+        string[] text =
+        [
+            "World camera configuration (area.camera / campaign.camera / area.view):",
+            "The world camera is independent of how an area's geometry is rendered: tilemap, terrain heightfields,",
+            "place_mesh, mesh_kit (3D prefab tilemaps), edge_walls, voxels, and continuous areas all share the same",
+            "orthographic/isometric camera layer and Engine CameraQueries projection/ray picking.",
+            "",
+            "Named presets:",
+            "  isometric (alias: dimetric)  Orthographic 2:1 dimetric (yaw 45 deg, pitch 30 deg). Square floor cells project to 2:1 diamonds.",
+            "  true_isometric               Orthographic true isometric (yaw 45 deg, pitch 35.264 deg; 120 deg projected axes).",
+            "  overhead                     Orthographic classic top-down (yaw 0 deg, pitch 72 deg; default for view: \"overhead\" tilemaps).",
+            "  first_person                 Perspective eye camera (default for view: \"first_person\" and areas without a camera block).",
+            "",
+            "Fields on area.camera / campaign.camera:",
+            "  preset         \"isometric\" | \"dimetric\" | \"true_isometric\" | \"overhead\" | \"first_person\"",
+            "  projection     \"orthographic\" | \"perspective\" (inferred from preset when omitted)",
+            "  yaw            Horizontal yaw in degrees (0 = north/-Z, +45 = looking NE from SW, +90 = east/+X)",
+            "  pitch          Downward tilt in degrees (5..89 for orthographic: 30 dimetric, 35.264 true iso, 72 overhead)",
+            "  ortho_size     Vertical orthographic world span before zoom (omit to derive from area layout / tilemap zoom)",
+            "  zoom           Zoom multiplier (0.25..4.0; > 1 zooms in, < 1 zooms out; default 1.0)",
+            "  distance       Pullback distance along -forward from target point (default 24 isometric, 18 overhead)",
+            "  clamp_bounds   Clamp camera focus inside area bounds when wider than viewport (default true)",
+            "  input_mapping  \"cardinal\" (default: W/A/S/D = N/W/S/E on square grid) or \"screen\" (rotates cardinal keys with camera yaw)",
+            "  target         Optional static world target override [x, y, z] (omit to follow party)",
+            "",
+            "Deterministic CLI / console / `tales play` commands (saved in world_camera):",
+            "  camera | camera status",
+            "  camera preset <isometric|dimetric|true_isometric|overhead|first_person|default>",
+            "  camera yaw <deg> | camera pitch <deg> | camera angle <yaw> <pitch>",
+            "  camera ortho <units|auto> | camera zoom <factor|in|out|reset>",
+            "  camera pan <dx> <dz> | camera pan <north|south|east|west> [steps]",
+            "  camera target <x> <z> | camera target <x> <y> <z> | camera follow",
+            "  camera clamp <on|off|default> | camera input <cardinal|screen|default>",
+            "  camera cell <x> <y> | camera cell clear | camera reset",
+            "",
+            "Live-debug inspection commands (in rusty-tales-hosted / rusty dev):",
+            "  tales.camera [status|preset|yaw|pitch|zoom|pan|target|follow|reset]",
+            "  tales.camera project <x> <y> <z>   Project world point to viewport (u, v) via Engine CameraQueries.Project",
+            "  tales.camera pick <u> <v>          Unproject viewport (u, v) ray to world point & grid cell via Engine CameraQueries.Ray",
+        ];
+
+        if (output.Json)
+        {
+            output.WriteJson(new
+            {
+                name = "camera",
+                presets = new[]
+                {
+                    new { name = "isometric", alias = (string?)"dimetric", projection = "orthographic", yaw = WorldCameraPresets.IsometricYaw, pitch = WorldCameraPresets.IsometricPitch, distance = WorldCameraPresets.IsometricDistance },
+                    new { name = "true_isometric", alias = (string?)null, projection = "orthographic", yaw = WorldCameraPresets.IsometricYaw, pitch = Math.Round(WorldCameraPresets.TrueIsometricPitch, 4), distance = WorldCameraPresets.IsometricDistance },
+                    new { name = "overhead", alias = (string?)null, projection = "orthographic", yaw = WorldCameraPresets.OverheadYaw, pitch = WorldCameraPresets.OverheadPitch, distance = WorldCameraPresets.OverheadDistance },
+                    new { name = "first_person", alias = (string?)null, projection = "perspective", yaw = 0.0, pitch = 0.0, distance = 0.0 },
+                },
+                fields = WorldCameraConfig.FieldKind.Fields.Select(FieldJson),
+                example = JsonDocument.Parse(areaIsoExample).RootElement,
+                text,
+            });
+            return TalesCli.Ok;
+        }
+
+        foreach (string line in text)
+        {
+            output.Line(line);
+        }
+
+        output.Line();
+        output.Line("Example (area with isometric camera):");
+        foreach (string line in areaIsoExample.Split('\n'))
+        {
+            output.Line("  " + line);
+        }
+
+        return TalesCli.Ok;
+    }
 
     private static int RenderersTopic(Output output, DomainRegistry domains)
     {

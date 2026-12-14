@@ -37,11 +37,12 @@ public interface IAreaRenderer : IDisposable
     void ReleaseRetired();
 }
 
-/// <summary>How the area is looked at: from the party's eyes, or from above.</summary>
+/// <summary>How the area is looked at: from the party's eyes, classic top-down overhead, or axonometric isometric.</summary>
 public enum AreaViewMode
 {
     FirstPerson,
     Overhead,
+    Isometric,
 }
 
 /// <summary>

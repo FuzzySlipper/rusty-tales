@@ -43,13 +43,13 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     {
         GameAreaContext ctx = scene.Game();
         Definition area = ctx.Area;
-        bool sky = area.Json.TryGetProperty("sky", out _);
-        string areaKey = $"{AreaBuildKey.AreaIdentity(ctx.Set, ctx.Runner, area)}@{sky}";
+        bool openTop = area.Json.TryGetProperty("sky", out _) || scene.View is AreaViewMode.Overhead or AreaViewMode.Isometric;
+        string areaKey = $"{AreaBuildKey.AreaIdentity(ctx.Set, ctx.Runner, area)}@{openTop}";
         if (areaKey != _areaKey)
         {
             Leave();
             _areaKey = areaKey;
-            _sky = sky;
+            _sky = openTop;
             Open(ctx);
         }
 

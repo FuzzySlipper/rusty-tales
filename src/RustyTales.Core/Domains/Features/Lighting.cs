@@ -589,7 +589,7 @@ public sealed class Lighting(CampaignRunner runner)
             return campRadius.GetInt32();
         }
 
-        return AutoTiler.ViewOf(area) == "overhead"
+        return AutoTiler.IsTopDownView(area)
             ? DefaultOverheadSightRadius
             : DefaultFirstPersonSightRadius;
     }

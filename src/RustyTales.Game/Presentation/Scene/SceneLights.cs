@@ -210,7 +210,7 @@ public sealed class SceneLights : IDisposable
         if (lighting.Carried is AreaCarriedLight authored)
         {
             _carriedLight = authored;
-            _carriedLit = !dark && (authored.Lit ?? defaultLit);
+            _carriedLit = !dark && (authored.Lit ?? (defaultLit || (!sky.HasSky && lighting.Sun is null)));
         }
         else if (overhead)
         {
@@ -228,7 +228,7 @@ public sealed class SceneLights : IDisposable
     /// <summary>Places the party's light and updates distance-budgeted stationary point lights relative to <paramref name="eye"/>.</summary>
     public void Carry(Vector3 eye)
     {
-        Carry(_carriedLit, _overhead ? new Vector3(eye.X, 1.9f, eye.Z) : eye + new Vector3(0, 0.1f, 0));
+        Carry(_carriedLit, _overhead ? new Vector3(eye.X, eye.Y + 1.9f, eye.Z) : eye + new Vector3(0, 0.1f, 0));
         UpdateStationaryLights(eye);
     }
 

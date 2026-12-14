@@ -46,7 +46,7 @@ public sealed class MeshKitAreaRenderer : IAreaRenderer
     {
         GameAreaContext ctx = scene.Game();
         Definition area = ctx.Area;
-        string key = AreaBuildKey.Of(ctx.Set, ctx.Runner, area);
+        string key = $"{scene.View}|{AreaBuildKey.Of(ctx.Set, ctx.Runner, area)}";
         if (key != _key)
         {
             Leave();
@@ -107,7 +107,7 @@ public sealed class MeshKitAreaRenderer : IAreaRenderer
         bool hasMap = area.Json.TryGetProperty("map", out _);
         AreaMap? playerMap = hasMap ? ctx.Runner.Grid.PlayerMap(area) : null;
         AreaMap? authoredMap = hasMap ? ctx.Runner.Grid.Map(area) : null;
-        bool sky = area.Json.TryGetProperty("sky", out _);
+        bool sky = area.Json.TryGetProperty("sky", out _) || scene.View is AreaViewMode.Overhead or AreaViewMode.Isometric;
         HashSet<(int X, int Y)>? pitCells = AreaMaterials.PitCells(ctx.Runner, area);
 
         AreaMeshKit meshKit = AreaMeshKit.Read(area, kitDef, playerMap?.Width ?? 0, playerMap?.Height ?? 0);

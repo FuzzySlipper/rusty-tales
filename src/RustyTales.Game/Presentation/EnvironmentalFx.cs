@@ -64,10 +64,11 @@ public sealed class EnvironmentalFx : IDisposable
         bool dark,
         AreaLighting lighting,
         List<AppearanceFact> facts,
-        Func<int, int, float>? floor = null)
+        Func<int, int, float>? floor = null,
+        bool suppressFog = false)
     {
         _floor = floor;
-        ApplyAtmosphere(area, areaKey);
+        ApplyAtmosphere(area, areaKey, suppressFog);
 
         if (_areaKey != areaKey)
         {
@@ -144,10 +145,10 @@ public sealed class EnvironmentalFx : IDisposable
         _pixelSquareTexture = null;
     }
 
-    private void ApplyAtmosphere(Definition area, string areaKey)
+    private void ApplyAtmosphere(Definition area, string areaKey, bool suppressFog)
     {
         bool hasAtmosphere = area.Json.TryGetProperty("atmosphere", out JsonElement atmo);
-        string key = hasAtmosphere ? areaKey : string.Empty;
+        string key = hasAtmosphere ? $"{areaKey}|{suppressFog}" : string.Empty;
         if (key == _atmosphereKey)
         {
             return;
@@ -166,7 +167,7 @@ public sealed class EnvironmentalFx : IDisposable
 
         _atmosphereApplied = true;
 
-        if (atmo.TryGetProperty("fog", out JsonElement fog))
+        if (!suppressFog && atmo.TryGetProperty("fog", out JsonElement fog))
         {
             FogMode mode = fog.GetProperty("mode").GetString() switch
             {

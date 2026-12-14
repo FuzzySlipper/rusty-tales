@@ -56,6 +56,7 @@ public static class TalesDomains
         new PlaceMeshDomain(),
         new ContinuousWorldDomain(),
         new GridWorldDomain(),
+        new WorldCameraDomain(),
         new ScriptsDomain(),
         new PanelsDomain(),
         new RpgScriptsDomain(),

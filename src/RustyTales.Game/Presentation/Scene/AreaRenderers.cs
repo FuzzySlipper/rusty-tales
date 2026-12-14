@@ -45,12 +45,12 @@ public sealed class EdgeWallAreaRenderer : IAreaRenderer
     {
         GameAreaContext ctx = scene.Game();
         AreaMap map = ctx.Runner.Grid.PlayerMap(ctx.Area);
-        string key = AreaBuildKey.Of(ctx.Set, ctx.Runner, ctx.Area);
+        string key = $"{scene.View}|{AreaBuildKey.Of(ctx.Set, ctx.Runner, ctx.Area)}";
         if (key != _key)
         {
             Leave();
             _key = key;
-            Build(ctx, map);
+            Build(scene, ctx, map);
         }
 
         if (_appearance is not null)
@@ -86,7 +86,7 @@ public sealed class EdgeWallAreaRenderer : IAreaRenderer
         _plain.Dispose();
     }
 
-    private void Build(GameAreaContext ctx, AreaMap map)
+    private void Build(AreaScene scene, GameAreaContext ctx, AreaMap map)
     {
         RuleSet rules = ctx.Rules;
         Definition area = ctx.Area;
@@ -94,7 +94,8 @@ public sealed class EdgeWallAreaRenderer : IAreaRenderer
         SceneArt.Art? art = wallSet is null ? null : _art.ArtFor(ctx.Set, wallSet);
         Dictionary<string, UvRect> frames = art is null ? AreaMaterials.PlainFrames() : SceneArt.Regions(wallSet!, rules.ImageSizes[wallSet!]);
         bool hasSky = area.Json.TryGetProperty("sky", out _);
-        AreaGeometry geometry = AreaMesh.Build(map, frames, includeFloor: true, includeCeiling: !hasSky, pitCells: AreaMaterials.PitCells(ctx.Runner, area));
+        bool includeCeiling = !hasSky && scene.View == AreaViewMode.FirstPerson;
+        AreaGeometry geometry = AreaMesh.Build(map, frames, includeFloor: true, includeCeiling: includeCeiling, pitCells: AreaMaterials.PitCells(ctx.Runner, area));
         Material textured = art?.Material ?? _plain;
         _mesh = AreaMaterials.Mesh(_engine.Graphics, geometry, slot => slot switch
         {
@@ -132,6 +133,7 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
     private readonly SceneArt _art;
     private readonly SceneIds _ids;
     private readonly SceneEye _eye;
+    private readonly PlaceMeshOverlay _placeMesh;
     private readonly ulong _tilesObject;
     private readonly ulong _wallsObject;
     private readonly ulong _fogObject;
@@ -163,6 +165,7 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         _art = services.Art;
         _ids = services.Ids;
         _eye = services.Eye;
+        _placeMesh = new PlaceMeshOverlay(services);
         _tilesObject = services.Ids.Objects.Take();
         _wallsObject = services.Ids.Objects.Take();
         _fogObject = services.Ids.Objects.Take();
@@ -204,7 +207,7 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
             }
         }
 
-        if (scene.View == AreaViewMode.Overhead)
+        if (scene.View is AreaViewMode.Overhead or AreaViewMode.Isometric)
         {
             ShowFog(ctx, tilemap, facts);
         }
@@ -213,6 +216,7 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
             RetireFog();
         }
 
+        _placeMesh.Show(scene, facts);
         return AreaLayout.Grid(tilemap.Width, tilemap.Height, tilemap.Zoom);
     }
 
@@ -243,6 +247,7 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
     {
         RetireFog();
         RetireChunks();
+        _placeMesh.Leave();
         if (_tiles is not null)
         {
             _retired.Add(_tiles);
@@ -325,7 +330,7 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
                 _chunkTileMaterial = tileArt is not null ? tileArt.GetAlphaMaskMaterial(_engine.Graphics) : _plain;
             }
 
-            if (scene.View != AreaViewMode.Overhead)
+            if (scene.View == AreaViewMode.FirstPerson)
             {
                 Definition? wallSet = area.Json.TryGetProperty("wall_set", out _) ? rules.Reference(area, "$.wall_set") : null;
                 SceneArt.Art? wallArt = wallSet is null ? null : _art.ArtFor(set, wallSet);
@@ -341,7 +346,7 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         HashSet<(int X, int Y)>? opened = AreaMaterials.CellsIn(runner.State.OpenedCells, area);
         HashSet<(int X, int Y)>? closed = AreaMaterials.CellsIn(runner.State.ClosedCells, area);
         HashSet<(int X, int Y)>? pits = AreaMaterials.PitCells(runner, area);
-        HashSet<(int X, int Y)>? hiddenRoofs = scene.View == AreaViewMode.Overhead ? runner.Grid.CutawayRoofCells(area) : null;
+        HashSet<(int X, int Y)>? hiddenRoofs = scene.View is AreaViewMode.Overhead or AreaViewMode.Isometric ? runner.Grid.CutawayRoofCells(area) : null;
 
         string globalOverridesKey = BuildGlobalOverridesKey(frameOverrides, passabilityOverrides);
         int focusX = runner.State.X;
@@ -412,7 +417,7 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
 
                     MeshResource? wallsMesh = null;
                     Appearance? wallsApp = null;
-                    if (scene.View != AreaViewMode.Overhead)
+                    if (scene.View == AreaViewMode.FirstPerson)
                     {
                         AreaGeometry wallGeo = AreaMesh.TilemapWallsRegion(tilemap, sheetAsset, sheetSize, x0, y0, x1, y1, _chunkWallFrames, opened, closed, frameOverrides, passabilityOverrides);
                         if (wallGeo.Indices.Length > 0)
@@ -492,12 +497,17 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         return $"{globalKey}@{Filter(opened)}@{Filter(closed)}@{Filter(pits)}@{Filter(hiddenRoofs)}";
     }
 
-    public void ReleaseRetired() => AreaMaterials.Release(_retired);
+    public void ReleaseRetired()
+    {
+        AreaMaterials.Release(_retired);
+        _placeMesh.ReleaseRetired();
+    }
 
     public void Dispose()
     {
         Leave();
         ReleaseRetired();
+        _placeMesh.Dispose();
         _fogMaterial.Dispose();
         _pit.Dispose();
         _plain.Dispose();
@@ -514,7 +524,7 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         HashSet<(int X, int Y)>? opened = AreaMaterials.CellsIn(runner.State.OpenedCells, area);
         HashSet<(int X, int Y)>? closed = AreaMaterials.CellsIn(runner.State.ClosedCells, area);
         HashSet<(int X, int Y)>? pits = AreaMaterials.PitCells(runner, area);
-        HashSet<(int X, int Y)>? hiddenRoofs = scene.View == AreaViewMode.Overhead ? runner.Grid.CutawayRoofCells(area) : null;
+        HashSet<(int X, int Y)>? hiddenRoofs = scene.View is AreaViewMode.Overhead or AreaViewMode.Isometric ? runner.Grid.CutawayRoofCells(area) : null;
 
         Definition sheet = tilemap.Tileset.Sheet;
         SceneArt.Art? tileArt = _art.ArtFor(set, sheet);
@@ -541,7 +551,7 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         });
         _tiles = _engine.Graphics.CreateMeshAppearance(_tilesMesh);
 
-        if (scene.View == AreaViewMode.Overhead)
+        if (scene.View is AreaViewMode.Overhead or AreaViewMode.Isometric)
         {
             return;
         }

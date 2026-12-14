@@ -65,7 +65,7 @@ public static class AreaCombatProjector
         int width,
         int height)
     {
-        if (AutoTiler.ViewOf(area) == "overhead" && rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? areaTilemap))
+        if (AutoTiler.IsTopDownView(area) && rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? areaTilemap))
         {
             return ProjectTilemapSlice(areaTilemap, originX, originY, width, height);
         }

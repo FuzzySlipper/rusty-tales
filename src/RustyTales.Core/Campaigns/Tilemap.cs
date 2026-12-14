@@ -690,11 +690,14 @@ public static class AutoTiler
     private static int ClampFrame(int frame, int frameCount) =>
         frameCount <= 0 ? 0 : Math.Clamp(frame, 0, frameCount - 1);
 
-    /// <summary>Reads an area's authored view mode (<c>"overhead"</c> or default <c>"first_person"</c>).</summary>
+    /// <summary>Reads an area's authored view mode (<c>"overhead"</c>, <c>"isometric"</c>, or default <c>"first_person"</c>).</summary>
     public static string ViewOf(Definition area) =>
         area.Json.TryGetProperty("view", out JsonElement view) && view.ValueKind == JsonValueKind.String
             ? view.GetString()!
             : "first_person";
+
+    /// <summary>True when <paramref name="area"/> uses a top-down or isometric view (<c>"overhead"</c> or <c>"isometric"</c>).</summary>
+    public static bool IsTopDownView(Definition area) => ViewOf(area) is "overhead" or "isometric";
 
     /// <summary>Returns the declared seamless border exit sides on <paramref name="area"/>.</summary>
     public static (bool North, bool East, bool South, bool West) ExitBordersOf(Definition area)

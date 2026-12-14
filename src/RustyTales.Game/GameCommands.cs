@@ -6,7 +6,10 @@ using Rusty.Engine.Persistence;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Rules;
+using RustyTales.Game.Presentation;
+using RustyTales.Presentation.Scene;
 
 namespace RustyTales.Game;
 
@@ -56,7 +59,7 @@ internal static class GameCommands
     public const string SkipVideoIntent = "video.skip";
 
     /// <summary>Applies one input event; returns whether the session may have changed.</summary>
-    public static bool Apply(GameSession session, IEngineContext engine, in ProductInputEvent input)
+    public static bool Apply(GameSession session, IEngineContext engine, in ProductInputEvent input, SceneView? view = null)
     {
         string intent = Encoding.UTF8.GetString(input.Intent.Span);
         if (input.ValueKind == InputValueKind.Digital && intent == SkipVideoIntent)
@@ -103,16 +106,13 @@ internal static class GameCommands
         {
             if (IsPress(input) && session.Screen == Screen.Play && session.InventoryMember is null && !session.OverlayOpen)
             {
-                if (session.Runner is CampaignRunner runner && AutoTiler.ViewOf(runner.State.Area) == "overhead")
+                if (session.Runner is CampaignRunner runner)
                 {
-                    command = intent switch
+                    WorldCameraSpec camSpec = WorldCameraDomain.ResolveFor(runner);
+                    if (camSpec.IsOrthographic || AutoTiler.IsTopDownView(runner.State.Area))
                     {
-                        "party.forward" => "north",
-                        "party.back" => "south",
-                        "party.left" => "west",
-                        "party.right" => "east",
-                        _ => command,
-                    };
+                        command = WorldCameraConfig.MapDirectionalIntent(intent, camSpec);
+                    }
                 }
 
                 RunKey(session, engine, new JsonObject { ["action"] = "play", ["command"] = command });
@@ -132,6 +132,14 @@ internal static class GameCommands
         try
         {
             using JsonDocument payload = JsonDocument.Parse(input.PayloadData);
+            if (payload.RootElement.ValueKind == JsonValueKind.Object
+                && payload.RootElement.TryGetProperty("action", out JsonElement actEl)
+                && actEl.ValueKind == JsonValueKind.String
+                && actEl.GetString() == "pick-viewport")
+            {
+                return HandlePickViewport(session, engine, payload.RootElement, view);
+            }
+
             Run(session, engine, payload.RootElement, "ui");
         }
         catch (JsonException exception)
@@ -139,6 +147,33 @@ internal static class GameCommands
             Refuse(session, $"Ignored a {CommandContract} payload that isn't JSON: {exception.Message}");
         }
 
+        return true;
+    }
+
+    private static bool HandlePickViewport(GameSession session, IEngineContext engine, JsonElement payload, SceneView? view)
+    {
+        if (view is null || session.Screen != Screen.Play || session.Runner is null)
+        {
+            return false;
+        }
+
+        if (!payload.TryGetProperty("u", out JsonElement uEl) || uEl.ValueKind != JsonValueKind.Number
+            || !payload.TryGetProperty("v", out JsonElement vEl) || vEl.ValueKind != JsonValueKind.Number)
+        {
+            return false;
+        }
+
+        float u = (float)Math.Clamp(uEl.GetDouble(), 0.0, 1.0);
+        float v = (float)Math.Clamp(vEl.GetDouble(), 0.0, 1.0);
+        WorldPickResult pick = view.PickViewport(u, v);
+        if (!pick.Hit || !pick.InBounds)
+        {
+            return false;
+        }
+
+        JsonObject translated = new() { ["action"] = "play", ["command"] = $"camera cell {pick.CellX} {pick.CellY}" };
+        using JsonDocument doc = JsonDocument.Parse(translated.ToJsonString());
+        Run(session, engine, doc.RootElement, "ui");
         return true;
     }
 

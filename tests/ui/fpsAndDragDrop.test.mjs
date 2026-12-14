@@ -381,5 +381,65 @@ test('#11736 Generalized dragDrop + persistent Hotbar dispatches world, portrait
   assert.equal(dragDrop.resolveDrop({ kind: 'spell', id: 'rules:mend', member: 1, slot: 'hotbar:1' }, 0, 0), true);
   assert.equal(commands.at(-1), 'hotbar clear 1 1');
 
+  // Verify bound hotbar slot does NOT carry disabled="false" HTML attribute (#11736 fix).
+  const slot1 = root.querySelectorAll('.gb-hotbar-slot')[0];
+  assert.equal(slot1.hasAttribute('disabled'), false);
+
   dragDrop.dispose();
+});
+
+test('#11745 Isometric orthographic view dispatches pick-viewport, wheel zoom, and renders selection quad', async () => {
+  const { root } = createDomShim();
+  const { mountProductUi } = await import('../../src/ui/main.js');
+  const payloads = [];
+  let publish = null;
+
+  const ui = mountProductUi(root, {
+    projection: { subscribe: (fn) => { publish = fn; return () => {}; } },
+    intents: { claim: (_intent, payload) => payloads.push(payload.data) },
+    viewport: { anchor: () => () => {} },
+    ui: { setScale: () => {} },
+  });
+
+  publish({
+    value: {
+      screen: 'play',
+      inventory: null,
+      position: { name: 'Village', view: 'isometric', x: 3, y: 4, facing: 'north' },
+      camera: {
+        preset: 'isometric',
+        projection: 'orthographic',
+        yaw: 45,
+        pitch: 30,
+        zoom: 1,
+        selectedCell: [4, 4],
+        selectedCellScreen: [[0.5, 0.45], [0.55, 0.5], [0.5, 0.55], [0.45, 0.5]],
+      },
+      party: [{ name: 'Avatar', tracks: [{ id: 'hp', name: 'HP', current: 20, max: 20, vital: true }] }],
+    },
+  });
+
+  const viewSurface = root.querySelector('.gb-view-surface');
+  assert.equal(viewSurface.hasAttribute('data-rusty-ui-interactive'), true);
+  viewSurface.getBoundingClientRect = () => ({ left: 100, top: 50, width: 400, height: 200 });
+
+  // Clicking center-right of viewport dispatches bottom-left normalized pick-viewport (u=0.75, v=0.25).
+  viewSurface.dispatchEvent({ type: 'mousedown', button: 0, clientX: 400, clientY: 200 });
+  const pick = payloads.find((p) => p.action === 'pick-viewport');
+  assert.ok(pick);
+  assert.equal(pick.u, 0.75);
+  assert.equal(pick.v, 0.25);
+
+  // Mouse wheel zooms via deterministic CLI commands.
+  viewSurface.dispatchEvent({ type: 'wheel', deltaY: -120 });
+  viewSurface.dispatchEvent({ type: 'wheel', deltaY: 120 });
+  assert.ok(payloads.some((p) => p.action === 'play' && p.command === 'camera zoom in'));
+  assert.ok(payloads.some((p) => p.action === 'play' && p.command === 'camera zoom out'));
+
+  // SVG cell highlight polygon reflects selectedCellScreen corners.
+  const poly = root.querySelector('.gb-iso-pick-cell');
+  assert.ok(poly);
+  assert.equal(poly.getAttribute('points'), '500.0,450.0 550.0,500.0 500.0,550.0 450.0,500.0');
+
+  ui.dispose();
 });
