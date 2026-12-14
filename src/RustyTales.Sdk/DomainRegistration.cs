@@ -45,6 +45,10 @@ public sealed class DomainRegistration
 
     public IReadOnlyList<ScriptOperation> ScriptOperations => _scriptOperations;
 
+    public IReadOnlyList<DefinitionType> InlineOperations => _inlineOperations;
+
+    public IReadOnlyList<DefinitionType> InlineEvents => _inlineEvents;
+
 
     public IReadOnlyList<IGeneratorStep> GeneratorSteps => _generatorSteps;
 
@@ -100,6 +104,10 @@ public sealed class DomainRegistration
 
     private readonly List<ScriptOperation> _scriptOperations = [];
 
+    private readonly List<DefinitionType> _inlineOperations = [];
+
+    private readonly List<DefinitionType> _inlineEvents = [];
+
 
     private readonly List<IGeneratorStep> _generatorSteps = [];
 
@@ -148,6 +156,12 @@ public sealed class DomainRegistration
     public void ScriptQuery(ScriptQuery query) => _scriptQueries.Add(query);
 
     public void ScriptOperation(ScriptOperation operation) => _scriptOperations.Add(operation);
+
+    /// <summary>An inline operation shape auto-projected into TypeScript's <c>InlineOp</c> union.</summary>
+    public void InlineOperation(DefinitionType shape) => _inlineOperations.Add(shape);
+
+    /// <summary>A built-in event shape auto-projected into TypeScript's <c>InlineEvent</c> union alongside registered <c>event</c> kinds.</summary>
+    public void InlineEvent(DefinitionType shape) => _inlineEvents.Add(shape);
 
     public void GeneratorStep(IGeneratorStep step) => _generatorSteps.Add(step);
 

@@ -34,6 +34,8 @@ public sealed class DomainRegistry
         ScriptFunctions = registrations.SelectMany(registration => registration.ScriptFunctions).ToList();
         ScriptQueries = registrations.SelectMany(registration => registration.ScriptQueries).ToList();
         ScriptOperations = registrations.SelectMany(registration => registration.ScriptOperations).ToList();
+        InlineOperations = registrations.SelectMany(registration => registration.InlineOperations).ToList();
+        InlineEvents = registrations.SelectMany(registration => registration.InlineEvents).ToList();
         GeneratorSteps = registrations.SelectMany(registration => registration.GeneratorSteps).ToList();
         RendererKinds = registrations.SelectMany(registration => registration.RendererKinds).ToList();
         HookPoints = registrations.SelectMany(registration => registration.HookPoints).ToList();
@@ -79,6 +81,10 @@ public sealed class DomainRegistry
     public IReadOnlyList<ScriptQuery> ScriptQueries { get; }
 
     public IReadOnlyList<ScriptOperation> ScriptOperations { get; }
+
+    public IReadOnlyList<DefinitionType> InlineOperations { get; }
+
+    public IReadOnlyList<DefinitionType> InlineEvents { get; }
 
     public IReadOnlyList<IGeneratorStep> GeneratorSteps { get; }
 

@@ -61,6 +61,7 @@ public enum Roots
 /// <summary>An expression string. <see cref="Expected"/> null means any type (it is inferred).</summary>
 public sealed record ExpressionKind(ExprType? Expected, Roots Roots) : FieldKind
 {
+    public override string ScriptType(Func<string, bool> hasType) => "string";
     public override string Describe()
     {
         string type = Expected is null ? "any type" : ExprTypes.Name(Expected.Value);
@@ -159,6 +160,8 @@ public sealed record ExpressionKind(ExprType? Expected, Roots Roots) : FieldKind
 public sealed record StatKind(bool AttributesOnly) : FieldKind
 {
     public override string Describe() => AttributesOnly ? "attribute ID" : "stat ID (an attribute or derived value)";
+
+    public override string ScriptType(Func<string, bool> hasType) => "string";
 }
 
 /// <summary>
@@ -168,6 +171,11 @@ public sealed record StatKind(bool AttributesOnly) : FieldKind
 public sealed record ItemEntryKind : FieldKind
 {
     public override string Describe() => "item reference (\"id\" or \"module:id\") or object { item, state? } where state maps the copy's state keys (identified, cursed, charges, declared item_state) to values that differ from the item's start";
+
+    public override string ScriptType(Func<string, bool> hasType) =>
+        hasType("item")
+            ? "Ids[\"item\"] | { item: Ids[\"item\"]; count?: number; identified?: boolean; cursed?: boolean; charges?: number; state?: Record<string, number | boolean | string> }"
+            : "never";
 }
 
 /// <summary>
@@ -191,6 +199,8 @@ public sealed record ModifierKind(Roots Roots = Roots.Self) : FieldKind
 public sealed record OperationKind(Roots Roots, IReadOnlyList<string>? Allowed = null) : FieldKind
 {
     public override string Describe() => $"operation {{ \"op\": name, ...fields }} (see `tales schema operations`){(Allowed is null ? "" : $"; allowed: {string.Join(", ", Allowed)}; heal requires track")}";
+
+    public override string ScriptType(Func<string, bool> hasType) => "InlineOp";
 }
 
 /// <summary>
@@ -242,6 +252,14 @@ public sealed record SkinLayoutFieldKind(ObjectKind ObjectShape) : FieldKind
 /// </summary>
 public sealed record MemberSelectorKind(bool AllowChoose, bool AllowSelected, bool AllowParty = false) : FieldKind
 {
+    public override string ScriptType(Func<string, bool> hasType)
+    {
+        List<string> options = ["number"];
+        if (AllowChoose) options.Add("\"choose\"");
+        if (AllowSelected) options.Add("\"selected\"");
+        if (AllowParty) options.Add("\"party\"");
+        return string.Join(" | ", options);
+    }
     public override string Describe()
     {
         List<string> options = ["positive whole number"];

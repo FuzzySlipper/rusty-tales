@@ -4,6 +4,17 @@ namespace RustyTales.Kernel.Definitions;
 public abstract record FieldKind
 {
     public abstract string Describe();
+
+    /// <summary>Optional TypeScript type override emitted in <c>tales.d.ts</c>; null uses the default mapping.</summary>
+    public virtual string? ScriptType(Func<string, bool> hasType) => null;
+}
+
+/// <summary>A named TypeScript union/interface emitted in <c>tales.d.ts</c> (such as <c>InlineOp</c> or <c>InlineEvent</c>).</summary>
+public sealed record TypeNameKind(string TypeName, string DescriptionText) : FieldKind
+{
+    public override string Describe() => DescriptionText;
+
+    public override string ScriptType(Func<string, bool> hasType) => TypeName;
 }
 
 public sealed record TextKind : FieldKind

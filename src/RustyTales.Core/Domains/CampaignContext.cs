@@ -93,6 +93,11 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
             return problem;
         }
 
+        return RunOperations(owner, creature);
+    }
+
+    internal string? RunOperations(Definition owner, string creature)
+    {
         if (World() is TacticalWorld world)
         {
             return world.Operate(creature, owner);

@@ -112,7 +112,7 @@ Example (scripts/drill.ts):
   });
 
 Hooks (a script answers first, then the C# hooks listed, in that order):
-  tactics.may_move(area: Ids["area"], body: string, party: boolean, kind: string, direction: string, reforming: boolean, now_ms: number) => string | null (query): Whether a body may start a step, dodge or turn now: return null (or undefined) to allow, or a reason text to block the move (for example while re-forming or charging). C# hooks: tactics.may_move.data.
+  tactics.may_move(area: Ids["area"], body: string, party: boolean, kind: string, direction: string, reforming: boolean, now_ms: number, from_script: boolean) => string | null (query): Whether a body may start a step, dodge or turn now: return null (or undefined) to allow, or a reason text to block the move (for example while re-forming or charging). C# hooks: tactics.may_move.data.
   tactics.interrupt(area: Ids["area"], body: string, actor: string, action: Ids["timed_action"], phase: string, phase_start_ms: number, now_ms: number, cause: string, by: string, by_data: boolean) => boolean (query): Whether an actor's action in progress is cut short: by another action the actor starts, a knockback, an interrupt event or an order. The query carries the data rule's verdict. C# hooks: tactics.interrupt.data.
   tactics.follow_up(area: Ids["area"], body: string, actor: string, action: Ids["timed_action"], now_ms: number, ready: Ids["timed_action"][]) => string | null: Which action an actor starts on its own when one ends (a reload after a shot, sheathing a blade): one of the follow-ups that are ready, or null for none. C# hooks: tactics.follow_up.data.
   tactics.select_target(area: Ids["area"], body: string, actor: string, at: BoardPoint, action: Ids["timed_action"], facing: string, now_ms: number, candidates: TargetCandidate[], by_data: string) => string | null (query): Which body an actor's action aims at, among the candidates its target shape reaches (a tie-break such as preferring one's own lane), or null to aim at none. The query carries the data policy's choice; an answer that isn't a candidate counts as the policy's. C# hooks: tactics.select_target.data.
@@ -168,6 +168,9 @@ Operations:
   { "op": "run_event", "event": "crypt:collapse" }: Runs an event and the chain it starts; while the game waits for the player (a menu, a choice) it is queued and runs once nothing waits.
   { "op": "start_action", "actor": "Ada", "action": "rules:slash", "at": "rats" }: Starts a timed action in the tactical area as the act command would: the same readiness, costs, interrupts and hooks.
   { "op": "defeat_party", "reason": "The commander has fallen." }: Triggers the standard party defeat pipeline (party.defeat hook, wipe policy or campaign end, and party.defeated event), even when other members remain standing.
+  { "op": "command", "line": "cast Serena fire_bolt" }: Dispatches any registered deterministic domain command (cast, equip, use, craft, buy, sell, travel, rest, hotbar, act, etc.) through CampaignRunner with recursion protection.
+  { "op": "apply", "do": { "op": "give_currency", "currency": "rules:gold", "amount": "250" } }: Runs one inline OperationTypes entry ("do") or a list ("operations") directly against a party member (defaults to party leader) or tactical creature, without pre-authoring an operations definition.
+  { "op": "event", "event": { "kind": "combat", "encounter": "world:arena_bout" } }: Runs any registered or built-in campaign event kind inline (combat, shop, treasure, blast, observe, transfer_item, teleport, text, etc.), queuing it if the game is currently awaiting input.
   { "op": "volley_unload", "firearm": "volley:musket" }: Clears a firearm's loading drill: it must be loaded again from the first step.
 Roots:
   vars.<id>: Campaign variables by local ID (or module:id): read("vars.<id>").
@@ -178,5 +181,6 @@ Queries:
   formation() => FormationInfo | null: Returns the party's formation board (positions, roles, occupants, busy/reforming state), or null when the campaign has no formation.
   tactics() => TacticalAreaInfo | null: Returns the current tactical area's party pose and active bodies (faction, cell, distance, LOS visibility, standing counts, active actions), or null outside a tactical area.
   party() => PartyMember[]: Returns the active party members in order, with vitality, active timed_action/phase, formation position/roles, tracks, conditions, and equipped items (tags and item_state).
+  expr(expression: string, member: string) => string: Evaluates any campaign/character expression (including all registered expression functions such as carried, balance, skill_level, actor_present, owner_of, witnesses, fault_count, in_sight, has_condition). Pass optional member name for self.* stats.
 [exit 0]
 

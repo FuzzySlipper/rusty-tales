@@ -81,6 +81,33 @@ public static class ScriptDeclarations
 
         text.AppendLine("}");
         text.AppendLine();
+        if (registry.InlineOperations.Count > 0)
+        {
+            text.AppendLine("/** Campaign-safe inline data operations auto-projected from Core/domain OperationTypes for op({ op: \"apply\", ... }). */");
+            List<string> inlineOps = registry.InlineOperations.Select(shape => TaggedShape("op", shape, types)).ToList();
+            text.Append("type InlineOp = ").Append(string.Join("\n    | ", inlineOps)).AppendLine(";");
+            text.AppendLine();
+        }
+
+        List<DefinitionType> inlineEventShapes = registry.InlineEvents
+            .Concat(registry.Kinds.Where(kind => kind.OfType == "event").Select(kind => kind.Shape))
+            .GroupBy(shape => shape.Name, StringComparer.Ordinal)
+            .Select(group => group.First())
+            .ToList();
+        if (inlineEventShapes.Count > 0)
+        {
+            text.AppendLine("/** Campaign event kinds auto-projected from registered event kinds for op({ op: \"event\", ... }). */");
+            List<string> inlineEvents = inlineEventShapes.Select(shape => TaggedShape("kind", shape, types)).ToList();
+            text.Append("type InlineEvent = ").Append(string.Join("\n    | ", inlineEvents)).AppendLine(";");
+            text.AppendLine();
+        }
+
+        if (registry.Commands.Count > 0)
+        {
+            string verbs = string.Join(", ", registry.Commands.Select(cmd => cmd.Verb).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
+            text.Append("/** Registered deterministic command verbs callable via op({ op: \"command\", line }): ").Append(verbs).AppendLine(". */");
+        }
+
         text.AppendLine("/** The operations a script asks for with op({ op: name, ... }); they apply after the handler returns. */");
         List<string> operations = registry.ScriptOperations.Select(operation => Operation(operation.Shape, types)).ToList();
         text.Append("type Operation = ").Append(operations.Count == 0 ? "never" : string.Join("\n    | ", operations)).AppendLine(";");
@@ -89,6 +116,10 @@ public static class ScriptDeclarations
             .SelectMany(root => root.Members.Select(member => Path(root.Name, member)))
             .ToList();
         text.Append("type ReadPath = ").Append(paths.Count == 0 ? "never" : string.Join(" | ", paths)).AppendLine(";");
+        text.AppendLine();
+        List<string> slices = registry.Slices.Select(s => Quote(s.Key)).Distinct(StringComparer.Ordinal).ToList();
+        text.Append("/** Live read-only projection slice keys registered by domains, readable via slice(key). */").AppendLine();
+        text.Append("type SliceKey = ").Append(slices.Count == 0 ? "never" : string.Join(" | ", slices)).AppendLine(";");
         text.AppendLine();
         text.AppendLine("/** Answers a hook point, before any C# hook and the domain's own rule; returning undefined passes the question on to them. One module answers a hook. A query (marked so) may only read: no set, after, say, op or roll. */");
         text.AppendLine("declare function hook<K extends keyof Hooks>(name: K, handler: Hooks[K]): void;");
@@ -110,6 +141,8 @@ public static class ScriptDeclarations
         text.AppendLine("declare function roll(sides: number): number;");
         text.AppendLine("/** Reads a value a domain exposes. */");
         text.AppendLine("declare function read(path: ReadPath): number | boolean | string;");
+        text.AppendLine("/** Reads a frozen snapshot of a registered domain projection slice (party, pack, balances, skills, tactics, calendar, etc.). */");
+        text.AppendLine("declare function slice(key: SliceKey): unknown;");
         foreach (ScriptFunction function in registry.ScriptFunctions)
         {
             text.Append("/** ").Append(function.Description).AppendLine(" */");
@@ -121,8 +154,9 @@ public static class ScriptDeclarations
         foreach (ScriptQuery query in registry.ScriptQueries)
         {
             text.Append("/** ").Append(query.Description).AppendLine(" */");
+            int requiredCount = Math.Max(0, query.Parameters.Count - query.OptionalCount);
             text.Append("declare function ").Append(query.Name).Append('(')
-                .Append(string.Join(", ", query.Parameters.Select(param => $"{param.Name}: {ScriptValues.TypeName(param.Type)}")))
+                .Append(string.Join(", ", query.Parameters.Select((param, index) => $"{param.Name}{(index >= requiredCount ? "?" : "")}: {ScriptValues.TypeName(param.Type)}")))
                 .Append("): ").Append(FieldType(query.Returns, types)).AppendLine(";");
         }
 
@@ -136,7 +170,9 @@ public static class ScriptDeclarations
 
     private static string FieldType(ScriptField field, HashSet<string> types)
     {
-        string type = field.Record is ScriptRecord record
+        string type = field.Scalar
+            ? "number | boolean | string"
+            : field.Record is ScriptRecord record
             ? record.Name
             : field.Of is string of && field.Type == ExprType.Text
                 ? types.Contains(of) ? $"Ids[{Quote(of)}]" : "never"
@@ -182,13 +218,24 @@ public static class ScriptDeclarations
         return records;
     }
 
-    private static string Operation(DefinitionType shape, HashSet<string> types)
+    private static string Operation(DefinitionType shape, HashSet<string> types) => TaggedShape("op", shape, types);
+
+    private static string TaggedShape(string tagField, DefinitionType shape, HashSet<string> types)
     {
-        return "{ op: " + Quote(shape.Name) + "; " + string.Concat(shape.Fields.Select(field => $"{field.Name}{(field.Required ? "" : "?")}: {Kind(field.Kind, types)}; ")) + "}";
+        return "{ " + tagField + ": " + Quote(shape.Name) + "; "
+            + string.Concat(shape.Fields
+                .Where(field => field.Name != tagField)
+                .Select(field => $"{field.Name}{(field.Required ? "" : "?")}: {Kind(field.Kind, types)}; "))
+            + "}";
     }
 
     private static string Kind(FieldKind kind, HashSet<string> types)
     {
+        if (kind.ScriptType(types.Contains) is string custom)
+        {
+            return custom;
+        }
+
         return kind switch
         {
             TextKind => "string",
@@ -199,6 +246,7 @@ public static class ScriptDeclarations
             EnumKind values => string.Join(" | ", values.Values.Select(Quote)),
             OrNullKind inner => $"{Kind(inner.Inner, types)} | null",
             ListKind list => $"Array<{Kind(list.Item, types)}>",
+            MapKind map => $"Record<string, {Kind(map.Value, types)}>",
             ObjectKind shape => "{ " + string.Concat(shape.Fields.Select(field => $"{field.Name}{(field.Required ? "" : "?")}: {Kind(field.Kind, types)}; ")) + "}",
             _ => "unknown",
         };
@@ -234,6 +282,7 @@ public static class ScriptDeclarations
         interface IterableIterator<T> extends Iterator<T> { [Symbol.iterator](): IterableIterator<T>; }
         interface Object { }
         interface ObjectConstructor { keys(o: object): string[]; }
+        type Record<K extends string | number | symbol, T> = { [P in K]: T; };
         declare var Object: ObjectConstructor;
         interface Function { }
         interface CallableFunction extends Function { }

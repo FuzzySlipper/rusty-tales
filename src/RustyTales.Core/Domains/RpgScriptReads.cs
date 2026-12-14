@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
@@ -93,6 +94,168 @@ internal static class RpgScriptReads
             [],
             ScriptField.RecordOf("members", PartyMember, "Active party members.", list: true),
             (context, _) => QueryParty(CampaignContext.Of(context))));
+
+        domain.ScriptQuery(new ScriptQuery(
+            "expr",
+            "Evaluates any campaign/character expression (including all registered expression functions such as carried, balance, skill_level, actor_present, owner_of, witnesses, fault_count, in_sight, has_condition). Pass optional member name for self.* stats.",
+            [("expression", ExprType.Text), ("member", ExprType.Text)],
+            new ScriptField("value", ExprType.Text, "Resulting number, boolean, or string value.", Scalar: true),
+            (context, args) => QueryExpr(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+
+        domain.ProjectionSlice(new ProjectionSlice("party", context => ProjectParty(CampaignContext.Of(context))));
+        domain.ProjectionSlice(new ProjectionSlice("pack", context => ProjectPack(CampaignContext.Of(context))));
+        domain.ProjectionSlice(new ProjectionSlice("balances", context => ProjectBalances(CampaignContext.Of(context))));
+    }
+
+    private static ScriptArg QueryExpr(CampaignContext campaign, IReadOnlyList<Value> args)
+    {
+        string text = args[0].Text;
+        string? memberName = args.Count > 1 && !string.IsNullOrWhiteSpace(args[1].Text) ? args[1].Text : null;
+        Creature? self = null;
+        if (memberName is not null)
+        {
+            Character? found = campaign.Campaign.Party.FirstOrDefault(m => string.Equals(m.Name, memberName, StringComparison.OrdinalIgnoreCase));
+            if (found is null)
+            {
+                throw new Kernel.Scripts.ScriptValueException($"expr(\"{text}\", \"{memberName}\") names no active party member.");
+            }
+
+            self = found.ToCreature();
+        }
+        else if (campaign.Campaign.Party.Count > 0)
+        {
+            self = campaign.Campaign.Party[0].ToCreature();
+        }
+
+        CompiledExpression? compiled = campaign.Rules.CompileInlineExpression(
+            text,
+            Roots.Self | Roots.Campaign | Roots.Area,
+            expected: null,
+            out string? compileErr);
+        if (compiled is null)
+        {
+            throw new Kernel.Scripts.ScriptValueException($"expr(\"{text}\"): {compileErr}");
+        }
+
+        Evaluator evaluator = new(campaign.Rules, campaign.Dice);
+        try
+        {
+            Value value = evaluator.Evaluate(compiled, campaign.Runner.Operations.Scope(self));
+            return value;
+        }
+        catch (Exception ex) when (ex is ExpressionException or KeyNotFoundException or InvalidOperationException)
+        {
+            throw new Kernel.Scripts.ScriptValueException($"expr(\"{text}\") failed: {ex.Message}");
+        }
+    }
+
+    private static JsonNode ProjectParty(CampaignContext campaign)
+    {
+        JsonArray members = [];
+        for (int index = 0; index < campaign.Campaign.Party.Count; index++)
+        {
+            Character m = campaign.Campaign.Party[index];
+            bool down = IsMemberDown(campaign, m);
+            JsonObject tracks = [];
+            foreach (KeyValuePair<string, TrackValue> t in m.Tracks.OrderBy(e => e.Key, StringComparer.Ordinal))
+            {
+                tracks[t.Key] = new JsonObject { ["current"] = t.Value.Current ?? 0m, ["max"] = t.Value.Max ?? 0m };
+            }
+
+            JsonObject attrs = [];
+            foreach (KeyValuePair<string, decimal> a in m.Attributes.OrderBy(e => e.Key, StringComparer.Ordinal))
+            {
+                attrs[a.Key] = a.Value;
+            }
+
+            JsonObject bals = [];
+            foreach (KeyValuePair<string, decimal> b in m.Balances.OrderBy(e => e.Key, StringComparer.Ordinal))
+            {
+                bals[b.Key] = b.Value;
+            }
+
+            members.Add(new JsonObject
+            {
+                ["index"] = index + 1,
+                ["name"] = m.Name,
+                ["level"] = m.Level,
+                ["experience"] = m.Experience,
+                ["alive"] = !down,
+                ["down"] = down,
+                ["tracks"] = tracks,
+                ["attributes"] = attrs,
+                ["balances"] = bals,
+                ["conditions"] = new JsonArray(m.Conditions.Select(c => (JsonNode)c.QualifiedId).ToArray()),
+                ["spells"] = new JsonArray(m.Spells.Select(s => (JsonNode)s.QualifiedId).ToArray()),
+                ["equipment"] = new JsonArray(m.Equipment.Copies.Select(c => (JsonNode)ProjectItemCopy(campaign.Rules, c)).ToArray()),
+                ["pack"] = new JsonArray(m.Pack.Copies.Select(c => (JsonNode)ProjectItemCopy(campaign.Rules, c)).ToArray()),
+            });
+        }
+
+        return members;
+    }
+
+    private static JsonNode ProjectPack(CampaignContext campaign)
+    {
+        JsonArray shared = new(campaign.Campaign.Inventory.Copies.Select(c => (JsonNode)ProjectItemCopy(campaign.Rules, c)).ToArray());
+        JsonObject byMember = [];
+        foreach (Character m in campaign.Campaign.Party)
+        {
+            byMember[m.Name] = new JsonArray(m.Pack.Copies.Select(c => (JsonNode)ProjectItemCopy(campaign.Rules, c)).ToArray());
+        }
+
+        return new JsonObject
+        {
+            ["shared"] = campaign.Runner.Packs.Shared,
+            ["items"] = shared,
+            ["by_member"] = byMember,
+        };
+    }
+
+    private static JsonObject ProjectItemCopy(RuleSet rules, ItemCopy copy)
+    {
+        JsonArray tags = rules.Tags.TryGetValue(copy.Item, out HashSet<string>? tagSet)
+            ? new JsonArray(tagSet.Order(StringComparer.Ordinal).Select(t => (JsonNode)t).ToArray())
+            : [];
+        return new JsonObject
+        {
+            ["id"] = copy.Item.QualifiedId,
+            ["local_id"] = copy.Item.Id,
+            ["name"] = copy.DisplayName,
+            ["identified"] = copy.Identified,
+            ["cursed"] = copy.Cursed,
+            ["charges"] = copy.Charges,
+            ["owner"] = copy.Owner,
+            ["tags"] = tags,
+        };
+    }
+
+    private static JsonNode ProjectBalances(CampaignContext campaign)
+    {
+        JsonObject totals = [];
+        foreach ((Definition currency, decimal total) in CurrencyLedger.Snapshot(campaign.Campaign.Party, campaign.Rules))
+        {
+            totals[currency.Id] = total;
+        }
+
+        JsonObject byMember = [];
+        foreach (Character m in campaign.Campaign.Party)
+        {
+            JsonObject memberBals = [];
+            foreach (KeyValuePair<string, decimal> b in m.Balances.OrderBy(e => e.Key, StringComparer.Ordinal))
+            {
+                memberBals[b.Key] = b.Value;
+            }
+
+            byMember[m.Name] = memberBals;
+        }
+
+        return new JsonObject
+        {
+            ["totals"] = totals,
+            ["by_member"] = byMember,
+        };
     }
 
     private static Value? ReadCampaignVariable(DomainContext context, string member)

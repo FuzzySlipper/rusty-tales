@@ -418,6 +418,17 @@ public sealed class ScriptSet
                 ? ScriptValues.ToScript(found)
                 : throw new ScriptValueException($"read(\"{path}\") names nothing; roots: {Names(_registry.ScriptRoots.Select(candidate => candidate.Name + ".*"))}");
         });
+        Function(engine, "slice", 1, args =>
+        {
+            string key = Text(args, 0, "slice's key");
+            ProjectionSlice? registered = _registry.Slices.FirstOrDefault(candidate => candidate.Key == key);
+            if (registered is null)
+            {
+                throw new ScriptValueException($"slice(\"{key}\") names no registered projection slice; slices: {Names(_registry.Slices.Select(candidate => candidate.Key))}");
+            }
+
+            return JsonNodeToScript(engine, registered.Project(context));
+        });
         foreach (ScriptFunction function in _registry.ScriptFunctions)
         {
             Function(engine, function.Name, function.Parameters.Count, args =>
@@ -434,12 +445,19 @@ public sealed class ScriptSet
 
         foreach (ScriptQuery query in _registry.ScriptQueries)
         {
-            Function(engine, query.Name, query.Parameters.Count, args =>
+            int requiredCount = Math.Max(0, query.Parameters.Count - query.OptionalCount);
+            Function(engine, query.Name, requiredCount, args =>
             {
                 List<Value> values = [];
                 for (int index = 0; index < query.Parameters.Count; index++)
                 {
-                    values.Add(ScriptValues.FromScript(Arg(args, index), query.Parameters[index].Type, $"{query.Name}'s argument {query.Parameters[index].Name}"));
+                    JsValue raw = Arg(args, index);
+                    if (index >= requiredCount && (raw.IsUndefined() || raw.IsNull()))
+                    {
+                        break;
+                    }
+
+                    values.Add(ScriptValues.FromScript(raw, query.Parameters[index].Type, $"{query.Name}'s argument {query.Parameters[index].Name}"));
                 }
 
                 return ToScript(engine, query.Call(context, values));
@@ -572,7 +590,7 @@ public sealed class ScriptSet
     /// <summary>At load, the top level may only register handlers: the effect functions and live queries refuse.</summary>
     private static void InstallRefusing(Engine engine, DomainRegistry? registry = null)
     {
-        IEnumerable<string> names = ["set", "after", "say", "op", "roll", "read"];
+        IEnumerable<string> names = ["set", "after", "say", "op", "roll", "read", "slice"];
         if (registry is not null)
         {
             names = names.Concat(registry.ScriptQueries.Select(query => query.Name));
@@ -613,6 +631,77 @@ public sealed class ScriptSet
 
         Freeze(engine, result);
         return result;
+    }
+
+    /// <summary>Converts a projection slice's <see cref="System.Text.Json.Nodes.JsonNode"/> into a frozen Jint value safe for read-only script access.</summary>
+    private static JsValue JsonNodeToScript(Engine engine, System.Text.Json.Nodes.JsonNode? node)
+    {
+        if (node is null)
+        {
+            return JsValue.Null;
+        }
+
+        if (node is System.Text.Json.Nodes.JsonValue value)
+        {
+            if (value.TryGetValue(out bool b))
+            {
+                return b ? JsBoolean.True : JsBoolean.False;
+            }
+
+            if (value.TryGetValue(out decimal dec))
+            {
+                return JsNumber.Create((double)dec);
+            }
+
+            if (value.TryGetValue(out double d))
+            {
+                return double.IsFinite(d) ? JsNumber.Create(d) : JsValue.Null;
+            }
+
+            if (value.TryGetValue(out long l))
+            {
+                return JsNumber.Create(l);
+            }
+
+            if (value.TryGetValue(out int i))
+            {
+                return JsNumber.Create(i);
+            }
+
+            if (value.TryGetValue(out string? s))
+            {
+                return JsString.Create(s);
+            }
+
+            return JsString.Create(value.ToJsonString());
+        }
+
+        if (node is System.Text.Json.Nodes.JsonArray arr)
+        {
+            JsValue[] items = new JsValue[arr.Count];
+            for (int index = 0; index < arr.Count; index++)
+            {
+                items[index] = JsonNodeToScript(engine, arr[index]);
+            }
+
+            JsArray jsArr = new(engine, items);
+            Freeze(engine, jsArr);
+            return jsArr;
+        }
+
+        if (node is System.Text.Json.Nodes.JsonObject obj)
+        {
+            JsObject jsObj = new(engine);
+            foreach (KeyValuePair<string, System.Text.Json.Nodes.JsonNode?> entry in obj)
+            {
+                jsObj.Set(entry.Key, JsonNodeToScript(engine, entry.Value));
+            }
+
+            Freeze(engine, jsObj);
+            return jsObj;
+        }
+
+        return JsValue.Null;
     }
 
     private static JsValue ToScript(Engine engine, ScriptArg value)

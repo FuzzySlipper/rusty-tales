@@ -110,6 +110,12 @@ public sealed class SceneEvents(CampaignRunner runner)
             return false;
         }
 
+        if (!SpellItemCosts.CanPay(Rules, State, caster, spell, out string? missingReagents))
+        {
+            facts.Add(new TextFact(missingReagents!));
+            return false;
+        }
+
         Creature casterCreature = caster.ToCreature();
         Evaluator evaluator = new(Rules, dice);
         List<(Definition Track, decimal Amount)> prices = [];
@@ -156,6 +162,7 @@ public sealed class SceneEvents(CampaignRunner runner)
             caster.Prepared = preparedLeft;
         }
 
+        SpellItemCosts.Spend(Rules, State, caster, spell);
         facts.Add(new SpellCastFact(member, caster.Name, spell, null, null, spent));
         runner.PartyStatus.RecordSpellSkillPractice(caster, spell, dice, facts);
         return true;
@@ -179,6 +186,10 @@ public sealed class SceneEvents(CampaignRunner runner)
                 else if (runner.Spells.FieldSpellProblem(c, requiredSpell) is not null)
                 {
                     suffix = " (no slots)";
+                }
+                else if (!SpellItemCosts.CanPay(Rules, State, c, requiredSpell, out _))
+                {
+                    suffix = " (missing reagents)";
                 }
                 else
                 {

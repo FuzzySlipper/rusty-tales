@@ -25,7 +25,8 @@ public sealed record ScriptQuery(
     string Description,
     IReadOnlyList<(string Name, ExprType Type)> Parameters,
     ScriptField Returns,
-    Func<DomainContext, IReadOnlyList<Value>, ScriptArg> Call);
+    Func<DomainContext, IReadOnlyList<Value>, ScriptArg> Call,
+    int OptionalCount = 0);
 
 /// <summary>
 /// An operation a domain exposes to data and scripts: its shape (the fields an
@@ -39,7 +40,7 @@ public sealed record ScriptOperation(DefinitionType Shape, Action<DomainContext,
 /// <param name="List">Whether the field is a list of <paramref name="Type"/>, or of <paramref name="Record"/>s (read-only in the script).</param>
 /// <param name="Record">For a field that is a record (or, with <paramref name="List"/>, a list of records): its shape, a named TypeScript interface.</param>
 /// <param name="Nullable">Whether the field or return value may be null.</param>
-public sealed record ScriptField(string Name, ExprType Type, string Description, string? Of = null, bool List = false, ScriptRecord? Record = null, bool Nullable = false)
+public sealed record ScriptField(string Name, ExprType Type, string Description, string? Of = null, bool List = false, ScriptRecord? Record = null, bool Nullable = false, bool Scalar = false)
 {
     /// <summary>A field holding one <paramref name="record"/>, or with <paramref name="list"/> a list of them.</summary>
     public static ScriptField RecordOf(string name, ScriptRecord record, string description, bool list = false, bool nullable = false) =>

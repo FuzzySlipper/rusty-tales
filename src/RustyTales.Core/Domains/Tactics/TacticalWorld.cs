@@ -92,7 +92,7 @@ internal sealed partial class TacticalWorld
     /// at <see cref="NowMs"/>, facing <paramref name="facing"/> when it arrives. Returns
     /// why it can't, or null when it started.
     /// </summary>
-    public string? StartStep(TacticalBody body, Facing direction, string kind, Facing facing, int? durationOverride = null, bool checkLock = true)
+    public string? StartStep(TacticalBody body, Facing direction, string kind, Facing facing, int? durationOverride = null, bool checkLock = true, bool fromScript = false)
     {
         BodyPlacement placement = PlacementOf(body);
         if (body.Motion is BodyMotion busy)
@@ -100,7 +100,7 @@ internal sealed partial class TacticalWorld
             return $"{placement.Name} is still in a {busy.Kind} until {busy.EndMs} ms.";
         }
 
-        if (checkLock && MayMoveReason(body, placement, kind, direction) is string locked)
+        if (checkLock && MayMoveReason(body, placement, kind, direction, fromScript) is string locked)
         {
             return locked;
         }
@@ -172,7 +172,7 @@ internal sealed partial class TacticalWorld
             return "speed_ms must be at least 1 ms.";
         }
 
-        return StartStep(body, direction, "step", body.Facing, durationOverride: speedMs, checkLock: !ignoreLock);
+        return StartStep(body, direction, "step", body.Facing, durationOverride: speedMs, checkLock: !ignoreLock, fromScript: true);
     }
 
     /// <summary>Interrupts an actor's or body's interruptible timed action from a module script operation.</summary>
@@ -234,10 +234,10 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>Asks <see cref="Sdk.TacticsHooks.MayMove"/> whether <paramref name="body"/> may start a move now; returns the refusal reason or null.</summary>
-    private string? MayMoveReason(TacticalBody body, BodyPlacement placement, string kind, Facing direction)
+    private string? MayMoveReason(TacticalBody body, BodyPlacement placement, string kind, Facing direction, bool fromScript = false)
     {
         bool reforming = placement.Party && PartyFormation.Of(_context)?.State.Change is not null;
-        Sdk.MayMoveQuery query = new(Area.QualifiedId, body.Id, placement.Party, kind, Facings.Name(direction), reforming, NowMs);
+        Sdk.MayMoveQuery query = new(Area.QualifiedId, body.Id, placement.Party, kind, Facings.Name(direction), reforming, NowMs, fromScript);
         string? reason = _context.Rules.Domains.Ask(Sdk.TacticsHooks.MayMove, _context, query)?.Reason;
         return string.IsNullOrWhiteSpace(reason) ? null : reason;
     }

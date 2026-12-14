@@ -1,6 +1,8 @@
+using System.Text.Json;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Modules;
 using RustyTales.Sdk;
 
 using RustyTales.Sdk.Scripts;
@@ -335,6 +337,131 @@ public sealed class RuleSet : IDefinitionLookup
     internal Dictionary<(Definition Definition, string Path), CompiledExpression> Expressions { get; } = [];
 
     internal Dictionary<(Definition Definition, string Path), Definition> References { get; } = [];
+
+    private readonly Dictionary<(string Tag, string RawJson), Definition> _inlineDefinitions = [];
+
+    /// <summary>
+    /// Validates and compiles a synthetic inline <c>operations</c> or <c>event</c> definition
+    /// constructed by a bounded script (<c>op({ op: "apply", ... })</c> / <c>op({ op: "event", ... })</c>),
+    /// caching by raw JSON so repeated invocations reuse the same compiled definition with zero leak.
+    /// </summary>
+    internal Definition CompileInlineDefinition(string tag, string wrappedJson, out string? error)
+    {
+        (string, string) cacheKey = (tag, wrappedJson);
+        if (_inlineDefinitions.TryGetValue(cacheKey, out Definition? cached))
+        {
+            error = null;
+            return cached;
+        }
+
+        using JsonDocument doc = JsonDocument.Parse(wrappedJson);
+        JsonElement root = doc.RootElement.Clone();
+        List<ModuleDiagnostic> diagnostics = [];
+        Definition? definition = DefinitionReader.Read(root, "__inline", "<script>", diagnostics, Domains);
+        if (definition is null || diagnostics.Count > 0)
+        {
+            error = diagnostics.Count > 0
+                ? string.Join("; ", diagnostics.Select(d => $"{d.JsonPath}: {d.Message}"))
+                : $"Invalid inline {tag} payload.";
+            return null!;
+        }
+
+        Dictionary<(Definition, string), Definition> resolvedRefs = [];
+        foreach (ReferenceSite site in definition.References)
+        {
+            if (site.Kind is not ReferenceKind refKind)
+            {
+                continue;
+            }
+
+            DefinitionType? refType = DefinitionReader.FindType(refKind.DefinitionType, Domains);
+            if (refType is null)
+            {
+                error = $"{site.JsonPath}: unknown definition type '{refKind.DefinitionType}'.";
+                return null!;
+            }
+
+            Definition? target = Find(refType, site.Text, out string? findProblem);
+            if (target is null)
+            {
+                error = $"{site.JsonPath}: {findProblem ?? $"'{site.Text}' is not a loaded {refKind.DefinitionType}."}";
+                return null!;
+            }
+
+            resolvedRefs[(definition, site.JsonPath)] = target;
+        }
+
+        Dictionary<(Definition, string), CompiledExpression> compiledExprs = [];
+        foreach (ExpressionSite site in definition.Expressions)
+        {
+            CompiledExpression? compiled = CompileInlineExpression(site.Text, site.Kind.Roots, site.Kind.Expected, out string? exprErr);
+            if (compiled is null)
+            {
+                error = $"{site.JsonPath}: {exprErr}";
+                return null!;
+            }
+
+            compiledExprs[(definition, site.JsonPath)] = compiled;
+        }
+
+        foreach (KeyValuePair<(Definition, string), Definition> pair in resolvedRefs)
+        {
+            References[pair.Key] = pair.Value;
+        }
+
+        foreach (KeyValuePair<(Definition, string), CompiledExpression> pair in compiledExprs)
+        {
+            Expressions[pair.Key] = pair.Value;
+        }
+
+        _inlineDefinitions[cacheKey] = definition;
+        error = null;
+        return definition;
+    }
+
+    /// <summary>Parses and type-checks a standalone expression against this loaded ruleset (for <c>expr(...)</c> and inline script ops/events).</summary>
+    internal CompiledExpression? CompileInlineExpression(string text, Roots roots, ExprType? expected, out string? error)
+    {
+        Expr root;
+        try
+        {
+            root = Parser.Parse(text);
+        }
+        catch (ExpressionException ex)
+        {
+            error = $"invalid expression '{text}': {ex.Message}";
+            return null;
+        }
+
+        string defaultModule = Definitions.LastOrDefault()?.Module ?? "";
+        ExpressionChecker checker = new(
+            this,
+            defaultModule,
+            roots,
+            [],
+            [],
+            def => TryExpression(def, "$.formula", out CompiledExpression? expr) ? expr!.Type : ExprType.Number,
+            _ => false);
+        ExprType type;
+        try
+        {
+            type = checker.Check(root);
+        }
+        catch (ExpressionException ex)
+        {
+            error = $"in '{text}': {ex.Message}";
+            return null;
+        }
+
+        if (expected is ExprType exp && type != exp)
+        {
+            error = $"in '{text}': expected {ExprTypes.Name(exp)}, got {ExprTypes.Name(type)}.";
+            return null;
+        }
+
+        error = null;
+        return new CompiledExpression(text, root, type, checker.Tables);
+    }
 
     internal Dictionary<Definition, CompiledTable> Tables { get; } = [];
 

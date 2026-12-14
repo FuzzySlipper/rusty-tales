@@ -420,7 +420,66 @@ public static class OperationTypes
         ],
         """{ "op": "reveal_area", "radius": "0", "reveal_cells": true, "reveal_secrets": true }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea];
+    public static DefinitionType GiveItem { get; } = new(
+        "give_item",
+        "Creates one or more copies of an item and stows them into the party's shared pack or the recipient's pack.",
+        [
+            new("item", new ReferenceKind("item"), true, "The item definition to grant."),
+            new("count", new ExpressionKind(ExprType.Number, ActionRoots), false, "Number of copies to grant (whole number >= 1; default 1)."),
+            new("owner", new TextKind(), false, "Optional owner stamp for each created copy (for example \"party\")."),
+            To,
+        ],
+        """{ "op": "give_item", "item": "rules:rations", "count": "2" }""");
+
+    public static DefinitionType TakeItem { get; } = new(
+        "take_item",
+        "Removes one or more unequipped copies of an item from the recipient's pack, shared party inventory, or allies' packs.",
+        [
+            new("item", new ReferenceKind("item"), true, "The item definition to consume."),
+            new("count", new ExpressionKind(ExprType.Number, ActionRoots), false, "Number of copies to remove (whole number >= 1; default 1)."),
+            To,
+        ],
+        """{ "op": "take_item", "item": "rules:pure_might", "count": "1" }""");
+
+    public static DefinitionType GiveCurrency { get; } = new(
+        "give_currency",
+        "Credits currency to the party (split evenly with remainder to the first member, or to the specific recipient).",
+        [
+            new("currency", new ReferenceKind("currency"), true, "The currency definition to grant."),
+            new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "Amount to grant (>= 0)."),
+            To,
+        ],
+        """{ "op": "give_currency", "currency": "rules:gold", "amount": "250" }""");
+
+    public static DefinitionType TakeCurrency { get; } = new(
+        "take_currency",
+        "Deducts currency from the party's pooled balances (using economy exchange rates when declared).",
+        [
+            new("currency", new ReferenceKind("currency"), true, "The currency definition to spend."),
+            new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "Amount to deduct (>= 0)."),
+        ],
+        """{ "op": "take_currency", "currency": "rules:gold", "amount": "50" }""");
+
+    public static DefinitionType SetVariable { get; } = new(
+        "set_variable",
+        "Sets a campaign or area variable (of its declared value_type) from an operation list, field spell, item use, or inline script operation.",
+        [
+            new("variable", new ReferenceKind("variable"), true, "The campaign or area variable definition to update."),
+            new("value", new ExpressionKind(null, ActionRoots), true, "Expression evaluating to the variable's new value (number, boolean, or string)."),
+        ],
+        """{ "op": "set_variable", "variable": "camp:wind_dir", "value": "'north'" }""");
+
+    /// <summary>Campaign-safe non-combat operations auto-projected into TypeScript's <c>InlineOp</c> union.</summary>
+    public static IReadOnlyList<DefinitionType> CampaignSafe { get; } =
+    [
+        Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse,
+        AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If,
+        SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState,
+        MoveObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem,
+        GrantVision, RevealArea, GiveItem, TakeItem, GiveCurrency, TakeCurrency, SetVariable,
+    ];
+
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, GiveCurrency, TakeCurrency, SetVariable];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

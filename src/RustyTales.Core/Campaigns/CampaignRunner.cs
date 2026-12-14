@@ -279,6 +279,29 @@ public sealed partial class CampaignRunner
         return facts;
     }
 
+    private int _nestedCommandDepth;
+
+    /// <summary>Runs a registered deterministic command invoked from a bounded script (<c>op({ op: "command", line })</c>), guarded against recursive script loops.</summary>
+    internal void ExecuteNestedCommand(string line, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (_nestedCommandDepth >= 8)
+        {
+            facts.Add(new RefusedFact($"Nested script command depth limit (8) exceeded while running \"{line}\"."));
+            return;
+        }
+
+        _nestedCommandDepth++;
+        try
+        {
+            List<PlayFact> nested = Execute(line, dice);
+            facts.AddRange(nested);
+        }
+        finally
+        {
+            _nestedCommandDepth--;
+        }
+    }
+
     /// <summary>Runs an authored event chain directly on its own random scope, for dev console testing.</summary>
     public List<PlayFact> RunEvent(Definition evt, ITalesRandom random)
     {

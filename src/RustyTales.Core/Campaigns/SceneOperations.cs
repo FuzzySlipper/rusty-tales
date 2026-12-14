@@ -399,6 +399,124 @@ public sealed class SceneOperations(CampaignRunner runner)
                     runner.RecordHistory(text, category, title, facts);
                     break;
                 }
+                case "give_item":
+                {
+                    Definition itemDef = Rules.Reference(owner, $"{path}.item");
+                    int count = operation.TryGetProperty("count", out _)
+                        ? Math.Max(0, (int)Math.Floor(CampaignRunner.Located(owner, $"{path}.count", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.count"), CurrentScope()).Number)))
+                        : 1;
+                    string? ownerStamp = operation.TryGetProperty("owner", out JsonElement ownEl) && ownEl.ValueKind == JsonValueKind.String
+                        ? ownEl.GetString()
+                        : null;
+                    Character? recipient = ResolveRecipient(operation).AffectedCharacter ?? State.Party.FirstOrDefault();
+                    Pack targetPack = runner.Packs.Shared || recipient is null ? State.Inventory : recipient.Pack;
+                    for (int n = 0; n < count; n++)
+                    {
+                        ItemCopy copy = ItemCopy.Default(itemDef);
+                        if (!string.IsNullOrWhiteSpace(ownerStamp))
+                        {
+                            copy = copy.WithOwner(string.Equals(ownerStamp, "none", StringComparison.OrdinalIgnoreCase) ? null : ownerStamp);
+                        }
+
+                        targetPack.Add(copy);
+                    }
+
+                    if (count > 0)
+                    {
+                        facts.Add(new TextFact($"Received {count}x {itemDef.Name}."));
+                    }
+
+                    break;
+                }
+                case "take_item":
+                {
+                    Definition itemDef = Rules.Reference(owner, $"{path}.item");
+                    int count = operation.TryGetProperty("count", out _)
+                        ? Math.Max(0, (int)Math.Floor(CampaignRunner.Located(owner, $"{path}.count", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.count"), CurrentScope()).Number)))
+                        : 1;
+                    Character? recipient = ResolveRecipient(operation).AffectedCharacter;
+                    int available = State.Inventory.Copies.Count(c => c.Item == itemDef)
+                        + State.Party.Sum(m => m.Pack.Copies.Count(c => c.Item == itemDef));
+                    if (available < count)
+                    {
+                        facts.Add(new RefusedFact($"The party lacks {count}x {itemDef.Name} (has {available})."));
+                        break;
+                    }
+
+                    int remaining = count;
+                    if (recipient is not null)
+                    {
+                        remaining = RemoveItemCopies(recipient.Pack, itemDef, remaining);
+                    }
+
+                    remaining = RemoveItemCopies(State.Inventory, itemDef, remaining);
+                    foreach (Character ally in State.Party)
+                    {
+                        if (remaining <= 0)
+                        {
+                            break;
+                        }
+
+                        if (!ReferenceEquals(ally, recipient))
+                        {
+                            remaining = RemoveItemCopies(ally.Pack, itemDef, remaining);
+                        }
+                    }
+
+                    if (count > 0)
+                    {
+                        facts.Add(new TextFact($"Consumed {count}x {itemDef.Name}."));
+                    }
+
+                    break;
+                }
+                case "give_currency":
+                {
+                    Definition currencyDef = Rules.Reference(owner, $"{path}.currency");
+                    decimal amount = Math.Max(0m, CampaignRunner.Located(owner, $"{path}.amount", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number));
+                    if (amount > 0m && State.Party.Count > 0)
+                    {
+                        Character? recipient = operation.TryGetProperty("to", out _) ? ResolveRecipient(operation).AffectedCharacter : null;
+                        if (recipient is not null)
+                        {
+                            recipient.Balances[currencyDef.Id] = checked(recipient.Balances.GetValueOrDefault(currencyDef.Id) + amount);
+                        }
+                        else
+                        {
+                            CurrencyLedger.CreditSplit(State.Party, currencyDef.Id, amount);
+                        }
+
+                        facts.Add(new TextFact($"Received {amount} {currencyDef.Name}."));
+                    }
+
+                    break;
+                }
+                case "take_currency":
+                {
+                    Definition currencyDef = Rules.Reference(owner, $"{path}.currency");
+                    decimal amount = Math.Max(0m, CampaignRunner.Located(owner, $"{path}.amount", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number));
+                    if (amount > 0m)
+                    {
+                        IReadOnlyDictionary<string, decimal> exchange = Rules.CurrencyExchange;
+                        if (!CurrencyLedger.CanPay(State.Party, currencyDef.Id, amount, exchange))
+                        {
+                            facts.Add(new RefusedFact($"The party cannot pay {amount} {currencyDef.Name}."));
+                            break;
+                        }
+
+                        CurrencyLedger.Pay(State.Party, currencyDef.Id, amount, exchange);
+                        facts.Add(new TextFact($"Paid {amount} {currencyDef.Name}."));
+                    }
+
+                    break;
+                }
+                case "set_variable":
+                {
+                    Definition variableDef = Rules.Reference(owner, $"{path}.variable");
+                    Kernel.Expressions.Value nextVal = CampaignRunner.Located(owner, $"{path}.value", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.value"), CurrentScope()));
+                    runner.SetVariable(variableDef, nextVal, facts);
+                    break;
+                }
                 case "set_lighting":
                 {
                     bool clear = operation.TryGetProperty("clear", out JsonElement clearEl) && clearEl.GetBoolean();
@@ -767,6 +885,20 @@ public sealed class SceneOperations(CampaignRunner runner)
         }
 
         character.Durable.DropLostConditions();
+    }
+
+    private static int RemoveItemCopies(Pack pack, Definition item, int remaining)
+    {
+        for (int i = pack.Count - 1; i >= 0 && remaining > 0; i--)
+        {
+            if (pack.CopyAt(i) is ItemCopy copy && copy.Item == item)
+            {
+                pack.RemoveAt(i);
+                remaining--;
+            }
+        }
+
+        return remaining;
     }
 }
 

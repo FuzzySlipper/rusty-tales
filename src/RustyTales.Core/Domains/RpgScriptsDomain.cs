@@ -37,8 +37,8 @@ public sealed class RpgScriptsDomain : ITalesDomain
         "operations",
         "A named list of ruleset operations a native module domain (DomainContext.RunOperations) or a script (op run_operations) runs on one creature: a party member, or a member of a body in a tactical area. Self is that creature. A creature they leave down falls as a blow would leave it.",
         [
-            new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "alter_stat", "advance_time", "journal_entry", "check", "if"])), true,
-                "Track, condition, alter_stat, check and if operations, run on the creature named (damage and heal need an explicit track)."),
+            new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, OperationTypes.CampaignSafe.Select(op => op.Name).ToArray())), true,
+                "Campaign-safe operations run on the creature named (damage and heal need an explicit track)."),
         ],
         """{ "type": "operations", "id": "scald", "operations": [ { "op": "damage", "track": "hp", "amount": "1d4" }, { "op": "apply_condition", "condition": "scalded", "duration_ms": "2000" } ] }""");
 
@@ -81,6 +81,35 @@ public sealed class RpgScriptsDomain : ITalesDomain
         ],
         """{ "op": "defeat_party", "reason": "The commander has fallen." }""");
 
+    /// <summary><c>{ "op": "command", "line": "cast Serena fire_bolt" }</c>.</summary>
+    public static DefinitionType CommandOp { get; } = new(
+        "command",
+        "Dispatches any registered deterministic domain command (cast, equip, use, craft, buy, sell, travel, rest, hotbar, act, etc.) through CampaignRunner with recursion protection.",
+        [
+            new("line", new TextKind(), true, "The command line to execute, exactly as typed in tales play or the in-game console."),
+        ],
+        """{ "op": "command", "line": "cast Serena fire_bolt" }""");
+
+    /// <summary><c>{ "op": "apply", "creature": "Ada", "do": { "op": "give_currency", "currency": "rules:gold", "amount": "250" } }</c>.</summary>
+    public static DefinitionType ApplyOp { get; } = new(
+        "apply",
+        "Runs one inline OperationTypes entry (\"do\") or a list (\"operations\") directly against a party member (defaults to party leader) or tactical creature, without pre-authoring an operations definition.",
+        [
+            new("creature", new TextKind(), false, "Optional party member name or tactical body member ID (defaults to party leader)."),
+            new("do", new TypeNameKind("InlineOp", "one inline campaign-safe operation"), false, "A single inline operation object."),
+            new("operations", new ListKind(new TypeNameKind("InlineOp", "inline campaign-safe operation")), false, "An array of inline operation objects run in order."),
+        ],
+        """{ "op": "apply", "do": { "op": "give_currency", "currency": "rules:gold", "amount": "250" } }""");
+
+    /// <summary><c>{ "op": "event", "event": { "kind": "combat", "encounter": "world:arena_bout" } }</c>.</summary>
+    public static DefinitionType InlineEventOp { get; } = new(
+        "event",
+        "Runs any registered or built-in campaign event kind inline (combat, shop, treasure, blast, observe, transfer_item, teleport, text, etc.), queuing it if the game is currently awaiting input.",
+        [
+            new("event", new TypeNameKind("InlineEvent", "inline campaign event payload"), true, "An inline event object whose \"kind\" matches any registered or built-in event kind."),
+        ],
+        """{ "op": "event", "event": { "kind": "combat", "encounter": "world:arena_bout" } }""");
+
     public string Id => "rpg-scripts";
 
     public string Description => "The RPG's hook and event points (authored campaign events, combat behavior guards and ranks), operations definitions, and the script operations that act on the game: set_variable, run_operations, run_event and start_action.";
@@ -101,6 +130,19 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(StartActionOp, (context, json) =>
             Refused(context.StartAction(Text(json, "actor"), Text(json, "action"), json.TryGetProperty("at", out JsonElement at) && at.ValueKind == JsonValueKind.String ? at.GetString() : null))));
         domain.ScriptOperation(new ScriptOperation(DefeatPartyOp, ApplyDefeatParty));
+        domain.ScriptOperation(new ScriptOperation(CommandOp, ApplyCommand));
+        domain.ScriptOperation(new ScriptOperation(ApplyOp, ApplyInlineOperations));
+        domain.ScriptOperation(new ScriptOperation(InlineEventOp, ApplyInlineEvent));
+        foreach (DefinitionType inlineOp in OperationTypes.CampaignSafe)
+        {
+            domain.InlineOperation(inlineOp);
+        }
+
+        foreach (DefinitionType builtInEvent in EventTypes.All)
+        {
+            domain.InlineEvent(builtInEvent);
+        }
+
         RpgScriptReads.Register(domain);
     }
 
@@ -153,5 +195,103 @@ public sealed class RpgScriptsDomain : ITalesDomain
         }
 
         campaign.DefeatParty();
+    }
+
+    private static void ApplyCommand(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        string line = Text(json, "line");
+        if (string.IsNullOrWhiteSpace(line))
+        {
+            throw new ScriptValueException("command needs a non-empty line");
+        }
+
+        campaign.Runner.ExecuteNestedCommand(line.Trim(), campaign.Dice, campaign.FactSink);
+    }
+
+    private static void ApplyInlineOperations(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        bool hasSingle = json.TryGetProperty("do", out JsonElement singleOp) && singleOp.ValueKind == JsonValueKind.Object;
+        bool hasList = json.TryGetProperty("operations", out JsonElement opList) && opList.ValueKind == JsonValueKind.Array;
+        if (!hasSingle && !hasList)
+        {
+            throw new ScriptValueException("apply needs either \"do\" (one inline op) or \"operations\" (an array of inline ops)");
+        }
+
+        string opsArrayJson = hasList ? opList.GetRawText() : $"[{singleOp.GetRawText()}]";
+        string wrapped = $"{{\"type\":\"operations\",\"id\":\"inline_op\",\"operations\":{opsArrayJson}}}";
+        Definition synthetic = campaign.Rules.CompileInlineDefinition("operations", wrapped, out string? error);
+        if (error is not null)
+        {
+            throw new ScriptValueException(error);
+        }
+
+        string? creature = json.TryGetProperty("creature", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(cEl.GetString())
+            ? cEl.GetString()
+            : campaign.Campaign.Party.FirstOrDefault()?.Name;
+        if (creature is null)
+        {
+            throw new ScriptRefusedException("there is no active party member to apply inline operations to.");
+        }
+
+        Characters.Character? member = campaign.Campaign.Party.FirstOrDefault(m => string.Equals(m.Name, creature, StringComparison.OrdinalIgnoreCase));
+        if (member is not null)
+        {
+            int memberNum = campaign.Campaign.Party.IndexOf(member) + 1;
+            campaign.Runner.Operations.Apply(synthetic, "$.operations", synthetic.Json.GetProperty("operations"), member, memberNum, campaign.Dice, campaign.FactSink, durationDays: null);
+            return;
+        }
+
+        Refused(campaign.RunOperations(synthetic, creature));
+    }
+
+    private static void ApplyInlineEvent(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (!json.TryGetProperty("event", out JsonElement evtEl) || evtEl.ValueKind != JsonValueKind.Object)
+        {
+            throw new ScriptValueException("event needs an \"event\" object with a \"kind\" field");
+        }
+
+        if (!evtEl.TryGetProperty("kind", out JsonElement kindEl) || kindEl.ValueKind != JsonValueKind.String)
+        {
+            throw new ScriptValueException("event.event needs a string \"kind\" field");
+        }
+
+        using MemoryStream ms = new();
+        using (Utf8JsonWriter writer = new(ms))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("type", "event");
+            writer.WriteString("id", "inline_evt");
+            foreach (JsonProperty prop in evtEl.EnumerateObject())
+            {
+                if (prop.Name is "type" or "id")
+                {
+                    continue;
+                }
+
+                prop.WriteTo(writer);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        string wrapped = System.Text.Encoding.UTF8.GetString(ms.ToArray());
+        Definition synthetic = campaign.Rules.CompileInlineDefinition("event", wrapped, out string? error);
+        if (error is not null)
+        {
+            throw new ScriptValueException(error);
+        }
+
+        if (campaign.Runner.IsAwaitingInput())
+        {
+            campaign.Campaign.PendingEvents.Add(synthetic);
+        }
+        else
+        {
+            campaign.Runner.Chain.Run(synthetic, campaign.Dice, campaign.FactSink);
+        }
     }
 }

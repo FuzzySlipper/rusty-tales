@@ -149,6 +149,7 @@ public static class TacticsHooks
             new("direction", ExprType.Text, "The direction or target facing: north, east, south or west."),
             new("reforming", ExprType.Boolean, "Whether the party currently has a formation change in progress."),
             new("now_ms", ExprType.Number, "The game time now, in milliseconds."),
+            new("from_script", ExprType.Boolean, "True when the move was requested by a module script (op step_body) rather than player input."),
         ],
         query =>
         [
@@ -159,6 +160,7 @@ public static class TacticsHooks
             ("direction", ScriptArg.Of(query.Direction)),
             ("reforming", ScriptArg.Of(query.Reforming)),
             ("now_ms", ScriptArg.Of(query.NowMs)),
+            ("from_script", ScriptArg.Of(query.FromScript)),
         ],
         ExprType.Text,
         answer => new MayMoveAnswer(answer?.Text),
@@ -383,7 +385,7 @@ public sealed record SelectTargetQuery(string Area, string Body, string Actor, B
 public sealed record SelectTargetAnswer(string? Body);
 
 /// <summary>Whether <paramref name="Body"/> in <paramref name="Area"/> may start a <paramref name="Kind"/> toward <paramref name="Direction"/> at <paramref name="NowMs"/>.</summary>
-public sealed record MayMoveQuery(string Area, string Body, bool Party, string Kind, string Direction, bool Reforming, long NowMs);
+public sealed record MayMoveQuery(string Area, string Body, bool Party, string Kind, string Direction, bool Reforming, long NowMs, bool FromScript = false);
 
 /// <summary>Null to allow the move, or a refusal reason text to lock movement.</summary>
 public sealed record MayMoveAnswer(string? Reason);
