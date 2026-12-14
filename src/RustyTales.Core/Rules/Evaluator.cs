@@ -57,7 +57,8 @@ public sealed record Scope(
     Characters.RankedSkill? Skill = null,
     Func<string, Campaigns.Edge?>? AreaEdge = null,
     decimal ActionCharge = 0m,
-    long ActionHeldMs = 0);
+    long ActionHeldMs = 0,
+    Func<string, string?, (string AreaId, int X, int Y)?>? LocateActor = null);
 
 /// <summary>
 /// Evaluates checked expressions against creatures. Dice need a
@@ -968,6 +969,27 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 return scope.PartyFacing is string facing
                     ? Value.Of(facing)
                     : throw new ExpressionException("party_facing() needs a running campaign, but no facing was given.", call.Column);
+            }
+
+            if (call.Function is "actor_present" or "actor_area" or "actor_position" or "actor_x" or "actor_y")
+            {
+                Func<string, string?, (string AreaId, int X, int Y)?> locate = scope.LocateActor
+                    ?? throw new ExpressionException($"{call.Function}() needs a running campaign, but no actor lookup was given.", call.Column);
+                string actorId = Evaluate(call.Arguments[0]).Text;
+                if (call.Function == "actor_present")
+                {
+                    string areaFilter = call.Arguments.Count == 2 ? Evaluate(call.Arguments[1]).Text : "";
+                    return Value.Of(locate(actorId, areaFilter) is not null);
+                }
+
+                (string AreaId, int X, int Y)? located = locate(actorId, null);
+                return call.Function switch
+                {
+                    "actor_area" => Value.Of(located?.AreaId ?? ""),
+                    "actor_position" => Value.Of(located is (string _, int x, int y) ? $"{x},{y}" : ""),
+                    "actor_x" => Value.Of(located is (string _, int ax, int _) ? ax : -1),
+                    _ => Value.Of(located is (string _, int _, int ay) ? ay : -1),
+                };
             }
 
             if (call.Function == "spell_slots")

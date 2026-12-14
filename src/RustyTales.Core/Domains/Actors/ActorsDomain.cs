@@ -24,7 +24,7 @@ public sealed class ActorsDomain : ITalesDomain
         "move_actor",
         "Moves or parks a named actor in the current area (or another named area) to the party's current cell or explicit [x, y] coordinates, persisted across turns and saves.",
         [
-            new("actor", new TextKind(), true, "The actor ID declared in the target area's actors list."),
+            new("actor", new TextKind(), true, "The actor ID declared in or scheduled to visit the target area."),
             new("area", new ReferenceKind("area"), false, "Optional target area; omit to move an actor in the current area."),
             new("at", new ListKind(new IntegerKind(), 2), false, "Optional destination [x, y] cell; omit to park the actor at the party's current cell (requires the target area to be the current area)."),
             EventTypes.Next,
@@ -77,9 +77,9 @@ public sealed class ActorsDomain : ITalesDomain
                 continue;
             }
 
-            if (!AreaActors.Declares(area, actorId))
+            if (!AreaActors.CanAppearIn(rules, area, actorId))
             {
-                Error("$.actor", $"Actor '{actorId}' is not declared in area '{area.QualifiedId}'.");
+                Error("$.actor", $"Actor '{actorId}' is not declared in or scheduled to visit area '{area.QualifiedId}'.");
             }
 
             if (definition.Json.TryGetProperty("at", out JsonElement at))

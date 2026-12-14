@@ -41,6 +41,7 @@ public sealed class AreaActors(CampaignRunner runner)
     private ActorPlaces Places => ActorsDomain.StateOf(State.Domains);
 
     private Dictionary<string, List<(Definition HomeArea, int ActorIndex)>>? _incomingByArea;
+    private readonly HashSet<string> _resolvingActors = new(StringComparer.Ordinal);
 
     /// <summary>Whether <paramref name="area"/> declares an actor <paramref name="actorId"/>.</summary>
     internal static bool Declares(Definition area, string actorId) =>
@@ -177,6 +178,24 @@ public sealed class AreaActors(CampaignRunner runner)
     }
 
     private ActiveActor? Present(Definition homeArea, Definition requestedArea, JsonElement actor, int index)
+    {
+        string actorKey = $"{homeArea.QualifiedId}#{index}";
+        if (!_resolvingActors.Add(actorKey))
+        {
+            return null;
+        }
+
+        try
+        {
+            return PresentCore(homeArea, requestedArea, actor, index);
+        }
+        finally
+        {
+            _resolvingActors.Remove(actorKey);
+        }
+    }
+
+    private ActiveActor? PresentCore(Definition homeArea, Definition requestedArea, JsonElement actor, int index)
     {
         string path = $"$.actors[{index}]";
         if (actor.TryGetProperty("when", out _) && !runner.IsTrue(homeArea, $"{path}.when"))
@@ -409,6 +428,60 @@ public sealed class AreaActors(CampaignRunner runner)
         }
 
         return nearby;
+    }
+
+    /// <summary>
+    /// Resolves <paramref name="actorId"/>'s active location for campaign expressions.
+    /// When <paramref name="areaFilter"/> is <c>""</c>, checks <paramref name="currentArea"/>;
+    /// when non-empty, checks the area matching that ID or qualified ID; when <see langword="null"/>,
+    /// checks <paramref name="currentArea"/> first and then all campaign areas in deterministic order.
+    /// Returns <see langword="null"/> when the actor is absent or sleeping.
+    /// </summary>
+    public (string AreaId, int X, int Y)? LocateForExpression(string actorId, string? areaFilter, Definition? currentArea = null)
+    {
+        if (string.IsNullOrWhiteSpace(actorId))
+        {
+            return null;
+        }
+
+        Definition activeArea = currentArea ?? State.Area;
+        if (areaFilter is not null)
+        {
+            Definition? area = areaFilter.Length == 0
+                ? activeArea
+                : runner.Rules.OfType(DefinitionTypes.Area)
+                    .FirstOrDefault(a => string.Equals(a.Id, areaFilter, StringComparison.Ordinal)
+                        || string.Equals(a.QualifiedId, areaFilter, StringComparison.Ordinal));
+            if (area is null)
+            {
+                return null;
+            }
+
+            ActiveActor? found = InArea(area).FirstOrDefault(a => string.Equals(a.Id, actorId, StringComparison.Ordinal));
+            return found is null ? null : (area.Id, found.X, found.Y);
+        }
+
+        ActiveActor? here = InArea(activeArea).FirstOrDefault(a => string.Equals(a.Id, actorId, StringComparison.Ordinal));
+        if (here is not null)
+        {
+            return (activeArea.Id, here.X, here.Y);
+        }
+
+        foreach (Definition area in runner.Rules.OfType(DefinitionTypes.Area).OrderBy(a => a.QualifiedId, StringComparer.Ordinal))
+        {
+            if (area == activeArea)
+            {
+                continue;
+            }
+
+            ActiveActor? found = InArea(area).FirstOrDefault(a => string.Equals(a.Id, actorId, StringComparison.Ordinal));
+            if (found is not null)
+            {
+                return (area.Id, found.X, found.Y);
+            }
+        }
+
+        return null;
     }
 
     /// <summary>The actors in (<paramref name="x"/>, <paramref name="y"/>) of <paramref name="area"/>, in authored order.</summary>
@@ -780,9 +853,9 @@ public sealed class AreaActors(CampaignRunner runner)
         JsonElement json = evt.Json;
         Definition targetArea = json.TryGetProperty("area", out _) ? runner.Rules.Reference(evt, "$.area") : State.Area;
         string actorId = json.GetProperty("actor").GetString()!;
-        if (!Declares(targetArea, actorId))
+        if (!CanAppearIn(runner.Rules, targetArea, actorId))
         {
-            throw new RuleFailure(new ModuleDiagnostic("event.move-actor", $"Actor '{actorId}' is not declared in area '{targetArea.QualifiedId}'.", evt.Module, evt.File, "$.actor"));
+            throw new RuleFailure(new ModuleDiagnostic("event.move-actor", $"Actor '{actorId}' is not declared in or scheduled to visit area '{targetArea.QualifiedId}'.", evt.Module, evt.File, "$.actor"));
         }
 
         int x;
@@ -811,7 +884,13 @@ public sealed class AreaActors(CampaignRunner runner)
             throw new RuleFailure(new ModuleDiagnostic("event.move-actor", $"Destination [{x}, {y}] is outside area '{targetArea.QualifiedId}' ({map.Width}×{map.Height}).", evt.Module, evt.File, "$.at"));
         }
 
-        Places.SetPosition(targetArea, actorId, x, y);
+        // For cross-area visitors (scheduled into targetArea from another area), only apply the move
+        // when the visitor is currently scheduled into targetArea so we never resurrect an absent/sleeping actor.
+        if (Declares(targetArea, actorId) || InArea(targetArea).Any(a => string.Equals(a.Id, actorId, StringComparison.Ordinal)))
+        {
+            Places.SetPosition(targetArea, actorId, x, y);
+        }
+
         return runner.Chain.Next(evt, "$.next");
     }
 }

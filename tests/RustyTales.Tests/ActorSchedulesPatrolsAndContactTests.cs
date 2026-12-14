@@ -1292,4 +1292,194 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.actor" && d.JsonPath!.EndsWith(".actors[0].schedule[2]"));
         Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.cell" && d.JsonPath!.EndsWith(".actors[0].schedule[3].at"));
     }
+
+    [Fact]
+    public void CrossAreaMoveActorAndPresenceExpressions_FollowScheduleAndPersist_AndRejectUnreachableActor()
+    {
+        using TempModules scratch = new();
+        WriteFixtureRuleset(scratch.Root);
+        WriteFixtureArt(scratch.Root);
+        string campDir = Path.Combine(scratch.Root, "cross-query-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "cross-query-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Cross Query Fixture",
+              "requires": [{ "id": "watch-rules", "version": "^0.1.0" }, { "id": "watch-art", "version": "^0.1.0" }],
+              "provenance": "Original test fixture."
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), $$"""
+            [
+              { "type": "variable", "id": "phase", "value_type": "text", "initial": "'day'" },
+              { "type": "variable", "id": "seen_area", "value_type": "text", "initial": "''" },
+              { "type": "variable", "id": "seen_pos", "value_type": "text", "initial": "''" },
+              { "type": "variable", "id": "seen_in_shop", "value_type": "boolean", "initial": "false" },
+              { "type": "variable", "id": "seen_here", "value_type": "boolean", "initial": "false" },
+              { "type": "variable", "id": "seen_x", "value_type": "number", "initial": "-1" },
+              { "type": "variable", "id": "seen_y", "value_type": "number", "initial": "-1" },
+              {{ScoutNpcJson("scout", "Scout")}},
+              { "type": "event", "id": "smith_talk", "kind": "text", "text": "Clang!" },
+              { "type": "event", "id": "enter_shop", "kind": "teleport", "area": "shop", "entry": "door" },
+              { "type": "event", "id": "park_smith", "kind": "move_actor", "actor": "smith", "area": "shop", "at": [1, 1] },
+              {
+                "type": "event",
+                "id": "probe",
+                "kind": "set",
+                "variable": "seen_area",
+                "value": "actor_area('smith')",
+                "next": "probe_pos"
+              },
+              { "type": "event", "id": "probe_pos", "kind": "set", "variable": "seen_pos", "value": "actor_position('smith')", "next": "probe_shop" },
+              { "type": "event", "id": "probe_shop", "kind": "set", "variable": "seen_in_shop", "value": "actor_present('smith', 'shop')", "next": "probe_here" },
+              { "type": "event", "id": "probe_here", "kind": "set", "variable": "seen_here", "value": "actor_present('smith')", "next": "probe_x" },
+              { "type": "event", "id": "probe_x", "kind": "set", "variable": "seen_x", "value": "actor_x('smith')", "next": "probe_y" },
+              { "type": "event", "id": "probe_y", "kind": "set", "variable": "seen_y", "value": "actor_y('smith')" },
+              {
+                "type": "area",
+                "id": "town",
+                "name": "Town",
+                "map": [
+                  "+--+--+--+",
+                  "|        |",
+                  "+  +  +  +",
+                  "|        |",
+                  "+--+--+--+"
+                ],
+                "actors": [
+                  {
+                    "id": "smith",
+                    "name": "Max the Smith",
+                    "at": [0, 0],
+                    "sprite": "watch-art:awake_sheet",
+                    "movement": "still",
+                    "event": "smith_talk",
+                    "schedule": [
+                      { "when": "campaign.var.phase == 'day'", "area": "shop", "entry": "counter", "movement": "still" },
+                      { "when": "campaign.var.phase == 'lunch'", "at": [2, 1], "movement": "still" },
+                      { "when": "campaign.var.phase == 'sleep'", "present": false }
+                    ]
+                  }
+                ],
+                "entries": { "start": { "at": [0, 1], "facing": "east" } }
+              },
+              {
+                "type": "area",
+                "id": "shop",
+                "name": "Max's Smithy",
+                "map": [
+                  "+--+--+--+",
+                  "|        |",
+                  "+  +  +  +",
+                  "|        |",
+                  "+--+--+--+"
+                ],
+                "entries": {
+                  "door": { "at": [0, 1], "facing": "east" },
+                  "counter": { "at": [2, 0], "facing": "west" }
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "cross_query",
+                "name": "Cross Query",
+                "start": { "area": "town", "entry": "start" },
+                "party": { "min": 1, "max": 2 },
+                "starting_party": ["scout"],
+                "actions": [
+                  { "id": "enter_shop", "label": "Enter Shop", "event": "enter_shop" },
+                  { "id": "park_smith", "label": "Park Smith", "event": "park_smith" },
+                  { "id": "probe", "label": "Probe", "event": "probe" }
+                ]
+              }
+            ]
+            """);
+
+        ModuleSet set = LoadValid(campDir, scratch.Root);
+        CampaignRunner runner = StartCampaign(set, seed: 31);
+
+        // Day: Max is scheduled into shop at [2, 0] while party is in town.
+        runner.Execute("act probe", DeterministicRandom.Shared);
+        Assert.Equal("shop", runner.State.Variables["seen_area"].Text);
+        Assert.Equal("2,0", runner.State.Variables["seen_pos"].Text);
+        Assert.True(runner.State.Variables["seen_in_shop"].Boolean);
+        Assert.False(runner.State.Variables["seen_here"].Boolean);
+        Assert.Equal(2m, runner.State.Variables["seen_x"].Number);
+        Assert.Equal(0m, runner.State.Variables["seen_y"].Number);
+
+        // Enter shop and move cross-area visitor Max to [1, 1]; persists across save/load!
+        runner.Execute("act enter_shop", DeterministicRandom.Shared);
+        runner.Execute("act park_smith", DeterministicRandom.Shared);
+        runner.Execute("act probe", DeterministicRandom.Shared);
+        Assert.Equal("shop", runner.State.Variables["seen_area"].Text);
+        Assert.Equal("1,1", runner.State.Variables["seen_pos"].Text);
+        Assert.True(runner.State.Variables["seen_here"].Boolean);
+
+        string saveJson = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> problems = [];
+        CampaignState restoredState = SaveFile.Read(Encoding.UTF8.GetBytes(saveJson), "cross-query.json", set, problems)!;
+        Assert.Empty(problems);
+        CampaignRunner restored = new(set.Rules!, restoredState);
+        ActiveActor smith = Assert.Single(restored.Actors.InArea(), a => a.Id == "smith");
+        Assert.Equal((1, 1), (smith.X, smith.Y));
+
+        // Sleep: Max is absent; expressions return empty/-1/false and park_smith does NOT resurrect him!
+        restored.State.Variables["phase"] = Value.Of("sleep");
+        restored.Execute("act park_smith", DeterministicRandom.Shared);
+        restored.Execute("act probe", DeterministicRandom.Shared);
+        Assert.Empty(restored.Actors.InArea());
+        Assert.Equal("", restored.State.Variables["seen_area"].Text);
+        Assert.Equal("", restored.State.Variables["seen_pos"].Text);
+        Assert.False(restored.State.Variables["seen_in_shop"].Boolean);
+        Assert.False(restored.State.Variables["seen_here"].Boolean);
+        Assert.Equal(-1m, restored.State.Variables["seen_x"].Number);
+        Assert.Equal(-1m, restored.State.Variables["seen_y"].Number);
+
+        // Lunch: Max returns to town at [2, 1].
+        restored.State.Variables["phase"] = Value.Of("lunch");
+        restored.Execute("act probe", DeterministicRandom.Shared);
+        Assert.Equal("town", restored.State.Variables["seen_area"].Text);
+        Assert.Equal("2,1", restored.State.Variables["seen_pos"].Text);
+        Assert.False(restored.State.Variables["seen_in_shop"].Boolean);
+
+        // Unreachable actor in move_actor still fails with event.move-actor diagnostic.
+        string badMoveDir = Path.Combine(scratch.Root, "bad-move-actor");
+        Directory.CreateDirectory(badMoveDir);
+        File.WriteAllText(Path.Combine(badMoveDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "bad-move-actor",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Bad Move Actor",
+              "requires": [{ "id": "watch-rules", "version": "^0.1.0" }, { "id": "watch-art", "version": "^0.1.0" }],
+              "provenance": "Original test fixture."
+            }
+            """);
+        File.WriteAllText(Path.Combine(badMoveDir, "campaign.json"), """
+            [
+              { "type": "event", "id": "bad_move", "kind": "move_actor", "actor": "nobody", "area": "room", "at": [0, 0] },
+              {
+                "type": "area",
+                "id": "room",
+                "name": "Room",
+                "map": ["+--+", "|  |", "+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "campaign",
+                "id": "bad_move_camp",
+                "name": "Bad Move Camp",
+                "start": { "area": "room", "entry": "start" },
+                "party": { "min": 1, "max": 1 }
+              }
+            ]
+            """);
+        ModuleSet badMoveSet = ModuleLoader.Load(badMoveDir, [scratch.Root]);
+        Assert.False(badMoveSet.IsValid);
+        Assert.Contains(badMoveSet.Diagnostics, d => d.Rule == "event.move-actor" && d.JsonPath!.EndsWith(".actor"));
+    }
 }

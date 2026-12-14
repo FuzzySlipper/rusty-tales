@@ -698,7 +698,7 @@ public static partial class DefinitionTypes
             ]), false, "Step-based wandering encounter policy checked after movement when no cell event interrupted."),
             new("step_events", StepEventsFieldKind, false, "Optional periodic exploration step events (for example area-specific upkeep, torch countdowns, or hazards) run every N steps while in this area."),
             new("triggers", AreaTriggersFieldKind, false, "Optional puzzle-room floor triggers (pressure plates, weighted plates, keyhole sockets, switches) that open doors/secret walls, set variables, or run events."),
-            new("objects", AreaObjectsFieldKind, false, "Optional interactive adventure objects at map cells, driven by declarative verb-noun rules (`look at <obj>`, `climb <obj>`, `throw <item> at <obj>`, `use <item> on <obj>`, `give <item> to <obj>`, `cast <spell> at <obj>`)."),
+            new("objects", AreaObjectsFieldKind, false, "Optional interactive adventure objects at map cells, driven by declarative verb-noun rules (`look at <obj>`, `climb <obj>`, `throw <item> at <obj>`, `use <item> on <obj>`, `give <item> to <obj>`, `cast <spell> at <obj>`). Schedules remain actor-only (`area.actors[].schedule`); objects appear/disappear via `when` guards or move through events (model scheduled vehicles/NPCs as `area.actors[]`)."),
             new("floor_items", AreaFloorItemsFieldKind, false, "Optional initial item stacks resting on dungeon floor cells (can be picked up, dropped, or thrown onto weighted pressure plates)."),
             new("cells", new ListKind(new ObjectKind(
             [

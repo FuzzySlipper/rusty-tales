@@ -490,6 +490,31 @@ internal sealed class ExpressionChecker(
             return ExprType.Text;
         }
 
+        if (function.Name is "actor_present" or "actor_area" or "actor_position" or "actor_x" or "actor_y")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException($"{function.Name}() reads campaign actor schedules, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count < function.MinArguments || call.Arguments.Count > function.MaxArguments)
+            {
+                throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            foreach (Expr argument in call.Arguments)
+            {
+                Expect(Check(argument), ExprType.Text, argument.Column, $"{function.Name}()");
+            }
+
+            return function.Name switch
+            {
+                "actor_present" => ExprType.Boolean,
+                "actor_x" or "actor_y" => ExprType.Number,
+                _ => ExprType.Text,
+            };
+        }
+
         if (function.Name == "spell_slots" && !roots.HasFlag(Roots.Self))
         {
             throw new ExpressionException("spell_slots() reads self's classes, but this field can't read self.", call.Column);

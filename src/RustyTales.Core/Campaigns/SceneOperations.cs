@@ -596,7 +596,8 @@ public sealed class SceneOperations(CampaignRunner runner)
             PartyMembers: State.Party.Select(character => character.ToCreature()),
             AreaEdge: edgeId => runner.Grid.NamedEdgeState(activeArea, edgeId),
             ActionCharge: tactics?.ActiveActionCharge ?? 0m,
-            ActionHeldMs: tactics?.ActiveActionHeldMs ?? 0);
+            ActionHeldMs: tactics?.ActiveActionHeldMs ?? 0,
+            LocateActor: (id, areaFilter) => runner.Actors.LocateForExpression(id, areaFilter, activeArea));
     }
 
     /// <summary>
