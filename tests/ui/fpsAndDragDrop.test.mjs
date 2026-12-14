@@ -245,6 +245,8 @@ test('#11732 FPS pointer lock sets data-rusty-ui-interactive and coalesces mouse
       },
       party: [{
         name: 'Marine',
+        portrait: 'doom:marine_normal',
+        portraitPicture: { url: '/img/marine_normal.png', width: 64, height: 64 },
         portraitState: 'normal',
         tracks: [
           { id: 'hp', name: 'Health', current: 100, max: 100, vital: true },
@@ -257,6 +259,9 @@ test('#11732 FPS pointer lock sets data-rusty-ui-interactive and coalesces mouse
   const viewSurface = root.querySelector('.gb-view-surface');
   assert.ok(viewSurface, 'viewSurface mounted');
   assert.equal(viewSurface.hasAttribute('data-rusty-ui-interactive'), true, 'viewSurface must be interactive in FPS mode');
+  const fpsFace = root.querySelector('.gb-fpsbar-face');
+  assert.ok(fpsFace, 'fps_bar must render leader portraitPicture img, not fallback initial');
+  assert.equal(fpsFace.getAttribute('src'), '/img/marine_normal.png');
   viewSurface.requestPointerLock = () => {
     doc.pointerLockElement = viewSurface;
     doc.dispatch('pointerlockchange');

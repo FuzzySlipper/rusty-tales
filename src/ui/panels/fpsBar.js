@@ -99,11 +99,12 @@ export function createFpsBar(ui, send) {
       }
     }
 
+    const portraitPic = leader?.portraitPicture ?? leader?.figurePicture ?? null;
     const key = JSON.stringify({
       tracks,
       hudEntries,
       hotbarItems,
-      portrait: leader?.portrait?.url ?? null,
+      portrait: portraitPic?.url ?? null,
       portraitState: leader?.portraitState ?? 'normal',
       name: leader?.name ?? '',
     });
@@ -134,8 +135,12 @@ export function createFpsBar(ui, send) {
     const state = leader?.portraitState ?? 'normal';
     portraitWrap.dataset.portraitState = state;
     portraitWrap.title = leader ? `${leader.name} (${state}) — Click for Character Sheet` : 'Character Sheet';
-    if (leader?.portrait?.url) {
-      portraitWrap.replaceChildren(picture(leader.portrait, `${leader.name} (${state})`, 'gb-fpsbar-face'));
+    const faceNodes = portraitPic?.url ? picture(portraitPic, `${leader.name} (${state})`, 'fill') : [];
+    if (faceNodes.length > 0) {
+      for (const el of faceNodes) {
+        el.classList?.add('gb-fpsbar-face');
+      }
+      portraitWrap.replaceChildren(...faceNodes);
     } else {
       portraitWrap.replaceChildren(element('span', { class: 'gb-fpsbar-initial' }, (leader?.name ?? '?').slice(0, 1).toUpperCase()));
     }
