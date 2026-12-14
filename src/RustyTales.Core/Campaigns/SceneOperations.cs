@@ -517,6 +517,16 @@ public sealed class SceneOperations(CampaignRunner runner)
                     runner.SetVariable(variableDef, nextVal, facts);
                     break;
                 }
+                case "set_transport":
+                {
+                    Definition? transportDef = Rules.References.GetValueOrDefault((owner, $"{path}.transport"));
+                    if (runner.Grid.SetTransport(transportDef, null, dice, facts, out Definition? hookEvent) && hookEvent is not null)
+                    {
+                        runner.Chain.Run(hookEvent, dice, facts);
+                    }
+
+                    break;
+                }
                 case "set_lighting":
                 {
                     bool clear = operation.TryGetProperty("clear", out JsonElement clearEl) && clearEl.GetBoolean();
@@ -853,6 +863,7 @@ public sealed class SceneOperations(CampaignRunner runner)
             CampaignSteps: State.ElapsedSteps,
             CampaignDays: State.ElapsedDays,
             CampaignDate: runner.CurrentDate,
+            CampaignTransport: State.Transport?.QualifiedId ?? "",
             PartyMembers: State.Party.Select(character => character.ToCreature()),
             AreaEdge: edgeId => runner.Grid.NamedEdgeState(activeArea, edgeId),
             ActionCharge: tactics?.ActiveActionCharge ?? 0m,

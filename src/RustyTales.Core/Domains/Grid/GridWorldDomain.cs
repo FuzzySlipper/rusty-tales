@@ -1,5 +1,6 @@
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Grids;
@@ -21,6 +22,17 @@ public sealed class GridWorldDomain : ITalesDomain
     public const string WorldId = "grid";
 
     private static readonly PositionSection Section = new();
+
+    /// <summary>The <c>transport</c> event kind: boards a declared transport definition or dismounts onto walkable land.</summary>
+    public static DefinitionType TransportEventKind { get; } = new(
+        "transport",
+        "Boards a declared overhead transport (horse, ship, magic carpet, balloon) or dismounts to foot when transport is omitted. Refuses boarding outdoor-only transports inside indoor areas, and refuses dismounting over non-walkable terrain.",
+        [
+            new("transport", new ReferenceKind("transport"), false, "The transport definition to board; omit to dismount onto walkable land."),
+            new("text", new TextKind(), false, "Optional narration emitted when boarding or dismounting succeeds."),
+            EventTypes.Next,
+        ],
+        """{ "type": "event", "id": "board_horse", "kind": "transport", "transport": "horse", "text": "You mount the horse." }""");
 
     /// <summary>The party's position in <paramref name="state"/>, or null when the module set leaves this domain out.</summary>
     public static GridPosition? Find(DomainState state) => state.Find(Section);
@@ -56,6 +68,9 @@ public sealed class GridWorldDomain : ITalesDomain
 
         domain.Command(new LookCommand());
         domain.Command(new InspectCommand());
+        domain.Command(new DismountCommand());
+        domain.Kind(new DefinitionKind("event", TransportEventKind, RunTransportEvent));
+        domain.SetCheck("transport", CheckTransports);
         domain.Fact("moved", "The party stepped to a cell: where it stands and which way it faces.");
         domain.Fact("turned", "The party turned on the spot to a new facing.");
         domain.Fact("look", "What the party sees where it stands: the area, its cell and facing, the four sides and the zone, or darkness.");
@@ -124,6 +139,63 @@ public sealed class GridWorldDomain : ITalesDomain
         {
             CampaignContext campaign = CampaignContext.Of(context);
             campaign.Runner.Grid.Inspect(payload, campaign.FactSink);
+        }
+    }
+
+    /// <summary><c>dismount</c>: leaves the current overhead mount/vehicle onto walkable ground.</summary>
+    private sealed class DismountCommand : Command<bool>
+    {
+        public override string Verb => "dismount";
+
+        public override IReadOnlyList<string> Syntax => ["dismount"];
+
+        public override string Description => "Dismounts the active overhead transport onto walkable land.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out bool payload)
+        {
+            payload = true;
+            return words.Count == 1;
+        }
+
+        public override void Run(DomainContext context, bool payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Grid.Dismount(context.Dice, campaign.FactSink);
+        }
+    }
+
+    private static IDefinition? RunTransportEvent(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition def = (Definition)evt;
+        Definition? transport = campaign.Rules.References.GetValueOrDefault((def, "$.transport"));
+        string? customText = def.Json.TryGetProperty("text", out System.Text.Json.JsonElement textEl) && textEl.ValueKind == System.Text.Json.JsonValueKind.String
+            ? textEl.GetString()
+            : null;
+        bool ok = campaign.Runner.Grid.SetTransport(transport, customText, context.Dice, campaign.FactSink, out Definition? hookEvent);
+        if (!ok)
+        {
+            return null;
+        }
+
+        if (hookEvent is not null)
+        {
+            campaign.Runner.Chain.Run(hookEvent, context.Dice, campaign.FactSink);
+        }
+
+        return campaign.Runner.Chain.Next(def, "$.next");
+    }
+
+    private static void CheckTransports(IDefinitionLookup definitions, Action<Kernel.Modules.ModuleDiagnostic> report)
+    {
+        RuleSet rules = CampaignContext.RulesOf(definitions);
+        foreach (Definition transport in rules.OfType(DefinitionTypes.Transport))
+        {
+            if (transport.Json.TryGetProperty("speed", out System.Text.Json.JsonElement speedEl) && speedEl.GetInt32() < 1)
+            {
+                (string module, string file, string jsonPath) = transport.DiagnosticLocation("$.speed");
+                report(new Kernel.Modules.ModuleDiagnostic("transport.speed", "Transport speed must be at least 1 cell per step.", module, file, jsonPath));
+            }
         }
     }
 }

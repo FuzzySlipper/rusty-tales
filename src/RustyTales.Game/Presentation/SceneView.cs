@@ -1186,7 +1186,10 @@ internal sealed class SceneView : IDisposable
             bool visible = prop.IsAreaObject
                 ? runner.AreaObjects.IsObjectPropVisible(area, prop.CellIndex)
                 : runner.Grid.IsCellPropVisible(area, prop.CellIndex);
-            bool there = !dark && visible && runner.Lighting.IsCellVisible(prop.X, prop.Y, lighting);
+            bool there = !dark
+                && visible
+                && runner.Lighting.IsCellVisible(prop.X, prop.Y, lighting)
+                && !(_showingOverhead && runner.Grid.IsRoofVisibleAt(area, prop.X, prop.Y));
             prop.Figure.Emit(there, facts);
         }
     }
@@ -1276,7 +1279,8 @@ internal sealed class SceneView : IDisposable
             {
                 if (active.TryGetValue(_actors[i].Id, out ActiveActor? actor)
                     && IsWithinOverheadCull(actor.X, actor.Y, state)
-                    && runner.Lighting.IsCellVisible(actor.X, actor.Y, lighting))
+                    && runner.Lighting.IsCellVisible(actor.X, actor.Y, lighting)
+                    && !(_showingOverhead && runner.Grid.IsRoofVisibleAt(area, actor.X, actor.Y)))
                 {
                     (int X, int Y) key = (actor.X, actor.Y);
                     cellTotals[key] = cellTotals.GetValueOrDefault(key) + 1;
@@ -1291,7 +1295,8 @@ internal sealed class SceneView : IDisposable
             if (!dark
                 && active.TryGetValue(visual.Id, out ActiveActor? actor)
                 && IsWithinOverheadCull(actor.X, actor.Y, state)
-                && runner.Lighting.IsCellVisible(actor.X, actor.Y, lighting))
+                && runner.Lighting.IsCellVisible(actor.X, actor.Y, lighting)
+                && !(_showingOverhead && runner.Grid.IsRoofVisibleAt(area, actor.X, actor.Y)))
             {
                 if (actor.Sprite != visual.Sprite && AreaFigure(rules, set, actor.Sprite, visual.Overhead) is IFigure next)
                 {

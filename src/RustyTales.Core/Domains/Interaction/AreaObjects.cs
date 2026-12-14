@@ -974,28 +974,26 @@ public sealed class AreaObjects(CampaignRunner runner)
                 : null;
         }
 
-        // 4. use [member] <item> on|with|at <obj>
+        // 4. use [member] <item> on|with|at <obj> (or bare `use <obj>` without a preposition)
         if (rawVerb == "use")
         {
             int prepIdx = FindPrepositionIndex(words, 2, "on", "with", "at");
-            if (prepIdx < 0 || prepIdx + 1 >= words.Length)
+            if (prepIdx >= 0 && prepIdx + 1 < words.Length)
             {
-                return null;
-            }
+                int itemStart = 1;
+                int? member = null;
+                if (prepIdx >= 3 && CampaignRunner.TryResolveMemberToken(State.Party, words[1], out int parsedMember))
+                {
+                    member = parsedMember;
+                    itemStart = 2;
+                }
 
-            int itemStart = 1;
-            int? member = null;
-            if (prepIdx >= 3 && CampaignRunner.TryResolveMemberToken(State.Party, words[1], out int parsedMember))
-            {
-                member = parsedMember;
-                itemStart = 2;
+                string itemToken = StripLeadingArticles(string.Join(" ", words[itemStart..prepIdx]));
+                string objToken = StripLeadingArticles(string.Join(" ", words[(prepIdx + 1)..]));
+                return itemToken.Length > 0 && objToken.Length > 0
+                    ? new ParsedVerbCommand("use", objToken, itemToken, null, member)
+                    : null;
             }
-
-            string itemToken = StripLeadingArticles(string.Join(" ", words[itemStart..prepIdx]));
-            string objToken = StripLeadingArticles(string.Join(" ", words[(prepIdx + 1)..]));
-            return itemToken.Length > 0 && objToken.Length > 0
-                ? new ParsedVerbCommand("use", objToken, itemToken, null, member)
-                : null;
         }
 
         // 5. give [member] <item> to <obj>

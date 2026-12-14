@@ -21,6 +21,9 @@ public sealed class GridPosition
 
     public Facing Facing { get; set; }
 
+    /// <summary>Optional overhead mount or vehicle the party is currently aboard (null when on foot).</summary>
+    public Definition? Transport { get; set; }
+
     /// <summary>The spatial world's pose of the party: its area as the space, its cell, and its facing as yaw.</summary>
     public WorldPose Pose => new(GridWorld.Point(Area!, X, Y), (int)Facing * 90);
 }
@@ -32,7 +35,7 @@ public sealed class GridPosition
 /// </summary>
 public sealed class PositionSection : StateSection<GridPosition>
 {
-    private static readonly string[] Fields = ["area", "x", "y", "facing"];
+    private static readonly string[] Fields = ["area", "x", "y", "facing", "transport"];
 
     public override string Id => "position";
 
@@ -46,6 +49,10 @@ public sealed class PositionSection : StateSection<GridPosition>
         writer.WriteNumber("x", state.X);
         writer.WriteNumber("y", state.Y);
         writer.WriteString("facing", Facings.Name(state.Facing));
+        if (state.Transport is Definition transport)
+        {
+            writer.WriteString("transport", transport.QualifiedId);
+        }
     }
 
     public override GridPosition Read(JsonElement json, StateReadContext context)
@@ -100,6 +107,22 @@ public sealed class PositionSection : StateSection<GridPosition>
 
         position.X = cellX;
         position.Y = cellY;
+        if (json.TryGetProperty("transport", out JsonElement transportEl) && transportEl.ValueKind != JsonValueKind.Null)
+        {
+            if (transportEl.ValueKind != JsonValueKind.String)
+            {
+                context.Error("$.transport", "transport must be the ID of a loaded transport definition.");
+            }
+            else if (rules.Find(DefinitionTypes.Transport, transportEl.GetString()!, out string? problem) is not Definition transportDef)
+            {
+                context.Error("$.transport", problem!);
+            }
+            else
+            {
+                position.Transport = transportDef;
+            }
+        }
+
         return position;
     }
 

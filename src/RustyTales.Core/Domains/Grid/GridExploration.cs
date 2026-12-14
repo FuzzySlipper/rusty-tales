@@ -84,15 +84,47 @@ public sealed class GridExploration(CampaignRunner runner)
 
     internal void Move(Facing direction, DiceRoller dice, List<PlayFact> facts)
     {
+        int maxSteps = AutoTiler.ViewOf(State.Area) == "overhead" ? ActiveTransportSpeed() : 1;
+        for (int step = 0; step < maxSteps; step++)
+        {
+            Definition areaBefore = State.Area;
+            Definition? transportBefore = State.Transport;
+            Facing facingBefore = State.Facing;
+            if (!MoveOneCell(direction, dice, facts, silentBlock: step > 0))
+            {
+                break;
+            }
+
+            if (State.Area != areaBefore
+                || State.Transport != transportBefore
+                || State.Facing != facingBefore
+                || State.Ended
+                || runner.IsAwaitingInput())
+            {
+                break;
+            }
+        }
+    }
+
+    private bool MoveOneCell(Facing direction, DiceRoller dice, List<PlayFact> facts, bool silentBlock)
+    {
         Definition area = State.Area;
         int startX = State.X;
         int startY = State.Y;
         AreaMap map = Map(area);
         Edge raw = BaseEdgeFor(area, map, State.X, State.Y, direction);
         Edge edge = AreaMap.EffectiveEdge(EdgeFor(area, map, State.X, State.Y, direction), direction);
-        if (raw == Edge.Door && edge == Edge.Door && !runner.Doors.Open(direction, "move", dice, facts))
+        if (raw == Edge.Door && edge == Edge.Door)
         {
-            return;
+            if (silentBlock)
+            {
+                return false;
+            }
+
+            if (!runner.Doors.Open(direction, "move", dice, facts))
+            {
+                return false;
+            }
         }
 
         if (State.Area != area
@@ -101,16 +133,21 @@ public sealed class GridExploration(CampaignRunner runner)
             || State.Ended
             || runner.IsAwaitingInput())
         {
-            return;
+            return false;
         }
 
         bool passedIllusory = raw == Edge.Illusory && edge == Edge.Illusory;
         if (edge is Edge.Wall or Edge.Secret)
         {
+            if (silentBlock)
+            {
+                return false;
+            }
+
             if (AreaMap.IsOneWay(raw))
             {
                 facts.Add(new RefusedFact($"a one-way passage blocks the way {Facings.Name(direction)}."));
-                return;
+                return false;
             }
 
             if (edge == Edge.Wall
@@ -125,31 +162,36 @@ public sealed class GridExploration(CampaignRunner runner)
                         && (blockingGlyph.PassableWhenPath is not null || blockedTilemap.CellPassableWhenPaths.ContainsKey((bx, by))))
                     {
                         facts.Add(new RefusedFact($"the {blockingGlyph.Name} blocks the way {Facings.Name(direction)}."));
-                        return;
+                        return false;
                     }
 
                     if (!blockedTilemap.AllowsExit(State.X, State.Y, direction) || !blockedTilemap.AllowsEntry(bx, by, direction))
                     {
                         facts.Add(new RefusedFact($"a one-way passage blocks the way {Facings.Name(direction)}."));
-                        return;
+                        return false;
                     }
                 }
             }
 
             facts.Add(new RefusedFact($"a wall blocks the way {Facings.Name(direction)}."));
-            return;
+            return false;
         }
 
         (int x, int y) = map.StepFrom(State.X, State.Y, direction);
         if (!map.Wrap && !map.Contains(x, y))
         {
+            if (silentBlock)
+            {
+                return false;
+            }
+
             if (runner.Interactions.TryCrossSectorExit(area, direction, dice, facts))
             {
-                return;
+                return false;
             }
 
             facts.Add(new RefusedFact($"the edge of {State.Area.Name} is {Facings.Name(direction)}."));
-            return;
+            return false;
         }
 
         if (passedIllusory)
@@ -164,29 +206,42 @@ public sealed class GridExploration(CampaignRunner runner)
         {
             if (!IsTilemapCellPassable(area, hybridTilemap, x, y, out TileGlyph? hybridBlocker))
             {
-                facts.Add(new RefusedFact(hybridBlocker is not null
-                    && (hybridBlocker.PassableWhenPath is not null || hybridTilemap.CellPassableWhenPaths.ContainsKey((x, y)))
-                    ? $"the {hybridBlocker.Name} blocks the way {Facings.Name(direction)}."
-                    : $"a wall blocks the way {Facings.Name(direction)}."));
-                return;
+                if (!silentBlock)
+                {
+                    facts.Add(new RefusedFact(hybridBlocker is not null
+                        && (hybridBlocker.PassableWhenPath is not null || hybridTilemap.CellPassableWhenPaths.ContainsKey((x, y)))
+                        ? $"the {hybridBlocker.Name} blocks the way {Facings.Name(direction)}."
+                        : $"a wall blocks the way {Facings.Name(direction)}."));
+                }
+
+                return false;
             }
 
             if (!hybridTilemap.AllowsExit(State.X, State.Y, direction) || !hybridTilemap.AllowsEntry(x, y, direction))
             {
-                facts.Add(new RefusedFact($"a one-way passage blocks the way {Facings.Name(direction)}."));
-                return;
+                if (!silentBlock)
+                {
+                    facts.Add(new RefusedFact($"a one-way passage blocks the way {Facings.Name(direction)}."));
+                }
+
+                return false;
             }
         }
 
         IReadOnlyList<ActiveActor> blockingActors = runner.Actors.At(State.Area, x, y);
         if (blockingActors.Count > 0)
         {
+            if (silentBlock)
+            {
+                return false;
+            }
+
             ActiveActor? contactActor = blockingActors.FirstOrDefault(a => a.OnContact && a.Event is not null);
             if (contactActor is not null)
             {
                 runner.Chain.Run(contactActor.Event!, dice, facts);
                 runner.PartyStatus.EnsureEmptyPartyWipeFallback(State.Area, dice, facts);
-                return;
+                return false;
             }
 
             if (blockingActors.Count == 1)
@@ -198,7 +253,7 @@ public sealed class GridExploration(CampaignRunner runner)
                 facts.Add(new RefusedFact($"{AreaActors.Names(blockingActors)} are standing {Facings.Name(direction)}; use `talk <name>` to speak with them."));
             }
 
-            return;
+            return false;
         }
 
         (State.X, State.Y) = (x, y);
@@ -212,6 +267,7 @@ public sealed class GridExploration(CampaignRunner runner)
 
         facts.Add(new MovedFact(x, y, State.Facing));
         CompleteMovementStep(dice, facts);
+        return true;
     }
 
     internal void CompleteMovementStep(DiceRoller dice, List<PlayFact> facts)
@@ -291,6 +347,11 @@ public sealed class GridExploration(CampaignRunner runner)
 
         for (int i = 0; i < tilemap.Layers.Count; i++)
         {
+            if (tilemap.RoofLayerIndex == i)
+            {
+                continue;
+            }
+
             ResolvedTile tile = tilemap.Layers[i].At(x, y);
             if (tile.Frame >= 0 && tilemap.Tileset.Tiles[tile.Glyph].PassableWhenPath is not null)
             {
@@ -320,6 +381,11 @@ public sealed class GridExploration(CampaignRunner runner)
 
         for (int i = 0; i < tilemap.Layers.Count; i++)
         {
+            if (tilemap.RoofLayerIndex == i)
+            {
+                continue;
+            }
+
             ResolvedTile tile = tilemap.Layers[i].At(x, y);
             if (tile.Frame < 0)
             {
@@ -340,6 +406,24 @@ public sealed class GridExploration(CampaignRunner runner)
     }
 
     internal bool IsTilemapCellPassable(Definition area, ResolvedTilemap tilemap, int x, int y, out TileGlyph? blockingGlyph)
+    {
+        blockingGlyph = null;
+        if (x < 0 || y < 0 || x >= tilemap.Width || y >= tilemap.Height)
+        {
+            return false;
+        }
+
+        if (area == State.Area
+            && AutoTiler.ViewOf(area) == "overhead"
+            && ActiveTransportTerrain() == "all")
+        {
+            return true;
+        }
+
+        return IsTilemapCellPassableForFoot(area, tilemap, x, y, out blockingGlyph);
+    }
+
+    internal bool IsTilemapCellPassableForFoot(Definition area, ResolvedTilemap tilemap, int x, int y, out TileGlyph? blockingGlyph)
     {
         blockingGlyph = null;
         if (x < 0 || y < 0 || x >= tilemap.Width || y >= tilemap.Height)
@@ -372,6 +456,11 @@ public sealed class GridExploration(CampaignRunner runner)
 
         for (int i = 0; i < tilemap.Layers.Count; i++)
         {
+            if (tilemap.RoofLayerIndex == i)
+            {
+                continue;
+            }
+
             ResolvedTile tile = tilemap.Layers[i].At(x, y);
             if (tile.Frame < 0)
             {
@@ -1079,12 +1168,170 @@ public sealed class GridExploration(CampaignRunner runner)
 
     /// <summary>
     /// Returns the active figure asset overriding the party's overhead token (such as a ship,
-    /// horse or balloon), checking <c>area.party_sprites</c> before <c>campaign.party_sprites</c>.
+    /// horse or balloon), checking <c>area.party_sprites</c>, then the active <c>transport</c>'s
+    /// <c>sprite</c>, then <c>campaign.party_sprites</c>.
     /// Returns <see langword="null"/> when the party leader's normal figure should be drawn.
     /// </summary>
     public Definition? ActivePartySprite()
     {
-        return MatchPartySprite(State.Area) ?? MatchPartySprite(State.Campaign);
+        return MatchPartySprite(State.Area)
+            ?? (State.Transport is Definition transport ? Rules.References.GetValueOrDefault((transport, "$.sprite")) : null)
+            ?? MatchPartySprite(State.Campaign);
+    }
+
+    internal int ActiveTransportSpeed() =>
+        State.Transport is Definition transport
+        && transport.Json.TryGetProperty("speed", out JsonElement speedEl)
+            ? Math.Max(1, speedEl.GetInt32())
+            : 1;
+
+    internal string ActiveTransportTerrain() =>
+        State.Transport is Definition transport
+        && transport.Json.TryGetProperty("terrain", out JsonElement terrainEl)
+        && terrainEl.ValueKind == JsonValueKind.String
+            ? terrainEl.GetString()!
+            : "land";
+
+    internal static bool IsAreaIndoor(Definition area)
+    {
+        if (area.Json.TryGetProperty("indoor", out JsonElement indoorEl) && indoorEl.ValueKind == JsonValueKind.True)
+        {
+            return true;
+        }
+
+        return area.Json.TryGetProperty("continuous", out JsonElement contEl)
+            && contEl.ValueKind == JsonValueKind.Object
+            && contEl.TryGetProperty("indoor", out JsonElement contIndoor)
+            && contIndoor.ValueKind == JsonValueKind.True;
+    }
+
+    internal bool SetTransport(Definition? transport, string? customText, DiceRoller dice, List<PlayFact> facts, out Definition? hookEvent)
+    {
+        hookEvent = null;
+        if (transport is not null)
+        {
+            bool allowIndoor = transport.Json.TryGetProperty("allow_indoor", out JsonElement allowEl) && allowEl.ValueKind == JsonValueKind.True;
+            if (IsAreaIndoor(State.Area) && !allowIndoor)
+            {
+                facts.Add(new RefusedFact($"Cannot board {transport.Name} indoors."));
+                return false;
+            }
+
+            State.Transport = transport;
+            runner.ClearPresentation();
+            facts.Add(new TextFact(customText ?? $"The party boards {transport.Name}."));
+            hookEvent = Rules.References.GetValueOrDefault((transport, "$.on_board"));
+            return true;
+        }
+
+        if (State.Transport is not Definition current)
+        {
+            facts.Add(new RefusedFact("The party is already on foot."));
+            return false;
+        }
+
+        if (Rules.AreaTilemaps.TryGetValue(State.Area, out ResolvedTilemap? tilemap)
+            && !IsTilemapCellPassableForFoot(State.Area, tilemap, State.X, State.Y, out TileGlyph? blocker))
+        {
+            string terrainName = blocker is not null ? blocker.Name : "this terrain";
+            facts.Add(new RefusedFact($"Cannot dismount over {terrainName}; move to walkable ground first."));
+            return false;
+        }
+
+        State.Transport = null;
+        runner.ClearPresentation();
+        facts.Add(new TextFact(customText ?? $"The party dismounts from {current.Name}."));
+        hookEvent = Rules.References.GetValueOrDefault((current, "$.on_dismount"));
+        return true;
+    }
+
+    internal void Dismount(DiceRoller dice, List<PlayFact> facts)
+    {
+        if (SetTransport(null, null, dice, facts, out Definition? hookEvent) && hookEvent is not null)
+        {
+            runner.Chain.Run(hookEvent, dice, facts);
+        }
+    }
+
+    /// <summary>IDs of <c>area.roofs[]</c> footprints currently cut away because the party stands inside them.</summary>
+    public IReadOnlyList<string> ActiveCutawayRoofs(Definition? area = null)
+    {
+        Definition targetArea = area ?? State.Area;
+        if (targetArea != State.Area
+            || !Rules.AreaTilemaps.TryGetValue(targetArea, out ResolvedTilemap? tilemap)
+            || tilemap.Roofs.Count == 0)
+        {
+            return [];
+        }
+
+        List<string>? active = null;
+        (int X, int Y) partyCell = (State.X, State.Y);
+        foreach (RoofFootprint roof in tilemap.Roofs)
+        {
+            if (roof.Cells.Contains(partyCell))
+            {
+                active ??= [];
+                active.Add(roof.Id);
+            }
+        }
+
+        return active ?? (IReadOnlyList<string>)[];
+    }
+
+    /// <summary>Set of cells whose overhead roof tile is currently cut away (or null when no roof is cut away).</summary>
+    public HashSet<(int X, int Y)>? CutawayRoofCells(Definition? area = null)
+    {
+        Definition targetArea = area ?? State.Area;
+        if (targetArea != State.Area
+            || !Rules.AreaTilemaps.TryGetValue(targetArea, out ResolvedTilemap? tilemap)
+            || tilemap.Roofs.Count == 0)
+        {
+            return null;
+        }
+
+        HashSet<(int X, int Y)>? cells = null;
+        (int X, int Y) partyCell = (State.X, State.Y);
+        foreach (RoofFootprint roof in tilemap.Roofs)
+        {
+            if (roof.Cells.Contains(partyCell))
+            {
+                cells ??= [];
+                cells.UnionWith(roof.Cells);
+            }
+        }
+
+        return cells;
+    }
+
+    /// <summary>Whether an uncut overhead roof tile currently occludes cell (<paramref name="x"/>, <paramref name="y"/>) visually.</summary>
+    public bool IsRoofVisibleAt(Definition area, int x, int y)
+    {
+        if (!Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap)
+            || tilemap.RoofLayerIndex is not int roofIdx
+            || x < 0 || y < 0 || x >= tilemap.Width || y >= tilemap.Height)
+        {
+            return false;
+        }
+
+        if (tilemap.Layers[roofIdx].At(x, y).Frame < 0)
+        {
+            return false;
+        }
+
+        if (area == State.Area && tilemap.Roofs.Count > 0)
+        {
+            (int X, int Y) partyCell = (State.X, State.Y);
+            (int X, int Y) queryCell = (x, y);
+            foreach (RoofFootprint roof in tilemap.Roofs)
+            {
+                if (roof.Cells.Contains(partyCell) && roof.Cells.Contains(queryCell))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     private Definition? MatchPartySprite(Definition owner)
@@ -1127,7 +1374,10 @@ public sealed class GridExploration(CampaignRunner runner)
     {
         if (!area.Json.TryGetProperty("map", out _)
             && Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap)
-            && (tilemap.HasConditionalPassability || State.HasOpenedCellsIn(area) || State.HasClosedCellsIn(area)))
+            && (tilemap.HasConditionalPassability
+                || State.HasOpenedCellsIn(area)
+                || State.HasClosedCellsIn(area)
+                || (area == State.Area && AutoTiler.ViewOf(area) == "overhead" && ActiveTransportTerrain() == "all")))
         {
             bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
             (bool openN, bool openE, bool openS, bool openW) = AutoTiler.ExitBordersOf(area);

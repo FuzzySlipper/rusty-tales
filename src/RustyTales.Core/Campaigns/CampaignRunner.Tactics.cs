@@ -51,11 +51,11 @@ public sealed partial class CampaignRunner
     /// </summary>
     internal bool StepParty(Facing direction, DiceRoller dice, List<PlayFact> facts)
     {
-        AreaMap map = Grid.Map(_state.Area);
-        (int toX, int toY) = map.StepFrom(_state.X, _state.Y, direction);
+        int fromX = _state.X;
+        int fromY = _state.Y;
         Definition area = _state.Area;
         Grid.Move(direction, dice, facts);
-        return _state.Area == area && _state.X == toX && _state.Y == toY;
+        return _state.Area == area && (_state.X != fromX || _state.Y != fromY);
     }
 
     /// <summary>Turns the party to <paramref name="facing"/>, as <c>left</c> and <c>right</c> do.</summary>

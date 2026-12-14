@@ -164,8 +164,16 @@ public static partial class DefinitionTypes
     [
         new("tileset", new ReferenceKind("tileset"), true, "The tileset definition that maps glyph characters to tile frames and auto-tiling rules."),
         new("layers", new ListKind(new ListKind(new TextKind())), true, "One or more 2D character grids (layers[0] is ground; later layers are transparent overlays where spaces ' ' are empty). Every layer must have the same rectangular dimensions."),
+        new("roof_layer", new IntegerKind(), false, "Optional 0-based index into layers[] designating the visual-only overhead roof overlay layer (must be >= 1; never affects passability, movement cost, or line of sight; cut away over any area.roofs[] footprint the party stands inside)."),
         new("zoom", new NumberKind(), false, "Optional vertical tile span shown by the overhead camera (for example 11 for a local scrolling town view; omit to auto-fit the area)."),
     ]);
+
+    internal static readonly ListKind AreaRoofsFieldKind = new(new ObjectKind(
+    [
+        new("id", new TextKind(), true, "Unique local roof footprint ID within this area (for example \"inn\" or \"smithy\")."),
+        new("rect", new ListKind(new IntegerKind(), 4), false, "Optional rectangular footprint [x, y, width, height] in tile coordinates."),
+        new("cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional explicit list of [[x, y], ...] footprint cells (may be combined with rect for irregular buildings)."),
+    ]));
 
     internal static readonly ListKind PartySpritesFieldKind = new(new ObjectKind(
     [
@@ -680,12 +688,37 @@ public static partial class DefinitionTypes
         new("hotbar_items", new ListKind(new TextKind()), false, "Optional ordered list of up to 9 item IDs/tags bound to FPS hotkeys 1-9 (`hotbar <n>`)."),
     ]);
 
+    public static DefinitionType Transport { get; } = new(
+        "transport",
+        "An overhead mount or vehicle the party can board and dismount (for example a horse, ship, magic carpet, or balloon): supplies a movement speed in cells per step, terrain traversal policy (\"land\" or \"all\"), optional figure sprite override, indoor rule, and board/dismount hooks.",
+        [
+            new("name", new TextKind(), true, "Display name shown when boarding or dismounting (for example \"Horse\" or \"Magic Carpet\")."),
+            new("sprite", new ReferenceKind("asset", "figure"), false, "Optional figure sheet drawn for the party token in overhead areas while aboard (area.party_sprites still takes precedence when matching)."),
+            new("speed", new IntegerKind(), false, "Overhead exploration cells moved per step (whole number >= 1; defaults to 1, set 2 for a horse or carpet)."),
+            new("terrain", new EnumKind(["land", "all"]), false, "Overhead terrain passability policy: \"land\" (default, follows normal tilemap passability) or \"all\" (flies/travels over water, mountains and impassable tiles while staying inside area bounds; tactical combat still uses static passability)."),
+            new("allow_indoor", new BooleanKind(), false, "Whether this transport may be boarded inside areas marked indoor: true (defaults to false)."),
+            new("on_board", new ReferenceKind("event"), false, "Optional event run immediately after boarding succeeds."),
+            new("on_dismount", new ReferenceKind("event"), false, "Optional event run immediately after dismounting succeeds."),
+        ],
+        """
+        {
+          "type": "transport",
+          "id": "horse",
+          "name": "Horse",
+          "sprite": "my-art:horse_rider",
+          "speed": 2,
+          "terrain": "land",
+          "allow_indoor": false
+        }
+        """);
+
     public static DefinitionType Area { get; } = new(
         "area",
         "A map: either a first-person edge-wall grid (\"map\") or an Ultima-style 2D overhead tilemap (\"view\": \"overhead\" with \"tilemap\", and optional \"map\"), plus cell features, optional step wandering policy and named entry points.",
         [
             new("name", new TextKind(), true, "Display name."),
             new("view", new EnumKind(["first_person", "overhead"]), false, "How this area is explored: \"first_person\" (3D first-person dungeon or outdoor view, the default) or \"overhead\" (2D top-down tilemap view with cardinal movement)."),
+            new("indoor", new BooleanKind(), false, "If true, this area is indoors: outdoor-only party transports (allow_indoor: false) cannot be boarded here."),
             new("renderer", new TextKind(), false, "The area renderer kind that draws it (`tales schema renderers`): \"edge_walls\" (from its map), \"tilemap\" (from its tilemap), \"voxels\" (from its map and its \"voxels\" block), \"terrain\" (its \"terrain\" block, optionally composed with \"place_mesh\"), \"mesh_kit\" (from its \"mesh_kit\" modular .glb kit), \"place_mesh\" (multi-part 3D place meshes with doors, switches, lights, and triggers), \"continuous\" (inline continuous geometry) or a kind a native domain registers. Omit it to draw a tilemap area as a tilemap and any other from its map."),
             new("generate", new ObjectKind(
             [
@@ -702,6 +735,7 @@ public static partial class DefinitionTypes
             new("wrap", new BooleanKind(), false, "If true, stepping across a passable outer border edge wraps toroidally to the opposite edge of the map."),
             new("exits", AreaExitsFieldKind, false, "Optional seamless border exits (north/east/south/west) for multi-sector worlds, preserving the orthogonal coordinate across borders."),
             new("tilemap", TilemapFieldKind, false, "Multi-layer 2D auto-tiled tilemap. Required when map is omitted; also renders the ground plane (and extruded blocks_sight boundaries) in first_person outdoor sectors."),
+            new("roofs", AreaRoofsFieldKind, false, "Optional per-building overhead roof footprints cut away while the party stands inside them (visual-only; pairs with tilemap.roof_layer and never affects passability or witness/LOS)."),
             new("terrain", AreaTerrainFieldKind, false, "With \"renderer\": \"terrain\": the heightfield ground under the area's map, its grounds and its vegetation (see `tales schema renderers`), in metres."),
             new("voxels", AreaVoxelsFieldKind, false, "With \"renderer\": \"voxels\": how the area is built from voxels over its map (see `tales schema renderers`), with heights in voxels and sizes in metres."),
             new("mesh_kit", Domains.MeshKitDomain.AreaMeshKitFieldKind, false, "With \"renderer\": \"mesh_kit\": modular .glb kit assembly over the area's map and/or 2D auto-tiled layers, combined into one material-grouped area mesh (see `tales schema mesh_kit`)."),

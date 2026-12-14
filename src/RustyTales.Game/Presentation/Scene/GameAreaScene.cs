@@ -118,7 +118,9 @@ public static class AreaBuildKey
         string edgeOverridesKey = state.EdgeOverrides.Count > 0
             ? string.Join(',', state.EdgeOverrides.OrderBy(entry => entry.Key, StringComparer.Ordinal).Select(entry => $"{entry.Key}={EdgeNames.Name(entry.Value)}"))
             : "";
-        return $"{AreaIdentity(set, runner, area)}@{string.Join(',', state.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', state.FoundIllusions.Order(StringComparer.Ordinal))}@{string.Join(',', state.OpenedDoors.Order(StringComparer.Ordinal))}@{edgeOverridesKey}@{string.Join(',', state.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', state.ClosedCells.Order(StringComparer.Ordinal))}@{pitsKey}@{overridesKey}@{passabilityKey}";
+        IReadOnlyList<string> cutawayRoofs = runner.Grid.ActiveCutawayRoofs(area);
+        string roofsKey = cutawayRoofs.Count > 0 ? string.Join(',', cutawayRoofs) : "";
+        return $"{AreaIdentity(set, runner, area)}@{string.Join(',', state.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', state.FoundIllusions.Order(StringComparer.Ordinal))}@{string.Join(',', state.OpenedDoors.Order(StringComparer.Ordinal))}@{edgeOverridesKey}@{string.Join(',', state.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', state.ClosedCells.Order(StringComparer.Ordinal))}@{pitsKey}@{overridesKey}@{passabilityKey}@{roofsKey}";
     }
 }
 

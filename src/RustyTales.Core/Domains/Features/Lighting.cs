@@ -541,6 +541,11 @@ public sealed class Lighting(CampaignRunner runner)
     {
         for (int i = tilemap.Layers.Count - 1; i >= 0; i--)
         {
+            if (tilemap.RoofLayerIndex == i)
+            {
+                continue;
+            }
+
             ResolvedTile tile = tilemap.Layers[i].At(x, y);
             if (tile.Frame >= 0 && tilemap.Tileset.Tiles.TryGetValue(tile.Glyph, out TileGlyph? glyph))
             {

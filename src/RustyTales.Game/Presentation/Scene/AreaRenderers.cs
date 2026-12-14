@@ -341,6 +341,7 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         HashSet<(int X, int Y)>? opened = AreaMaterials.CellsIn(runner.State.OpenedCells, area);
         HashSet<(int X, int Y)>? closed = AreaMaterials.CellsIn(runner.State.ClosedCells, area);
         HashSet<(int X, int Y)>? pits = AreaMaterials.PitCells(runner, area);
+        HashSet<(int X, int Y)>? hiddenRoofs = scene.View == AreaViewMode.Overhead ? runner.Grid.CutawayRoofCells(area) : null;
 
         string globalOverridesKey = BuildGlobalOverridesKey(frameOverrides, passabilityOverrides);
         int focusX = runner.State.X;
@@ -385,7 +386,7 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
             {
                 int x0 = cx * ChunkSize;
                 int x1 = Math.Min(tilemap.Width, x0 + ChunkSize);
-                string chunkKey = BuildChunkDynamicKey(globalOverridesKey, x0, y0, x1, y1, opened, closed, pits);
+                string chunkKey = BuildChunkDynamicKey(globalOverridesKey, x0, y0, x1, y1, opened, closed, pits, hiddenRoofs);
                 if (!_chunks.TryGetValue((cx, cy), out TileChunk? chunk) || chunk.Key != chunkKey)
                 {
                     ulong tilesObj = chunk?.TilesObjectId ?? _ids.Objects.Take();
@@ -395,7 +396,7 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
                         RetireChunkResources(chunk);
                     }
 
-                    AreaGeometry tileGeo = AreaMesh.TilemapRegion(tilemap, sheetAsset, sheetSize, x0, y0, x1, y1, opened, closed, frameOverrides, pits);
+                    AreaGeometry tileGeo = AreaMesh.TilemapRegion(tilemap, sheetAsset, sheetSize, x0, y0, x1, y1, opened, closed, frameOverrides, pits, hiddenRoofs);
                     MeshResource? tilesMesh = null;
                     Appearance? tilesApp = null;
                     if (tileGeo.Indices.Length > 0)
@@ -460,7 +461,8 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         int y1,
         HashSet<(int X, int Y)>? opened,
         HashSet<(int X, int Y)>? closed,
-        HashSet<(int X, int Y)>? pits)
+        HashSet<(int X, int Y)>? pits,
+        HashSet<(int X, int Y)>? hiddenRoofs)
     {
         string Filter(HashSet<(int X, int Y)>? set)
         {
@@ -487,7 +489,7 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
             return string.Join(',', local.Select(c => $"{c.X}:{c.Y}"));
         }
 
-        return $"{globalKey}@{Filter(opened)}@{Filter(closed)}@{Filter(pits)}";
+        return $"{globalKey}@{Filter(opened)}@{Filter(closed)}@{Filter(pits)}@{Filter(hiddenRoofs)}";
     }
 
     public void ReleaseRetired() => AreaMaterials.Release(_retired);
@@ -512,10 +514,11 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         HashSet<(int X, int Y)>? opened = AreaMaterials.CellsIn(runner.State.OpenedCells, area);
         HashSet<(int X, int Y)>? closed = AreaMaterials.CellsIn(runner.State.ClosedCells, area);
         HashSet<(int X, int Y)>? pits = AreaMaterials.PitCells(runner, area);
+        HashSet<(int X, int Y)>? hiddenRoofs = scene.View == AreaViewMode.Overhead ? runner.Grid.CutawayRoofCells(area) : null;
 
         Definition sheet = tilemap.Tileset.Sheet;
         SceneArt.Art? tileArt = _art.ArtFor(set, sheet);
-        AreaGeometry tileGeo = AreaMesh.Tilemap(tilemap, sheet, rules.ImageSizes[sheet], opened, closed, frameOverrides, pits);
+        AreaGeometry tileGeo = AreaMesh.Tilemap(tilemap, sheet, rules.ImageSizes[sheet], opened, closed, frameOverrides, pits, hiddenRoofs);
         Material tileMat;
         if (tileArt is not null && area.Json.TryGetProperty("lighting", out _))
         {

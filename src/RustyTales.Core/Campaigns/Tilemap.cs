@@ -125,6 +125,9 @@ public sealed class ResolvedTileLayer
     public ResolvedTile At(int x, int y) => _cells[x, y];
 }
 
+/// <summary>One compiled per-building overhead roof footprint in an area.</summary>
+public sealed record RoofFootprint(string Id, IReadOnlySet<(int X, int Y)> Cells);
+
 /// <summary>
 /// A compiled, auto-tiled multi-layer 2D tilemap shared by Core validation,
 /// <see cref="AreaMap"/> synthesis, Studio Workbench rendering, and Game meshes.
@@ -148,13 +151,17 @@ public sealed class ResolvedTilemap : IGridTopology
         IReadOnlyList<ResolvedTileLayer> layers,
         IReadOnlyDictionary<(int X, int Y), string>? cellPassableWhenPaths = null,
         IReadOnlyDictionary<(int X, int Y), Facing>? cellOneWay = null,
-        IReadOnlyDictionary<(int X, int Y), IReadOnlySet<Facing>>? cellPassableFrom = null)
+        IReadOnlyDictionary<(int X, int Y), IReadOnlySet<Facing>>? cellPassableFrom = null,
+        int? roofLayerIndex = null,
+        IReadOnlyList<RoofFootprint>? roofs = null)
     {
         Tileset = tileset;
         Width = width;
         Height = height;
         Zoom = zoom;
         Layers = layers;
+        RoofLayerIndex = roofLayerIndex;
+        Roofs = roofs ?? [];
         CellPassableWhenPaths = cellPassableWhenPaths is { Count: > 0 }
             ? cellPassableWhenPaths
             : EmptyCellPassableWhenPaths;
@@ -177,6 +184,12 @@ public sealed class ResolvedTilemap : IGridTopology
     public double? Zoom { get; }
 
     public IReadOnlyList<ResolvedTileLayer> Layers { get; }
+
+    /// <summary>Optional 0-based index into <see cref="Layers"/> designating the visual-only overhead roof layer.</summary>
+    public int? RoofLayerIndex { get; }
+
+    /// <summary>Per-building roof cutaway footprints declared on the owning area.</summary>
+    public IReadOnlyList<RoofFootprint> Roofs { get; }
 
     /// <summary>Per-cell <c>area.cells[].passable_when</c> expression paths keyed by cell coordinate.</summary>
     public IReadOnlyDictionary<(int X, int Y), string> CellPassableWhenPaths { get; }
@@ -485,7 +498,9 @@ public static class AutoTiler
         double? zoom,
         IReadOnlyDictionary<(int X, int Y), string>? cellPassableWhenPaths = null,
         IReadOnlyDictionary<(int X, int Y), Facing>? cellOneWay = null,
-        IReadOnlyDictionary<(int X, int Y), IReadOnlySet<Facing>>? cellPassableFrom = null)
+        IReadOnlyDictionary<(int X, int Y), IReadOnlySet<Facing>>? cellPassableFrom = null,
+        int? roofLayerIndex = null,
+        IReadOnlyList<RoofFootprint>? roofs = null)
     {
         int height = layers.Count > 0 ? layers[0].Count : 0;
         int width = height > 0 ? layers[0][0].Length : 0;
@@ -493,6 +508,7 @@ public static class AutoTiler
 
         for (int layerIndex = 0; layerIndex < layers.Count; layerIndex++)
         {
+            bool isRoofLayer = roofLayerIndex == layerIndex;
             IReadOnlyList<string> rows = layers[layerIndex];
             ResolvedTile[,] cells = new ResolvedTile[width, height];
             for (int y = 0; y < height; y++)
@@ -508,14 +524,16 @@ public static class AutoTiler
                     }
 
                     (int frame, int bitmask) = ResolveCell(def, rows, width, height, x, y, layerIndex, tileset.FrameCount);
-                    cells[x, y] = new ResolvedTile(glyph, frame, bitmask, def.Autotile?.Mode, def.Passable, def.Door, def.MoveCost, def.BlocksSight);
+                    cells[x, y] = isRoofLayer
+                        ? new ResolvedTile(glyph, frame, bitmask, def.Autotile?.Mode, Passable: true, Door: false, MoveCost: 1, BlocksSight: false)
+                        : new ResolvedTile(glyph, frame, bitmask, def.Autotile?.Mode, def.Passable, def.Door, def.MoveCost, def.BlocksSight);
                 }
             }
 
             resolvedLayers.Add(new ResolvedTileLayer(width, height, rows.ToList(), cells));
         }
 
-        return new ResolvedTilemap(tileset, width, height, zoom, resolvedLayers, cellPassableWhenPaths, cellOneWay, cellPassableFrom);
+        return new ResolvedTilemap(tileset, width, height, zoom, resolvedLayers, cellPassableWhenPaths, cellOneWay, cellPassableFrom, roofLayerIndex, roofs);
     }
 
     /// <summary>Computes the frame index and bitmask for a single cell given a 3×3 neighborhood predicate.</summary>

@@ -925,7 +925,106 @@ public sealed partial class RuleSetBuilder
             }
         }
 
-        return valid ? Campaigns.AutoTiler.Resolve(tileset, layers, zoom, cellPassableWhenPaths, cellOneWay, cellPassableFrom) : null;
+        int? roofLayerIndex = null;
+        if (tilemapEl.TryGetProperty("roof_layer", out JsonElement roofLayerEl))
+        {
+            int idx = roofLayerEl.GetInt32();
+            if (idx < 1 || idx >= layers.Count)
+            {
+                Error(owner, "tilemap.roof_layer", $"{path}.roof_layer", $"roof_layer {idx} must be an overlay layer index between 1 and {Math.Max(1, layers.Count - 1)}.");
+                valid = false;
+            }
+            else
+            {
+                roofLayerIndex = idx;
+            }
+        }
+
+        IReadOnlyList<Campaigns.RoofFootprint>? roofs = null;
+        if (valid && owner.Type == DefinitionTypes.Area && owner.Json.TryGetProperty("roofs", out JsonElement roofsEl))
+        {
+            roofs = ReadAreaRoofs(owner, roofsEl, width, height, ref valid);
+        }
+
+        return valid ? Campaigns.AutoTiler.Resolve(tileset, layers, zoom, cellPassableWhenPaths, cellOneWay, cellPassableFrom, roofLayerIndex, roofs) : null;
+    }
+
+    private List<Campaigns.RoofFootprint> ReadAreaRoofs(Definition area, JsonElement roofsEl, int width, int height, ref bool valid)
+    {
+        List<Campaigns.RoofFootprint> footprints = [];
+        HashSet<string> seenIds = new(StringComparer.Ordinal);
+        for (int index = 0; index < roofsEl.GetArrayLength(); index++)
+        {
+            JsonElement entry = roofsEl[index];
+            string entryPath = $"$.roofs[{index}]";
+            string id = entry.GetProperty("id").GetString()!;
+            if (string.IsNullOrWhiteSpace(id))
+            {
+                Error(area, "area.roofs", $"{entryPath}.id", "Roof id must be non-empty.");
+                valid = false;
+                continue;
+            }
+
+            if (!seenIds.Add(id))
+            {
+                Error(area, "area.roofs", $"{entryPath}.id", $"Duplicate roof id '{id}' in area '{area.QualifiedId}'.");
+                valid = false;
+                continue;
+            }
+
+            HashSet<(int X, int Y)> cells = [];
+            if (entry.TryGetProperty("rect", out JsonElement rectEl))
+            {
+                int rx = rectEl[0].GetInt32();
+                int ry = rectEl[1].GetInt32();
+                int rw = rectEl[2].GetInt32();
+                int rh = rectEl[3].GetInt32();
+                if (rw <= 0 || rh <= 0 || rx < 0 || ry < 0 || rx + rw > width || ry + rh > height)
+                {
+                    Error(area, "area.roofs", $"{entryPath}.rect", $"Roof rect [{rx}, {ry}, {rw}, {rh}] must have positive size and fit within the {width}x{height} tilemap.");
+                    valid = false;
+                }
+                else
+                {
+                    for (int cy = ry; cy < ry + rh; cy++)
+                    {
+                        for (int cx = rx; cx < rx + rw; cx++)
+                        {
+                            cells.Add((cx, cy));
+                        }
+                    }
+                }
+            }
+
+            if (entry.TryGetProperty("cells", out JsonElement cellsEl))
+            {
+                for (int ci = 0; ci < cellsEl.GetArrayLength(); ci++)
+                {
+                    int cx = cellsEl[ci][0].GetInt32();
+                    int cy = cellsEl[ci][1].GetInt32();
+                    if (cx < 0 || cy < 0 || cx >= width || cy >= height)
+                    {
+                        Error(area, "area.roofs", $"{entryPath}.cells[{ci}]", $"Roof cell [{cx}, {cy}] is outside the {width}x{height} tilemap.");
+                        valid = false;
+                    }
+                    else
+                    {
+                        cells.Add((cx, cy));
+                    }
+                }
+            }
+
+            if (cells.Count == 0)
+            {
+                Error(area, "area.roofs", entryPath, $"Roof '{id}' must specify a non-empty rect and/or cells list.");
+                valid = false;
+                continue;
+            }
+
+            footprints.Add(new Campaigns.RoofFootprint(id, cells));
+        }
+
+        return footprints;
     }
 
     /// <summary>An audio asset's file is one the Engine decodes, and it has no picture fields.</summary>

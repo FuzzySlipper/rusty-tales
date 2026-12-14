@@ -78,6 +78,13 @@ public sealed class CampaignState
         set => Position.Facing = value;
     }
 
+    /// <summary>Active overhead mount or vehicle (null when on foot), persisted in the <c>position</c> save section.</summary>
+    public Definition? Transport
+    {
+        get => Position.Transport;
+        set => Position.Transport = value;
+    }
+
     /// <summary>The campaign's characters (<see cref="RustyTales.Core.Domains.PartyDomain"/>); an unsaved, empty party without that domain.</summary>
     public RustyTales.Core.Domains.CampaignParty Characters => RustyTales.Core.Domains.PartyDomain.Find(Domains) ?? _noParty;
 

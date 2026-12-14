@@ -51,6 +51,7 @@ public sealed record Scope(
     long? CampaignSteps = null,
     decimal? CampaignDays = null,
     Domains.CalendarDate? CampaignDate = null,
+    string? CampaignTransport = null,
     IEnumerable<Creature>? PartyMembers = null,
     Kernel.Generation.GenScope? Gen = null,
     HitLocationResult? Hit = null,
@@ -634,6 +635,9 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                         "date" => scope.CampaignDate is Domains.CalendarDate date
                             ? Value.Of(date.Formatted)
                             : throw new ExpressionException("campaign.date has no value here: there is no campaign running.", path.Column),
+                        "transport" => scope.CampaignTransport is string transport
+                            ? Value.Of(transport)
+                            : throw new ExpressionException("campaign.transport has no value here: there is no campaign running.", path.Column),
                         _ => throw new ExpressionException($"campaign.{path.Name} has no value here.", path.Column),
                     };
                 }

@@ -180,7 +180,7 @@ Operations:
 Roots:
   vars.<id>: Campaign variables by local ID (or module:id): read("vars.<id>").
   area_vars.<id>: Current area variables by local ID (or module:id): read("area_vars.<id>").
-  campaign.area, campaign.steps, campaign.days, campaign.now_ms, campaign.paused, campaign.clock_mode, campaign.x, campaign.y, campaign.facing: Live campaign context: current area ID, steps, days, game clock ms, pause state, clock mode, and party cell/facing.
+  campaign.area, campaign.steps, campaign.days, campaign.now_ms, campaign.paused, campaign.clock_mode, campaign.x, campaign.y, campaign.facing, campaign.transport: Live campaign context: current area ID, steps, days, game clock ms, pause state, clock mode, and party cell/facing.
   volley.shots, volley.steps.<firearm>: The drill: volley.shots, and volley.steps.<module:id> for each firearm's loading steps done.
 Queries:
   formation() => FormationInfo | null: Returns the party's formation board (positions, roles, occupants, busy/reforming state), or null when the campaign has no formation.

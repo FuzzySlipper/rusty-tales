@@ -166,6 +166,8 @@ internal static partial class SessionProjection
                 ["antimagic"] = runner.Grid.IsAntiMagicAtParty(),
                 ["partySprite"] = partySprite is not null ? Picture(playRules, partySprite, imageUrl) : null,
                 ["partySpriteId"] = partySprite?.QualifiedId,
+                ["transport"] = state.Transport?.QualifiedId,
+                ["cutawayRoofs"] = new JsonArray(runner.Grid.ActiveCutawayRoofs(state.Area).Select(id => (JsonNode)id).ToArray()),
             };
             if (ContinuousWorldDomain.Find(state.Domains) is { Active: true } contPose && contPose.Area == state.Area)
             {
