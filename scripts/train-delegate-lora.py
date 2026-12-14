@@ -29,6 +29,7 @@ Example:
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import math
 import sys
@@ -122,6 +123,23 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--lora-alpha", type=int, default=32, help="LoRA alpha (default: 32)")
     p.add_argument("--lora-dropout", type=float, default=0.05, help="LoRA dropout (default: 0.05)")
     p.add_argument("--seed", type=int, default=42, help="Random seed (default: 42)")
+    p.add_argument(
+        "--attn-impl",
+        default="sdpa",
+        choices=["sdpa", "eager", "flash_attention_2"],
+        help="Attention backend (default: sdpa; use eager if ROCm SDPA faults)",
+    )
+    p.add_argument(
+        "--max-steps",
+        type=int,
+        default=-1,
+        help="Optional hard cap on optimizer steps (default: -1 for full --epochs; useful for 2-step GPU smoke tests)",
+    )
+    p.add_argument(
+        "--no-grad-checkpoint",
+        action="store_true",
+        help="Disable gradient checkpointing for ~30%% faster training when VRAM/unified RAM has headroom (e.g. 5090 32GB or Strix Halo 128GB)",
+    )
     p.add_argument("--dry-run", action="store_true", help="Validate datasets and print stats without importing torch/GPU")
     return p.parse_args()
 
@@ -197,7 +215,7 @@ def main() -> None:
         args.model,
         torch_dtype=dtype,
         device_map="auto",
-        attn_implementation="sdpa",
+        attn_implementation=args.attn_impl,
     )
     model.config.use_cache = False
 
@@ -222,23 +240,27 @@ def main() -> None:
     )
 
     args.out.mkdir(parents=True, exist_ok=True)
+    sft_params = inspect.signature(SFTConfig.__init__).parameters
+    warmup_kw = {"warmup_ratio": 0.06} if "warmup_ratio" in sft_params else {"warmup_steps": 0.06}
+    smoke_mode = args.max_steps > 0
     sft_config = SFTConfig(
         output_dir=str(args.out),
         num_train_epochs=args.epochs,
+        max_steps=args.max_steps,
         learning_rate=args.lr,
         lr_scheduler_type="cosine",
-        warmup_ratio=0.06,
+        **warmup_kw,
         per_device_train_batch_size=args.batch_size,
         per_device_eval_batch_size=args.batch_size,
         gradient_accumulation_steps=args.grad_accum,
-        gradient_checkpointing=True,
+        gradient_checkpointing=not args.no_grad_checkpoint,
         bf16=(dtype == torch.bfloat16),
         fp16=(dtype == torch.float16),
         max_length=args.max_seq_len,
         completion_only_loss=True,
-        logging_steps=10,
-        eval_strategy="epoch" if eval_ds is not None else "no",
-        save_strategy="epoch",
+        logging_steps=1 if (smoke_mode and args.max_steps < 10) else 10,
+        eval_strategy="no" if (eval_ds is None or smoke_mode) else "epoch",
+        save_strategy="no" if smoke_mode else "epoch",
         save_total_limit=2,
         seed=args.seed,
         report_to="none",
