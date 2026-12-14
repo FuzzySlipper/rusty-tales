@@ -253,8 +253,9 @@ public sealed class SceneOperations(CampaignRunner runner)
                         ? Rules.Reference(owner, $"{path}.track")
                         : DefaultCombatTrack();
                     string? damageType = operation.TryGetProperty("damage_type", out JsonElement typeElement) ? typeElement.GetString() : null;
-                    decimal amount = CampaignRunner.Located(owner, $"{path}.amount", () => Math.Max(0, evaluator.Evaluate(
+                    decimal rawAmount = CampaignRunner.Located(owner, $"{path}.amount", () => Math.Max(0, evaluator.Evaluate(
                         Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number));
+                    decimal amount = rawAmount;
                     if (damageType is not null && amount > 0)
                     {
                         amount = CampaignRunner.Located(owner, path, () => evaluator.AdjustDamage(affectedCreature, target is null ? null : self, damageType, amount));
@@ -270,6 +271,28 @@ public sealed class SceneOperations(CampaignRunner runner)
                     {
                         Rolls = dice.Rolls.Skip(before).ToList(),
                     });
+
+                    // Unify creature damage with systemic stimulus delivery when damage_type names a declared stimulus.
+                    if (damageType is not null && rawAmount > 0 && affectedCharacter is not null && affectedMember >= 1
+                        && Rules.Find(Domains.Systemic.SystemicDefinitions.Stimulus, damageType, out _) is Definition stimDef
+                        && Domains.Systemic.SystemicDomain.Find(State.Domains) is Domains.Systemic.SystemicRuntimeState systemicRuntime)
+                    {
+                        affectedCreature.ActiveConditions.CopyInto(affectedCharacter.ActiveConditions);
+                        long nowMs = Domains.Systemic.StimulusEngine.CurrentGameMs(runner);
+                        Domains.Systemic.StimulusEngine.DeliverStimulus(
+                            runner,
+                            stimDef,
+                            rawAmount,
+                            Conditions.EntityPlace.PartyMember(affectedMember - 1),
+                            null,
+                            nowMs,
+                            dice,
+                            systemicRuntime.ClockIndex,
+                            facts,
+                            applyCreatureTrackDamage: false);
+                        affectedCharacter.ActiveConditions.CopyInto(affectedCreature.ActiveConditions);
+                    }
+
                     break;
                 }
                 case "heal":

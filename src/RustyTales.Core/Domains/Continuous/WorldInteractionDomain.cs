@@ -61,6 +61,8 @@ public sealed class WorldInteractionDomain : ITalesDomain
     [
         new("id", new TextKind(), true, "Unique local interactable ID within this area."),
         new("name", new TextKind(), true, "Player-facing name."),
+        DefinitionTypes.Shared.Tags,
+        new("conditions", new ListKind(new ReferenceKind("condition")), false, "Optional initial active conditions on this 3D interactable."),
         new("kind", new EnumKind(Kinds), false, "Interactable kind: fixture (default), surface, door, chest, container, secret, npc, shrine, lever, well, fountain, or sign."),
         new("pos", new ListKind(new NumberKind(), 3), true, "3D world center [x, y, z] in Tales coordinates (X east, Y south, Z up)."),
         new("radius", new NumberKind(), false, "Surface/cluster half-extent radius in world units (> 0; default 0.5)."),

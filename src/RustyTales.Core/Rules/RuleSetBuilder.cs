@@ -63,8 +63,8 @@ public sealed partial class RuleSetBuilder
         builder.CheckVariables();
         builder.CheckRenderers();
         builder.CheckGenerators();
-        builder.RunDomainChecks(referencesClean);
         builder._rules.Modules = modules;
+        builder.RunDomainChecks(referencesClean);
         return builder._rules;
     }
 

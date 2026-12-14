@@ -133,6 +133,8 @@ public sealed partial class CampaignRunner
             // A new game's clock takes the campaign's step; a save's was read with it.
             state.Clock = new KernelClock(stepMs);
         }
+
+        Domains.Systemic.SystemicDomain.RebuildIndex(this);
     }
 
     public CampaignState State => _state;
@@ -334,6 +336,7 @@ public sealed partial class CampaignRunner
     {
         _clockArea = null;
         Actors.SnapScheduled(_state.Area);
+        Domains.Systemic.SystemicDomain.InitializeCurrentArea(this);
         Lighting.RecordExploredCells();
         List<PlayFact> facts = [new ArrivedFact(_state.Area.Name, _state.X, _state.Y, _state.Facing)];
         SyncTactics(dice, facts);
@@ -566,6 +569,13 @@ public sealed partial class CampaignRunner
                 default:
                     if (words.Length == 1 && TryRunCampaignAction(words[0], dice, facts))
                     {
+                        break;
+                    }
+
+                    if (words.Length >= 2 && Domains.Systemic.SystemicDomain.TryDispatch(this, verb, string.Join(" ", words[1..]), dice) is List<PlayFact> systemicFacts)
+                    {
+                        facts.AddRange(systemicFacts);
+                        PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                         break;
                     }
 

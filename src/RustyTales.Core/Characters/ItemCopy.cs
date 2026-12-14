@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Text.Json;
+using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
@@ -19,10 +20,17 @@ public sealed record ItemCopy
 
     private static readonly IReadOnlyList<ItemCopy?> EmptyContents = [];
 
+    private static readonly IReadOnlyList<ActiveCondition> EmptyConditions = [];
+
     private readonly SortedDictionary<string, Value> _state;
 
-    /// <summary>A copy holding <paramref name="state"/>, optional nested <paramref name="contents"/>, and optional <paramref name="owner"/>; keys the item doesn't carry are dropped, and carried keys missing from it take the item's start values.</summary>
-    public ItemCopy(Definition item, IReadOnlyDictionary<string, Value>? state = null, IReadOnlyList<ItemCopy?>? contents = null, string? owner = null)
+    /// <summary>A copy holding <paramref name="state"/>, optional nested <paramref name="contents"/>, optional <paramref name="owner"/>, and optional active <paramref name="conditions"/>; keys the item doesn't carry are dropped, and carried keys missing from it take the item's start values.</summary>
+    public ItemCopy(
+        Definition item,
+        IReadOnlyDictionary<string, Value>? state = null,
+        IReadOnlyList<ItemCopy?>? contents = null,
+        string? owner = null,
+        IReadOnlyList<ActiveCondition>? conditions = null)
     {
         Item = item;
         _state = new SortedDictionary<string, Value>(StringComparer.Ordinal);
@@ -33,6 +41,9 @@ public sealed record ItemCopy
 
         Contents = TrimContents(contents);
         Owner = string.IsNullOrWhiteSpace(owner) ? null : owner.Trim();
+        Conditions = conditions is null || conditions.Count == 0
+            ? EmptyConditions
+            : conditions.Select(c => c.Copy()).ToArray();
     }
 
     public Definition Item { get; }
@@ -52,6 +63,29 @@ public sealed record ItemCopy
 
     /// <summary>Items stored inside this container copy (by 0-based slot; empty when not a container or empty).</summary>
     public IReadOnlyList<ItemCopy?> Contents { get; }
+
+    /// <summary>Active systemic conditions carried by this item copy (empty for default copies).</summary>
+    public IReadOnlyList<ActiveCondition> Conditions { get; }
+
+    /// <summary>Builds a mutable <see cref="ConditionSet"/> snapshot of this copy's active conditions.</summary>
+    public ConditionSet CopyConditionSet()
+    {
+        ConditionSet set = new();
+        foreach (ActiveCondition entry in Conditions)
+        {
+            set.Apply(entry.Condition, entry.Expiry, entry.Values, entry.NextEmitGameMs, replaceValues: true, replaceExpiry: true);
+        }
+
+        return set;
+    }
+
+    /// <summary>Returns a copy with <see cref="Conditions"/> replaced from <paramref name="conditions"/>, preserving identity, state, contents, and owner.</summary>
+    public ItemCopy WithConditions(ConditionSet conditions) =>
+        new(Item, _state, Contents, Owner, conditions.Entries) { Identity = Identity };
+
+    /// <summary>Returns a copy with <see cref="Conditions"/> replaced, preserving identity, state, contents, and owner.</summary>
+    public ItemCopy WithConditions(IReadOnlyList<ActiveCondition>? conditions) =>
+        new(Item, _state, Contents, Owner, conditions) { Identity = Identity };
 
     /// <summary>Whether this item definition declares a <c>container</c> block.</summary>
     public bool IsContainer => ContainerSpaces > 0;
@@ -143,13 +177,13 @@ public sealed record ItemCopy
         return -1;
     }
 
-    /// <summary>Returns a copy with <see cref="Contents"/> replaced, preserving identity, state, and owner.</summary>
+    /// <summary>Returns a copy with <see cref="Contents"/> replaced, preserving identity, state, owner, and conditions.</summary>
     public ItemCopy WithContents(IReadOnlyList<ItemCopy?> contents) =>
-        new(Item, _state, contents, Owner) { Identity = Identity };
+        new(Item, _state, contents, Owner, Conditions) { Identity = Identity };
 
-    /// <summary>Returns a copy with <see cref="Owner"/> replaced, preserving identity, state, and contents.</summary>
+    /// <summary>Returns a copy with <see cref="Owner"/> replaced, preserving identity, state, contents, and conditions.</summary>
     public ItemCopy WithOwner(string? owner) =>
-        new(Item, _state, Contents, owner) { Identity = Identity };
+        new(Item, _state, Contents, owner, Conditions) { Identity = Identity };
 
     /// <summary>Returns a copy with container slot <paramref name="cell"/> set to <paramref name="child"/> (null empties the slot).</summary>
     public ItemCopy PutInContainer(int cell, ItemCopy? child)
@@ -185,7 +219,7 @@ public sealed record ItemCopy
         }
 
         Dictionary<string, Value> state = new(_state, StringComparer.Ordinal) { [key] = value };
-        return new ItemCopy(Item, state, Contents, Owner) { Identity = Identity };
+        return new ItemCopy(Item, state, Contents, Owner, Conditions) { Identity = Identity };
     }
 
     public ItemCopy WithIdentified(bool identified) => With(ItemStates.Identified, Value.Of(identified));
@@ -201,8 +235,8 @@ public sealed record ItemCopy
         return identified ? copy : copy.WithIdentified(false);
     }
 
-    /// <summary>Whether every key holds the item's start value, the container is empty, and no owner is set, so the copy is written as its bare ID.</summary>
-    public bool IsDefault => Owner is null && Contents.Count == 0 && ItemStates.StartOf(Item).All(entry => _state[entry.Key] == entry.Value);
+    /// <summary>Whether every key holds the item's start value, the container is empty, no owner is set, and no conditions are active, so the copy is written as its bare ID.</summary>
+    public bool IsDefault => Owner is null && Contents.Count == 0 && Conditions.Count == 0 && ItemStates.StartOf(Item).All(entry => _state[entry.Key] == entry.Value);
 
     public string DisplayName => Identified ? Item.Name : ItemProperties.UnknownName(Item) ?? Item.Name;
 
@@ -213,6 +247,7 @@ public sealed record ItemCopy
             || !string.Equals(other.Owner, Owner, StringComparison.Ordinal)
             || other._state.Count != _state.Count
             || other.Contents.Count != Contents.Count
+            || other.Conditions.Count != Conditions.Count
             || !_state.All(entry => other._state.TryGetValue(entry.Key, out Value value) && value == entry.Value))
         {
             return false;
@@ -221,6 +256,14 @@ public sealed record ItemCopy
         for (int index = 0; index < Contents.Count; index++)
         {
             if (!Equals(Contents[index], other.Contents[index]))
+            {
+                return false;
+            }
+        }
+
+        for (int index = 0; index < Conditions.Count; index++)
+        {
+            if (!Equals(Conditions[index], other.Conditions[index]))
             {
                 return false;
             }
@@ -243,6 +286,11 @@ public sealed record ItemCopy
         foreach (ItemCopy? child in Contents)
         {
             hash.Add(child);
+        }
+
+        foreach (ActiveCondition cond in Conditions)
+        {
+            hash.Add(cond);
         }
 
         return hash.ToHashCode();

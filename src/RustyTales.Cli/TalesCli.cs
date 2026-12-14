@@ -28,6 +28,11 @@ internal static class TalesCli
           tales module graph <path> [--modules <dir>]... [--extension <id>]...
               Builds the campaign navigation graph, 2D area topology, event/scene flow, asset
               usage, and reachability/dead-end diagnostics (identical JSON to the Workbench API).
+          tales interact explain <path> --verb <v> --target <id> [--subject <id>] [--target-tags a,b] [--target-conditions c1] [--json]
+          tales interact matrix <path> [--modules <dir>]... [--extension <id>]... [--json]
+              Explains authored interaction rule dispatch (including Catala overrides and lowered
+              inline area-object verb groups) or prints the Stimuli x Materials/Conditions matrix
+              with blank cells visible.
           tales workbench [<path>] [--port <n>] [--host <addr>] [--reviews <file>] [--modules <dir>]... [--extension <id>]...
               Serves the local diagnostic & review Workbench web UI directly from Core
               (default http://127.0.0.1:4173/). One server holds every module beside <path> and in each
@@ -277,6 +282,8 @@ internal static class TalesCli
                 return AuthoringCommand.Run(args.Skip(1), printer, workingDirectory);
             case "eval":
                 return EvalCommand.Run(args.Skip(1), printer, workingDirectory, domains);
+            case "interact":
+                return InteractCommand.Run(args.Skip(1), printer, workingDirectory, domains);
             case "character":
                 return CharacterCommand.Run(args.Skip(1).ToList(), printer, workingDirectory, domains);
             case "sim":

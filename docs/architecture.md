@@ -401,7 +401,14 @@ or operation, world), and flattens what they added. `TalesDomains`
 (`src/RustyTales.Core/Domains/TalesDomains.cs`) lists the built-in domains,
 `GenerationDomain`, `VaultDomain`, `ActorsDomain`,
 `FeaturesDomain`, `EventsDomain`, `ClockDomain`, `VariablesDomain`,
-`ChoicesDomain`, `InteractionDomain`, `ScenesDomain`, the five town services
+`ChoicesDomain`, `SystemicDomain` (structured systemic interactions:
+declared `stimulus`, `material` with threshold bands and accumulation,
+`interaction` verb rules with Catala-style declared `overrides`, unified
+cross-holder `ActiveCondition`/`ConditionSet` and `EntityPlace` containment
+over creatures, objects, items, actors and tiles, the derived cross-area
+`ConditionClockIndex`, the `systemic` projection slice, `interaction.handle` /
+`stimulus.delivered` script hooks, and `tales interact explain` / `matrix`),
+`InteractionDomain`, `ScenesDomain`, the five town services
 (`ShopDomain`, `TempleDomain`, `TrainingDomain`, `TavernDomain`, `TravelServiceDomain`),
 `CraftingDomain`, `RestDomain`, `PartyDomain`, `SkillsDomain`, `PackDomain`,
 `EquipmentDomain`, `LootDomain`, `SpellsDomain`, `CombatDomain`, `VoxelDomain` (the `voxels` area renderer kind, the

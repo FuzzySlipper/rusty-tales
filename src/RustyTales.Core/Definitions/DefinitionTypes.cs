@@ -51,7 +51,7 @@ public static partial class DefinitionTypes
     /// nested type guarantees they initialize on first access regardless of the
     /// order partial files initialize in.
     /// </summary>
-    private static class Shared
+    internal static class Shared
     {
         public static readonly ExpressionKind SelfNumber = new(ExprType.Number, Roots.Self);
         public static readonly ExpressionKind CombatNumber = new(ExprType.Number, Roots.Self | Roots.Target | Roots.Combat);

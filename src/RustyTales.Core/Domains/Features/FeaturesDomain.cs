@@ -300,6 +300,12 @@ public sealed class WorldObjectState
     public List<Characters.ItemCopy>? Contents { get; set; }
 
     public Dictionary<string, string> Values { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Active systemic conditions on this world object.</summary>
+    public Conditions.ConditionSet ActiveConditions { get; } = new();
+
+    /// <summary>Optional runtime transformed item/definition ID when a systemic transform swapped this object.</summary>
+    public string? TransformedTo { get; set; }
 }
 
 /// <summary>An active temporary exploration vision mode (infravision, xray, reveal_hidden).</summary>
@@ -397,6 +403,12 @@ public sealed class FeatureState
     /// <summary>Runtime overrides for area objects, keyed by "module:area@objectId".</summary>
     public Dictionary<string, WorldObjectState> ObjectStates { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Sparse active systemic conditions on map tiles, keyed by "module:area@x,y".</summary>
+    public Dictionary<string, Conditions.ConditionSet> TileConditions { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Sparse active systemic conditions on area actors, keyed by "module:area@actorId".</summary>
+    public Dictionary<string, Conditions.ConditionSet> ActorConditions { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Items already taken/pickpocketed from area actors, keyed by "module:area@actorId:index".</summary>
     public HashSet<string> ActorTakenItems { get; } = new(StringComparer.Ordinal);
 
@@ -490,7 +502,7 @@ public sealed class FeatureState
 public sealed class FeaturesSection : StateSection<FeatureState>
 {
     private static readonly string[] Fields =
-        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "object_states", "actor_taken_items", "pressed_triggers", "opened_cells", "closed_cells", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
+        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "object_states", "tile_conditions", "actor_conditions", "actor_taken_items", "pressed_triggers", "opened_cells", "closed_cells", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
 
     public override string Id => "features";
 
@@ -508,6 +520,8 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         WriteEdgeOverrides(writer, state.EdgeOverrides);
         WriteDoorTraps(writer, state.DoorTraps);
         WriteObjectStates(writer, state.ObjectStates);
+        WriteConditionMap(writer, "tile_conditions", state.TileConditions);
+        WriteConditionMap(writer, "actor_conditions", state.ActorConditions);
         WriteKeys(writer, "actor_taken_items", state.ActorTakenItems);
         WriteKeys(writer, "pressed_triggers", state.PressedTriggers);
         WriteKeys(writer, "opened_cells", state.OpenedCells);
@@ -604,6 +618,8 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         ReadEdgeOverrides(json, state.EdgeOverrides, rules, context);
         ReadDoorTraps(json, state.DoorTraps, context);
         ReadObjectStates(json, state.ObjectStates, rules, context);
+        ReadConditionMap(json, "tile_conditions", state.TileConditions, rules, context);
+        ReadConditionMap(json, "actor_conditions", state.ActorConditions, rules, context);
         ReadKeys(json, "actor_taken_items", rules, state.ActorTakenItems, context);
         ReadKeys(json, "pressed_triggers", rules, state.PressedTriggers, context);
         ReadKeys(json, "opened_cells", rules, state.OpenedCells, context);
@@ -798,6 +814,13 @@ public sealed class FeaturesSection : StateSection<FeatureState>
                 writer.WriteEndObject();
             }
 
+            if (obj.TransformedTo is string transformedTo)
+            {
+                writer.WriteString("transformed_to", transformedTo);
+            }
+
+            obj.ActiveConditions.WriteFields(writer, omitWhenEmpty: true);
+
             writer.WriteEndObject();
         }
 
@@ -899,7 +922,69 @@ public sealed class FeaturesSection : StateSection<FeatureState>
                 }
             }
 
+            if (entry.Value.TryGetProperty("transformed_to", out JsonElement trEl) && trEl.ValueKind == JsonValueKind.String)
+            {
+                obj.TransformedTo = trEl.GetString();
+            }
+
+            if (entry.Value.TryGetProperty("conditions", out _))
+            {
+                obj.ActiveConditions.ReadFields(entry.Value, $"$.object_states.{entry.Name}", rules, context.Dropped, context.Dropped);
+            }
+
             states[entry.Name] = obj;
+        }
+    }
+
+    private static void WriteConditionMap(Utf8JsonWriter writer, string name, Dictionary<string, Conditions.ConditionSet> map)
+    {
+        List<KeyValuePair<string, Conditions.ConditionSet>> nonEmpty = map
+            .Where(e => e.Value.Count > 0)
+            .OrderBy(e => e.Key, StringComparer.Ordinal)
+            .ToList();
+        if (nonEmpty.Count == 0)
+        {
+            return;
+        }
+
+        writer.WriteStartObject(name);
+        foreach ((string key, Conditions.ConditionSet set) in nonEmpty)
+        {
+            writer.WritePropertyName(key);
+            writer.WriteStartObject();
+            set.WriteFields(writer, omitWhenEmpty: false);
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void ReadConditionMap(JsonElement json, string name, Dictionary<string, Conditions.ConditionSet> map, RuleSet rules, StateReadContext context)
+    {
+        if (!json.TryGetProperty(name, out JsonElement element) || element.ValueKind == JsonValueKind.Null)
+        {
+            return;
+        }
+
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            context.Dropped($"$.{name}", $"{name} must be an object.");
+            return;
+        }
+
+        foreach (JsonProperty entry in element.EnumerateObject())
+        {
+            if (entry.Value.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            Conditions.ConditionSet set = new();
+            set.ReadFields(entry.Value, $"$.{name}.{entry.Name}", rules, context.Dropped, context.Dropped);
+            if (set.Count > 0)
+            {
+                map[entry.Name] = set;
+            }
         }
     }
 

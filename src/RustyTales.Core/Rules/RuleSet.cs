@@ -517,7 +517,7 @@ public sealed class RuleSet : IDefinitionLookup
     /// Finds a definition by "module:id", or by bare ID when exactly one
     /// module defines it. Returns null with a reason otherwise.
     /// </summary>
-    public Definition? Find(DefinitionType type, string reference, out string? problem)
+    public Definition? Find(DefinitionType type, string reference, out string? problem, string? defaultModule = null)
     {
         problem = null;
         int colon = reference.IndexOf(':', StringComparison.Ordinal);
@@ -532,6 +532,11 @@ public sealed class RuleSet : IDefinitionLookup
 
             problem = $"There is no {type.Name} '{reference}'. {Known(type)}";
             return null;
+        }
+
+        if (defaultModule is not null && ByKey.TryGetValue((type.Name, defaultModule, reference), out Definition? local))
+        {
+            return local;
         }
 
         List<Definition> matches = OfType(type).Where(definition => definition.Id == reference).ToList();

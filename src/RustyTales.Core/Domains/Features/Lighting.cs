@@ -182,7 +182,8 @@ public sealed class Lighting(CampaignRunner runner)
     public AreaLighting EvaluateLighting(Definition? area = null)
     {
         Definition targetArea = area ?? State.Area;
-        bool hasTorch = runner.PartyStatus.HasPartyTag("light");
+        int conditionLightRadius = Systemic.StimulusEngine.MaxConditionLightRadius(runner);
+        bool hasTorch = runner.PartyStatus.HasPartyTag("light") || conditionLightRadius > 0;
         bool hasInfravision = State.Features.HasVision("infravision", out int? infraRadius)
             || runner.PartyStatus.HasPartyTag("infravision")
             || runner.PartyStatus.HasPartyTag("darkvision");
@@ -253,6 +254,11 @@ public sealed class Lighting(CampaignRunner runner)
         {
             decimal rawLight = runner.Evaluate(targetArea, "$.lighting.light_radius", null).Number;
             effectiveRadius = Math.Max(0, (int)Math.Round(rawLight, MidpointRounding.AwayFromZero));
+        }
+
+        if (conditionLightRadius > effectiveRadius)
+        {
+            effectiveRadius = conditionLightRadius;
         }
 
         bool los = lighting.TryGetProperty("los", out JsonElement losEl) && losEl.GetBoolean();

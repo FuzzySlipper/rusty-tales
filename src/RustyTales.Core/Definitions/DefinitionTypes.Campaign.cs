@@ -276,6 +276,8 @@ public static partial class DefinitionTypes
         new("name", new TextKind(), true, "Player-facing object name (for example \"Healer's Oak\")."),
         new("at", new ListKind(new IntegerKind(), 2), true, "Map cell [x, y] where this object sits."),
         new("aliases", new ListKind(new TextKind()), false, "Additional noun phrases matched by the verb-noun parser (for example [\"oak\", \"tree\", \"nest\"])."),
+        Shared.Tags,
+        new("conditions", new ListKind(new ReferenceKind("condition")), false, "Optional initial active conditions on this object when the area starts (for example [\"burning\"] or [\"soaked\"])."),
         new("facing", new EnumKind(["north", "east", "south", "west"]), false, "Optional facing hint."),
         new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; this object is visible and interactable only while true."),
         new("description", new TextKind(), false, "Default narration for `look at <object>` / `examine <object>` when no explicit `look` verb rule overrides it."),
@@ -550,6 +552,7 @@ public static partial class DefinitionTypes
             new("tiles", new MapKind(new TextKind(), new ObjectKind(
             [
                 new("name", new TextKind(), true, "Display name of this tile kind, for example \"Grass\", \"Cobble Road\" or \"Stone Wall\"."),
+                Shared.Tags,
                 new("tile", new IntegerKind(), false, "Single frame index in the sheet (0-based), or fallback frame when autotile/variants are omitted."),
                 new("tile_when", new ListKind(new ObjectKind(
                 [

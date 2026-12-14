@@ -356,10 +356,51 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             return Math.Max(0, amount);
         }
 
+        (decimal adjusted, bool hasMultiplier) = ComputeDamageTypeAdjustment(defender, attacker, defender.ModifierSources(), damageType, amount);
+        if (hasMultiplier)
+        {
+            adjusted = decimal.Floor(adjusted);
+        }
+
+        return Math.Max(0, adjusted);
+    }
+
+    /// <summary>
+    /// Adjusts an incoming <paramref name="stimulusType"/> amount across <paramref name="sources"/>
+    /// (holder definition, bound materials, active conditions, and for creatures their full
+    /// <see cref="Creature.ModifierSources"/>) using the exact same add-then-multiply
+    /// <c>damage_type</c> arithmetic as <see cref="AdjustDamage"/>, WITHOUT integer flooring so
+    /// fractional exposure (for example <c>1 * 0.5 = 0.5</c> on a soaked holder) is preserved.
+    /// </summary>
+    public decimal AdjustStimulus(
+        string? stimulusType,
+        decimal amount,
+        IEnumerable<Definition> sources,
+        Creature? creature = null,
+        Creature? attacker = null,
+        Func<Definition, IReadOnlyDictionary<string, decimal>?>? conditionValuesLookup = null)
+    {
+        if (stimulusType is null || amount <= 0)
+        {
+            return Math.Max(0, amount);
+        }
+
+        (decimal adjusted, _) = ComputeDamageTypeAdjustment(creature, attacker, sources, stimulusType, amount, conditionValuesLookup);
+        return Math.Max(0, adjusted);
+    }
+
+    private (decimal Adjusted, bool HasMultiplier) ComputeDamageTypeAdjustment(
+        Creature? defender,
+        Creature? attacker,
+        IEnumerable<Definition> sources,
+        string damageType,
+        decimal amount,
+        Func<Definition, IReadOnlyDictionary<string, decimal>?>? conditionValuesLookup = null)
+    {
         decimal flat = 0;
         decimal factor = 1;
         bool hasMultiplier = false;
-        foreach (Definition source in defender.ModifierSources())
+        foreach (Definition source in sources)
         {
             foreach (Modifier modifier in rules.ModifiersOf(source))
             {
@@ -369,7 +410,9 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                     continue;
                 }
 
-                Scope scope = ModifierScope(defender, source);
+                Scope scope = defender is not null
+                    ? ModifierScope(defender, source)
+                    : new Scope(null, null, ConditionValues: conditionValuesLookup?.Invoke(source));
                 if (modifier.Against is not null
                     && (attacker is null || !Evaluate(modifier.Against, scope with { Target = attacker }).Boolean))
                 {
@@ -393,10 +436,10 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
         decimal adjusted = Math.Max(0, Add(amount, flat, 1));
         if (hasMultiplier)
         {
-            adjusted = decimal.Floor(Arithmetic(() => adjusted * factor, 1));
+            adjusted = Arithmetic(() => adjusted * factor, 1);
         }
 
-        return Math.Max(0, adjusted);
+        return (Math.Max(0, adjusted), hasMultiplier);
     }
 
     /// <summary>

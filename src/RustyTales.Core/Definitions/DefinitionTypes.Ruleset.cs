@@ -334,7 +334,7 @@ public static partial class DefinitionTypes
             new("slot", new TextKind(), false, "Optional exclusive slot name (for example \"thermal\"). Applying a condition in a slot replaces any other active condition occupying the same slot on that holder."),
             new("values", new MapKind(new TextKind(), new NumberKind()), false, "Numbers the condition is applied with, and their defaults, read in its own fields as condition.<name>: { \"amount\": 5 } for \"ongoing 5\". apply_condition may give others."),
             Shared.Tags,
-            new("modifiers", new ListKind(new ModifierKind(Roots.Self | Roots.Condition)), true, "Stat, check, track and damage_type modifiers while the condition lasts."),
+            new("modifiers", new ListKind(new ModifierKind(Roots.Self | Roots.Condition)), false, "Stat, check, track and damage_type modifiers while the condition lasts."),
             new("prevents_actions", new BooleanKind(), false, "If true, a creature with the condition takes no actions."),
             new("each_turn", new ListKind(new OperationKind(Roots.Self | Roots.Condition | Roots.Combat)), false, "Operations at the start of each of the creature's turns, for example ongoing damage (\"to\" must be self)."),
             new("end_of_turn", new ListKind(new OperationKind(Roots.Self | Roots.Condition | Roots.Combat)), false, "Operations at the end of each of the creature's turns, for example a save that ends the condition."),
@@ -343,6 +343,36 @@ public static partial class DefinitionTypes
             new("rounds_end", new EnumKind(["turn_end", "turn_start"]), false, "When its rounds count down: at the end of each of the holder's turns (\"turn_end\", the default; 1 round covers the holder's next turn) or at the start (\"turn_start\"; 1 round lasts until the holder's next turn begins, as a raised shield or a dodge does)."),
             new("clear_on_rest", new BooleanKind(), false, "If true, this condition is automatically cleared from party members whenever they complete a rest event (for example temporary fountain, well, or shrine stat buffs)."),
             new("instant", new BooleanKind(), false, "If true, applying it only runs its on_apply operations: the creature never has it, and no one sees it come and go. A shared procedure such as absorbing a hit, applied with values like { \"shifts\": \"check.margin\" }."),
+            new("light_radius", new NumberKind(), false, "Optional illumination radius in grid cells owned by this condition while active (one source of truth for condition-owned flame/glow; skips separate burn-down timers)."),
+            new("every_ms", new NumberKind(), false, "Optional periodic emission interval in campaign GameMs (for fast real-time systemic ticks such as fire spread). Mutually exclusive with every_seconds and every_minutes."),
+            new("every_seconds", new NumberKind(), false, "Optional periodic emission interval in game seconds (mutually exclusive with every_ms and every_minutes)."),
+            new("every_minutes", new NumberKind(), false, "Optional periodic emission interval in game minutes (mutually exclusive with every_ms and every_seconds)."),
+            new("after_ms", new NumberKind(), false, "Optional default clock expiry duration in GameMs when applied without an explicit expiry."),
+            new("after_seconds", new NumberKind(), false, "Optional default clock expiry duration in game seconds when applied without an explicit expiry."),
+            new("after_minutes", new NumberKind(), false, "Optional default clock expiry duration in game minutes when applied without an explicit expiry."),
+            new("after_value", new TextKind(), false, "Optional numeric condition value key (for example \"fuel_minutes\") supplying this condition's default clock expiry duration."),
+            new("after_value_unit", new EnumKind(["ms", "seconds", "minutes"]), false, "Unit for after_value (defaults to \"minutes\")."),
+            new("emit", new ListKind(new ObjectKind(
+            [
+                new("stimulus", new ReferenceKind("stimulus"), true, "Declared stimulus ID emitted on each periodic tick."),
+                new("amount", new NumberKind(), true, "Positive stimulus magnitude delivered to each resolved target."),
+                new("to", new EnumKind(["contents", "container", "holder", "cell", "adjacent", "touching"]), true, "Target scope resolved over the EntityPlace containment graph (self is excluded and targets are deduplicated)."),
+                new("radius", new NumberKind(), false, "Optional world-unit radius for continuous-area adjacent emissions."),
+            ])), false, "Periodic stimulus emissions delivered on the campaign clock (never inline during a delivery)."),
+            new("ends", new ListKind(new ObjectKind(
+            [
+                new("on", new ReferenceKind("stimulus"), true, "Declared stimulus ID that ends or transitions this condition."),
+                new("at_least", new NumberKind(), true, "Minimum effective post-modifier stimulus amount required (highest met at_least wins; duplicate at_least for the same stimulus fails validation)."),
+                new("becomes", new ReferenceKind("condition"), false, "Optional replacement condition applied when this transition fires."),
+                new("transform_to", new TextKind(), false, "Optional item or object ID to transform the holder into when this transition fires."),
+                new("text", new TextKind(), false, "Optional narration emitted when this transition fires."),
+            ])), false, "Stimulus-driven end or replacement transitions while this condition occupies its holder."),
+            new("on_expire", new ObjectKind(
+            [
+                new("becomes", new ReferenceKind("condition"), false, "Optional replacement condition applied when this condition's clock timer expires (for example burning -> charred)."),
+                new("transform_to", new TextKind(), false, "Optional item or object ID to transform the holder into when this condition expires."),
+                new("text", new TextKind(), false, "Optional narration emitted when this condition expires."),
+            ]), false, "Optional transition run when this condition's clock expiry fires."),
         ],
         """
         {

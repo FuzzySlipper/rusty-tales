@@ -511,7 +511,8 @@ public static class CharacterFile
         Dictionary<string, JsonElement>? changed = ItemStates.Changed(copy);
         bool hasContents = copy.Contents.Count > 0;
         bool hasOwner = copy.Owner is not null;
-        if (changed is null && !hasContents && !hasOwner)
+        bool hasConditions = copy.Conditions.Count > 0;
+        if (changed is null && !hasContents && !hasOwner && !hasConditions)
         {
             writer.WriteStringValue(copy.Item.QualifiedId);
             return;
@@ -555,6 +556,11 @@ public static class CharacterFile
             writer.WriteEndArray();
         }
 
+        if (hasConditions)
+        {
+            copy.CopyConditionSet().WriteFields(writer, omitWhenEmpty: true);
+        }
+
         writer.WriteEndObject();
     }
 
@@ -588,9 +594,10 @@ public static class CharacterFile
 
         foreach (JsonProperty property in entry.EnumerateObject())
         {
-            if (property.Name is not ("item" or "state" or "contents" or "owner"))
+            if (property.Name is not ("item" or "state" or "contents" or "owner")
+                && !Conditions.ConditionSet.JsonFields.Contains(property.Name))
             {
-                error($"{at}.{property.Name}", $"'{property.Name}' is not an item entry field. Fields: item, state, contents, owner.");
+                error($"{at}.{property.Name}", $"'{property.Name}' is not an item entry field. Fields: item, state, contents, owner, {string.Join(", ", Conditions.ConditionSet.JsonFields)}.");
             }
         }
 
@@ -669,6 +676,16 @@ public static class CharacterFile
             }
 
             copy = copy.WithContents(children);
+        }
+
+        if (entry.TryGetProperty("conditions", out _))
+        {
+            Conditions.ConditionSet condSet = new();
+            condSet.ReadFields(entry, at, rules, error, gone ?? error);
+            if (condSet.Count > 0)
+            {
+                copy = copy.WithConditions(condSet);
+            }
         }
 
         return copy;

@@ -27,6 +27,7 @@ public static class TalesDomains
         new ClockDomain(),
         new VariablesDomain(),
         new ChoicesDomain(),
+        new Systemic.SystemicDomain(),
         new InteractionDomain(),
         new ScenesDomain(),
         new ShopDomain(),

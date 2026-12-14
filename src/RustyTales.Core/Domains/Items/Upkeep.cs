@@ -52,6 +52,7 @@ public sealed class Upkeep(CampaignRunner runner)
         }
 
         ExpireFeatureTimers(facts);
+        Systemic.SystemicDomain.OnExplorationStep(runner, dice, facts);
     }
 
     internal void ExpireFeatureTimers(List<PlayFact> facts)

@@ -140,6 +140,13 @@ public sealed class InteractionDomain : ITalesDomain
     private static bool VerbNoun(DomainContext context, string command)
     {
         CampaignContext campaign = CampaignContext.Of(context);
+        if (Systemic.SystemicDomain.TryDispatchRaw(campaign.Runner, command, context.Dice) is List<PlayFact> systemicFacts)
+        {
+            campaign.FactSink.AddRange(systemicFacts);
+            campaign.Runner.PartyStatus.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
+            return true;
+        }
+
         if (!campaign.Runner.AreaObjects.TryExecuteVerbNoun(command, context.Dice, campaign.FactSink, reportNearMiss: true))
         {
             return false;
