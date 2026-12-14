@@ -29,6 +29,12 @@ public static partial class DefinitionTypes
             new("start", Shared.SelfNumber, false, "The value a creature starts with; without it, the maximum."),
             new("start_on_combat", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Condition), false, "When true, a zero current value is started at this track's maximum when a combat begins; useful for equipment pools whose maximum was zero before the equipment was added."),
             new("from_levels", new BooleanKind(), false, "If true, characters' class level \"hp\" gains make up this track's maximum. At most one track may have it."),
+            new("absorbs", new ObjectKind(
+            [
+                new("track", new ReferenceKind("track"), true, "The primary track this armor/shield track protects (for example hit_points)."),
+                new("ratio", Shared.SelfNumber, true, "Fraction of incoming damage (0 to 1) absorbed by this track, evaluated on the defender (for example \"0.33\" or \"self.armor_ratio\"). Absorbed damage is floor(damage * ratio) capped by this track's current value."),
+                new("damage_types", new ListKind(new TextKind()), false, "Optional list of damage types absorbed by this track; omit to absorb all damage types."),
+            ]), false, "Optional damage-absorption rule turning this track into an armor/shield pool that absorbs a fraction of incoming damage before it reaches another track."),
         ],
         """
         { "type": "track", "id": "hit_points", "name": "Hit points", "from_levels": true }

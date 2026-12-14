@@ -10,6 +10,34 @@ namespace RustyTales.Sdk;
 /// </summary>
 public static class TacticsHooks
 {
+    /// <summary>Raised when a member of a tactical body takes damage and survives.</summary>
+    public static EventPoint<MemberDamagedRaised> MemberDamaged { get; } = new(
+        "tactics.member_damaged",
+        "A member of a tactical body took damage from a hit and survived: raised before pain-stagger/on_damaged.",
+        [
+            new("area", ExprType.Text, "The area (module:id).", "area"),
+            new("body", ExprType.Text, "The member's body."),
+            new("member", ExprType.Text, "The member: a party member's name, or its ID in its body."),
+            new("party", ExprType.Boolean, "Whether it is a party member."),
+            new("monster", ExprType.Text, "The member's monster (module:id); empty for a party member.", "monster"),
+            new("by", ExprType.Text, "The body whose blow struck it; empty when no body struck."),
+            new("by_actor", ExprType.Text, "Who in that body struck; empty with by."),
+            new("damage", ExprType.Number, "Primary-track damage dealt by the hit."),
+            new("now_ms", ExprType.Number, "The game time, in milliseconds."),
+        ],
+        raised =>
+        [
+            ("area", ScriptArg.Of(raised.Area)),
+            ("body", ScriptArg.Of(raised.Body)),
+            ("member", ScriptArg.Of(raised.Member)),
+            ("party", ScriptArg.Of(raised.Party)),
+            ("monster", ScriptArg.Of(raised.Monster)),
+            ("by", ScriptArg.Of(raised.By)),
+            ("by_actor", ScriptArg.Of(raised.ByActor)),
+            ("damage", ScriptArg.Of(raised.Damage)),
+            ("now_ms", ScriptArg.Of(raised.NowMs)),
+        ]);
+
     /// <summary>Raised when a member of a tactical body is down.</summary>
     public static EventPoint<MemberDownRaised> MemberDown { get; } = new(
         "tactics.member_down",
@@ -411,6 +439,9 @@ public sealed record BehaviorScoreAnswer(decimal Score);
 /// <paramref name="ByActor"/> of body <paramref name="By"/> (both empty when no body struck).
 /// </summary>
 public sealed record MemberDownRaised(string Area, string Body, string Member, bool Party, string Monster, string By, string ByActor, long NowMs);
+
+/// <summary>Member <paramref name="Member"/> of <paramref name="Body"/> took <paramref name="Damage"/> damage and survived at <paramref name="NowMs"/>.</summary>
+public sealed record MemberDamagedRaised(string Area, string Body, string Member, bool Party, string Monster, string By, string ByActor, decimal Damage, long NowMs);
 
 /// <summary>Body <paramref name="Body"/> of <paramref name="Faction"/> in <paramref name="Area"/> is defeated at <paramref name="NowMs"/>, with one monster per member.</summary>
 public sealed record BodyDefeatedRaised(string Area, string Body, string Faction, IReadOnlyList<string> Monsters, long NowMs);

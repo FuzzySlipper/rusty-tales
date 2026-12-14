@@ -68,6 +68,19 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
     public bool RunOperations(Definition owner, string path, Definition monster, BodyMember member) =>
         runner.TacticalMemberOperations(owner, path, monster, member, Dice, FactList);
 
+    /// <summary>Runs a full ruleset <c>action</c> for a tactical hit with attacker, defender, and weapon.</summary>
+    public (bool Down, decimal DamageDealt) RunCombatAction(
+        Definition combatAction,
+        Creature attacker,
+        Character? attackerChar,
+        ItemCopy? weapon,
+        Character? defenderChar,
+        Definition? defenderMonster,
+        BodyMember? defenderBodyMember) =>
+        runner.TacticalCombatAction(combatAction, attacker, attackerChar, weapon, defenderChar, defenderMonster, defenderBodyMember, Dice, FactList);
+
+    public Definition PrimaryTrack => runner.DefaultPrimaryTrack();
+
     /// <summary>Presses or releases <paramref name="area"/>'s weighted plates for what now stands on them.</summary>
     public void PressPlates(Definition area) => runner.Puzzles.SyncWeightedTriggers(area, Dice, FactList);
 

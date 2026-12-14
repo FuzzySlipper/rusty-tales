@@ -49,6 +49,7 @@ public static class TacticsActionTypes
             ])), false, "Actions the actor starts on its own when this one ends, in the order they are offered; the first whose when holds and that the actor may start is chosen (a hook may choose another). An action that took no time starts no follow-up."),
             TacticsTargeting.Target,
             TacticsTargeting.Hit,
+            new("combat_action", new ReferenceKind("action"), false, "Optional ruleset combat action executed on hit with attacker as self, struck creature as target, and acting weapon as item/use (runs check, outcomes, damage, damage_type, armor absorption, and conditions; backwards-compatible with target-only hit)."),
             TacticsTargeting.OnHit,
         ],
         """{ "type": "timed_action", "id": "fire", "name": "Fire", "uses": "musket", "requires": "item.state.loaded", "unready": "the musket isn't loaded", "windup_ms": "300", "effect_ms": "100", "recovery_ms": "400", "commit": [ { "op": "set_item_state", "state": "loaded", "value": "false" } ], "follow_ups": [ { "action": "reload", "when": "not item.state.loaded" } ], "target": { "shape": "lane", "range": 5, "select": "centre" }, "on_hit": "stagger" }""");

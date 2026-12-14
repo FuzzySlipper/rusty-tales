@@ -137,12 +137,24 @@ internal sealed partial class TacticalWorld
             _context.Emit(new FaultFact("attack", Area.QualifiedId, struck.X, struck.Y, $"actor:{linkedActor}", linkedActor, []));
         }
         ProvokeAround(struck, by);
-        if (source.Json.TryGetProperty("hit", out _))
+        bool fell = false;
+        decimal damageDealt = 0m;
+        if (hitActor is not null && source.Json.TryGetProperty("combat_action", out _))
         {
+            (fell, damageDealt) = ResolveCombatActionHit(struck, placement, hitActor, source, by);
+            if (fell)
+            {
+                Fall(hitActor, by);
+            }
+        }
+        else if (source.Json.TryGetProperty("hit", out _))
+        {
+            decimal hpBefore = CurrentPrimaryTrack(hitActor);
             if (member is not null)
             {
                 if (_context.RunOperations(source, "$.hit", member, null))
                 {
+                    fell = true;
                     Fall(hitActor!, by);
                 }
             }
@@ -151,9 +163,17 @@ internal sealed partial class TacticalWorld
                 MemberPlacement named = placement.Members.First(entry => entry.Id == fighter.Id);
                 if (_context.RunOperations(source, "$.hit", (Definition)named.Monster, fighter.Fighter!))
                 {
+                    fell = true;
                     Fall(fighter, by);
                 }
             }
+
+            damageDealt = Math.Max(0m, hpBefore - CurrentPrimaryTrack(hitActor));
+        }
+
+        if (!fell && damageDealt > 0 && hitActor is not null && !Over && _bodies.ContainsKey(struck.Id))
+        {
+            HandleMemberDamaged(struck, placement, hitActor, by, damageDealt);
         }
 
         if (source.Json.TryGetProperty("on_hit", out _))
@@ -194,12 +214,24 @@ internal sealed partial class TacticalWorld
             Actor? fighter = hitActor.Fighter is not null ? hitActor : null;
             string? memberName = member?.Name ?? (fighter is not null && placement.Members.Count > 1 ? fighter.Name : null);
             _context.Emit(new BodyHitFact(Area.QualifiedId, struck.Id, placement.Name, memberName, by?.Body.Id, by?.Id, by?.Name, source.QualifiedId, null, struck.X, struck.Y, NowMs));
-            if (source.Json.TryGetProperty("hit", out _))
+            bool fell = false;
+            decimal damageDealt = 0m;
+            if (source.Json.TryGetProperty("combat_action", out _))
             {
+                (fell, damageDealt) = ResolveCombatActionHit(struck, placement, hitActor, source, by);
+                if (fell)
+                {
+                    Fall(hitActor, by);
+                }
+            }
+            else if (source.Json.TryGetProperty("hit", out _))
+            {
+                decimal hpBefore = CurrentPrimaryTrack(hitActor);
                 if (member is not null)
                 {
                     if (_context.RunOperations(source, "$.hit", member, null))
                     {
+                        fell = true;
                         Fall(hitActor, by);
                     }
                 }
@@ -208,9 +240,17 @@ internal sealed partial class TacticalWorld
                     MemberPlacement named = placement.Members.First(entry => entry.Id == fighter.Id);
                     if (_context.RunOperations(source, "$.hit", (Definition)named.Monster, fighter.Fighter!))
                     {
+                        fell = true;
                         Fall(fighter, by);
                     }
                 }
+
+                damageDealt = Math.Max(0m, hpBefore - CurrentPrimaryTrack(hitActor));
+            }
+
+            if (!fell && damageDealt > 0 && !Over && _bodies.ContainsKey(struck.Id))
+            {
+                HandleMemberDamaged(struck, placement, hitActor, by, damageDealt);
             }
         }
 
@@ -221,6 +261,135 @@ internal sealed partial class TacticalWorld
             try
             {
                 _context.RunChain((Definition)_context.Definitions.Reference(source, "$.on_hit"));
+            }
+            finally
+            {
+                _state.Struck = before;
+            }
+        }
+    }
+
+    private (bool Down, decimal DamageDealt) ResolveCombatActionHit(TacticalBody struck, BodyPlacement placement, Actor hitActor, Definition source, Actor? by)
+    {
+        Definition combatAction = (Definition)_context.Definitions.Reference(source, "$.combat_action");
+        Creature? attackerCreature = by is not null ? SelfOf(by) : null;
+        if (attackerCreature is null && by is not null)
+        {
+            // Body acting as itself: fall back to its first standing member if it has any.
+            Actor? firstMember = ActorsOf(by.Body).FirstOrDefault(a => (a.Member is not null || a.Fighter is not null) && !Down(a));
+            if (firstMember is not null)
+            {
+                attackerCreature = SelfOf(firstMember);
+            }
+        }
+
+        // If still no creature (e.g. trap projectile), use defender as attacker fallback so expressions never throw null.
+        attackerCreature ??= SelfOf(hitActor);
+        if (attackerCreature is null)
+        {
+            return (false, 0m);
+        }
+
+        ItemCopy? weapon = ResolveWeaponCopy(by, source);
+        Character? defenderChar = hitActor.Member;
+        Definition? defenderMonster = null;
+        BodyMember? defenderFighter = null;
+        if (hitActor.Fighter is BodyMember bm)
+        {
+            MemberPlacement named = placement.Members.First(entry => entry.Id == hitActor.Id);
+            defenderMonster = (Definition)named.Monster;
+            defenderFighter = bm;
+        }
+
+        return _context.RunCombatAction(combatAction, attackerCreature, by?.Member, weapon, defenderChar, defenderMonster, defenderFighter);
+    }
+
+    private ItemCopy? ResolveWeaponCopy(Actor? by, Definition source)
+    {
+        if (by?.Member is not Character member)
+        {
+            return null;
+        }
+
+        if (source.Json.TryGetProperty("uses", out System.Text.Json.JsonElement usesEl) && usesEl.ValueKind == System.Text.Json.JsonValueKind.String)
+        {
+            string tag = usesEl.GetString()!;
+            for (int i = 0; i < member.Equipment.Count; i++)
+            {
+                if (_context.Rules.HasTag(member.Equipment[i], tag))
+                {
+                    return member.Equipment.CopyAt(i);
+                }
+            }
+        }
+
+        for (int i = 0; i < member.Equipment.Count; i++)
+        {
+            if (member.Equipment[i].Json.TryGetProperty("kind", out System.Text.Json.JsonElement kindEl) && kindEl.GetString() == "weapon")
+            {
+                return member.Equipment.CopyAt(i);
+            }
+        }
+
+        return null;
+    }
+
+    private decimal CurrentPrimaryTrack(Actor? actor)
+    {
+        if (actor is null)
+        {
+            return 0m;
+        }
+
+        Creature? creature = SelfOf(actor);
+        return creature is null ? 0m : new Evaluator(_context.Rules, null).TrackCurrent(creature, _context.PrimaryTrack);
+    }
+
+    private void HandleMemberDamaged(TacticalBody struck, BodyPlacement placement, Actor hitActor, Actor? by, decimal damageDealt)
+    {
+        string monster = hitActor.Member is null ? placement.Members.First(entry => entry.Id == hitActor.Id).Monster.QualifiedId : "";
+        _context.Raise(TacticsHooks.MemberDamaged, new MemberDamagedRaised(Area.QualifiedId, struck.Id, hitActor.Id, hitActor.Member is not null, monster, by?.Body.Id ?? "", by?.Id ?? "", damageDealt, NowMs));
+
+        if (placement.Pain is BodyPainRule pain && pain.Chance > 0)
+        {
+            int threshold = (int)Math.Round(pain.Chance * 10000.0, MidpointRounding.AwayFromZero);
+            long roll = _context.Dice.Roll(1, 10000);
+            if (roll <= threshold)
+            {
+                if (pain.Interrupt && struck.Actors.TryGetValue(hitActor.Id, out ActorState? actorState) && actorState.Action is RunningAction running)
+                {
+                    TimedAction runningDef = ActionNamed(running.Action);
+                    string phaseName = running.Phase >= 0 && running.Phase < TacticsActionTypes.Phases.Count ? TacticsActionTypes.Phases[running.Phase] : "";
+                    bool canInterrupt = pain.ForceInterrupt || runningDef.Interruptible.Any(p => string.Equals(p, phaseName, StringComparison.Ordinal));
+                    if (canInterrupt)
+                    {
+                        CutShort(hitActor, actorState, runningDef, "pain", by?.Body.Id);
+                    }
+                }
+
+                if (pain.Condition is Definition painCond)
+                {
+                    DurableCombatantState durable = hitActor.Member?.Durable ?? hitActor.Fighter!.State;
+                    if (!durable.Conditions.Contains(painCond))
+                    {
+                        durable.Conditions.Add(painCond);
+                    }
+
+                    if (pain.DurationMs is int durMs && durMs > 0)
+                    {
+                        durable.ConditionExpiryMs[painCond] = NowMs + durMs;
+                    }
+                }
+            }
+        }
+
+        if (placement.OnDamaged is Definition onDamaged && !Over && _bodies.ContainsKey(struck.Id))
+        {
+            string? before = _state.Struck;
+            _state.Struck = struck.Id;
+            try
+            {
+                _context.RunChain(onDamaged);
             }
             finally
             {

@@ -85,6 +85,125 @@ public sealed class SceneOperations(CampaignRunner runner)
         ApplySceneOperationList(owner, operationsPath, operations, null, 0, creature, null, 0, creature, null, evaluator, dice, facts, null, null, check: null, outer: null, quietBasic: false);
     }
 
+    /// <summary>
+    /// Executes a full ruleset <c>action</c> definition (check, outcomes, always, damage, damage_type,
+    /// modifiers, armor absorption, and conditions) with <paramref name="attacker"/> as <c>self</c>,
+    /// <paramref name="defender"/> as <c>target</c>, and optional <paramref name="weapon"/> as <c>item</c>/<c>use</c>.
+    /// </summary>
+    internal void ApplyCombatAction(
+        Definition combatAction,
+        Creature attacker,
+        Character? attackerChar,
+        int attackerMember,
+        ItemCopy? weapon,
+        Creature defender,
+        Character? defenderChar,
+        int defenderMember,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        Evaluator evaluator = new(Rules, dice);
+        Dictionary<string, CompiledExpression>? useParams = null;
+        if (weapon is not null && weapon.Item.Json.TryGetProperty("parameters", out JsonElement paramsEl) && paramsEl.ValueKind == JsonValueKind.Object)
+        {
+            useParams = new Dictionary<string, CompiledExpression>(StringComparer.Ordinal);
+            foreach (JsonProperty prop in paramsEl.EnumerateObject())
+            {
+                if (prop.Value.ValueKind == JsonValueKind.String
+                    && Rules.TryExpression(weapon.Item, $"$.parameters.{prop.Name}", out CompiledExpression? expr))
+                {
+                    useParams[prop.Name] = expr!;
+                }
+            }
+        }
+
+        HeldItem? heldWeapon = weapon is null ? null : new HeldItem(() => weapon, _ => { }, weapon);
+        CheckResult? checkResult = null;
+        if (combatAction.Json.TryGetProperty("check", out _))
+        {
+            Definition checkDef = Rules.Reference(combatAction, "$.check");
+            int before = dice.Rolls.Count;
+            decimal bonus = combatAction.Json.TryGetProperty("check_bonus", out _)
+                ? CampaignRunner.Located(combatAction, "$.check_bonus", () => evaluator.Evaluate(
+                    Rules.Expression(combatAction, "$.check_bonus"),
+                    Scope(attacker, defender) with { Use = useParams, Item = weapon }).Number)
+                : 0m;
+            checkResult = CampaignRunner.Located(combatAction, "$.check", () => evaluator.Check(checkDef, attacker, defender, bonus));
+            facts.Add(new SceneCheckFact(attackerMember, attackerChar?.Name ?? attacker.Label, checkDef.Name, checkResult)
+            {
+                Rolls = dice.Rolls.Skip(before).ToList(),
+            });
+
+            if (combatAction.Json.TryGetProperty("outcomes", out JsonElement outcomes))
+            {
+                string? chosenTier = outcomes.TryGetProperty(checkResult.Tier, out JsonElement tierOps)
+                    ? checkResult.Tier
+                    : outcomes.TryGetProperty(checkResult.Success ? "success" : "failure", out tierOps)
+                        ? (checkResult.Success ? "success" : "failure")
+                        : null;
+                if (chosenTier is not null)
+                {
+                    ApplySceneOperationList(
+                        combatAction,
+                        $"$.outcomes.{chosenTier}",
+                        tierOps,
+                        defenderChar,
+                        defenderMember,
+                        defender,
+                        attackerChar,
+                        attackerMember,
+                        attacker,
+                        defender,
+                        evaluator,
+                        dice,
+                        facts,
+                        durationDays: null,
+                        durationSteps: null,
+                        check: checkResult,
+                        outer: null,
+                        quietBasic: false,
+                        item: heldWeapon,
+                        useParameters: useParams);
+                }
+            }
+        }
+
+        if (combatAction.Json.TryGetProperty("always", out JsonElement alwaysOps))
+        {
+            ApplySceneOperationList(
+                combatAction,
+                "$.always",
+                alwaysOps,
+                defenderChar,
+                defenderMember,
+                defender,
+                attackerChar,
+                attackerMember,
+                attacker,
+                defender,
+                evaluator,
+                dice,
+                facts,
+                durationDays: null,
+                durationSteps: null,
+                check: checkResult,
+                outer: null,
+                quietBasic: false,
+                item: heldWeapon,
+                useParameters: useParams);
+        }
+
+        if (defenderChar is not null)
+        {
+            Sync(defenderChar, defender);
+        }
+
+        if (attackerChar is not null && !ReferenceEquals(attackerChar, defenderChar))
+        {
+            Sync(attackerChar, attacker);
+        }
+    }
+
     private void ApplySceneOperationList(
         Definition owner,
         string operationsPath,
@@ -105,9 +224,10 @@ public sealed class SceneOperations(CampaignRunner runner)
         CheckResult? outer,
         bool quietBasic,
         HeldItem? item = null,
-        Domains.WorldSpellTarget? worldTarget = null)
+        Domains.WorldSpellTarget? worldTarget = null,
+        IReadOnlyDictionary<string, CompiledExpression>? useParameters = null)
     {
-        Scope CurrentScope() => Scope(self, target) with { Check = check, Outer = outer, Item = item?.Seen };
+        Scope CurrentScope() => Scope(self, target) with { Check = check, Outer = outer, Item = item?.Seen, Use = useParameters };
 
         (Character? AffectedCharacter, int AffectedMember, Creature AffectedCreature) ResolveRecipient(JsonElement operation)
         {
@@ -129,7 +249,9 @@ public sealed class SceneOperations(CampaignRunner runner)
                 case "damage":
                 {
                     (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
-                    Definition track = Rules.Reference(owner, $"{path}.track");
+                    Definition track = operation.TryGetProperty("track", out _)
+                        ? Rules.Reference(owner, $"{path}.track")
+                        : DefaultCombatTrack();
                     string? damageType = operation.TryGetProperty("damage_type", out JsonElement typeElement) ? typeElement.GetString() : null;
                     decimal amount = CampaignRunner.Located(owner, $"{path}.amount", () => Math.Max(0, evaluator.Evaluate(
                         Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number));
@@ -138,8 +260,13 @@ public sealed class SceneOperations(CampaignRunner runner)
                         amount = CampaignRunner.Located(owner, path, () => evaluator.AdjustDamage(affectedCreature, target is null ? null : self, damageType, amount));
                     }
 
-                    decimal applied = CampaignRunner.Located(owner, path, () => TrackOperations.Damage(evaluator, affectedCreature, track, amount));
-                    facts.Add(new SceneDamageFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, track, applied, affectedCreature.Track(track.Id).Current ?? 0, damageType)
+                    TrackOperations.TrackDamageResult damageResult = CampaignRunner.Located(owner, path, () => TrackOperations.DamageWithAbsorption(Rules, evaluator, affectedCreature, track, amount, damageType));
+                    foreach ((Definition shieldTrack, decimal absorbedAmount, decimal shieldRemaining) in damageResult.Absorbed)
+                    {
+                        facts.Add(new SceneDamageFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, shieldTrack, absorbedAmount, shieldRemaining, damageType));
+                    }
+
+                    facts.Add(new SceneDamageFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, track, damageResult.PrimaryApplied, damageResult.PrimaryRemaining, damageType)
                     {
                         Rolls = dice.Rolls.Skip(before).ToList(),
                     });
@@ -148,7 +275,9 @@ public sealed class SceneOperations(CampaignRunner runner)
                 case "heal":
                 {
                     (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
-                    Definition track = Rules.Reference(owner, $"{path}.track");
+                    Definition track = operation.TryGetProperty("track", out _)
+                        ? Rules.Reference(owner, $"{path}.track")
+                        : DefaultCombatTrack();
                     decimal amount = CampaignRunner.Located(owner, $"{path}.amount", () => Math.Max(0, evaluator.Evaluate(
                         Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number));
                     decimal applied = CampaignRunner.Located(owner, path, () => TrackOperations.Heal(evaluator, affectedCreature, track, amount));
@@ -454,7 +583,8 @@ public sealed class SceneOperations(CampaignRunner runner)
                             outer,
                             quietBasic: false,
                             item: item,
-                            worldTarget: worldTarget);
+                            worldTarget: worldTarget,
+                            useParameters: useParameters);
                     }
 
                     break;
@@ -506,7 +636,8 @@ public sealed class SceneOperations(CampaignRunner runner)
                                 outer: check,
                                 quietBasic: false,
                                 item: item,
-                                worldTarget: worldTarget);
+                                worldTarget: worldTarget,
+                                useParameters: useParameters);
                         }
                     }
 
@@ -514,6 +645,17 @@ public sealed class SceneOperations(CampaignRunner runner)
                 }
             }
         }
+    }
+
+    private Definition DefaultCombatTrack()
+    {
+        Definition? combat = DefeatedRule.DefaultCombat(Rules);
+        if (combat is not null && Rules.References.TryGetValue((combat, "$.track"), out Definition? combatTrack))
+        {
+            return combatTrack;
+        }
+
+        return Rules.Tracks.Values.First();
     }
 
     private void IdentifyCharacterItems(Character character, string who, List<PlayFact> facts)

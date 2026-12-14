@@ -1589,16 +1589,13 @@ public sealed partial class CombatRunner
                     }
                 }
 
-                TrackValue value = who.Creature.Track(track.Id);
-                decimal current = value.Current ?? 0;
-                decimal lowered = current - amount;
-                if (_evaluator.TrackMin(who.Creature, track) is decimal floor && lowered < floor)
+                TrackOperations.TrackDamageResult damageResult = Located(owner, path, () => TrackOperations.DamageWithAbsorption(_rules, _evaluator, who.Creature, track, amount, damageType));
+                foreach ((Definition shieldTrack, decimal absorbedAmount, decimal shieldRemaining) in damageResult.Absorbed)
                 {
-                    lowered = Math.Min(current, floor);
+                    Record(new DamageFact(who.DisplayName, shieldTrack, absorbedAmount, shieldRemaining, damageType), before, damageSource, [who]);
                 }
 
-                value.Current = lowered;
-                Record(new DamageFact(who.DisplayName, track, current - lowered, lowered, damageType), before, damageSource, [who]);
+                Record(new DamageFact(who.DisplayName, track, damageResult.PrimaryApplied, damageResult.PrimaryRemaining, damageType), before, damageSource, [who]);
                 break;
             }
 

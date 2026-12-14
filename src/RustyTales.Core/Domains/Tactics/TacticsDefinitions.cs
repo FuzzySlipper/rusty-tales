@@ -74,6 +74,15 @@ public static class TacticsTypes
             new("aggro_radius", new NumberKind(), false, "Optional world-unit radius within which attacking this body provokes nearby faction allies."),
             TacticsActionTypes.BodyActions,
             TacticsTargeting.BodyBlocks,
+            new("pain", new ObjectKind(
+            [
+                new("chance", new NumberKind(), true, "Probability from 0 to 1 that taking damage triggers a pain stagger."),
+                new("interrupt", new BooleanKind(), false, "Whether a pain stagger interrupts the actor's active timed action when in an interruptible phase (default true)."),
+                new("force_interrupt", new BooleanKind(), false, "When true, interrupts the actor's active timed action regardless of its interruptible phases (default false)."),
+                new("condition", new ReferenceKind("condition"), false, "Optional condition applied to the struck creature on pain stagger (for example pained/stunned)."),
+                new("duration_ms", new IntegerKind(), false, "Optional duration in game milliseconds before the pain condition expires."),
+            ]), false, "Optional damage-triggered pain/stagger rule evaluated when a member of this body takes damage and survives."),
+            new("on_damaged", new ReferenceKind("event"), false, "Optional event run when a member of this body takes damage and survives (with target naming this body)."),
         ],
         """{ "type": "body", "id": "skeleton", "name": "Skeleton", "faction": "dead", "step_ms": 600, "turn_ms": 300 }""");
 
@@ -214,6 +223,14 @@ public sealed record EncounterSpawner(
     IDefinition? OnDefeat,
     int? CorpseTtlMs);
 
+/// <summary>Damage-triggered pain/stagger configuration on a tactical body.</summary>
+public sealed record BodyPainRule(
+    double Chance,
+    bool Interrupt,
+    bool ForceInterrupt,
+    IDefinition? Condition,
+    int? DurationMs);
+
 /// <summary>One body the tactics of an area place, with its body definition read.</summary>
 public sealed record BodyPlacement(
     string Id,
@@ -241,7 +258,9 @@ public sealed record BodyPlacement(
     double Height = 1.8,
     int? CorpseTtlMs = null,
     double AggroRadius = 0,
-    string? ActorId = null)
+    string? ActorId = null,
+    BodyPainRule? Pain = null,
+    IDefinition? OnDamaged = null)
 {
     /// <summary>The members a body that isn't the party names; none for the party body and for a body that acts as itself.</summary>
     public IReadOnlyList<MemberPlacement> Members { get; } = Members ?? [];
@@ -391,6 +410,18 @@ public sealed class TacticsArea
                 : pos.HasValue ? ((int)Math.Floor(pos.Value.X), (int)Math.Floor(pos.Value.Y)) : null;
             int? bodyCorpse = body.Json.TryGetProperty("corpse_ttl_ms", out JsonElement bcEl) ? bcEl.GetInt32() : null;
             int? entryCorpse = entry.TryGetProperty("corpse_ttl_ms", out JsonElement ecEl) ? ecEl.GetInt32() : null;
+            BodyPainRule? pain = null;
+            if (body.Json.TryGetProperty("pain", out JsonElement painEl) && painEl.ValueKind == JsonValueKind.Object)
+            {
+                double chance = Math.Clamp(painEl.GetProperty("chance").GetDouble(), 0.0, 1.0);
+                bool interrupt = !painEl.TryGetProperty("interrupt", out JsonElement intEl) || intEl.GetBoolean();
+                bool forceInterrupt = painEl.TryGetProperty("force_interrupt", out JsonElement fiEl) && fiEl.GetBoolean();
+                IDefinition? cond = painEl.TryGetProperty("condition", out _) ? definitions.Reference(body, "$.pain.condition") : null;
+                int? durMs = painEl.TryGetProperty("duration_ms", out JsonElement durEl) ? Math.Max(0, durEl.GetInt32()) : null;
+                pain = new BodyPainRule(chance, interrupt, forceInterrupt, cond, durMs);
+            }
+
+            IDefinition? onDamaged = body.Json.TryGetProperty("on_damaged", out _) ? definitions.Reference(body, "$.on_damaged") : null;
             placements.Add(new BodyPlacement(
                 entry.GetProperty("id").GetString()!,
                 entry.TryGetProperty("name", out JsonElement name) ? name.GetString()! : body.Json.GetProperty("name").GetString()!,
@@ -417,7 +448,9 @@ public sealed class TacticsArea
                 Height: body.Json.TryGetProperty("height", out JsonElement hEl) ? hEl.GetDouble() : 1.8,
                 CorpseTtlMs: entryCorpse ?? bodyCorpse,
                 AggroRadius: body.Json.TryGetProperty("aggro_radius", out JsonElement agEl) ? agEl.GetDouble() : 0,
-                ActorId: entry.TryGetProperty("actor", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.String ? actEl.GetString() : null));
+                ActorId: entry.TryGetProperty("actor", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.String ? actEl.GetString() : null,
+                Pain: pain,
+                OnDamaged: onDamaged));
             index++;
         }
 

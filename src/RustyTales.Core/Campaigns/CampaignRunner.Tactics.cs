@@ -225,6 +225,71 @@ public sealed partial class CampaignRunner
         return down;
     }
 
+    /// <summary>
+    /// Runs a full ruleset <c>action</c> from a tactical hit with attacker as <c>self</c>,
+    /// defender as <c>target</c>, and acting weapon as <c>item</c>/<c>use</c>.
+    /// Returns whether the defender newly fell and how much primary-track damage was dealt.
+    /// </summary>
+    internal (bool Down, decimal DamageDealt) TacticalCombatAction(
+        Definition combatAction,
+        Creature attacker,
+        Character? attackerChar,
+        ItemCopy? weapon,
+        Character? defenderChar,
+        Definition? defenderMonster,
+        BodyMember? defenderBodyMember,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        int attackerMember = attackerChar is not null ? _state.Party.IndexOf(attackerChar) + 1 : 0;
+        Definition primaryTrack = DefaultPrimaryTrack();
+        if (defenderChar is not null)
+        {
+            bool wasDown = DefeatedRule.Holds(_rules, defenderChar);
+            Creature defenderCreature = defenderChar.ToCreature();
+            decimal hpBefore = new Evaluator(_rules, null).TrackCurrent(defenderCreature, primaryTrack);
+            int defenderMember = _state.Party.IndexOf(defenderChar) + 1;
+            Operations.ApplyCombatAction(combatAction, attacker, attackerChar, attackerMember, weapon, defenderCreature, defenderChar, defenderMember, dice, facts);
+            decimal hpAfter = new Evaluator(_rules, null).TrackCurrent(defenderChar.ToCreature(), primaryTrack);
+            bool down = _state.Party.Contains(defenderChar) && !wasDown && DefeatedRule.Holds(_rules, defenderChar);
+            return (down, Math.Max(0m, hpBefore - hpAfter));
+        }
+
+        if (defenderMonster is not null && defenderBodyMember is not null)
+        {
+            if (defenderBodyMember.Defeated)
+            {
+                return (false, 0m);
+            }
+
+            Creature defenderCreature = Combatant.FromMonsterState(_rules, defenderMonster, defenderBodyMember.Name, defenderBodyMember.State).Creature;
+            decimal hpBefore = new Evaluator(_rules, null).TrackCurrent(defenderCreature, primaryTrack);
+            Operations.ApplyCombatAction(combatAction, attacker, attackerChar, attackerMember, weapon, defenderCreature, null, 0, dice, facts);
+            defenderBodyMember.State.DropLostConditions();
+            Evaluator eval = new(_rules, dice);
+            decimal hpAfter = eval.TrackCurrent(defenderCreature, primaryTrack);
+            Definition? combat = DefeatedRule.DefaultCombat(_rules);
+            bool down = combat is not null
+                ? Located(combat, "$.defeated", () => eval.Evaluate(_rules.Expression(combat, "$.defeated"), defenderCreature, null).Boolean)
+                : hpAfter <= 0;
+            defenderBodyMember.Defeated = down;
+            return (down, Math.Max(0m, hpBefore - hpAfter));
+        }
+
+        return (false, 0m);
+    }
+
+    internal Definition DefaultPrimaryTrack()
+    {
+        Definition? combat = DefeatedRule.DefaultCombat(_rules);
+        if (combat is not null && _rules.References.TryGetValue((combat, "$.track"), out Definition? track))
+        {
+            return track;
+        }
+
+        return _rules.Tracks.Values.First();
+    }
+
     /// <summary>Which line of the formation board <paramref name="member"/> stands on, counted back from its leading edge (0 is the first), or null when the campaign names no formation.</summary>
     public int? FormationRow(Character member) => Domains.Tactics.PartyFormation.RowOf(this, member);
 
