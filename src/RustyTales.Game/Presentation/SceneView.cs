@@ -30,6 +30,7 @@ internal sealed class SceneView : IDisposable
     private static readonly Transform Placed = new(Vector3.Zero, Quaternion.Identity, Vector3.One);
 
     private const double FieldOfView = 70;
+    private double _activeFieldOfView = FieldOfView;
     private const double OverheadPitch = 72;
     /// <summary>How long the camera glides over a step or turn that has no timed motion of its own (a turn-based area's).</summary>
     private const double CameraGlideSeconds = 0.165;
@@ -369,6 +370,9 @@ internal sealed class SceneView : IDisposable
                 int partyY = remoteInArea ? state.Features.RemoteView!.Y : (party?.Y ?? state.Y);
                 Facing partyFacing = remoteInArea ? state.Features.RemoteView!.Facing : (party?.Facing ?? state.Facing);
                 WorldPose? continuousPose = ContinuousWorldDomain.ActivePose(state);
+                _activeFieldOfView = session.FieldOfViewOverride is double fovOverride
+                    ? Math.Clamp(fovOverride, 30.0, 130.0)
+                    : ContinuousAreaConfig.ResolveFov(state.Area, state.Campaign);
                 if (continuousPose is WorldPose cPose)
                 {
                     RetirePartyLeader();
@@ -768,7 +772,7 @@ internal sealed class SceneView : IDisposable
         }
         else
         {
-            descriptor = Camera(new CameraPose(eye, pitch, yaw));
+            descriptor = Camera(new CameraPose(eye, pitch, yaw), _activeFieldOfView);
             _sceneEye.Position = eye;
         }
 

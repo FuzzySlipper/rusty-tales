@@ -172,19 +172,28 @@ internal sealed class GameSession(ModuleLibrary library)
         }
     }
 
+    /// <summary>Optional player-overridden vertical camera FOV in degrees (30..130; null uses campaign/area default).</summary>
+    public double? FieldOfViewOverride { get; set; }
+
     public void ToggleClockPaused() => SetClockPaused(!ClockPaused);
 
     /// <summary>
     /// Whether the Engine's gameplay time should hold: the player paused a
-    /// real-time area, a menu, sheet or inventory covers it, or the campaign
-    /// ended or is awaiting player input on a modal prompt. World audio,
-    /// tweens and particles then hold with the simulation.
+    /// real-time area, Superhot active-time mode is waiting on player input/motion,
+    /// a menu, sheet or inventory covers it, or the campaign ended or is awaiting
+    /// player input on a modal prompt. World audio, tweens and particles then hold
+    /// with the simulation.
     /// </summary>
     public bool HoldsWorld =>
         Screen == Screen.Play
         && Runner is CampaignRunner runner
         && runner.EvaluateClock().IsRealTime
-        && (ClockPaused || OverlayOpen || InventoryMember is not null || runner.State.Ended || runner.IsAwaitingInput());
+        && (ClockPaused
+            || (runner.SuperhotMode && !runner.IsSuperhotActive())
+            || OverlayOpen
+            || InventoryMember is not null
+            || runner.State.Ended
+            || runner.IsAwaitingInput());
 
     /// <summary>
     /// One Engine update's time and hosting, after its input: runs the clock on

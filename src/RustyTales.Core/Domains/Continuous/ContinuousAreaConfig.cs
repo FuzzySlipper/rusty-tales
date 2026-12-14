@@ -88,9 +88,69 @@ public sealed record ContinuousAreaConfig(
     ContinuousFallConfig? Fall,
     IReadOnlyList<ContinuousSurfaceRule> Surfaces,
     ContinuousGeometry? Geometry,
-    ContinuousReticleConfig? Reticle = null)
+    ContinuousReticleConfig? Reticle = null,
+    string Controls = "standard",
+    double? Fov = null,
+    double SprintScale = 1.6,
+    double SprintSpeed = 0.0,
+    string? PrimaryAction = null,
+    IReadOnlyList<string>? HotbarItems = null)
 {
     public double BodyCenterHeight => BodyHeight * 0.5;
+
+    public double EffectiveSprintScale => SprintSpeed > 0 && WalkSpeed > 0
+        ? SprintSpeed / WalkSpeed
+        : Math.Max(1.0, SprintScale);
+
+    public static string ResolveControls(Definition area, Definition campaign)
+    {
+        if (area.Json.TryGetProperty("continuous", out JsonElement cont)
+            && cont.TryGetProperty("controls", out JsonElement cEl)
+            && cEl.ValueKind == JsonValueKind.String)
+        {
+            return cEl.GetString()!;
+        }
+
+        if (campaign.Json.TryGetProperty("camera", out JsonElement cam)
+            && cam.TryGetProperty("controls", out JsonElement camCtrl)
+            && camCtrl.ValueKind == JsonValueKind.String)
+        {
+            return camCtrl.GetString()!;
+        }
+
+        return "standard";
+    }
+
+    public static double ResolveFov(Definition area, Definition campaign)
+    {
+        if (area.Json.TryGetProperty("continuous", out JsonElement cont)
+            && cont.TryGetProperty("fov", out JsonElement fovEl)
+            && fovEl.ValueKind == JsonValueKind.Number)
+        {
+            return Math.Clamp(fovEl.GetDouble(), 30.0, 130.0);
+        }
+
+        if (campaign.Json.TryGetProperty("camera", out JsonElement cam)
+            && cam.TryGetProperty("fov", out JsonElement camFov)
+            && camFov.ValueKind == JsonValueKind.Number)
+        {
+            return Math.Clamp(camFov.GetDouble(), 30.0, 130.0);
+        }
+
+        return string.Equals(ResolveControls(area, campaign), "fps", StringComparison.Ordinal) ? 90.0 : 70.0;
+    }
+
+    public static double ResolveMouseSensitivity(Definition campaign) =>
+        campaign.Json.TryGetProperty("camera", out JsonElement cam)
+        && cam.TryGetProperty("mouse_sensitivity", out JsonElement sens)
+        && sens.ValueKind == JsonValueKind.Number
+            ? Math.Clamp(sens.GetDouble(), 0.02, 2.0)
+            : 0.18;
+
+    public static bool ResolveInvertY(Definition campaign) =>
+        campaign.Json.TryGetProperty("camera", out JsonElement cam)
+        && cam.TryGetProperty("invert_y", out JsonElement inv)
+        && inv.ValueKind == JsonValueKind.True;
 
     public SpatialSessionOptions ToSessionOptions() => new(
         ChunkSize: 32f,
@@ -232,11 +292,36 @@ public sealed record ContinuousAreaConfig(
                 ScanRadius: DoubleOr(retEl, "scan_radius", 12.0));
         }
 
+        string controls = cont.TryGetProperty("controls", out JsonElement ctrlEl) && ctrlEl.ValueKind == JsonValueKind.String
+            ? ctrlEl.GetString()!
+            : "standard";
+        double? fov = cont.TryGetProperty("fov", out JsonElement fovEl) && fovEl.ValueKind == JsonValueKind.Number
+            ? Math.Clamp(fovEl.GetDouble(), 30.0, 130.0)
+            : null;
+        double sprintScale = DoubleOr(cont, "sprint_scale", 1.6);
+        double sprintSpeed = DoubleOr(cont, "sprint_speed", 0.0);
+        string? primaryAction = cont.TryGetProperty("primary_action", out JsonElement paEl) && paEl.ValueKind == JsonValueKind.String
+            ? paEl.GetString()
+            : null;
+        List<string>? hotbar = null;
+        if (cont.TryGetProperty("hotbar_items", out JsonElement hbEl) && hbEl.ValueKind == JsonValueKind.Array)
+        {
+            hotbar = [];
+            foreach (JsonElement entry in hbEl.EnumerateArray())
+            {
+                if (entry.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(entry.GetString()))
+                {
+                    hotbar.Add(entry.GetString()!);
+                }
+            }
+        }
+
         return new ContinuousAreaConfig(
             min, max, eyeHeight, bodyRadius, bodyHeight,
             walkSpeed, strafeSpeed, turnSpeed, pitchSpeed, pitchMin, pitchMax,
             maxSlope, stepHeight, jumpSpeed, gravity, airControl, indoor,
-            flight, fall, surfaces, geometry, reticle);
+            flight, fall, surfaces, geometry, reticle,
+            controls, fov, sprintScale, sprintSpeed, primaryAction, hotbar);
     }
 
     /// <summary>Resolves a continuous arrival <see cref="WorldPose"/> from an area's named entry.</summary>

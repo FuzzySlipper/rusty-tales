@@ -362,8 +362,9 @@ public static partial class DefinitionTypes
 
     private static readonly Field[] ClockModeFields =
     [
-        new("mode", new EnumKind(["turn", "real_time", "stepped"]), false, "\"turn\" (the default: time passes only with commands; turn-based exploration, area actors move with the party's steps and `tick [n]`), \"real_time\" (game time runs on the campaign's fixed-step clock: the Game advances it every frame, `tales play` with `wait 500ms`; the area's creatures are its tactics bodies, which move and act on that clock) or \"stepped\" (the same clock and tactics bodies, but time runs only after each of the party's commands, until the party's actors are free again; `wait 500ms` passes more, and the Game never runs it on its own)."),
-        new("start_paused", new BooleanKind(), false, "In a real_time area: whether entering the area starts the clock paused so the player can inspect formation and orders before time runs (default false; resume with `resume` or Space)."),
+        new("mode", new EnumKind(["turn", "real_time", "stepped", "superhot"]), false, "\"turn\" (default: turn-based exploration), \"real_time\" (game time runs every frame), \"stepped\" (runs after each party command until free), or \"superhot\" (active-time mode: real-time clock runs only while the player moves, acts/animates, or holds pass_time, freezing while thinking)."),
+        new("start_paused", new BooleanKind(), false, "In a real_time area: whether entering the area starts the clock paused (default false; resume with `resume` or Space)."),
+        new("superhot", new BooleanKind(), false, "When true in a real_time area, starts with Superhot active-time mode enabled (toggleable at runtime via `superhot on|off|toggle`)."),
     ];
 
     internal static readonly ObjectKind AreaClockFieldKind = new(ClockModeFields);
@@ -668,6 +669,12 @@ public static partial class DefinitionTypes
         new("surfaces", new ListKind(ContinuousSurfaceFieldKind), false, "Optional named surface rules (ground, fluid, hazard, slippery) with speed/jump multipliers and on_enter hooks."),
         new("geometry", ContinuousGeometryFieldKind, false, "Optional inline 3D collision & preview geometry (floor plane, solid boxes, sloped ramps)."),
         new("reticle", Domains.WorldInteractionDomain.ReticleFieldKind, false, "Optional 3D reticle targeting parameters (reach, cone_angle, elevation_tolerance, scan_radius)."),
+        new("controls", new EnumKind(["standard", "fps"]), false, "Continuous input profile: \"standard\" (default: Q/E turn, PgUp/PgDn pitch) or \"fps\" (pointer-lock mouse-look, WASD move/strafe, Shift sprint, Space jump, E interact, Click/Ctrl primary fire, 1-9 hotbar, T pass-time, P superhot toggle)."),
+        new("fov", new NumberKind(), false, "Optional vertical camera field of view in degrees (30 to 130; defaults to campaign.camera.fov, 90 in fps mode, or 70 otherwise)."),
+        new("sprint_scale", new NumberKind(), false, "Horizontal movement speed multiplier when holding sprint (default 1.6)."),
+        new("sprint_speed", new NumberKind(), false, "Optional explicit horizontal sprint speed in world units per second (overrides walk_speed * sprint_scale when > 0)."),
+        new("primary_action", new TextKind(), false, "Optional default timed_action ID triggered by FPS primary fire (click/Ctrl); defaults to the party body's first timed_action."),
+        new("hotbar_items", new ListKind(new TextKind()), false, "Optional ordered list of up to 9 item IDs/tags bound to FPS hotkeys 1-9 (`hotbar <n>`)."),
     ]);
 
     public static DefinitionType Area { get; } = new(
@@ -870,6 +877,13 @@ public static partial class DefinitionTypes
                 new("text", new TextKind(), false, "Optional narration shown when the fallen party is left in the dungeon."),
             ]), false, "Optional non-fatal party wipe policy: when the party loses a combat without an authored on_lose chain, defeated party members remain stranded at their dungeon cell and control returns to the town hub so a rescue party can recover them."),
             new("rendering", CampaignRenderingFieldKind, false, "Optional renderer features this campaign asks for (shadows, ambient occlusion), applied as the game's defaults when it starts; a player's own video options win."),
+            new("camera", new ObjectKind(
+            [
+                new("fov", new NumberKind(), false, "Default vertical camera field of view in degrees (30 to 130; default 70, or 90 in fps controls mode)."),
+                new("controls", new EnumKind(["standard", "fps"]), false, "Default continuous input profile for continuous areas without an explicit controls field (\"standard\" or \"fps\")."),
+                new("mouse_sensitivity", new NumberKind(), false, "Default pointer-lock mouse-look sensitivity in degrees per pixel (default 0.18)."),
+                new("invert_y", new BooleanKind(), false, "Whether vertical mouse-look is inverted by default (default false)."),
+            ]), false, "Optional campaign-wide camera FOV and FPS mouse-look defaults."),
             new("combat_presentation", new EnumKind(["tactical", "first_person", "side_view"]), false, "Default combat framing for this campaign (\"tactical\", \"first_person\" or \"side_view\"), overriding the combat definition's presentation when set."),
             new("combat_layout", new EnumKind(["open", "from_area"]), false, "Default battlefield layout source for encounters without explicit terrain/tilemap: \"open\" (default) or \"from_area\" (project local dungeon corridors/doorways or overhead tilemap slices onto the tactical field)."),
             new("fog_of_war", new EnumKind(["explored", "none"]), false, "Default map/minimap Fog of War mode for areas without an explicit fog_of_war field: \"explored\" (the default) or \"none\"."),

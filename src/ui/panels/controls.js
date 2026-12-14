@@ -501,7 +501,7 @@ export function createControls(send, ui) {
         'data-command': act.command,
       });
     });
-    const hasTacticalClock = view.clock?.mode === 'real_time' && Boolean(view.tactics);
+    const hasTacticalClock = (view.clock?.mode === 'real_time' || view.clock?.mode === 'superhot') && Boolean(view.tactics);
     const tacticalMeta = (!busy && !choosing && !view.ended && hasTacticalClock)
       ? [
         button(view.clock?.paused ? '▶ Resume' : '⏸ Pause', () => send({ action: 'pause' }), {

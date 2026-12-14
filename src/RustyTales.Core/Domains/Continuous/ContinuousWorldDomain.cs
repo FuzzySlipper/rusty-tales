@@ -65,6 +65,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         "jump",
         "fly_up",
         "fly_down",
+        "sprint",
+        "pass_time",
     ];
 
     public string Id => "continuous";
@@ -126,6 +128,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         domain.Command(new GotoCommand());
         domain.Command(new PoseCommand());
         domain.Command(new ContinuousLookCommand());
+        domain.Command(new HotbarCommand());
         foreach (string verb in new[] { "forward", "back", "left", "right" })
         {
             domain.Command(new ContinuousStepAliasCommand(verb));
@@ -155,7 +158,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         double stepSeconds,
         DiceRoller dice,
         List<PlayFact> facts,
-        bool emitMovedFact = true)
+        bool emitMovedFact = true,
+        double speedMultiplier = 1.0)
     {
         CampaignState state = runner.State;
         Definition area = state.Area;
@@ -218,7 +222,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
 
         // Surface multipliers from current surface (honest order: resolved surface governs the following step).
         ContinuousSurfaceRule? currentSurface = config.ClassifySurface(pose.X, pose.Y, pose.Z, pose.SurfaceId);
-        double speedScale = currentSurface?.SpeedScale ?? 1.0;
+        double speedScale = (currentSurface?.SpeedScale ?? 1.0) * Math.Max(0.1, speedMultiplier);
         double surfaceJumpScale = currentSurface?.JumpScale ?? 1.0;
         double jumpScale = surfaceJumpScale * (pose.PendingLeapScale ?? 1.0);
         bool wantJump = !commandedFlight && (jumpPressed || pose.PendingLeapScale is not null);
@@ -450,6 +454,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
 
         ContinuousAreaConfig config = runner.Continuous.ConfigOf(runner.State.Area);
         IReadOnlySet<string> held = tick.Held;
+        double sprintMult = held.Contains("sprint") ? config.EffectiveSprintScale : 1.0;
         double forward = (held.Contains("forward") ? 1.0 : 0.0) - (held.Contains("back") ? 1.0 : 0.0);
         double strafe = ((held.Contains("strafe_right") || held.Contains("strafe-right")) ? 1.0 : 0.0)
             - ((held.Contains("strafe_left") || held.Contains("strafe-left")) ? 1.0 : 0.0);
@@ -480,7 +485,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             stepSeconds: stepSeconds,
             dice: context.Dice,
             facts: campaign.FactSink,
-            emitMovedFact: true);
+            emitMovedFact: true,
+            speedMultiplier: sprintMult);
     }
 
     private static void CheckAreas(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
@@ -613,6 +619,76 @@ public sealed class ContinuousWorldDomain : ITalesDomain
 
         ms = 0;
         return false;
+    }
+
+    private sealed class HotbarCommand : Command<int>
+    {
+        public override string Verb => "hotbar";
+
+        public override IReadOnlyList<string> Syntax => ["hotbar <1-9>"];
+
+        public override string Description => "Quick-equips the numbered weapon/item slot (1 to 9) for the party leader.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out int slot)
+        {
+            slot = 0;
+            return words.Count == 2
+                && words[0].Equals("hotbar", StringComparison.OrdinalIgnoreCase)
+                && int.TryParse(words[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out slot)
+                && slot is >= 1 and <= 9;
+        }
+
+        public override void Run(DomainContext context, int slot)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignRunner runner = campaign.Runner;
+            if (runner.State.Party.Count == 0)
+            {
+                campaign.FactSink.Add(new RefusedFact("there is no active party member."));
+                return;
+            }
+
+            Characters.Character leader = runner.State.Party[0];
+            string? targetItemId = null;
+
+            if (ContinuousAreaConfig.IsContinuous(runner.State.Area))
+            {
+                ContinuousAreaConfig cfg = runner.Continuous.ConfigOf(runner.State.Area);
+                if (cfg.HotbarItems is { Count: > 0 } configured && slot <= configured.Count)
+                {
+                    targetItemId = configured[slot - 1];
+                }
+            }
+
+            if (targetItemId is null)
+            {
+                List<Definition> weapons = leader.Equipment.Copies
+                    .Concat(runner.Packs.PackOf(runner.State, leader).Copies)
+                    .Select(c => c.Item)
+                    .Where(item => item.Json.TryGetProperty("kind", out JsonElement k) && k.GetString() == "weapon")
+                    .Distinct()
+                    .ToList();
+                if (slot <= weapons.Count)
+                {
+                    targetItemId = weapons[slot - 1].Id;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(targetItemId))
+            {
+                campaign.FactSink.Add(new RefusedFact($"nothing is bound to hotbar slot {slot}."));
+                return;
+            }
+
+            if (leader.Equipment.Copies.Any(c => string.Equals(c.Item.Id, targetItemId, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(c.Item.QualifiedId, targetItemId, StringComparison.OrdinalIgnoreCase)))
+            {
+                campaign.FactSink.Add(new TextFact($"{leader.Name} already has {targetItemId} equipped."));
+                return;
+            }
+
+            runner.Equipment.Equip(1, targetItemId, campaign.FactSink);
+        }
     }
 
     private sealed class MoveCommand : Command<(string Direction, int DurationMs)>

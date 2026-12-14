@@ -701,9 +701,9 @@ public sealed class TacticsDomain : ITalesDomain
                 Report(tactics, "$.area", $"Area '{area.QualifiedId}' already has tactics; an area has one.");
             }
 
-            if (area.Json.TryGetProperty("clock", out JsonElement clock) && clock.TryGetProperty("mode", out JsonElement mode) && mode.GetString() is not (AreaClock.RealTime or AreaClock.Stepped))
+            if (area.Json.TryGetProperty("clock", out JsonElement clock) && clock.TryGetProperty("mode", out JsonElement mode) && mode.GetString() is not (AreaClock.RealTime or AreaClock.Stepped or AreaClock.Superhot))
             {
-                Report(tactics, "$.area", $"Area '{area.QualifiedId}' runs in turns; a tactical area needs \"clock\": {{ \"mode\": \"real_time\" }} or {{ \"mode\": \"stepped\" }}.");
+                Report(tactics, "$.area", $"Area '{area.QualifiedId}' runs in turns; a tactical area needs \"clock\": {{ \"mode\": \"real_time\" }}, {{ \"mode\": \"superhot\" }}, or {{ \"mode\": \"stepped\" }}.");
             }
 
             TacticsArea setup = TacticsArea.Read(definitions, tactics, area);

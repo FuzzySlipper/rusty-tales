@@ -220,7 +220,7 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
                 },
                 Solver = engine.Solver with
                 {
-                    MaximumDisplacementPerStep = Math.Max(L(engine.Solver.MaximumDisplacementPerStep), options.MaxSpeed * (float)command.StepSeconds * 2f),
+                    MaximumDisplacementPerStep = Math.Max(L(engine.Solver.MaximumDisplacementPerStep), options.MaxSpeed * (float)Math.Max(1.0, command.SpeedScale) * (float)command.StepSeconds * 2f),
                 },
             };
 

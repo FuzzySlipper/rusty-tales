@@ -40,13 +40,25 @@ export function createStatus(ui, send) {
     compass.textContent = facing ? facing[0].toUpperCase() : '';
     compass.title = facing ? `Facing ${facing}` : '';
 
-    const realTime = view.screen === 'play' && view.clock?.mode === 'real_time';
+    const realTime = view.screen === 'play' && (view.clock?.mode === 'real_time' || view.clock?.mode === 'superhot');
     clockBtn.hidden = !realTime;
     if (realTime) {
       const paused = Boolean(view.clock?.paused);
-      clockBtn.textContent = paused ? '⏸ Paused' : '▶ Live';
-      clockBtn.dataset.state = paused ? 'paused' : 'live';
-      clockBtn.title = paused ? 'Resume the real-time clock (Space)' : 'Pause the real-time clock (Space)';
+      const superhot = Boolean(view.clock?.superhot);
+      const active = Boolean(view.clock?.superhotActive);
+      if (paused) {
+        clockBtn.textContent = '⏸ Paused';
+        clockBtn.dataset.state = 'paused';
+        clockBtn.title = 'Resume the clock (Space)';
+      } else if (superhot) {
+        clockBtn.textContent = active ? '⚡ Time Moving' : '⏳ Active-Time';
+        clockBtn.dataset.state = active ? 'live' : 'paused';
+        clockBtn.title = 'Superhot active-time mode: time moves only while moving, acting, or holding T (P to toggle)';
+      } else {
+        clockBtn.textContent = '▶ Live';
+        clockBtn.dataset.state = 'live';
+        clockBtn.title = 'Pause the real-time clock (Space)';
+      }
     }
 
     // At a hosted table, who the party is waiting for comes first.

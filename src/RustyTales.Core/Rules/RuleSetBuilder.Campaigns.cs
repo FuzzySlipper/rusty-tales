@@ -2240,7 +2240,7 @@ public sealed partial class RuleSetBuilder
             hasClock = campaign is not null && campaign.Json.TryGetProperty("clock", out clock);
         }
 
-        if (hasClock && clock.TryGetProperty("mode", out JsonElement mode) && mode.GetString() is AreaClock.RealTime or AreaClock.Stepped)
+        if (hasClock && clock.TryGetProperty("mode", out JsonElement mode) && mode.GetString() is AreaClock.RealTime or AreaClock.Stepped or AreaClock.Superhot)
         {
             Error(area, "area.real-time-actors", "$.actors", $"This area's clock is {mode.GetString()}, where creatures are tactics bodies that act on the clock; area actors are NPCs who move only in turns. Stage these creatures as bodies of a tactics definition for this area (see `tales schema tactics`), or give the area \"clock\": {{ \"mode\": \"turn\" }}.");
         }

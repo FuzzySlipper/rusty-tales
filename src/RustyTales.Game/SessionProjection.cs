@@ -239,7 +239,43 @@ internal static partial class SessionProjection
                 ["step"] = state.Clock.Step,
                 ["elapsedMs"] = state.Clock.ElapsedMs,
                 ["paused"] = session.ClockPaused,
+                ["superhot"] = runner.SuperhotMode,
+                ["superhotActive"] = runner.IsSuperhotActive(),
                 ["held"] = new JsonArray(runner.HeldInputs.Order(StringComparer.Ordinal).Select(input => (JsonNode)input).ToArray()),
+            };
+            string cameraControls = ContinuousAreaConfig.ResolveControls(state.Area, state.Campaign);
+            double cameraFov = session.FieldOfViewOverride is double fovOverride
+                ? Math.Clamp(fovOverride, 30.0, 130.0)
+                : ContinuousAreaConfig.ResolveFov(state.Area, state.Campaign);
+            string? primaryAction = null;
+            if (ContinuousAreaConfig.IsContinuous(state.Area))
+            {
+                primaryAction = ContinuousAreaConfig.Read(state.Area).PrimaryAction;
+            }
+
+            if (string.IsNullOrWhiteSpace(primaryAction)
+                && TacticsDomain.Find(state.Domains) is not null)
+            {
+                Definition? areaTactics = runner.Rules.OfType(TacticsTypes.Tactics)
+                    .FirstOrDefault(t => runner.Rules.Reference(t, "$.area") == state.Area);
+                if (areaTactics is not null)
+                {
+                    TacticsArea setup = TacticsArea.Read(runner.Rules, areaTactics, state.Area);
+                    BodyPlacement? partyPlacement = setup.Placements.FirstOrDefault(p => p.Party);
+                    if (partyPlacement is not null)
+                    {
+                        primaryAction = TimedAction.Of(runner.Rules, partyPlacement.Body).FirstOrDefault()?.Definition.Id;
+                    }
+                }
+            }
+
+            projection["camera"] = new JsonObject
+            {
+                ["fov"] = cameraFov,
+                ["controls"] = cameraControls,
+                ["primaryAction"] = primaryAction,
+                ["mouseSensitivity"] = ContinuousAreaConfig.ResolveMouseSensitivity(state.Campaign),
+                ["invertY"] = ContinuousAreaConfig.ResolveInvertY(state.Campaign),
             };
             projection["floorItems"] = new JsonArray(runner.Puzzles.FloorItemsInArea(state.Area)
                 .Where(stack => !runner.Grid.IsDarkAtParty()

@@ -17,19 +17,24 @@ namespace RustyTales.Core.Campaigns;
 /// on its own, the host advancing the clock) or <c>stepped</c> (the clock runs after each party
 /// command until the party's actors are free again). In the last two the tactics domain acts on the clock.
 /// </summary>
-public sealed record AreaClock(string Mode, bool StartPaused = false)
+public sealed record AreaClock(string Mode, bool StartPaused = false, bool StartSuperhot = false)
 {
     public const string RealTime = "real_time";
 
     public const string Stepped = "stepped";
 
-    /// <summary>Whether game time runs on its own here: the Game advances the clock every frame.</summary>
-    public bool IsRealTime => string.Equals(Mode, RealTime, StringComparison.Ordinal);
+    public const string Superhot = "superhot";
+
+    /// <summary>Whether this area defaults to Superhot active-time mode.</summary>
+    public bool IsSuperhot => string.Equals(Mode, Superhot, StringComparison.Ordinal) || StartSuperhot;
+
+    /// <summary>Whether game time runs on its own (or via Superhot active-time gating): the Game advances the clock every frame.</summary>
+    public bool IsRealTime => string.Equals(Mode, RealTime, StringComparison.Ordinal) || string.Equals(Mode, Superhot, StringComparison.Ordinal);
 
     /// <summary>Whether the clock runs only after the party's commands, until its actors are free again.</summary>
     public bool IsStepped => string.Equals(Mode, Stepped, StringComparison.Ordinal);
 
-    /// <summary>Whether this area's time is the campaign clock's (real time or stepped), where the tactics domain acts.</summary>
+    /// <summary>Whether this area's time is the campaign clock's (real time, superhot, or stepped), where the tactics domain acts.</summary>
     public bool RunsClock => IsRealTime || IsStepped;
 }
 
@@ -37,6 +42,7 @@ public sealed partial class CampaignRunner
 {
     private readonly HashSet<string> _held = new(StringComparer.Ordinal);
     private Definition? _clockArea;
+    private bool _inExplicitWait;
 
     /// <summary>
     /// Whether the player has paused the clock. Pausing holds time: nothing
@@ -44,6 +50,49 @@ public sealed partial class CampaignRunner
     /// game's, so saves don't keep it.
     /// </summary>
     public bool Paused { get; set; }
+
+    /// <summary>
+    /// Whether Superhot (active-time) mode is enabled: in real-time/superhot areas,
+    /// time advances only while the player moves, acts/animates, or holds <c>pass_time</c>/<c>wait</c>
+    /// (or issues an explicit <c>wait</c> command), freezing automatically while thinking.
+    /// </summary>
+    public bool SuperhotMode { get; set; }
+
+    /// <summary>
+    /// When <see cref="SuperhotMode"/> is enabled, returns <see langword="true"/> only while the
+    /// player is actively moving, executing a timed action/motion/animation, airborne/jumping,
+    /// holding <c>pass_time</c>/<c>wait</c>, or inside an explicit <c>wait</c> command.
+    /// </summary>
+    public bool IsSuperhotActive()
+    {
+        if (!SuperhotMode || _inExplicitWait)
+        {
+            return true;
+        }
+
+        if (_held.Contains("pass_time") || _held.Contains("wait"))
+        {
+            return true;
+        }
+
+        if (_held.Any(h => !string.Equals(h, "sprint", StringComparison.Ordinal)))
+        {
+            return true;
+        }
+
+        if (Domains.Tactics.TacticsDomain.PartyBusyUntil(new CampaignContext(this, null, [])) is not null)
+        {
+            return true;
+        }
+
+        if (ContinuousWorldDomain.Find(_state.Domains) is { Active: true } cp
+            && (cp.PendingLeapScale is not null || (cp.StepsAdmitted > 0 && !cp.Grounded)))
+        {
+            return true;
+        }
+
+        return false;
+    }
 
     /// <summary>The continuous inputs held now (<c>hold forward</c>); clock steps see them. Saves don't keep them.</summary>
     public IReadOnlySet<string> HeldInputs => _held;
@@ -179,6 +228,7 @@ public sealed partial class CampaignRunner
         bool hasCampaign = _state.Campaign.Json.TryGetProperty("clock", out JsonElement campClock);
         string mode = "turn";
         bool startPaused = false;
+        bool startSuperhot = false;
         if (hasCampaign)
         {
             if (campClock.TryGetProperty("mode", out JsonElement campMode))
@@ -189,6 +239,11 @@ public sealed partial class CampaignRunner
             if (campClock.TryGetProperty("start_paused", out JsonElement campPaused))
             {
                 startPaused = campPaused.GetBoolean();
+            }
+
+            if (campClock.TryGetProperty("superhot", out JsonElement campSuperhot))
+            {
+                startSuperhot = campSuperhot.GetBoolean();
             }
         }
 
@@ -203,9 +258,14 @@ public sealed partial class CampaignRunner
             {
                 startPaused = areaPaused.GetBoolean();
             }
+
+            if (areaClock.TryGetProperty("superhot", out JsonElement areaSuperhot))
+            {
+                startSuperhot = areaSuperhot.GetBoolean();
+            }
         }
 
-        return new AreaClock(mode, startPaused);
+        return new AreaClock(mode, startPaused, startSuperhot);
     }
 
     internal void ApplyAreaClockOnEnter()
@@ -218,6 +278,7 @@ public sealed partial class CampaignRunner
         _clockArea = _state.Area;
         AreaClock clock = EvaluateClock(_state.Area);
         Paused = clock.IsRealTime && clock.StartPaused;
+        SuperhotMode = clock.IsSuperhot;
     }
 
     /// <summary>
@@ -245,6 +306,7 @@ public sealed partial class CampaignRunner
         _state.Ended
         || IsAwaitingInput()
         || !EvaluateClock(_state.Area).RunsClock
+        || (SuperhotMode && !IsSuperhotActive())
         || (!InPacingAdvance && Domains.Tactics.TacticsPacing.IsHoldingClock(this));
 
     /// <summary>Advances the campaign clock by <paramref name="deltaMs"/> while turn-based pacing steps between turns.</summary>
@@ -367,6 +429,29 @@ public sealed partial class CampaignRunner
             case "resume" when words.Length == 1:
                 Paused = false;
                 return [];
+            case "superhot":
+            {
+                if (words.Length == 1 || (words.Length == 2 && words[1].Equals("toggle", StringComparison.OrdinalIgnoreCase)))
+                {
+                    SuperhotMode = !SuperhotMode;
+                }
+                else if (words.Length == 2 && words[1].Equals("on", StringComparison.OrdinalIgnoreCase))
+                {
+                    SuperhotMode = true;
+                }
+                else if (words.Length == 2 && words[1].Equals("off", StringComparison.OrdinalIgnoreCase))
+                {
+                    SuperhotMode = false;
+                }
+                else
+                {
+                    return [new RefusedFact("Usage: superhot [on|off|toggle].")];
+                }
+
+                return [new TextFact(SuperhotMode
+                    ? "Superhot active-time mode enabled: time moves only while you move, act, or hold pass_time."
+                    : "Superhot active-time mode disabled: real-time clock runs freely.")];
+            }
             case "hold" when EvaluateClock(_state.Area).IsStepped:
                 return [new RefusedFact("Held inputs need time that runs on its own; here time runs after each of the party's commands.")];
             case "hold":
@@ -429,7 +514,16 @@ public sealed partial class CampaignRunner
             return [new TextFact("The clock is paused; no time passes. Resume it with resume.")];
         }
 
-        return Advance(ms, random);
+        bool prevExplicit = _inExplicitWait;
+        _inExplicitWait = true;
+        try
+        {
+            return Advance(ms, random);
+        }
+        finally
+        {
+            _inExplicitWait = prevExplicit;
+        }
     }
 
     private List<PlayFact> WaitJump(long deltaGameMs, ITalesRandom random)

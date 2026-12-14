@@ -271,6 +271,9 @@ export function mountProductUi(root, context) {
       combatOverlay.render(projection);
       overlay.render(projection, open);
       syncOverlayPause();
+      if (open !== null || overlay.hasModulePanel()) {
+        releasePointerLock();
+      }
       inventory.render(projection);
       return;
     }
@@ -321,17 +324,56 @@ export function mountProductUi(root, context) {
     KeyR: 'fly_up',
     KeyF: 'fly_down',
   };
+  const fpsHoldKeyMap = {
+    KeyW: 'forward',
+    ArrowUp: 'forward',
+    KeyS: 'back',
+    ArrowDown: 'back',
+    KeyA: 'strafe_left',
+    KeyD: 'strafe_right',
+    ArrowLeft: 'turn_left',
+    ArrowRight: 'turn_right',
+    ShiftLeft: 'sprint',
+    ShiftRight: 'sprint',
+    Space: 'jump',
+    KeyT: 'pass_time',
+    KeyR: 'fly_up',
+    KeyF: 'fly_down',
+  };
   const heldContinuousKeys = new Set();
+
+  const isRealTimeClock = () =>
+    lastView?.clock?.mode === 'real_time' || lastView?.clock?.mode === 'superhot';
 
   const isContinuousRealTime = () =>
     open === null
     && !overlay.hasModulePanel()
     && lastView?.screen === 'play'
     && lastView?.position?.continuous === true
-    && lastView?.clock?.mode === 'real_time';
+    && isRealTimeClock();
+
+  const isFpsControls = () =>
+    isContinuousRealTime() && lastView?.camera?.controls === 'fps';
+
+  const releasePointerLock = () => {
+    if (document.pointerLockElement && document.exitPointerLock) {
+      document.exitPointerLock();
+    }
+  };
+
+  const triggerPrimaryFire = () => {
+    const primary = lastView?.camera?.primaryAction;
+    if (primary) {
+      send({ action: 'play', command: `act ${primary}` });
+    }
+  };
 
   const onKeyDown = (ev) => {
-    if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) {
+    if (ev.repeat || ev.metaKey || ev.altKey) {
+      return;
+    }
+    if (ev.code === 'Escape' && document.pointerLockElement) {
+      releasePointerLock();
       return;
     }
     if (lastView?.video?.active && (ev.code === 'Escape' || ev.code === 'Space' || ev.code === 'Enter')) {
@@ -343,7 +385,41 @@ export function mountProductUi(root, context) {
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || ev.target?.isContentEditable) {
       return;
     }
-    if (isContinuousRealTime() && continuousKeyMap[ev.code]) {
+    if (isFpsControls()) {
+      if (ev.code === 'KeyE') {
+        ev.preventDefault();
+        send({ action: 'play', command: 'use' });
+        return;
+      }
+      if (ev.code === 'KeyP') {
+        ev.preventDefault();
+        send({ action: 'play', command: 'superhot toggle' });
+        return;
+      }
+      if (ev.code === 'ControlLeft' || ev.code === 'ControlRight') {
+        ev.preventDefault();
+        triggerPrimaryFire();
+        return;
+      }
+      if (/^Digit[1-9]$/.test(ev.code)) {
+        ev.preventDefault();
+        send({ action: 'play', command: `hotbar ${ev.code.slice(5)}` });
+        return;
+      }
+      if (!ev.ctrlKey && fpsHoldKeyMap[ev.code]) {
+        ev.preventDefault();
+        const input = fpsHoldKeyMap[ev.code];
+        if (!heldContinuousKeys.has(ev.code)) {
+          heldContinuousKeys.add(ev.code);
+          send({ action: 'play', command: `hold ${input}` });
+        }
+        return;
+      }
+    }
+    if (ev.ctrlKey) {
+      return;
+    }
+    if (isContinuousRealTime() && !isFpsControls() && continuousKeyMap[ev.code]) {
       ev.preventDefault();
       const input = continuousKeyMap[ev.code];
       if (!heldContinuousKeys.has(ev.code)) {
@@ -355,7 +431,7 @@ export function mountProductUi(root, context) {
     if (ev.code !== 'Space') {
       return;
     }
-    if (open !== null || overlay.hasModulePanel() || lastView?.screen !== 'play' || lastView?.clock?.mode !== 'real_time') {
+    if (open !== null || overlay.hasModulePanel() || lastView?.screen !== 'play' || !isRealTimeClock()) {
       return;
     }
     ev.preventDefault();
@@ -366,20 +442,112 @@ export function mountProductUi(root, context) {
       return;
     }
     heldContinuousKeys.delete(ev.code);
-    const input = continuousKeyMap[ev.code];
+    const input = fpsHoldKeyMap[ev.code] || continuousKeyMap[ev.code];
     if (input) {
       send({ action: 'play', command: `release ${input}` });
     }
   };
   const onBlur = () => {
+    releasePointerLock();
     if (heldContinuousKeys.size > 0) {
       heldContinuousKeys.clear();
       send({ action: 'play', command: 'release' });
     }
   };
+  const onViewportMouseDown = (ev) => {
+    if (!isFpsControls() || ev.button !== 0) {
+      return;
+    }
+    if (document.pointerLockElement !== viewSurface && viewSurface.requestPointerLock) {
+      viewSurface.requestPointerLock();
+      return;
+    }
+    ev.preventDefault();
+    triggerPrimaryFire();
+  };
+  const onPointerMove = (ev) => {
+    if (!isFpsControls() || !document.pointerLockElement) {
+      return;
+    }
+    const sens = Number(lastView?.camera?.mouseSensitivity ?? 0.18);
+    const invert = lastView?.camera?.invertY ? -1 : 1;
+    const dx = ev.movementX || 0;
+    const dy = ev.movementY || 0;
+    if (dx !== 0) {
+      const yawDelta = +(dx * sens).toFixed(3);
+      if (yawDelta !== 0) {
+        send({ action: 'play', command: `turn ${yawDelta}` });
+      }
+    }
+    if (dy !== 0) {
+      const pitchDelta = +(-dy * sens * invert).toFixed(3);
+      if (pitchDelta !== 0) {
+        send({ action: 'play', command: `pitch ${pitchDelta}` });
+      }
+    }
+  };
+  const gamepadHeld = new Set();
+  let gamepadFirePrev = false;
+  let gamepadUsePrev = false;
+  let gamepadRaf = 0;
+  const pollGamepad = () => {
+    if (isFpsControls() && navigator.getGamepads) {
+      const pads = navigator.getGamepads();
+      const pad = pads && Array.from(pads).find((p) => p && p.connected);
+      if (pad) {
+        const dead = 0.25;
+        const lx = pad.axes[0] || 0;
+        const ly = pad.axes[1] || 0;
+        const rx = pad.axes[2] || 0;
+        const ry = pad.axes[3] || 0;
+        const want = new Set();
+        if (ly < -dead) want.add('forward');
+        if (ly > dead) want.add('back');
+        if (lx < -dead) want.add('strafe_left');
+        if (lx > dead) want.add('strafe_right');
+        if (pad.buttons[0]?.pressed) want.add('jump');
+        if (pad.buttons[6]?.pressed) want.add('pass_time');
+        if (pad.buttons[10]?.pressed) want.add('sprint');
+        for (const name of want) {
+          if (!gamepadHeld.has(name)) {
+            gamepadHeld.add(name);
+            send({ action: 'play', command: `hold ${name}` });
+          }
+        }
+        for (const name of Array.from(gamepadHeld)) {
+          if (!want.has(name)) {
+            gamepadHeld.delete(name);
+            send({ action: 'play', command: `release ${name}` });
+          }
+        }
+        if (Math.abs(rx) > dead) {
+          send({ action: 'play', command: `turn ${+(rx * 3.0).toFixed(2)}` });
+        }
+        if (Math.abs(ry) > dead) {
+          const invert = lastView?.camera?.invertY ? -1 : 1;
+          send({ action: 'play', command: `pitch ${+(-ry * 2.5 * invert).toFixed(2)}` });
+        }
+        const fireDown = Boolean(pad.buttons[7]?.pressed);
+        if (fireDown && !gamepadFirePrev) triggerPrimaryFire();
+        gamepadFirePrev = fireDown;
+        const useDown = Boolean(pad.buttons[2]?.pressed);
+        if (useDown && !gamepadUsePrev) send({ action: 'play', command: 'use' });
+        gamepadUsePrev = useDown;
+      }
+    } else if (gamepadHeld.size > 0) {
+      for (const name of Array.from(gamepadHeld)) {
+        send({ action: 'play', command: `release ${name}` });
+      }
+      gamepadHeld.clear();
+    }
+    gamepadRaf = window.requestAnimationFrame(pollGamepad);
+  };
+  gamepadRaf = window.requestAnimationFrame(pollGamepad);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', onBlur);
+  viewSurface.addEventListener('mousedown', onViewportMouseDown);
+  document.addEventListener('mousemove', onPointerMove);
 
   let unsubscribe;
   const projection = context?.projection;
@@ -396,6 +564,12 @@ export function mountProductUi(root, context) {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
+      viewSurface.removeEventListener('mousedown', onViewportMouseDown);
+      document.removeEventListener('mousemove', onPointerMove);
+      if (gamepadRaf) {
+        window.cancelAnimationFrame(gamepadRaf);
+      }
+      releasePointerLock();
       unsubscribe?.();
       resized.disconnect();
       removeAnchor?.();
