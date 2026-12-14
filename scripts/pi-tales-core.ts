@@ -626,14 +626,63 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
     if (obs.terrainMap && Array.isArray(obs.terrainMap.rows)) {
       const tm = obs.terrainMap;
       const width = typeof tm.width === "number" ? tm.width : (tm.rows[0]?.length ?? 0);
-      lines.push(`Map (${width}x${tm.height}, wrap=${Boolean(tm.wrap)}):`);
-      if (width > 0) {
-        let ruler = "   ";
-        for (let c = 0; c < width; c++) ruler += String(c % 10);
+      const height = typeof tm.height === "number" ? tm.height : tm.rows.length;
+      const originX = typeof tm.originX === "number" ? tm.originX : 0;
+      const originY = typeof tm.originY === "number" ? tm.originY : 0;
+      const isWindowed = originX > 0 || originY > 0 || width > 24 || height > 24;
+
+      if (!isWindowed) {
+        lines.push(`Map (${width}x${height}, wrap=${Boolean(tm.wrap)}):`);
+        if (width > 0) {
+          let ruler = "   ";
+          for (let c = 0; c < width; c++) ruler += String(c % 10);
+          lines.push(ruler);
+        }
+        for (let r = 0; r < tm.rows.length; r++) {
+          lines.push(`${String(r).padStart(2, "0")}|${tm.rows[r]}|`);
+        }
+      } else {
+        // Crop all-blank fog margins on large windowed maps while printing true world coordinates.
+        let rMin = tm.rows.length;
+        let rMax = -1;
+        let cMin = width;
+        let cMax = -1;
+        for (let r = 0; r < tm.rows.length; r++) {
+          const row = tm.rows[r] ?? "";
+          for (let c = 0; c < row.length; c++) {
+            if (row[c] !== " ") {
+              if (r < rMin) rMin = r;
+              if (r > rMax) rMax = r;
+              if (c < cMin) cMin = c;
+              if (c > cMax) cMax = c;
+            }
+          }
+        }
+        if (rMax < rMin || cMax < cMin) {
+          rMin = 0;
+          rMax = Math.max(0, tm.rows.length - 1);
+          cMin = 0;
+          cMax = Math.max(0, width - 1);
+        } else {
+          rMin = Math.max(0, rMin - 1);
+          rMax = Math.min(tm.rows.length - 1, rMax + 1);
+          cMin = Math.max(0, cMin - 1);
+          cMax = Math.min(width - 1, cMax + 1);
+        }
+        const wxMin = originX + cMin;
+        const wxMax = originX + cMax;
+        const wyMin = originY + rMin;
+        const wyMax = originY + rMax;
+        const fullTag = tm.fullWidth && tm.fullHeight ? ` of ${tm.fullWidth}x${tm.fullHeight}` : "";
+        lines.push(`Map (window x=${wxMin}..${wxMax}, y=${wyMin}..${wyMax}${fullTag}, wrap=${Boolean(tm.wrap)}):`);
+        const yPad = Math.max(2, String(wyMax).length);
+        let ruler = " ".repeat(yPad + 1);
+        for (let c = cMin; c <= cMax; c++) ruler += String((originX + c) % 10);
         lines.push(ruler);
-      }
-      for (let r = 0; r < tm.rows.length; r++) {
-        lines.push(`${String(r).padStart(2, "0")}|${tm.rows[r]}|`);
+        for (let r = rMin; r <= rMax; r++) {
+          const slice = (tm.rows[r] ?? "").slice(cMin, cMax + 1);
+          lines.push(`${String(originY + r).padStart(yPad, " ")}|${slice}|`);
+        }
       }
       if (tm.legend && typeof tm.legend === "object") {
         const legendParts = Object.entries(tm.legend).map(([k, v]) => `${k}=${v}`);
@@ -1049,6 +1098,10 @@ export function formatWakePrompt(
 export interface TerrainMapSnapshot {
   width?: number;
   height?: number;
+  originX?: number;
+  originY?: number;
+  fullWidth?: number;
+  fullHeight?: number;
   wrap?: boolean;
   party?: { x: number; y: number; facing?: string };
   rows: string[];
@@ -1168,6 +1221,8 @@ export function planFogSafePath(
   }
 
   const wrap = Boolean(terrainMap.wrap);
+  const originX = typeof terrainMap.originX === "number" ? terrainMap.originX : 0;
+  const originY = typeof terrainMap.originY === "number" ? terrainMap.originY : 0;
   const legend = terrainMap.legend && typeof terrainMap.legend === "object" ? terrainMap.legend : {};
   const adjacent = Boolean(options?.adjacent);
   const allowHazards = Boolean(options?.allowHazards);
@@ -1177,21 +1232,21 @@ export function planFogSafePath(
     return emptyFail("out_of_bounds", `Target coordinates must be integers (got [${rawTargetX}, ${rawTargetY}]).`);
   }
 
-  let targetX = rawTargetX;
-  let targetY = rawTargetY;
-  if (wrap) {
+  let targetX = rawTargetX - originX;
+  let targetY = rawTargetY - originY;
+  if (wrap && originX === 0 && originY === 0) {
     targetX = wrapCoord(targetX, width);
     targetY = wrapCoord(targetY, height);
   } else if (targetX < 0 || targetX >= width || targetY < 0 || targetY >= height) {
     return emptyFail(
       "out_of_bounds",
-      `Target [${targetX}, ${targetY}] is outside map bounds (0..${width - 1}, 0..${height - 1}).`,
+      `Target [${rawTargetX}, ${rawTargetY}] is outside visible map window (x=${originX}..${originX + width - 1}, y=${originY}..${originY + height - 1}).`,
     );
   }
 
-  // Locate start coordinates from terrainMap.party or '@' glyph.
-  let startX = typeof terrainMap.party?.x === "number" ? terrainMap.party.x : -1;
-  let startY = typeof terrainMap.party?.y === "number" ? terrainMap.party.y : -1;
+  // Locate start coordinates from terrainMap.party (world coords -> local viewport coords) or '@' glyph.
+  let startX = typeof terrainMap.party?.x === "number" ? terrainMap.party.x - originX : -1;
+  let startY = typeof terrainMap.party?.y === "number" ? terrainMap.party.y - originY : -1;
   if (startX < 0 || startY < 0 || startX >= width || startY >= height) {
     for (let y = 0; y < terrainMap.rows.length; y++) {
       const idx = terrainMap.rows[y].indexOf("@");
@@ -1212,12 +1267,15 @@ export function planFogSafePath(
     return classifyTerrainCell(ch, legend);
   };
 
-  // Occupied actor cells (excluding the party's own square).
+  // Occupied actor cells (excluding the party's own square), converted to local viewport coords.
   const actorAt = new Map<string, VisibleActorCoord>();
   for (const a of actors ?? []) {
     if (!a || !Number.isInteger(a.x) || !Number.isInteger(a.y)) continue;
-    const ax = wrap ? wrapCoord(a.x, width) : a.x;
-    const ay = wrap ? wrapCoord(a.y, height) : a.y;
+    const rawAx = a.x - originX;
+    const rawAy = a.y - originY;
+    const ax = wrap && originX === 0 && originY === 0 ? wrapCoord(rawAx, width) : rawAx;
+    const ay = wrap && originX === 0 && originY === 0 ? wrapCoord(rawAy, height) : rawAy;
+    if (ax < 0 || ax >= width || ay < 0 || ay >= height) continue;
     if (ax === startX && ay === startY) continue;
     actorAt.set(`${ax},${ay}`, a);
   }
@@ -1226,7 +1284,7 @@ export function planFogSafePath(
   if (targetCell.kind === "unrevealed") {
     return emptyFail(
       "unrevealed",
-      `Target [${targetX}, ${targetY}] is unrevealed (fog of war). Explore toward it with \`tales_move_steps\` first.`,
+      `Target [${rawTargetX}, ${rawTargetY}] is unrevealed (fog of war). Explore toward it with \`tales_move_steps\` first.`,
     );
   }
 
@@ -1244,20 +1302,20 @@ export function planFogSafePath(
     if (targetCell.kind === "blocked") {
       return emptyFail(
         "blocked",
-        `Target [${targetX}, ${targetY}] is blocked (${targetCell.desc}). Pass \`adjacent: true\` to walk to an open adjacent tile instead.`,
+        `Target [${rawTargetX}, ${rawTargetY}] is blocked (${targetCell.desc}). Pass \`adjacent: true\` to walk to an open adjacent tile instead.`,
       );
     }
     if (targetCell.kind === "hazard" && !allowHazards) {
       return emptyFail(
         "hazard",
-        `Target [${targetX}, ${targetY}] is a hazard (${targetCell.desc}). Pass \`allow_hazards: true\` if you intentionally want to step onto it.`,
+        `Target [${rawTargetX}, ${rawTargetY}] is a hazard (${targetCell.desc}). Pass \`allow_hazards: true\` if you intentionally want to step onto it.`,
       );
     }
     const occupant = actorAt.get(`${targetX},${targetY}`);
     if (occupant) {
       return emptyFail(
         "occupied",
-        `Target [${targetX}, ${targetY}] is occupied by ${occupant.name || occupant.id || "an actor"}. Pass \`adjacent: true\` to walk beside them.`,
+        `Target [${rawTargetX}, ${rawTargetY}] is occupied by ${occupant.name || occupant.id || "an actor"}. Pass \`adjacent: true\` to walk beside them.`,
       );
     }
     goalKeys.add(`${targetX},${targetY}`);
@@ -1267,8 +1325,8 @@ export function planFogSafePath(
       return {
         ok: true,
         directions: [],
-        start: { x: startX, y: startY },
-        targetReached: { x: startX, y: startY },
+        start: { x: startX + originX, y: startY + originY },
+        targetReached: { x: startX + originX, y: startY + originY },
         distance: 0,
         fullDistance: 0,
         truncated: false,
@@ -1277,7 +1335,7 @@ export function planFogSafePath(
     for (const { dx, dy } of CARDINAL_DELTAS) {
       let nx = targetX + dx;
       let ny = targetY + dy;
-      if (wrap) {
+      if (wrap && originX === 0 && originY === 0) {
         nx = wrapCoord(nx, width);
         ny = wrapCoord(ny, height);
       } else if (nx < 0 || nx >= width || ny < 0 || ny >= height) {
@@ -1290,7 +1348,7 @@ export function planFogSafePath(
     if (goalKeys.size === 0) {
       return emptyFail(
         "unreachable",
-        `No revealed walkable tile is adjacent to [${targetX}, ${targetY}].`,
+        `No revealed walkable tile is adjacent to [${rawTargetX}, ${rawTargetY}].`,
       );
     }
   }
@@ -1300,8 +1358,8 @@ export function planFogSafePath(
     return {
       ok: true,
       directions: [],
-      start: { x: startX, y: startY },
-      targetReached: { x: startX, y: startY },
+      start: { x: startX + originX, y: startY + originY },
+      targetReached: { x: startX + originX, y: startY + originY },
       distance: 0,
       fullDistance: 0,
       truncated: false,
@@ -1321,7 +1379,7 @@ export function planFogSafePath(
     for (const { dir, dx, dy } of CARDINAL_DELTAS) {
       let nx = cur.x + dx;
       let ny = cur.y + dy;
-      if (wrap) {
+      if (wrap && originX === 0 && originY === 0) {
         nx = wrapCoord(nx, width);
         ny = wrapCoord(ny, height);
       } else if (nx < 0 || nx >= width || ny < 0 || ny >= height) {
@@ -1347,7 +1405,7 @@ export function planFogSafePath(
   if (!foundKey) {
     return emptyFail(
       "unreachable",
-      `No revealed walkable path from [${startX}, ${startY}] to [${targetX}, ${targetY}]${adjacent ? " (adjacent)" : ""} — blocked by walls, actors, hazards, or unexplored fog.`,
+      `No revealed walkable path from [${startX + originX}, ${startY + originY}] to [${rawTargetX}, ${rawTargetY}]${adjacent ? " (adjacent)" : ""} — blocked by walls, actors, hazards, or unexplored fog.`,
     );
   }
 
@@ -1357,7 +1415,7 @@ export function planFogSafePath(
   while (cursor !== startKey) {
     const step = parent.get(cursor)!;
     revDirs.push(step.dir);
-    revCoords.push({ x: step.x, y: step.y });
+    revCoords.push({ x: step.x + originX, y: step.y + originY });
     cursor = step.prevKey;
   }
   revDirs.reverse();
@@ -1366,12 +1424,12 @@ export function planFogSafePath(
   const fullDistance = revDirs.length;
   const truncated = fullDistance > maxSteps;
   const directions = truncated ? revDirs.slice(0, maxSteps) : revDirs;
-  const targetReached = revCoords[directions.length - 1] ?? { x: startX, y: startY };
+  const targetReached = revCoords[directions.length - 1] ?? { x: startX + originX, y: startY + originY };
 
   return {
     ok: true,
     directions,
-    start: { x: startX, y: startY },
+    start: { x: startX + originX, y: startY + originY },
     targetReached,
     distance: directions.length,
     fullDistance,

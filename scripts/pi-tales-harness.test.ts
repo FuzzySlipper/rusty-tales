@@ -1139,3 +1139,35 @@ test("inferSyntheticEscalationFromPinnedState and buildDelegateDataset enforce s
   assert.equal(escEx.tool, "delegate_finish");
   assert.equal(escEx.escalationReason, "npc_dialogue");
 });
+
+test("formatPinnedLiveState and planFogSafePath support large windowed terrainMaps with originX/originY", () => {
+  const tm = {
+    width: 7,
+    height: 7,
+    originX: 300,
+    originY: 350,
+    fullWidth: 1024,
+    fullHeight: 1024,
+    wrap: false,
+    party: { x: 303, y: 353, facing: "north" },
+    rows: [
+      "       ",
+      "       ",
+      "  ###  ",
+      "  .@.  ",
+      "  ...  ",
+      "       ",
+      "       ",
+    ],
+    legend: { "@": "Party", "#": "wall (blocked)", ".": "floor" },
+  };
+  const pinned = formatPinnedLiveState({ screen: "play", position: { name: "Britannia", x: 303, y: 353, facing: "north" }, terrainMap: tm })!;
+  assert.match(pinned, /window x=301\.\.305, y=351\.\.355 of 1024x1024/);
+  assert.match(pinned, /353\|\s*\.@\.\s*\|/);
+
+  const res = planFogSafePath(tm, [{ id: "lb", name: "Lord British", x: 304, y: 353 }], 304, 354);
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.start, { x: 303, y: 353 });
+  assert.deepEqual(res.targetReached, { x: 304, y: 354 });
+  assert.deepEqual(res.directions, ["south", "east"]);
+});
