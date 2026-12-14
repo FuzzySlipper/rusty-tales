@@ -461,7 +461,13 @@ public sealed class AutomapDomain : ITalesDomain
             {
                 string path = $"$.interactables[{idx}]";
                 idx++;
-                if (item.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{path}.when"))
+                bool show = !item.TryGetProperty("automap_landmark", out JsonElement amFlag) || amFlag.GetBoolean();
+                if (!show)
+                {
+                    continue;
+                }
+
+                if (item.TryGetProperty("when", out _) && !WorldInteraction.EvalInteractableWhen(runner, area, $"{path}.when"))
                 {
                     continue;
                 }
@@ -469,12 +475,6 @@ public sealed class AutomapDomain : ITalesDomain
                 string id = item.GetProperty("id").GetString()!;
                 bool isSecret = item.TryGetProperty("perception", out _);
                 if (isSecret && (wiState is null || !wiState.IsSecretDiscovered(area.QualifiedId, id)))
-                {
-                    continue;
-                }
-
-                bool show = !item.TryGetProperty("automap_landmark", out JsonElement amFlag) || amFlag.GetBoolean();
-                if (!show)
                 {
                     continue;
                 }
@@ -574,7 +574,7 @@ public sealed class AutomapDomain : ITalesDomain
                 {
                     string path = $"$.interactables[{idx}]";
                     idx++;
-                    if (item.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{path}.when"))
+                    if (item.TryGetProperty("when", out _) && !WorldInteraction.EvalInteractableWhen(runner, area, $"{path}.when"))
                     {
                         continue;
                     }

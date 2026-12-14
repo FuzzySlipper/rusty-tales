@@ -37,6 +37,7 @@ public sealed partial class CampaignRunner
         "wait <duration>",
         "pause",
         "resume",
+        "superhot [on|off|toggle]",
         "hold <input>",
         "release [input]",
         "status",

@@ -15,7 +15,7 @@ public static partial class DefinitionTypes
             new("monster", new ReferenceKind("monster"), false, "The monster it draws."),
             new("class", new ReferenceKind("class"), false, "The class it draws (for every character of the class, unless the character's look names its own sheet)."),
             new("body", new ReferenceKind("body"), false, "The tactics body it draws in a real-time area: every body placed with it that isn't the party. Its steps, turns and knockbacks move the figure, and its timed actions play the figure's windup, commit, effect and recovery animations."),
-            new("item", new ReferenceKind("item"), false, "The item it shows: with wears, what it dresses its wearer in; with icon, how inventories draw it. An item figure has no sprite."),
+            new("item", new ReferenceKind("item"), false, "The item it shows: with wears, what it dresses its wearer in; with icon, how inventories draw it; with attachment/attachments, what mounts on sockets; with viewmodel, its first-person held-weapon sprite sheet. An item figure has no sprite."),
             new("spell", new ReferenceKind("spell"), false, "The spell it binds an icon to (displayed on combat action buttons, spellbooks, and sheets)."),
             new("condition", new ReferenceKind("condition"), false, "The status condition it binds an icon to (displayed on party cards, combat rosters, and sheets)."),
             new("action", new ReferenceKind("action"), false, "The combat action it binds an icon to (displayed on the combat action bar)."),
@@ -38,6 +38,8 @@ public static partial class DefinitionTypes
                 "With item: per-socket attachment map overriding or combining sockets (for example { \"hand_r\": \"art:blade\", \"hand_l\": \"art:buckler\" }). Mutually exclusive with \"attachment\"."),
             new("fx", new ReferenceKind("fx"), false,
                 "With item (and attachment/attachments): optional looping enchantment fx overlay applied to the mounted attachment(s), overriding the attachment's own fx."),
+            new("viewmodel", Shared.Viewmodel, false,
+                "With item: optional first-person held-weapon viewmodel sprite sheet and muzzle-flash overlay rendered at the bottom of the 3D viewport when equipped by the party leader (overrides any viewmodel declared on the item itself, keeping rulesets art-free)."),
             new("portrait", new ReferenceKind("asset", "picture"), false,
                 "With class or monster: optional default portrait image or sheet asset used when a character does not specify its own portrait."),
             new("portrait_states", new MapKind(new TextKind(), new ReferenceKind("asset", "picture")), false,
@@ -684,7 +686,7 @@ public static partial class DefinitionTypes
         new("fov", new NumberKind(), false, "Optional vertical camera field of view in degrees (30 to 130; defaults to campaign.camera.fov, 90 in fps mode, or 70 otherwise)."),
         new("sprint_scale", new NumberKind(), false, "Horizontal movement speed multiplier when holding sprint (default 1.6)."),
         new("sprint_speed", new NumberKind(), false, "Optional explicit horizontal sprint speed in world units per second (overrides walk_speed * sprint_scale when > 0)."),
-        new("primary_action", new TextKind(), false, "Optional default timed_action ID triggered by FPS primary fire (click/Ctrl); defaults to the party body's first timed_action."),
+        new("primary_action", new TextKind(), false, "Optional fallback timed_action ID triggered by FPS primary fire (click/Ctrl) when no party-body timed_action matches the leader's currently equipped weapon's uses tag (or to disambiguate when multiple actions share that tag)."),
         new("hotbar_items", new ListKind(new TextKind()), false, "Optional ordered list of up to 9 item IDs/tags bound to FPS hotkeys 1-9 (`hotbar <n>`)."),
     ]);
 

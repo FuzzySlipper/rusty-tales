@@ -158,6 +158,15 @@ public sealed class RuleSet : IDefinitionLookup
     /// <summary>Each item's decoupled socket attachments, from its figure's "attachment" or "attachments".</summary>
     public Dictionary<Definition, IReadOnlyList<ItemAttachmentBinding>> ItemAttachments { get; } = [];
 
+    /// <summary>Each item's first-person viewmodel figure definition, from its figure's "viewmodel" (overrides any viewmodel on the item itself).</summary>
+    public Dictionary<Definition, Definition> ItemViewmodels { get; } = [];
+
+    /// <summary>The definition carrying the item's first-person viewmodel (its item figure's "viewmodel" if bound, otherwise the item itself if it declares "viewmodel").</summary>
+    public Definition? ViewmodelSourceOf(Definition item) =>
+        ItemViewmodels.TryGetValue(item, out Definition? figure)
+            ? figure
+            : item.Json.TryGetProperty("viewmodel", out _) ? item : null;
+
     internal Dictionary<Definition, Characters.Character> Npcs { get; } = [];
 
     /// <summary>The sprite each combat field's terrain key is drawn with, by combat definition and key.</summary>

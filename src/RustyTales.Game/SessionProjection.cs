@@ -249,27 +249,7 @@ internal static partial class SessionProjection
             double cameraFov = session.FieldOfViewOverride is double fovOverride
                 ? Math.Clamp(fovOverride, 30.0, 130.0)
                 : ContinuousAreaConfig.ResolveFov(state.Area, state.Campaign);
-            string? primaryAction = null;
-            if (ContinuousAreaConfig.IsContinuous(state.Area))
-            {
-                primaryAction = ContinuousAreaConfig.Read(state.Area).PrimaryAction;
-            }
-
-            if (string.IsNullOrWhiteSpace(primaryAction)
-                && TacticsDomain.Find(state.Domains) is not null)
-            {
-                Definition? areaTactics = runner.Rules.OfType(TacticsTypes.Tactics)
-                    .FirstOrDefault(t => runner.Rules.Reference(t, "$.area") == state.Area);
-                if (areaTactics is not null)
-                {
-                    TacticsArea setup = TacticsArea.Read(runner.Rules, areaTactics, state.Area);
-                    BodyPlacement? partyPlacement = setup.Placements.FirstOrDefault(p => p.Party);
-                    if (partyPlacement is not null)
-                    {
-                        primaryAction = TimedAction.Of(runner.Rules, partyPlacement.Body).FirstOrDefault()?.Definition.Id;
-                    }
-                }
-            }
+            string? primaryAction = ResolvePrimaryAction(runner, state);
 
             projection["camera"] = new JsonObject
             {
@@ -1670,6 +1650,82 @@ internal static partial class SessionProjection
         };
     }
 
+    /// <summary>
+    /// Resolves the FPS primary-fire action ID for the current area: prefers a party-body <c>timed_action</c>
+    /// whose <c>uses</c> tag matches the party leader's currently equipped weapon (so switching weapons via hotbar
+    /// automatically switches click-to-fire), falling back to <c>area.continuous.primary_action</c> or the body's
+    /// first declared <c>timed_action</c>.
+    /// </summary>
+    private static string? ResolvePrimaryAction(CampaignRunner runner, CampaignState state)
+    {
+        string? configured = ContinuousAreaConfig.IsContinuous(state.Area)
+            ? ContinuousAreaConfig.Read(state.Area).PrimaryAction
+            : null;
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            configured = null;
+        }
+
+        IReadOnlyList<TimedAction> partyActions = [];
+        if (TacticsDomain.Find(state.Domains) is not null)
+        {
+            Definition? areaTactics = runner.Rules.OfType(TacticsTypes.Tactics)
+                .FirstOrDefault(t => runner.Rules.Reference(t, "$.area") == state.Area);
+            if (areaTactics is not null)
+            {
+                TacticsArea setup = TacticsArea.Read(runner.Rules, areaTactics, state.Area);
+                if (setup.Placements.FirstOrDefault(p => p.Party) is BodyPlacement partyPlacement)
+                {
+                    partyActions = TimedAction.Of(runner.Rules, partyPlacement.Body);
+                }
+            }
+        }
+
+        if (partyActions.Count > 0 && state.Party.FirstOrDefault() is Character leader)
+        {
+            string? MatchFor(IEnumerable<ItemCopy> items)
+            {
+                foreach (ItemCopy copy in items)
+                {
+                    List<TimedAction> matches = partyActions
+                        .Where(action => action.Uses is string tag && runner.Rules.HasTag(copy.Item, tag))
+                        .ToList();
+                    if (matches.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    if (configured is not null
+                        && matches.FirstOrDefault(a =>
+                            string.Equals(a.Definition.Id, configured, StringComparison.Ordinal)
+                            || string.Equals(a.Definition.QualifiedId, configured, StringComparison.Ordinal)) is TimedAction preferred)
+                    {
+                        return preferred.Definition.Id;
+                    }
+
+                    return matches[0].Definition.Id;
+                }
+
+                return null;
+            }
+
+            IEnumerable<ItemCopy> weapons = leader.Equipment.Copies.Where(copy =>
+                copy.Item.Json.TryGetProperty("kind", out JsonElement k)
+                && string.Equals(k.GetString(), "weapon", StringComparison.Ordinal));
+            if (MatchFor(weapons) is string weaponAction)
+            {
+                return weaponAction;
+            }
+
+            if (MatchFor(leader.Equipment.Copies) is string itemAction)
+            {
+                return itemAction;
+            }
+        }
+
+        return configured ?? partyActions.FirstOrDefault()?.Definition.Id;
+    }
+
     /// <summary>First-person held-weapon viewmodel projected from the party leader's active equipped item and running tactical action.</summary>
     private static JsonObject? Viewmodel(CampaignRunner runner, CampaignState state, Func<Definition, string?> imageUrl)
     {
@@ -1681,16 +1737,18 @@ internal static partial class SessionProjection
         }
 
         ItemCopy? equipped = leader.Equipment.Copies.FirstOrDefault(copy =>
-                copy.Item.Json.TryGetProperty("viewmodel", out _)
+                rules.ViewmodelSourceOf(copy.Item) is not null
                 && copy.Item.Json.TryGetProperty("kind", out JsonElement k)
                 && string.Equals(k.GetString(), "weapon", StringComparison.Ordinal))
-            ?? leader.Equipment.Copies.FirstOrDefault(copy => copy.Item.Json.TryGetProperty("viewmodel", out _));
-        if (equipped is null || !equipped.Item.Json.TryGetProperty("viewmodel", out JsonElement vm))
+            ?? leader.Equipment.Copies.FirstOrDefault(copy => rules.ViewmodelSourceOf(copy.Item) is not null);
+        if (equipped is null
+            || rules.ViewmodelSourceOf(equipped.Item) is not Definition vmSource
+            || !vmSource.Json.TryGetProperty("viewmodel", out JsonElement vm))
         {
             return null;
         }
 
-        Definition? sheetAsset = rules.TryReference(equipped.Item, "$.viewmodel.sheet");
+        Definition? sheetAsset = rules.TryReference(vmSource, "$.viewmodel.sheet");
         if (sheetAsset is null || Picture(rules, sheetAsset, imageUrl) is not JsonObject sheetPic)
         {
             return null;
@@ -1715,7 +1773,7 @@ internal static partial class SessionProjection
 
         sheetPic["animations"] = allAnims;
 
-        JsonObject? muzzleFlash = rules.TryReference(equipped.Item, "$.viewmodel.muzzle_flash") is Definition flashAsset
+        JsonObject? muzzleFlash = rules.TryReference(vmSource, "$.viewmodel.muzzle_flash") is Definition flashAsset
             ? Picture(rules, flashAsset, imageUrl)
             : null;
 

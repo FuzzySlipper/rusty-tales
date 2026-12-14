@@ -1281,10 +1281,13 @@ public sealed partial class RuleSetBuilder
             Error(figure, "figure.wears", "$.wears", "Only an item figure has \"wears\": what equipping the item puts on its wearer.");
         }
 
-        if (figure.Json.TryGetProperty("attachment", out _) || figure.Json.TryGetProperty("attachments", out _) || figure.Json.TryGetProperty("fx", out _))
+        if (figure.Json.TryGetProperty("attachment", out _) || figure.Json.TryGetProperty("attachments", out _) || figure.Json.TryGetProperty("fx", out _) || figure.Json.TryGetProperty("viewmodel", out _))
         {
-            string badPath = figure.Json.TryGetProperty("attachment", out _) ? "$.attachment" : figure.Json.TryGetProperty("attachments", out _) ? "$.attachments" : "$.fx";
-            Error(figure, "figure.attachment", badPath, "Only an item figure may set \"attachment\", \"attachments\" or \"fx\".");
+            string badPath = figure.Json.TryGetProperty("attachment", out _) ? "$.attachment"
+                : figure.Json.TryGetProperty("attachments", out _) ? "$.attachments"
+                : figure.Json.TryGetProperty("fx", out _) ? "$.fx"
+                : "$.viewmodel";
+            Error(figure, "figure.attachment", badPath, "Only an item figure may set \"attachment\", \"attachments\", \"fx\" or \"viewmodel\".");
         }
 
         if (!figure.Json.TryGetProperty("sprite", out _))
@@ -1343,7 +1346,7 @@ public sealed partial class RuleSetBuilder
     /// <summary>An icon-only figure binds an icon asset to a spell, condition, action, track, currency, or event.</summary>
     private void CheckIconFigure(Definition figure, string kindName, Dictionary<Definition, Definition> targetMap)
     {
-        foreach (string forbidden in new[] { "sprite", "wears", "attachment", "attachments", "fx", "unknown_sprite", "unknown_icon", "portrait", "portrait_states", "wardrobe_portraits", "combat" })
+        foreach (string forbidden in new[] { "sprite", "wears", "attachment", "attachments", "fx", "viewmodel", "unknown_sprite", "unknown_icon", "portrait", "portrait_states", "wardrobe_portraits", "combat" })
         {
             if (figure.Json.TryGetProperty(forbidden, out _))
             {
@@ -1403,6 +1406,7 @@ public sealed partial class RuleSetBuilder
         bool hasSingleAtt = figure.Json.TryGetProperty("attachment", out _);
         bool hasMultiAtt = figure.Json.TryGetProperty("attachments", out JsonElement attMap) && attMap.EnumerateObject().Any();
         bool hasFx = figure.Json.TryGetProperty("fx", out _);
+        bool hasViewmodel = figure.Json.TryGetProperty("viewmodel", out _);
         if (hasSingleAtt && hasMultiAtt)
         {
             Error(figure, "figure.attachment", "$.attachments", "Give either \"attachment\" or \"attachments\", not both.");
@@ -1413,9 +1417,9 @@ public sealed partial class RuleSetBuilder
             Error(figure, "figure.attachment", "$.fx", "An item figure's \"fx\" enchantment overlay requires \"attachment\" or \"attachments\".");
         }
 
-        if (!icon && !dresses && !hasSingleAtt && !hasMultiAtt)
+        if (!icon && !dresses && !hasSingleAtt && !hasMultiAtt && !hasViewmodel)
         {
-            Error(figure, "figure.item", "$.wears", "An item figure needs \"wears\", \"icon\", \"attachment\" or \"attachments\".");
+            Error(figure, "figure.item", "$.wears", "An item figure needs \"wears\", \"icon\", \"attachment\", \"attachments\" or \"viewmodel\".");
             return;
         }
 
@@ -1477,6 +1481,11 @@ public sealed partial class RuleSetBuilder
         if (icon && _rules.References.TryGetValue((figure, "$.icon"), out Definition? picture))
         {
             _rules.ItemIcons[item] = picture;
+        }
+
+        if (hasViewmodel)
+        {
+            _rules.ItemViewmodels[item] = figure;
         }
 
         Definition? fxOverride = hasFx && _rules.References.TryGetValue((figure, "$.fx"), out Definition? fxRef) ? fxRef : null;

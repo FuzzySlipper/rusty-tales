@@ -253,12 +253,25 @@ public static class WorldInteraction
         }
     }
 
-    private static bool EvalInteractableWhen(CampaignRunner runner, Definition area, string path)
+    internal static bool EvalInteractableWhen(CampaignRunner runner, Definition area, string path)
     {
         Creature? leader = runner.State.Party.Count > 0 ? runner.State.Party[0].ToCreature() : null;
         Evaluator evaluator = new(runner.Rules, null);
+        CompiledExpression expr = runner.Rules.Expression(area, path);
+        if (leader is null)
+        {
+            try
+            {
+                return evaluator.Evaluate(expr, runner.Operations.Scope(null, null, area)).Boolean;
+            }
+            catch (ExpressionException)
+            {
+                return false;
+            }
+        }
+
         return CampaignRunner.Located(area, path, () =>
-            evaluator.Evaluate(runner.Rules.Expression(area, path), runner.Operations.Scope(leader, null, area)).Boolean);
+            evaluator.Evaluate(expr, runner.Operations.Scope(leader, null, area)).Boolean);
     }
 
     /// <summary>

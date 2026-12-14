@@ -416,16 +416,8 @@ public static partial class DefinitionTypes
                 new("action", Shared.Use, false, "An action use performed through this item in combat, spending the action's turn budget. Give spell or action."),
             ]), false,
                 "In-combat item use for a carried or equipped copy (scrolls, potions, wands, staves). Spends turn budget, decrements charges or rolls decay_chance, and consumes or replaces with decay_to."),
-            new("viewmodel", new ObjectKind(
-            [
-                new("sheet", new ReferenceKind("asset", "picture"), true, "First-person held weapon picture or sprite sheet asset anchored to the bottom of the 3D viewport."),
-                new("muzzle_flash", new ReferenceKind("asset", "picture"), false, "Optional fullbright muzzle-flash picture or sprite sheet overlaid during the effect/fire phase."),
-                new("clips", new MapKind(new TextKind(), new TextKind()), false, "Optional mapping from viewmodel states (idle, windup, commit, effect, recovery, fire, reload, raise) to animation names in the sheet's \"animations\" map."),
-                new("scale", new NumberKind(), false, "Optional viewmodel height scale multiplier (default 1.0)."),
-                new("bob_amplitude", new NumberKind(), false, "Optional continuous-movement walk bob intensity multiplier (default 1.0; 0 disables bob)."),
-                new("offset_y", new NumberKind(), false, "Optional vertical offset in percent of viewport height (default 0)."),
-            ]), false,
-                "Optional first-person held-weapon viewmodel sprite sheet and muzzle-flash overlay rendered at the bottom of the 3D viewport when equipped by the party leader."),
+            new("viewmodel", Shared.Viewmodel, false,
+                "Optional first-person held-weapon viewmodel sprite sheet and muzzle-flash overlay rendered at the bottom of the 3D viewport when equipped by the party leader (may instead be bound in a campaign or extension module via an item figure's \"viewmodel\" so the ruleset stays art-free)."),
         ],
         """
         { "type": "item", "id": "healing_draught", "name": "Healing draught", "kind": "consumable", "cost": 5, "currency": "gold", "weight": 1, "use": { "operations": [ { "op": "heal", "track": "hit_points", "amount": "1d8 + 1" } ] } }

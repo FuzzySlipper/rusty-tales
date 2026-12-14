@@ -79,5 +79,15 @@ public static partial class DefinitionTypes
             new("personal", SelfNumber, true, "Points available for any listed skill, evaluated after attributes and features are chosen."),
             new("skills", new MapKind(new StatKind(false), SelfNumber), true, "Base chance for each skill that may receive points, evaluated after attributes and features are chosen."),
         ]);
+
+        public static readonly ObjectKind Viewmodel = new(
+        [
+            new("sheet", new ReferenceKind("asset", "picture"), true, "First-person held weapon picture or sprite sheet asset anchored to the bottom of the 3D viewport."),
+            new("muzzle_flash", new ReferenceKind("asset", "picture"), false, "Optional fullbright muzzle-flash picture or sprite sheet overlaid during the effect/fire phase."),
+            new("clips", new MapKind(new TextKind(), new TextKind()), false, "Optional mapping from viewmodel states (idle, windup, commit, effect, recovery, fire, reload, raise) to animation names in the sheet's \"animations\" map."),
+            new("scale", new NumberKind(), false, "Optional viewmodel height scale multiplier (default 1.0)."),
+            new("bob_amplitude", new NumberKind(), false, "Optional continuous-movement walk bob intensity multiplier (default 1.0; 0 disables bob)."),
+            new("offset_y", new NumberKind(), false, "Optional vertical offset in percent of viewport height (default 0)."),
+        ]);
     }
 }
