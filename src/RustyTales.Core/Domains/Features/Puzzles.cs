@@ -289,6 +289,12 @@ public sealed class Puzzles(CampaignRunner runner)
         }
 
         ItemCopy pickedCopy = chosen.Copy;
+        if (runner.Packs.WeightRefusal(runner, recipient, pickedCopy.TotalWeight) is string overweight)
+        {
+            facts.Add(new RefusedFact(overweight));
+            return;
+        }
+
         RemoveFloorItem(chosen, 1);
         targetPack.Add(pickedCopy);
         string who = runner.Packs.Shared ? (recipient?.Name ?? "The party") : recipient!.Name;

@@ -97,6 +97,29 @@ public sealed class PackDomain : ITalesDomain
             }
         }
 
+        foreach (Definition item in rules.OfType(DefinitionTypes.Item))
+        {
+            if (!item.Json.TryGetProperty("container", out JsonElement container))
+            {
+                continue;
+            }
+
+            if (container.GetProperty("spaces").GetInt32() < 1)
+            {
+                Error(item, "item.container", "$.container.spaces", "A container needs at least 1 space.");
+            }
+
+            if (container.TryGetProperty("max_weight", out JsonElement maxW) && maxW.GetDecimal() < 0m)
+            {
+                Error(item, "item.container", "$.container.max_weight", "A container's max_weight cannot be negative.");
+            }
+
+            if (container.TryGetProperty("weight_multiplier", out JsonElement mult) && mult.GetDecimal() < 0m)
+            {
+                Error(item, "item.container", "$.container.weight_multiplier", "A container's weight_multiplier cannot be negative.");
+            }
+        }
+
         void CheckInventory(Definition campaign)
         {
                 if (!campaign.Json.TryGetProperty("inventory", out _))

@@ -73,6 +73,12 @@ public sealed class Projectile
 
     public long LastStepMs { get; set; }
 
+    /// <summary>Charge fraction (0..1) captured from a held windup action when this shot was loosed.</summary>
+    public decimal Charge { get; init; }
+
+    /// <summary>Milliseconds held in windup before this shot was released.</summary>
+    public long HeldMs { get; init; }
+
     /// <summary>When it enters <see cref="Path"/>[<paramref name="index"/>].</summary>
     public long EntryMs(int index) => StartMs + ((long)index + 1) * CellMs;
 
@@ -90,6 +96,12 @@ public sealed partial class TacticsState
 
     /// <summary>The body a hit just struck, while its on_hit event runs (<see cref="TacticsTargeting.Struck"/>); not saved.</summary>
     internal string? Struck { get; set; }
+
+    /// <summary>Active action's charge fraction (0..1) while evaluating timed-action expressions/operations; not saved.</summary>
+    internal decimal ActiveActionCharge { get; set; }
+
+    /// <summary>Active action's held windup duration in ms while evaluating timed-action expressions/operations; not saved.</summary>
+    internal long ActiveActionHeldMs { get; set; }
 
     /// <summary>The body ID an event names: the body struck for <see cref="TacticsTargeting.Struck"/>, else the ID itself.</summary>
     internal string BodyNamed(string id) => id == TacticsTargeting.Struck && Struck is string struck ? struck : id;
@@ -142,6 +154,15 @@ public sealed partial class TacticsSection
                 writer.WriteNumber("cell_ms", shot.CellMs);
                 writer.WriteNumber("start_ms", shot.StartMs);
                 writer.WriteNumber("next", shot.Next);
+                if (shot.Charge != 0m)
+                {
+                    writer.WriteNumber("charge", shot.Charge);
+                }
+
+                if (shot.HeldMs > 0)
+                {
+                    writer.WriteNumber("held_ms", shot.HeldMs);
+                }
                 if (shot.Continuous)
                 {
                     writer.WriteBoolean("continuous", true);
@@ -284,6 +305,8 @@ public sealed partial class TacticsSection
                 TraveledDistance = traveled,
                 SplashRadius = splash,
                 LastStepMs = lastStepMs,
+                Charge = entry.TryGetProperty("charge", out JsonElement chargeEl) && chargeEl.TryGetDecimal(out decimal ch) ? Math.Clamp(ch, 0m, 1m) : 0m,
+                HeldMs = entry.TryGetProperty("held_ms", out JsonElement heldEl) && heldEl.TryGetInt64(out long hm) && hm >= 0 ? hm : 0,
             });
         }
     }

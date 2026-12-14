@@ -53,6 +53,9 @@ public enum Roots
 
     /// <summary>skill.level, skill.tier, skill.next_level: the ranked skill being raised in a skill raise_cost expression.</summary>
     Skill = 32768,
+
+    /// <summary>action.charge, action.held_ms: charge fraction (0..1) and hold duration of a timed action with hold_windup.</summary>
+    Action = 65536,
 }
 
 /// <summary>An expression string. <see cref="Expected"/> null means any type (it is inferred).</summary>
@@ -140,6 +143,11 @@ public sealed record ExpressionKind(ExprType? Expected, Roots Roots) : FieldKind
         if (Roots.HasFlag(Roots.Skill))
         {
             roots.Add("skill");
+        }
+
+        if (Roots.HasFlag(Roots.Action))
+        {
+            roots.Add("action");
         }
 
         string reads = roots.Count == 0 ? "no reads" : "may read " + string.Join(", ", roots);

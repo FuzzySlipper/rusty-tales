@@ -55,7 +55,9 @@ public sealed record Scope(
     Kernel.Generation.GenScope? Gen = null,
     HitLocationResult? Hit = null,
     Characters.RankedSkill? Skill = null,
-    Func<string, Campaigns.Edge?>? AreaEdge = null);
+    Func<string, Campaigns.Edge?>? AreaEdge = null,
+    decimal ActionCharge = 0m,
+    long ActionHeldMs = 0);
 
 /// <summary>
 /// Evaluates checked expressions against creatures. Dice need a
@@ -667,6 +669,16 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                     "tier" => Value.Of(skill.Tier),
                     "next_level" => Value.Of(skill.Level + 1),
                     _ => throw new ExpressionException($"skill.{path.Name} has no value here.", path.Column),
+                };
+            }
+
+            if (path.Root == "action")
+            {
+                return path.Name switch
+                {
+                    "charge" => Value.Of(scope.ActionCharge),
+                    "held_ms" => Value.Of(scope.ActionHeldMs),
+                    _ => throw new ExpressionException($"action.{path.Name} has no value here.", path.Column),
                 };
             }
 

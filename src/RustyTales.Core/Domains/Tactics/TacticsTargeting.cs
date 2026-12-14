@@ -26,7 +26,7 @@ public static class TacticsTargeting
     /// <summary>A body that names this in a knockback or interrupt event means the body a hit struck.</summary>
     public const string Struck = "target";
 
-    private const Roots Reads = Roots.Self | Roots.Item | Roots.Campaign | Roots.Area;
+    private const Roots Reads = Roots.Self | Roots.Item | Roots.Campaign | Roots.Area | Roots.Action;
 
     private static readonly string[] Operations = ["damage", "heal", "apply_condition", "remove_condition", "alter_stat", "check", "if"];
 

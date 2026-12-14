@@ -98,6 +98,7 @@ internal sealed class ExpressionChecker(
             "cell" => Roots.Cell,
             "hit" => Roots.Hit,
             "skill" => Roots.Skill,
+            "action" => Roots.Action,
             _ => Roots.None,
         };
         if (root == Roots.None)
@@ -203,6 +204,15 @@ internal sealed class ExpressionChecker(
             {
                 "level" or "tier" or "next_level" => ExprType.Number,
                 _ => throw new ExpressionException($"'skill.{path.Name}' is not a ranked skill read. Read skill.level, skill.tier, or skill.next_level.", path.Column),
+            };
+        }
+
+        if (root == Roots.Action)
+        {
+            return path.Name switch
+            {
+                "charge" or "held_ms" => ExprType.Number,
+                _ => throw new ExpressionException($"'action.{path.Name}' is not an action read. Read action.charge (0 to 1 charge fraction) or action.held_ms (milliseconds held in windup).", path.Column),
             };
         }
 

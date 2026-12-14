@@ -581,6 +581,7 @@ public sealed class SceneOperations(CampaignRunner runner)
     internal Scope Scope(Creature? creature = null, Creature? target = null, Definition? area = null)
     {
         Definition activeArea = area ?? State.Area;
+        Domains.Tactics.TacticsState? tactics = Domains.Tactics.TacticsDomain.Find(State.Domains);
         return new Scope(
             creature,
             target,
@@ -593,7 +594,9 @@ public sealed class SceneOperations(CampaignRunner runner)
             CampaignDays: State.ElapsedDays,
             CampaignDate: runner.CurrentDate,
             PartyMembers: State.Party.Select(character => character.ToCreature()),
-            AreaEdge: edgeId => runner.Grid.NamedEdgeState(activeArea, edgeId));
+            AreaEdge: edgeId => runner.Grid.NamedEdgeState(activeArea, edgeId),
+            ActionCharge: tactics?.ActiveActionCharge ?? 0m,
+            ActionHeldMs: tactics?.ActiveActionHeldMs ?? 0);
     }
 
     /// <summary>

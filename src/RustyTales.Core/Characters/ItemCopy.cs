@@ -15,10 +15,14 @@ namespace RustyTales.Core.Characters;
 /// </summary>
 public sealed record ItemCopy
 {
+    public const int MaxNestingDepth = 8;
+
+    private static readonly IReadOnlyList<ItemCopy?> EmptyContents = [];
+
     private readonly SortedDictionary<string, Value> _state;
 
-    /// <summary>A copy holding <paramref name="state"/>; keys the item doesn't carry are dropped, and carried keys missing from it take the item's start values.</summary>
-    public ItemCopy(Definition item, IReadOnlyDictionary<string, Value>? state = null)
+    /// <summary>A copy holding <paramref name="state"/> and optional nested <paramref name="contents"/>; keys the item doesn't carry are dropped, and carried keys missing from it take the item's start values.</summary>
+    public ItemCopy(Definition item, IReadOnlyDictionary<string, Value>? state = null, IReadOnlyList<ItemCopy?>? contents = null)
     {
         Item = item;
         _state = new SortedDictionary<string, Value>(StringComparer.Ordinal);
@@ -26,19 +30,131 @@ public sealed record ItemCopy
         {
             _state[key] = state is not null && state.TryGetValue(key, out Value given) ? given : start;
         }
+
+        Contents = TrimContents(contents);
     }
 
     public Definition Item { get; }
 
     /// <summary>
     /// Which physical copy this is, for as long as the game runs: it survives
-    /// <see cref="With"/> (a change to the copy's own state) but not a new copy of the
+    /// <see cref="With"/> (a change to the copy's own state or contents) but not a new copy of the
     /// same item, so two equal copies stay apart. Not saved, and not part of equality.
     /// </summary>
     internal object Identity { get; private init; } = new();
 
     /// <summary>Every state key this copy's item carries, with this copy's value.</summary>
     public IReadOnlyDictionary<string, Value> State => _state;
+
+    /// <summary>Items stored inside this container copy (by 0-based slot; empty when not a container or empty).</summary>
+    public IReadOnlyList<ItemCopy?> Contents { get; }
+
+    /// <summary>Whether this item definition declares a <c>container</c> block.</summary>
+    public bool IsContainer => ContainerSpaces > 0;
+
+    /// <summary>How many item slots this container holds (0 when not a container).</summary>
+    public int ContainerSpaces => Item.Json.TryGetProperty("container", out JsonElement container)
+        && container.TryGetProperty("spaces", out JsonElement spaces)
+        ? Math.Max(0, spaces.GetInt32())
+        : 0;
+
+    /// <summary>Optional maximum weight of items inside this container (null when unbounded).</summary>
+    public decimal? ContainerMaxWeight => Item.Json.TryGetProperty("container", out JsonElement container)
+        && container.TryGetProperty("max_weight", out JsonElement maxW)
+        ? maxW.GetDecimal()
+        : null;
+
+    /// <summary>Multiplier applied to contents' weight when computing carried weight (defaults to 1).</summary>
+    public decimal ContainerWeightMultiplier => Item.Json.TryGetProperty("container", out JsonElement container)
+        && container.TryGetProperty("weight_multiplier", out JsonElement mult)
+        ? mult.GetDecimal()
+        : 1m;
+
+    /// <summary>Raw combined weight of every item stored inside this container (recursively).</summary>
+    public decimal ContentsWeight => Contents.OfType<ItemCopy>().Sum(child => child.TotalWeight);
+
+    /// <summary>Total carried weight of this copy: its own item weight plus <see cref="ContainerWeightMultiplier"/> × <see cref="ContentsWeight"/>.</summary>
+    public decimal TotalWeight => Creature.WeightOf(Item) + (Contents.Count == 0 ? 0m : ContainerWeightMultiplier * ContentsWeight);
+
+    /// <summary>Enumerates this copy followed recursively by every item copy stored inside its container slots.</summary>
+    public IEnumerable<ItemCopy> AllCopiesRecursive()
+    {
+        yield return this;
+        foreach (ItemCopy child in Contents.OfType<ItemCopy>())
+        {
+            foreach (ItemCopy nested in child.AllCopiesRecursive())
+            {
+                yield return nested;
+            }
+        }
+    }
+
+    /// <summary>Whether this copy or any descendant inside it has <paramref name="identity"/> (prevents container cycles).</summary>
+    internal bool ContainsIdentity(object identity)
+    {
+        if (ReferenceEquals(Identity, identity))
+        {
+            return true;
+        }
+
+        foreach (ItemCopy child in Contents.OfType<ItemCopy>())
+        {
+            if (child.ContainsIdentity(identity))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Maximum nesting depth of containers inside this copy (0 if empty or not a container).</summary>
+    public int NestingDepth()
+    {
+        int deepest = 0;
+        foreach (ItemCopy child in Contents.OfType<ItemCopy>())
+        {
+            int depth = 1 + child.NestingDepth();
+            if (depth > deepest)
+            {
+                deepest = depth;
+            }
+        }
+
+        return deepest;
+    }
+
+    /// <summary>First free 0-based container slot within <see cref="ContainerSpaces"/>, or -1 if full.</summary>
+    public int FreeContainerCell()
+    {
+        int spaces = ContainerSpaces;
+        for (int index = 0; index < spaces; index++)
+        {
+            if (index >= Contents.Count || Contents[index] is null)
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>Returns a copy with <see cref="Contents"/> replaced, preserving identity and state.</summary>
+    public ItemCopy WithContents(IReadOnlyList<ItemCopy?> contents) =>
+        new(Item, _state, contents) { Identity = Identity };
+
+    /// <summary>Returns a copy with container slot <paramref name="cell"/> set to <paramref name="child"/> (null empties the slot).</summary>
+    public ItemCopy PutInContainer(int cell, ItemCopy? child)
+    {
+        List<ItemCopy?> updated = [.. Contents];
+        while (updated.Count <= cell)
+        {
+            updated.Add(null);
+        }
+
+        updated[cell] = child;
+        return WithContents(updated);
+    }
 
     /// <summary>Whether the item carries <paramref name="key"/>.</summary>
     public bool Carries(string key) => _state.ContainsKey(key);
@@ -61,7 +177,7 @@ public sealed record ItemCopy
         }
 
         Dictionary<string, Value> state = new(_state, StringComparer.Ordinal) { [key] = value };
-        return new ItemCopy(Item, state) { Identity = Identity };
+        return new ItemCopy(Item, state, Contents) { Identity = Identity };
     }
 
     public ItemCopy WithIdentified(bool identified) => With(ItemStates.Identified, Value.Of(identified));
@@ -77,17 +193,31 @@ public sealed record ItemCopy
         return identified ? copy : copy.WithIdentified(false);
     }
 
-    /// <summary>Whether every key holds the item's start value, so the copy is written as its bare ID.</summary>
-    public bool IsDefault => ItemStates.StartOf(Item).All(entry => _state[entry.Key] == entry.Value);
+    /// <summary>Whether every key holds the item's start value and the container is empty, so the copy is written as its bare ID.</summary>
+    public bool IsDefault => Contents.Count == 0 && ItemStates.StartOf(Item).All(entry => _state[entry.Key] == entry.Value);
 
     public string DisplayName => Identified ? Item.Name : ItemProperties.UnknownName(Item) ?? Item.Name;
 
     public bool Equals(ItemCopy? other)
     {
-        return other is not null
-            && other.Item == Item
-            && other._state.Count == _state.Count
-            && _state.All(entry => other._state.TryGetValue(entry.Key, out Value value) && value == entry.Value);
+        if (other is null
+            || other.Item != Item
+            || other._state.Count != _state.Count
+            || other.Contents.Count != Contents.Count
+            || !_state.All(entry => other._state.TryGetValue(entry.Key, out Value value) && value == entry.Value))
+        {
+            return false;
+        }
+
+        for (int index = 0; index < Contents.Count; index++)
+        {
+            if (!Equals(Contents[index], other.Contents[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public override int GetHashCode()
@@ -100,7 +230,39 @@ public sealed record ItemCopy
             hash.Add(value);
         }
 
+        foreach (ItemCopy? child in Contents)
+        {
+            hash.Add(child);
+        }
+
         return hash.ToHashCode();
+    }
+
+    private static IReadOnlyList<ItemCopy?> TrimContents(IReadOnlyList<ItemCopy?>? raw)
+    {
+        if (raw is null || raw.Count == 0)
+        {
+            return EmptyContents;
+        }
+
+        int last = raw.Count - 1;
+        while (last >= 0 && raw[last] is null)
+        {
+            last--;
+        }
+
+        if (last < 0)
+        {
+            return EmptyContents;
+        }
+
+        ItemCopy?[] copy = new ItemCopy?[last + 1];
+        for (int i = 0; i <= last; i++)
+        {
+            copy[i] = raw[i];
+        }
+
+        return copy;
     }
 }
 

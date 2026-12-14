@@ -440,6 +440,28 @@ public sealed class Equipment(CampaignRunner runner)
                 return;
             }
 
+            if (pack.Pack != to.Pack)
+            {
+                Character? destOwner = OwnerOfPack(to.Pack);
+                decimal netAdded = copy.TotalWeight - (occupant?.TotalWeight ?? 0m);
+                if (runner.Packs.WeightRefusal(runner, destOwner, netAdded) is string destOverweight)
+                {
+                    facts.Add(new RefusedFact(destOverweight));
+                    return;
+                }
+
+                if (occupant is not null)
+                {
+                    Character? srcOwner = OwnerOfPack(pack.Pack);
+                    decimal srcNet = occupant.TotalWeight - copy.TotalWeight;
+                    if (runner.Packs.WeightRefusal(runner, srcOwner, srcNet) is string srcOverweight)
+                    {
+                        facts.Add(new RefusedFact(srcOverweight));
+                        return;
+                    }
+                }
+            }
+
             pack.Pack.Put(pack.Cell!.Value, occupant);
             to.Pack.Put(cell, copy);
             facts.Add(new StowedFact(copy.Item, to.Label, copy.DisplayName));
@@ -795,6 +817,297 @@ public sealed class Equipment(CampaignRunner runner)
 
         facts.Add(new RefusedFact($"{refusal ?? $"'{text}' is not a place."} Places: {PlaceForms}."));
         return null;
+    }
+
+    private Character? OwnerOfPack(Pack pack) => State.Party.FirstOrDefault(member => ReferenceEquals(member.Pack, pack));
+
+    private sealed record ResolvedItemRef(
+        Pack RootPack,
+        int RootCell,
+        IReadOnlyList<int> ContainerSlots,
+        ItemCopy Copy,
+        string Label);
+
+    /// <summary>Resolves a pack cell or nested container path such as <c>pack/1</c>, <c>1/pack/2</c>, <c>pack/1:2</c>, or <c>pack/1:2:1</c>.</summary>
+    private bool TryResolveNestedItem(string token, List<PlayFact> facts, out ResolvedItemRef? resolved)
+    {
+        resolved = null;
+        string[] segments = token.Split(':', StringSplitOptions.None);
+        if (segments.Length == 0 || string.IsNullOrWhiteSpace(segments[0]))
+        {
+            facts.Add(new RefusedFact($"'{token}' is not a valid pack or container place."));
+            return false;
+        }
+
+        ItemPlace? rootPlace = ParsePlace(segments[0], facts);
+        if (rootPlace is not CellPlace cellPlace || cellPlace.Cell is not int rootCell)
+        {
+            if (rootPlace is not null)
+            {
+                facts.Add(new RefusedFact($"'{token}' must name a specific pack cell (for example pack/1 or 1/pack/1)."));
+            }
+
+            return false;
+        }
+
+        if (cellPlace.Pack.CopyAt(rootCell) is not ItemCopy current)
+        {
+            facts.Add(new RefusedFact($"There is nothing at {cellPlace.Label}."));
+            return false;
+        }
+
+        List<int> slots = [];
+        for (int i = 1; i < segments.Length; i++)
+        {
+            if (!int.TryParse(segments[i], out int slotNum) || slotNum < 1)
+            {
+                facts.Add(new RefusedFact($"'{segments[i]}' in '{token}' is not a valid 1-based container slot."));
+                return false;
+            }
+
+            if (!current.IsContainer)
+            {
+                facts.Add(new RefusedFact($"{current.DisplayName} is not a container."));
+                return false;
+            }
+
+            int zeroSlot = slotNum - 1;
+            if (zeroSlot >= current.Contents.Count || current.Contents[zeroSlot] is not ItemCopy child)
+            {
+                facts.Add(new RefusedFact($"Slot {slotNum} of {current.DisplayName} is empty."));
+                return false;
+            }
+
+            slots.Add(zeroSlot);
+            current = child;
+        }
+
+        resolved = new ResolvedItemRef(cellPlace.Pack, rootCell, slots, current, token);
+        return true;
+    }
+
+    private static ItemCopy ReplaceAtPath(ItemCopy root, IReadOnlyList<int> slots, int depth, ItemCopy? replacement)
+    {
+        if (depth == slots.Count)
+        {
+            return replacement!;
+        }
+
+        int slot = slots[depth];
+        if (depth == slots.Count - 1)
+        {
+            return root.PutInContainer(slot, replacement);
+        }
+
+        ItemCopy child = root.Contents[slot]!;
+        return root.PutInContainer(slot, ReplaceAtPath(child, slots, depth + 1, replacement));
+    }
+
+    private static void WriteNested(Pack rootPack, int rootCell, IReadOnlyList<int> slots, ItemCopy? replacement)
+    {
+        if (slots.Count == 0)
+        {
+            rootPack.Put(rootCell, replacement);
+            return;
+        }
+
+        ItemCopy root = rootPack.CopyAt(rootCell)!;
+        rootPack.Put(rootCell, ReplaceAtPath(root, slots, 0, replacement));
+    }
+
+    /// <summary>Stows the item at <paramref name="fromToken"/> inside the container at <paramref name="containerToken"/> (supports nested containers and checks capacity &amp; weight).</summary>
+    internal void StowInContainer(string fromToken, string containerToken, List<PlayFact> facts)
+    {
+        if (!TryResolveNestedItem(fromToken, facts, out ResolvedItemRef? src)
+            || !TryResolveNestedItem(containerToken, facts, out ResolvedItemRef? dst))
+        {
+            return;
+        }
+
+        ItemCopy item = src!.Copy;
+        ItemCopy container = dst!.Copy;
+        if (!container.IsContainer)
+        {
+            facts.Add(new RefusedFact($"{container.DisplayName} is not a container."));
+            return;
+        }
+
+        if (item.ContainsIdentity(container.Identity))
+        {
+            facts.Add(new RefusedFact($"Cannot stow {item.DisplayName} inside itself."));
+            return;
+        }
+
+        int resultingDepth = dst.ContainerSlots.Count + 1 + item.NestingDepth();
+        if (resultingDepth > ItemCopy.MaxNestingDepth)
+        {
+            facts.Add(new RefusedFact($"Containers cannot be nested deeper than {ItemCopy.MaxNestingDepth} levels."));
+            return;
+        }
+
+        int freeSlot = container.FreeContainerCell();
+        if (freeSlot < 0)
+        {
+            facts.Add(new RefusedFact($"{container.DisplayName} is full ({container.ContainerSpaces} spaces)."));
+            return;
+        }
+
+        if (container.ContainerMaxWeight is decimal maxWeight && container.ContentsWeight + item.TotalWeight > maxWeight)
+        {
+            facts.Add(new RefusedFact($"{container.DisplayName} cannot hold that much weight ({container.ContentsWeight + item.TotalWeight:0.##} > max {maxWeight:0.##})."));
+            return;
+        }
+
+        // Check pack weight change (for example moving across packs, or into a container whose multiplier > 1)
+        Character? dstOwner = OwnerOfPack(dst.RootPack);
+        bool samePack = ReferenceEquals(src.RootPack, dst.RootPack);
+        decimal dstBefore = dst.RootPack.CopyAt(dst.RootCell)!.TotalWeight;
+        ItemCopy updatedDstRoot = ReplaceAtPath(dst.RootPack.CopyAt(dst.RootCell)!, [.. dst.ContainerSlots, freeSlot], 0, item);
+        decimal addedWeight = samePack
+            ? (updatedDstRoot.TotalWeight - dstBefore) - (src.ContainerSlots.Count == 0 ? item.TotalWeight : 0m)
+            : (updatedDstRoot.TotalWeight - dstBefore);
+        if (addedWeight > 0m && runner.Packs.WeightRefusal(runner, dstOwner, addedWeight) is string overweight)
+        {
+            facts.Add(new RefusedFact(overweight));
+            return;
+        }
+
+        // Apply removal from source first, then re-resolve destination root if they shared the same root cell.
+        WriteNested(src.RootPack, src.RootCell, src.ContainerSlots, null);
+        WriteNested(dst.RootPack, dst.RootCell, [.. dst.ContainerSlots, freeSlot], item);
+        facts.Add(new StowedFact(item.Item, $"{container.DisplayName} (slot {freeSlot + 1})", item.DisplayName));
+    }
+
+    /// <summary>Takes the item at 1-based <paramref name="slot"/> from the container at <paramref name="containerToken"/> into <paramref name="toToken"/> (or the pack's first free cell).</summary>
+    internal void UnpackFromContainer(string containerToken, int slot, string? toToken, List<PlayFact> facts)
+    {
+        if (slot < 1)
+        {
+            facts.Add(new RefusedFact("Container slots count from 1."));
+            return;
+        }
+
+        if (!TryResolveNestedItem(containerToken, facts, out ResolvedItemRef? containerRef))
+        {
+            return;
+        }
+
+        ItemCopy container = containerRef!.Copy;
+        if (!container.IsContainer)
+        {
+            facts.Add(new RefusedFact($"{container.DisplayName} is not a container."));
+            return;
+        }
+
+        int zeroSlot = slot - 1;
+        if (zeroSlot >= container.Contents.Count || container.Contents[zeroSlot] is not ItemCopy child)
+        {
+            facts.Add(new RefusedFact($"Slot {slot} of {container.DisplayName} is empty."));
+            return;
+        }
+
+        Pack targetPack;
+        int targetCell;
+        string targetLabel;
+        if (toToken is not null)
+        {
+            ItemPlace? parsed = ParsePlace(toToken, facts);
+            if (parsed is not CellPlace dest)
+            {
+                if (parsed is not null)
+                {
+                    facts.Add(new RefusedFact($"'{toToken}' must name a pack or pack cell."));
+                }
+
+                return;
+            }
+
+            targetPack = dest.Pack;
+            if (dest.Cell is int explicitCell)
+            {
+                if (targetPack.CopyAt(explicitCell) is not null)
+                {
+                    facts.Add(new RefusedFact($"{dest.Label} is occupied."));
+                    return;
+                }
+
+                targetCell = explicitCell;
+            }
+            else
+            {
+                targetCell = targetPack.FreeCell(runner.Packs.Spaces);
+                if (targetCell < 0)
+                {
+                    facts.Add(new RefusedFact($"{Capital(dest.Label)} is full ({runner.Packs.Spaces} spaces)."));
+                    return;
+                }
+            }
+
+            targetLabel = dest.Label;
+        }
+        else
+        {
+            targetPack = containerRef.RootPack;
+            targetCell = targetPack.FreeCell(runner.Packs.Spaces);
+            if (targetCell < 0)
+            {
+                facts.Add(new RefusedFact($"The pack is full ({runner.Packs.Spaces} spaces)."));
+                return;
+            }
+
+            targetLabel = runner.Packs.Shared ? "party inventory" : $"{OwnerOfPack(targetPack)?.Name ?? "pack"}'s pack";
+        }
+
+        // Unpacking from a weight-reducing bag (weight_multiplier < 1) or across packs can increase pack weight.
+        Character? destOwner = OwnerOfPack(targetPack);
+        decimal srcBefore = containerRef.RootPack.CopyAt(containerRef.RootCell)!.TotalWeight;
+        ItemCopy updatedContainerRoot = ReplaceAtPath(containerRef.RootPack.CopyAt(containerRef.RootCell)!, [.. containerRef.ContainerSlots, zeroSlot], 0, null);
+        decimal netAdded = ReferenceEquals(containerRef.RootPack, targetPack)
+            ? child.TotalWeight - (srcBefore - updatedContainerRoot.TotalWeight)
+            : child.TotalWeight;
+        if (netAdded > 0m && runner.Packs.WeightRefusal(runner, destOwner, netAdded) is string overweight)
+        {
+            facts.Add(new RefusedFact(overweight));
+            return;
+        }
+
+        WriteNested(containerRef.RootPack, containerRef.RootCell, [.. containerRef.ContainerSlots, zeroSlot], null);
+        targetPack.Put(targetCell, child);
+        facts.Add(new StowedFact(child.Item, targetLabel, child.DisplayName));
+    }
+
+    /// <summary>Lists the contents, nested containers, and weight of the container at <paramref name="containerToken"/>.</summary>
+    internal void ShowContents(string containerToken, List<PlayFact> facts)
+    {
+        if (!TryResolveNestedItem(containerToken, facts, out ResolvedItemRef? containerRef))
+        {
+            return;
+        }
+
+        ItemCopy container = containerRef!.Copy;
+        if (!container.IsContainer)
+        {
+            facts.Add(new RefusedFact($"{container.DisplayName} is not a container."));
+            return;
+        }
+
+        List<string> lines = [];
+        for (int i = 0; i < container.Contents.Count; i++)
+        {
+            if (container.Contents[i] is ItemCopy child)
+            {
+                string extra = child.IsContainer
+                    ? $" ({child.Contents.Count(c => c is not null)}/{child.ContainerSpaces} items, {child.TotalWeight:0.##} wt)"
+                    : $" ({child.TotalWeight:0.##} wt)";
+                lines.Add($"[{i + 1}] {child.DisplayName}{extra}");
+            }
+        }
+
+        string cap = container.ContainerMaxWeight is decimal mw
+            ? $"{container.ContentsWeight:0.##}/{mw:0.##} wt"
+            : $"{container.ContentsWeight:0.##} wt";
+        string body = lines.Count == 0 ? "empty" : string.Join(", ", lines);
+        facts.Add(new TextFact($"{container.DisplayName} ({container.Contents.Count(c => c is not null)}/{container.ContainerSpaces} spaces, {cap}, total {container.TotalWeight:0.##} wt): {body}."));
     }
 
     internal string PackLabel(Character character) => runner.Packs.Shared ? "party inventory" : $"{character.Name}'s pack";

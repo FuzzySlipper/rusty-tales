@@ -193,7 +193,21 @@ internal sealed partial class TacticalWorld
         }
 
         ItemBinding? binding = slot is int held && actor.Member is Character holder ? ItemBinding.To(holder, held) : null;
-        state.Action = new RunningAction(action.Id, 0, NowMs, durations, binding, followUp, target);
+        bool holding = action.HoldWindup;
+        long fullChargeMs = 0;
+        long maxHoldMs = 0;
+        if (holding)
+        {
+            fullChargeMs = action.Definition.Json.TryGetProperty("full_charge_ms", out _)
+                ? Milliseconds(action, "$.full_charge_ms", actor, item)
+                : (durations[0] > 0 ? durations[0] : 1000);
+            maxHoldMs = action.Definition.Json.TryGetProperty("max_hold_ms", out _)
+                ? Milliseconds(action, "$.max_hold_ms", actor, item)
+                : 0;
+            durations[0] = maxHoldMs > 0 ? maxHoldMs : 0;
+        }
+
+        state.Action = new RunningAction(action.Id, 0, NowMs, durations, binding, followUp, target, holding, fullChargeMs, maxHoldMs);
         EmitPhase(actor, action, state.Action);
         if (target is not null && action.Target is TargetShape targetShape)
         {
@@ -448,17 +462,94 @@ internal sealed partial class TacticalWorld
         return next;
     }
 
+    /// <summary>Releases a held windup action for <paramref name="actor"/>, computing its charge fraction and entering commit immediately.</summary>
+    public string? ReleaseAction(Actor actor)
+    {
+        if (!actor.Body.Actors.TryGetValue(actor.Id, out ActorState? state)
+            || state.Action is not RunningAction running
+            || !running.Holding
+            || running.Phase != 0)
+        {
+            return $"{actor.Name} is not holding a windup action.";
+        }
+
+        CompleteHeldWindup(actor, state, running);
+        return null;
+    }
+
+    /// <summary>Releases a held windup action for the named actor (for commands or scripts).</summary>
+    public string? Release(string? actorWord, bool ordered = false)
+    {
+        (Actor? found, string? why) = FindActor(actorWord, ordered);
+        return found is null ? why : ReleaseAction(found);
+    }
+
+    private void CompleteHeldWindup(Actor actor, ActorState state, RunningAction running)
+    {
+        TimedAction action = ActionNamed(running.Action);
+        long heldMs = Math.Max(0, NowMs - running.PhaseStartMs);
+        decimal charge = running.FullChargeMs > 0
+            ? Math.Clamp((decimal)heldMs / running.FullChargeMs, 0m, 1m)
+            : 1m;
+        long[] durations = running.Durations.ToArray();
+        durations[0] = heldMs;
+
+        int? slot = running.Item is ItemBinding bound ? bound.Slot : null;
+        ItemCopy? item = slot is >= 0 and int idx && actor.Member is Character wielder ? wielder.Equipment.CopyAt(idx) : null;
+        WithActionCharge(charge, heldMs, () =>
+        {
+            for (int phase = 1; phase < 4; phase++)
+            {
+                durations[phase] = Milliseconds(action, $"$.{TacticsActionTypes.Phases[phase]}_ms", actor, item);
+            }
+        });
+
+        RunningAction released = running with
+        {
+            Durations = durations,
+            Holding = false,
+            Charge = charge,
+            HeldMs = heldMs,
+        };
+        state.Action = released;
+        _context.Emit(new ActionReleasedFact(Setup.Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, action.Name, heldMs, charge, NowMs));
+        Advance(actor, state);
+    }
+
+    internal void WithActionCharge(decimal charge, long heldMs, Action work)
+    {
+        decimal prevCharge = _state.ActiveActionCharge;
+        long prevHeld = _state.ActiveActionHeldMs;
+        _state.ActiveActionCharge = charge;
+        _state.ActiveActionHeldMs = heldMs;
+        try
+        {
+            work();
+        }
+        finally
+        {
+            _state.ActiveActionCharge = prevCharge;
+            _state.ActiveActionHeldMs = prevHeld;
+        }
+    }
+
     /// <summary>Ends <paramref name="state"/>'s current phase at <see cref="NowMs"/>: the next phase begins (paying the commit, running the effect), or the action ends.</summary>
     private void Advance(Actor actor, ActorState state)
     {
         RunningAction running = state.Action!;
+        if (running.Holding && running.Phase == 0)
+        {
+            CompleteHeldWindup(actor, state, running);
+            return;
+        }
+
         TimedAction action = ActionNamed(running.Action);
         if (running.Phase == 3)
         {
             state.Action = null;
             _context.Emit(new ActionDoneFact(Setup.Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, action.Name, NowMs));
             _context.Raise(Sdk.TacticsHooks.ActionCompleted, new Sdk.ActionCompletedRaised(Setup.Area.QualifiedId, actor.Body.Id, actor.Id, action.Id, "completed", null, NowMs));
-            FollowUp(actor, state, action, running);
+            WithActionCharge(running.Charge, running.HeldMs, () => FollowUp(actor, state, action, running));
             return;
         }
 
@@ -476,53 +567,56 @@ internal sealed partial class TacticalWorld
         state.Action = entered;
         EmitPhase(actor, action, entered);
         ItemCopy? item = used is int at && actor.Member is Character wielder ? wielder.Equipment.CopyAt(at) : null;
-        if (phase == 1)
+        WithActionCharge(entered.Charge, entered.HeldMs, () =>
         {
-            long cooldown = Milliseconds(action, "$.cooldown_ms", actor, item);
-            if (cooldown > 0)
+            if (phase == 1)
             {
-                state.Cooldowns[action.Id] = NowMs + cooldown;
-            }
-
-            long rest = Milliseconds(action, "$.actor_cooldown_ms", actor, item);
-            state.ReadyMs = Math.Max(state.ReadyMs, rest > 0 ? NowMs + rest : 0);
-            if (actor.Member is Character member)
-            {
-                _context.RunOperations(action.Definition, "$.commit", member, used);
-            }
-        }
-        else if (phase == 2)
-        {
-            if (actor.Member is Character member)
-            {
-                _context.RunOperations(action.Definition, "$.effect", member, used);
-            }
-
-            if (!Over && _bodies.ContainsKey(actor.Body.Id) && ReferenceEquals(state.Action, entered)
-                && action.Definition.Json.TryGetProperty("event", out _))
-            {
-                _context.RunChain((Definition)_context.Definitions.Reference(action.Definition, "$.event"));
-            }
-
-            if (action.Target is not null && !Over && _bodies.ContainsKey(actor.Body.Id) && ReferenceEquals(state.Action, entered))
-            {
-                Strike(actor, action, running);
-            }
-
-            if (!Over && _bodies.ContainsKey(actor.Body.Id) && ReferenceEquals(state.Action, entered))
-            {
-                FormationEffect(actor, action);
-            }
-
-            if (!Over && _bodies.ContainsKey(actor.Body.Id) && ReferenceEquals(state.Action, entered))
-            {
-                int noise = NoiseRadius(action, actor, item);
-                if (noise > 0)
+                long cooldown = Milliseconds(action, "$.cooldown_ms", actor, item);
+                if (cooldown > 0)
                 {
-                    EmitNoise(actor.Body, noise);
+                    state.Cooldowns[action.Id] = NowMs + cooldown;
+                }
+
+                long rest = Milliseconds(action, "$.actor_cooldown_ms", actor, item);
+                state.ReadyMs = Math.Max(state.ReadyMs, rest > 0 ? NowMs + rest : 0);
+                if (actor.Member is Character member)
+                {
+                    _context.RunOperations(action.Definition, "$.commit", member, used);
                 }
             }
-        }
+            else if (phase == 2)
+            {
+                if (actor.Member is Character member)
+                {
+                    _context.RunOperations(action.Definition, "$.effect", member, used);
+                }
+
+                if (!Over && _bodies.ContainsKey(actor.Body.Id) && ReferenceEquals(state.Action, entered)
+                    && action.Definition.Json.TryGetProperty("event", out _))
+                {
+                    _context.RunChain((Definition)_context.Definitions.Reference(action.Definition, "$.event"));
+                }
+
+                if (action.Target is not null && !Over && _bodies.ContainsKey(actor.Body.Id) && ReferenceEquals(state.Action, entered))
+                {
+                    Strike(actor, action, entered);
+                }
+
+                if (!Over && _bodies.ContainsKey(actor.Body.Id) && ReferenceEquals(state.Action, entered))
+                {
+                    FormationEffect(actor, action);
+                }
+
+                if (!Over && _bodies.ContainsKey(actor.Body.Id) && ReferenceEquals(state.Action, entered))
+                {
+                    int noise = NoiseRadius(action, actor, item);
+                    if (noise > 0)
+                    {
+                        EmitNoise(actor.Body, noise);
+                    }
+                }
+            }
+        });
     }
 
     /// <summary>Offers the follow-ups of a finished action that hold and are ready; the hooks choose one, which starts at once.</summary>

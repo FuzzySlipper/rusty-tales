@@ -21,6 +21,7 @@ internal static partial class TacticsCommands
         new BodyVerb("turn", "turn [body] <left|right|around>", "Starts a timed turn of a body."),
         new BodiesCommand(),
         new ActCommand(),
+        new ReleaseCommand(),
         new InterruptCommand(),
         new ReadyCommand(),
         new PacingCommand(),
@@ -216,6 +217,58 @@ internal static partial class TacticsCommands
                 world.Setup.Area.QualifiedId,
                 world.NowMs,
                 world.Bodies.Select(body => new BodiesFact.Entry(body.Id, world.PlacementOf(body).Name, body.Pose, body.Motion?.Kind, body.Destination, body.Motion?.EndMs)).ToList()));
+        }
+    }
+
+    /// <summary><c>release [actor|all]</c>: releases a held windup timed action.</summary>
+    private sealed class ReleaseCommand : Command<string?>
+    {
+        public override string Verb => "release";
+
+        public override IReadOnlyList<string> Syntax => ["release [actor|all]"];
+
+        public override string Description => "In a tactical area, releases an actor's held windup timed action (computing action.charge from time held and entering commit).";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string? payload)
+        {
+            payload = null;
+            if (words.Count is < 1 or > 2 || !words[0].Equals("release", StringComparison.OrdinalIgnoreCase) || !HasTactics(context))
+            {
+                return false;
+            }
+
+            payload = words.Count == 2 ? words[1] : null;
+            return true;
+        }
+
+        public override string? Refusal(DomainContext context, string? payload) => RealTimeRefusal(context);
+
+        public override void Run(DomainContext context, string? payload)
+        {
+            TacticalWorld world = World(context)!;
+            if (payload is not null && payload.Equals("all", StringComparison.OrdinalIgnoreCase))
+            {
+                int released = 0;
+                foreach (TacticalWorld.Actor actor in world.Bodies.Where(body => world.PlacementOf(body).Player).SelectMany(world.ActorsOf))
+                {
+                    if (world.ReleaseAction(actor) is null)
+                    {
+                        released++;
+                    }
+                }
+
+                if (released == 0)
+                {
+                    context.Emit(new RefusedFact("no one you order is holding a windup action."));
+                }
+
+                return;
+            }
+
+            if (world.Release(payload, ordered: true) is string why)
+            {
+                context.Emit(new RefusedFact(why));
+            }
         }
     }
 

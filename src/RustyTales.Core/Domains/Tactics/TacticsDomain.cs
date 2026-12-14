@@ -131,13 +131,25 @@ public sealed class TacticsDomain : ITalesDomain
         long? until = body.Motion?.EndMs;
         foreach (ActorState actor in body.Actors.Values)
         {
-            if (actor.Action is RunningAction running && (until is null || running.EndMs > until))
+            if (actor.Action is RunningAction running && running.EndMs < long.MaxValue && (until is null || running.EndMs > until))
             {
                 until = running.EndMs;
             }
         }
 
         return until;
+    }
+
+    /// <summary>Whether any actor in the current tactical area is holding a windup timed action waiting for <c>release</c>.</summary>
+    internal static bool HasHoldingActor(CampaignState state)
+    {
+        if (Find(state.Domains) is not TacticsState tactics
+            || !tactics.Areas.TryGetValue(state.Area.QualifiedId, out SortedDictionary<string, TacticalBody>? bodies))
+        {
+            return false;
+        }
+
+        return bodies.Values.Any(body => body.Actors.Values.Any(actor => actor.Action is { Holding: true, Phase: 0 }));
     }
 
     public void Register(DomainRegistration domain)
@@ -192,6 +204,7 @@ public sealed class TacticsDomain : ITalesDomain
         domain.Fact("body_blocked", "A body walking a route waits for a cell another body holds.");
         domain.Fact("bodies", "Where every body of the area stands, and what each is doing (the bodies command).");
         domain.Fact("action_phase", "An actor's timed action enters a phase (windup, commit, effect, recovery): start_ms and duration_ms in game milliseconds, and whether it is a follow-up.");
+        domain.Fact("action_released", "An actor released a held windup at at_ms with its held duration and charge fraction (0 to 1).");
         domain.Fact("action_done", "An actor's timed action finished its recovery at at_ms.");
         domain.Fact("act_skipped", "act <action> all passed over an actor that lists the action but couldn't start it, with the reason act would have refused it.");
         domain.Fact("action_interrupted", "An actor's timed action was cut short in a phase (cause: action, knockback, event, order, item, or down when its member fell); it has no further effect.");

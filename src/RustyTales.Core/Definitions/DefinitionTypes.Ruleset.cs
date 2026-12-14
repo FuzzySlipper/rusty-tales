@@ -368,6 +368,12 @@ public static partial class DefinitionTypes
             new("cost", new NumberKind(), true, "Price, at least 0, in the currency named by \"currency\". Shops charge this and buy back at the economy's sell_fraction of it."),
             new("currency", new ReferenceKind("currency"), true, "The currency in which this item's cost is paid."),
             new("weight", new NumberKind(), true, "Weight, in the ruleset's unit."),
+            new("container", new ObjectKind(
+            [
+                new("spaces", new IntegerKind(), true, "How many item slots this container holds (positive whole number)."),
+                new("max_weight", new NumberKind(), false, "Optional maximum total weight of items stored inside this container (>= 0; omit for no weight limit)."),
+                new("weight_multiplier", new NumberKind(), false, "Optional multiplier applied to the weight of items inside this container when computing carried weight (default 1.0; 0 for weightless bags)."),
+            ]), false, "Marks this item as a container (pouch, sack, backpack, chest) that can hold other items, including nested containers."),
             new("cursed", new BooleanKind(), false, "If true, copies start cursed: once equipped they cannot be unequipped, moved off a worn slot, sold or discarded until uncursed."),
             new("charges", new IntegerKind(), false, "Optional positive number of uses before the copy is consumed or decays into decay_to."),
             new("decay_chance", new NumberKind(), false, "Optional probability from 0 to 1 rolled on each use; when it triggers, the copy is consumed or replaced by decay_to."),

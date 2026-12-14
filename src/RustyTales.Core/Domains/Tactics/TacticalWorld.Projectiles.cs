@@ -44,6 +44,8 @@ internal sealed partial class TacticalWorld
             Walled = walled,
             CellMs = cellMs,
             StartMs = NowMs,
+            Charge = _state.ActiveActionCharge,
+            HeldMs = _state.ActiveActionHeldMs,
         };
         (int toX, int toY) = path.Count == 0 ? from : path[^1];
         _context.Emit(new ProjectileMotionFact(Area.QualifiedId, shot.Id, shot.Body, shot.Actor, shot.Source, from.X, from.Y, toX, toY, cellMs, shot.StartMs, shot.EndMs - shot.StartMs));
@@ -108,7 +110,7 @@ internal sealed partial class TacticalWorld
                 ? ActorsOf(shooter).FirstOrDefault(actor => actor.Id == shot.Actor)
                 : null;
             (int X, int Y) entered = shot.Next >= 2 ? shot.Path[shot.Next - 2] : (shot.FromX, shot.FromY);
-            Hit(struck, source, by, shot.Id, BlowFrom(by, entered));
+            WithActionCharge(shot.Charge, shot.HeldMs, () => Hit(struck, source, by, shot.Id, BlowFrom(by, entered)));
             return;
         }
 

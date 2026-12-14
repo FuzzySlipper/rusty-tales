@@ -13,7 +13,7 @@ public static class TacticsActionTypes
     /// <summary>The four phases of every timed action, in order.</summary>
     public static IReadOnlyList<string> Phases { get; } = ["windup", "commit", "effect", "recovery"];
 
-    private const Roots Reads = Roots.Self | Roots.Item | Roots.Campaign | Roots.Area;
+    private const Roots Reads = Roots.Self | Roots.Item | Roots.Campaign | Roots.Area | Roots.Action;
 
     private static readonly string[] Operations = ["damage", "heal", "apply_condition", "remove_condition", "set_item_state", "alter_stat", "check", "if"];
 
@@ -27,7 +27,10 @@ public static class TacticsActionTypes
             new("uses", new TextKind(), false, "An item tag: a party member acts with its first equipped item carrying the tag (item in its expressions and operations) and can't start the action without one. Bodies that aren't the party can't take such an action."),
             new("requires", new ExpressionKind(ExprType.Boolean, Reads), false, "Whether the actor may start it now, for example \"item.state.loaded\"; checked when it starts."),
             new("unready", new TextKind(), false, "Why it can't start when requires doesn't hold, as a clause after \"<actor> can't <action>:\" (default \"not ready\")."),
-            new("windup_ms", Duration, false, "How long it takes to prepare (default 0)."),
+            new("windup_ms", Duration, false, "How long it takes to prepare (default 0). With hold_windup: true, serves as the default full_charge_ms when full_charge_ms is omitted."),
+            new("hold_windup", new BooleanKind(), false, "If true, windup stays held until the actor releases it (`release [actor]`) or max_hold_ms elapses, exposing action.charge (0..1) and action.held_ms in downstream expressions and operations."),
+            new("full_charge_ms", Duration, false, "With hold_windup: true, milliseconds held in windup to reach full charge (action.charge == 1; defaults to windup_ms when > 0, else 1000)."),
+            new("max_hold_ms", Duration, false, "With hold_windup: true, optional maximum milliseconds before the held windup auto-releases (0 or omitted: hold indefinitely until released)."),
             new("commit_ms", Duration, false, "How long its commit lasts (default 0)."),
             new("effect_ms", Duration, false, "How long its effect lasts (default 0)."),
             new("recovery_ms", Duration, false, "How long the actor recovers afterwards (default 0)."),
@@ -79,7 +82,8 @@ public sealed record TimedAction(
     IReadOnlyList<string> Interrupts,
     IReadOnlyList<TimedAction.FollowUp> FollowUps,
     bool RunsOperations,
-    TargetShape? Target)
+    TargetShape? Target,
+    bool HoldWindup = false)
 {
     /// <summary>A follow-up: the action, and its index in follow_ups (for its <c>when</c>).</summary>
     public sealed record FollowUp(Definition Action, int Index, bool HasWhen);
@@ -120,7 +124,8 @@ public sealed record TimedAction(
             interrupts,
             followUps,
             json.TryGetProperty("commit", out _) || json.TryGetProperty("effect", out _),
-            TargetShape.Of(definition));
+            TargetShape.Of(definition),
+            json.TryGetProperty("hold_windup", out JsonElement holdEl) && holdEl.GetBoolean());
     }
 
     /// <summary>The actions <paramref name="body"/> lists, read.</summary>

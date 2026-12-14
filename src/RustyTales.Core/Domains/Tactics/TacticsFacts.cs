@@ -147,6 +147,26 @@ public sealed record ActionPhaseFact(string Area, string Body, string Actor, str
         : $"{Name}'s {ActionName}: {Phase} ({StartMs}-{StartMs + DurationMs} ms).";
 }
 
+/// <summary>An actor released a held windup action at <c>AtMs</c>, finalizing its charge fraction (0 to 1).</summary>
+public sealed record ActionReleasedFact(string Area, string Body, string Actor, string Name, string Action, string ActionName, long HeldMs, decimal Charge, long AtMs) : PlayFact
+{
+    public override string Kind => "action_released";
+
+    public override (string Key, object Value)? Details => ("released", new
+    {
+        area = Area,
+        body = Body,
+        actor = Actor,
+        name = Name,
+        action = Action,
+        held_ms = HeldMs,
+        charge = Charge,
+        at_ms = AtMs,
+    });
+
+    public override string Describe() => $"{Name} releases {ActionName} at {AtMs} ms (held {HeldMs} ms, charge {Math.Round(Charge * 100m, 0)}%).";
+}
+
 /// <summary>An actor's action finished its recovery at <c>AtMs</c>.</summary>
 public sealed record ActionDoneFact(string Area, string Body, string Actor, string Name, string Action, string ActionName, long AtMs) : PlayFact
 {

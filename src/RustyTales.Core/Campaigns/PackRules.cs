@@ -11,7 +11,7 @@ namespace RustyTales.Core.Campaigns;
 /// "inventory"): one shared pack or one each, and how many grid spaces a pack
 /// has, in rows of <see cref="Columns"/>.
 /// </summary>
-public sealed record PackRules(bool Shared, int Spaces, int Columns)
+public sealed record PackRules(bool Shared, int Spaces, int Columns, bool HasMaxWeight = false)
 {
     public const int DefaultSpaces = 24;
     public const int DefaultColumns = 6;
@@ -157,7 +157,50 @@ public sealed record PackRules(bool Shared, int Spaces, int Columns)
         return new PackRules(
             !inventory.TryGetProperty("shared", out JsonElement shared) || shared.GetBoolean(),
             inventory.TryGetProperty("spaces", out JsonElement spaces) ? spaces.GetInt32() : DefaultSpaces,
-            inventory.TryGetProperty("columns", out JsonElement columns) ? columns.GetInt32() : DefaultColumns);
+            inventory.TryGetProperty("columns", out JsonElement columns) ? columns.GetInt32() : DefaultColumns,
+            inventory.TryGetProperty("max_weight", out _));
+    }
+
+    /// <summary>Evaluates the optional <c>campaign.inventory.max_weight</c> capacity for <paramref name="member"/> (or shared pack), returning null when unbounded.</summary>
+    public decimal? MaxWeightFor(CampaignRunner runner, Character? member)
+    {
+        if (!HasMaxWeight)
+        {
+            return null;
+        }
+
+        Rules.Creature? self = member?.ToCreature() ?? (runner.State.Party.Count > 0 ? runner.State.Party[0].ToCreature() : null);
+        Rules.Scope scope = runner.Operations.Scope(self);
+        return Math.Max(0m, new Rules.Evaluator(runner.Rules, null).Evaluate(runner.Rules.Expression(runner.State.Campaign, "$.inventory.max_weight"), scope).Number);
+    }
+
+    /// <summary>Total carried weight counted against <see cref="MaxWeightFor"/> for <paramref name="member"/> (or the shared pack).</summary>
+    public decimal CurrentWeight(CampaignState state, Character? member)
+    {
+        if (Shared || member is null)
+        {
+            return state.Inventory.Copies.Sum(copy => copy.TotalWeight);
+        }
+
+        return member.Pack.Copies.Sum(copy => copy.TotalWeight) + member.Equipment.Copies.Sum(copy => copy.TotalWeight);
+    }
+
+    /// <summary>Returns a refusal message when adding <paramref name="addedWeight"/> would exceed <c>campaign.inventory.max_weight</c>, or null if allowed.</summary>
+    public string? WeightRefusal(CampaignRunner runner, Character? member, decimal addedWeight)
+    {
+        if (addedWeight <= 0m || MaxWeightFor(runner, member) is not decimal limit)
+        {
+            return null;
+        }
+
+        decimal current = CurrentWeight(runner.State, member);
+        if (current + addedWeight <= limit)
+        {
+            return null;
+        }
+
+        string owner = Shared || member is null ? "the party pack" : member.Name;
+        return $"{owner} cannot carry that much weight ({current + addedWeight:0.##} > max {limit:0.##}).";
     }
 
     /// <summary>

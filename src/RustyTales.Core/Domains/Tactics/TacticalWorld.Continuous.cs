@@ -356,6 +356,8 @@ internal sealed partial class TacticalWorld
             TraveledDistance = 0,
             SplashRadius = shape.Radius,
             LastStepMs = NowMs,
+            Charge = _state.ActiveActionCharge,
+            HeldMs = _state.ActiveActionHeldMs,
         };
 
         int endX = (int)Math.Floor(start.X + (dx * maxDist));
@@ -439,14 +441,17 @@ internal sealed partial class TacticalWorld
                     ? ActorsOf(shooter).FirstOrDefault(a => a.Id == shot.Actor)
                     : null;
 
-                if (shot.SplashRadius > 0)
+                WithActionCharge(shot.Charge, shot.HeldMs, () =>
                 {
-                    ApplySplashHit(impactPoint, shot.SplashRadius, shot.Body, source, by, shot.Id);
-                }
-                else
-                {
-                    Hit(struck, source, by, shot.Id, BlowFrom(by, (shot.FromX, shot.FromY)));
-                }
+                    if (shot.SplashRadius > 0)
+                    {
+                        ApplySplashHit(impactPoint, shot.SplashRadius, shot.Body, source, by, shot.Id);
+                    }
+                    else
+                    {
+                        Hit(struck, source, by, shot.Id, BlowFrom(by, (shot.FromX, shot.FromY)));
+                    }
+                });
 
                 continue;
             }
@@ -467,7 +472,7 @@ internal sealed partial class TacticalWorld
                     Actor? by = shot.Body is string bId && Body(bId) is TacticalBody shooter
                         ? ActorsOf(shooter).FirstOrDefault(a => a.Id == shot.Actor)
                         : null;
-                    ApplySplashHit(endPoint, shot.SplashRadius, shot.Body, source, by, shot.Id);
+                    WithActionCharge(shot.Charge, shot.HeldMs, () => ApplySplashHit(endPoint, shot.SplashRadius, shot.Body, source, by, shot.Id));
                 }
                 else
                 {

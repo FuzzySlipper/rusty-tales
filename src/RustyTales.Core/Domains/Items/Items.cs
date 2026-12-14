@@ -58,8 +58,8 @@ public sealed class Items(CampaignRunner runner)
     }
 
     /// <summary>
-    /// Every carried copy, in the order items are offered or removed: the
-    /// shared pack, then each member's own pack and equipment. Taking one
+    /// Every carried copy (including items inside nested containers), in the order items are offered
+    /// or removed: the shared pack, then each member's own pack and equipment. Taking one
     /// changes the places after it, so look again after each take.
     /// </summary>
     internal IEnumerable<Held> Holdings()
@@ -69,12 +69,15 @@ public sealed class Items(CampaignRunner runner)
             if (State.Inventory.CopyAt(cell) is ItemCopy copy)
             {
                 int taken = cell;
-                yield return new Held(
+                foreach (Held held in YieldRecursive(
                     copy,
                     null,
                     false,
                     () => State.Inventory.RemoveAt(taken),
-                    updated => State.Inventory.Put(taken, updated));
+                    updated => State.Inventory.Put(taken, updated)))
+                {
+                    yield return held;
+                }
             }
         }
 
@@ -85,24 +88,57 @@ public sealed class Items(CampaignRunner runner)
                 if (character.Pack.CopyAt(cell) is ItemCopy copy)
                 {
                     int taken = cell;
-                    yield return new Held(
+                    foreach (Held held in YieldRecursive(
                         copy,
                         character.Name,
                         false,
                         () => character.Pack.RemoveAt(taken),
-                        updated => character.Pack.Put(taken, updated));
+                        updated => character.Pack.Put(taken, updated)))
+                    {
+                        yield return held;
+                    }
                 }
             }
 
             for (int index = 0; index < character.Equipment.Count; index++)
             {
                 int taken = index;
-                yield return new Held(
+                foreach (Held held in YieldRecursive(
                     character.Equipment.CopyAt(index),
                     character.Name,
                     true,
                     () => character.Equipment.RemoveAt(taken),
-                    updated => character.Equipment.SetCopy(taken, updated));
+                    updated => character.Equipment.SetCopy(taken, updated)))
+                {
+                    yield return held;
+                }
+            }
+        }
+    }
+
+    private static IEnumerable<Held> YieldRecursive(
+        ItemCopy copy,
+        string? holder,
+        bool isEquipped,
+        Action take,
+        Action<ItemCopy> replace)
+    {
+        yield return new Held(copy, holder, isEquipped, take, replace);
+        for (int i = 0; i < copy.Contents.Count; i++)
+        {
+            if (copy.Contents[i] is ItemCopy child)
+            {
+                int slot = i;
+                ItemCopy parent = copy;
+                foreach (Held nested in YieldRecursive(
+                    child,
+                    holder,
+                    isEquipped,
+                    () => replace(parent.PutInContainer(slot, null)),
+                    updatedChild => replace(parent.PutInContainer(slot, updatedChild))))
+                {
+                    yield return nested;
+                }
             }
         }
     }

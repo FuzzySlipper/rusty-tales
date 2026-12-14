@@ -19,6 +19,9 @@ public sealed class EquipmentDomain : ITalesDomain
         domain.Command(new EquipCommand(equip: true));
         domain.Command(new EquipCommand(equip: false));
         domain.Command(new MoveCommand());
+        domain.Command(new StowCommand());
+        domain.Command(new UnpackCommand());
+        domain.Command(new ContentsCommand());
         domain.Command(new DiscardCommand());
         domain.Command(new IdentifyCommand());
         domain.Command(new UseCommand());
@@ -103,6 +106,81 @@ public sealed class EquipmentDomain : ITalesDomain
         {
             CampaignContext campaign = CampaignContext.Of(context);
             campaign.Runner.Equipment.MoveItem(payload!.Value.From, payload.Value.To, campaign.FactSink);
+        }
+    }
+
+    private sealed class StowCommand : Command<(string From, string Container)>
+    {
+        public override string Verb => "stow";
+
+        public override IReadOnlyList<string> Syntax => ["stow <from> <container>"];
+
+        public override string Description => "Stows an item from a pack or container cell inside a container (supports nested paths like pack/1:1).";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string From, string Container) payload)
+        {
+            payload = default;
+            if (words.Count != 3 || !words[0].Equals("stow", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            payload = (words[1], words[2]);
+            return true;
+        }
+
+        public override void Run(DomainContext context, (string From, string Container) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Equipment.StowInContainer(payload.From, payload.Container, campaign.FactSink);
+        }
+    }
+
+    private sealed class UnpackCommand : Command<(string Container, int Slot, string? To)>
+    {
+        public override string Verb => "unpack";
+
+        public override IReadOnlyList<string> Syntax => ["unpack <container> <slot> [to]"];
+
+        public override string Description => "Takes an item out of a container slot (1-based) into a pack cell or the pack's first free space.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string Container, int Slot, string? To) payload)
+        {
+            payload = default;
+            if (words.Count is < 3 or > 4 || !words[0].Equals("unpack", StringComparison.OrdinalIgnoreCase) || !int.TryParse(words[2], out int slot))
+            {
+                return false;
+            }
+
+            payload = (words[1], slot, words.Count == 4 ? words[3] : null);
+            return true;
+        }
+
+        public override void Run(DomainContext context, (string Container, int Slot, string? To) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Equipment.UnpackFromContainer(payload.Container, payload.Slot, payload.To, campaign.FactSink);
+        }
+    }
+
+    private sealed class ContentsCommand : Command<string>
+    {
+        public override string Verb => "contents";
+
+        public override IReadOnlyList<string> Syntax => ["contents <container>"];
+
+        public override string Description => "Lists the items, nested containers and weight inside a container.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string payload)
+        {
+            payload = words.Count == 2 ? words[1] : "";
+            return words.Count == 2 && words[0].Equals("contents", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public override void Run(DomainContext context, string payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Equipment.ShowContents(payload, campaign.FactSink);
         }
     }
 

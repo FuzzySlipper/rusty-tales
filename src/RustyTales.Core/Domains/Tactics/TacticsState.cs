@@ -31,14 +31,30 @@ public sealed record BodyMotion(string Kind, int X, int Y, Facing Facing, IReadO
 /// </summary>
 /// <param name="Item">The item copy it uses, or null.</param>
 /// <param name="FollowUp">Whether the actor started it on its own after another action.</param>
-public sealed record RunningAction(string Action, int Phase, long PhaseStartMs, IReadOnlyList<long> Durations, ItemBinding? Item, bool FollowUp, string? Target = null)
+public sealed record RunningAction(
+    string Action,
+    int Phase,
+    long PhaseStartMs,
+    IReadOnlyList<long> Durations,
+    ItemBinding? Item,
+    bool FollowUp,
+    string? Target = null,
+    bool Holding = false,
+    long FullChargeMs = 0,
+    long MaxHoldMs = 0,
+    decimal Charge = 0m,
+    long HeldMs = 0)
 {
     public string PhaseName => TacticsActionTypes.Phases[Phase];
 
-    public long PhaseEndMs => PhaseStartMs + Durations[Phase];
+    public long PhaseEndMs => Holding && Phase == 0
+        ? (MaxHoldMs > 0 ? PhaseStartMs + MaxHoldMs : long.MaxValue)
+        : PhaseStartMs + Durations[Phase];
 
     /// <summary>When the whole action ends, if nothing cuts it short.</summary>
-    public long EndMs => PhaseStartMs + Durations.Skip(Phase).Sum();
+    public long EndMs => Holding && Phase == 0
+        ? (MaxHoldMs > 0 ? PhaseStartMs + MaxHoldMs + Durations.Skip(1).Sum() : long.MaxValue)
+        : PhaseStartMs + Durations.Skip(Phase).Sum();
 }
 
 /// <summary>
@@ -465,6 +481,31 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
                     writer.WriteString("target", target);
                 }
 
+                if (action.Holding)
+                {
+                    writer.WriteBoolean("holding", true);
+                }
+
+                if (action.FullChargeMs > 0)
+                {
+                    writer.WriteNumber("full_charge_ms", action.FullChargeMs);
+                }
+
+                if (action.MaxHoldMs > 0)
+                {
+                    writer.WriteNumber("max_hold_ms", action.MaxHoldMs);
+                }
+
+                if (action.Charge != 0m)
+                {
+                    writer.WriteNumber("charge", action.Charge);
+                }
+
+                if (action.HeldMs > 0)
+                {
+                    writer.WriteNumber("held_ms", action.HeldMs);
+                }
+
                 writer.WriteEndObject();
             }
 
@@ -581,7 +622,12 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
 
         bool followUp = json.TryGetProperty("follow_up", out JsonElement followEl) && followEl.ValueKind == JsonValueKind.True;
         string? target = json.TryGetProperty("target", out JsonElement targetEl) && targetEl.ValueKind == JsonValueKind.String ? targetEl.GetString() : null;
-        return new RunningAction(id, phaseIndex, start, durations, slot is int saved ? ItemBinding.Saved(saved) : null, followUp, target);
+        bool holding = json.TryGetProperty("holding", out JsonElement holdEl) && holdEl.ValueKind == JsonValueKind.True;
+        long fullChargeMs = json.TryGetProperty("full_charge_ms", out JsonElement fullEl) && fullEl.TryGetInt64(out long fc) && fc >= 0 ? fc : 0;
+        long maxHoldMs = json.TryGetProperty("max_hold_ms", out JsonElement maxEl) && maxEl.TryGetInt64(out long mh) && mh >= 0 ? mh : 0;
+        decimal charge = json.TryGetProperty("charge", out JsonElement chEl) && chEl.TryGetDecimal(out decimal ch) ? Math.Clamp(ch, 0m, 1m) : 0m;
+        long heldMs = json.TryGetProperty("held_ms", out JsonElement heldEl) && heldEl.TryGetInt64(out long hm) && hm >= 0 ? hm : 0;
+        return new RunningAction(id, phaseIndex, start, durations, slot is int saved ? ItemBinding.Saved(saved) : null, followUp, target, holding, fullChargeMs, maxHoldMs, charge, heldMs);
     }
 
     private static void WriteCell(Utf8JsonWriter writer, string name, int x, int y)

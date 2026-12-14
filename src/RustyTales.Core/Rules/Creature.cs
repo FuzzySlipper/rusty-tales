@@ -71,8 +71,8 @@ public sealed class Creature
     /// <summary>Total weight of unequipped pack items carried by this creature (0 for monsters or empty packs); read as self.pack_weight.</summary>
     public decimal PackWeight { get; set; }
 
-    /// <summary>Total weight of equipped items on this creature; read as self.equipped_weight.</summary>
-    public decimal EquippedWeight => Equipment.Copies.Sum(copy => WeightOf(copy.Item));
+    /// <summary>Total weight of equipped items (including container contents) on this creature; read as self.equipped_weight.</summary>
+    public decimal EquippedWeight => Equipment.Copies.Sum(copy => copy.TotalWeight);
 
     /// <summary>Total carried weight (equipped + pack); read as self.carried_weight.</summary>
     public decimal CarriedWeight => EquippedWeight + PackWeight;

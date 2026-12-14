@@ -508,7 +508,9 @@ public static class CharacterFile
     /// </summary>
     internal static void WriteItemCopy(Utf8JsonWriter writer, ItemCopy copy)
     {
-        if (ItemStates.Changed(copy) is not Dictionary<string, JsonElement> changed)
+        Dictionary<string, JsonElement>? changed = ItemStates.Changed(copy);
+        bool hasContents = copy.Contents.Count > 0;
+        if (changed is null && !hasContents)
         {
             writer.WriteStringValue(copy.Item.QualifiedId);
             return;
@@ -516,27 +518,50 @@ public static class CharacterFile
 
         writer.WriteStartObject();
         writer.WriteString("item", copy.Item.QualifiedId);
-        writer.WriteStartObject("state");
-        foreach ((string key, Value value) in copy.State)
+        if (changed is not null)
         {
-            if (changed.ContainsKey(key))
+            writer.WriteStartObject("state");
+            foreach ((string key, Value value) in copy.State)
             {
-                ItemStates.WriteValue(writer, key, value);
+                if (changed.ContainsKey(key))
+                {
+                    ItemStates.WriteValue(writer, key, value);
+                }
             }
+
+            writer.WriteEndObject();
+        }
+
+        if (hasContents)
+        {
+            writer.WriteStartArray("contents");
+            foreach (ItemCopy? child in copy.Contents)
+            {
+                if (child is null)
+                {
+                    writer.WriteNullValue();
+                }
+                else
+                {
+                    WriteItemCopy(writer, child);
+                }
+            }
+
+            writer.WriteEndArray();
         }
 
         writer.WriteEndObject();
-        writer.WriteEndObject();
     }
 
-    /// <summary>Reads an item entry: an item ID, or <c>{ "item": id, "state": { key: value } }</c> for a copy not in its start state.</summary>
+    /// <summary>Reads an item entry: an item ID, or <c>{ "item": id, "state"?: { key: value }, "contents"?: [ ... ] }</c> for a copy not in its start state or holding nested items.</summary>
     /// <param name="gone">Where an item the modules no longer have is reported, when that drops the copy rather than refusing; <paramref name="error"/> when null.</param>
     internal static ItemCopy? ReadItemCopy(
         JsonElement entry,
         string at,
         RuleSet rules,
         Action<string, string> error,
-        Action<string, string>? gone = null)
+        Action<string, string>? gone = null,
+        int depth = 0)
     {
         if (entry.ValueKind == JsonValueKind.String)
         {
@@ -552,15 +577,15 @@ public static class CharacterFile
 
         if (entry.ValueKind != JsonValueKind.Object)
         {
-            error(at, "Expected an item ID or { \"item\", \"state\"? } object.");
+            error(at, "Expected an item ID or { \"item\", \"state\"?, \"contents\"? } object.");
             return null;
         }
 
         foreach (JsonProperty property in entry.EnumerateObject())
         {
-            if (property.Name is not ("item" or "state"))
+            if (property.Name is not ("item" or "state" or "contents"))
             {
-                error($"{at}.{property.Name}", $"'{property.Name}' is not an item entry field. Fields: item, state.");
+                error($"{at}.{property.Name}", $"'{property.Name}' is not an item entry field. Fields: item, state, contents.");
             }
         }
 
@@ -577,22 +602,59 @@ public static class CharacterFile
             return null;
         }
 
+        ItemCopy copy;
         if (!entry.TryGetProperty("state", out JsonElement state))
         {
-            return ItemCopy.Default(item);
+            copy = ItemCopy.Default(item);
         }
-
-        if (state.ValueKind != JsonValueKind.Object)
+        else if (state.ValueKind != JsonValueKind.Object)
         {
             error($"{at}.state", "\"state\" must be an object mapping the item's state keys to values.");
-            return ItemCopy.Default(item);
+            copy = ItemCopy.Default(item);
+        }
+        else
+        {
+            copy = ItemStates.Read(
+                item,
+                state.EnumerateObject().Select(property => new KeyValuePair<string, JsonElement>(property.Name, property.Value)),
+                $"{at}.state",
+                error);
         }
 
-        return ItemStates.Read(
-            item,
-            state.EnumerateObject().Select(property => new KeyValuePair<string, JsonElement>(property.Name, property.Value)),
-            $"{at}.state",
-            error);
+        if (entry.TryGetProperty("contents", out JsonElement contentsEl))
+        {
+            if (depth >= ItemCopy.MaxNestingDepth)
+            {
+                error($"{at}.contents", $"Container nesting exceeds maximum depth ({ItemCopy.MaxNestingDepth}).");
+                return copy;
+            }
+
+            if (contentsEl.ValueKind != JsonValueKind.Array)
+            {
+                error($"{at}.contents", "\"contents\" must be an array of item entries or null.");
+                return copy;
+            }
+
+            List<ItemCopy?> children = [];
+            int index = 0;
+            foreach (JsonElement childEl in contentsEl.EnumerateArray())
+            {
+                if (childEl.ValueKind == JsonValueKind.Null)
+                {
+                    children.Add(null);
+                }
+                else
+                {
+                    children.Add(ReadItemCopy(childEl, $"{at}.contents[{index}]", rules, error, gone, depth + 1));
+                }
+
+                index++;
+            }
+
+            copy = copy.WithContents(children);
+        }
+
+        return copy;
     }
 
     private static void WriteReferences(Utf8JsonWriter writer, string name, IEnumerable<Definition> definitions)

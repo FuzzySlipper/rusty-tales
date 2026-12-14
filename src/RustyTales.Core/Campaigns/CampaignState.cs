@@ -104,8 +104,10 @@ public sealed class CampaignState
     /// <summary>All items currently owned by the party: in packs and equipped.</summary>
     public IEnumerable<Definition> CarriedItems => CarriedCopies.Select(copy => copy.Item);
 
-    /// <summary>Every item copy the party carries: the shared inventory, then each member's pack and equipment.</summary>
-    public IEnumerable<ItemCopy> CarriedCopies => Inventory.Copies.Concat(Party.SelectMany(character => character.Pack.Copies.Concat(character.Equipment.Copies)));
+    /// <summary>Every item copy the party carries (including items inside nested containers): the shared inventory, then each member's pack and equipment.</summary>
+    public IEnumerable<ItemCopy> CarriedCopies => Inventory.Copies
+        .Concat(Party.SelectMany(character => character.Pack.Copies.Concat(character.Equipment.Copies)))
+        .SelectMany(copy => copy.AllCopiesRecursive());
 
     /// <summary>The variables' values (<see cref="RustyTales.Core.Domains.VariablesDomain"/>); unsaved values without that domain.</summary>
     public RustyTales.Core.Domains.VariableValues Values => RustyTales.Core.Domains.VariablesDomain.Find(Domains) ?? _noValues;

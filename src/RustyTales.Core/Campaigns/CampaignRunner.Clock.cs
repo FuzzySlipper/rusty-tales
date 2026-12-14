@@ -386,13 +386,17 @@ public sealed partial class CampaignRunner
                 if (words.Length == 1)
                 {
                     _held.Clear();
+                    return Domains.Tactics.TacticsDomain.HasHoldingActor(_state) ? null : [];
                 }
                 else
                 {
-                    _held.Remove(words[1].ToLowerInvariant());
-                }
+                    if (_held.Remove(words[1].ToLowerInvariant()))
+                    {
+                        return [];
+                    }
 
-                return [];
+                    return Domains.Tactics.TacticsDomain.HasHoldingActor(_state) ? null : [];
+                }
             default:
                 return null;
         }
