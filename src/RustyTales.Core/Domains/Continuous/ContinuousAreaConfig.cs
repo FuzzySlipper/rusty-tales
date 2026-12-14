@@ -29,7 +29,9 @@ public sealed record ContinuousSurfaceRule(
     double JumpScale,
     string? OnEnterEventPath,
     SpatialVec3? Min,
-    SpatialVec3? Max);
+    SpatialVec3? Max,
+    string? OnStayEventPath = null,
+    int StayIntervalMs = 1000);
 
 /// <summary>Inline solid axis-aligned 3D box in a continuous area's geometry block.</summary>
 public sealed record ContinuousBox(
@@ -177,7 +179,9 @@ public sealed record ContinuousAreaConfig(
                     JumpScale: DoubleOr(sEl, "jump_scale", 1.0),
                     OnEnterEventPath: sEl.TryGetProperty("on_enter", out _) ? $"$.continuous.surfaces[{idx}].on_enter" : null,
                     Min: sEl.TryGetProperty("min", out JsonElement sMin) ? ReadVec3(sMin) : null,
-                    Max: sEl.TryGetProperty("max", out JsonElement sMax) ? ReadVec3(sMax) : null));
+                    Max: sEl.TryGetProperty("max", out JsonElement sMax) ? ReadVec3(sMax) : null,
+                    OnStayEventPath: sEl.TryGetProperty("on_stay", out _) ? $"$.continuous.surfaces[{idx}].on_stay" : null,
+                    StayIntervalMs: sEl.TryGetProperty("stay_interval_ms", out JsonElement stayEl) ? Math.Max(1, stayEl.GetInt32()) : 1000));
                 idx++;
             }
         }

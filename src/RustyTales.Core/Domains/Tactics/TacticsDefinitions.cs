@@ -83,6 +83,7 @@ public static class TacticsTypes
                 new("duration_ms", new IntegerKind(), false, "Optional duration in game milliseconds before the pain condition expires."),
             ]), false, "Optional damage-triggered pain/stagger rule evaluated when a member of this body takes damage and survives."),
             new("on_damaged", new ReferenceKind("event"), false, "Optional event run when a member of this body takes damage and survives (with target naming this body)."),
+            new("drop_pickups", new BooleanKind(), false, "In continuous 3D areas: when true and corpse_ttl_ms is 0, spawns defeated monster loot items as walk-over ground pickups at the defeated body's world position."),
         ],
         """{ "type": "body", "id": "skeleton", "name": "Skeleton", "faction": "dead", "step_ms": 600, "turn_ms": 300 }""");
 
@@ -260,7 +261,8 @@ public sealed record BodyPlacement(
     double AggroRadius = 0,
     string? ActorId = null,
     BodyPainRule? Pain = null,
-    IDefinition? OnDamaged = null)
+    IDefinition? OnDamaged = null,
+    bool DropPickups = false)
 {
     /// <summary>The members a body that isn't the party names; none for the party body and for a body that acts as itself.</summary>
     public IReadOnlyList<MemberPlacement> Members { get; } = Members ?? [];
@@ -450,7 +452,8 @@ public sealed class TacticsArea
                 AggroRadius: body.Json.TryGetProperty("aggro_radius", out JsonElement agEl) ? agEl.GetDouble() : 0,
                 ActorId: entry.TryGetProperty("actor", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.String ? actEl.GetString() : null,
                 Pain: pain,
-                OnDamaged: onDamaged));
+                OnDamaged: onDamaged,
+                DropPickups: body.Json.TryGetProperty("drop_pickups", out JsonElement dpEl) && dpEl.GetBoolean()));
             index++;
         }
 

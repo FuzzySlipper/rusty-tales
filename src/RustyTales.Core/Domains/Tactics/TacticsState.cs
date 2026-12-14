@@ -243,6 +243,18 @@ public sealed partial class TacticsState
     /// <summary>The clock step (<see cref="Kernel.Clock.KernelClock.Step"/>) <see cref="NowMs"/> was set in; not saved.</summary>
     internal long NowStep { get; set; } = -1;
 
+    /// <summary>Transient world center &amp; body ID of the most recently defeated body (used as default origin for on_defeat blast events).</summary>
+    internal SpatialVec3? LastDefeatedPos { get; set; }
+
+    internal string? LastDefeatedBodyId { get; set; }
+
+    /// <summary>Transient FIFO blast chain queue and deduplication set preventing double-detonation or recursion overflow.</summary>
+    internal Queue<(Definitions.Definition Event, SpatialVec3 Origin, string? SourceBodyId)> PendingBlasts { get; } = new();
+
+    internal HashSet<string> DetonatedBlastBodies { get; } = new(StringComparer.Ordinal);
+
+    internal bool RunningBlastQueue { get; set; }
+
     /// <summary>
     /// The game time for something that happens outside the domain's own work (an event,
     /// a command): the time the domain is working at when it was set in this clock step

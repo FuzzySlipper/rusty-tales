@@ -31,6 +31,9 @@ public sealed class ContinuousPoseState
 
     public string? SurfaceId { get; set; }
 
+    /// <summary>Accumulated elapsed ms spent on periodic <c>on_stay</c> surfaces, keyed by surface ID (persisted).</summary>
+    public Dictionary<string, long> SurfaceStayElapsedMs { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Transient runtime solver continuation carried across fixed steps (not saved).</summary>
     public SpatialContinuation Continuation { get; set; }
 
@@ -64,6 +67,7 @@ public sealed class ContinuousPoseState
         Pitch = pose.Pitch;
         Flying = false;
         SurfaceId = null;
+        SurfaceStayElapsedMs.Clear();
         Continuation = default;
         PendingLeapScale = null;
         Leaping = false;
@@ -77,6 +81,7 @@ public sealed class ContinuousPoseState
         Area = null;
         Flying = false;
         SurfaceId = null;
+        SurfaceStayElapsedMs.Clear();
         Continuation = default;
         PendingLeapScale = null;
         Leaping = false;
@@ -91,7 +96,7 @@ public sealed class ContinuousPoseState
 /// </summary>
 public sealed class ContinuousPositionSection : StateSection<ContinuousPoseState>
 {
-    private static readonly string[] Fields = ["area", "x", "y", "z", "yaw", "pitch", "flying", "surface"];
+    private static readonly string[] Fields = ["area", "x", "y", "z", "yaw", "pitch", "flying", "surface", "surface_stay_ms"];
 
     public override string Id => "continuous_position";
 
@@ -120,6 +125,20 @@ public sealed class ContinuousPositionSection : StateSection<ContinuousPoseState
         if (!string.IsNullOrEmpty(state.SurfaceId))
         {
             writer.WriteString("surface", state.SurfaceId);
+        }
+
+        if (state.SurfaceStayElapsedMs.Count > 0)
+        {
+            writer.WriteStartObject("surface_stay_ms");
+            foreach ((string surfId, long elapsed) in state.SurfaceStayElapsedMs.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            {
+                if (elapsed > 0)
+                {
+                    writer.WriteNumber(surfId, elapsed);
+                }
+            }
+
+            writer.WriteEndObject();
         }
     }
 
@@ -176,6 +195,17 @@ public sealed class ContinuousPositionSection : StateSection<ContinuousPoseState
         state.SurfaceId = json.TryGetProperty("surface", out JsonElement surfEl) && surfEl.ValueKind == JsonValueKind.String
             ? surfEl.GetString()
             : null;
+        if (json.TryGetProperty("surface_stay_ms", out JsonElement stayObj) && stayObj.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty prop in stayObj.EnumerateObject())
+            {
+                if (prop.Value.ValueKind == JsonValueKind.Number && prop.Value.TryGetInt64(out long ms) && ms > 0)
+                {
+                    state.SurfaceStayElapsedMs[prop.Name] = ms;
+                }
+            }
+        }
+
         return state;
     }
 

@@ -207,6 +207,8 @@ public sealed class PlaceMeshDomain : ITalesDomain
         new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional boolean guard expression."),
         new("once", new BooleanKind(), false, "If true, fires only once per campaign."),
         new("event", new ReferenceKind("event"), false, "Optional event run when entering this trigger."),
+        new("on_stay", new ReferenceKind("event"), false, "Optional periodic event run every stay_interval_ms while remaining inside this trigger."),
+        new("stay_interval_ms", new IntegerKind(), false, "Interval in game milliseconds between on_stay ticks while inside this trigger (default 1000)."),
         new("travel", TravelFieldKind, false, "Optional costed area transition triggered on entry."),
     ]);
 
@@ -677,7 +679,8 @@ public sealed class PlaceMeshDomain : ITalesDomain
         Definition area,
         WorldPose pose,
         DiceRoller dice,
-        List<PlayFact> facts)
+        List<PlayFact> facts,
+        long stepMs = 0)
     {
         if (!HasPlaceMesh(area))
         {
@@ -711,11 +714,28 @@ public sealed class PlaceMeshDomain : ITalesDomain
             if (!inside)
             {
                 areaState.InsideTriggers.Remove(trigger.Id);
+                areaState.TriggerStayElapsedMs.Remove(trigger.Id);
                 continue;
             }
 
             if (wasInside)
             {
+                if (stepMs > 0
+                    && trigger.OnStayEventPath is not null
+                    && trigger.StayIntervalMs > 0
+                    && (trigger.WhenPath is null || runner.IsTrue(area, trigger.WhenPath))
+                    && runner.Rules.References.TryGetValue((area, trigger.OnStayEventPath), out Definition? stayEvt))
+                {
+                    long elapsed = areaState.TriggerStayElapsedMs.GetValueOrDefault(trigger.Id) + stepMs;
+                    while (elapsed >= trigger.StayIntervalMs && runner.State.Area == area && !runner.State.Ended)
+                    {
+                        elapsed -= trigger.StayIntervalMs;
+                        runner.Chain.Run(stayEvt, dice, facts);
+                    }
+
+                    areaState.TriggerStayElapsedMs[trigger.Id] = elapsed;
+                }
+
                 continue;
             }
 

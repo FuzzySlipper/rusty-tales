@@ -2,6 +2,25 @@ using RustyTales.Kernel.Facts;
 
 namespace RustyTales.Core.Domains.Tactics;
 
+/// <summary>A 3D LOS-occluded blast detonated at (<c>X</c>, <c>Y</c>, <c>Z</c>) with radius <c>Radius</c>.</summary>
+public sealed record BlastFact(string Area, double X, double Y, double Z, double Radius, IReadOnlyList<string> HitBodies, long AtMs) : PlayFact
+{
+    public override string Kind => "blast";
+
+    public override (string Key, object Value)? Details => ("blast", new
+    {
+        area = Area,
+        origin = new[] { X, Y, Z },
+        radius = Radius,
+        hit_bodies = HitBodies,
+        at_ms = AtMs,
+    });
+
+    public override string Describe() => HitBodies.Count > 0
+        ? $"Blast at [{X:F1}, {Y:F1}, {Z:F1}] (r={Radius:F1}) strikes {string.Join(", ", HitBodies)}."
+        : $"Blast at [{X:F1}, {Y:F1}, {Z:F1}] (r={Radius:F1}) hits nothing.";
+}
+
 /// <summary>An actor's action aims at <c>Target</c> at <c>AtMs</c>.</summary>
 public sealed record ActionAimedFact(string Area, string Body, string Actor, string Name, string Action, string ActionName, string Target, string TargetName, long AtMs) : PlayFact
 {

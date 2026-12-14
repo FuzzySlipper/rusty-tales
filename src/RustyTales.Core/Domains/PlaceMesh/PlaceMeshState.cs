@@ -44,6 +44,9 @@ public sealed class PlaceMeshAreaState
 
     public HashSet<string> FiredTriggers { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Accumulated elapsed ms spent inside periodic <c>on_stay</c> triggers (persisted).</summary>
+    public Dictionary<string, long> TriggerStayElapsedMs { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Transient set of trigger IDs currently containing the party (edge detection).</summary>
     internal HashSet<string> InsideTriggers { get; } = new(StringComparer.Ordinal);
 
@@ -57,7 +60,7 @@ public sealed class PlaceMeshAreaState
     public long VisualRevision { get; internal set; }
 
     public bool HasSavedData =>
-        Doors.Count > 0 || Switches.Count > 0 || Lights.Count > 0 || FiredTriggers.Count > 0;
+        Doors.Count > 0 || Switches.Count > 0 || Lights.Count > 0 || FiredTriggers.Count > 0 || TriggerStayElapsedMs.Count > 0;
 }
 
 /// <summary>Campaign-wide durable state for all <c>place_mesh</c> areas (persisted in <c>sections.place_mesh</c>).</summary>
@@ -175,6 +178,21 @@ internal sealed class PlaceMeshSection : StateSection<PlaceMeshState>
                 writer.WriteEndArray();
             }
 
+            if (area.TriggerStayElapsedMs.Count > 0)
+            {
+                writer.WritePropertyName("trigger_stay_ms");
+                writer.WriteStartObject();
+                foreach ((string id, long ms) in area.TriggerStayElapsedMs.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                {
+                    if (ms > 0)
+                    {
+                        writer.WriteNumber(id, ms);
+                    }
+                }
+
+                writer.WriteEndObject();
+            }
+
             writer.WriteEndObject();
         }
     }
@@ -243,6 +261,17 @@ internal sealed class PlaceMeshSection : StateSection<PlaceMeshState>
                     if (item.ValueKind == JsonValueKind.String)
                     {
                         area.FiredTriggers.Add(item.GetString()!);
+                    }
+                }
+            }
+
+            if (areaProp.Value.TryGetProperty("trigger_stay_ms", out JsonElement stayEl) && stayEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty sp in stayEl.EnumerateObject())
+                {
+                    if (sp.Value.ValueKind == JsonValueKind.Number && sp.Value.TryGetInt64(out long ms) && ms > 0)
+                    {
+                        area.TriggerStayElapsedMs[sp.Name] = ms;
                     }
                 }
             }

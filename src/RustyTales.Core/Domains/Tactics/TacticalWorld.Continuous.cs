@@ -625,6 +625,196 @@ internal sealed partial class TacticalWorld
         return (Math.Sin(yawRad) * cosPitch, -Math.Cos(yawRad) * cosPitch, Math.Sin(pitchRad));
     }
 
+    /// <summary>
+    /// Executes a <c>blast</c> event with 3D <c>CastSegment</c> LOS occlusion, linear/flat distance falloff,
+    /// armor-track absorption, and bounded FIFO chain detonation so adjacent explosive barrels detonate cleanly
+    /// at most once without stack overflow.
+    /// </summary>
+    internal void ExecuteBlast(Definition evt)
+    {
+        SpatialVec3 origin;
+        string? sourceBodyId = null;
+        if (evt.Json.TryGetProperty("origin", out System.Text.Json.JsonElement originEl))
+        {
+            origin = new SpatialVec3(originEl[0].GetDouble(), originEl[1].GetDouble(), originEl[2].GetDouble());
+        }
+        else if (_state.LastDefeatedPos is SpatialVec3 defeatedPos)
+        {
+            origin = defeatedPos;
+            sourceBodyId = _state.LastDefeatedBodyId;
+        }
+        else if (_state.Struck is string struckId && Body(struckId) is TacticalBody struckBody)
+        {
+            WorldPoint c = CenterPointOf(struckBody);
+            origin = new SpatialVec3(c.X, c.Y, c.Z);
+            sourceBodyId = struckId;
+        }
+        else if (_bodies.Values.FirstOrDefault(b => PlacementOf(b).Party) is TacticalBody partyBody)
+        {
+            WorldPoint c = CenterPointOf(partyBody);
+            origin = new SpatialVec3(c.X, c.Y, c.Z);
+            sourceBodyId = partyBody.Id;
+        }
+        else
+        {
+            origin = new SpatialVec3(0, 0, 0);
+        }
+
+        if (sourceBodyId is not null && !_state.DetonatedBlastBodies.Add(sourceBodyId))
+        {
+            return;
+        }
+
+        _state.PendingBlasts.Enqueue((evt, origin, sourceBodyId));
+        if (_state.RunningBlastQueue)
+        {
+            return;
+        }
+
+        _state.RunningBlastQueue = true;
+        try
+        {
+            while (_state.PendingBlasts.Count > 0 && !Over)
+            {
+                (Definition currentEvt, SpatialVec3 currentOrigin, string? currentSourceId) = _state.PendingBlasts.Dequeue();
+                ProcessSingleBlast(currentEvt, currentOrigin, currentSourceId);
+            }
+        }
+        finally
+        {
+            _state.PendingBlasts.Clear();
+            _state.DetonatedBlastBodies.Clear();
+            _state.RunningBlastQueue = false;
+        }
+    }
+
+    private void ProcessSingleBlast(Definition evt, SpatialVec3 originVec, string? sourceBodyId)
+    {
+        double radius = Math.Max(0.01, evt.Json.GetProperty("radius").GetDouble());
+        bool requireSight = !evt.Json.TryGetProperty("sight", out System.Text.Json.JsonElement sightEl) || sightEl.GetBoolean();
+        bool hitsSelf = !evt.Json.TryGetProperty("hits_self", out System.Text.Json.JsonElement selfEl) || selfEl.GetBoolean();
+        bool linearFalloff = !evt.Json.TryGetProperty("falloff", out System.Text.Json.JsonElement fallEl) || string.Equals(fallEl.GetString(), "linear", StringComparison.Ordinal);
+        string? damageType = evt.Json.TryGetProperty("damage_type", out System.Text.Json.JsonElement dtEl) ? dtEl.GetString() : null;
+        Definition track = evt.Json.TryGetProperty("track", out _)
+            ? (Definition)_context.Definitions.Reference(evt, "$.track")
+            : _context.PrimaryTrack;
+
+        WorldPoint originPoint = new(Area.QualifiedId, originVec.X, originVec.Y, originVec.Z);
+        List<(TacticalBody Body, double Distance)> targets = [];
+        foreach (TacticalBody candidate in _bodies.Values.OrderBy(b => b.Id, StringComparer.Ordinal).ToList())
+        {
+            if (!hitsSelf && string.Equals(candidate.Id, sourceBodyId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            WorldPoint center = CenterPointOf(candidate);
+            double dx = center.X - originPoint.X;
+            double dy = center.Y - originPoint.Y;
+            double dz = center.Z - originPoint.Z;
+            double dist = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+            if (dist > radius)
+            {
+                continue;
+            }
+
+            if (requireSight && dist > 0.05 && _context.Runner.World.Trace(originPoint, center).Blocked)
+            {
+                continue;
+            }
+
+            targets.Add((candidate, dist));
+        }
+
+        _context.Emit(new BlastFact(Area.QualifiedId, originVec.X, originVec.Y, originVec.Z, radius, targets.Select(t => t.Body.Id).ToList(), NowMs));
+
+        bool hasDamage = evt.Json.TryGetProperty("damage", out _);
+        bool hasOps = evt.Json.TryGetProperty("operations", out _);
+        Rules.Evaluator evaluator = new(_context.Rules, _context.Dice);
+
+        foreach ((TacticalBody body, double dist) in targets)
+        {
+            if (Over || !_bodies.ContainsKey(body.Id))
+            {
+                continue;
+            }
+
+            BodyPlacement placement = PlacementOf(body);
+            double scale = linearFalloff ? Math.Clamp(1.0 - (dist / radius), 0.0, 1.0) : 1.0;
+
+            foreach (Actor hitActor in ActorsOf(body).Where(a => (a.Member is not null || a.Fighter is not null) && !Down(a)).ToList())
+            {
+                if (Over || !_bodies.ContainsKey(body.Id))
+                {
+                    break;
+                }
+
+                bool fell = false;
+                decimal dealt = 0m;
+                if (hasDamage && SelfOf(hitActor) is Rules.Creature creature)
+                {
+                    decimal raw = CampaignRunner.Located(evt, "$.damage", () =>
+                        Math.Max(0m, evaluator.Evaluate(_context.Rules.Expression(evt, "$.damage"), _context.Runner.Operations.Scope(creature)).Number));
+                    decimal scaled = linearFalloff ? decimal.Floor(raw * (decimal)scale) : raw;
+                    if (damageType is not null && scaled > 0)
+                    {
+                        scaled = CampaignRunner.Located(evt, "$.damage", () => evaluator.AdjustDamage(creature, null, damageType, scaled));
+                    }
+
+                    if (scaled > 0)
+                    {
+                        Rules.TrackOperations.TrackDamageResult dmg = Rules.TrackOperations.DamageWithAbsorption(_context.Rules, evaluator, creature, track, scaled, damageType);
+                        int memberIdx = hitActor.Member is not null ? Campaign.Party.IndexOf(hitActor.Member) + 1 : 0;
+                        foreach ((Definition shieldTrack, decimal absorbed, decimal shieldRem) in dmg.Absorbed)
+                        {
+                            _context.Emit(new SceneDamageFact(memberIdx, hitActor.Name, shieldTrack, absorbed, shieldRem, damageType));
+                        }
+
+                        _context.Emit(new SceneDamageFact(memberIdx, hitActor.Name, track, dmg.PrimaryApplied, dmg.PrimaryRemaining, damageType));
+                        dealt = dmg.PrimaryApplied;
+
+                        if (hitActor.Member is Characters.Character ch)
+                        {
+                            SceneOperations.Sync(ch, creature);
+                            fell = Campaign.Party.Contains(ch) && Combat.DefeatedRule.Holds(_context.Rules, ch);
+                        }
+                        else if (hitActor.Fighter is BodyMember bm)
+                        {
+                            bm.State.DropLostConditions();
+                            Definition? combat = Combat.DefeatedRule.DefaultCombat(_context.Rules);
+                            fell = combat is not null
+                                ? CampaignRunner.Located(combat, "$.defeated", () => evaluator.Evaluate(_context.Rules.Expression(combat, "$.defeated"), creature, null).Boolean)
+                                : dmg.PrimaryRemaining <= 0;
+                            bm.Defeated = fell;
+                        }
+                    }
+                }
+
+                if (!fell && hasOps)
+                {
+                    if (hitActor.Member is Characters.Character ch)
+                    {
+                        fell = _context.RunOperations(evt, "$.operations", ch, null);
+                    }
+                    else if (hitActor.Fighter is BodyMember bm)
+                    {
+                        MemberPlacement named = placement.Members.First(entry => entry.Id == hitActor.Id);
+                        fell = _context.RunOperations(evt, "$.operations", (Definition)named.Monster, bm);
+                    }
+                }
+
+                if (fell)
+                {
+                    Fall(hitActor, null);
+                }
+                else if (dealt > 0 && !Over && _bodies.ContainsKey(body.Id))
+                {
+                    HandleMemberDamaged(body, placement, hitActor, null, dealt);
+                }
+            }
+        }
+    }
+
     /// <summary>Exact 3D segment vs upright bounding cylinder (<c>z in [basePos.Z, basePos.Z + height]</c>, radius <c>radius</c>).</summary>
     private static bool SegmentHitsCylinder(WorldPoint a, WorldPoint b, SpatialVec3 basePos, double radius, double height, out double hitT)
     {

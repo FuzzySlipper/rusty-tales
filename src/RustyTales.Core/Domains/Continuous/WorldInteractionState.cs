@@ -6,9 +6,20 @@ using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
 
+/// <summary>A runtime ground pickup spawned at a 3D world pose (for example monster drops).</summary>
+public sealed record DroppedPickup(
+    string Id,
+    string AreaId,
+    double X,
+    double Y,
+    double Z,
+    string ItemId,
+    string Name,
+    double CollectRadius = 1.2);
+
 /// <summary>
 /// Per-campaign saved state for 3D world-space interactables: opened containers/once-fixtures,
-/// unlocked 3D doors/chests, disarmed traps, and discovered perception-gated secrets.
+/// unlocked 3D doors/chests, disarmed traps, discovered perception-gated secrets, and dropped ground pickups.
 /// </summary>
 public sealed class WorldInteractionState
 {
@@ -23,6 +34,9 @@ public sealed class WorldInteractionState
 
     /// <summary>Perception-gated secrets discovered by the party, keyed as "areaId@id".</summary>
     public HashSet<string> DiscoveredSecrets { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Runtime ground pickups dropped in continuous 3D areas (persisted).</summary>
+    public List<DroppedPickup> DroppedPickups { get; } = [];
 
     /// <summary>Transient manually cycled/pinned focus target ID (not persisted).</summary>
     public string? PinnedFocusId { get; set; }
@@ -44,7 +58,7 @@ public sealed class WorldInteractionState
 /// </summary>
 public sealed class WorldInteractionSection : StateSection<WorldInteractionState>
 {
-    private static readonly string[] Fields = ["opened", "unlocked", "disarmed_traps", "discovered_secrets"];
+    private static readonly string[] Fields = ["opened", "unlocked", "disarmed_traps", "discovered_secrets", "dropped_pickups"];
 
     public override string Id => "world_interaction";
 
@@ -58,6 +72,25 @@ public sealed class WorldInteractionSection : StateSection<WorldInteractionState
         WriteSet(writer, "unlocked", state.Unlocked);
         WriteSet(writer, "disarmed_traps", state.DisarmedTraps);
         WriteSet(writer, "discovered_secrets", state.DiscoveredSecrets);
+        if (state.DroppedPickups.Count > 0)
+        {
+            writer.WriteStartArray("dropped_pickups");
+            foreach (DroppedPickup p in state.DroppedPickups)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("id", p.Id);
+                writer.WriteString("area", p.AreaId);
+                writer.WriteNumber("x", p.X);
+                writer.WriteNumber("y", p.Y);
+                writer.WriteNumber("z", p.Z);
+                writer.WriteString("item", p.ItemId);
+                writer.WriteString("name", p.Name);
+                writer.WriteNumber("radius", p.CollectRadius);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+        }
     }
 
     public override WorldInteractionState Read(JsonElement json, StateReadContext context)
@@ -79,6 +112,28 @@ public sealed class WorldInteractionSection : StateSection<WorldInteractionState
         ReadSet(json, "unlocked", state.Unlocked, rules, context);
         ReadSet(json, "disarmed_traps", state.DisarmedTraps, rules, context);
         ReadSet(json, "discovered_secrets", state.DiscoveredSecrets, rules, context);
+        if (json.TryGetProperty("dropped_pickups", out JsonElement dpEl) && dpEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in dpEl.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.Object
+                    && item.TryGetProperty("id", out JsonElement idEl)
+                    && item.TryGetProperty("area", out JsonElement areaEl)
+                    && item.TryGetProperty("item", out JsonElement itemEl))
+                {
+                    state.DroppedPickups.Add(new DroppedPickup(
+                        idEl.GetString()!,
+                        areaEl.GetString()!,
+                        item.TryGetProperty("x", out JsonElement xEl) ? xEl.GetDouble() : 0,
+                        item.TryGetProperty("y", out JsonElement yEl) ? yEl.GetDouble() : 0,
+                        item.TryGetProperty("z", out JsonElement zEl) ? zEl.GetDouble() : 0,
+                        itemEl.GetString()!,
+                        item.TryGetProperty("name", out JsonElement nEl) ? nEl.GetString()! : itemEl.GetString()!,
+                        item.TryGetProperty("radius", out JsonElement rEl) ? rEl.GetDouble() : 1.2));
+                }
+            }
+        }
+
         return state;
     }
 

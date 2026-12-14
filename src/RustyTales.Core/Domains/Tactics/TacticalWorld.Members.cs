@@ -456,11 +456,52 @@ internal sealed partial class TacticalWorld
         }
         if (!TryDropCorpse(body, placement))
         {
-            _context.PaySpoils(placement.Members.Select(member => (Definition)member.Monster).ToList());
+            List<Definition> monsters = placement.Members.Select(member => (Definition)member.Monster).ToList();
+            if (IsContinuous && placement.DropPickups && WorldInteractionDomain.Find(Campaign.Domains) is WorldInteractionState wiState)
+            {
+                _context.Runner.PayTacticalXp(monsters, _context.Dice, _context.FactSink);
+                (Dictionary<string, decimal> coins, List<string> items) = _context.Runner.RollTacticalCorpseLoot(monsters, _context.Dice);
+                if (coins.Count > 0)
+                {
+                    _context.Runner.DeliverCorpseLoot(coins, [], _context.FactSink);
+                }
+
+                SpatialVec3 dropPos = WorldPosOf(body);
+                int dropIdx = 0;
+                foreach (string itemId in items)
+                {
+                    string itemName = _context.Rules.Find(DefinitionTypes.Item, itemId, out _) is Definition itemDef ? itemDef.Name : itemId;
+                    wiState.DroppedPickups.Add(new DroppedPickup(
+                        $"drop_{body.Id}_{NowMs}_{dropIdx++}",
+                        Area.QualifiedId,
+                        dropPos.X,
+                        dropPos.Y,
+                        dropPos.Z,
+                        itemId,
+                        itemName));
+                }
+            }
+            else
+            {
+                _context.PaySpoils(monsters);
+            }
         }
         if (placement.OnDefeat is IDefinition onDefeat)
         {
-            _context.RunChain((Definition)onDefeat);
+            SpatialVec3? prevPos = _state.LastDefeatedPos;
+            string? prevId = _state.LastDefeatedBodyId;
+            WorldPoint center = CenterPointOf(body);
+            _state.LastDefeatedPos = new SpatialVec3(center.X, center.Y, center.Z);
+            _state.LastDefeatedBodyId = body.Id;
+            try
+            {
+                _context.RunChain((Definition)onDefeat);
+            }
+            finally
+            {
+                _state.LastDefeatedPos = prevPos;
+                _state.LastDefeatedBodyId = prevId;
+            }
         }
 
         _context.Raise(TacticsHooks.BodyDefeated, new BodyDefeatedRaised(Area.QualifiedId, body.Id, placement.Faction, placement.Members.Select(member => member.Monster.QualifiedId).ToList(), NowMs));

@@ -221,7 +221,7 @@ public static class WorldInteraction
                 continue;
             }
 
-            if (item.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{path}.when"))
+            if (item.TryGetProperty("when", out _) && !EvalInteractableWhen(runner, area, $"{path}.when"))
             {
                 continue;
             }
@@ -249,6 +249,180 @@ public static class WorldInteraction
             if (TryPassivePerception(runner, percEl, out string? discoverer))
             {
                 RevealSecret(runner, area, id, item, $"{path}.perception", "passive perception", discoverer, dice, facts);
+            }
+        }
+    }
+
+    private static bool EvalInteractableWhen(CampaignRunner runner, Definition area, string path)
+    {
+        Creature? leader = runner.State.Party.Count > 0 ? runner.State.Party[0].ToCreature() : null;
+        Evaluator evaluator = new(runner.Rules, null);
+        return CampaignRunner.Located(area, path, () =>
+            evaluator.Evaluate(runner.Rules.Expression(area, path), runner.Operations.Scope(leader, null, area)).Boolean);
+    }
+
+    /// <summary>
+    /// Scans authored <c>auto_collect: true</c> interactables and runtime <see cref="WorldInteractionState.DroppedPickups"/>
+    /// in the current continuous area; collects any within <c>collect_radius</c> whose <c>when</c> guard holds.
+    /// </summary>
+    internal static void ScanAutoPickups(CampaignRunner runner, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (!ContinuousWorldDomain.IsActive(runner.State))
+        {
+            return;
+        }
+
+        Definition area = runner.State.Area;
+        ContinuousPoseState pose = ContinuousWorldDomain.StateOf(runner.State.Domains);
+        WorldInteractionState state = WorldInteractionDomain.StateOf(runner.State.Domains);
+
+        if (area.Json.TryGetProperty("interactables", out JsonElement listEl))
+        {
+            int idx = 0;
+            foreach (JsonElement item in listEl.EnumerateArray())
+            {
+                string path = $"$.interactables[{idx}]";
+                idx++;
+                if (!item.TryGetProperty("auto_collect", out JsonElement acEl) || !acEl.GetBoolean())
+                {
+                    continue;
+                }
+
+                string id = item.GetProperty("id").GetString()!;
+                if (state.IsOpened(area.QualifiedId, id))
+                {
+                    continue;
+                }
+
+                SpatialVec3 pos = ReadPos(item.GetProperty("pos"));
+                double radius = item.TryGetProperty("collect_radius", out JsonElement crEl) ? crEl.GetDouble() : 1.2;
+                double dx = pos.X - pose.X;
+                double dy = pos.Y - pose.Y;
+                double dz = pos.Z - pose.Z;
+                if ((dx * dx) + (dy * dy) + (dz * dz) > radius * radius)
+                {
+                    continue;
+                }
+
+                if (item.TryGetProperty("when", out _) && !EvalInteractableWhen(runner, area, $"{path}.when"))
+                {
+                    continue;
+                }
+
+                string name = item.GetProperty("name").GetString()!;
+                state.Opened.Add(WorldInteractionState.Key(area.QualifiedId, id));
+
+                if (item.TryGetProperty("text", out JsonElement textEl) && !string.IsNullOrWhiteSpace(textEl.GetString()))
+                {
+                    facts.Add(new TextFact(textEl.GetString()!));
+                }
+
+                if (item.TryGetProperty("items", out JsonElement itemsEl) && itemsEl.ValueKind == JsonValueKind.Array)
+                {
+                    int itemIdx = 0;
+                    foreach (JsonElement _ in itemsEl.EnumerateArray())
+                    {
+                        Definition itemDef = runner.Rules.Reference(area, $"{path}.items[{itemIdx}]");
+                        runner.Packs.Stow(runner.State, Characters.ItemCopy.Default(itemDef));
+                        itemIdx++;
+                    }
+                }
+
+                if (item.TryGetProperty("currency", out _) && item.TryGetProperty("amount", out _))
+                {
+                    Definition curr = runner.Rules.Reference(area, $"{path}.currency");
+                    decimal amount = CampaignRunner.Located(area, $"{path}.amount", () =>
+                        new Evaluator(runner.Rules, dice).Evaluate(runner.Rules.Expression(area, $"{path}.amount"), runner.Operations.Scope()).Number);
+                    if (amount > 0)
+                    {
+                        CurrencyLedger.CreditSplit(runner.State.Party, curr.Id, amount);
+                    }
+                }
+
+                if (item.TryGetProperty("loot_table", out _))
+                {
+                    Definition table = runner.Rules.Reference(area, $"{path}.loot_table");
+                    runner.Loot.RollLootTables([table], dice, facts);
+                }
+
+                if (item.TryGetProperty("operations", out JsonElement opsEl) && runner.State.Party.Count > 0)
+                {
+                    string memberMode = item.TryGetProperty("member", out JsonElement mEl) && mEl.ValueKind == JsonValueKind.String ? mEl.GetString()! : "leader";
+                    if (memberMode == "party")
+                    {
+                        for (int m = 0; m < runner.State.Party.Count; m++)
+                        {
+                            runner.Operations.Apply(area, $"{path}.operations", opsEl, runner.State.Party[m], m + 1, dice, facts, null);
+                        }
+                    }
+                    else
+                    {
+                        int mIdx = memberMode == "random" ? (int)(dice.Roll(1, runner.State.Party.Count) - 1) : 0;
+                        runner.Operations.Apply(area, $"{path}.operations", opsEl, runner.State.Party[mIdx], mIdx + 1, dice, facts, null);
+                    }
+                }
+
+                if (item.TryGetProperty("set", out JsonElement setEl) && setEl.ValueKind == JsonValueKind.Object)
+                {
+                    Evaluator eval = new(runner.Rules, dice);
+                    foreach (JsonProperty prop in setEl.EnumerateObject())
+                    {
+                        Definition varDef = runner.Rules.Reference(area, $"{path}.set.{prop.Name}");
+                        Kernel.Expressions.Value val = CampaignRunner.Located(area, $"{path}.set.{prop.Name}", () =>
+                            eval.Evaluate(runner.Rules.Expression(area, $"{path}.set.{prop.Name}"), runner.Operations.Scope()));
+                        if (varDef.Json.TryGetProperty("scope", out JsonElement sc) && sc.GetString() == "area")
+                        {
+                            runner.State.ValuesFor(area)[varDef.Id] = val;
+                        }
+                        else
+                        {
+                            runner.State.Variables[varDef.Id] = val;
+                        }
+                    }
+                }
+
+                facts.Add(new WorldInteractionFact(area.QualifiedId, id, name, "pickup", "collect", $"Collected {name}."));
+
+                if (item.TryGetProperty("event", out _) && runner.Rules.References.TryGetValue((area, $"{path}.event"), out Definition? evt))
+                {
+                    runner.Chain.Run(evt, dice, facts);
+                }
+                else if (item.TryGetProperty("scene", out _) && runner.Rules.References.TryGetValue((area, $"{path}.scene"), out Definition? scn))
+                {
+                    runner.Chain.Run(scn, dice, facts);
+                }
+            }
+        }
+
+        if (state.DroppedPickups.Count > 0)
+        {
+            for (int i = state.DroppedPickups.Count - 1; i >= 0; i--)
+            {
+                DroppedPickup pickup = state.DroppedPickups[i];
+                if (!string.Equals(pickup.AreaId, area.QualifiedId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                double dx = pickup.X - pose.X;
+                double dy = pickup.Y - pose.Y;
+                double dz = pickup.Z - pose.Z;
+                if ((dx * dx) + (dy * dy) + (dz * dz) > pickup.CollectRadius * pickup.CollectRadius)
+                {
+                    continue;
+                }
+
+                if (!runner.Equipment.HasRoom())
+                {
+                    continue;
+                }
+
+                state.DroppedPickups.RemoveAt(i);
+                if (runner.Rules.Find(DefinitionTypes.Item, pickup.ItemId, out _) is Definition itemDef)
+                {
+                    runner.Packs.Stow(runner.State, Characters.ItemCopy.Default(itemDef));
+                    facts.Add(new WorldInteractionFact(area.QualifiedId, pickup.Id, pickup.Name, "pickup", "collect", $"Picked up {pickup.Name}."));
+                }
             }
         }
     }
@@ -291,7 +465,7 @@ public static class WorldInteraction
                 continue;
             }
 
-            if (item.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{path}.when"))
+            if (item.TryGetProperty("when", out _) && !EvalInteractableWhen(runner, area, $"{path}.when"))
             {
                 continue;
             }
@@ -656,7 +830,7 @@ public static class WorldInteraction
             {
                 string path = $"$.interactables[{idx}]";
                 int currentIdx = idx++;
-                if (item.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{path}.when"))
+                if (item.TryGetProperty("when", out _) && !EvalInteractableWhen(runner, area, $"{path}.when"))
                 {
                     continue;
                 }

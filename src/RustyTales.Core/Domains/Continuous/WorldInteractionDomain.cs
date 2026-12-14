@@ -26,7 +26,7 @@ public sealed class WorldInteractionDomain : ITalesDomain
     public static IReadOnlyList<string> Kinds { get; } =
     [
         "fixture", "surface", "door", "chest", "container", "secret",
-        "npc", "shrine", "lever", "well", "fountain", "sign",
+        "npc", "shrine", "lever", "well", "fountain", "sign", "pickup",
     ];
 
     public static ObjectKind ReticleFieldKind { get; } = new(
@@ -66,7 +66,11 @@ public sealed class WorldInteractionDomain : ITalesDomain
         new("radius", new NumberKind(), false, "Surface/cluster half-extent radius in world units (> 0; default 0.5)."),
         new("reach", new NumberKind(), false, "Optional reach override in world units (> 0; defaults to continuous.reticle.reach)."),
         new("sight", new BooleanKind(), false, "Whether CastSegment LOS is required (default true)."),
-        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional boolean guard; active only while true."),
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional boolean guard (self is the active party leader); active or auto-collectible only while true."),
+        new("auto_collect", new BooleanKind(), false, "If true, automatically collects on proximity overlap within collect_radius whenever when holds (for example medikits, armor bonuses, ammo, or weapon pickups)."),
+        new("collect_radius", new NumberKind(), false, "Proximity radius in world units for auto_collect pickups (default 1.2)."),
+        new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "alter_stat", "check", "if"])), false, "Optional inline operations run when collected or activated."),
+        new("member", new EnumKind(["leader", "party", "random"]), false, "Which active party member(s) receive inline operations: \"leader\" (default), \"party\", or \"random\"."),
         new("once", new BooleanKind(), false, "If true, can only be used once per campaign."),
         new("label", new TextKind(), false, "Optional short reticle action label (for example \"Drink from Well\" or \"Open Chest\")."),
         new("description", new TextKind(), false, "Optional descriptive narration."),

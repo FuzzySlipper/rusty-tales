@@ -144,7 +144,9 @@ public sealed record PlaceTriggerDef(
     string? WhenPath,
     bool Once,
     string? EventPath,
-    PlaceTravelDef? Travel);
+    PlaceTravelDef? Travel,
+    string? OnStayEventPath = null,
+    int StayIntervalMs = 1000);
 
 /// <summary>
 /// Fully compiled <c>area.place_mesh</c> geometry, materials, doors, switches, stationary lights,
@@ -687,7 +689,9 @@ public sealed class CompiledPlaceMesh
                     InsufficientEventPath: trEl.TryGetProperty("insufficient_event", out _) ? $"{trBase}.insufficient_event" : null);
             }
 
-            list.Add(new PlaceTriggerDef(id, kind, min, max, edge, margin, whenPath, once, eventPath, travel));
+            string? onStayPath = t.TryGetProperty("on_stay", out _) ? $"$.place_mesh.triggers[{i}].on_stay" : null;
+            int stayIntervalMs = t.TryGetProperty("stay_interval_ms", out JsonElement stayMsEl) ? Math.Max(1, stayMsEl.GetInt32()) : 1000;
+            list.Add(new PlaceTriggerDef(id, kind, min, max, edge, margin, whenPath, once, eventPath, travel, onStayPath, stayIntervalMs));
             i++;
         }
 

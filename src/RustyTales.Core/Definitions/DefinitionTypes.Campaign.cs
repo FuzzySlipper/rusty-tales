@@ -614,6 +614,8 @@ public static partial class DefinitionTypes
         new("speed_scale", new NumberKind(), false, "Horizontal movement speed multiplier on this surface (default 1.0)."),
         new("jump_scale", new NumberKind(), false, "Jump speed multiplier on this surface (default 1.0)."),
         new("on_enter", new ReferenceKind("event"), false, "Optional event run when stepping onto this surface from another surface."),
+        new("on_stay", new ReferenceKind("event"), false, "Optional periodic event run every stay_interval_ms while standing on this surface."),
+        new("stay_interval_ms", new IntegerKind(), false, "Interval in game milliseconds between on_stay ticks while standing on this surface (default 1000)."),
         new("min", new ListKind(new NumberKind(), 3), false, "Optional [x, y, z] lower corner of a world-space surface volume matching ground contact."),
         new("max", new ListKind(new NumberKind(), 3), false, "Optional [x, y, z] upper corner of a world-space surface volume matching ground contact."),
     ]);

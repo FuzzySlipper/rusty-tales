@@ -336,6 +336,11 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         }
 
         // Trigger surface on_enter event when stepping onto a different named surface.
+        if (!string.Equals(previousSurface, resolvedSurface?.Id, StringComparison.Ordinal) && previousSurface is not null)
+        {
+            pose.SurfaceStayElapsedMs.Remove(previousSurface);
+        }
+
         if (resolvedSurface is not null
             && !string.Equals(previousSurface, resolvedSurface.Id, StringComparison.Ordinal)
             && resolvedSurface.OnEnterEventPath is not null
@@ -344,21 +349,83 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             runner.Chain.Run(surfaceEvent, dice, facts);
         }
 
-        // Trigger 3D world trigger volumes (portals, pressure plates, horizontal region borders).
+        long stepMsLong = Math.Max(1, (long)Math.Round(stepSeconds * 1000.0));
+        if (runner.State.Area == area
+            && !runner.State.Ended
+            && resolvedSurface is not null
+            && resolvedSurface.OnStayEventPath is not null
+            && resolvedSurface.StayIntervalMs > 0
+            && runner.Rules.References.TryGetValue((area, resolvedSurface.OnStayEventPath), out Definition? stayEvent))
+        {
+            long elapsed = pose.SurfaceStayElapsedMs.GetValueOrDefault(resolvedSurface.Id) + stepMsLong;
+            while (elapsed >= resolvedSurface.StayIntervalMs && runner.State.Area == area && !runner.State.Ended)
+            {
+                elapsed -= resolvedSurface.StayIntervalMs;
+                runner.Chain.Run(stayEvent, dice, facts);
+            }
+
+            pose.SurfaceStayElapsedMs[resolvedSurface.Id] = elapsed;
+        }
+
+        // Trigger 3D world trigger volumes (portals, pressure plates, horizontal region borders, periodic on_stay).
         if (runner.State.Area == area)
         {
-            PlaceMeshDomain.EvaluateTriggers(runner, area, pose.Pose, dice, facts);
+            PlaceMeshDomain.EvaluateTriggers(runner, area, pose.Pose, dice, facts, stepMsLong);
         }
 
         if (runner.State.Area == area)
         {
             AutomapDomain.SweepExplored(runner);
             WorldInteraction.ScanPassiveSecrets(runner, dice, facts);
+            WorldInteraction.ScanAutoPickups(runner, dice, facts);
         }
 
         if (wantsSpatialMove && runner.State.Area == area)
         {
             Tactics.TacticsPacing.SpendMovement(runner, (long)Math.Round(stepSeconds * 1000.0), dice, facts);
+        }
+    }
+
+    private static void TickIdleHazardsAndPickups(
+        CampaignRunner runner,
+        Definition area,
+        ContinuousAreaConfig config,
+        ContinuousPoseState pose,
+        long stepMs,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        if (stepMs <= 0 || runner.State.Ended || runner.State.Area != area)
+        {
+            return;
+        }
+
+        ContinuousSurfaceRule? activeSurface = !string.IsNullOrEmpty(pose.SurfaceId)
+            ? config.Surfaces.FirstOrDefault(s => string.Equals(s.Id, pose.SurfaceId, StringComparison.Ordinal))
+            : null;
+        if (activeSurface is not null
+            && activeSurface.OnStayEventPath is not null
+            && activeSurface.StayIntervalMs > 0
+            && runner.Rules.References.TryGetValue((area, activeSurface.OnStayEventPath), out Definition? stayEvent))
+        {
+            long elapsed = pose.SurfaceStayElapsedMs.GetValueOrDefault(activeSurface.Id) + stepMs;
+            while (elapsed >= activeSurface.StayIntervalMs && runner.State.Area == area && !runner.State.Ended)
+            {
+                elapsed -= activeSurface.StayIntervalMs;
+                runner.Chain.Run(stayEvent, dice, facts);
+            }
+
+            pose.SurfaceStayElapsedMs[activeSurface.Id] = elapsed;
+        }
+
+        if (runner.State.Area == area && !runner.State.Ended)
+        {
+            PlaceMeshDomain.EvaluateTriggers(runner, area, pose.Pose, dice, facts, stepMs);
+        }
+
+        if (runner.State.Area == area && !runner.State.Ended)
+        {
+            WorldInteraction.ScanAutoPickups(runner, dice, facts);
         }
     }
 
@@ -396,6 +463,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             && pose.PendingLeapScale is null && pose.Grounded && !pose.Flying;
         if (idle)
         {
+            TickIdleHazardsAndPickups(runner, runner.State.Area, config, pose, tick.StepMs, context.Dice, campaign.FactSink);
             return;
         }
 

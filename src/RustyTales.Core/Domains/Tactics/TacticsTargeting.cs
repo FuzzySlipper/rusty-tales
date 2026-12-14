@@ -82,6 +82,25 @@ public static class TacticsTargeting
         false,
         "What it stops when it stands between two cells: sight (nothing behind it is seen past it), shots (a shot crossing its cell strikes it). Default both; [] for a body nothing stops at, [\"shots\"] for a low one that is seen over.");
 
+    /// <summary>A <c>blast</c> event: 3D LOS-occluded AoE explosion with distance falloff and FIFO chain detonation.</summary>
+    public static DefinitionType Blast { get; } = new(
+        "blast",
+        "Triggers a 3D LOS-occluded area-of-effect blast (for example an exploding barrel, grenade, or fireball) with linear or flat distance falloff, armor absorption, and bounded FIFO chain detonation when struck bodies are defeated.",
+        [
+            new("origin", new ListKind(new NumberKind(), 3), false, "Optional world-space [x, y, z] blast center; when omitted, defaults to the most recently defeated or struck tactical body's position, else the party's position."),
+            new("radius", new NumberKind(), true, "Blast radius in world units (> 0)."),
+            new("damage", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Base damage expression applied at the center (for example \"128\" or \"6d6\")."),
+            new("track", new ReferenceKind("track"), false, "Optional track damaged by the blast (defaults to the ruleset's primary combat track)."),
+            new("damage_type", new TextKind(), false, "Optional damage type tag (for example \"explosive\" or \"fire\")."),
+            new("falloff", new EnumKind(["linear", "none"]), false, "Distance falloff curve: \"linear\" (default: floor(damage * (1 - dist/radius))) or \"none\" (full damage throughout radius)."),
+            new("sight", new BooleanKind(), false, "Whether unobstructed 3D CastSegment line of sight from origin to each body center is required (default true)."),
+            new("hits_self", new BooleanKind(), false, "Whether the origin/party body may also be struck by the blast (default true)."),
+            new("operations", new ListKind(new OperationKind(Reads, Operations)), false, "Optional additional operations run on each affected creature."),
+            new("text", new TextKind(), false, "Optional narration emitted when the blast detonates."),
+            EventTypes.Next,
+        ],
+        """{ "type": "event", "id": "barrel_boom", "kind": "blast", "radius": 4.0, "damage": "128", "damage_type": "explosive", "falloff": "linear", "sight": true, "hits_self": true }""");
+
     /// <summary>A <c>projectile</c> event: a shot with no actor (a dart trap), from a cell toward a facing.</summary>
     public static DefinitionType Projectile { get; } = new(
         "projectile",
@@ -103,6 +122,8 @@ public static class TacticsTargeting
         domain.ReadCheck(TacticsActionTypes.TimedAction.Name, null, "timed_action.target", CheckTarget);
         domain.ReadCheck("event", Projectile.Name, "event.projectile", CheckProjectile);
         domain.Kind(new DefinitionKind("event", Projectile, LooseProjectile));
+        domain.Kind(new DefinitionKind("event", Blast, RunBlast));
+        domain.Fact("blast", "A 3D LOS-occluded blast detonated at origin, reporting its radius and struck body IDs.");
         domain.ClockStep(new ClockStep(ClockPhase.Movement, "tactics.fly", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.Fly(tick.EndMs)));
         domain.Fact("action_aimed", "An actor's action aims at a body: when it starts, and again at the effect if the body it aimed at is out of reach.");
         domain.Fact("action_missed", "An actor's action struck nothing at its effect: no body in reach (no target), or a wall in the way (wall).");
@@ -242,6 +263,23 @@ public static class TacticsTargeting
             JsonElement from = evt.Json.GetProperty("from");
             Facings.TryParse(DefinitionJson.Text(evt, "direction")!, out Facing direction);
             world.Loose((Definition)evt, (from[0].GetInt32(), from[1].GetInt32()), direction, evt.Json.GetProperty("range").GetInt32(), evt.Json.GetProperty("cell_ms").GetInt32());
+        }
+
+        return campaign.Next((Definition)evt, "$.next");
+    }
+
+    private static IDefinition? RunBlast(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (DefinitionJson.Text(evt, "text") is string text)
+        {
+            context.Emit(new Kernel.Facts.TextFact(text));
+        }
+
+        TacticsState state = TacticsDomain.StateOf(context.State);
+        if (TacticalWorld.Open(campaign, state.Now(campaign.Campaign.Clock)) is TacticalWorld world)
+        {
+            world.ExecuteBlast((Definition)evt);
         }
 
         return campaign.Next((Definition)evt, "$.next");
