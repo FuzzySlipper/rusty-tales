@@ -270,6 +270,14 @@ public static partial class GenSteps
         long loops = Fixed.From(run.Number("loops", 0));
         long doors = Fixed.From(run.Number("doors", 0));
         JsonElement? doorFields = run.Json.TryGetProperty("door_fields", out JsonElement givenDoorFields) ? givenDoorFields : null;
+        bool hasLoopDoors = run.Json.TryGetProperty("loop_doors", out _);
+        long loopDoors = hasLoopDoors ? Fixed.From(run.Number("loop_doors", 0)) : doors;
+        bool hasLoopEdge = run.Json.TryGetProperty("loop_edge", out JsonElement loopEdgeEl);
+        string loopEdgeKind = hasLoopEdge ? loopEdgeEl.GetString()! : "door";
+        bool hasLoopDoorFields = run.Json.TryGetProperty("loop_door_fields", out JsonElement givenLoopDoorFields);
+        JsonElement? loopDoorFields = hasLoopDoorFields
+            ? givenLoopDoorFields
+            : (hasLoopDoors || hasLoopEdge ? null : doorFields);
         int dig = Math.Max(1, (int)decimal.Floor(run.Number("dig", 4)));
 
         Dictionary<int, List<(int X, int Y)>> regions = [];
@@ -321,7 +329,7 @@ public static partial class GenSteps
             return id;
         }
 
-        List<(int A, int B)> dug = [];
+        List<(int A, int B, bool IsLoop)> dug = [];
         HashSet<(int, int)> tree = [];
         foreach ((_, int a, int b) in links)
         {
@@ -330,7 +338,7 @@ public static partial class GenSteps
             if (ra != rb)
             {
                 parent[ra] = rb;
-                dug.Add((a, b));
+                dug.Add((a, b, false));
                 tree.Add((a, b));
             }
         }
@@ -349,11 +357,11 @@ public static partial class GenSteps
         {
             if (candidates.Contains((a, b)) && !tree.Contains((a, b)) && run.Random.Draw($"loop.{a}.{b}", (uint)Fixed.One) < loops)
             {
-                dug.Add((a, b));
+                dug.Add((a, b, true));
             }
         }
 
-        foreach ((int a, int b) in dug)
+        foreach ((int a, int b, bool isLoop) in dug)
         {
             List<(int X, int Y)> path = Dig(canvas, centres[a], centres[b], dig);
             for (int i = 0; i < path.Count; i++)
@@ -372,11 +380,276 @@ public static partial class GenSteps
                 (int px, int py) = path[i - 1];
                 if (canvas.RegionAt(px, py) != canvas.RegionAt(x, y) && canvas.EdgeBetween(px, py, x, y) is null)
                 {
-                    bool door = run.Random.Draw($"door.{px}.{py}.{x}.{y}", (uint)Fixed.One) < doors;
-                    canvas.MarkEdge(px, py, x, y, door ? GenEdge.Door : GenEdge.Open, door ? doorFields : null);
+                    if (isLoop)
+                    {
+                        bool markLoopDoor = loopEdgeKind != "open" && run.Random.Draw($"door.{px}.{py}.{x}.{y}", (uint)Fixed.One) < loopDoors;
+                        if (markLoopDoor)
+                        {
+                            GenEdge edge = loopEdgeKind == "secret" ? GenEdge.Secret : GenEdge.Door;
+                            canvas.MarkEdge(px, py, x, y, edge, edge == GenEdge.Door ? loopDoorFields : null);
+                        }
+                        else
+                        {
+                            canvas.MarkEdge(px, py, x, y, GenEdge.Open);
+                        }
+                    }
+                    else
+                    {
+                        bool door = run.Random.Draw($"door.{px}.{py}.{x}.{y}", (uint)Fixed.One) < doors;
+                        canvas.MarkEdge(px, py, x, y, door ? GenEdge.Door : GenEdge.Open, door ? doorFields : null);
+                    }
                 }
             }
         }
+    }
+
+    internal static void Shortcut(GenLayer run)
+    {
+        GenCanvas canvas = run.Canvas;
+        string fromKind = run.Json.GetProperty("from").GetString()!;
+        string toKind = run.Json.GetProperty("to").GetString()!;
+        GenTerrain corridor = run.Terrain("terrain");
+        string edgeKind = run.Json.TryGetProperty("edge", out JsonElement edgeEl) ? edgeEl.GetString()! : "one_way";
+        int count = Math.Max(0, (int)decimal.Floor(run.Number("count", 1)));
+        int? maxDig = run.Json.TryGetProperty("max_dig", out JsonElement maxDigEl) ? maxDigEl.GetInt32() : null;
+        int dig = Math.Max(1, (int)decimal.Floor(run.Number("dig", 2)));
+        JsonElement? doorFields = run.Json.TryGetProperty("door_fields", out JsonElement givenDoorFields) ? givenDoorFields : null;
+        if (count == 0)
+        {
+            return;
+        }
+
+        List<GenFeature> fromFeatures = canvas.Features.Where(feature => feature.Kind == fromKind && canvas.Passable(feature.X, feature.Y)).ToList();
+        List<GenFeature> toFeatures = canvas.Features.Where(feature => feature.Kind == toKind && canvas.Passable(feature.X, feature.Y)).ToList();
+        if (fromFeatures.Count == 0 || toFeatures.Count == 0)
+        {
+            return;
+        }
+
+        HashSet<int> toRegions = toFeatures.Select(f => canvas.RegionAt(f.X, f.Y)).Where(r => r > 0).ToHashSet();
+        HashSet<(int X, int Y)> goalCells = [];
+        if (toRegions.Count > 0)
+        {
+            for (int y = 0; y < canvas.Height; y++)
+            {
+                for (int x = 0; x < canvas.Width; x++)
+                {
+                    if (canvas.Passable(x, y) && toRegions.Contains(canvas.RegionAt(x, y)))
+                    {
+                        goalCells.Add((x, y));
+                    }
+                }
+            }
+        }
+        else
+        {
+            foreach (GenFeature feature in toFeatures)
+            {
+                goalCells.Add((feature.X, feature.Y));
+            }
+        }
+
+        int carved = 0;
+        HashSet<int> usedFromRegions = [];
+        foreach (GenFeature fromFeature in fromFeatures)
+        {
+            if (carved >= count)
+            {
+                break;
+            }
+
+            int fromRegion = canvas.RegionAt(fromFeature.X, fromFeature.Y);
+            if (fromRegion > 0 && !usedFromRegions.Add(fromRegion))
+            {
+                continue;
+            }
+
+            HashSet<(int X, int Y)> startCells = [];
+            if (fromRegion > 0 && !toRegions.Contains(fromRegion))
+            {
+                for (int y = 0; y < canvas.Height; y++)
+                {
+                    for (int x = 0; x < canvas.Width; x++)
+                    {
+                        if (canvas.Passable(x, y) && canvas.RegionAt(x, y) == fromRegion)
+                        {
+                            startCells.Add((x, y));
+                        }
+                    }
+                }
+            }
+            else
+            {
+                startCells.Add((fromFeature.X, fromFeature.Y));
+            }
+
+            // Primary pass: route strictly through solid cells (or across a shared unmarked wall)
+            // so the shortcut never piggybacks on an existing locked corridor.
+            List<(int X, int Y)> path = DigShortcut(canvas, startCells, goalCells, dig, solidOnly: true);
+            if (path.Count < 2)
+            {
+                path = DigShortcut(canvas, startCells, goalCells, dig, solidOnly: false);
+            }
+
+            if (path.Count < 2)
+            {
+                continue;
+            }
+
+            int solidDug = 0;
+            for (int i = 1; i < path.Count - 1; i++)
+            {
+                if (canvas.TerrainAt(path[i].X, path[i].Y).Solid)
+                {
+                    solidDug++;
+                }
+            }
+
+            if (maxDig is int limit && solidDug > limit)
+            {
+                continue;
+            }
+
+            int shortcutRegion = solidDug > 0 ? canvas.NewRegion() : 0;
+            for (int i = 1; i < path.Count - 1; i++)
+            {
+                (int x, int y) = path[i];
+                if (canvas.TerrainAt(x, y).Solid)
+                {
+                    canvas.SetTerrain(x, y, corridor);
+                    canvas.SetRegion(x, y, shortcutRegion);
+                }
+            }
+
+            for (int i = 1; i < path.Count - 1; i++)
+            {
+                (int px, int py) = path[i - 1];
+                (int x, int y) = path[i];
+                if (canvas.RegionAt(px, py) != canvas.RegionAt(x, y) && canvas.EdgeBetween(px, py, x, y) is null)
+                {
+                    canvas.MarkEdge(px, py, x, y, GenEdge.Open);
+                }
+            }
+
+            (int X, int Y) prev = path[^2];
+            (int X, int Y) dest = path[^1];
+            GenEdge thresholdEdge = edgeKind switch
+            {
+                "one_way" => GenCanvas.OneWayEdge(prev, dest),
+                "secret" => GenEdge.Secret,
+                _ => GenEdge.Door,
+            };
+            canvas.MarkEdge(prev.X, prev.Y, dest.X, dest.Y, thresholdEdge, edgeKind == "door" ? doorFields : null);
+            carved++;
+        }
+    }
+
+    private static List<(int X, int Y)> DigShortcut(
+        GenCanvas canvas,
+        HashSet<(int X, int Y)> startCells,
+        HashSet<(int X, int Y)> goalCells,
+        int dig,
+        bool solidOnly)
+    {
+        int size = canvas.Width * canvas.Height;
+        long[] cost = new long[size];
+        int[] previous = new int[size];
+        Array.Fill(cost, long.MaxValue);
+        Array.Fill(previous, -1);
+
+        PriorityQueue<int, (long Cost, int Cell)> open = new();
+        foreach ((int sx, int sy) in startCells.OrderBy(c => c.Y).ThenBy(c => c.X))
+        {
+            if (goalCells.Contains((sx, sy)))
+            {
+                continue;
+            }
+
+            int idx = (sy * canvas.Width) + sx;
+            cost[idx] = 0;
+            open.Enqueue(idx, (0, idx));
+        }
+
+        int reached = -1;
+        while (open.TryDequeue(out int current, out (long Cost, int Cell) priority))
+        {
+            if (priority.Cost > cost[current])
+            {
+                continue;
+            }
+
+            int cx = current % canvas.Width;
+            int cy = current / canvas.Width;
+            if (goalCells.Contains((cx, cy)))
+            {
+                reached = current;
+                break;
+            }
+
+            foreach ((int nx, int ny) in canvas.Orthogonal(cx, cy))
+            {
+                if (startCells.Contains((nx, ny)))
+                {
+                    continue;
+                }
+
+                bool nextIsGoal = goalCells.Contains((nx, ny));
+                GenEdge? existingEdge = canvas.EdgeBetween(cx, cy, nx, ny);
+                if (nextIsGoal)
+                {
+                    // Seal only an unmarked threshold into the destination region; never overwrite an existing door.
+                    if (existingEdge is not null)
+                    {
+                        continue;
+                    }
+                }
+                else
+                {
+                    bool nextSolid = canvas.TerrainAt(nx, ny).Solid;
+                    if (nextSolid)
+                    {
+                        if (canvas.IsLocked(nx, ny))
+                        {
+                            continue;
+                        }
+                    }
+                    else if (solidOnly)
+                    {
+                        continue;
+                    }
+                    else if (existingEdge == GenEdge.Wall || existingEdge == GenEdge.Door)
+                    {
+                        continue;
+                    }
+                }
+
+                int next = (ny * canvas.Width) + nx;
+                long stepCost = nextIsGoal
+                    ? 1
+                    : canvas.TerrainAt(nx, ny).Solid ? dig : (dig * 3L) + 1;
+                long candidate = cost[current] + stepCost;
+                if (candidate < cost[next])
+                {
+                    cost[next] = candidate;
+                    previous[next] = current;
+                    open.Enqueue(next, (candidate, next));
+                }
+            }
+        }
+
+        if (reached < 0)
+        {
+            return [];
+        }
+
+        List<(int X, int Y)> path = [];
+        for (int cell = reached; cell != -1; cell = previous[cell])
+        {
+            path.Add((cell % canvas.Width, cell / canvas.Width));
+        }
+
+        path.Reverse();
+        return path;
     }
 
     /// <summary>The cheapest path between two cells, walking passable cells for 1 and digging solid ones for <paramref name="dig"/>.</summary>

@@ -239,10 +239,10 @@ public sealed record MeshKitYawKind : FieldKind
     public override string Describe() => "number (clockwise degrees) or \"auto\"";
 }
 
-/// <summary>Skin layout: either a preset string (<c>"classic"</c> or <c>"full_viewport"</c>) or a proportions object (with optional <c>"preset"</c>).</summary>
+/// <summary>Skin layout: either a preset string (<c>"classic"</c>, <c>"full_viewport"</c>, or <c>"widescreen_bar"</c>) or a proportions object (with optional <c>"preset"</c>).</summary>
 public sealed record SkinLayoutFieldKind(ObjectKind ObjectShape) : FieldKind
 {
-    public override string Describe() => "\"classic\", \"full_viewport\", or layout proportions object";
+    public override string Describe() => "\"classic\", \"full_viewport\", \"widescreen_bar\", or layout proportions object";
 }
 
 /// <summary>

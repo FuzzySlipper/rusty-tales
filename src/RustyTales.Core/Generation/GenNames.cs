@@ -51,8 +51,8 @@ public sealed record GenNames(IReadOnlySet<string> Terrains, IReadOnlySet<string
         {
             return path.Name switch
             {
-                "width" or "height" or "regions" or "doors" or "locked_doors" or "attempt" => ExprType.Number,
-                _ => throw new ExpressionException($"'gen.{path.Name}' is not something a generator gives. Read gen.width, gen.height, gen.regions, gen.doors, gen.locked_doors, gen.attempt, gen.param.<name>, gen.count.<feature> or gen.cells.<terrain>.", path.Column),
+                "width" or "height" or "regions" or "doors" or "locked_doors" or "one_way_doors" or "secret_doors" or "attempt" => ExprType.Number,
+                _ => throw new ExpressionException($"'gen.{path.Name}' is not something a generator gives. Read gen.width, gen.height, gen.regions, gen.doors, gen.locked_doors, gen.one_way_doors, gen.secret_doors, gen.attempt, gen.param.<name>, gen.count.<feature> or gen.cells.<terrain>.", path.Column),
             };
         }
 

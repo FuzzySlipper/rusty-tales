@@ -32,6 +32,8 @@ public sealed class GenScope(
             ("regions", null) => Value.Of(canvas.RegionCount()),
             ("doors", null) => Value.Of(countDoors?.Invoke() ?? DefaultDoorCount()),
             ("locked_doors", null) => Value.Of(countLockedDoors?.Invoke() ?? 0),
+            ("one_way_doors", null) => Value.Of(DefaultOneWayDoorCount()),
+            ("secret_doors", null) => Value.Of(DefaultSecretDoorCount()),
             ("attempt", null) => Value.Of(attempt + 1),
             ("param", string name) => parameters.TryGetValue(name, out decimal value)
                 ? Value.Of(value)
@@ -45,6 +47,18 @@ public sealed class GenScope(
     private int DefaultDoorCount() =>
         canvas.MarkedEdges().Count(entry =>
             entry.Edge == GenEdge.Door
+            && canvas.Passable(entry.A.X, entry.A.Y)
+            && canvas.Passable(entry.B.X, entry.B.Y));
+
+    private int DefaultOneWayDoorCount() =>
+        canvas.MarkedEdges().Count(entry =>
+            GenCanvas.IsOneWay(entry.Edge)
+            && canvas.Passable(entry.A.X, entry.A.Y)
+            && canvas.Passable(entry.B.X, entry.B.Y));
+
+    private int DefaultSecretDoorCount() =>
+        canvas.MarkedEdges().Count(entry =>
+            entry.Edge == GenEdge.Secret
             && canvas.Passable(entry.A.X, entry.A.Y)
             && canvas.Passable(entry.B.X, entry.B.Y));
 

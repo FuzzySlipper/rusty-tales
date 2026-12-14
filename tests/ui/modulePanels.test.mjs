@@ -357,6 +357,80 @@ test('hud panels route independently between controls and beside_log docks', () 
   panels.dispose();
 });
 
+test('bottom_hotbar dock renders icon tiles with hotkey badges and dynamic panelIcons', () => {
+  const sent = [];
+  const panels = createModulePanels((msg) => sent.push(msg), { isOpen: () => false, refresh: () => {} });
+  const controlsDock = shim.document.createElement('div');
+  const besideDock = shim.document.createElement('aside');
+  const hotbarDock = shim.document.createElement('aside');
+  const v = playView({
+    scripts: {
+      enroth: {
+        slot2_icon: 'enroth-art:sb_heal',
+        slot2_key: '2',
+      },
+    },
+    panelIcons: {
+      'enroth-art:sb_heal': { url: '/assets/sb_heal.png', width: 32, height: 32 },
+    },
+    panels: [
+      {
+        id: 'enroth:hotbar',
+        module: 'enroth',
+        title: 'Spell Hotbar',
+        source: 'scripts',
+        placement: 'hud',
+        dock: 'bottom_hotbar',
+        body: [
+          {
+            kind: 'actions',
+            actions: [
+              {
+                label: 'Fire Bolt',
+                command: 'cast 4 fire_bolt',
+                key: '1',
+                tip: 'Cast Fire Bolt (3 SP)',
+                icon: 'enroth-art:sb_fire',
+                iconPicture: { url: '/assets/sb_fire.png', width: 32, height: 32 },
+              },
+              {
+                label: 'Heal',
+                command: 'cast 3 heal',
+                key: '{slot2_key}',
+                icon: '{slot2_icon}',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+
+  const shown = panels.renderHud(v, { controls: controlsDock, beside_log: besideDock, bottom_hotbar: hotbarDock });
+  assert.deepEqual(shown, { controls: false, beside_log: false, bottom_hotbar: true });
+  assert.equal(hotbarDock.hidden, false);
+
+  const tiles = hotbarDock.querySelectorAll('button').filter((b) => b.getAttribute('class') === 'gb-mp-action-tile');
+  assert.equal(tiles.length, 2);
+  assert.equal(tiles[0].getAttribute('data-key'), '1');
+  assert.equal(tiles[0].getAttribute('title'), 'Cast Fire Bolt (3 SP)');
+  assert.equal(tiles[0].children[0].children[0].getAttribute('src'), '/assets/sb_fire.png');
+  assert.equal(tiles[1].getAttribute('data-key'), '2');
+  assert.equal(tiles[1].children[0].children[0].getAttribute('src'), '/assets/sb_heal.png');
+  tiles[0].click();
+  tiles[1].click();
+  assert.deepEqual(sent, [
+    { action: 'play', command: 'cast 4 fire_bolt' },
+    { action: 'play', command: 'cast 3 heal' },
+  ]);
+
+  // Without a bottom_hotbar container (e.g. classic preset), bottom_hotbar panels fall back cleanly to controls.
+  const fallback = panels.renderHud(v, { controls: controlsDock, beside_log: besideDock, bottom_hotbar: null });
+  assert.deepEqual(fallback, { controls: true, beside_log: false, bottom_hotbar: false });
+
+  panels.dispose();
+});
+
 test('nested list controls, tiles layout, dynamic tabs with remember_by, svg minimap, and quoted commands work with zero custom DOM JS', () => {
   const sent = [];
   let refreshes = 0;

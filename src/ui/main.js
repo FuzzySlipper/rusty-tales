@@ -139,9 +139,15 @@ export function mountProductUi(root, context) {
     'data-rusty-ui-interactive': '',
     hidden: true,
   });
+  const bottomHotbarDock = element('aside', {
+    class: 'gb-panel gb-bottom-hotbar-dock',
+    'aria-label': 'Hotbar',
+    'data-rusty-ui-interactive': '',
+    hidden: true,
+  });
   const logRow = element('div', { class: 'gb-log-row', 'data-has-dock': 'false' }, log.node, besideLogDock);
   const side = element('div', { class: 'gb-side' }, portraits.node, map.node, controls.node);
-  const playPanels = [status.node, view, logRow, side, overlay.node, inventory.node];
+  const playPanels = [status.node, view, logRow, side, bottomHotbarDock, overlay.node, inventory.node];
 
   // Title and party screens: one sheet, its notes, and a collapsible settings drawer (made once, never moved).
   // Notes (a campaign's load errors can run to dozens) scroll inside their own box, so the sheet below stays put.
@@ -268,7 +274,16 @@ export function mountProductUi(root, context) {
       log.render(projection);
       portraits.render(projection);
       map.render(projection);
-      const hudState = overlay.renderHud(projection, { controls: controls.hudDock, beside_log: besideLogDock });
+      const preset = projection.skin?.layoutPreset ?? 'classic';
+      const hudState = overlay.renderHud(projection, {
+        controls: controls.hudDock,
+        beside_log: besideLogDock,
+        bottom_hotbar: preset === 'widescreen_bar' ? bottomHotbarDock : null,
+      });
+      if (preset !== 'widescreen_bar') {
+        bottomHotbarDock.hidden = true;
+      }
+      frame.dataset.hasHotbar = hudState?.bottom_hotbar ? 'true' : 'false';
       logRow.dataset.hasDock = hudState?.beside_log ? 'true' : 'false';
       controls.render(projection);
       combatOverlay.render(projection);

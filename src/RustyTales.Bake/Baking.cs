@@ -47,11 +47,7 @@ internal static class Baking
 
             if (workspace.Authoring is null)
             {
-                diagnostics.Add(new ModuleDiagnostic(
-                    "bake.no-authoring",
-                    $"The workspace {workspace.RootDirectory} has no \"authoring\" section, so it names no modules to bake. List the module directories it owns in \"authoring\": {{ \"modules\": [...] }}.",
-                    File: workspace.ManifestPath,
-                    JsonPath: "$"));
+                // A modules-only workspace (no "authoring" section in tales.json) carries no native C# domains to bake.
                 continue;
             }
 

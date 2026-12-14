@@ -335,6 +335,11 @@ public static class GenEmitter
         Wall,
         Open,
         Door,
+        Secret,
+        OneWayNorth,
+        OneWaySouth,
+        OneWayEast,
+        OneWayWest,
     }
 
     private static Side Edge(GenCanvas canvas, (int X, int Y) a, (int X, int Y) b)
@@ -361,6 +366,11 @@ public static class GenEmitter
         return canvas.EdgeBetween(a.X, a.Y, b.X, b.Y) switch
         {
             GenEdge.Door => Side.Door,
+            GenEdge.Secret => Side.Secret,
+            GenEdge.OneWayNorth => Side.OneWayNorth,
+            GenEdge.OneWaySouth => Side.OneWaySouth,
+            GenEdge.OneWayEast => Side.OneWayEast,
+            GenEdge.OneWayWest => Side.OneWayWest,
             GenEdge.Open => Side.Open,
             GenEdge.Wall => Side.Wall,
             _ => canvas.RegionAt(a.X, a.Y) == canvas.RegionAt(b.X, b.Y) ? Side.Open : Side.Wall,
@@ -371,9 +381,15 @@ public static class GenEmitter
     {
         (Side.Wall, true) => "--",
         (Side.Door, true) => "DD",
+        (Side.Secret, true) => "SS",
+        (Side.OneWayNorth, true) => "^^",
+        (Side.OneWaySouth, true) => "vv",
         (Side.Open, true) => "  ",
         (Side.Wall, false) => "|",
         (Side.Door, false) => "D",
+        (Side.Secret, false) => "S",
+        (Side.OneWayEast, false) => ">",
+        (Side.OneWayWest, false) => "<",
         _ => " ",
     };
 

@@ -33,7 +33,9 @@ public static partial class Panels
         new("label", new TextKind(), true, "What the button says. " + Braces),
         new("command", new TextKind(), true, "The command line it sends, starting with a command's verb (`help` lists them; a module's script commands too), such as \"withdraw {number}\". The same line typed in the console or `tales play` does the same."),
         new("enabled", new TextKind(), false, "A path that must hold for the button to be pressed (a disabled button still shows). " + WhenHelp),
-        new("key", new TextKind(), false, "A key that presses it while the panel is open: a letter or digit, or a name such as F2, optionally Shift+. Pick one the game doesn't take for play (W, A, S, D, the arrows, X, L, I, the digits, Enter, Space, Escape)."),
+        new("key", new TextKind(), false, "A key that presses it while the panel is open: a letter or digit, or a name such as F2, optionally Shift+ (may also use {field} bindings). Pick one the game doesn't take for play (W, A, S, D, the arrows, X, L, I, the digits, Enter, Space, Escape)."),
+        new("icon", new TextKind(), false, "Optional icon for square hotbar/action tiles: either an asset ID in the picture slot (such as \"art:fire_bolt_icon\") or a projection binding in braces (such as \"{icon}\" reading a picture object or qualified asset ID)."),
+        new("tip", new TextKind(), false, "Optional tooltip text shown on hover (overrides the default command preview). " + Braces),
         new("confirm", new TextKind(), false, "A question asked before it sends, such as \"Discard the draft?\"."),
         When,
     ]);
@@ -154,7 +156,7 @@ public static partial class Panels
             new("key", new TextKind(), false, "A key that opens and closes it (a letter, or a name such as F3, optionally Shift+). Without one it shows whenever its source and when hold, as a shop does."),
             new("placement", new EnumKind(["overlay", "hud"]), false, "Where the panel draws: \"overlay\" (default, a dialog over the view) or \"hud\" (non-blocking, docked beside play without pausing)."),
             new("pause", new BooleanKind(), false, "Whether an \"overlay\" panel pauses real-time play while open (default true). Set to false so real-time games keep running behind open screens. Ignored for \"hud\" panels, which never pause."),
-            new("dock", new EnumKind(["controls", "beside_log"]), false, "Where a \"hud\" panel docks: \"controls\" (default, inside the bottom-right controls box) or \"beside_log\" (a dedicated panel beside a narrowed journal under the view). Ignored for \"overlay\" panels."),
+            new("dock", new EnumKind(["controls", "beside_log", "bottom_hotbar"]), false, "Where a \"hud\" panel docks: \"controls\" (default, inside the bottom-right controls box), \"beside_log\" (a dedicated panel beside a narrowed journal under the view), or \"bottom_hotbar\" (a compact horizontal hotbar strip under the centered party portraits in \"widescreen_bar\" layout, falling back to controls otherwise). Ignored for \"overlay\" panels."),
             new("body", new ListKind(Control), true, "Its controls, top to bottom."),
         ],
         """{ "type": "panel", "id": "vault_panel", "title": "Vault", "source": "vault", "body": [ { "kind": "text", "text": "{text}" }, { "kind": "list", "items": "stored", "label": "{name}", "actions": [ { "label": "Withdraw", "command": "withdraw {number}" } ], "empty": "The vault is empty." }, { "kind": "actions", "actions": [ { "label": "Leave", "command": "leave", "key": "Escape" } ] } ] }""");
@@ -162,7 +164,13 @@ public static partial class Panels
     /// <summary>Every command line a panel's controls send, with its JSON path.</summary>
     public static IEnumerable<(string Path, string Command)> Commands(JsonElement panel)
     {
-        return Walk(panel, "$");
+        return Walk(panel, "$", "command");
+    }
+
+    /// <summary>Every action icon declared on a panel's controls, with its JSON path.</summary>
+    public static IEnumerable<(string Path, string Icon)> ActionIcons(JsonElement panel)
+    {
+        return Walk(panel, "$", "icon");
     }
 
     /// <summary>The verb a command line starts with, or null when it starts with a binding.</summary>
@@ -219,20 +227,20 @@ public static partial class Panels
         }
     }
 
-    private static IEnumerable<(string Path, string Command)> Walk(JsonElement node, string path)
+    private static IEnumerable<(string Path, string Value)> Walk(JsonElement node, string path, string fieldName)
     {
         if (node.ValueKind == JsonValueKind.Object)
         {
             foreach (JsonProperty property in node.EnumerateObject())
             {
                 string at = $"{path}.{property.Name}";
-                if (property.Name == "command" && property.Value.ValueKind == JsonValueKind.String)
+                if (property.Name == fieldName && property.Value.ValueKind == JsonValueKind.String)
                 {
                     yield return (at, property.Value.GetString()!);
                 }
                 else
                 {
-                    foreach ((string, string) inner in Walk(property.Value, at))
+                    foreach ((string, string) inner in Walk(property.Value, at, fieldName))
                     {
                         yield return inner;
                     }
@@ -244,7 +252,7 @@ public static partial class Panels
             int index = 0;
             foreach (JsonElement item in node.EnumerateArray())
             {
-                foreach ((string, string) inner in Walk(item, $"{path}[{index}]"))
+                foreach ((string, string) inner in Walk(item, $"{path}[{index}]", fieldName))
                 {
                     yield return inner;
                 }

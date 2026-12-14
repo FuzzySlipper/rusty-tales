@@ -117,10 +117,28 @@ public static class GenerationTypes
             new("terrain", new TextKind(), true, "Floor terrain for corridors (a passable terrain)."),
             new("loops", LayerNumber, false, "Chance (0 to 1) that each link beyond the tree is also dug (default 0)."),
             new("doors", LayerNumber, false, "Chance (0 to 1) that a corridor's way into a region is a door rather than an opening (default 0)."),
-            new("door_fields", DefinitionTypes.EmittedDoor, false, "Optional area door fields carried on every door edge this layer marks (such as locked, key, pick, force or event)."),
+            new("door_fields", DefinitionTypes.EmittedDoor, false, "Optional area door fields carried on every spanning-tree door edge this layer marks (such as locked, key, pick, force or event)."),
+            new("loop_doors", LayerNumber, false, "Optional chance (0 to 1) that a loop corridor's threshold is marked with loop_edge instead of an opening (defaults to doors)."),
+            new("loop_edge", new EnumKind(["open", "door", "secret"]), false, "Optional edge kind placed at loop corridor thresholds when loop_doors hits: \"door\" (default), \"open\", or \"secret\" (SS/S)."),
+            new("loop_door_fields", DefinitionTypes.EmittedDoor, false, "Optional area door fields for loop door edges when loop_edge is \"door\" (overrides door_fields for loops; setting loop_doors or loop_edge without loop_door_fields leaves loop doors unlocked)."),
             new("dig", LayerNumber, false, "Cost of digging through a solid cell, against 1 for walking a passable one (default 4); higher reuses passages more."),
         ],
         """{ "id": "halls", "step": "connect", "terrain": "floor", "loops": 0.2, "doors": 1 }""");
+
+    public static DefinitionType Shortcut { get; } = new(
+        "shortcut",
+        "Carves one or more short return or flanking passages from a \"from\" feature's region to a \"to\" feature's region and seals the \"to\"-side threshold with a directional one-way door (passable from -> to, solid in reverse), a secret door (SS/S), or a standard door.",
+        [
+            new("from", new TextKind(), true, $"Origin feature kind ({DefinitionIds.FormatDescription}), such as \"exit\" or \"stairs_down\": one-way shortcuts are passable leaving this side."),
+            new("to", new TextKind(), true, $"Destination feature kind ({DefinitionIds.FormatDescription}), such as \"entry\": one-way shortcuts are solid from this side."),
+            new("terrain", new TextKind(), true, "Floor terrain used for any solid cells carved along the shortcut (a passable terrain)."),
+            new("edge", new EnumKind(["one_way", "secret", "door"]), false, "Edge placed at the \"to\"-side threshold: \"one_way\" (default: ^^/vv/>/< passable from -> to), \"secret\" (SS/S), or \"door\" (DD/D)."),
+            new("count", LayerNumber, false, "Maximum number of shortcuts to carve (default 1)."),
+            new("max_dig", new IntegerKind(), false, "Optional maximum number of solid cells a shortcut may carve; candidates requiring more are skipped."),
+            new("dig", LayerNumber, false, "Cost of digging a solid cell when routing the shortcut (default 2)."),
+            new("door_fields", DefinitionTypes.EmittedDoor, false, "Optional area door fields when edge is \"door\"."),
+        ],
+        """{ "id": "return_latch", "step": "shortcut", "from": "exit", "to": "entry", "terrain": "floor", "edge": "one_way" }""");
 
     public static DefinitionType Stamp { get; } = new(
         "stamp",
@@ -179,7 +197,7 @@ public static class GenerationTypes
         """{ "id": "shore", "step": "wfc", "example": ["~~ff gg", "~ffggTT", "ffgggTT"], "weights": { "water": "if cell.value.wet > 0.6 then 6 else 0" } }""");
 
     /// <summary>The built-in steps' shapes, in the order the generation domain registers them.</summary>
-    public static IReadOnlyList<DefinitionType> BuiltInSteps { get; } = [Fill, Noise, Cellular, Regions, Rooms, Connect, Stamp, Scatter, Place, Wfc];
+    public static IReadOnlyList<DefinitionType> BuiltInSteps { get; } = [Fill, Noise, Cellular, Regions, Rooms, Connect, Shortcut, Stamp, Scatter, Place, Wfc];
 
     public static DefinitionType ValueNoise { get; } = new(
         "value",

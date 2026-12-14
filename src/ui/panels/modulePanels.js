@@ -151,27 +151,33 @@ export function createModulePanels(send, ui) {
       const source = sourceOf(view, panel);
       syncRemembered(panel, state, source);
       const root = scope(source, state.names);
-      const draw = { panel, state, play, refresh, onInput: [] };
+      const draw = { panel, state, play, refresh, onInput: [], view };
       const titleText = template(panel.title, root).text;
-      return element('section', { class: 'gb-hud-module-panel', 'data-panel': panel.id },
-        titleText ? element('h3', { class: 'gb-hud-module-title' }, titleText) : '',
-        element('div', { class: 'gb-mp gb-mp-hud' }, ...controls(panel.body, root, draw, `hud:${panel.id}`)));
+      return element('section', { class: `gb-hud-module-panel${slot === 'bottom_hotbar' ? ' gb-hud-hotbar-panel' : ''}`, 'data-panel': panel.id },
+        titleText && slot !== 'bottom_hotbar' ? element('h3', { class: 'gb-hud-module-title' }, titleText) : '',
+        element('div', { class: `gb-mp gb-mp-hud${slot === 'bottom_hotbar' ? ' gb-mp-hotbar' : ''}` }, ...controls(panel.body, root, draw, `hud:${panel.id}`)));
     }));
     return true;
   };
 
   const renderHud = (view, containers) => {
     const active = hudPanels(view);
-    if (containers && !('controls' in containers) && !('beside_log' in containers)) {
+    if (containers && !('controls' in containers) && !('beside_log' in containers) && !('bottom_hotbar' in containers)) {
       return renderDockList(view, 'controls', active, containers);
     }
     const targets = containers ?? {};
     const besidePanels = active.filter((panel) => panel.dock === 'beside_log');
-    const controlsPanels = active.filter((panel) => panel.dock !== 'beside_log');
-    return {
+    const hotbarPanels = targets.bottom_hotbar ? active.filter((panel) => panel.dock === 'bottom_hotbar') : [];
+    const controlsPanels = active.filter((panel) =>
+      panel.dock !== 'beside_log' && (!targets.bottom_hotbar || panel.dock !== 'bottom_hotbar'));
+    const result = {
       controls: renderDockList(view, 'controls', controlsPanels, targets.controls),
       beside_log: renderDockList(view, 'beside_log', besidePanels, targets.beside_log),
     };
+    if ('bottom_hotbar' in targets) {
+      result.bottom_hotbar = renderDockList(view, 'bottom_hotbar', hotbarPanels, targets.bottom_hotbar);
+    }
+    return result;
   };
 
   const play = (command) => send({ action: 'play', command });
@@ -193,7 +199,7 @@ export function createModulePanels(send, ui) {
         refresh();
       }, { class: 'gb-close', 'aria-label': 'Close', 'data-focus-key': 'overlay:close' })
       : '';
-    const draw = { panel, state, play, refresh, onInput: [] };
+    const draw = { panel, state, play, refresh, onInput: [], view };
     return [
       element('h2', {}, element('span', {}, template(panel.title, root).text), element('small', {}, panel.key ? `${panel.key} ` : '', close)),
       element('div', { class: 'gb-body gb-mp', 'data-panel': panel.id }, ...controls(panel.body, root, draw, 'b')),
@@ -201,7 +207,7 @@ export function createModulePanels(send, ui) {
   };
 
   /** A key that tells whether a panel would draw differently, so a projection that changes nothing it reads doesn't redraw it. */
-  const keyOf = (view, panel) => JSON.stringify([panel.id, sourceOf(view, panel), held.get(panel.id) ?? null]);
+  const keyOf = (view, panel) => JSON.stringify([panel.id, sourceOf(view, panel), held.get(panel.id) ?? null, view?.panelIcons ?? null]);
 
   const changed = (view, panel) => {
     const key = keyOf(view, panel);
@@ -365,26 +371,67 @@ function badges(control, from) {
   return (control.badges ?? []).filter((badge) => shown(badge, from)).map((badge) => element('span', { class: `gb-mp-badge gb-mp-${badge.tone ?? 'plain'}` }, template(badge.text, from).text));
 }
 
+function resolveActionIcon(action, from, view) {
+  if (action.iconPicture && typeof action.iconPicture === 'object' && action.iconPicture.url) {
+    return action.iconPicture;
+  }
+  if (typeof action.icon !== 'string' || !action.icon.trim()) {
+    return null;
+  }
+  const trimmed = action.icon.trim();
+  const singleBinding = /^\{([^{}]+)\}$/.exec(trimmed);
+  if (singleBinding) {
+    const val = read(singleBinding[1], from);
+    if (val && typeof val === 'object' && val.url) {
+      return val;
+    }
+    if (typeof val === 'string') {
+      return view?.panelIcons?.[val] ?? null;
+    }
+    return null;
+  }
+  const resolved = template(trimmed, from).text;
+  return resolved ? (view?.panelIcons?.[resolved] ?? null) : null;
+}
+
 function actionButton(action, from, draw, focusKey) {
   const label = template(action.label, from).text;
+  const keyText = action.key ? template(action.key, from).text : '';
+  const tipText = action.tip ? template(action.tip, from).text : '';
+  const iconPic = resolveActionIcon(action, from, draw.view);
   const evaluate = () => {
     const command = commandTemplate(action.command, from);
     const enabled = !command.missing && (!action.enabled || holds(action.enabled, from));
     return { command, enabled };
   };
   let current = evaluate();
-  const attributes = { 'data-focus-key': focusKey, title: current.command.missing ? `${action.command} (needs a value)` : current.command.text };
-  if (action.key) {
-    attributes['data-key'] = action.key;
-    attributes['aria-keyshortcuts'] = action.key;
+  const buildTitle = () => {
+    if (current.command.missing) {
+      return `${action.command} (needs a value)`;
+    }
+    if (tipText) {
+      return tipText;
+    }
+    return iconPic
+      ? `${label}${keyText ? ` (${keyText})` : ''} — ${current.command.text}`
+      : current.command.text;
+  };
+  const attributes = { 'data-focus-key': focusKey, title: buildTitle() };
+  if (keyText) {
+    attributes['data-key'] = keyText;
+    attributes['aria-keyshortcuts'] = keyText;
+  }
+  if (iconPic) {
+    attributes.class = 'gb-mp-action-tile';
+    attributes['aria-label'] = label || current.command.text;
   }
   if (!current.enabled) {
     attributes.disabled = '';
   }
   // A button that asks first shows its question on the first press and sends on the second.
   const asking = action.confirm && draw.state.confirming === focusKey;
-  const text = asking ? `${template(action.confirm, from).text} Press again to confirm.` : action.key ? `${label} (${action.key})` : label;
-  const node = button(text, () => {
+  const text = asking ? `${template(action.confirm, from).text} Press again to confirm.` : keyText ? `${label} (${keyText})` : label;
+  const node = button(iconPic && !asking ? '' : text, () => {
     current = evaluate();
     if (!current.enabled) {
       return;
@@ -397,10 +444,17 @@ function actionButton(action, from, draw, focusKey) {
     delete draw.state.confirming;
     draw.play(current.command.text);
   }, attributes);
+  if (iconPic && !asking) {
+    node.append(
+      element('span', { class: 'gb-mp-tile-icon' }, ...picture(iconPic, label, 36)),
+      keyText ? element('kbd', { class: 'gb-mp-tile-key' }, keyText) : '',
+      label ? element('span', { class: 'gb-mp-tile-label' }, label) : '',
+    );
+  }
   draw.onInput?.push(() => {
     current = evaluate();
     node.disabled = !current.enabled;
-    node.title = current.command.missing ? `${action.command} (needs a value)` : current.command.text;
+    node.title = buildTitle();
   });
   return node;
 }

@@ -86,6 +86,25 @@ public sealed class PanelsDomain : ITalesDomain
                 }
             }
 
+            foreach ((string path, string icon) in Panels.ActionIcons(panel.Json))
+            {
+                if (icon.Contains('{', StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                string qualified = icon.Contains(':', StringComparison.Ordinal) ? icon : $"{panel.Module}:{icon}";
+                Definition? asset = rules.Find(DefinitionTypes.Asset, qualified, out string? problem);
+                if (asset is null)
+                {
+                    diagnostics.Add(Problem(panel, "panel.icon", path, problem ?? $"No asset '{qualified}' is loaded for action icon."));
+                }
+                else if (Media.Problem("picture", asset) is string mediaProblem)
+                {
+                    diagnostics.Add(Problem(panel, "panel.icon", path, $"Action icon '{asset.QualifiedId}' cannot fill a picture slot: {mediaProblem}"));
+                }
+            }
+
             foreach ((JsonElement control, string controlPath) in Controls(panel.Json.GetProperty("body"), "$.body"))
             {
                 string kind = control.GetProperty("kind").GetString()!;

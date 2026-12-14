@@ -46,7 +46,7 @@ internal sealed class WorkspaceModules
         foreach (string root in _roots)
         {
             List<ModuleDiagnostic> found = [];
-            Workspace? workspace = Workspace.Find(root, found);
+            Workspace? workspace = Workspace.Find(root, found)?.WithInferredAuthoring();
             if (workspace?.Authoring is not AuthoringWorkspace authoring || found.Count > 0)
             {
                 problems.Add($"{Variable} names {root}, which isn't an authoring workspace: {Describe(found)}");

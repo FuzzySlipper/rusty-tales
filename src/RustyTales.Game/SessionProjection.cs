@@ -535,6 +535,7 @@ internal static partial class SessionProjection
             {
                 projection[slice.Key] = slice.Project(slices);
             }
+            EnrichPanelIcons(runner.Rules, projection, imageUrl);
             projection["strandedHere"] = new JsonArray(runner.Tavern.StrandedHere().Select((entry, idx) => (JsonNode)new JsonObject
             {
                 ["number"] = idx + 1,
@@ -1880,6 +1881,103 @@ internal static partial class SessionProjection
         }
 
         return sb.ToString();
+    }
+
+    private static void EnrichPanelIcons(RuleSet rules, JsonObject projection, Func<Definition, string?> imageUrl)
+    {
+        if (projection["panels"] is not JsonArray panels || panels.Count == 0)
+        {
+            return;
+        }
+
+        bool hasDynamicIcon = false;
+        foreach (JsonNode? entry in panels)
+        {
+            if (entry is JsonObject panelObj)
+            {
+                string panelModule = panelObj["module"]?.GetValue<string>() ?? "";
+                ResolvePanelActionIcons(rules, panelObj, panelModule, imageUrl, ref hasDynamicIcon);
+            }
+        }
+
+        if (hasDynamicIcon && projection["scripts"] is JsonNode scriptsNode)
+        {
+            JsonObject iconMap = [];
+            CollectScriptIconPictures(rules, scriptsNode, iconMap, imageUrl);
+            if (iconMap.Count > 0)
+            {
+                projection["panelIcons"] = iconMap;
+            }
+        }
+    }
+
+    private static void ResolvePanelActionIcons(RuleSet rules, JsonNode? node, string panelModule, Func<Definition, string?> imageUrl, ref bool hasDynamicIcon)
+    {
+        if (node is JsonObject obj)
+        {
+            if (obj["icon"] is JsonValue iconVal && iconVal.TryGetValue(out string? iconStr) && !string.IsNullOrWhiteSpace(iconStr))
+            {
+                if (iconStr.Contains('{', StringComparison.Ordinal))
+                {
+                    hasDynamicIcon = true;
+                }
+                else
+                {
+                    string qualified = iconStr.Contains(':', StringComparison.Ordinal) || string.IsNullOrEmpty(panelModule)
+                        ? iconStr
+                        : $"{panelModule}:{iconStr}";
+                    if (rules.Find(DefinitionTypes.Asset, qualified, out _) is Definition asset
+                        && Media.Problem("picture", asset) is null
+                        && Picture(rules, asset, imageUrl) is JsonObject pic)
+                    {
+                        obj["iconPicture"] = pic;
+                    }
+                }
+            }
+
+            foreach (KeyValuePair<string, JsonNode?> kv in obj.ToList())
+            {
+                if (kv.Key != "iconPicture")
+                {
+                    ResolvePanelActionIcons(rules, kv.Value, panelModule, imageUrl, ref hasDynamicIcon);
+                }
+            }
+        }
+        else if (node is JsonArray arr)
+        {
+            foreach (JsonNode? item in arr)
+            {
+                ResolvePanelActionIcons(rules, item, panelModule, imageUrl, ref hasDynamicIcon);
+            }
+        }
+    }
+
+    private static void CollectScriptIconPictures(RuleSet rules, JsonNode? node, JsonObject iconMap, Func<Definition, string?> imageUrl)
+    {
+        if (node is JsonValue val && val.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text) && text.Contains(':', StringComparison.Ordinal))
+        {
+            if (!iconMap.ContainsKey(text)
+                && rules.Find(DefinitionTypes.Asset, text, out _) is Definition asset
+                && Media.Problem("picture", asset) is null
+                && Picture(rules, asset, imageUrl) is JsonObject pic)
+            {
+                iconMap[text] = pic;
+            }
+        }
+        else if (node is JsonObject obj)
+        {
+            foreach (KeyValuePair<string, JsonNode?> kv in obj)
+            {
+                CollectScriptIconPictures(rules, kv.Value, iconMap, imageUrl);
+            }
+        }
+        else if (node is JsonArray arr)
+        {
+            foreach (JsonNode? item in arr)
+            {
+                CollectScriptIconPictures(rules, item, iconMap, imageUrl);
+            }
+        }
     }
 
     private static JsonObject? ActionIcon(RuleSet rules, string? actionId, string? spellId, string? itemId, Func<Definition, string?> imageUrl)

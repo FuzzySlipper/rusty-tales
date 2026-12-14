@@ -22,7 +22,7 @@ internal sealed class GenerationDomain : ITalesDomain
 
     public string Id => "generation";
 
-    public string Description => "The built-in generator layer steps: fill, noise, cellular, regions, rooms, connect, stamp, scatter, place and wfc; and the areas a campaign generated.";
+    public string Description => "The built-in generator layer steps: fill, noise, cellular, regions, rooms, connect, shortcut, stamp, scatter, place and wfc; and the areas a campaign generated.";
 
     /// <summary>The areas the campaign generated, in the order it made them, or null when the module set leaves this domain out.</summary>
     public static List<GeneratedArea>? Find(DomainState state) => state.Find(Section)?.Areas;
@@ -36,6 +36,7 @@ internal sealed class GenerationDomain : ITalesDomain
         domain.GeneratorStep(new GeneratorStep(GenerationTypes.Regions, GenSteps.Regions));
         domain.GeneratorStep(new GeneratorStep(GenerationTypes.Rooms, GenSteps.Rooms));
         domain.GeneratorStep(new GeneratorStep(GenerationTypes.Connect, GenSteps.Connect));
+        domain.GeneratorStep(new GeneratorStep(GenerationTypes.Shortcut, GenSteps.Shortcut));
         domain.GeneratorStep(new GeneratorStep(GenerationTypes.Stamp, GenSteps.Stamp));
         domain.GeneratorStep(new GeneratorStep(GenerationTypes.Scatter, GenSteps.Scatter));
         domain.GeneratorStep(new GeneratorStep(GenerationTypes.Place, GenSteps.Place));

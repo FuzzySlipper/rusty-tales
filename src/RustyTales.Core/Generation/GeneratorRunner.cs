@@ -261,49 +261,10 @@ public static class GeneratorRunner
         }
 
         GenFeature first = features[0];
-        if (!avoidLockedDoors && throughDoors)
-        {
-            foreach (GenFeature feature in features.Skip(1))
-            {
-                if (canvas.DistanceTo(first.Kind, feature.X, feature.Y) < 0 || !canvas.Passable(feature.X, feature.Y))
-                {
-                    return $"the {feature.Kind} at ({feature.X}, {feature.Y}) can't be reached from the {first.Kind} at ({first.X}, {first.Y}).";
-                }
-            }
-
-            return null;
-        }
-
-        bool[] visited = new bool[canvas.Width * canvas.Height];
-        Queue<(int X, int Y)> frontier = new();
-        if (canvas.Passable(first.X, first.Y))
-        {
-            visited[(first.Y * canvas.Width) + first.X] = true;
-            frontier.Enqueue((first.X, first.Y));
-        }
-
-        while (frontier.Count > 0)
-        {
-            (int cx, int cy) = frontier.Dequeue();
-            foreach ((int nx, int ny) in canvas.Orthogonal(cx, cy))
-            {
-                int nextIndex = (ny * canvas.Width) + nx;
-                if (visited[nextIndex] || !canvas.Passable(nx, ny))
-                {
-                    continue;
-                }
-
-                if (!CanCrossForReachability(canvas, emitDoors, (cx, cy), (nx, ny), avoidLockedDoors, throughDoors))
-                {
-                    continue;
-                }
-
-                visited[nextIndex] = true;
-                frontier.Enqueue((nx, ny));
-            }
-        }
-
-        string qualifier = !throughDoors ? " without crossing a door" : " without crossing a locked door";
+        bool[] visited = ReachableFrom(canvas, emitDoors, first, avoidLockedDoors, throughDoors);
+        string qualifier = !throughDoors
+            ? " without crossing a door"
+            : avoidLockedDoors ? " without crossing a locked door" : "";
         foreach (GenFeature feature in features.Skip(1))
         {
             if (!visited[(feature.Y * canvas.Width) + feature.X])
@@ -326,6 +287,16 @@ public static class GeneratorRunner
         if (edge is null && canvas.RegionWalls && canvas.RegionAt(from.X, from.Y) != canvas.RegionAt(to.X, to.Y))
         {
             return false;
+        }
+
+        if (edge is GenEdge marked && GenCanvas.IsOneWay(marked))
+        {
+            return GenCanvas.AllowsDirection(marked, from, to) && throughDoors;
+        }
+
+        if (edge == GenEdge.Secret)
+        {
+            return throughDoors;
         }
 
         if (edge == GenEdge.Door)

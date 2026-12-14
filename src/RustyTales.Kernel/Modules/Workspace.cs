@@ -93,6 +93,68 @@ public sealed class Workspace
     /// <summary>The Tales commit the workspace builds against, when it records one (a workspace with native domains does).</summary>
     public TalesPairing? Tales { get; }
 
+    /// <summary>
+    /// Returns this workspace if it already declares <c>authoring</c>; otherwise infers an authoring
+    /// layout from module subdirectories inside <see cref="RootDirectory"/> listed under <see cref="ModulePaths"/>
+    /// (with default <c>.tales/staged</c> and <c>exports</c>), or <c>null</c> if none are found.
+    /// </summary>
+    public Workspace? WithInferredAuthoring()
+    {
+        if (Authoring is not null)
+        {
+            return this;
+        }
+
+        string rootWithSep = Path.TrimEndingDirectorySeparator(Path.GetFullPath(RootDirectory)) + Path.DirectorySeparatorChar;
+        List<WorkspacePath> inferred = [];
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (WorkspacePath search in ModulePaths)
+        {
+            string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(search.FullPath));
+            if (!full.StartsWith(rootWithSep, StringComparison.Ordinal) && !string.Equals(full, Path.TrimEndingDirectorySeparator(Path.GetFullPath(RootDirectory)), StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (!Directory.Exists(full))
+            {
+                continue;
+            }
+
+            if (File.Exists(Path.Combine(full, "module.json")))
+            {
+                if (seen.Add(full))
+                {
+                    string rel = Path.GetRelativePath(RootDirectory, full).Replace('\\', '/');
+                    inferred.Add(new WorkspacePath(rel, full, search.JsonPath));
+                }
+
+                continue;
+            }
+
+            foreach (string sub in Directory.GetDirectories(full).Order(StringComparer.Ordinal))
+            {
+                string fullSub = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sub));
+                if (File.Exists(Path.Combine(fullSub, "module.json")) && seen.Add(fullSub))
+                {
+                    string rel = Path.GetRelativePath(RootDirectory, fullSub).Replace('\\', '/');
+                    inferred.Add(new WorkspacePath(rel, fullSub, search.JsonPath));
+                }
+            }
+        }
+
+        if (inferred.Count == 0)
+        {
+            return null;
+        }
+
+        AuthoringWorkspace authoring = new(
+            inferred,
+            new WorkspacePath(".tales/staged", Path.Combine(RootDirectory, ".tales", "staged"), "$.authoring.staging"),
+            new WorkspacePath("exports", Path.Combine(RootDirectory, "exports"), "$.authoring.exports"));
+        return new Workspace(RootDirectory, ManifestPath, ModulePaths, authoring, Tales);
+    }
+
     /// <summary>Finds the nearest workspace manifest from a file or directory path.</summary>
     public static string? FindManifest(string start)
     {

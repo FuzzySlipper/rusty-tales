@@ -15,6 +15,11 @@ public enum GenEdge
     Open,
     Door,
     Wall,
+    Secret,
+    OneWayNorth,
+    OneWaySouth,
+    OneWayEast,
+    OneWayWest,
 }
 
 /// <summary>
@@ -426,10 +431,41 @@ public sealed class GenCanvas : IGridTopology
         return EdgeBetween(from.X, from.Y, to.X, to.Y) switch
         {
             GenEdge.Open => false,
-            GenEdge.Wall or GenEdge.Door => true,
+            GenEdge.Wall or GenEdge.Door or GenEdge.Secret
+                or GenEdge.OneWayNorth or GenEdge.OneWaySouth or GenEdge.OneWayEast or GenEdge.OneWayWest => true,
             _ => RegionWalls && RegionAt(from.X, from.Y) != RegionAt(to.X, to.Y),
         };
     }
+
+    /// <summary>Whether <paramref name="edge"/> is one of the four directional one-way door edges.</summary>
+    public static bool IsOneWay(GenEdge edge) =>
+        edge is GenEdge.OneWayNorth or GenEdge.OneWaySouth or GenEdge.OneWayEast or GenEdge.OneWayWest;
+
+    /// <summary>The directional one-way edge passable from <paramref name="from"/> into adjacent cell <paramref name="to"/>.</summary>
+    public static GenEdge OneWayEdge((int X, int Y) from, (int X, int Y) to)
+    {
+        int dx = to.X - from.X;
+        int dy = to.Y - from.Y;
+        return (dx, dy) switch
+        {
+            (0, -1) => GenEdge.OneWayNorth,
+            (0, 1) => GenEdge.OneWaySouth,
+            (1, 0) => GenEdge.OneWayEast,
+            (-1, 0) => GenEdge.OneWayWest,
+            _ => throw new ArgumentException($"Cells ({from.X}, {from.Y}) and ({to.X}, {to.Y}) are not orthogonally adjacent."),
+        };
+    }
+
+    /// <summary>Whether <paramref name="edge"/> permits moving from <paramref name="from"/> to adjacent cell <paramref name="to"/>.</summary>
+    public static bool AllowsDirection(GenEdge edge, (int X, int Y) from, (int X, int Y) to) => edge switch
+    {
+        GenEdge.Wall => false,
+        GenEdge.OneWayNorth => to.Y < from.Y,
+        GenEdge.OneWaySouth => to.Y > from.Y,
+        GenEdge.OneWayEast => to.X > from.X,
+        GenEdge.OneWayWest => to.X < from.X,
+        _ => true,
+    };
 
     private bool EdgeIsDoorAround(GridCell cell) =>
         Orthogonal(cell.X, cell.Y).Any(next => EdgeBetween(cell.X, cell.Y, next.X, next.Y) == GenEdge.Door);

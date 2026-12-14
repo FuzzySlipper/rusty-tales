@@ -1228,9 +1228,9 @@ public static partial class DefinitionTypes
             new("marker", new ReferenceKind("asset", "picture"), false, "Optional themeable minimap / compass marker graphic."),
             new("layout", new SkinLayoutFieldKind(new ObjectKind(SkinLayout.Parts.Select(part => new Field(
                 part.Name, new NumberKind(), false, $"{part.Description}; {part.Minimum} to {part.Maximum}, {part.Default} when left out."))
-                .Append(new Field("preset", new EnumKind(SkinLayout.Presets), false, "UI layout preset: \"classic\" (default Gold Box framed panels) or \"full_viewport\" (full-screen 3D viewport with compact bottom FPS status bar and modal overlays)."))
+                .Append(new Field("preset", new EnumKind(SkinLayout.Presets), false, "UI layout preset: \"classic\" (default Gold Box framed panels), \"full_viewport\" (full-screen 3D viewport with compact bottom FPS status bar and modal overlays), or \"widescreen_bar\" (full-width upper viewport with a 3-zone bottom bar: left log/console, center horizontal party portraits over bottom_hotbar dock, right minimap/clock/controls)."))
                 .ToList())), false,
-                "The panels' layout preset (\"classic\" or \"full_viewport\") or proportions object (with optional \"preset\"). Any proportions left out keep the Game's own; the player's own layout overrides them."),
+                "The panels' layout preset (\"classic\", \"full_viewport\", or \"widescreen_bar\") or proportions object (with optional \"preset\"). Any proportions left out keep the Game's own; the player's own layout overrides them."),
             new("sounds", SkinSoundsFieldKind, false, "Optional UI sound cues (click, menu_open, menu_close, buy, sell, page_turn, refuse) played on the UI audio bus while this skin is active."),
         ],
         """

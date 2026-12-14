@@ -168,6 +168,11 @@ public static class GenOnto
                     {
                         Edge.Open => GenEdge.Open,
                         Edge.Wall => GenEdge.Wall,
+                        Edge.Secret => GenEdge.Secret,
+                        Edge.OneWayNorth => GenEdge.OneWayNorth,
+                        Edge.OneWaySouth => GenEdge.OneWaySouth,
+                        Edge.OneWayEast => GenEdge.OneWayEast,
+                        Edge.OneWayWest => GenEdge.OneWayWest,
                         _ => GenEdge.Door,
                     });
                 }

@@ -295,6 +295,29 @@ public sealed partial class RuleSetBuilder
                 break;
             case "connect":
                 Solidity(generator, $"{at}.terrain", layer, "terrain", terrains, false);
+                if (layer.TryGetProperty("loop_door_fields", out _)
+                    && layer.TryGetProperty("loop_edge", out JsonElement loopEdgeEl)
+                    && loopEdgeEl.GetString() != "door")
+                {
+                    Error(generator, "generator.layer", $"{at}.loop_door_fields", "loop_door_fields applies only when loop_edge is \"door\".");
+                }
+
+                break;
+            case "shortcut":
+                Solidity(generator, $"{at}.terrain", layer, "terrain", terrains, false);
+                CheckFeatureName(generator, $"{at}.from", layer.GetProperty("from").GetString()!);
+                CheckFeatureName(generator, $"{at}.to", layer.GetProperty("to").GetString()!);
+                if (layer.TryGetProperty("max_dig", out JsonElement maxDigEl) && maxDigEl.GetInt32() < 0)
+                {
+                    Error(generator, "generator.layer", $"{at}.max_dig", "max_dig is 0 or more.");
+                }
+
+                if (layer.TryGetProperty("door_fields", out _)
+                    && (!layer.TryGetProperty("edge", out JsonElement scEdgeEl) || scEdgeEl.GetString() != "door"))
+                {
+                    Error(generator, "generator.layer", $"{at}.door_fields", "door_fields applies only when edge is \"door\".");
+                }
+
                 break;
             case "stamp":
                 CheckStamp(generator, layer, at, terrains, width, height);
