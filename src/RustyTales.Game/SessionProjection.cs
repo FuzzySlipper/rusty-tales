@@ -1938,29 +1938,33 @@ internal static partial class SessionProjection
 
     private static void EnrichPanelIcons(RuleSet rules, JsonObject projection, Func<Definition, string?> imageUrl)
     {
-        if (projection["panels"] is not JsonArray panels || panels.Count == 0)
-        {
-            return;
-        }
-
         bool hasDynamicIcon = false;
-        foreach (JsonNode? entry in panels)
+        if (projection["panels"] is JsonArray panels && panels.Count > 0)
         {
-            if (entry is JsonObject panelObj)
+            foreach (JsonNode? entry in panels)
             {
-                string panelModule = panelObj["module"]?.GetValue<string>() ?? "";
-                ResolvePanelActionIcons(rules, panelObj, panelModule, imageUrl, ref hasDynamicIcon);
+                if (entry is JsonObject panelObj)
+                {
+                    string panelModule = panelObj["module"]?.GetValue<string>() ?? "";
+                    ResolvePanelActionIcons(rules, panelObj, panelModule, imageUrl, ref hasDynamicIcon);
+                }
             }
         }
 
+        JsonObject iconMap = [];
         if (hasDynamicIcon && projection["scripts"] is JsonNode scriptsNode)
         {
-            JsonObject iconMap = [];
             CollectScriptIconPictures(rules, scriptsNode, iconMap, imageUrl);
-            if (iconMap.Count > 0)
-            {
-                projection["panelIcons"] = iconMap;
-            }
+        }
+
+        if (projection["hotbar"] is JsonNode hotbarNode)
+        {
+            CollectScriptIconPictures(rules, hotbarNode, iconMap, imageUrl);
+        }
+
+        if (iconMap.Count > 0)
+        {
+            projection["panelIcons"] = iconMap;
         }
     }
 

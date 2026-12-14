@@ -48,6 +48,9 @@ public sealed class ResolvedEntity
     /// <summary>Writes back mutated conditions (required for immutable <see cref="Characters.ItemCopy"/> holders).</summary>
     public Action<ConditionSet>? CommitConditions { get; init; }
 
+    /// <summary>Updates the underlying <see cref="Characters.ItemCopy"/> in place (pack, worn equipment, container, or floor).</summary>
+    public Func<Func<ItemCopy, ItemCopy>, bool>? UpdateItemCopy { get; init; }
+
     /// <summary>Replaces this item or transforms this object into <paramref name="targetDefId"/>.</summary>
     public Func<string, bool>? TransformInto { get; init; }
 }
@@ -134,6 +137,13 @@ public static class StimulusEngine
                         ItemCopy replaced = ReplaceAtContainerPath(currentRoot, place.ContainerPath, leafCopy => leafCopy.WithConditions(updated));
                         member.Equipment.SetCopy(equipIdx, replaced);
                     },
+                    UpdateItemCopy = updater =>
+                    {
+                        ItemCopy currentRoot = member.Equipment.CopyAt(equipIdx);
+                        ItemCopy replaced = ReplaceAtContainerPath(currentRoot, place.ContainerPath, updater);
+                        member.Equipment.SetCopy(equipIdx, replaced);
+                        return true;
+                    },
                     TransformInto = targetId =>
                     {
                         if (rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem)
@@ -194,6 +204,17 @@ public static class StimulusEngine
                             pack.Put(place.Index, replaced);
                         }
                     },
+                    UpdateItemCopy = updater =>
+                    {
+                        if (pack.CopyAt(place.Index) is not ItemCopy currentRoot)
+                        {
+                            return false;
+                        }
+
+                        ItemCopy replaced = ReplaceAtContainerPath(currentRoot, place.ContainerPath, updater);
+                        pack.Put(place.Index, replaced);
+                        return true;
+                    },
                     TransformInto = targetId =>
                     {
                         if (rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem || pack.CopyAt(place.Index) is not ItemCopy currentRoot)
@@ -227,6 +248,31 @@ public static class StimulusEngine
                 int ox = objState.X ?? objJson.GetProperty("at")[0].GetInt32();
                 int oy = objState.Y ?? objJson.GetProperty("at")[1].GetInt32();
                 string name = objJson.GetProperty("name").GetString()!;
+                HashSet<string> tags = SystemicDefinitions.ReadTags(objJson);
+                Definition? transformedDef = null;
+                if (!string.IsNullOrWhiteSpace(objState.TransformedTo))
+                {
+                    if (rules.Find(DefinitionTypes.Item, objState.TransformedTo, out _, area.Module) is Definition trItem)
+                    {
+                        transformedDef = trItem;
+                        name = trItem.Name;
+                        tags = SystemicDefinitions.ReadTags(trItem.Json);
+                    }
+                    else if (TryFindAreaObject(area, objState.TransformedTo, out JsonElement trObj))
+                    {
+                        name = trObj.TryGetProperty("name", out JsonElement nEl) && nEl.ValueKind == JsonValueKind.String
+                            ? nEl.GetString()!
+                            : objState.TransformedTo;
+                        tags = SystemicDefinitions.ReadTags(trObj);
+                    }
+                    else
+                    {
+                        // Unknown transform target still drops the original object's tags so it no longer acts as original fuel.
+                        name = objState.TransformedTo;
+                        tags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    }
+                }
+
                 return new ResolvedEntity
                 {
                     Place = place,
@@ -234,9 +280,10 @@ public static class StimulusEngine
                     Kind = "object",
                     DefinitionId = key,
                     LocalId = place.TargetId,
+                    Definition = transformedDef,
                     ObjectState = objState,
                     ObjectJson = objJson,
-                    Tags = SystemicDefinitions.ReadTags(objJson),
+                    Tags = tags,
                     Conditions = objState.ActiveConditions,
                     AreaId = area.QualifiedId,
                     X = ox,
@@ -245,6 +292,8 @@ public static class StimulusEngine
                     TransformInto = targetId =>
                     {
                         objState.TransformedTo = targetId;
+                        objState.ActiveConditions.Clear();
+                        SyncConditionLighting(objState);
                         return true;
                     },
                 };
@@ -297,6 +346,17 @@ public static class StimulusEngine
                             ItemCopy currentRoot = objState.Contents[place.Index];
                             objState.Contents[place.Index] = ReplaceAtContainerPath(currentRoot, place.ContainerPath, leafCopy => leafCopy.WithConditions(updated));
                         }
+                    },
+                    UpdateItemCopy = updater =>
+                    {
+                        if (objState.Contents is null || place.Index < 0 || place.Index >= objState.Contents.Count)
+                        {
+                            return false;
+                        }
+
+                        ItemCopy currentRoot = objState.Contents[place.Index];
+                        objState.Contents[place.Index] = ReplaceAtContainerPath(currentRoot, place.ContainerPath, updater);
+                        return true;
                     },
                     TransformInto = targetId =>
                     {
@@ -366,6 +426,18 @@ public static class StimulusEngine
                             ItemCopy replaced = ReplaceAtContainerPath(cur.Copy, place.ContainerPath, leafCopy => leafCopy.WithConditions(updated));
                             state.Features.FloorItems[globalIndex] = new FloorItem { Area = cur.Area, X = cur.X, Y = cur.Y, Copy = replaced, Count = cur.Count };
                         }
+                    },
+                    UpdateItemCopy = updater =>
+                    {
+                        if (globalIndex >= state.Features.FloorItems.Count)
+                        {
+                            return false;
+                        }
+
+                        FloorItem cur = state.Features.FloorItems[globalIndex];
+                        ItemCopy replaced = ReplaceAtContainerPath(cur.Copy, place.ContainerPath, updater);
+                        state.Features.FloorItems[globalIndex] = new FloorItem { Area = cur.Area, X = cur.X, Y = cur.Y, Copy = replaced, Count = cur.Count };
+                        return true;
                     },
                     TransformInto = targetId =>
                     {
@@ -752,7 +824,7 @@ public static class StimulusEngine
         // Phase 3: Consult bound materials' `catches` threshold bands (highest met at_least wins).
         if (!transformed && materials.Count > 0)
         {
-            List<(Definition Material, MaterialCatchSpec Catch)> matchedCatches = SelectBestMaterialCatches(rules, materials, stimulus, effective);
+            List<(Definition Material, MaterialCatchSpec Catch)> matchedCatches = SelectBestMaterialCatches(runner, materials, stimulus, effective);
             foreach ((Definition mat, MaterialCatchSpec caught) in matchedCatches)
             {
                 if (caught.AccumulateConditionRef is string accRef
@@ -875,6 +947,11 @@ public static class StimulusEngine
                     SceneOperations.Sync(ch, targetCreature);
                     int memberNumber = runner.State.Party.IndexOf(ch) + 1;
                     facts.Add(new SceneDamageFact(memberNumber, ch.Name, track, floored, targetCreature.Track(track.Id).Current ?? 0m, stimulus.Id));
+                    if (runner.State.PendingCombat is null
+                        && Domains.Tactics.TacticsArea.Find(runner.Rules, runner.State.Area.QualifiedId) is null)
+                    {
+                        runner.PartyStatus.CheckNonCombatPartyDefeat(dice, facts);
+                    }
                 }
             }
         }
@@ -910,7 +987,7 @@ public static class StimulusEngine
             }
 
             bool transformed = false;
-            List<ConditionEmitSpec> pendingEmits = [];
+            List<(Definition Condition, ConditionEmitSpec Spec)> pendingEmits = [];
 
             foreach (ActiveCondition entry in holder.Conditions.Entries.ToList())
             {
@@ -919,7 +996,11 @@ public static class StimulusEngine
 
                 if (emitDue && (!expired || entry.NextEmitGameMs!.Value <= entry.Expiry.LongValue))
                 {
-                    pendingEmits.AddRange(SystemicDefinitions.EmitsOf(entry.Condition));
+                    foreach (ConditionEmitSpec spec in SystemicDefinitions.EmitsOf(entry.Condition))
+                    {
+                        pendingEmits.Add((entry.Condition, spec));
+                    }
+
                     long? interval = SystemicDefinitions.EmitIntervalMsOf(entry.Condition);
                     entry.NextEmitGameMs = interval is long iv && iv > 0 && !expired
                         ? checked(entry.NextEmitGameMs!.Value + iv)
@@ -966,14 +1047,19 @@ public static class StimulusEngine
             }
 
             // Deliver due emissions to resolved scopes (self-excluded & deduplicated).
-            foreach (ConditionEmitSpec emit in pendingEmits)
+            foreach ((Definition emitCond, ConditionEmitSpec emit) in pendingEmits)
             {
-                if (rules.Find(SystemicDefinitions.Stimulus, emit.StimulusRef, out _) is not Definition stim)
+                if (emit.WhenPath is string whenPath && !runner.IsTrue(emitCond, whenPath))
                 {
                     continue;
                 }
 
-                List<EntityPlace> targets = ResolveEmissionTargets(runner, holder, emit.Scope);
+                if (rules.Find(SystemicDefinitions.Stimulus, emit.StimulusRef, out _, emitCond.Module) is not Definition stim)
+                {
+                    continue;
+                }
+
+                List<EntityPlace> targets = ResolveEmissionTargets(runner, holder, emit.Scope, emit.Respect);
                 foreach (EntityPlace target in targets)
                 {
                     DeliverStimulus(runner, stim, emit.Amount, target, place, dueMs, dice, index, facts);
@@ -983,7 +1069,7 @@ public static class StimulusEngine
     }
 
     /// <summary>Resolves all target places in <paramref name="scope"/> relative to <paramref name="source"/>, excluding self and deduplicating by key.</summary>
-    public static List<EntityPlace> ResolveEmissionTargets(CampaignRunner runner, ResolvedEntity source, string scope)
+    public static List<EntityPlace> ResolveEmissionTargets(CampaignRunner runner, ResolvedEntity source, string scope, string? respect = null)
     {
         HashSet<string> seen = new(StringComparer.Ordinal) { source.Place.Key };
         List<EntityPlace> targets = [];
@@ -1058,9 +1144,19 @@ public static class StimulusEngine
                 case "adjacent":
                     if (source.AreaId is string aArea && source.X is int ax && source.Y is int ay)
                     {
-                        foreach ((int dx, int dy) in new[] { (0, -1), (1, 0), (0, 1), (-1, 0) })
+                        Definition? areaDef = respect is not null
+                            ? runner.Rules.Find(DefinitionTypes.Area, aArea, out _)
+                            : null;
+                        foreach ((int dx, int dy, Facing dir) in new[] { (0, -1, Facing.North), (1, 0, Facing.East), (0, 1, Facing.South), (-1, 0, Facing.West) })
                         {
-                            CollectCellEntities(runner, aArea, ax + dx, ay + dy, Add);
+                            int nx = ax + dx;
+                            int ny = ay + dy;
+                            if (respect is not null && areaDef is not null && !CanTraverseAdjacent(runner, areaDef, ax, ay, dir, nx, ny, respect))
+                            {
+                                continue;
+                            }
+
+                            CollectCellEntities(runner, aArea, nx, ny, Add);
                         }
                     }
 
@@ -1244,12 +1340,37 @@ public static class StimulusEngine
         return best;
     }
 
+    internal static bool CanTraverseAdjacent(CampaignRunner runner, Definition area, int ax, int ay, Facing dir, int nx, int ny, string respect)
+    {
+        AreaMap map = AutoTiler.MapOf(runner.Rules, area);
+        if (!map.Contains(nx, ny))
+        {
+            return false;
+        }
+
+        Edge effective = AreaMap.EffectiveEdge(runner.Grid.EdgeFor(area, map, ax, ay, dir), dir);
+        if (effective != Edge.Open)
+        {
+            return false;
+        }
+
+        runner.Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap);
+        return respect switch
+        {
+            "open_edges" => true,
+            "passability" => tilemap is null || runner.Grid.IsTilemapCellPassable(area, tilemap, nx, ny, out _),
+            "line_of_sight" => !runner.Lighting.DoesCellBlockSight(area, tilemap, nx, ny),
+            _ => true,
+        };
+    }
+
     private static List<(Definition Material, MaterialCatchSpec Catch)> SelectBestMaterialCatches(
-        RuleSet rules,
+        CampaignRunner runner,
         List<Definition> materials,
         Definition stimulus,
         decimal effective)
     {
+        RuleSet rules = runner.Rules;
         // Group candidate catches by target slot bucket (or "__transform__" / "__unslotted__:<condId>")
         // and pick the highest met `at_least` threshold band in each bucket.
         Dictionary<string, (Definition Material, MaterialCatchSpec Catch)> bestByBucket = new(StringComparer.Ordinal);
@@ -1263,6 +1384,11 @@ public static class StimulusEngine
                 }
 
                 if (effective < caught.AtLeast)
+                {
+                    continue;
+                }
+
+                if (caught.WhenPath is string whenPath && !runner.IsTrue(mat, whenPath))
                 {
                     continue;
                 }

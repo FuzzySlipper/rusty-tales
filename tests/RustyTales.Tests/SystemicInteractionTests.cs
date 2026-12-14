@@ -726,6 +726,455 @@ public sealed class SystemicInteractionTests
         Assert.Contains(studyFacts2.OfType<TextFact>(), f => f.Text.Contains("Script lit oven (conditions: 1)", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void RealTimeStepDoesNotInjectSixtySecondsIntoSystemicClock()
+    {
+        // Den #11737: moving in a real_time area must NOT inject 60s of game time per step.
+        using TempModules modules = new();
+        string campaign = WriteChemistryCampaign(modules);
+
+        (_, CampaignRunner runner) = Start(campaign);
+        ITalesRandom random = DeterministicRandom.Shared;
+        runner.Begin(random);
+        Definition burning = runner.Rules.Find(DefinitionTypes.Condition, "rules:burning", out _)!;
+
+        // Ignite tile 1,1 (burning emits every 10s, expires at 35s).
+        runner.Execute("deliver fire 2 tile:1,1", random);
+        Assert.Equal(0L, runner.State.Time.GameMs);
+
+        // Step east in real_time mode: GameMs must NOT jump by 60_000 ms and burning must NOT expire/spread.
+        List<PlayFact> step1 = runner.Execute("east", random);
+        Assert.DoesNotContain(step1.OfType<RefusedFact>(), _ => true);
+        Assert.Equal(0L, runner.State.Time.GameMs);
+        Assert.DoesNotContain(step1.OfType<StimulusDeliveredFact>(), _ => true);
+        Assert.True(runner.State.Features.TileConditions[$"{runner.State.Area.QualifiedId}@1,1"].Contains(burning));
+
+        // Advancing real-time clock by 11s DOES fire the 10s periodic emission cleanly.
+        List<PlayFact> tickFacts = runner.Execute("wait 11s", random);
+        Assert.Contains(tickFacts.OfType<StimulusDeliveredFact>(), f => f.Stimulus == "rules:fire");
+    }
+
+    [Fact]
+    public void InteractionSetVarEventRemoveObjectAndTransformedObjectReResolution()
+    {
+        // Den #11738: declared set_var, event, remove_object ops + re-resolving transformed AreaObject name/tags.
+        using TempModules modules = new();
+        string campaign = WriteChemistryCampaign(modules);
+
+        modules.Write("rules/ash_item.json", """
+            [
+              { "type": "item", "id": "ash_pile", "name": "Cold Ash", "kind": "gear", "cost": 0, "currency": "gold", "weight": 0.1, "tags": ["inert"] }
+            ]
+            """);
+        modules.Write("tale/dogfood_ops.json", """
+            [
+              { "type": "variable", "id": "alarm_rung", "value_type": "boolean", "initial": "false" },
+              { "type": "variable", "id": "alarm_count", "value_type": "number", "initial": "0" },
+              { "type": "event", "id": "on_douse_alert", "kind": "text", "text": "The brass bell chimes across the courtyard!" },
+              {
+                "type": "interaction",
+                "id": "smother_wood",
+                "verbs": ["smother"],
+                "target": { "kind": "object", "tags": ["wood"] },
+                "operations": [
+                  { "op": "set_var", "key": "alarm_rung", "value": true },
+                  { "op": "set_var", "key": "alarm_count", "value": 3 },
+                  { "op": "event", "event": "on_douse_alert" },
+                  { "op": "transform_item", "to": "target", "item": "rules:ash_pile" }
+                ]
+              },
+              {
+                "type": "interaction",
+                "id": "sweep_ash",
+                "verbs": ["sweep"],
+                "target": { "kind": "object", "tags": ["inert"] },
+                "operations": [
+                  { "op": "remove_object", "to": "target" }
+                ]
+              }
+            ]
+            """);
+
+        (_, CampaignRunner runner) = Start(campaign);
+        ITalesRandom random = DeterministicRandom.Shared;
+        runner.Begin(random);
+        Definition burning = runner.Rules.Find(DefinitionTypes.Condition, "rules:burning", out _)!;
+
+        // Execute smother on haystack: sets both vars, fires event, transforms object to rules:ash_pile (inert).
+        List<PlayFact> smotherFacts = runner.Execute("smother haystack", random);
+        Assert.Contains(smotherFacts.OfType<TextFact>(), f => f.Text.Contains("brass bell chimes", StringComparison.Ordinal));
+        Assert.True(runner.State.Variables["alarm_rung"].Boolean);
+        Assert.Equal(3m, runner.State.Variables["alarm_count"].Number);
+
+        // Transformed object now resolves as "Cold Ash" with tag "inert" (no longer "wood"), so fire does NOT ignite it!
+        EntityPlace haystackPlace = EntityPlace.AreaObject(runner.State.Area.QualifiedId, "haystack");
+        ResolvedEntity? resolved = StimulusEngine.Resolve(runner, haystackPlace);
+        Assert.NotNull(resolved);
+        Assert.Equal("Cold Ash", resolved!.Name);
+        Assert.Contains("inert", resolved.Tags);
+        Assert.DoesNotContain("wood", resolved.Tags);
+
+        runner.Execute("deliver fire 5 haystack", random);
+        Assert.False(runner.State.Features.ObjectStates[$"{runner.State.Area.QualifiedId}@haystack"].ActiveConditions.Contains(burning));
+
+        // Now sweep matches tag "inert" and remove_object removes haystack completely.
+        List<PlayFact> sweepFacts = runner.Execute("sweep haystack", random);
+        Assert.Contains(sweepFacts.OfType<ConditionTransitionFact>(), f => f.Reason.StartsWith("removed:", StringComparison.Ordinal));
+        Assert.True(runner.State.Features.ObjectStates[$"{runner.State.Area.QualifiedId}@haystack"].Removed);
+        Assert.Null(StimulusEngine.Resolve(runner, haystackPlace));
+    }
+
+    [Fact]
+    public void AdjacentEmissionsRespectPassabilityAndWhenGuards()
+    {
+        // Den #11739: adjacent emit respects walls/closed doors via `respect: "passability"` and evaluates `when` guards.
+        using TempModules modules = new();
+        string campaign = WriteChemistryCampaign(modules);
+
+        modules.Write("tale/door_vars.json", """
+            [
+              { "type": "variable", "id": "door_open", "value_type": "boolean", "initial": "false" },
+              { "type": "variable", "id": "draft_on", "value_type": "boolean", "initial": "false" }
+            ]
+            """);
+
+        // Replace tileset with a closed-door glyph (`D`) controlled by `var.door_open`.
+        string artDir = Path.Combine(modules.Root, "art");
+        File.WriteAllBytes(Path.Combine(artDir, "tiles.png"), SolidPng(48, 16, 120, 120, 120));
+        modules.Write("tale/tileset.json", """
+            {
+              "type": "tileset",
+              "id": "barn_tiles",
+              "name": "Barn Tiles",
+              "sheet": "art:tile_sheet",
+              "tiles": {
+                "#": { "name": "Wall", "tile": 0, "passable": false, "blocks_sight": true },
+                ".": { "name": "Floor", "tile": 1, "passable": true, "tags": ["air_space"] },
+                "D": { "name": "Door", "tile": 2, "passable_when": "campaign.var.door_open", "blocks_sight": true, "tags": ["air_space"] }
+              }
+            }
+            """);
+
+        // 5x3 two-room layout separated by wall + door `D` at [2,1].
+        modules.Write("tale/barn.json", """
+            {
+              "type": "area",
+              "id": "barn",
+              "name": "Divided House",
+              "view": "overhead",
+              "clock": { "mode": "real_time" },
+              "tilemap": {
+                "tileset": "barn_tiles",
+                "layers": [[
+                  "#####",
+                  "#.D.#",
+                  "#####"
+                ]]
+              },
+              "entries": { "in": { "at": [1, 1], "facing": "east" } }
+            }
+            """);
+
+        // Condition whose adjacent emit respects passability AND checks `when: "campaign.var.draft_on"`.
+        modules.Write("tale/guarded_fire.json", """
+            [
+              {
+                "type": "condition",
+                "id": "guarded_burn",
+                "name": "Guarded Burn",
+                "slot": "thermal",
+                "every_seconds": 10,
+                "emit": [
+                  { "stimulus": "rules:fire", "amount": 2, "to": "adjacent", "respect": "passability", "when": "campaign.var.draft_on" }
+                ]
+              }
+            ]
+            """);
+
+        (_, CampaignRunner runner) = Start(campaign);
+        ITalesRandom random = DeterministicRandom.Shared;
+        runner.Begin(random);
+        Definition burning = runner.Rules.Find(DefinitionTypes.Condition, "rules:burning", out _)!;
+
+        // Apply guarded_burn to [1,1] (west of closed door [2,1]).
+        Definition gBurn = runner.Rules.Find(DefinitionTypes.Condition, "tale:guarded_burn", out _)!;
+        SystemicRuntimeState runtime = SystemicDomain.StateOf(runner.State.Domains);
+        StimulusEngine.ApplyCondition(runner, EntityPlace.Tile(runner.State.Area.QualifiedId, 1, 1), gBurn, 0, null, null, runtime.ClockIndex, []);
+
+        // 1. With draft_on = false and door_open = false: 11s passes -> emit skipped by `when`.
+        runner.Execute("wait 11s", random);
+        Assert.False(runner.State.Features.TileConditions.ContainsKey($"{runner.State.Area.QualifiedId}@2,1"));
+
+        // 2. Turn draft_on = true, keep door_open = false: 10s passes -> blocked by closed door (`respect: "passability"`).
+        runner.State.Variables["draft_on"] = RustyTales.Kernel.Expressions.Value.Of(true);
+        runner.Execute("wait 10s", random);
+        Assert.False(runner.State.Features.TileConditions.ContainsKey($"{runner.State.Area.QualifiedId}@2,1"));
+
+        // 3. Open the door (`door_open = true`): next 10s tick spreads fire onto [2,1]!
+        runner.State.Variables["door_open"] = RustyTales.Kernel.Expressions.Value.Of(true);
+        runner.Execute("wait 10s", random);
+        Assert.True(runner.State.Features.TileConditions.TryGetValue($"{runner.State.Area.QualifiedId}@2,1", out ConditionSet? doorConds)
+            && doorConds.Contains(burning));
+    }
+
+    [Fact]
+    public void NonCombatStimulusTriggersPartyDefeatAtZeroHp()
+    {
+        // Den #11740: fatal non-combat stimulus ticks reduce HP to 0 and end the campaign cleanly.
+        using TempModules modules = new();
+        string campaign = WriteChemistryCampaign(modules);
+
+        (_, CampaignRunner runner) = Start(campaign);
+        ITalesRandom random = DeterministicRandom.Shared;
+        runner.Begin(random);
+        Assert.False(runner.State.Ended);
+
+        // Deliver fatal fire stimulus directly to the solo hero outside combat.
+        List<PlayFact> facts = runner.Execute("deliver fire 50 self", random);
+        Assert.True(runner.State.Ended);
+        Assert.Contains(facts.OfType<EndedFact>(), _ => true);
+    }
+
+    [Fact]
+    public void InteractionSpatialReachFacingAndLosGuardsRefuseCleanly()
+    {
+        // Den #11741: reach, facing, and los guards on target matcher.
+        using TempModules modules = new();
+        string campaign = WriteChemistryCampaign(modules);
+
+        modules.Write("tale/spatial_rules.json", """
+            [
+              {
+                "type": "interaction",
+                "id": "touch_wood",
+                "verbs": ["touch"],
+                "target": { "kind": "object", "tags": ["wood"], "reach": 1, "facing": true, "los": true },
+                "text": "You press your palm against {target.name}."
+              }
+            ]
+            """);
+
+        // Place party at [1,1] facing North; put far crate at [3,1] (dist 2) and adjacent crate at [2,1] (east, dist 1).
+        modules.Write("tale/barn.json", """
+            {
+              "type": "area",
+              "id": "barn",
+              "name": "Spatial Barn",
+              "view": "overhead",
+              "tilemap": {
+                "tileset": "barn_tiles",
+                "layers": [[
+                  "#####",
+                  "#...#",
+                  "#####"
+                ]]
+              },
+              "entries": { "in": { "at": [1, 1], "facing": "north" } },
+              "objects": [
+                { "id": "near_crate", "name": "Near Crate", "at": [2, 1], "tags": ["wood"] },
+                { "id": "far_crate", "name": "Far Crate", "at": [3, 1], "tags": ["wood"] }
+              ]
+            }
+            """);
+
+        (_, CampaignRunner runner) = Start(campaign);
+        ITalesRandom random = DeterministicRandom.Shared;
+        runner.Begin(random);
+
+        // 1. Far crate is distance 2 > reach 1 -> clear RefusedFact.
+        List<PlayFact> farFacts = runner.Execute("touch far_crate", random);
+        Assert.Contains(farFacts.OfType<RefusedFact>(), f => f.Reason.Contains("too far away", StringComparison.OrdinalIgnoreCase));
+
+        // 2. Near crate is adjacent east, but party faces North -> clear facing RefusedFact.
+        List<PlayFact> unfacedFacts = runner.Execute("touch near_crate", random);
+        Assert.Contains(unfacedFacts.OfType<RefusedFact>(), f => f.Reason.Contains("Turn to face east", StringComparison.OrdinalIgnoreCase));
+
+        // 3. Turn right (East) and touch near_crate -> succeeds!
+        runner.Execute("right", random);
+        List<PlayFact> okFacts = runner.Execute("touch near_crate", random);
+        Assert.Contains(okFacts.OfType<InteractionRuleFact>(), f => f.RuleId == "tale:touch_wood");
+
+        // 4. Explain reports reach/facing/los guards cleanly.
+        (int code, string explainOut) = Tales(modules, "interact", "explain", campaign, "--verb", "touch", "--target", "near_crate", "--json");
+        Assert.Equal(0, code);
+        using JsonDocument explainDoc = JsonDocument.Parse(explainOut);
+        string reason = explainDoc.RootElement.GetProperty("candidates")[0].GetProperty("reason").GetString()!;
+        Assert.Contains("reach<=1", reason, StringComparison.Ordinal);
+        Assert.Contains("facing", reason, StringComparison.Ordinal);
+        Assert.Contains("los", reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void InteractExplainMatchesLoweredInlineVerbsByLocalIdAndDisplayName()
+    {
+        // Den #11742: `tales interact explain` matches lowered inline verbs by local object ID and display name.
+        using TempModules modules = new();
+        string campaign = WriteChemistryCampaign(modules);
+
+        string barnPath = Path.Combine(campaign, "barn.json");
+        string barnText = File.ReadAllText(barnPath).Replace(
+            """{ "id": "haystack", "name": "Haystack", "at": [2, 1], "tags": ["wood"], "conditions": ["rules:soaked"] }""",
+            """{ "id": "door_left_south", "name": "South Door", "at": [2, 1], "tags": ["wood"], "verbs": [{ "verb": "open", "text": "The south door swings wide." }] }""",
+            StringComparison.Ordinal);
+        File.WriteAllText(barnPath, barnText);
+
+        (int code1, string out1) = Tales(modules, "interact", "explain", campaign, "--verb", "open", "--target", "door_left_south", "--json");
+        Assert.Equal(0, code1);
+        using JsonDocument doc1 = JsonDocument.Parse(out1);
+        Assert.Equal("inline:tale:barn:door_left_south:open", doc1.RootElement.GetProperty("winner").GetString());
+
+        (int code2, string out2) = Tales(modules, "interact", "explain", campaign, "--verb", "open", "--target", "South Door", "--json");
+        Assert.Equal(0, code2);
+        using JsonDocument doc2 = JsonDocument.Parse(out2);
+        Assert.Equal("inline:tale:barn:door_left_south:open", doc2.RootElement.GetProperty("winner").GetString());
+    }
+
+    [Fact]
+    public void SchemaScriptsDocumentsCommandAndSlicesAndDtsEmitsNamedSliceTypes()
+    {
+        // Den #11743: `tales schema scripts` documents command() + all slices, and `tales.d.ts` emits named SystemicSlice / HotbarSlice.
+        using TempModules modules = new();
+        string campaign = WriteChemistryCampaign(modules);
+
+        (int textCode, string textOut) = Tales(modules, "schema", "scripts");
+        Assert.Equal(0, textCode);
+        Assert.Contains("command(verb, (words, state)", textOut, StringComparison.Ordinal);
+        Assert.Contains("slice(\"systemic\") => SystemicSlice", textOut, StringComparison.Ordinal);
+        Assert.Contains("slice(\"hotbar\") => HotbarSlice", textOut, StringComparison.Ordinal);
+
+        (int jsonCode, string jsonOut) = Tales(modules, "schema", "scripts", "--json");
+        Assert.Equal(0, jsonCode);
+        using JsonDocument doc = JsonDocument.Parse(jsonOut);
+        JsonElement slices = doc.RootElement.GetProperty("slices");
+        Assert.Contains(slices.EnumerateArray(), s => s.GetProperty("key").GetString() == "systemic"
+            && s.GetProperty("typeName").GetString() == "SystemicSlice");
+
+        ModuleSet set = ModuleLoader.Load(campaign, []);
+        Assert.True(set.IsValid);
+        string dts = RustyTales.Sdk.Scripts.ScriptDeclarations.Generate(
+            set.Rules!.Domains,
+            set.Rules.Definitions.Select(d => (d.Type.Name, d.QualifiedId)),
+            set.Root!);
+        Assert.Contains("type SystemicSlice =", dts, StringComparison.Ordinal);
+        Assert.Contains("declare function slice(key: \"systemic\"): SystemicSlice;", dts, StringComparison.Ordinal);
+        Assert.Contains("type HotbarSlice =", dts, StringComparison.Ordinal);
+        Assert.Contains("declare function slice(key: \"hotbar\"): HotbarSlice;", dts, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void InteractionSpendChargeAndItemStatePersistAcrossSaveLoad()
+    {
+        // Den #11744: spend_charge (with pre-check refusal and empty_transform_to) + set_item_state in JSON interactions.
+        using TempModules modules = new();
+        string campaign = WriteChemistryCampaign(modules);
+
+        modules.Write("rules/wand.json", """
+            [
+              { "type": "item_state", "id": "attuned", "value_type": "boolean", "initial": "false" },
+              {
+                "type": "item",
+                "id": "water_wand",
+                "name": "Water Wand",
+                "kind": "gear",
+                "cost": 5,
+                "currency": "gold",
+                "weight": 0.5,
+                "charges": 2,
+                "state": { "attuned": "false" },
+                "tags": ["water_wand"]
+              },
+              {
+                "type": "item",
+                "id": "empty_wand",
+                "name": "Empty Wand",
+                "kind": "gear",
+                "cost": 1,
+                "currency": "gold",
+                "weight": 0.5,
+                "charges": 1,
+                "tags": ["dry_stick"]
+              },
+              {
+                "type": "item",
+                "id": "spent_wand",
+                "name": "Spent Wand",
+                "kind": "gear",
+                "cost": 1,
+                "currency": "gold",
+                "weight": 0.5,
+                "tags": ["dry_stick"]
+              },
+              {
+                "type": "interaction",
+                "id": "zap_water_wand",
+                "verbs": ["zap"],
+                "subject": { "kind": "item", "tags": ["water_wand"] },
+                "target": { "tags": ["wood"] },
+                "text": "A jet of water leaps from {subject.name} onto {target.name}.",
+                "operations": [
+                  { "op": "spend_charge", "to": "subject", "amount": 1, "empty_transform_to": "rules:spent_wand" },
+                  { "op": "set_item_state", "to": "subject", "key": "attuned", "value": true },
+                  { "op": "deliver_stimulus", "to": "target", "stimulus": "water", "amount": 2 }
+                ]
+              },
+              {
+                "type": "interaction",
+                "id": "zap_empty_wand",
+                "verbs": ["zap"],
+                "subject": { "kind": "item", "id": "empty_wand" },
+                "target": { "tags": ["wood"] },
+                "overrides": ["rules:zap_water_wand"],
+                "text": "Should not appear when charges are 0.",
+                "operations": [
+                  { "op": "deliver_stimulus", "to": "target", "stimulus": "water", "amount": 2 },
+                  { "op": "spend_charge", "to": "subject", "amount": 1 }
+                ]
+              }
+            ]
+            """);
+
+        (ModuleSet set, CampaignRunner runner) = Start(campaign);
+        ITalesRandom random = DeterministicRandom.Shared;
+        runner.Begin(random);
+
+        Definition wandDef = set.Rules!.Find(DefinitionTypes.Item, "rules:water_wand", out _)!;
+        Definition emptyWandDef = set.Rules.Find(DefinitionTypes.Item, "rules:empty_wand", out _)!;
+        runner.State.Inventory.Add(wandDef);
+        runner.State.Inventory.Add(ItemCopy.Default(emptyWandDef).WithCharges(0));
+
+        // 1. Empty wand refuses BEFORE running earlier deliver_stimulus op (zero side effects!).
+        List<PlayFact> emptyFacts = runner.Execute("zap empty_wand on haystack", random);
+        Assert.Contains(emptyFacts.OfType<RefusedFact>(), f => f.Reason.Contains("no charges left", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(emptyFacts.OfType<StimulusDeliveredFact>(), _ => true);
+        Assert.DoesNotContain(emptyFacts.OfType<InteractionRuleFact>(), _ => true);
+
+        // 2. First zap on water_wand spends 2 -> 1 and sets attuned = true.
+        List<PlayFact> zap1 = runner.Execute("zap water_wand on haystack", random);
+        Assert.Contains(zap1.OfType<InteractionRuleFact>(), f => f.RuleId == "rules:zap_water_wand");
+        ItemCopy? copy1 = runner.State.Inventory.Copies.FirstOrDefault(c => c.Item == wandDef);
+        Assert.NotNull(copy1);
+        Assert.Equal(1, copy1!.Charges);
+        Assert.True(copy1.State["attuned"].Boolean);
+
+        // 3. Round-trip save/load preserves charges=1 and attuned=true.
+        string saved = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> loadProblems = [];
+        CampaignState? reloadedState = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "wand.save.json", set, loadProblems);
+        Assert.NotNull(reloadedState);
+        Assert.Empty(loadProblems);
+        CampaignRunner reloaded = new(set.Rules, reloadedState!);
+        ItemCopy? reloadedWand = reloaded.State.Inventory.Copies.FirstOrDefault(c => c.Item == wandDef);
+        Assert.NotNull(reloadedWand);
+        Assert.Equal(1, reloadedWand!.Charges);
+        Assert.True(reloadedWand.State["attuned"].Boolean);
+
+        // 4. Second zap spends 1 -> 0 and transforms water_wand into spent_wand!
+        List<PlayFact> zap2 = reloaded.Execute("zap water_wand on haystack", random);
+        Assert.Contains(zap2.OfType<InteractionRuleFact>(), f => f.RuleId == "rules:zap_water_wand");
+        Assert.DoesNotContain(reloaded.State.Inventory.Copies, c => c.Item == wandDef);
+        Assert.Contains(reloaded.State.Inventory.Copies, c => c.Item.QualifiedId == "rules:spent_wand");
+    }
+
     private static byte[] SolidPng(int width, int height, byte r, byte g, byte b)
     {
         using MemoryStream raw = new();

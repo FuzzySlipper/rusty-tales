@@ -174,6 +174,23 @@ public sealed class PartyStatus(CampaignRunner runner)
     internal void RaiseDefeated(Definition area, string outcome, DiceRoller dice, List<PlayFact> facts) =>
         new CampaignContext(runner, dice, facts).Raise(RpgHooks.PartyDefeated, new PartyDefeatedRaised(area.QualifiedId, outcome, State.Clock.ElapsedMs));
 
+    /// <summary>
+    /// Checks whether non-combat damage (stimulus tick, trap, hazard, spell) has left the entire active party
+    /// defeated, and if so runs the standard <see cref="Defeat"/> pipeline (party.defeat hook, wipe policy, or end).
+    /// </summary>
+    internal void CheckNonCombatPartyDefeat(DiceRoller dice, List<PlayFact> facts)
+    {
+        if (State.Ended || State.PendingCombat is not null || State.Party.Count == 0)
+        {
+            return;
+        }
+
+        if (State.Party.All(member => DefeatedRule.Holds(Rules, member)))
+        {
+            Defeat(dice, facts);
+        }
+    }
+
     internal bool NeedsEmptyPartyWipeFallback() =>
         PartyDomain.IsIn(Rules.Domains)
         && State.Party.Count == 0

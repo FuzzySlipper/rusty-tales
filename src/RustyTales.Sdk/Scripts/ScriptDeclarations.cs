@@ -120,6 +120,14 @@ public static class ScriptDeclarations
         List<string> slices = registry.Slices.Select(s => Quote(s.Key)).Distinct(StringComparer.Ordinal).ToList();
         text.Append("/** Live read-only projection slice keys registered by domains, readable via slice(key). */").AppendLine();
         text.Append("type SliceKey = ").Append(slices.Count == 0 ? "never" : string.Join(" | ", slices)).AppendLine(";");
+        foreach (ProjectionSlice slice in registry.Slices)
+        {
+            if (!string.IsNullOrWhiteSpace(slice.ScriptType))
+            {
+                text.Append("type ").Append(SliceTypeName(slice.Key)).Append(" = ").Append(slice.ScriptType).AppendLine(";");
+            }
+        }
+
         text.AppendLine();
         text.AppendLine("/** Answers a hook point, before any C# hook and the domain's own rule; returning undefined passes the question on to them. One module answers a hook. A query (marked so) may only read: no set, after, say, op or roll. */");
         text.AppendLine("declare function hook<K extends keyof Hooks>(name: K, handler: Hooks[K]): void;");
@@ -141,12 +149,12 @@ public static class ScriptDeclarations
         text.AppendLine("declare function roll(sides: number): number;");
         text.AppendLine("/** Reads a value a domain exposes. */");
         text.AppendLine("declare function read(path: ReadPath): number | boolean | string;");
-        text.AppendLine("/** Reads a frozen snapshot of a registered domain projection slice (party, pack, balances, skills, tactics, calendar, etc.). */");
+        text.AppendLine("/** Reads a frozen snapshot of a registered domain projection slice (party, pack, balances, systemic, hotbar, dialogue, etc.). */");
         foreach (ProjectionSlice slice in registry.Slices)
         {
             if (!string.IsNullOrWhiteSpace(slice.ScriptType))
             {
-                text.Append("declare function slice(key: ").Append(Quote(slice.Key)).Append("): ").Append(slice.ScriptType).AppendLine(";");
+                text.Append("declare function slice(key: ").Append(Quote(slice.Key)).Append("): ").Append(SliceTypeName(slice.Key)).AppendLine(";");
             }
         }
 
@@ -264,6 +272,27 @@ public static class ScriptDeclarations
     {
         int placeholder = member.IndexOf('<', StringComparison.Ordinal);
         return placeholder < 0 ? Quote($"{root}.{member}") : $"`{root}.{member[..placeholder]}${{string}}`";
+    }
+
+    /// <summary>Returns the generated TypeScript type alias name for a registered projection slice key (for example <c>"systemic"</c> -&gt; <c>"SystemicSlice"</c>).</summary>
+    public static string SliceTypeName(string sliceKey)
+    {
+        StringBuilder name = new();
+        bool cap = true;
+        foreach (char ch in sliceKey)
+        {
+            if (ch is '_' or '-' or '.' or ' ')
+            {
+                cap = true;
+                continue;
+            }
+
+            name.Append(cap ? char.ToUpperInvariant(ch) : ch);
+            cap = false;
+        }
+
+        name.Append("Slice");
+        return name.ToString();
     }
 
     private static string Quote(string text) => "\"" + text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";

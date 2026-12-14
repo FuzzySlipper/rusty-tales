@@ -293,6 +293,14 @@ public sealed class SceneOperations(CampaignRunner runner)
                         affectedCharacter.ActiveConditions.CopyInto(affectedCreature.ActiveConditions);
                     }
 
+                    if (affectedCharacter is not null
+                        && State.PendingCombat is null
+                        && Domains.Tactics.TacticsArea.Find(Rules, State.Area.QualifiedId) is null)
+                    {
+                        Sync(affectedCharacter, affectedCreature);
+                        runner.PartyStatus.CheckNonCombatPartyDefeat(dice, facts);
+                    }
+
                     break;
                 }
                 case "heal":

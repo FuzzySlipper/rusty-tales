@@ -2042,6 +2042,79 @@ public sealed partial class RuleSetBuilder
     }
 
     /// <summary>Works out the state keys an item's copies carry and their start values, checking each declared value's type.</summary>
+    private bool HasMatchingSpendChargeInteraction(Definition item)
+    {
+        HashSet<string> itemTags = Domains.Systemic.SystemicDefinitions.ReadTags(item.Json);
+        foreach (Definition interaction in _rules.OfType(Domains.Systemic.SystemicDefinitions.Interaction))
+        {
+            if (!interaction.Json.TryGetProperty("operations", out JsonElement ops) || ops.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            bool hasSpendCharge = false;
+            foreach (JsonElement opEl in ops.EnumerateArray())
+            {
+                if (opEl.ValueKind == JsonValueKind.Object
+                    && opEl.TryGetProperty("op", out JsonElement opName)
+                    && opName.ValueKind == JsonValueKind.String
+                    && opName.GetString() == "spend_charge")
+                {
+                    hasSpendCharge = true;
+                    break;
+                }
+            }
+
+            if (!hasSpendCharge)
+            {
+                continue;
+            }
+
+            if (interaction.Json.TryGetProperty("subject", out JsonElement subj) && subj.ValueKind == JsonValueKind.Object
+                && MatcherCanMatchItem(subj, item, itemTags))
+            {
+                return true;
+            }
+
+            if (interaction.Json.TryGetProperty("target", out JsonElement targ) && targ.ValueKind == JsonValueKind.Object
+                && MatcherCanMatchItem(targ, item, itemTags))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool MatcherCanMatchItem(JsonElement matcher, Definition item, HashSet<string> itemTags)
+    {
+        if (matcher.TryGetProperty("kind", out JsonElement kEl) && kEl.ValueKind == JsonValueKind.String
+            && !string.Equals(kEl.GetString(), "item", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (matcher.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String)
+        {
+            string expected = idEl.GetString()!;
+            if (!string.Equals(expected, item.Id, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(expected, item.QualifiedId, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        foreach (string tag in Domains.Systemic.SystemicDefinitions.ReadTags(matcher))
+        {
+            if (!itemTags.Contains(tag))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private void CheckItemStateStart(Definition item)
     {
         Dictionary<string, Value> start = Characters.ItemStates.BuiltInStartOf(item);
@@ -2103,9 +2176,9 @@ public sealed partial class RuleSetBuilder
 
         if (!hasUse && !hasCombatUse)
         {
-            if (definition.Json.TryGetProperty("charges", out _))
+            if (definition.Json.TryGetProperty("charges", out _) && !HasMatchingSpendChargeInteraction(definition))
             {
-                Error(definition, "item.charges", "$.charges", "charges only applies to items with \"use\" or \"combat_use\".");
+                Error(definition, "item.charges", "$.charges", "charges only applies to items with \"use\", \"combat_use\", or a matching \"spend_charge\" interaction.");
             }
 
             if (definition.Json.TryGetProperty("decay_chance", out _))

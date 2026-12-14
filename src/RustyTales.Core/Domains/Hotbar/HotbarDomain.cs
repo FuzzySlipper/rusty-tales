@@ -284,6 +284,10 @@ public sealed class HotbarDomain : ITalesDomain
                     {
                         iconId = picEl.GetString();
                     }
+                    else if (rules.ItemIcons.TryGetValue(itemDef, out Definition? itemIcon))
+                    {
+                        iconId = itemIcon.QualifiedId;
+                    }
                 }
 
                 if (actor is not null && itemDef is not null)
@@ -316,6 +320,15 @@ public sealed class HotbarDomain : ITalesDomain
                 if (spellDef is not null)
                 {
                     label = binding.Label ?? spellDef.Name;
+                    if (spellDef.Json.TryGetProperty("icon", out JsonElement sIconEl) && sIconEl.ValueKind == JsonValueKind.String)
+                    {
+                        iconId = sIconEl.GetString();
+                    }
+                    else if (rules.SpellIcons.TryGetValue(spellDef, out Definition? spellIcon))
+                    {
+                        iconId = spellIcon.QualifiedId;
+                    }
+
                     if (spellDef.Json.TryGetProperty("cost", out JsonElement costEl) && costEl.ValueKind == JsonValueKind.Object
                         && costEl.TryGetProperty("amount", out JsonElement amtEl) && amtEl.ValueKind == JsonValueKind.Number)
                     {
@@ -348,7 +361,13 @@ public sealed class HotbarDomain : ITalesDomain
             }
             case "action":
             {
-                label = binding.Label ?? binding.Id;
+                Definition? actionDef = rules.Find(DefinitionTypes.Action, binding.Id, out _);
+                label = binding.Label ?? actionDef?.Name ?? binding.Id;
+                if (actionDef is not null && rules.ActionIcons.TryGetValue(actionDef, out Definition? actionIcon))
+                {
+                    iconId = actionIcon.QualifiedId;
+                }
+
                 break;
             }
             case "command":

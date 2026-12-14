@@ -831,9 +831,12 @@ internal static class SchemaCommand
             "  on(name, (event, state) => { ... })    handles an event point a domain raises, after its C# handlers; every module's",
             "                                         handler runs, in load order",
             "  timer(name, (state) => { ... })        handles a timer set with after()",
+            "  command(verb, (words, state) => ...)   registers a custom CLI/console/panel command verb; `words` holds the full",
+            "                                         tokenised line (verb first), and returning a string refuses the command",
             "Inside a handler: state.<field> reads the module's state (read-only); set(field, value), after(ms, timer), say(text)",
             "and op({ op: name, ... }) apply in order when the handler returns, and not at all if it fails; roll(sides) rolls",
-            "the game's seeded dice; read(\"root.member\") reads a value a domain exposes; and domains' functions are globals.",
+            "the game's seeded dice; read(\"root.member\") reads a value a domain exposes; slice(key) reads a frozen projection",
+            "slice snapshot (typed in tales.d.ts as `<Key>Slice`); and domains' functions and queries are globals.",
             "",
             "Scripts are deterministic and keep nothing between calls: every call runs in a fresh engine, with no Date, no",
             "Math.random, no timers or I/O, at most 100000 statements and 64 nested calls. Time comes from after(), on the",
@@ -877,6 +880,7 @@ internal static class SchemaCommand
                 roots = domains.ScriptRoots.Select(root => new { name = root.Name, description = root.Description, members = root.Members }),
                 functions = domains.ScriptFunctions.Select(function => new { name = function.Name, description = function.Description, parameters = function.Parameters.Select(ScriptValues.TypeName), returns = ScriptValues.TypeName(function.Returns) }),
                 queries = domains.ScriptQueries.Select(query => new { name = query.Name, description = query.Description, parameters = query.Parameters.Select(p => new { name = p.Name, type = ScriptValues.TypeName(p.Type) }), returns = ScriptFieldJson(query.Returns) }),
+                slices = domains.Slices.Select(slice => new { key = slice.Key, typeName = string.IsNullOrWhiteSpace(slice.ScriptType) ? null : ScriptDeclarations.SliceTypeName(slice.Key), type = slice.ScriptType ?? "unknown" }),
                 text,
             });
             return TalesCli.Ok;
@@ -943,6 +947,22 @@ internal static class SchemaCommand
             {
                 string parameters = string.Join(", ", query.Parameters.Select(p => $"{p.Name}: {ScriptValues.TypeName(p.Type)}"));
                 output.Line($"  {query.Name}({parameters}) => {ScriptTypeText(query.Returns)}: {query.Description}");
+            }
+        }
+
+        if (domains.Slices.Count > 0)
+        {
+            output.Line("Projection slices (read via slice(key)):");
+            foreach (ProjectionSlice slice in domains.Slices)
+            {
+                if (!string.IsNullOrWhiteSpace(slice.ScriptType))
+                {
+                    output.Line($"  slice(\"{slice.Key}\") => {ScriptDeclarations.SliceTypeName(slice.Key)}: {slice.ScriptType}");
+                }
+                else
+                {
+                    output.Line($"  slice(\"{slice.Key}\") => unknown");
+                }
             }
         }
 

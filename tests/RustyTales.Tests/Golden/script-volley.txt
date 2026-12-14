@@ -67,9 +67,12 @@ A script registers handlers at its top level, and does everything else inside th
   on(name, (event, state) => { ... })    handles an event point a domain raises, after its C# handlers; every module's
                                          handler runs, in load order
   timer(name, (state) => { ... })        handles a timer set with after()
+  command(verb, (words, state) => ...)   registers a custom CLI/console/panel command verb; `words` holds the full
+                                         tokenised line (verb first), and returning a string refuses the command
 Inside a handler: state.<field> reads the module's state (read-only); set(field, value), after(ms, timer), say(text)
 and op({ op: name, ... }) apply in order when the handler returns, and not at all if it fails; roll(sides) rolls
-the game's seeded dice; read("root.member") reads a value a domain exposes; and domains' functions are globals.
+the game's seeded dice; read("root.member") reads a value a domain exposes; slice(key) reads a frozen projection
+slice snapshot (typed in tales.d.ts as `<Key>Slice`); and domains' functions and queries are globals.
 
 Scripts are deterministic and keep nothing between calls: every call runs in a fresh engine, with no Date, no
 Math.random, no timers or I/O, at most 100000 statements and 64 nested calls. Time comes from after(), on the
@@ -200,5 +203,24 @@ Queries:
   tactics() => TacticalAreaInfo | null: Returns the current tactical area's party pose and active bodies (faction, cell, distance, LOS visibility, standing counts, active actions), or null outside a tactical area.
   party() => PartyMember[]: Returns the active party members in order, with vitality, active timed_action/phase, formation position/roles, tracks, conditions, and equipped items (tags and item_state).
   expr(expression: string, member: string) => string: Evaluates any campaign/character expression (including all registered expression functions such as carried, balance, skill_level, actor_present, owner_of, witnesses, fault_count, in_sight, has_condition). Pass optional member name for self.* stats.
+Projection slices (read via slice(key)):
+  slice("vault") => unknown
+  slice("roaming_parties") => RoamingPartiesSlice: { id: string; name: string; area: string; x: number; y: number; route_index: number; wait_remaining: number; state: string; faction: string | null; hostile: boolean; members: string[]; items: string[]; currency: string | null; currency_amount: number }[]
+  slice("world_interaction") => unknown
+  slice("automap") => unknown
+  slice("calendar") => unknown
+  slice("systemic") => SystemicSlice: { area: string; tiles: Array<{ x: number; y: number; conditions: Array<{ id: string; slot: string | null; values: Record<string, number> }> }>; objects: Array<{ id: string; x: number; y: number; lit: boolean | null; transformed_to: string | null; conditions: Array<{ id: string; slot: string | null; values: Record<string, number> }> }>; party: Array<{ member: number; name: string; conditions: Array<{ id: string; slot: string | null; values: Record<string, number> }> }> }
+  slice("dialogue") => DialogueSlice: { speaker_id: string | null; speaker_name: string | null; faction: string | null; roaming_party_id: string | null; attitude: number; known_topics: string[]; asked_topics: string[]; speakers: Record<string, { attitude: number; meetings: number; last_area: string | null; last_step: number; asked_topics: string[]; once_topics: string[] }> }
+  slice("travel_service") => unknown
+  slice("skills") => unknown
+  slice("hotbar") => HotbarSlice: { active_member: number; slot_count: number; has_bindings: boolean; shared: Array<{ slot: number; kind: string; id: string; label: string; count: number | null; charges: number | null; cost: number | null; available: boolean; equipped: boolean; reason: string | null }>; members: Array<{ member: number; name: string; slots: Array<{ slot: number; kind: string; id: string; label: string; count: number | null; charges: number | null; cost: number | null; available: boolean; equipped: boolean; reason: string | null }> }> }
+  slice("tactics") => unknown
+  slice("formation") => unknown
+  slice("scripts") => unknown
+  slice("panels") => unknown
+  slice("party") => PartySlice: { index: number; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; spells: string[]; equipment: { id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[] }[]; pack: { id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[] }[] }[]
+  slice("pack") => PackSlice: { shared: boolean; items: { id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[] }[]; by_member: Record<string, { id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[] }[]> }
+  slice("balances") => BalancesSlice: { totals: Record<string, number>; by_member: Record<string, Record<string, number>> }
+  slice("volley") => unknown
 [exit 0]
 

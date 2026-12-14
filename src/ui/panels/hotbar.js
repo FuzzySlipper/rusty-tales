@@ -48,7 +48,7 @@ export function createHotbar(send, dragDrop) {
       'data-drop-accepts': 'item,spell,action,skill,panel_item',
       'data-hotbar-slot': String(slotNum),
       'data-hotbar-kind': binding.kind,
-      disabled: binding.available === false,
+      ...(binding.available === false ? { disabled: '' } : {}),
       title: `${hotkeyLabel(slotNum)}: ${binding.label}${binding.reason ? ` — ${binding.reason}` : ''} (Click to use · Right-click or drag off to clear)`,
     },
       keyBadge,

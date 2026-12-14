@@ -20,7 +20,10 @@ public sealed record EntityPattern(
     IReadOnlySet<string> Tags,
     string? ConditionId,
     string? NotConditionId,
-    IReadOnlyDictionary<string, string> State);
+    IReadOnlyDictionary<string, string> State,
+    int? Reach = null,
+    bool Facing = false,
+    bool Los = false);
 
 /// <summary>Normalized interaction rule entry — either an authored <c>interaction</c> definition or a lowered <c>area.objects[].verbs</c> group.</summary>
 public sealed record CompiledInteractionRule(
@@ -134,6 +137,7 @@ public static class InteractionEngine
                 string objId = idEl.GetString()!;
                 HashSet<string> objTags = SystemicDefinitions.ReadTags(obj);
                 Dictionary<string, List<string>> aliasesByVerb = new(StringComparer.OrdinalIgnoreCase);
+                HashSet<string> verbsWithWhen = new(StringComparer.OrdinalIgnoreCase);
                 foreach (JsonElement vEntry in verbsEl.EnumerateArray())
                 {
                     if (!vEntry.TryGetProperty("verb", out JsonElement vEl) || vEl.ValueKind != JsonValueKind.String)
@@ -142,6 +146,11 @@ public static class InteractionEngine
                     }
 
                     string verb = vEl.GetString()!.Trim().ToLowerInvariant();
+                    if (vEntry.TryGetProperty("when", out _))
+                    {
+                        verbsWithWhen.Add(verb);
+                    }
+
                     if (!aliasesByVerb.TryGetValue(verb, out List<string>? alList))
                     {
                         alList = [];
@@ -182,7 +191,7 @@ public static class InteractionEngine
                         alList,
                         null,
                         target,
-                        HasWhen: false,
+                        HasWhen: verbsWithWhen.Contains(verb),
                         Overrides: [],
                         Label: null,
                         HandlerId: null,
@@ -359,6 +368,39 @@ public static class InteractionEngine
                 Error(rule.Owner, "interaction.verb-required", "$", $"Interaction '{rule.Id}' must declare \"verb\" or non-empty \"verbs\".");
             }
 
+            if (rule.Owner.Json.TryGetProperty("operations", out JsonElement opsEl) && opsEl.ValueKind == JsonValueKind.Array)
+            {
+                int opIdx = 0;
+                foreach (JsonElement opEl in opsEl.EnumerateArray())
+                {
+                    if (opEl.ValueKind == JsonValueKind.Object
+                        && opEl.TryGetProperty("op", out JsonElement opNameEl)
+                        && opNameEl.ValueKind == JsonValueKind.String)
+                    {
+                        string opName = opNameEl.GetString()!;
+                        if (opName == "set_var")
+                        {
+                            if (!opEl.TryGetProperty("key", out JsonElement kEl) || kEl.ValueKind != JsonValueKind.String)
+                            {
+                                Error(rule.Owner, "interaction.set-var-key", $"$.operations[{opIdx}]", "set_var requires a \"key\" naming a declared variable.");
+                            }
+                            else if (rules.Find(DefinitionTypes.Variable, kEl.GetString()!, out _, rule.Owner.Module) is null)
+                            {
+                                Error(rule.Owner, "interaction.set-var-unknown", $"$.operations[{opIdx}].key",
+                                    $"set_var references unknown variable '{kEl.GetString()}'.");
+                            }
+                        }
+                        else if (opName == "event"
+                            && (!opEl.TryGetProperty("event", out JsonElement eEl) || eEl.ValueKind != JsonValueKind.String))
+                        {
+                            Error(rule.Owner, "interaction.event-required", $"$.operations[{opIdx}]", "event op requires an \"event\" reference.");
+                        }
+                    }
+
+                    opIdx++;
+                }
+            }
+
             HashSet<string> ovs = new(StringComparer.Ordinal);
             int idx = 0;
             foreach (string ovRef in rule.Overrides)
@@ -453,6 +495,7 @@ public static class InteractionEngine
         Dictionary<string, HashSet<string>> overrides = BuildOverrideGraph(runner.Rules, rules, byId);
 
         List<CompiledInteractionRule> matching = [];
+        List<(CompiledInteractionRule Rule, string Reason)> spatiallyBlocked = [];
         foreach (CompiledInteractionRule rule in rules.Where(r => !r.IsLoweredInline))
         {
             if (!MatchesVerb(rule, normVerb))
@@ -480,11 +523,25 @@ public static class InteractionEngine
                 continue;
             }
 
+            if (!CheckSpatialConstraints(runner, rule.Target, target, out string spatialReason))
+            {
+                spatiallyBlocked.Add((rule, spatialReason));
+                continue;
+            }
+
             matching.Add(rule);
         }
 
         if (matching.Count == 0)
         {
+            if (spatiallyBlocked.Count > 0)
+            {
+                List<(CompiledInteractionRule Rule, string Reason)> blockedWinners = spatiallyBlocked
+                    .Where(c => !spatiallyBlocked.Any(o => o.Rule.Id != c.Rule.Id && OverridesTransitively(overrides, o.Rule.Id, c.Rule.Id)))
+                    .ToList();
+                return [new RefusedFact(blockedWinners[0].Reason)];
+            }
+
             return null;
         }
 
@@ -554,20 +611,31 @@ public static class InteractionEngine
         HashSet<string> tTags = new(targetTags ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
         string? sKind = null;
         string? tKind = null;
+        string? sResolvedId = null;
+        string? tResolvedId = null;
 
-        // Enrich tags/kind automatically if the caller passed a known definition ID (item or area object).
-        if (!string.IsNullOrWhiteSpace(subjectIdOrKind) && rules.Find(DefinitionTypes.Item, subjectIdOrKind, out _) is Definition sItem)
+        // Enrich tags/kind automatically if the caller passed a known definition ID or display name (item or area object).
+        if (!string.IsNullOrWhiteSpace(subjectIdOrKind))
         {
-            sKind = "item";
-            foreach (string t in SystemicDefinitions.ReadTags(sItem.Json))
+            Definition? sItem = rules.Find(DefinitionTypes.Item, subjectIdOrKind, out _)
+                ?? rules.OfType(DefinitionTypes.Item).FirstOrDefault(i => string.Equals(i.Name, subjectIdOrKind, StringComparison.OrdinalIgnoreCase));
+            if (sItem is not null)
             {
-                sTags.Add(t);
+                sKind = "item";
+                sResolvedId = sItem.QualifiedId;
+                foreach (string t in SystemicDefinitions.ReadTags(sItem.Json))
+                {
+                    sTags.Add(t);
+                }
             }
         }
 
-        if (rules.Find(DefinitionTypes.Item, targetIdOrKind, out _) is Definition tItem)
+        Definition? tItem = rules.Find(DefinitionTypes.Item, targetIdOrKind, out _)
+            ?? rules.OfType(DefinitionTypes.Item).FirstOrDefault(i => string.Equals(i.Name, targetIdOrKind, StringComparison.OrdinalIgnoreCase));
+        if (tItem is not null)
         {
             tKind = "item";
+            tResolvedId = tItem.QualifiedId;
             foreach (string t in SystemicDefinitions.ReadTags(tItem.Json))
             {
                 tTags.Add(t);
@@ -582,10 +650,17 @@ public static class InteractionEngine
                     foreach (JsonElement obj in objs.EnumerateArray())
                     {
                         string oid = obj.GetProperty("id").GetString()!;
+                        string oName = obj.TryGetProperty("name", out JsonElement nEl) && nEl.ValueKind == JsonValueKind.String ? nEl.GetString()! : oid;
+                        bool aliasMatch = obj.TryGetProperty("aliases", out JsonElement alEl) && alEl.ValueKind == JsonValueKind.Array
+                            && alEl.EnumerateArray().Any(a => a.ValueKind == JsonValueKind.String && string.Equals(a.GetString(), targetIdOrKind, StringComparison.OrdinalIgnoreCase));
+                        string qualifiedObjKey = StimulusEngine.ObjectKey(area.QualifiedId, oid);
                         if (string.Equals(oid, targetIdOrKind, StringComparison.OrdinalIgnoreCase)
-                            || string.Equals(StimulusEngine.ObjectKey(area.QualifiedId, oid), targetIdOrKind, StringComparison.OrdinalIgnoreCase))
+                            || string.Equals(qualifiedObjKey, targetIdOrKind, StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(oName, targetIdOrKind, StringComparison.OrdinalIgnoreCase)
+                            || aliasMatch)
                         {
                             tKind = "object";
+                            tResolvedId = qualifiedObjKey;
                             foreach (string t in SystemicDefinitions.ReadTags(obj))
                             {
                                 tTags.Add(t);
@@ -593,6 +668,11 @@ public static class InteractionEngine
 
                             break;
                         }
+                    }
+
+                    if (tResolvedId is not null)
+                    {
+                        break;
                     }
                 }
             }
@@ -618,20 +698,44 @@ public static class InteractionEngine
                 continue;
             }
 
-            if (rule.Subject is not null && !MatchesStaticSummary(rule.Subject, subjectIdOrKind!, sKind, sTags, null, out string sReason))
+            if (rule.Subject is not null && !MatchesStaticSummary(rule.Subject, subjectIdOrKind!, sResolvedId, sKind, sTags, null, out string sReason))
             {
                 rawEval.Add((rule, false, $"subject: {sReason}"));
                 continue;
             }
 
-            if (!MatchesStaticSummary(rule.Target, targetIdOrKind, tKind, tTags, targetConditions, out string tReason))
+            if (!MatchesStaticSummary(rule.Target, targetIdOrKind, tResolvedId, tKind, tTags, targetConditions, out string tReason))
             {
                 rawEval.Add((rule, false, $"target: {tReason}"));
                 continue;
             }
 
+            List<string> notes = [];
+            if (rule.HasWhen)
+            {
+                string? whenExpr = !rule.IsLoweredInline && rule.Owner.Json.TryGetProperty("when", out JsonElement wEl) && wEl.ValueKind == JsonValueKind.String
+                    ? wEl.GetString()
+                    : null;
+                notes.Add(whenExpr is not null ? $"when: {whenExpr}" : "runtime when guard present");
+            }
+
+            if (rule.Target.Reach is int r)
+            {
+                notes.Add($"reach<={r}");
+            }
+
+            if (rule.Target.Facing)
+            {
+                notes.Add("facing");
+            }
+
+            if (rule.Target.Los)
+            {
+                notes.Add("los");
+            }
+
             matchedRules.Add(rule);
-            rawEval.Add((rule, true, rule.HasWhen ? "matched (runtime when guard present)" : "matched"));
+            rawEval.Add((rule, true, notes.Count > 0 ? $"matched ({string.Join(", ", notes)})" : "matched"));
         }
 
         List<CompiledInteractionRule> winners = matchedRules
@@ -764,6 +868,52 @@ public static class InteractionEngine
         IReadOnlyDictionary<string, Func<InteractionHandlerContext, string?>>? tsHandlers)
     {
         long nowMs = StimulusEngine.CurrentGameMs(runner);
+
+        // Pre-check any spend_charge ops before running any side effects or narration.
+        if (rule.Owner.Json.TryGetProperty("operations", out JsonElement preOps) && preOps.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement opEl in preOps.EnumerateArray())
+            {
+                if (opEl.ValueKind != JsonValueKind.Object
+                    || !opEl.TryGetProperty("op", out JsonElement opNameEl)
+                    || opNameEl.GetString() != "spend_charge")
+                {
+                    continue;
+                }
+
+                string chargeTo = opEl.TryGetProperty("to", out JsonElement toEl) && toEl.ValueKind == JsonValueKind.String
+                    ? toEl.GetString()!
+                    : (subject is not null ? "subject" : "target");
+                int cost = opEl.TryGetProperty("amount", out JsonElement amtEl) && amtEl.ValueKind == JsonValueKind.Number
+                    ? Math.Max(1, amtEl.GetInt32())
+                    : 1;
+                List<EntityPlace> chargeRecipients = ResolveOpRecipients(runner, chargeTo, subject, target);
+                if (chargeRecipients.Count == 0)
+                {
+                    facts.Add(new RefusedFact("Nothing to spend a charge from."));
+                    return;
+                }
+
+                foreach (EntityPlace rec in chargeRecipients)
+                {
+                    ResolvedEntity? holder = StimulusEngine.Resolve(runner, rec);
+                    if (holder?.ItemCopy is not ItemCopy copy || copy.Charges is not int current)
+                    {
+                        facts.Add(new RefusedFact($"{holder?.Name ?? "That"} has no charges."));
+                        return;
+                    }
+
+                    if (current < cost)
+                    {
+                        facts.Add(new RefusedFact(current <= 0
+                            ? $"{holder.Name} has no charges left."
+                            : $"{holder.Name} has only {current} charge{(current == 1 ? "" : "s")} left (needs {cost})."));
+                        return;
+                    }
+                }
+            }
+        }
+
         string actorName = runner.State.Party.FirstOrDefault()?.Name ?? "Party";
 
         string? renderedText = rule.Text is null
@@ -833,17 +983,9 @@ public static class InteractionEngine
         List<PlayFact> facts)
     {
         string op = opEl.GetProperty("op").GetString()!;
-        string to = opEl.TryGetProperty("to", out JsonElement toEl) && toEl.ValueKind == JsonValueKind.String ? toEl.GetString()! : "target";
-
-        List<EntityPlace> recipients = to switch
-        {
-            "subject" => subject is not null ? [subject.Place] : [],
-            "actor" or "self" => runner.State.Party.Count > 0 ? [EntityPlace.PartyMember(0)] : [],
-            "contents" => StimulusEngine.ResolveEmissionTargets(runner, target, "contents"),
-            "cell" => StimulusEngine.ResolveEmissionTargets(runner, target, "cell"),
-            "adjacent" => StimulusEngine.ResolveEmissionTargets(runner, target, "adjacent"),
-            _ => [target.Place],
-        };
+        string defaultTo = op == "spend_charge" && subject is not null ? "subject" : "target";
+        string to = opEl.TryGetProperty("to", out JsonElement toEl) && toEl.ValueKind == JsonValueKind.String ? toEl.GetString()! : defaultTo;
+        List<EntityPlace> recipients = ResolveOpRecipients(runner, to, subject, target);
 
         switch (op)
         {
@@ -931,6 +1073,27 @@ public static class InteractionEngine
                 break;
             }
 
+            case "remove_object":
+            {
+                foreach (EntityPlace rec in recipients)
+                {
+                    if (StimulusEngine.Resolve(runner, rec) is ResolvedEntity holder && holder.ObjectState is WorldObjectState os)
+                    {
+                        os.Removed = true;
+                        os.ActiveConditions.Clear();
+                        if (os.Lit == true)
+                        {
+                            os.Lit = false;
+                        }
+
+                        index.Remove(rec);
+                        facts.Add(new ConditionTransitionFact(rec.Key, holder.Name, null, null, null, $"removed:{owner.Id}"));
+                    }
+                }
+
+                break;
+            }
+
             case "put_in_container":
             {
                 // Moves subject item copy into target area object's container contents (`WorldObjectState.Contents`).
@@ -968,19 +1131,114 @@ public static class InteractionEngine
             case "set_state":
             {
                 if (!opEl.TryGetProperty("key", out JsonElement kEl) || kEl.ValueKind != JsonValueKind.String
-                    || !opEl.TryGetProperty("value", out JsonElement vEl) || vEl.ValueKind != JsonValueKind.String)
+                    || !opEl.TryGetProperty("value", out JsonElement vEl))
                 {
                     break;
                 }
 
                 string k = kEl.GetString()!;
-                string v = vEl.GetString()!;
+                string vText = vEl.ValueKind == JsonValueKind.String ? vEl.GetString()! : vEl.GetRawText();
                 foreach (EntityPlace rec in recipients)
                 {
-                    if (StimulusEngine.Resolve(runner, rec)?.ObjectState is WorldObjectState os)
+                    ResolvedEntity? holder = StimulusEngine.Resolve(runner, rec);
+                    if (holder?.ObjectState is WorldObjectState os)
                     {
-                        os.Values[k] = v;
+                        os.Values[k] = vText;
                     }
+                    else if (holder?.ItemCopy is not null && holder.UpdateItemCopy is not null)
+                    {
+                        holder.UpdateItemCopy(copy => ApplyItemState(copy, k, vEl));
+                    }
+                }
+
+                break;
+            }
+
+            case "set_item_state":
+            {
+                if (!opEl.TryGetProperty("key", out JsonElement kEl) || kEl.ValueKind != JsonValueKind.String
+                    || !opEl.TryGetProperty("value", out JsonElement vEl))
+                {
+                    break;
+                }
+
+                string k = kEl.GetString()!;
+                foreach (EntityPlace rec in recipients)
+                {
+                    if (StimulusEngine.Resolve(runner, rec) is ResolvedEntity holder
+                        && holder.ItemCopy is not null
+                        && holder.UpdateItemCopy is not null)
+                    {
+                        holder.UpdateItemCopy(copy => ApplyItemState(copy, k, vEl));
+                    }
+                }
+
+                break;
+            }
+
+            case "spend_charge":
+            {
+                int cost = opEl.TryGetProperty("amount", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.Number
+                    ? Math.Max(1, aEl.GetInt32())
+                    : 1;
+                string? emptyTransformTo = opEl.TryGetProperty("empty_transform_to", out JsonElement etEl) && etEl.ValueKind == JsonValueKind.String
+                    ? etEl.GetString()
+                    : null;
+                bool consumeWhenEmpty = opEl.TryGetProperty("consume_when_empty", out JsonElement ceEl) && ceEl.ValueKind == JsonValueKind.True;
+
+                foreach (EntityPlace rec in recipients)
+                {
+                    if (StimulusEngine.Resolve(runner, rec) is not ResolvedEntity holder
+                        || holder.ItemCopy is not ItemCopy copy
+                        || copy.Charges is not int current)
+                    {
+                        continue;
+                    }
+
+                    int remaining = Math.Max(0, current - cost);
+                    if (remaining == 0 && emptyTransformTo is not null && holder.TransformInto?.Invoke(emptyTransformTo) == true)
+                    {
+                        index.Remove(rec);
+                        facts.Add(new ConditionTransitionFact(rec.Key, holder.Name, null, null, emptyTransformTo, $"spend_charge:{owner.Id}"));
+                    }
+                    else if (remaining == 0 && consumeWhenEmpty)
+                    {
+                        ConsumeItemAtPlace(runner, rec, index);
+                    }
+                    else
+                    {
+                        holder.UpdateItemCopy?.Invoke(c => c.WithCharges(remaining));
+                    }
+                }
+
+                break;
+            }
+
+            case "set_var":
+            {
+                string? varRef = opEl.TryGetProperty("key", out JsonElement kEl) && kEl.ValueKind == JsonValueKind.String
+                    ? kEl.GetString()
+                    : (opEl.TryGetProperty("variable", out JsonElement vrEl) && vrEl.ValueKind == JsonValueKind.String ? vrEl.GetString() : null);
+                if (varRef is null || !opEl.TryGetProperty("value", out JsonElement vEl))
+                {
+                    break;
+                }
+
+                if (runner.Rules.Find(DefinitionTypes.Variable, varRef, out _, owner.Module) is Definition varDef
+                    && TryCoerceVariableValue(varDef, vEl, out Value parsed))
+                {
+                    runner.SetVariable(varDef, parsed, facts);
+                }
+
+                break;
+            }
+
+            case "event":
+            {
+                if (opEl.TryGetProperty("event", out JsonElement eEl) && eEl.ValueKind == JsonValueKind.String
+                    && runner.Rules.Find(DefinitionTypes.Event, eEl.GetString()!, out _, owner.Module) is Definition evtDef)
+                {
+                    runner.Chain.Run(evtDef, dice, facts);
                 }
 
                 break;
@@ -1258,7 +1516,214 @@ public static class InteractionEngine
             }
         }
 
-        return new EntityPattern(id, kind, tags, condId, notCondId, state);
+        int? reach = el.TryGetProperty("reach", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.Number ? rEl.GetInt32() : null;
+        bool facing = el.TryGetProperty("facing", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.True;
+        bool los = el.TryGetProperty("los", out JsonElement lEl) && lEl.ValueKind == JsonValueKind.True;
+
+        return new EntityPattern(id, kind, tags, condId, notCondId, state, reach, facing, los);
+    }
+
+    private static List<EntityPlace> ResolveOpRecipients(CampaignRunner runner, string to, ResolvedEntity? subject, ResolvedEntity target) => to switch
+    {
+        "subject" => subject is not null ? [subject.Place] : [],
+        "actor" or "self" => runner.State.Party.Count > 0 ? [EntityPlace.PartyMember(0)] : [],
+        "contents" => StimulusEngine.ResolveEmissionTargets(runner, target, "contents"),
+        "cell" => StimulusEngine.ResolveEmissionTargets(runner, target, "cell"),
+        "adjacent" => StimulusEngine.ResolveEmissionTargets(runner, target, "adjacent"),
+        _ => [target.Place],
+    };
+
+    private static ItemCopy ApplyItemState(ItemCopy copy, string key, JsonElement rawVal)
+    {
+        if (!copy.State.TryGetValue(key, out Value existing))
+        {
+            return copy;
+        }
+
+        if (TryCoerceScalar(existing.Type, rawVal, out Value next))
+        {
+            return copy.With(key, next);
+        }
+
+        return copy;
+    }
+
+    private static bool TryCoerceVariableValue(Definition variable, JsonElement rawVal, out Value value)
+    {
+        value = default;
+        if (!variable.Json.TryGetProperty("value_type", out JsonElement vtEl)
+            || vtEl.ValueKind != JsonValueKind.String
+            || !ExprTypes.TryParse(vtEl.GetString()!, out ExprType expected))
+        {
+            return false;
+        }
+
+        return TryCoerceScalar(expected, rawVal, out value);
+    }
+
+    private static bool TryCoerceScalar(ExprType expected, JsonElement rawVal, out Value value)
+    {
+        value = default;
+        switch (expected)
+        {
+            case ExprType.Boolean:
+                if (rawVal.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    value = Value.Of(rawVal.GetBoolean());
+                    return true;
+                }
+
+                if (rawVal.ValueKind == JsonValueKind.String && bool.TryParse(rawVal.GetString(), out bool b))
+                {
+                    value = Value.Of(b);
+                    return true;
+                }
+
+                return false;
+
+            case ExprType.Number:
+                if (rawVal.ValueKind == JsonValueKind.Number && rawVal.TryGetDecimal(out decimal n))
+                {
+                    value = Value.Of(n);
+                    return true;
+                }
+
+                if (rawVal.ValueKind == JsonValueKind.String
+                    && decimal.TryParse(rawVal.GetString(), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out decimal ns))
+                {
+                    value = Value.Of(ns);
+                    return true;
+                }
+
+                return false;
+
+            case ExprType.Text:
+                value = Value.Of(rawVal.ValueKind == JsonValueKind.String ? rawVal.GetString()! : rawVal.GetRawText());
+                return true;
+
+            default:
+                return false;
+        }
+    }
+
+    private static bool CheckSpatialConstraints(CampaignRunner runner, EntityPattern pattern, ResolvedEntity target, out string reason)
+    {
+        reason = "";
+        if (pattern.Reach is null && !pattern.Facing && !pattern.Los)
+        {
+            return true;
+        }
+
+        if (target.AreaId is null || target.X is not int tx || target.Y is not int ty
+            || !string.Equals(target.AreaId, runner.State.Area.QualifiedId, StringComparison.Ordinal))
+        {
+            reason = $"{target.Name} is not here.";
+            return false;
+        }
+
+        int px = runner.State.X;
+        int py = runner.State.Y;
+        int dx = tx - px;
+        int dy = ty - py;
+        int dist = Math.Abs(dx) + Math.Abs(dy);
+
+        if (pattern.Reach is int reach && dist > reach)
+        {
+            reason = $"{target.Name} is too far away (distance {dist}, reach {reach}).";
+            return false;
+        }
+
+        if (pattern.Facing && dist > 0)
+        {
+            (int fx, int fy) = Facings.Step(runner.State.Facing);
+            int forward = dx * fx + dy * fy;
+            int lateral = Math.Abs(dx * fy - dy * fx);
+            if (forward <= 0 || forward < lateral)
+            {
+                string dirName = Math.Abs(dx) >= Math.Abs(dy)
+                    ? (dx > 0 ? "east" : "west")
+                    : (dy > 0 ? "south" : "north");
+                reason = $"Turn to face {dirName} toward {target.Name} first.";
+                return false;
+            }
+        }
+
+        if (pattern.Los && dist > 0 && !HasLineOfSight(runner, runner.State.Area, px, py, tx, ty))
+        {
+            reason = $"Your view of {target.Name} is blocked.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool HasLineOfSight(CampaignRunner runner, Definition area, int x0, int y0, int x1, int y1)
+    {
+        AreaMap map = AutoTiler.MapOf(runner.Rules, area);
+        runner.Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap);
+
+        int dx = Math.Abs(x1 - x0);
+        int dy = Math.Abs(y1 - y0);
+        int sx = x0 < x1 ? 1 : -1;
+        int sy = y0 < y1 ? 1 : -1;
+        int err = dx - dy;
+        int cx = x0;
+        int cy = y0;
+
+        while (cx != x1 || cy != y1)
+        {
+            int e2 = err * 2;
+            int nx = cx;
+            int ny = cy;
+            if (e2 > -dy)
+            {
+                err -= dy;
+                nx += sx;
+            }
+
+            if (e2 < dx)
+            {
+                err += dx;
+                ny += sy;
+            }
+
+            if (nx != cx && ny != cy)
+            {
+                Facing hDir = nx > cx ? Facing.East : Facing.West;
+                Facing vDir = ny > cy ? Facing.South : Facing.North;
+                bool elbowA = AreaMap.EffectiveEdge(runner.Grid.EdgeFor(area, map, cx, cy, hDir), hDir) == Edge.Open
+                    && !runner.Lighting.DoesCellBlockSight(area, tilemap, nx, cy)
+                    && AreaMap.EffectiveEdge(runner.Grid.EdgeFor(area, map, nx, cy, vDir), vDir) == Edge.Open;
+                bool elbowB = AreaMap.EffectiveEdge(runner.Grid.EdgeFor(area, map, cx, cy, vDir), vDir) == Edge.Open
+                    && !runner.Lighting.DoesCellBlockSight(area, tilemap, cx, ny)
+                    && AreaMap.EffectiveEdge(runner.Grid.EdgeFor(area, map, cx, ny, hDir), hDir) == Edge.Open;
+                if (!elbowA && !elbowB)
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                Facing stepDir = nx > cx ? Facing.East
+                    : nx < cx ? Facing.West
+                    : ny > cy ? Facing.South
+                    : Facing.North;
+                if (AreaMap.EffectiveEdge(runner.Grid.EdgeFor(area, map, cx, cy, stepDir), stepDir) != Edge.Open)
+                {
+                    return false;
+                }
+            }
+
+            if ((nx != x1 || ny != y1) && runner.Lighting.DoesCellBlockSight(area, tilemap, nx, ny))
+            {
+                return false;
+            }
+
+            cx = nx;
+            cy = ny;
+        }
+
+        return true;
     }
 
     private static bool MatchesVerb(CompiledInteractionRule rule, string verb) =>
@@ -1321,6 +1786,7 @@ public static class InteractionEngine
     private static bool MatchesStaticSummary(
         EntityPattern pattern,
         string idOrKind,
+        string? resolvedId,
         string? knownKind,
         IReadOnlySet<string> tags,
         IReadOnlySet<string>? conditions,
@@ -1332,9 +1798,16 @@ public static class InteractionEngine
             return false;
         }
 
-        if (pattern.Id is not null && !string.Equals(pattern.Id, idOrKind, StringComparison.OrdinalIgnoreCase)
-            && !idOrKind.EndsWith(":" + pattern.Id, StringComparison.OrdinalIgnoreCase)
-            && !idOrKind.EndsWith("@" + pattern.Id, StringComparison.OrdinalIgnoreCase))
+        static bool IdsMatch(string patternId, string candidateId) =>
+            string.Equals(patternId, candidateId, StringComparison.OrdinalIgnoreCase)
+            || candidateId.EndsWith(":" + patternId, StringComparison.OrdinalIgnoreCase)
+            || candidateId.EndsWith("@" + patternId, StringComparison.OrdinalIgnoreCase)
+            || patternId.EndsWith(":" + candidateId, StringComparison.OrdinalIgnoreCase)
+            || patternId.EndsWith("@" + candidateId, StringComparison.OrdinalIgnoreCase);
+
+        if (pattern.Id is not null
+            && !IdsMatch(pattern.Id, idOrKind)
+            && (resolvedId is null || !IdsMatch(pattern.Id, resolvedId)))
         {
             reason = $"id '{idOrKind}' != '{pattern.Id}'";
             return false;

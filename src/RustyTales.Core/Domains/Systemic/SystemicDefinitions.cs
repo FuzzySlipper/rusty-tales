@@ -8,7 +8,7 @@ using RustyTales.Kernel.Expressions;
 namespace RustyTales.Core.Domains.Systemic;
 
 /// <summary>One periodic stimulus emission authored on a <c>condition</c>.</summary>
-public sealed record ConditionEmitSpec(string StimulusRef, decimal Amount, string Scope, double? Radius);
+public sealed record ConditionEmitSpec(string StimulusRef, decimal Amount, string Scope, double? Radius, string? Respect = null, string? WhenPath = null);
 
 /// <summary>One stimulus-driven end/replacement entry authored on a <c>condition</c>.</summary>
 public sealed record ConditionEndSpec(string StimulusRef, decimal AtLeast, string? BecomesRef, string? TransformTo, string? Text);
@@ -29,7 +29,8 @@ public sealed record MaterialCatchSpec(
     decimal? AccumulateAt,
     string? AccumulateBecomesRef,
     string? TransformTo,
-    string? Text);
+    string? Text,
+    string? WhenPath = null);
 
 /// <summary>
 /// Definition types and schema helpers for the structured systemic &amp; interaction layer:
@@ -64,6 +65,7 @@ public static class SystemicDefinitions
         new("becomes_condition", new ReferenceKind("condition"), false, "Optional condition applied when accumulate reaches at."),
         new("transform_to", new TextKind(), false, "Optional item or object ID to transform the holder into (immediately, or when accumulate reaches at)."),
         new("text", new TextKind(), false, "Optional narration emitted when this catch or accumulation completion fires."),
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional boolean guard evaluated against campaign/area variables before this catch fires."),
     ]);
 
     public static DefinitionType Material { get; } = new(
@@ -85,24 +87,29 @@ public static class SystemicDefinitions
         new("tags", new ListKind(new TextKind()), false, "All listed static tags must be present on the matched entity."),
         new("condition", new ReferenceKind("condition"), false, "Matched entity must currently hold this active condition."),
         new("not_condition", new ReferenceKind("condition"), false, "Matched entity must NOT currently hold this active condition."),
-        new("state", new MapKind(new TextKind(), new TextKind()), false, "Matched item_state or object state values (compared as text/boolean/number)."),
+        new("state", new MapKind(new TextKind(), new ScalarKind()), false, "Matched item_state or object state values (compared as text/boolean/number)."),
+        new("reach", new IntegerKind(), false, "Optional maximum Manhattan grid distance from the party to this target (0 = same cell, 1 = adjacent)."),
+        new("facing", new BooleanKind(), false, "If true, the party must be facing toward this target's cell (no-op when on the same cell)."),
+        new("los", new BooleanKind(), false, "If true, line of sight from the party's cell to this target's cell must be unobstructed by walls, closed doors, or sight-blocking tiles."),
     ]);
 
     private static readonly ObjectKind InteractionOpFieldKind = new(
     [
-        new("op", new EnumKind(["deliver_stimulus", "apply_condition", "remove_condition", "transform_item", "put_in_container", "take_from_container", "set_state", "set_lock", "give_item", "take_item", "set_var", "text", "event"]), true, "Interaction operation."),
-        new("to", new EnumKind(["target", "subject", "actor", "self", "contents", "cell", "adjacent"]), false, "Recipient of this operation (defaults to \"target\")."),
+        new("op", new EnumKind(["deliver_stimulus", "apply_condition", "remove_condition", "transform_item", "remove_object", "put_in_container", "take_from_container", "set_state", "set_item_state", "spend_charge", "set_lock", "give_item", "take_item", "set_var", "text", "event"]), true, "Interaction operation."),
+        new("to", new EnumKind(["target", "subject", "actor", "self", "contents", "cell", "adjacent"]), false, "Recipient of this operation (defaults to \"target\"; for spend_charge defaults to \"subject\" when a subject is present)."),
         new("stimulus", new ReferenceKind("stimulus"), false, "Declared stimulus ID for deliver_stimulus."),
-        new("amount", new NumberKind(), false, "Stimulus magnitude for deliver_stimulus."),
+        new("amount", new NumberKind(), false, "Stimulus magnitude for deliver_stimulus, or charge count to spend for spend_charge (defaults to 1)."),
         new("condition", new ReferenceKind("condition"), false, "Condition ID for apply_condition / remove_condition."),
         new("duration_ms", new NumberKind(), false, "Optional GameMs duration for apply_condition."),
         new("duration_seconds", new NumberKind(), false, "Optional duration in seconds for apply_condition."),
         new("duration_minutes", new NumberKind(), false, "Optional duration in minutes for apply_condition."),
         new("values", new MapKind(new TextKind(), new NumberKind()), false, "Optional condition values for apply_condition."),
         new("item", new ReferenceKind("item"), false, "Item ID for transform_item / give_item / take_item."),
+        new("empty_transform_to", new ReferenceKind("item"), false, "Optional item ID to transform the item into when spend_charge reduces its charges to 0."),
+        new("consume_when_empty", new BooleanKind(), false, "If true, removes the item copy when spend_charge reduces its charges to 0."),
         new("count", new IntegerKind(), false, "Item count for give_item / take_item (defaults to 1)."),
-        new("key", new TextKind(), false, "State key or variable ID for set_state / set_var."),
-        new("value", new TextKind(), false, "Value for set_state / set_var."),
+        new("key", new TextKind(), false, "Object/item state key for set_state / set_item_state, or variable ID for set_var."),
+        new("value", new ScalarKind(), false, "Value (text, number, or boolean) for set_state / set_item_state / set_var."),
         new("locked", new BooleanKind(), false, "Lock flag for set_lock."),
         new("text", new TextKind(), false, "Narration line for text op."),
         new("event", new ReferenceKind("event"), false, "Event ID for event op."),
@@ -238,15 +245,18 @@ public static class SystemicDefinitions
 
         if (emitEl.ValueKind == JsonValueKind.Array)
         {
+            int idx = 0;
             foreach (JsonElement item in emitEl.EnumerateArray())
             {
-                if (TryParseEmit(item, out ConditionEmitSpec? spec))
+                if (TryParseEmit(item, $"$.emit[{idx}].when", out ConditionEmitSpec? spec))
                 {
                     result.Add(spec!);
                 }
+
+                idx++;
             }
         }
-        else if (emitEl.ValueKind == JsonValueKind.Object && TryParseEmit(emitEl, out ConditionEmitSpec? single))
+        else if (emitEl.ValueKind == JsonValueKind.Object && TryParseEmit(emitEl, "$.emit.when", out ConditionEmitSpec? single))
         {
             result.Add(single!);
         }
@@ -254,7 +264,7 @@ public static class SystemicDefinitions
         return result;
     }
 
-    private static bool TryParseEmit(JsonElement el, out ConditionEmitSpec? spec)
+    private static bool TryParseEmit(JsonElement el, string whenPath, out ConditionEmitSpec? spec)
     {
         spec = null;
         if (el.ValueKind != JsonValueKind.Object
@@ -268,7 +278,11 @@ public static class SystemicDefinitions
         double? radius = el.TryGetProperty("radius", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.Number
             ? rEl.GetDouble()
             : null;
-        spec = new ConditionEmitSpec(sEl.GetString()!, aEl.GetDecimal(), tEl.GetString()!, radius);
+        string? respect = el.TryGetProperty("respect", out JsonElement respEl) && respEl.ValueKind == JsonValueKind.String
+            ? respEl.GetString()
+            : null;
+        string? resolvedWhen = el.TryGetProperty("when", out _) ? whenPath : null;
+        spec = new ConditionEmitSpec(sEl.GetString()!, aEl.GetDecimal(), tEl.GetString()!, radius, respect, resolvedWhen);
         return true;
     }
 
@@ -322,8 +336,10 @@ public static class SystemicDefinitions
             return result;
         }
 
+        int idx = 0;
         foreach (JsonElement item in catchesEl.EnumerateArray())
         {
+            int curIdx = idx++;
             if (item.ValueKind != JsonValueKind.Object
                 || !item.TryGetProperty("on", out JsonElement onEl) || onEl.ValueKind != JsonValueKind.String
                 || !item.TryGetProperty("at_least", out JsonElement atEl) || atEl.ValueKind != JsonValueKind.Number)
@@ -353,6 +369,9 @@ public static class SystemicDefinitions
             string? accBecomes = item.TryGetProperty("becomes_condition", out JsonElement abEl) && abEl.ValueKind == JsonValueKind.String ? abEl.GetString() : null;
             string? transformTo = item.TryGetProperty("transform_to", out JsonElement trEl) && trEl.ValueKind == JsonValueKind.String ? trEl.GetString() : null;
             string? text = item.TryGetProperty("text", out JsonElement txEl) && txEl.ValueKind == JsonValueKind.String ? txEl.GetString() : null;
+            string? whenPath = item.TryGetProperty("when", out JsonElement whEl) && whEl.ValueKind == JsonValueKind.String
+                ? $"$.catches[{curIdx}].when"
+                : null;
             result.Add(new MaterialCatchSpec(
                 onEl.GetString()!,
                 atEl.GetDecimal(),
@@ -365,7 +384,8 @@ public static class SystemicDefinitions
                 accAt,
                 accBecomes,
                 transformTo,
-                text));
+                text,
+                whenPath));
         }
 
         return result;

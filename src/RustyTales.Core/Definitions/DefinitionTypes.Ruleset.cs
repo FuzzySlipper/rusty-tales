@@ -358,6 +358,8 @@ public static partial class DefinitionTypes
                 new("amount", new NumberKind(), true, "Positive stimulus magnitude delivered to each resolved target."),
                 new("to", new EnumKind(["contents", "container", "holder", "cell", "adjacent", "touching"]), true, "Target scope resolved over the EntityPlace containment graph (self is excluded and targets are deduplicated)."),
                 new("radius", new NumberKind(), false, "Optional world-unit radius for continuous-area adjacent emissions."),
+                new("respect", new EnumKind(["passability", "open_edges", "line_of_sight"]), false, "Optional spatial barrier rule for `adjacent` emissions: \"passability\" (stops at walls, closed doors, and impassable tiles), \"open_edges\" (stops at closed doors/walls on cell edges), or \"line_of_sight\" (stops at opaque tiles/walls/closed doors)."),
+                new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional boolean guard evaluated against campaign/area variables before this emission fires."),
             ])), false, "Periodic stimulus emissions delivered on the campaign clock (never inline during a delivery)."),
             new("ends", new ListKind(new ObjectKind(
             [
