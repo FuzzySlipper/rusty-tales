@@ -232,13 +232,6 @@ How the driver works:
 - **Engine pin upgrades:** if a downstream repo needs a newer Rusty Engine than
   Tales pins, advance the pin in `rusty-tales` first (`rusty update` + Tales
   checks), then pair the downstream repo with that Tales commit.
-- **Live video / screenshot captures:** when attaching an external Playwright
-  browser to a `rusty dev` stream URL, launch `rusty dev start --live-debug`
-  **without `--headless`**. Passing `--headless` starts an internal Chromium
-  client at `800×600` on the same stream surface; a second browser attached at
-  a different aspect ratio (e.g. `1280×720`) will fight over the shared 3D
-  camera aspect ratio until upstream `rusty-engine` isolates multi-client
-  stream surfaces.
 
 ---
 
