@@ -642,6 +642,20 @@ public static class ModuleGraphBuilder
 
                     break;
                 }
+                case "observe":
+                {
+                    if (TryRef(rules, evt, "$.on_observed") is Definition observed)
+                    {
+                        AddEdge(observed.QualifiedId, "observed", "on_observed");
+                    }
+
+                    if (TryRef(rules, evt, "$.on_unseen") is Definition unseen)
+                    {
+                        AddEdge(unseen.QualifiedId, "unseen", "on_unseen");
+                    }
+
+                    break;
+                }
                 case "combat":
                 {
                     if (TryRef(rules, evt, "$.on_win") is Definition win)
@@ -2199,6 +2213,15 @@ public static class ModuleGraphBuilder
                     if (triggersByEvent.TryGetValue(actorEvt.QualifiedId, out List<GraphEventTrigger>? actorTriggers))
                     {
                         actorTriggers.Add(new GraphEventTrigger("actor", areaDef.QualifiedId, baseAx, baseAy, actorId, TryString(actorEl, "when"), false));
+                    }
+                }
+
+                if (actorEl.TryGetProperty("on_witness", out _) && TryRef(rules, areaDef, $"$.actors[{idx}].on_witness") is Definition witnessEvt)
+                {
+                    actorEventIds.Add(witnessEvt.QualifiedId);
+                    if (triggersByEvent.TryGetValue(witnessEvt.QualifiedId, out List<GraphEventTrigger>? witnessTriggers))
+                    {
+                        witnessTriggers.Add(new GraphEventTrigger("actor_witness", areaDef.QualifiedId, baseAx, baseAy, actorId, TryString(actorEl, "when"), false));
                     }
                 }
 

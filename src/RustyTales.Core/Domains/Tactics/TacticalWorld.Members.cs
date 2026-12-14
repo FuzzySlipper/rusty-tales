@@ -132,6 +132,10 @@ internal sealed partial class TacticalWorld
         Actor? fighter = hitActor?.Fighter is not null ? hitActor : null;
         string? memberName = member?.Name ?? (fighter is not null && placement.Members.Count > 1 ? fighter.Name : null);
         _context.Emit(new BodyHitFact(Area.QualifiedId, struck.Id, placement.Name, memberName, by?.Body.Id, by?.Id, by?.Name, source.QualifiedId, projectile, struck.X, struck.Y, NowMs));
+        if (placement.ActorId is string linkedActor && by is not null && PlacementOf(by.Body).Party)
+        {
+            _context.Emit(new FaultFact("attack", Area.QualifiedId, struck.X, struck.Y, $"actor:{linkedActor}", linkedActor, []));
+        }
         ProvokeAround(struck, by);
         if (source.Json.TryGetProperty("hit", out _))
         {
@@ -277,6 +281,10 @@ internal sealed partial class TacticalWorld
 
         defeated.Add(body.Id);
         _context.Emit(new BodyDefeatedFact(Area.QualifiedId, body.Id, placement.Name, body.X, body.Y, NowMs));
+        if (placement.ActorId is string defeatedActor)
+        {
+            _context.Emit(new FaultFact("kill", Area.QualifiedId, body.X, body.Y, $"actor:{defeatedActor}", defeatedActor, []));
+        }
         if (!TryDropCorpse(body, placement))
         {
             _context.PaySpoils(placement.Members.Select(member => (Definition)member.Monster).ToList());

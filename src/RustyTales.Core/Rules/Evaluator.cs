@@ -59,7 +59,11 @@ public sealed record Scope(
     decimal ActionCharge = 0m,
     long ActionHeldMs = 0,
     Func<string, string?, (string AreaId, int X, int Y)?>? LocateActor = null,
-    Func<string, string>? OwnerOf = null);
+    Func<string, string>? OwnerOf = null,
+    Func<int, bool, int>? CountWitnesses = null,
+    Func<string, bool>? ActorInSight = null,
+    Func<string, string, Value?>? ActorMemory = null,
+    Func<string?, int>? FaultCount = null);
 
 /// <summary>
 /// Evaluates checked expressions against creatures. Dice need a
@@ -1014,6 +1018,43 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 bool matchesFaction = string.Equals(resolvedOwner, $"faction:{faction}", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(resolvedOwner, faction, StringComparison.OrdinalIgnoreCase);
                 return Value.Of(matchesFaction);
+            }
+
+            if (call.Function == "witnesses")
+            {
+                Func<int, bool, int> countWitnesses = scope.CountWitnesses
+                    ?? throw new ExpressionException("witnesses() needs a running campaign, but no witness lookup was given.", call.Column);
+                int radius = Math.Max(0, (int)decimal.Truncate(Evaluate(call.Arguments[0]).Number));
+                bool los = call.Arguments.Count < 2 || Evaluate(call.Arguments[1]).Boolean;
+                return Value.Of(countWitnesses(radius, los));
+            }
+
+            if (call.Function == "in_sight")
+            {
+                Func<string, bool> inSight = scope.ActorInSight
+                    ?? throw new ExpressionException("in_sight() needs a running campaign, but no sight lookup was given.", call.Column);
+                return Value.Of(inSight(Evaluate(call.Arguments[0]).Text));
+            }
+
+            if (call.Function is "actor_state" or "actor_flag" or "actor_note")
+            {
+                Func<string, string, Value?> memory = scope.ActorMemory
+                    ?? throw new ExpressionException($"{call.Function}() needs a running campaign, but no actor memory lookup was given.", call.Column);
+                Value? found = memory(Evaluate(call.Arguments[0]).Text, Evaluate(call.Arguments[1]).Text);
+                return call.Function switch
+                {
+                    "actor_state" => Value.Of(found is { Type: ExprType.Number } n ? n.Number : 0m),
+                    "actor_flag" => Value.Of(found is { Type: ExprType.Boolean } b && b.Boolean),
+                    _ => Value.Of(found is { Type: ExprType.Text } t ? t.Text : ""),
+                };
+            }
+
+            if (call.Function == "fault_count")
+            {
+                Func<string?, int> countFaults = scope.FaultCount
+                    ?? throw new ExpressionException("fault_count() needs a running campaign, but no fault lookup was given.", call.Column);
+                string? filter = call.Arguments.Count == 1 ? Evaluate(call.Arguments[0]).Text : null;
+                return Value.Of(countFaults(filter));
             }
 
             if (call.Function == "spell_slots")

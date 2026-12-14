@@ -3,10 +3,39 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
+
+/// <summary>A persisted record of a witnessed fault (theft, trespass, door-forcing, pickpocketing, attack/kill).</summary>
+public sealed record FaultRecord(
+    string FaultKind,
+    string AreaId,
+    int X,
+    int Y,
+    string Owner,
+    string? ActorId,
+    IReadOnlyList<string> Witnesses);
+
+/// <summary>Emitted when an observable fault occurs, carrying the resolving witness list.</summary>
+public sealed record FaultFact(
+    string FaultKind,
+    string AreaId,
+    int X,
+    int Y,
+    string Owner,
+    string? ActorId,
+    IReadOnlyList<string> Witnesses) : PlayFact
+{
+    public override string Kind => "world.fault";
+
+    public override string Describe() => Witnesses.Count > 0
+        ? $"Fault '{FaultKind}' at ({X},{Y}) (owner {Owner}) witnessed by {string.Join(", ", Witnesses)}."
+        : $"Fault '{FaultKind}' at ({X},{Y}) (owner {Owner}) went unseen.";
+}
 
 /// <summary>
 /// An area's NPC actors: where each stands, how it wanders, patrols, chases
@@ -34,9 +63,39 @@ public sealed class ActorsDomain : ITalesDomain
         ],
         """{ "type": "event", "id": "park_ship", "kind": "move_actor", "actor": "ship", "next": "on_shore" }""");
 
+    /// <summary>The observe event: resolves perceiving witnesses of an act and branches on observed vs unseen.</summary>
+    public static DefinitionType Observe { get; } = new(
+        "observe",
+        "Evaluates which present, aware actors in the current area witness an act (respecting schedule presence, awareness radius, and optional line of sight), emits a world.fault fact, records witnessed faults and optional witness memory, triggers each witness's on_witness event, and runs on_observed or on_unseen.",
+        [
+            new("fault", new EnumKind(["theft", "trespass", "door_force", "pickpocket", "attack", "kill", "custom"]), true, "The category of fault being observed."),
+            new("owner", new TextKind(), false, "Optional owner string of the affected property or victim (for example \"faction:britain\" or \"actor:smith\")."),
+            new("actor", new TextKind(), false, "Optional subject actor ID (for example the pickpocketed or attacked NPC)."),
+            new("radius", new IntegerKind(), false, "Maximum witness distance in Manhattan cells (default 8; each actor's awareness_radius caps its own perception)."),
+            new("los", new BooleanKind(), false, "Whether unobstructed line of sight is required to witness the act (default true)."),
+            new("at", new ListKind(new IntegerKind(), 2), false, "Optional [x, y] cell where the act happened; defaults to the party's current cell."),
+            new("witness_state", new TextKind(), false, "Optional per-actor memory key incremented by 1 on each witnessing actor (and on owner when given), persisted across saves."),
+            new("on_observed", new ReferenceKind("event"), false, "Optional event run when one or more actors witness the act (for example karma loss, fine, or arrest)."),
+            new("on_unseen", new ReferenceKind("event"), false, "Optional event run when no actor witnesses the act."),
+            EventTypes.Next,
+        ],
+        """{ "type": "event", "id": "watch_theft", "kind": "observe", "fault": "theft", "owner": "faction:britain", "radius": 6, "los": true, "witness_state": "witnessed_thefts", "on_observed": "lose_karma" }""");
+
+    /// <summary>The set_actor_state event: writes a persistent per-actor or per-faction memory key.</summary>
+    public static DefinitionType SetActorState { get; } = new(
+        "set_actor_state",
+        "Sets a persistent per-actor or per-faction memory value (for example suspicion, wanted level, or remembered crime), readable via actor_state(id, key), actor_flag(id, key), and actor_note(id, key).",
+        [
+            new("actor", new TextKind(), true, "Actor ID or faction key (for example \"guard_north\" or \"faction:britain\")."),
+            new("key", new TextKind(), true, "Memory key name (for example \"suspicion\" or \"wanted\")."),
+            new("value", new ExpressionKind(null, Roots.Campaign | Roots.Area), true, "Boolean, numeric, or text expression to store."),
+            EventTypes.Next,
+        ],
+        """{ "type": "event", "id": "mark_wanted", "kind": "set_actor_state", "actor": "faction:britain", "key": "wanted", "value": "actor_state('faction:britain', 'wanted') + 1" }""");
+
     public string Id => "actors";
 
-    public string Description => "Area actors (NPCs): where they stand, wandering, patrols, chasing and schedules, talking to them, on_contact and move_actor.";
+    public string Description => "Area actors (NPCs): where they stand, wandering, patrols, chasing and schedules, talking to them, on_contact, move_actor, witness observation, and per-actor memory.";
 
     /// <summary>Where the area actors of a running campaign stand.</summary>
     public static ActorPlaces StateOf(DomainState state) => state.Get(Section);
@@ -48,11 +107,23 @@ public sealed class ActorsDomain : ITalesDomain
     {
         domain.StateSection(Section);
         domain.Kind(new DefinitionKind("event", MoveActor, RunMoveActor));
+        domain.Kind(new DefinitionKind("event", Observe, RunObserve));
+        domain.Kind(new DefinitionKind("event", SetActorState, RunSetActorState));
+        domain.Fact("world.fault", "An observable fault (theft, trespass, door-forcing, pickpocketing, attack/kill) with its resolving witness list.");
         domain.SetCheck("event.move-actor", CheckMoveActor);
     }
 
     private static IDefinition? RunMoveActor(DomainContext context, IDefinition evt) =>
         CampaignContext.Of(context).Runner.Actors.MoveByEvent((Definition)evt);
+
+    private static IDefinition? RunObserve(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        return campaign.Runner.Actors.RunObserve((Definition)evt, context.Dice, campaign.FactSink);
+    }
+
+    private static IDefinition? RunSetActorState(DomainContext context, IDefinition evt) =>
+        CampaignContext.Of(context).Runner.Actors.RunSetActorState((Definition)evt);
 
     private static void CheckMoveActor(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
     {
@@ -109,6 +180,40 @@ public sealed class ActorPlaces
     public Dictionary<string, Dictionary<string, int>> Waypoints { get; } = new(StringComparer.Ordinal);
 
     public Dictionary<string, Dictionary<string, (int X, int Y)>> Stations { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Persistent per-actor or per-faction memory values (actorId or "faction:&lt;id&gt;" -&gt; key -&gt; Value).</summary>
+    public Dictionary<string, Dictionary<string, Value>> Memory { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Persistent log of witnessed faults across the campaign.</summary>
+    public List<FaultRecord> Faults { get; } = [];
+
+    public Value? GetMemory(string entity, string key) =>
+        Memory.TryGetValue(entity, out Dictionary<string, Value>? entries) && entries.TryGetValue(key, out Value value)
+            ? value
+            : null;
+
+    public void SetMemory(string entity, string key, Value value) => For(Memory, entity)[key] = value;
+
+    public decimal IncrementMemory(string entity, string key, decimal delta = 1m)
+    {
+        decimal current = GetMemory(entity, key) is { Type: ExprType.Number } v ? v.Number : 0m;
+        decimal next = current + delta;
+        SetMemory(entity, key, Value.Of(next));
+        return next;
+    }
+
+    public int CountFaults(string? filter = null)
+    {
+        if (string.IsNullOrWhiteSpace(filter))
+        {
+            return Faults.Count;
+        }
+
+        return Faults.Count(f =>
+            string.Equals(f.FaultKind, filter, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(f.Owner, filter, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(f.ActorId, filter, StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary>The cell <paramref name="actorId"/> stands in, or its authored <paramref name="home"/>.</summary>
     public (int X, int Y) PositionOf(Definition area, string actorId, (int X, int Y) home) =>
@@ -207,6 +312,68 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
 
             writer.WriteEndObject();
         }
+
+        if (state.Memory.Count > 0)
+        {
+            writer.WriteStartObject("$memory");
+            foreach ((string entity, Dictionary<string, Value> entries) in state.Memory.OrderBy(e => e.Key, StringComparer.Ordinal))
+            {
+                if (entries.Count == 0)
+                {
+                    continue;
+                }
+
+                writer.WriteStartObject(entity);
+                foreach ((string key, Value val) in entries.OrderBy(e => e.Key, StringComparer.Ordinal))
+                {
+                    switch (val.Type)
+                    {
+                        case ExprType.Number:
+                            writer.WriteNumber(key, val.Number);
+                            break;
+                        case ExprType.Boolean:
+                            writer.WriteBoolean(key, val.Boolean);
+                            break;
+                        default:
+                            writer.WriteString(key, val.Text);
+                            break;
+                    }
+                }
+
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndObject();
+        }
+
+        if (state.Faults.Count > 0)
+        {
+            writer.WriteStartArray("$faults");
+            foreach (FaultRecord fault in state.Faults)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("fault", fault.FaultKind);
+                writer.WriteString("area", fault.AreaId);
+                writer.WriteNumber("x", fault.X);
+                writer.WriteNumber("y", fault.Y);
+                writer.WriteString("owner", fault.Owner);
+                if (fault.ActorId is not null)
+                {
+                    writer.WriteString("actor", fault.ActorId);
+                }
+
+                writer.WriteStartArray("witnesses");
+                foreach (string w in fault.Witnesses)
+                {
+                    writer.WriteStringValue(w);
+                }
+
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+        }
     }
 
     public override ActorPlaces Read(JsonElement json, StateReadContext context)
@@ -221,6 +388,18 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
         RuleSet rules = CampaignContext.RulesOf(context.Definitions);
         foreach (JsonProperty areaEntry in json.EnumerateObject())
         {
+            if (areaEntry.Name == "$memory")
+            {
+                ReadMemory(areaEntry.Value, state, context);
+                continue;
+            }
+
+            if (areaEntry.Name == "$faults")
+            {
+                ReadFaults(areaEntry.Value, state, context);
+                continue;
+            }
+
             string areaPath = $"$.{areaEntry.Name}";
             if (rules.Find(DefinitionTypes.Area, areaEntry.Name, out string? problem) is not Definition area)
             {
@@ -311,6 +490,76 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
         && map.Contains(x, y)
             ? (x, y)
             : null;
+
+    private static void ReadMemory(JsonElement json, ActorPlaces state, StateReadContext context)
+    {
+        if (json.ValueKind != JsonValueKind.Object)
+        {
+            context.Dropped("$.$memory", "$memory must be an object mapping actor/faction IDs to key-value maps.");
+            return;
+        }
+
+        foreach (JsonProperty entity in json.EnumerateObject())
+        {
+            if (entity.Value.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            foreach (JsonProperty entry in entity.Value.EnumerateObject())
+            {
+                Value? parsed = entry.Value.ValueKind switch
+                {
+                    JsonValueKind.Number when entry.Value.TryGetDecimal(out decimal num) => Value.Of(num),
+                    JsonValueKind.True => Value.Of(true),
+                    JsonValueKind.False => Value.Of(false),
+                    JsonValueKind.String => Value.Of(entry.Value.GetString()!),
+                    _ => null,
+                };
+                if (parsed is Value val)
+                {
+                    state.SetMemory(entity.Name, entry.Name, val);
+                }
+            }
+        }
+    }
+
+    private static void ReadFaults(JsonElement json, ActorPlaces state, StateReadContext context)
+    {
+        if (json.ValueKind != JsonValueKind.Array)
+        {
+            context.Dropped("$.$faults", "$faults must be an array of fault records.");
+            return;
+        }
+
+        foreach (JsonElement item in json.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            string kind = item.TryGetProperty("fault", out JsonElement kEl) && kEl.ValueKind == JsonValueKind.String ? kEl.GetString()! : "custom";
+            string area = item.TryGetProperty("area", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String ? aEl.GetString()! : "";
+            int x = item.TryGetProperty("x", out JsonElement xEl) && xEl.TryGetInt32(out int xv) ? xv : 0;
+            int y = item.TryGetProperty("y", out JsonElement yEl) && yEl.TryGetInt32(out int yv) ? yv : 0;
+            string owner = item.TryGetProperty("owner", out JsonElement oEl) && oEl.ValueKind == JsonValueKind.String ? oEl.GetString()! : "none";
+            string? actor = item.TryGetProperty("actor", out JsonElement acEl) && acEl.ValueKind == JsonValueKind.String ? acEl.GetString() : null;
+            List<string> witnesses = [];
+            if (item.TryGetProperty("witnesses", out JsonElement wEl) && wEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement w in wEl.EnumerateArray())
+                {
+                    if (w.ValueKind == JsonValueKind.String)
+                    {
+                        witnesses.Add(w.GetString()!);
+                    }
+                }
+            }
+
+            state.Faults.Add(new FaultRecord(kind, area, x, y, owner, actor, witnesses));
+        }
+    }
 
     private static IEnumerable<string> Keys<T>(Dictionary<string, T>? actors) => actors?.Keys ?? Enumerable.Empty<string>();
 

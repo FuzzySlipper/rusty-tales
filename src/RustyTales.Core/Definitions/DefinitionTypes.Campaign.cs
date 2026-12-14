@@ -193,6 +193,7 @@ public static partial class DefinitionTypes
         new("event", new ReferenceKind("event"), false, "Optional event (or lowered scene ID) override when interacting during this slot (give at most one of event or scene)."),
         new("scene", new ReferenceKind("event"), false, "Optional scene ID override during this slot (alias for event; give at most one of event or scene)."),
         new("on_contact", new BooleanKind(), false, "If true, automatically fires this slot's event when the actor ends a step adjacent to the party or the party bumps into it."),
+        new("awareness_radius", new IntegerKind(), false, "Optional perception radius in cells during this slot (0 means asleep/unaware and cannot witness acts; defaults to the actor's awareness_radius or 8)."),
     ]);
 
     internal static readonly ListKind HudFieldKind = new(new ObjectKind(
@@ -762,6 +763,8 @@ public static partial class DefinitionTypes
                 new("schedule", new ListKind(ActorScheduleEntryKind), false, "Optional conditional schedule slots evaluated in order (first matching when wins). Slots snap on area enter and walk 1 cell per step while the party is present."),
                 new("items", new ListKind(new ReferenceKind("item")), false, "Optional items carried by this actor that may be transferred (for example pickpocketed)."),
                 new("owner", new TextKind(), false, "Optional owner or allegiance of this actor: \"party\", \"none\", \"actor:<id>\", or \"faction:<id>\"."),
+                new("awareness_radius", new IntegerKind(), false, "Optional witness perception radius in Manhattan cells (default 8; 0 means unaware/cannot witness acts)."),
+                new("on_witness", new ReferenceKind("event"), false, "Optional event run when this actor personally witnesses a fault (observe event, theft, or owned-door breach)."),
             ])), false, "Interactive named NPCs standing, wandering, patrolling, chasing or following schedules in this area, talked to with `talk [direction|name]`. They don't fight: creatures that fight are the bodies of the area's tactics definition. Turn-based areas only: a real-time or stepped area's creatures are all tactics bodies."),
             new("search", new ReferenceKind("check"), false, "The ruleset check used by the search command to discover secret doors around the party; when omitted, a check named search is used if the ruleset provides one."),
             new("doors", new ListKind(new ObjectKind(

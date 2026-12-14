@@ -16,7 +16,7 @@ namespace RustyTales.Tests;
 
 public sealed class ActorSchedulesPatrolsAndContactTests
 {
-    private static byte[] SolidPng(int width, int height, byte r, byte g, byte b)
+    internal static byte[] SolidPng(int width, int height, byte r, byte g, byte b)
     {
         using MemoryStream raw = new();
         for (int y = 0; y < height; y++)

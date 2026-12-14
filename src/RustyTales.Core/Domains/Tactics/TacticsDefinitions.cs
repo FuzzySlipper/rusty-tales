@@ -95,6 +95,7 @@ public static class TacticsTypes
                 new("facing", FacingKind, false, "Its starting facing (default north)."),
                 new("route", new ListKind(CellKind), false, "A loop of cells it walks when it isn't moving, starting with at; each cell is next to the one before, and the last next to the first. With a behavior, it walks it only while patrolling."),
                 new("corpse_ttl_ms", new IntegerKind(), false, "Optional corpse lifetime override in ms when defeated."),
+                new("actor", new TextKind(), false, "Optional named area actor ID represented by this tactical body; attacking or defeating it emits actor-aware world.fault facts."),
                 TacticsBehaviors.PlacementBehavior,
                 TacticsMembers.PlacementMembers,
                 TacticsMembers.PlacementOnDefeat,
@@ -239,7 +240,8 @@ public sealed record BodyPlacement(
     double Radius = 0.5,
     double Height = 1.8,
     int? CorpseTtlMs = null,
-    double AggroRadius = 0)
+    double AggroRadius = 0,
+    string? ActorId = null)
 {
     /// <summary>The members a body that isn't the party names; none for the party body and for a body that acts as itself.</summary>
     public IReadOnlyList<MemberPlacement> Members { get; } = Members ?? [];
@@ -414,7 +416,8 @@ public sealed class TacticsArea
                 Radius: body.Json.TryGetProperty("radius", out JsonElement radEl) ? radEl.GetDouble() : 0.5,
                 Height: body.Json.TryGetProperty("height", out JsonElement hEl) ? hEl.GetDouble() : 1.8,
                 CorpseTtlMs: entryCorpse ?? bodyCorpse,
-                AggroRadius: body.Json.TryGetProperty("aggro_radius", out JsonElement agEl) ? agEl.GetDouble() : 0));
+                AggroRadius: body.Json.TryGetProperty("aggro_radius", out JsonElement agEl) ? agEl.GetDouble() : 0,
+                ActorId: entry.TryGetProperty("actor", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.String ? actEl.GetString() : null));
             index++;
         }
 

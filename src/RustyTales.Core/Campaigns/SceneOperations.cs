@@ -598,7 +598,11 @@ public sealed class SceneOperations(CampaignRunner runner)
             ActionCharge: tactics?.ActiveActionCharge ?? 0m,
             ActionHeldMs: tactics?.ActiveActionHeldMs ?? 0,
             LocateActor: (id, areaFilter) => runner.Actors.LocateForExpression(id, areaFilter, activeArea),
-            OwnerOf: target => runner.AreaObjects.OwnerOf(activeArea, target));
+            OwnerOf: target => runner.AreaObjects.OwnerOf(activeArea, target),
+            CountWitnesses: (radius, los) => runner.Actors.WitnessesAt(activeArea, State.X, State.Y, radius, los).Count,
+            ActorInSight: actorId => runner.Actors.IsInSightOfParty(activeArea, actorId),
+            ActorMemory: (entity, key) => Domains.ActorsDomain.StateOf(State.Domains).GetMemory(entity, key),
+            FaultCount: filter => Domains.ActorsDomain.StateOf(State.Domains).CountFaults(filter));
     }
 
     /// <summary>

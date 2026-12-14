@@ -27,7 +27,9 @@ public sealed record ActiveActor(
     int? ChaseRange = null,
     bool ChaseSight = false,
     bool OnContact = false,
-    bool HasSchedule = false);
+    bool HasSchedule = false,
+    int AwarenessRadius = 8,
+    Definition? OnWitness = null);
 
 /// <summary>
 /// An area's NPC actors (<see cref="ActorsDomain"/>) over the runner: who is
@@ -276,6 +278,9 @@ public sealed class AreaActors(CampaignRunner runner)
         bool chaseSight = Field("chase_sight", out JsonElement sightEl, out _) && sightEl.GetBoolean();
         bool onContact = Field("on_contact", out JsonElement contactEl, out _) && contactEl.GetBoolean();
 
+        int awarenessRadius = Field("awareness_radius", out JsonElement awareEl, out _) ? Math.Max(0, awareEl.GetInt32()) : 8;
+        Definition? onWitness = actor.TryGetProperty("on_witness", out _) ? runner.Rules.Reference(homeArea, $"{path}.on_witness") : null;
+
         // A slot's event or scene wins over the actor's own.
         Definition? evt = null;
         if (activeSlot is JsonElement slotForEvent && (slotForEvent.TryGetProperty("event", out _) || slotForEvent.TryGetProperty("scene", out _)))
@@ -287,7 +292,7 @@ public sealed class AreaActors(CampaignRunner runner)
             evt = runner.Rules.Reference(homeArea, actor.TryGetProperty("event", out _) ? $"{path}.event" : $"{path}.scene");
         }
 
-        return new ActiveActor(id, actor.GetProperty("name").GetString()!, x, y, sprite, movement, evt, index, homeX, homeY, radius, waypoints, chaseRange, chaseSight, onContact, hasSchedule);
+        return new ActiveActor(id, actor.GetProperty("name").GetString()!, x, y, sprite, movement, evt, index, homeX, homeY, radius, waypoints, chaseRange, chaseSight, onContact, hasSchedule, awarenessRadius, onWitness);
     }
 
     private static IReadOnlyList<(int X, int Y)> ReadWaypoints(JsonElement waypointsEl)
@@ -482,6 +487,154 @@ public sealed class AreaActors(CampaignRunner runner)
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Returns every currently present, aware actor in <paramref name="area"/> that perceives cell
+    /// (<paramref name="x"/>, <paramref name="y"/>) within <paramref name="radius"/> (bounded by each
+    /// actor's own <see cref="ActiveActor.AwarenessRadius"/>) and, when <paramref name="requireLos"/>
+    /// is true, with unobstructed line of sight via <see cref="ISpatialWorld.InSight"/>.
+    /// </summary>
+    public IReadOnlyList<ActiveActor> WitnessesAt(Definition area, int x, int y, int radius, bool requireLos = true)
+    {
+        if (radius <= 0)
+        {
+            return [];
+        }
+
+        List<ActiveActor> result = [];
+        foreach (ActiveActor actor in InArea(area))
+        {
+            if (actor.AwarenessRadius <= 0)
+            {
+                continue;
+            }
+
+            int effectiveRadius = Math.Min(radius, actor.AwarenessRadius);
+            if (Distance(actor.X, actor.Y, x, y) > effectiveRadius)
+            {
+                continue;
+            }
+
+            if (requireLos && (actor.X != x || actor.Y != y)
+                && !runner.World.InSight(GridWorld.Point(area, actor.X, actor.Y), GridWorld.Point(area, x, y)))
+            {
+                continue;
+            }
+
+            result.Add(actor);
+        }
+
+        return result;
+    }
+
+    /// <summary>Whether <paramref name="actorId"/> is currently present and aware in <paramref name="area"/> with unobstructed line of sight to the party.</summary>
+    public bool IsInSightOfParty(Definition area, string actorId)
+    {
+        ActiveActor? actor = InArea(area).FirstOrDefault(a => string.Equals(a.Id, actorId, StringComparison.Ordinal));
+        if (actor is null || actor.AwarenessRadius <= 0)
+        {
+            return false;
+        }
+
+        if (actor.X == State.X && actor.Y == State.Y)
+        {
+            return true;
+        }
+
+        return runner.World.InSight(GridWorld.Point(area, actor.X, actor.Y), GridWorld.Point(area, State.X, State.Y));
+    }
+
+    /// <summary>Runs an <c>observe</c> event: resolves witnesses, emits <see cref="FaultFact"/>, updates witness memory, fires witness/observed/unseen chains.</summary>
+    internal Definition? RunObserve(Definition evt, DiceRoller dice, List<PlayFact> facts)
+    {
+        JsonElement json = evt.Json;
+        string faultKind = json.GetProperty("fault").GetString()!;
+        string owner = json.TryGetProperty("owner", out JsonElement ownerEl) && ownerEl.ValueKind == JsonValueKind.String ? ownerEl.GetString()! : "none";
+        string? subjectActor = json.TryGetProperty("actor", out JsonElement actorEl) && actorEl.ValueKind == JsonValueKind.String ? actorEl.GetString() : null;
+        int radius = json.TryGetProperty("radius", out JsonElement radEl) ? Math.Max(0, radEl.GetInt32()) : 8;
+        bool requireLos = !json.TryGetProperty("los", out JsonElement losEl) || losEl.GetBoolean();
+        (int x, int y) = json.TryGetProperty("at", out JsonElement atEl)
+            ? (atEl[0].GetInt32(), atEl[1].GetInt32())
+            : (State.X, State.Y);
+        string? witnessState = json.TryGetProperty("witness_state", out JsonElement wsEl) && wsEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(wsEl.GetString())
+            ? wsEl.GetString()
+            : null;
+
+        IReadOnlyList<ActiveActor> witnesses = WitnessesAt(State.Area, x, y, radius, requireLos);
+        List<string> witnessIds = witnesses.Select(w => w.Id).ToList();
+        facts.Add(new FaultFact(faultKind, State.Area.QualifiedId, x, y, owner, subjectActor, witnessIds));
+
+        if (witnesses.Count > 0)
+        {
+            Places.Faults.Add(new FaultRecord(faultKind, State.Area.QualifiedId, x, y, owner, subjectActor, witnessIds));
+            if (witnessState is not null)
+            {
+                foreach (ActiveActor witness in witnesses)
+                {
+                    Places.IncrementMemory(witness.Id, witnessState, 1m);
+                }
+
+                if (AreaObjects.IsOwnedByOther(owner))
+                {
+                    Places.IncrementMemory(owner, witnessState, 1m);
+                }
+            }
+
+            foreach (ActiveActor witness in witnesses)
+            {
+                if (witness.OnWitness is not null)
+                {
+                    runner.Chain.Run(witness.OnWitness, dice, facts);
+                }
+            }
+
+            if (runner.Rules.References.TryGetValue((evt, "$.on_observed"), out Definition? onObserved))
+            {
+                runner.Chain.Run(onObserved, dice, facts);
+            }
+        }
+        else if (runner.Rules.References.TryGetValue((evt, "$.on_unseen"), out Definition? onUnseen))
+        {
+            runner.Chain.Run(onUnseen, dice, facts);
+        }
+
+        return runner.Chain.Next(evt, "$.next");
+    }
+
+    /// <summary>Runs a <c>set_actor_state</c> event: persists one per-actor or per-faction memory key.</summary>
+    internal Definition? RunSetActorState(Definition evt)
+    {
+        JsonElement json = evt.Json;
+        string actor = json.GetProperty("actor").GetString()!;
+        string key = json.GetProperty("key").GetString()!;
+        Evaluator evaluator = new(runner.Rules, null);
+        RustyTales.Kernel.Expressions.Value value = CampaignRunner.Located(evt, "$.value", () =>
+            evaluator.Evaluate(runner.Rules.Expression(evt, "$.value"), runner.Operations.Scope()));
+        Places.SetMemory(actor, key, value);
+        return runner.Chain.Next(evt, "$.next");
+    }
+
+    /// <summary>Emits a <see cref="FaultFact"/> for an automatic world fault (theft, pickpocketing, attack/kill) and runs any witnessing actors' <c>on_witness</c> chains.</summary>
+    internal void EmitAutomaticFault(string faultKind, Definition area, int x, int y, string owner, string? subjectActorId, List<PlayFact> facts, DiceRoller? dice = null)
+    {
+        IReadOnlyList<ActiveActor> witnesses = WitnessesAt(area, x, y, radius: 8, requireLos: true);
+        List<string> witnessIds = witnesses.Select(w => w.Id).ToList();
+        facts.Add(new FaultFact(faultKind, area.QualifiedId, x, y, owner, subjectActorId, witnessIds));
+        if (witnesses.Count > 0)
+        {
+            Places.Faults.Add(new FaultRecord(faultKind, area.QualifiedId, x, y, owner, subjectActorId, witnessIds));
+            if (dice is not null)
+            {
+                foreach (ActiveActor witness in witnesses)
+                {
+                    if (witness.OnWitness is not null)
+                    {
+                        runner.Chain.Run(witness.OnWitness, dice, facts);
+                    }
+                }
+            }
+        }
     }
 
     /// <summary>The actors in (<paramref name="x"/>, <paramref name="y"/>) of <paramref name="area"/>, in authored order.</summary>

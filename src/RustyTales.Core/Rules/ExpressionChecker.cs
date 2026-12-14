@@ -535,6 +535,85 @@ internal sealed class ExpressionChecker(
             return function.Name == "owner_of" ? ExprType.Text : ExprType.Boolean;
         }
 
+        if (function.Name == "witnesses")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException("witnesses() reads campaign area witnesses, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count is < 1 or > 2)
+            {
+                throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            Expect(Check(call.Arguments[0]), ExprType.Number, call.Arguments[0].Column, "witnesses()");
+            if (call.Arguments.Count == 2)
+            {
+                Expect(Check(call.Arguments[1]), ExprType.Boolean, call.Arguments[1].Column, "witnesses()");
+            }
+
+            return ExprType.Number;
+        }
+
+        if (function.Name == "in_sight")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException("in_sight() reads campaign actor line of sight, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count != 1)
+            {
+                throw new ExpressionException($"{function.Signature} takes 1 argument, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            Expect(Check(call.Arguments[0]), ExprType.Text, call.Arguments[0].Column, "in_sight()");
+            return ExprType.Boolean;
+        }
+
+        if (function.Name is "actor_state" or "actor_flag" or "actor_note")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException($"{function.Name}() reads per-actor memory, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count != 2)
+            {
+                throw new ExpressionException($"{function.Signature} takes 2 arguments, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            Expect(Check(call.Arguments[0]), ExprType.Text, call.Arguments[0].Column, $"{function.Name}()");
+            Expect(Check(call.Arguments[1]), ExprType.Text, call.Arguments[1].Column, $"{function.Name}()");
+            return function.Name switch
+            {
+                "actor_state" => ExprType.Number,
+                "actor_flag" => ExprType.Boolean,
+                _ => ExprType.Text,
+            };
+        }
+
+        if (function.Name == "fault_count")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException("fault_count() reads campaign faults, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count > 1)
+            {
+                throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            if (call.Arguments.Count == 1)
+            {
+                Expect(Check(call.Arguments[0]), ExprType.Text, call.Arguments[0].Column, "fault_count()");
+            }
+
+            return ExprType.Number;
+        }
+
         if (function.Name == "spell_slots" && !roots.HasFlag(Roots.Self))
         {
             throw new ExpressionException("spell_slots() reads self's classes, but this field can't read self.", call.Column);
