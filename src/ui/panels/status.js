@@ -37,10 +37,17 @@ export function createStatus(ui, send) {
   const node = element('header', { class: 'gb-panel gb-status', 'data-rusty-ui-interactive': '' }, topRow, subRow);
   let shownTopHud = '';
 
+  const formatCoord = (value) => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      return value ?? '';
+    }
+    return Number.isInteger(value) ? String(value) : value.toFixed(1);
+  };
+
   const render = (view) => {
     const pos = view.position;
     const compactWhere = view.screen === 'play' && pos?.name
-      ? `${pos.name} [${pos.x}, ${pos.y}]`
+      ? `${pos.name} [${formatCoord(pos.x)}, ${formatCoord(pos.y)}]`
       : (view.status ?? '');
     where.textContent = compactWhere;
     where.title = view.status ?? compactWhere;

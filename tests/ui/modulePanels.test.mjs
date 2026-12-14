@@ -158,6 +158,7 @@ function createDomShim() {
 
 const shim = createDomShim();
 const { createModulePanels } = await import('../../src/ui/panels/modulePanels.js');
+const { createStatus } = await import('../../src/ui/panels/status.js');
 
 function panelDef(overrides = {}) {
   return {
@@ -618,4 +619,22 @@ test('scripts panel can bind fields from both its own module and other modules v
   assert.deepEqual(texts, ['Trophies: 3 | Standing: Saintly', 'Follower: Banker']);
 
   panels.dispose();
+});
+
+test('status bar rounds continuous float coordinates to 1 decimal while keeping grid integers exact', () => {
+  const status = createStatus({ toggle: () => {} }, () => {});
+  status.render({
+    screen: 'play',
+    position: { name: 'E1M1: Hangar', x: 52.00559339630223, y: 43.14297866821289, facing: 'east' },
+    status: 'E1M1: Hangar',
+  });
+  const where = status.node.children[0].children[1];
+  assert.equal(where.textContent, 'E1M1: Hangar [52.0, 43.1]');
+
+  status.render({
+    screen: 'play',
+    position: { name: 'Crypt', x: 4, y: 7, facing: 'north' },
+    status: 'Crypt',
+  });
+  assert.equal(where.textContent, 'Crypt [4, 7]');
 });

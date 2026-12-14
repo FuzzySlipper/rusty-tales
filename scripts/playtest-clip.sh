@@ -9,6 +9,11 @@
 # clips with live-debug `tales.*` commands or `playtest browser ... click`.
 # (The playtest `record` op needs a product-side `playtest.action` adapter,
 # which the Game doesn't register.)
+#
+# Note: When capturing directly via an external Playwright browser against a
+# `rusty dev` stream URL, start `rusty dev start --live-debug` WITHOUT
+# `--headless` so its internal headless Chromium client does not compete with
+# Playwright's viewport aspect ratio on the same stream surface (#11723).
 set -euo pipefail
 
 if [[ $# -lt 3 ]]; then
