@@ -963,6 +963,15 @@ public static partial class DefinitionTypes
             new("actions", ActionsFieldKind, false, "Optional declarative exploration actions invoked via `act <id>` or `<id>` (and rendered as UI buttons) whenever their guard holds, running an authored event or scene."),
             new("codex", CodexFieldKind, false, "Optional declarative Codex / Quest Journal entries (with optional `done` and `steps` objective tracking) surfaced whenever their guard holds, inspectable via `journal`, `codex [category]`, and the Game's Codex/Journal drawer."),
             new("starting_party", new ListKind(new ReferenceKind("npc")), false, "Pre-authored NPC characters who start the campaign as the party. When present, single-player play in the Game skips party creation and `tales play` needs no `--party` files."),
+            new("starting_hotbar", new ListKind(new ObjectKind(
+            [
+                new("slot", new IntegerKind(), true, "1-based hotbar slot (1..12)."),
+                new("kind", new EnumKind(["item", "spell", "action", "command"]), true, "Binding kind: item, spell, action, or command."),
+                new("id", new TextKind(), true, "Item ID, spell ID, timed_action ID, or command line."),
+                new("member", new IntegerKind(), false, "Optional 1-based party member index (defaults to 1; ignored when shared is true)."),
+                new("shared", new BooleanKind(), false, "If true, binds the shared party hotbar slot."),
+                new("label", new TextKind(), false, "Optional short slot label."),
+            ])), false, "Optional initial persistent hotbar bindings seeded when a new campaign starts (`HotbarDomain`)."),
             new("starting_roster", new ListKind(new ReferenceKind("npc")), false, "Optional pre-authored NPC characters who start in the campaign's reserve roster, ready to be added at a tavern event."),
             new("roaming_parties", RoamingPartiesFieldKind, false, "Optional persistent campaign-level roaming NPC parties that travel across areas along deterministic routes on the campaign clock/turn tick, persist across saves, and integrate with talk, on_contact, dialogue memory, and combat."),
             new("wipe", new ObjectKind(
@@ -1231,9 +1240,9 @@ public static partial class DefinitionTypes
             new("marker", new ReferenceKind("asset", "picture"), false, "Optional themeable minimap / compass marker graphic."),
             new("layout", new SkinLayoutFieldKind(new ObjectKind(SkinLayout.Parts.Select(part => new Field(
                 part.Name, new NumberKind(), false, $"{part.Description}; {part.Minimum} to {part.Maximum}, {part.Default} when left out."))
-                .Append(new Field("preset", new EnumKind(SkinLayout.Presets), false, "UI layout preset: \"classic\" (default Gold Box framed panels), \"full_viewport\" (full-screen 3D viewport with compact bottom FPS status bar and modal overlays), or \"widescreen_bar\" (full-width upper viewport with a 3-zone bottom bar: left log/console, center horizontal party portraits over bottom_hotbar dock, right minimap/clock/controls)."))
+                .Append(new Field("preset", new EnumKind(SkinLayout.Presets), false, "UI layout preset: \"classic\" (default Gold Box framed panels), \"full_viewport\" (full-screen 3D viewport with compact bottom FPS status bar and modal overlays), \"fps_bar\" (full-screen 3D viewport over a retro FPS bottom bar with live reactive leader portrait, big vital/track counters, and arms strip), or \"widescreen_bar\" (full-width upper viewport with a 3-zone bottom bar: left log/console, center horizontal party portraits over bottom_hotbar dock, right minimap/clock/controls)."))
                 .ToList())), false,
-                "The panels' layout preset (\"classic\", \"full_viewport\", or \"widescreen_bar\") or proportions object (with optional \"preset\"). Any proportions left out keep the Game's own; the player's own layout overrides them."),
+                "The panels' layout preset (\"classic\", \"full_viewport\", \"fps_bar\", or \"widescreen_bar\") or proportions object (with optional \"preset\"). Any proportions left out keep the Game's own; the player's own layout overrides them."),
             new("sounds", SkinSoundsFieldKind, false, "Optional UI sound cues (click, menu_open, menu_close, buy, sell, page_turn, refuse) played on the UI audio bus while this skin is active."),
         ],
         """

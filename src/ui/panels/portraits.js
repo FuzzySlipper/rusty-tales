@@ -120,6 +120,11 @@ export function createPortraits(send, ui) {
     const item = element(onClick ? 'button' : 'div', {
       ...(onClick ? { type: 'button' } : {}),
       ...(flags.drop ? { 'data-drop': flags.drop } : {}),
+      ...(flags.portraitDropId ? {
+        'data-drop-target': 'portrait',
+        'data-drop-id': flags.portraitDropId,
+        'data-drop-accepts': 'item,spell,panel_item',
+      } : {}),
       ...(portraitState ? { 'data-portrait-state': portraitState } : {}),
       class: `gb-card${flags.acting ? ' gb-acting' : ''}${flags.down ? ' gb-down' : ''}${flags.current ? ' gb-current' : ''}`,
       'data-roster-index': index,
@@ -219,11 +224,19 @@ export function createPortraits(send, ui) {
           conditionIcons: member.conditionIcons,
           track: vital?.name,
           mark: ownerMark(view, rosterIndex),
-          current: inventory && shown === rosterIndex,
+          current: (inventory && shown === rosterIndex) || (view.hotbar?.active_member === rosterIndex + 1 && Boolean(view.hotbar?.has_bindings)),
           row: member.row ?? null,
           drop: inventory && view.packs.shared === false ? `${rosterIndex + 1}/pack` : null,
+          portraitDropId: String(rosterIndex + 1),
         },
-        inventory ? () => send({ action: 'inventory', member: rosterIndex }) : () => ui.toggle({ kind: 'member', index: rosterIndex }),
+        inventory
+          ? () => send({ action: 'inventory', member: rosterIndex })
+          : () => {
+            if (view.hotbar && (view.skin?.layoutPreset === 'widescreen_bar' || view.hotbar.has_bindings) && view.hotbar.active_member !== rosterIndex + 1) {
+              send({ action: 'play', command: `hotbar select ${rosterIndex + 1}` });
+            }
+            ui.toggle({ kind: 'member', index: rosterIndex });
+          },
         rosterIndex);
     }));
     restoreRoster(scrollTop, focused);

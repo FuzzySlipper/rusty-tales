@@ -1,19 +1,24 @@
 import { element } from '../dom.js';
+import { vitalTrack } from './members.js';
 
 /**
- * First-person weapon viewmodel and FPS reticle mounted inside `.gb-view-surface`.
- * Non-interactive (`pointer-events: none`); reads `projection.viewmodel` and `projection.camera`.
+ * First-person weapon viewmodel, FPS reticle, and hit-damage vignette flash
+ * mounted inside `.gb-view-surface`. Non-interactive (`pointer-events: none`);
+ * reads `projection.viewmodel`, `projection.camera`, and `projection.party[0]`.
  */
 export function createViewmodel(viewSurface) {
   const sprite = element('div', { class: 'gb-viewmodel-sprite', hidden: true });
   const flash = element('div', { class: 'gb-viewmodel-flash', hidden: true });
   const rig = element('div', { class: 'gb-viewmodel-rig' }, flash, sprite);
   const reticle = element('div', { class: 'gb-fps-reticle', 'aria-hidden': 'true', hidden: true });
-  const layer = element('div', { class: 'gb-viewmodel-layer', 'aria-hidden': 'true' }, reticle, rig);
+  const damageFlash = element('div', { class: 'gb-damage-flash', 'aria-hidden': 'true' });
+  const layer = element('div', { class: 'gb-viewmodel-layer', 'aria-hidden': 'true' }, damageFlash, reticle, rig);
   viewSurface.append(layer);
 
   let lastItemId = null;
   let lastClip = null;
+  let lastLeaderHp = null;
+  let lastLeaderName = null;
   let clipStartedAt = performance.now();
   let currentVm = null;
   let rafId = 0;
@@ -84,6 +89,24 @@ export function createViewmodel(viewSurface) {
     const playing = view?.screen === 'play';
     const isFps = playing && view?.camera?.controls === 'fps';
     reticle.hidden = !isFps;
+
+    // Trigger a brief red edge vignette flash when the party leader loses primary vital HP in play.
+    const leader = playing ? view?.party?.[0] ?? null : null;
+    const vital = leader ? vitalTrack(leader) : null;
+    const hp = vital && typeof vital.current === 'number' ? vital.current : null;
+    if (playing && leader && hp !== null) {
+      if (lastLeaderName === leader.name && lastLeaderHp !== null && hp < lastLeaderHp) {
+        damageFlash.classList.remove('is-hit');
+        void damageFlash.offsetWidth;
+        damageFlash.classList.add('is-hit');
+      }
+      lastLeaderName = leader.name;
+      lastLeaderHp = hp;
+    } else if (!playing) {
+      lastLeaderName = null;
+      lastLeaderHp = null;
+      damageFlash.classList.remove('is-hit');
+    }
 
     const vm = playing ? view?.viewmodel ?? null : null;
     if (!vm || !vm.sheet?.url) {

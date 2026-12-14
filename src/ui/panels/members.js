@@ -18,7 +18,7 @@ export function bar(current, max) {
 }
 
 /** A checkbox per spell the member could know, checked for those it knows; a change sets the whole list. */
-export function renderSpells(send, member, index) {
+export function renderSpells(send, member, index, dragDrop = null) {
   const castable = member.castable ?? [];
   if (castable.length === 0) {
     return [];
@@ -42,7 +42,23 @@ export function renderSpells(send, member, index) {
   }
 
   return [row(element('span', {}, 'Spells known:'),
-    ...boxes.map(({ spell, box }) => element('label', {}, box, spell.name)))];
+    ...boxes.map(({ spell, box }) => {
+      const lbl = element('label', {
+        class: dragDrop ? 'gb-draggable-spell' : '',
+        'data-drag-kind': 'spell',
+        'data-drag-id': spell.id,
+        title: dragDrop ? `${spell.name} — Drag onto a hotbar slot or portrait` : spell.name,
+      }, box, spell.name);
+      if (dragDrop) {
+        lbl.addEventListener('pointerdown', (ev) => {
+          if (ev.target === box || ev.button !== 0) {
+            return;
+          }
+          dragDrop.begin({ kind: 'spell', id: spell.id, label: spell.name, member: index + 1 }, ev);
+        });
+      }
+      return lbl;
+    }))];
 }
 
 /**

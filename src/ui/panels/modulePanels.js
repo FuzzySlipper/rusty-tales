@@ -10,7 +10,7 @@ import { child, commandTemplate, display, holds, keyMatches, pressCell, read, re
  * key, which tab shows, the picked row or cell, a choice or a typed value
  * not yet sent.
  */
-export function createModulePanels(send, ui) {
+export function createModulePanels(send, ui, dragDrop = null) {
   const opened = new Set();
   const held = new Map(); // panel id -> { names: picks, choices and inputs by name; tabs: the page each tab strip shows }
   let lastView = null;
@@ -151,7 +151,7 @@ export function createModulePanels(send, ui) {
       const source = sourceOf(view, panel);
       syncRemembered(panel, state, source);
       const root = scope(source, state.names);
-      const draw = { panel, state, play, refresh, onInput: [], view };
+      const draw = { panel, state, play, refresh, onInput: [], view, dragDrop };
       const titleText = template(panel.title, root).text;
       return element('section', { class: `gb-hud-module-panel${slot === 'bottom_hotbar' ? ' gb-hud-hotbar-panel' : ''}`, 'data-panel': panel.id },
         titleText && slot !== 'bottom_hotbar' ? element('h3', { class: 'gb-hud-module-title' }, titleText) : '',
@@ -199,7 +199,7 @@ export function createModulePanels(send, ui) {
         refresh();
       }, { class: 'gb-close', 'aria-label': 'Close', 'data-focus-key': 'overlay:close' })
       : '';
-    const draw = { panel, state, play, refresh, onInput: [], view };
+    const draw = { panel, state, play, refresh, onInput: [], view, dragDrop };
     return [
       element('h2', {}, element('span', {}, template(panel.title, root).text), element('small', {}, panel.key ? `${panel.key} ` : '', close)),
       element('div', { class: 'gb-body gb-mp', 'data-panel': panel.id }, ...controls(panel.body, root, draw, 'b')),
@@ -336,6 +336,8 @@ function control_(control, from, draw, path) {
       return [choice(control, from, draw, path)];
     case 'input':
       return [input(control, from, draw, path)];
+    case 'drop_zone':
+      return [dropZone(control, from)];
     case 'section': {
       const title = control.title ? element('h3', {}, template(control.title, from).text) : '';
       return [element('section', { class: `gb-mp-section gb-mp-${control.layout ?? 'column'}` }, title, ...controls(control.body, from, draw, path))];
@@ -347,6 +349,23 @@ function control_(control, from, draw, path) {
     default:
       return [];
   }
+}
+
+function dropZone(control, from) {
+  const label = template(control.label ?? 'Drop here', from).text;
+  const accepts = Array.isArray(control.accepts) && control.accepts.length > 0 ? control.accepts.join(',') : '';
+  const attrs = {
+    class: 'gb-mp-drop-zone',
+    'data-drop-target': 'panel',
+    'data-drop-id': control.id ?? 'panel',
+  };
+  if (accepts) {
+    attrs['data-drop-accepts'] = accepts;
+  }
+  if (control.command) {
+    attrs['data-drop-command'] = control.command;
+  }
+  return element('div', attrs, element('span', {}, label));
 }
 
 function number(value) {
@@ -541,12 +560,34 @@ function list(control, from, draw, path) {
       ? element('div', { class: 'gb-mp-row-body' }, ...controls(control.body, row, draw, `${path}.r${index}.b`))
       : '';
     const rowActions = (control.actions ?? []).filter((action) => shown(action, row));
-    node.append(element('div', { class: `gb-mp-row${isGrid ? ' gb-mp-tile' : ''}${isPicked ? ' gb-mp-picked' : ''}`, role: 'listitem', title: control.tip ? template(control.tip, row).text : '' },
+    const rowEl = element('div', { class: `gb-mp-row${isGrid ? ' gb-mp-tile' : ''}${isPicked ? ' gb-mp-picked' : ''}${control.draggable ? ' gb-mp-draggable' : ''}`, role: 'listitem', title: control.tip ? template(control.tip, row).text : '' },
       ...(control.picture ? picture(read(control.picture, row), label, 32) : []),
       element('div', { class: 'gb-mp-main' }, head, ...badges(control, row), detail ? element('small', {}, detail) : '', nestedBody),
       rowActions.length > 0
         ? element('div', { class: 'gb-mp-row-actions' }, ...rowActions.map((action, actionIndex) => actionButton(action, row, draw, `${path}.r${index}.a${actionIndex}`)))
-        : ''));
+        : '');
+    if (control.draggable && draw.dragDrop) {
+      const dragId = template(control.draggable.id, row).text;
+      const dragLabel = control.draggable.label ? template(control.draggable.label, row).text : (label || dragId);
+      const dragMemberRaw = control.draggable.member ? template(control.draggable.member, row).text : '';
+      const dragMember = Number.parseInt(dragMemberRaw, 10);
+      if (dragId) {
+        rowEl.setAttribute('data-drag-kind', control.draggable.kind);
+        rowEl.setAttribute('data-drag-id', dragId);
+        rowEl.addEventListener('pointerdown', (ev) => {
+          if (ev.button !== 0 || ev.target?.closest?.('button, input, select')) {
+            return;
+          }
+          draw.dragDrop.begin({
+            kind: control.draggable.kind,
+            id: dragId,
+            label: dragLabel,
+            member: Number.isInteger(dragMember) && dragMember >= 1 ? dragMember : undefined,
+          }, ev);
+        });
+      }
+    }
+    node.append(rowEl);
   });
   roving(node, '[data-row]', isGrid && columns > 0 ? columns : 1);
   return node;

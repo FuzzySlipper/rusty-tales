@@ -51,6 +51,14 @@ public static partial class Panels
 
     private static Field RememberBy { get; } = new("remember_by", new TextKind(), false, "Optional projection path (such as \"selected_member\" or \"$.member_id\") so this pick, choice, or tab selection is remembered separately per key (for example per party member in a spellbook).");
 
+    private static Field Draggable { get; } = new("draggable", new ObjectKind(
+    [
+        new("kind", new EnumKind(["item", "spell", "action", "skill", "panel_item"]), true, "Payload kind carried while dragging this row or item."),
+        new("id", new TextKind(), true, "Payload ID template (read from the row, for example \"{id}\"). " + Braces),
+        new("label", new TextKind(), false, "Optional ghost pill label template (defaults to the row label). " + Braces),
+        new("member", new TextKind(), false, "Optional 1-based source member index template (for example \"{member}\"). " + Braces),
+    ]), false, "Makes each rendered row/item draggable onto the world viewport, portraits, hotbar slots, and panel drop zones.");
+
     /// <summary>The kinds of control a panel's body holds, under <c>"kind"</c>.</summary>
     public static TaggedKind Control { get; } = new("kind", "a panel control", () => Controls!, "panel-controls", [When]);
 
@@ -81,6 +89,7 @@ public static partial class Panels
             Badges,
             Pick,
             RememberBy,
+            Draggable,
             new("body", new ListKind(Control), false, "Optional nested controls rendered inside each row (meters, images, text, sections, actions), reading the row's fields."),
             new("actions", new ListKind(Action), false, "Buttons on each row, reading the row's fields."),
             new("empty", new TextKind(), false, "What shows when the list is empty."),
@@ -118,6 +127,12 @@ public static partial class Panels
             new("input", new EnumKind(["text", "number", "line"]), false, "text (default, one word), line (multi-word text, auto-quoted in command lines), or number."),
             new("start", new TextKind(), false, "What it holds when the panel opens. " + Braces),
         ], """{ "kind": "input", "name": "amount", "label": "Amount", "input": "number", "start": "10" }"""),
+        new("drop_zone", "A declarative drag-and-drop target zone accepting items, spells, actions, skills, or panel items and dispatching a command template or `ui-drop`.", [
+            new("id", new TextKind(), true, "Zone identifier passed as target_id to `ui-drop`."),
+            new("label", new TextKind(), true, "Zone caption shown inside the drop target. " + Braces),
+            new("accepts", new ListKind(new EnumKind(["item", "spell", "action", "skill", "panel_item"])), false, "Optional list of accepted drag payload kinds (accepts all kinds when omitted)."),
+            new("command", new TextKind(), false, "Optional command template run on drop (supports {id}, {kind}, {member}, plus panel bindings). Without it, dispatches `ui-drop <kind> <id> panel <zone_id> [member]`."),
+        ], """{ "kind": "drop_zone", "id": "cauldron", "label": "Drop reagent here", "accepts": ["item"], "command": "brew {id}" }"""),
         new("section", "Controls grouped under a heading.", [
             new("title", new TextKind(), false, "The heading. " + Braces),
             new("layout", new EnumKind(["column", "row"]), false, "column (default) stacks the controls; row sets them side by side."),

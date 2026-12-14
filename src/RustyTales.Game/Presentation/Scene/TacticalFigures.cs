@@ -182,7 +182,7 @@ public sealed class TacticalFigures : IDisposable
             Pose shown = body.HasWorldPose
                 ? new Pose(
                     new Vector3((float)body.WorldX!.Value, (float)body.WorldZ!.Value, (float)body.WorldY!.Value),
-                    -(float)((body.Yaw ?? 0.0) * Math.PI / 180.0))
+                    WorldYaw(body.Yaw ?? 0.0))
                 : body.Motion is BodyMotion motion
                     ? Place(layout, motion.X, motion.Y, motion.Slots, motion.Facing, groundAt)
                     : PoseOf(body.Pose);
@@ -530,6 +530,12 @@ public sealed class TacticalFigures : IDisposable
         Facing.West => -MathF.PI * 0.5f,
         _ => 0f,
     };
+
+    /// <summary>
+    /// Converts continuous compass yaw (degrees clockwise from North / -Z: 0°=N, 90°=E, 180°=S, 270°=W)
+    /// into figure yaw (radians about +Y, 0 looking south / +Z, matching <see cref="Yaw(Facing)"/>).
+    /// </summary>
+    public static float WorldYaw(double compassDegrees) => MathF.PI - (float)(compassDegrees * Math.PI / 180.0);
 
     /// <summary>The party body's move: the cell and facing it ends on, its length and how far into it play is, and a key naming it.</summary>
     public sealed record PartyMove(int X, int Y, Facing Facing, float Seconds, float Elapsed, string Key);

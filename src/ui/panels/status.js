@@ -14,6 +14,11 @@ export function createStatus(ui, send) {
     title: 'Pause or resume the real-time clock (Space)',
     hidden: '',
   });
+  const lockBtn = button('◎ Mouselook', () => ui.togglePointerLock?.(), {
+    class: 'gb-status-menu gb-mouselook-btn',
+    title: 'Lock or unlock FPS mouselook (M or click viewport · Esc to unlock)',
+    hidden: '',
+  });
   const sheetBtn = button('Sheet', () => ui.toggle({ kind: 'member', index: 0 }), {
     class: 'gb-status-menu',
     title: 'Open Character Sheet',
@@ -28,7 +33,7 @@ export function createStatus(ui, send) {
     class: 'gb-status-menu',
     title: 'Save, Workbench, quit, skin and layout',
   });
-  const topRow = element('div', { class: 'gb-status-row' }, compass, where, clockBtn, sheetBtn, bagBtn, menu);
+  const topRow = element('div', { class: 'gb-status-row' }, compass, where, clockBtn, lockBtn, sheetBtn, bagBtn, menu);
 
   const meta = element('span', { class: 'gb-muted gb-status-day' });
   const topHud = element('div', { class: 'gb-status-hud', hidden: '' });
@@ -84,7 +89,9 @@ export function createStatus(ui, send) {
     meta.textContent = metaText;
     meta.hidden = !metaText;
 
-    const fullViewport = view.screen === 'play' && view.skin?.layoutPreset === 'full_viewport';
+    const fpsMode = view.screen === 'play' && view.camera?.controls === 'fps';
+    lockBtn.hidden = !fpsMode;
+    const fullViewport = view.screen === 'play' && (view.skin?.layoutPreset === 'full_viewport' || view.skin?.layoutPreset === 'fps_bar');
     sheetBtn.hidden = !fullViewport || !(view.party?.length > 0);
     bagBtn.hidden = !fullViewport || !(view.party?.length > 0);
 
@@ -103,5 +110,10 @@ export function createStatus(ui, send) {
     subRow.hidden = meta.hidden && topHud.hidden;
   };
 
-  return { node, render };
+  const setPointerLocked = (locked) => {
+    lockBtn.textContent = locked ? '✕ Unlock (Esc)' : '◎ Mouselook';
+    lockBtn.dataset.state = locked ? 'locked' : 'unlocked';
+  };
+
+  return { node, render, setPointerLocked };
 }

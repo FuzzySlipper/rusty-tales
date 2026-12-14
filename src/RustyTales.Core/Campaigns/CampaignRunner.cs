@@ -337,6 +337,7 @@ public sealed partial class CampaignRunner
         _clockArea = null;
         Actors.SnapScheduled(_state.Area);
         Domains.Systemic.SystemicDomain.InitializeCurrentArea(this);
+        HotbarDomain.SeedStartingHotbar(this);
         Lighting.RecordExploredCells();
         List<PlayFact> facts = [new ArrivedFact(_state.Area.Name, _state.X, _state.Y, _state.Facing)];
         SyncTactics(dice, facts);

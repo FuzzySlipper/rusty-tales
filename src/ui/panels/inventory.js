@@ -15,7 +15,7 @@ import { element, button, picture, trackText, formatBalances } from '../dom.js';
  * item to that member. It owns no game state: only the drag in progress and
  * the item picked up by a click.
  */
-export function createInventory(send, viewport) {
+export function createInventory(send, viewport, dragDrop = null) {
   const play = (command) => send({ action: 'play', command });
   const show = (member) => send({ action: 'inventory', member });
 
@@ -72,6 +72,13 @@ export function createInventory(send, viewport) {
       node.append(drag.ghost);
       node.dataset.dragging = drag.item.kind ?? '';
       markTargets(drag.item);
+      dragDrop?.setExternalDrag({
+        kind: 'item',
+        id: drag.item.id,
+        label: drag.item.name,
+        member: (shownMember ?? 0) + 1,
+        slot: drag.from,
+      });
     }
 
     if (drag.started) {
@@ -96,10 +103,19 @@ export function createInventory(send, viewport) {
     window.removeEventListener('pointercancel', onUp);
     ended.ghost?.remove();
     delete node.dataset.dragging;
+    dragDrop?.setExternalDrag(null);
     if (ended.started) {
       const target = targetAt(event.clientX, event.clientY);
       if (target) {
         move(ended.from, target.dataset.drop, ended.item);
+      } else if (dragDrop) {
+        dragDrop.resolveDrop({
+          kind: 'item',
+          id: ended.item.id,
+          label: ended.item.name,
+          member: (shownMember ?? 0) + 1,
+          slot: ended.from,
+        }, event.clientX, event.clientY);
       }
     } else if (lastTap?.from === ended.from && performance.now() - lastTap.at < 400) {
       lastTap = null;

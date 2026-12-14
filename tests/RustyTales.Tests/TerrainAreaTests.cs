@@ -140,6 +140,24 @@ public sealed class TerrainAreaTests
         Assert.Equal(0, DirectionalStillsFigure.ViewOf(new Vector3(-5, 1, 0), ground, 0, 1));
     }
 
+    [Fact]
+    public void ContinuousWorldYawMatchesCardinalDirectionalStillsFrontView()
+    {
+        Vector3 ground = Vector3.Zero;
+        // Continuous compass yaw: 0° = North (-Z), 90° = East (+X), 180° = South (+Z), 270° = West (-X).
+        // When the camera stands directly in front of the body, DirectionalStillsFigure.ViewOf must return 0 (front).
+        Assert.Equal(0, DirectionalStillsFigure.ViewOf(new Vector3(0, 1, -5), ground, TacticalFigures.WorldYaw(0), 8));
+        Assert.Equal(0, DirectionalStillsFigure.ViewOf(new Vector3(5, 1, 0), ground, TacticalFigures.WorldYaw(90), 8));
+        Assert.Equal(0, DirectionalStillsFigure.ViewOf(new Vector3(0, 1, 5), ground, TacticalFigures.WorldYaw(180), 8));
+        Assert.Equal(0, DirectionalStillsFigure.ViewOf(new Vector3(-5, 1, 0), ground, TacticalFigures.WorldYaw(270), 8));
+
+        // And standing directly behind each cardinal returns view 4 (back).
+        Assert.Equal(4, DirectionalStillsFigure.ViewOf(new Vector3(0, 1, 5), ground, TacticalFigures.WorldYaw(0), 8));
+        Assert.Equal(4, DirectionalStillsFigure.ViewOf(new Vector3(-5, 1, 0), ground, TacticalFigures.WorldYaw(90), 8));
+        Assert.Equal(4, DirectionalStillsFigure.ViewOf(new Vector3(0, 1, -5), ground, TacticalFigures.WorldYaw(180), 8));
+        Assert.Equal(4, DirectionalStillsFigure.ViewOf(new Vector3(5, 1, 0), ground, TacticalFigures.WorldYaw(270), 8));
+    }
+
     /// <summary>A copy of ultima-vale to break, without its source folder.</summary>
     private static string CopyVale(TempModules scratch)
     {

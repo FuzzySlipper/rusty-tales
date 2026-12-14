@@ -8,11 +8,11 @@ import { createModulePanels } from './modulePanels.js';
  * player opens one, else the shop, temple or trainer the party is at. None of
  * them has permanent space.
  */
-export function createOverlay(send, ui) {
+export function createOverlay(send, ui, dragDrop = null) {
   const node = element('section', { class: 'gb-panel gb-overlay', role: 'dialog', 'aria-modal': 'false' });
   node.hidden = true;
   const play = (command) => () => send({ action: 'play', command });
-  const modules = createModulePanels(send, ui);
+  const modules = createModulePanels(send, ui, dragDrop);
 
   // Menu inputs stay put across renders, so typing or dragging isn't interrupted; the projection sets them when idle.
   const slot = element('input', { value: 'slot-1', size: '10', 'aria-label': 'Save slot' });
@@ -241,7 +241,7 @@ export function createOverlay(send, ui) {
           }, { 'data-focus-key': `member:${index}:inventory` })),
           ...((who.castable?.length || who.memorisable?.length || who.fieldSpells?.length) ? [element('h3', {}, 'Spells')] : []),
           ...renderFieldSpells(play, who, index, party, !(view.menu?.length || view.ask || view.prompt || view.shop || view.temple || view.training || view.tavern || view.vault || view.ended)),
-          ...renderSpells(send, who, index),
+          ...renderSpells(send, who, index, dragDrop),
           ...renderMemorised(send, who, index))));
   };
 

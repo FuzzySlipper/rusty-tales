@@ -411,7 +411,9 @@ over creatures, objects, items, actors and tiles, the derived cross-area
 `InteractionDomain`, `ScenesDomain`, the five town services
 (`ShopDomain`, `TempleDomain`, `TrainingDomain`, `TavernDomain`, `TravelServiceDomain`),
 `CraftingDomain`, `RestDomain`, `PartyDomain`, `SkillsDomain`, `PackDomain`,
-`EquipmentDomain`, `LootDomain`, `SpellsDomain`, `CombatDomain`, `VoxelDomain` (the `voxels` area renderer kind, the
+`EquipmentDomain`, `HotbarDomain` (persistent per-member and shared interactive
+hotbar bindings + generalized `ui-drop` drag-and-drop dispatch and `ui.drop`
+script hooks), `LootDomain`, `SpellsDomain`, `CombatDomain`, `VoxelDomain` (the `voxels` area renderer kind, the
 `surface_set` type and the checks on an area's `voxels` block),
 `TerrainDomain` (the `terrain` area renderer kind and the checks on an area's
 `terrain` block), `MeshKitDomain` (the `mesh_kit` area renderer kind, the

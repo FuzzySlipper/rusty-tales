@@ -258,6 +258,7 @@ internal static partial class SessionProjection
                 ["primaryAction"] = primaryAction,
                 ["mouseSensitivity"] = ContinuousAreaConfig.ResolveMouseSensitivity(state.Campaign),
                 ["invertY"] = ContinuousAreaConfig.ResolveInvertY(state.Campaign),
+                ["hotbarItems"] = ProjectFpsHotbarItems(runner, state, imageUrl),
             };
             projection["viewmodel"] = Viewmodel(runner, state, imageUrl);
             projection["floorItems"] = new JsonArray(runner.Puzzles.FloorItemsInArea(state.Area)
@@ -1725,6 +1726,58 @@ internal static partial class SessionProjection
         }
 
         return configured ?? partyActions.FirstOrDefault()?.Definition.Id;
+    }
+
+    private static JsonArray ProjectFpsHotbarItems(CampaignRunner runner, CampaignState state, Func<Definition, string?> imageUrl)
+    {
+        JsonArray result = [];
+        if (!ContinuousAreaConfig.IsContinuous(state.Area))
+        {
+            return result;
+        }
+
+        IReadOnlyList<string>? configured = ContinuousAreaConfig.Read(state.Area).HotbarItems;
+        if (configured is null || configured.Count == 0)
+        {
+            return result;
+        }
+
+        RuleSet rules = runner.Rules;
+        Character? leader = state.Party.FirstOrDefault();
+        for (int i = 0; i < configured.Count; i++)
+        {
+            string token = configured[i];
+            bool Matches(ItemCopy copy) =>
+                string.Equals(copy.Item.Id, token, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(copy.Item.QualifiedId, token, StringComparison.OrdinalIgnoreCase)
+                || rules.HasTag(copy.Item, token);
+
+            ItemCopy? equipped = leader?.Equipment.Copies.FirstOrDefault(Matches);
+            ItemCopy? owned = equipped
+                ?? leader?.Pack.Copies.FirstOrDefault(Matches)
+                ?? state.Inventory.Copies.FirstOrDefault(Matches);
+            Definition? def = owned?.Item ?? rules.Find(DefinitionTypes.Item, token, out _);
+            JsonObject? icon = null;
+            if (def is not null
+                && ((def.Json.TryGetProperty("icon", out JsonElement iEl) && iEl.ValueKind == JsonValueKind.String && rules.Find(DefinitionTypes.Asset, iEl.GetString()!, out _, def.Module) is Definition iAsset)
+                    || (def.Json.TryGetProperty("picture", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String && rules.Find(DefinitionTypes.Asset, pEl.GetString()!, out _, def.Module) is Definition iAsset2 && (iAsset = iAsset2) is not null)))
+            {
+                icon = Picture(rules, iAsset, imageUrl);
+            }
+            result.Add(new JsonObject
+            {
+                ["slot"] = i + 1,
+                ["token"] = token,
+                ["id"] = def?.QualifiedId ?? token,
+                ["name"] = owned?.DisplayName ?? def?.Name ?? token,
+                ["owned"] = owned is not null,
+                ["equipped"] = equipped is not null,
+                ["charges"] = owned?.Charges,
+                ["icon"] = icon,
+            });
+        }
+
+        return result;
     }
 
     /// <summary>First-person held-weapon viewmodel projected from the party leader's active equipped item and running tactical action.</summary>

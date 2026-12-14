@@ -41,6 +41,7 @@ public static class TalesDomains
         new SkillsDomain(),
         new PackDomain(),
         new EquipmentDomain(),
+        new HotbarDomain(),
         new LootDomain(),
         new SpellsDomain(),
         new CombatDomain(),

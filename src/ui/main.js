@@ -14,6 +14,9 @@ import { BASE_LOOK, skinLook } from './look.js';
 import { paintInlineSvg } from './svgPaint.js';
 import { applyLayout, arrangementFor } from './layout.js';
 import { createStatus } from './panels/status.js';
+import { createFpsBar } from './panels/fpsBar.js';
+import { createHotbar } from './panels/hotbar.js';
+import { createDragDrop } from './dragDrop.js';
 import { createLog } from './panels/log.js';
 import { createPortraits } from './panels/portraits.js';
 import { createMap } from './panels/map.js';
@@ -99,6 +102,14 @@ export function mountProductUi(root, context) {
       savedUiScale = scale;
       context?.ui?.setScale?.(scale);
     },
+    isPointerLocked: () => isPointerLocked(),
+    togglePointerLock: () => {
+      if (isPointerLocked()) {
+        releasePointerLock();
+      } else {
+        acquirePointerLock();
+      }
+    },
   };
 
   // The look lives in a stylesheet of theme variables, so a skin restyles every panel at once.
@@ -113,15 +124,25 @@ export function mountProductUi(root, context) {
   };
 
   const status = createStatus(ui, send);
+  const fpsBar = createFpsBar(ui, send);
   const log = createLog(send, ui);
+  const viewSurface = element('div', { class: 'gb-view-surface', 'data-drop-target': 'world', 'data-drop-accepts': 'item,spell,action,skill,panel_item' });
+  const dragDrop = createDragDrop({
+    root,
+    viewSurface,
+    send,
+    getView: () => lastView,
+    syncInteractive: () => syncPointerLockUi(),
+  });
+  const hotbar = createHotbar(send, dragDrop);
   const portraits = createPortraits(send, ui);
   const controls = createControls(send, ui);
   const map = createMap((targetId) => controls.pickTarget(targetId));
-  overlay = createOverlay(send, ui);
-  const inventory = createInventory(send, context?.viewport);
+  overlay = createOverlay(send, ui, dragDrop);
+  const inventory = createInventory(send, context?.viewport, dragDrop);
   // The view panel is left clear: the Engine draws the world inside it.
   // In combat, combatOverlay projects an interactive tactical grid, unit hitboxes, and floating text over it.
-  const viewSurface = element('div', { class: 'gb-view-surface' });
+  const fpsLockHint = element('div', { class: 'gb-fps-lock-hint', hidden: true }, 'Click viewport for mouselook · Esc to unlock');
   const combatOverlay = createCombatOverlay(
     viewSurface,
     controls,
@@ -129,6 +150,7 @@ export function mountProductUi(root, context) {
     () => portraits.clearFloats(),
   );
   const viewmodel = createViewmodel(viewSurface);
+  viewSurface.append(fpsLockHint);
   const unsubSelection = controls.onSelectionChange(() => combatOverlay.refresh());
   const view = element('section', { class: 'gb-panel gb-view', 'aria-label': 'View' }, viewSurface);
   const fxPreviewBadge = element('div', { class: 'gb-fx-preview-badge' });
@@ -144,10 +166,12 @@ export function mountProductUi(root, context) {
     'aria-label': 'Hotbar',
     'data-rusty-ui-interactive': '',
     hidden: true,
-  });
+  }, hotbar.node);
+  const hotbarPanelSlot = element('div', { class: 'gb-hotbar-panel-slot' });
+  bottomHotbarDock.append(hotbarPanelSlot);
   const logRow = element('div', { class: 'gb-log-row', 'data-has-dock': 'false' }, log.node, besideLogDock);
   const side = element('div', { class: 'gb-side' }, portraits.node, map.node, controls.node);
-  const playPanels = [status.node, view, logRow, side, bottomHotbarDock, overlay.node, inventory.node];
+  const playPanels = [status.node, view, logRow, side, bottomHotbarDock, fpsBar.node, overlay.node, inventory.node];
 
   // Title and party screens: one sheet, its notes, and a collapsible settings drawer (made once, never moved).
   // Notes (a campaign's load errors can run to dozens) scroll inside their own box, so the sheet below stays put.
@@ -223,7 +247,8 @@ export function mountProductUi(root, context) {
   const render = (projection) => {
     lastView = projection;
     // A campaign may keep the cursor inside the window; the title and an unset campaign leave it free.
-    const wantedCursor = projection.cursorMode ?? 'unlocked';
+    // Don't clobber an active FPS pointer lock.
+    const wantedCursor = fpsMouseLocked ? 'locked' : (projection.cursorMode ?? 'unlocked');
     if (wantedCursor !== cursorMode) {
       cursorMode = wantedCursor;
       context?.ui?.setCursorMode?.(cursorMode);
@@ -271,6 +296,7 @@ export function mountProductUi(root, context) {
 
     if (playing) {
       status.render(projection);
+      fpsBar.render(projection);
       log.render(projection);
       portraits.render(projection);
       map.render(projection);
@@ -278,21 +304,22 @@ export function mountProductUi(root, context) {
       const hudState = overlay.renderHud(projection, {
         controls: controls.hudDock,
         beside_log: besideLogDock,
-        bottom_hotbar: preset === 'widescreen_bar' ? bottomHotbarDock : null,
+        bottom_hotbar: preset === 'widescreen_bar' ? hotbarPanelSlot : null,
       });
-      if (preset !== 'widescreen_bar') {
-        bottomHotbarDock.hidden = true;
-      }
-      frame.dataset.hasHotbar = hudState?.bottom_hotbar ? 'true' : 'false';
+      const hasInteractiveHotbar = hotbar.render(projection);
+      const showBottomHotbar = preset === 'widescreen_bar' && (hasInteractiveHotbar || Boolean(hudState?.bottom_hotbar));
+      bottomHotbarDock.hidden = !showBottomHotbar;
+      frame.dataset.hasHotbar = showBottomHotbar ? 'true' : 'false';
       logRow.dataset.hasDock = hudState?.beside_log ? 'true' : 'false';
       controls.render(projection);
       combatOverlay.render(projection);
       viewmodel.render(projection);
       overlay.render(projection, open);
       syncOverlayPause();
-      if (open !== null || overlay.hasModulePanel()) {
+      if (open !== null || overlay.hasModulePanel() || projection.inventory?.open) {
         releasePointerLock();
       }
+      syncPointerLockUi();
       inventory.render(projection);
       return;
     }
@@ -367,6 +394,7 @@ export function mountProductUi(root, context) {
   const isContinuousRealTime = () =>
     open === null
     && !overlay.hasModulePanel()
+    && !lastView?.inventory?.open
     && lastView?.screen === 'play'
     && lastView?.position?.continuous === true
     && isRealTimeClock();
@@ -374,10 +402,118 @@ export function mountProductUi(root, context) {
   const isFpsControls = () =>
     isContinuousRealTime() && lastView?.camera?.controls === 'fps';
 
-  const releasePointerLock = () => {
-    if (document.pointerLockElement && document.exitPointerLock) {
-      document.exitPointerLock();
+  let fpsMouseLocked = false;
+  let pendingMouseDx = 0;
+  let pendingMouseDy = 0;
+  let mouseLookRaf = 0;
+
+  const isPointerLocked = () =>
+    fpsMouseLocked || document.pointerLockElement === viewSurface;
+
+  const syncPointerLockUi = () => {
+    const fps = isFpsControls();
+    const locked = fps && isPointerLocked();
+    if (fps || dragDrop.isDragging()) {
+      viewSurface.setAttribute('data-rusty-ui-interactive', '');
+      if (fps) {
+        viewSurface.dataset.fpsCursor = locked ? 'locked' : 'unlocked';
+      } else {
+        delete viewSurface.dataset.fpsCursor;
+      }
+    } else {
+      viewSurface.removeAttribute('data-rusty-ui-interactive');
+      delete viewSurface.dataset.fpsCursor;
     }
+    fpsLockHint.hidden = !fps || locked;
+    status.setPointerLocked?.(locked);
+    fpsBar.setPointerLocked?.(locked);
+  };
+
+  const flushMouseLook = () => {
+    mouseLookRaf = 0;
+    const dx = pendingMouseDx;
+    const dy = pendingMouseDy;
+    pendingMouseDx = 0;
+    pendingMouseDy = 0;
+    if (!isFpsControls() || !isPointerLocked()) {
+      return;
+    }
+    const sens = Number(lastView?.camera?.mouseSensitivity ?? 0.18);
+    const invert = lastView?.camera?.invertY ? -1 : 1;
+    if (dx !== 0) {
+      const yawDelta = +(dx * sens).toFixed(3);
+      if (yawDelta !== 0) {
+        send({ action: 'play', command: `turn ${yawDelta}` });
+      }
+    }
+    if (dy !== 0) {
+      const pitchDelta = +(-dy * sens * invert).toFixed(3);
+      if (pitchDelta !== 0) {
+        send({ action: 'play', command: `pitch ${pitchDelta}` });
+      }
+    }
+  };
+
+  const acquirePointerLock = () => {
+    if (!isFpsControls()) {
+      return;
+    }
+    fpsMouseLocked = true;
+    if (cursorMode !== 'locked') {
+      cursorMode = 'locked';
+      context?.ui?.setCursorMode?.('locked');
+    }
+    if (document.pointerLockElement !== viewSurface && typeof viewSurface.requestPointerLock === 'function') {
+      try {
+        const res = viewSurface.requestPointerLock();
+        if (res && typeof res.catch === 'function') {
+          res.catch(() => {
+            fpsMouseLocked = document.pointerLockElement === viewSurface;
+            syncPointerLockUi();
+          });
+        }
+      } catch {
+        // Ignore browser rejection when not triggered by user gesture.
+      }
+    }
+    syncPointerLockUi();
+  };
+
+  const releasePointerLock = () => {
+    pendingMouseDx = 0;
+    pendingMouseDy = 0;
+    if (mouseLookRaf) {
+      window.cancelAnimationFrame(mouseLookRaf);
+      mouseLookRaf = 0;
+    }
+    const wasLocked = fpsMouseLocked || document.pointerLockElement === viewSurface;
+    fpsMouseLocked = false;
+    if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+      try {
+        document.exitPointerLock();
+      } catch {
+        // Ignore if already unlocked.
+      }
+    }
+    if (wasLocked) {
+      const wanted = lastView?.cursorMode ?? 'unlocked';
+      if (cursorMode !== wanted) {
+        cursorMode = wanted;
+        context?.ui?.setCursorMode?.(cursorMode);
+      }
+    }
+    syncPointerLockUi();
+  };
+
+  const onPointerLockChange = () => {
+    const locked = document.pointerLockElement === viewSurface;
+    fpsMouseLocked = locked;
+    const wanted = locked ? 'locked' : (lastView?.cursorMode ?? 'unlocked');
+    if (cursorMode !== wanted) {
+      cursorMode = wanted;
+      context?.ui?.setCursorMode?.(cursorMode);
+    }
+    syncPointerLockUi();
   };
 
   const triggerPrimaryFire = () => {
@@ -391,7 +527,8 @@ export function mountProductUi(root, context) {
     if (ev.repeat || ev.metaKey || ev.altKey) {
       return;
     }
-    if (ev.code === 'Escape' && document.pointerLockElement) {
+    if (ev.code === 'Escape' && isPointerLocked()) {
+      ev.preventDefault();
       releasePointerLock();
       return;
     }
@@ -413,6 +550,15 @@ export function mountProductUi(root, context) {
       if (ev.code === 'KeyP') {
         ev.preventDefault();
         send({ action: 'play', command: 'superhot toggle' });
+        return;
+      }
+      if (ev.code === 'KeyM') {
+        ev.preventDefault();
+        if (isPointerLocked()) {
+          releasePointerLock();
+        } else {
+          acquirePointerLock();
+        }
         return;
       }
       if (ev.code === 'ControlLeft' || ev.code === 'ControlRight') {
@@ -477,32 +623,27 @@ export function mountProductUi(root, context) {
     if (!isFpsControls() || ev.button !== 0) {
       return;
     }
-    if (document.pointerLockElement !== viewSurface && viewSurface.requestPointerLock) {
-      viewSurface.requestPointerLock();
+    if (!isPointerLocked()) {
+      ev.preventDefault();
+      acquirePointerLock();
       return;
     }
     ev.preventDefault();
     triggerPrimaryFire();
   };
   const onPointerMove = (ev) => {
-    if (!isFpsControls() || !document.pointerLockElement) {
+    if (!isFpsControls() || !isPointerLocked()) {
       return;
     }
-    const sens = Number(lastView?.camera?.mouseSensitivity ?? 0.18);
-    const invert = lastView?.camera?.invertY ? -1 : 1;
     const dx = ev.movementX || 0;
     const dy = ev.movementY || 0;
-    if (dx !== 0) {
-      const yawDelta = +(dx * sens).toFixed(3);
-      if (yawDelta !== 0) {
-        send({ action: 'play', command: `turn ${yawDelta}` });
-      }
+    if (dx === 0 && dy === 0) {
+      return;
     }
-    if (dy !== 0) {
-      const pitchDelta = +(-dy * sens * invert).toFixed(3);
-      if (pitchDelta !== 0) {
-        send({ action: 'play', command: `pitch ${pitchDelta}` });
-      }
+    pendingMouseDx += dx;
+    pendingMouseDy += dy;
+    if (!mouseLookRaf) {
+      mouseLookRaf = window.requestAnimationFrame(flushMouseLook);
     }
   };
   const gamepadHeld = new Set();
@@ -567,6 +708,7 @@ export function mountProductUi(root, context) {
   window.addEventListener('blur', onBlur);
   viewSurface.addEventListener('mousedown', onViewportMouseDown);
   document.addEventListener('mousemove', onPointerMove);
+  document.addEventListener('pointerlockchange', onPointerLockChange);
 
   let unsubscribe;
   const projection = context?.projection;
@@ -585,6 +727,11 @@ export function mountProductUi(root, context) {
       window.removeEventListener('blur', onBlur);
       viewSurface.removeEventListener('mousedown', onViewportMouseDown);
       document.removeEventListener('mousemove', onPointerMove);
+      document.removeEventListener('pointerlockchange', onPointerLockChange);
+      if (mouseLookRaf) {
+        window.cancelAnimationFrame(mouseLookRaf);
+        mouseLookRaf = 0;
+      }
       if (gamepadRaf) {
         window.cancelAnimationFrame(gamepadRaf);
       }
@@ -597,6 +744,7 @@ export function mountProductUi(root, context) {
       unsubSelection();
       combatOverlay.dispose();
       viewmodel.dispose();
+      dragDrop.dispose();
       overlay.dispose();
       inventory.dispose();
       workbench.dispose();
