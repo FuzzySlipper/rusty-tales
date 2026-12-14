@@ -97,7 +97,7 @@ cmd_status() {
   sha="$(git -C "${PLAYTEST_DIR}" rev-parse --short=12 HEAD)"
   subject="$(git -C "${PLAYTEST_DIR}" log -1 --format=%s HEAD)"
   dirty="$(git -C "${PLAYTEST_DIR}" status --porcelain | wc -l | tr -d ' ')"
-  engine_pin="$(grep -oP '<RustyEngineVersion>\K[^<]+' "${PLAYTEST_DIR}/Directory.Build.props" 2>/dev/null || echo "unknown")"
+  engine_pin="$(grep -oP '<RustyEnginePackageVersion>\K[^<]+' "${PLAYTEST_DIR}/Directory.Build.props" 2>/dev/null || echo "unknown")"
   tales_bin="${PLAYTEST_DIR}/src/RustyTales.Cli/bin/Debug/net10.0/tales"
 
   echo "Playtest worktree : ${PLAYTEST_DIR}"

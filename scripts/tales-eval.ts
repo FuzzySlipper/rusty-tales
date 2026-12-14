@@ -450,9 +450,9 @@ function cmdBuildDataset(argv: string[]): void {
   } else {
     const m = built.manifest;
     console.log(`Built ${m.track} SFT dataset in ${resolvedOut}`);
-    console.log(`  Train (${m.train.total} examples): steps=${m.train.byKind.step}, escalate=${m.train.byKind.escalate}, recovery=${m.train.byKind.recovery}`);
+    console.log(`  Train (${m.train.total} examples): steps=${m.train.byKind.step}, escalate=${m.train.byKind.escalate}, done=${m.train.byKind.done}, recovery=${m.train.byKind.recovery}`);
     console.log(`    Campaigns: ${JSON.stringify(m.train.byCampaign)} | Seeds: ${JSON.stringify(m.train.bySeed)}`);
-    console.log(`  Eval  (${m.eval.total} examples): steps=${m.eval.byKind.step}, escalate=${m.eval.byKind.escalate}, recovery=${m.eval.byKind.recovery}`);
+    console.log(`  Eval  (${m.eval.total} examples): steps=${m.eval.byKind.step}, escalate=${m.eval.byKind.escalate}, done=${m.eval.byKind.done}, recovery=${m.eval.byKind.recovery}`);
     console.log(`    Campaigns: ${JSON.stringify(m.eval.byCampaign)} | Seeds: ${JSON.stringify(m.eval.bySeed)}`);
     console.log(`  Traces scanned: ${m.sourceTraces.length} (dedup dropped: ${m.deduplicatedDropped})`);
     const skipped = m.sourceTraces.filter((s) => s.split === "skipped");

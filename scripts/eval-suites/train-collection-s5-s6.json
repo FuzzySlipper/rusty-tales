@@ -1,0 +1,49 @@
+{
+  "description": "Fine-Tune Project #1 v2b — targeted training seeds 5-6 (plus sample-crypt 4-5) with updated deepseek/deepseek-flash. Strictly disjoint from heldout-eval.json (seeds 7-10).",
+  "runs": [
+    {
+      "label": "darkpools-s5-dsflash",
+      "campaign": "darkpools-cover",
+      "seed": 5,
+      "model": "deepseek/deepseek-flash",
+      "goal": "Play Citadel of the Dark Pools from start to full victory (ended: true). Prepare your party at the Forward Muster Outpost, manage your limited camp rations, spells, gear, and 4-character tactical Gold Box combat carefully, save before risky rooms/encounters, and conquer Citadel Malakor."
+    },
+    {
+      "label": "darkpools-s6-dsflash",
+      "campaign": "darkpools-cover",
+      "seed": 6,
+      "model": "deepseek/deepseek-flash",
+      "goal": "Play Citadel of the Dark Pools from start to full victory (ended: true). Prepare your party at the Forward Muster Outpost, manage your limited camp rations, spells, gear, and 4-character tactical Gold Box combat carefully, save before risky rooms/encounters, and conquer Citadel Malakor."
+    },
+    {
+      "label": "britannia-s5-dsflash",
+      "campaign": "britannia-cover",
+      "seed": 5,
+      "model": "deepseek/deepseek-flash",
+      "goal": "Play Quest of the Avatar (in a Minor Key) from start to formal victory (ended: true). Explore towns, interview NPCs, recruit companions, mix spells, sail or use moongates, earn Avatarhood and the Bell of Courage, and return to Lord British."
+    },
+    {
+      "label": "britannia-s6-dsflash",
+      "campaign": "britannia-cover",
+      "seed": 6,
+      "model": "deepseek/deepseek-flash",
+      "goal": "Play Quest of the Avatar (in a Minor Key) from start to formal victory (ended: true). Explore towns, interview NPCs, recruit companions, mix spells, sail or use moongates, earn Avatarhood and the Bell of Courage, and return to Lord British."
+    },
+    {
+      "label": "crypt-s4-dsflash",
+      "campaign": "sample-crypt",
+      "seed": 4,
+      "autoParty": true,
+      "model": "deepseek/deepseek-flash",
+      "goal": "Explore the Sample Crypt dungeon thoroughly, search for hidden doors and treasure, fight tactical encounters cleanly, and clear the dungeon objective."
+    },
+    {
+      "label": "crypt-s5-dsflash",
+      "campaign": "sample-crypt",
+      "seed": 5,
+      "autoParty": true,
+      "model": "deepseek/deepseek-flash",
+      "goal": "Explore the Sample Crypt dungeon thoroughly, search for hidden doors and treasure, fight tactical encounters cleanly, and clear the dungeon objective."
+    }
+  ]
+}

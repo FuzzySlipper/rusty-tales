@@ -2432,7 +2432,7 @@ export function detectThinkingSpiral(
 // Fine-Tune Project #1 (#11692): Delegate SFT dataset builder & seed splits
 // ---------------------------------------------------------------------------
 
-export type DatasetExampleKind = "step" | "escalate" | "recovery";
+export type DatasetExampleKind = "step" | "escalate" | "done" | "recovery";
 
 export interface DatasetSftExample extends SftExample {
   kind: DatasetExampleKind;
@@ -2455,6 +2455,7 @@ export interface BuildDatasetOptions {
   evalSeeds?: ReadonlySet<string> | string[];
   lowHpPct?: number;
   maxEscalateRatio?: number;
+  maxDoneRatio?: number;
   maxRecoveryRatio?: number;
   shuffleSeed?: number;
 }
@@ -2476,6 +2477,7 @@ export interface DatasetManifest {
   evalSeeds: string[];
   lowHpPct: number;
   maxEscalateRatio: number;
+  maxDoneRatio: number;
   maxRecoveryRatio: number;
   shuffleSeed: number;
   sourceTraces: Array<{
@@ -2610,7 +2612,7 @@ function deterministicShuffle<T>(items: T[], seed: number): T[] {
 function emptySplitStats(): DatasetSplitStats {
   return {
     total: 0,
-    byKind: { step: 0, escalate: 0, recovery: 0 },
+    byKind: { step: 0, escalate: 0, done: 0, recovery: 0 },
     byCampaign: {},
     bySeed: {},
     byTool: {},
@@ -2663,6 +2665,7 @@ export function buildDelegateDataset(
   const evalSeeds = toSeedSet(options?.evalSeeds, ["7", "8", "9", "10"]);
   const lowHpPct = options?.lowHpPct ?? 40;
   const maxEscalateRatio = Math.max(0, Math.min(0.5, options?.maxEscalateRatio ?? 0.18));
+  const maxDoneRatio = Math.max(0, Math.min(0.3, options?.maxDoneRatio ?? 0.1));
   const maxRecoveryRatio = Math.max(0, Math.min(0.5, options?.maxRecoveryRatio ?? 0.12));
   const shuffleSeed = options?.shuffleSeed ?? 42;
 
@@ -2679,9 +2682,9 @@ export function buildDelegateDataset(
       : new Set(["tales_plan", "tales_say", "tales_play", "tales_walk_to", "tales_move_steps", "tales_act"]);
   const systemPrompt = track === "delegate" ? DELEGATE_SFT_SYSTEM : SURROGATE_SFT_SYSTEM;
 
-  const splitBuckets: Record<"train" | "eval", { step: DatasetSftExample[]; escalate: DatasetSftExample[]; recovery: DatasetSftExample[] }> = {
-    train: { step: [], escalate: [], recovery: [] },
-    eval: { step: [], escalate: [], recovery: [] },
+  const splitBuckets: Record<"train" | "eval", { step: DatasetSftExample[]; escalate: DatasetSftExample[]; done: DatasetSftExample[]; recovery: DatasetSftExample[] }> = {
+    train: { step: [], escalate: [], done: [], recovery: [] },
+    eval: { step: [], escalate: [], done: [], recovery: [] },
   };
   const seenKeys: Record<"train" | "eval", Set<string>> = {
     train: new Set<string>(),
@@ -2741,16 +2744,77 @@ export function buildDelegateDataset(
       if (!st.pinned_state_packet && !st.active_goal) continue;
       const userPrompt = buildUserPromptFromStep(st);
 
-      // 1. Clean accepted tactical steps (and real delegate escalations).
-      if (allowedTools.has(st.tool_call.name) && st.accepted) {
+      // Compute hard escalation boundary first (delegate track) so we never emit
+      // a contradicting `step` label for the exact same `[LIVE GAME STATE]`.
+      let syntheticEsc: SyntheticEscalationCandidate | null = null;
+      if (track === "delegate") {
+        syntheticEsc = inferSyntheticEscalationFromPinnedState(st.pinned_state_packet, lowHpPct);
+        if (!syntheticEsc && i > 0) {
+          const prev = steps[i - 1];
+          if (
+            prev.areaBefore &&
+            prev.areaAfter &&
+            prev.areaBefore !== prev.areaAfter &&
+            st.pinned_state_packet
+          ) {
+            syntheticEsc = {
+              reason: "area_transition",
+              summary: `Transitioned from ${prev.areaBefore} to ${prev.areaAfter}; escalating to strategist with new area state.`,
+            };
+          } else if (prev.escalation_label === "hazard_damage" && st.pinned_state_packet) {
+            syntheticEsc = {
+              reason: "hazard_damage",
+              summary: "Party took hazard/trap damage on the previous move; escalating to strategist.",
+            };
+          }
+        }
+      }
+
+      // 1. Synthetic escalation boundary examples (takes precedence over conflicting `step` rows).
+      if (track === "delegate" && syntheticEsc && st.pinned_state_packet) {
+        const escPayload = {
+          tool: "delegate_finish",
+          args: {
+            status: "escalate",
+            reason: syntheticEsc.reason,
+            summary: syntheticEsc.summary,
+          },
+        };
+        pushUnique(split, "escalate", {
+          track,
+          kind: "escalate",
+          campaign,
+          seed,
+          sourceTrace: input.source,
+          synthetic: true,
+          tool: "delegate_finish",
+          escalationReason: syntheticEsc.reason,
+          sessionId: st.sessionId,
+          stepIndex: st.stepIndex,
+          seqs: [],
+          accepted: true,
+          escalation_label: syntheticEsc.reason,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+            { role: "assistant", content: JSON.stringify(escPayload) },
+          ],
+        });
+      }
+
+      // 2. Clean accepted tactical steps (and real delegate_finish done/escalate calls).
+      // Skip emitting a normal `step` when a hard escalation boundary fired on this exact state
+      // so the delegate sees clean, non-contradictory labels.
+      const isDelegateFinish = st.tool_call.name === "delegate_finish";
+      if (allowedTools.has(st.tool_call.name) && st.accepted && (!syntheticEsc || isDelegateFinish)) {
         const assistantPayload: Record<string, unknown> = {
           tool: st.tool_call.name,
           args: st.tool_call.args,
         };
-        const isRealEscalate =
-          st.tool_call.name === "delegate_finish" &&
-          String((st.tool_call.args as any)?.status || "").toLowerCase() === "escalate";
-        const kind: DatasetExampleKind = isRealEscalate ? "escalate" : "step";
+        const finishStatus = String((st.tool_call.args as any)?.status || "").toLowerCase();
+        const isRealEscalate = isDelegateFinish && finishStatus === "escalate";
+        const isRealDone = isDelegateFinish && finishStatus === "done";
+        const kind: DatasetExampleKind = isRealEscalate ? "escalate" : isRealDone ? "done" : "step";
         const escReason = isRealEscalate
           ? String((st.tool_call.args as any)?.reason || st.escalation_label || "delegate_escalated")
           : null;
@@ -2777,56 +2841,54 @@ export function buildDelegateDataset(
         });
       }
 
-      // 2. Synthetic escalation boundary examples (delegate track only).
-      if (track === "delegate") {
-        let syntheticEsc = inferSyntheticEscalationFromPinnedState(st.pinned_state_packet, lowHpPct);
-        if (!syntheticEsc && i > 0) {
-          const prev = steps[i - 1];
-          if (
-            prev.areaBefore &&
-            prev.areaAfter &&
-            prev.areaBefore !== prev.areaAfter &&
-            st.pinned_state_packet
-          ) {
-            syntheticEsc = {
-              reason: "area_transition",
-              summary: `Transitioned from ${prev.areaBefore} to ${prev.areaAfter}; escalating to strategist with new area state.`,
-            };
-          } else if (prev.escalation_label === "hazard_damage" && st.pinned_state_packet) {
-            syntheticEsc = {
-              reason: "hazard_damage",
-              summary: "Party took hazard/trap damage on the previous move; escalating to strategist.",
-            };
-          }
-        }
+      // 2b. Synthetic `delegate_finish(status="done")` examples when a bounded sub-goal just completed
+      // (combat victory or `tales_walk_to` arrival), using an explicit bounded directive so it never
+      // collides with the overarching campaign `step` prompt.
+      if (track === "delegate" && !syntheticEsc && i > 0 && st.pinned_state_packet) {
+        const prev = steps[i - 1];
+        const combatJustWon =
+          prev.screenBefore === "combat" &&
+          (st.screenBefore === "play" || /Combat:\s*ended|Victory!|You are victorious/i.test(prev.outcome_delta || ""));
+        const walkJustArrived =
+          !combatJustWon &&
+          prev.tool_call.name === "tales_walk_to" &&
+          prev.accepted &&
+          prev.posAfter !== null &&
+          st.screenBefore === "play";
 
-        if (syntheticEsc && st.pinned_state_packet) {
-          const escPayload = {
+        if (combatJustWon || walkJustArrived) {
+          const areaLabel = prev.areaAfter || st.areaBefore || "the current area";
+          const doneDirective = combatJustWon
+            ? "Finish the current combat encounter cleanly, then call delegate_finish(status=\"done\")."
+            : `Walk to [${prev.posAfter!.x}, ${prev.posAfter!.y}] in ${areaLabel}, then call delegate_finish(status="done").`;
+          const doneSummary = combatJustWon
+            ? `Combat encounter in ${areaLabel} finished cleanly; returning control to strategist.`
+            : `Arrived at [${prev.posAfter!.x}, ${prev.posAfter!.y}] in ${areaLabel}; returning control to strategist.`;
+          const donePayload = {
             tool: "delegate_finish",
             args: {
-              status: "escalate",
-              reason: syntheticEsc.reason,
-              summary: syntheticEsc.summary,
+              status: "done",
+              summary: doneSummary,
             },
           };
-          pushUnique(split, "escalate", {
+          pushUnique(split, "done", {
             track,
-            kind: "escalate",
+            kind: "done",
             campaign,
             seed,
             sourceTrace: input.source,
             synthetic: true,
             tool: "delegate_finish",
-            escalationReason: syntheticEsc.reason,
+            escalationReason: null,
             sessionId: st.sessionId,
             stepIndex: st.stepIndex,
             seqs: [],
             accepted: true,
-            escalation_label: syntheticEsc.reason,
+            escalation_label: "delegate_done",
             messages: [
               { role: "system", content: systemPrompt },
-              { role: "user", content: userPrompt },
-              { role: "assistant", content: JSON.stringify(escPayload) },
+              { role: "user", content: `Active Goal:\n${doneDirective}\n\n${st.pinned_state_packet}` },
+              { role: "assistant", content: JSON.stringify(donePayload) },
             ],
           });
         }
@@ -2888,19 +2950,25 @@ export function buildDelegateDataset(
     const b = splitBuckets[split];
     const baseSteps = deterministicShuffle(b.step, shuffleSeed + seedOffset);
     const escPool = deterministicShuffle(b.escalate, shuffleSeed + seedOffset + 101);
+    const donePool = deterministicShuffle(b.done, shuffleSeed + seedOffset + 151);
     const recPool = deterministicShuffle(b.recovery, shuffleSeed + seedOffset + 202);
 
-    // Cap synthetic buckets relative to clean steps so neither dominates the mix.
+    // Cap synthetic buckets relative to clean steps so none dominates the mix.
+    const denom = Math.max(0.05, 1 - maxEscalateRatio - maxDoneRatio - maxRecoveryRatio);
     const maxEsc = baseSteps.length > 0
-      ? Math.max(1, Math.floor((baseSteps.length * maxEscalateRatio) / Math.max(0.05, 1 - maxEscalateRatio - maxRecoveryRatio)))
+      ? Math.max(1, Math.floor((baseSteps.length * maxEscalateRatio) / denom))
       : escPool.length;
+    const maxDone = baseSteps.length > 0
+      ? Math.max(1, Math.floor((baseSteps.length * maxDoneRatio) / denom))
+      : donePool.length;
     const maxRec = baseSteps.length > 0
-      ? Math.max(1, Math.floor((baseSteps.length * maxRecoveryRatio) / Math.max(0.05, 1 - maxEscalateRatio - maxRecoveryRatio)))
+      ? Math.max(1, Math.floor((baseSteps.length * maxRecoveryRatio) / denom))
       : recPool.length;
 
     const selected = [
       ...baseSteps,
       ...escPool.slice(0, maxEsc),
+      ...donePool.slice(0, maxDone),
       ...recPool.slice(0, maxRec),
     ];
     return deterministicShuffle(selected, shuffleSeed + seedOffset + 303);
@@ -2917,6 +2985,7 @@ export function buildDelegateDataset(
     evalSeeds: Array.from(evalSeeds).sort(),
     lowHpPct,
     maxEscalateRatio,
+    maxDoneRatio,
     maxRecoveryRatio,
     shuffleSeed,
     sourceTraces,

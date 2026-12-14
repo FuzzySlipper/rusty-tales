@@ -1114,16 +1114,21 @@ test("inferSyntheticEscalationFromPinnedState and buildDelegateDataset enforce s
   );
 
   // Strict seed isolation: train has only seed 1, eval has only seed 7, seed 99 skipped.
-  assert.ok(built.train.length >= 4);
+  assert.ok(built.train.length >= 3);
   assert.ok(built.train.every((e) => e.seed === "1"));
   assert.ok(built.eval.every((e) => e.seed === "7"));
   assert.equal(built.manifest.sourceTraces.find((s) => s.seed === "99")?.split, "skipped");
   assert.equal(built.manifest.sourceTraces.find((s) => s.seed === "1")?.gitCommit, "71ed805eabcd");
 
-  // Train split contains all 3 example classes: step, escalate (npc_dialogue), recovery (5-msg).
-  assert.ok(built.manifest.train.byKind.step >= 2);
-  assert.ok(built.manifest.train.byKind.escalate >= 1);
+  // Train split contains non-contradictory escalate (npc_dialogue drops conflicting step!) and recovery (5-msg).
+  assert.equal(built.manifest.train.byKind.step, 1);
+  assert.equal(built.manifest.train.byKind.escalate, 1);
   assert.equal(built.manifest.train.byKind.recovery, 1);
+
+  // Verify zero label contradiction: no `step` shares the exact same user prompt as an `escalate` example.
+  const escPrompts = new Set(built.train.filter((e) => e.kind === "escalate").map((e) => e.messages[1].content));
+  const conflictingSteps = built.train.filter((e) => e.kind === "step" && escPrompts.has(e.messages[1].content));
+  assert.equal(conflictingSteps.length, 0);
 
   const recEx = built.train.find((e) => e.kind === "recovery")!;
   assert.equal(recEx.messages.length, 5);

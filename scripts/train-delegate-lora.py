@@ -140,16 +140,113 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Disable gradient checkpointing for ~30%% faster training when VRAM/unified RAM has headroom (e.g. 5090 32GB or Strix Halo 128GB)",
     )
+    p.add_argument(
+        "--format",
+        default="native-tools",
+        choices=["native-tools", "json"],
+        help="Training format: native-tools (model chat template with OpenAI tools/<tool_call>, default) or json (raw JSON assistant text)",
+    )
     p.add_argument("--dry-run", action="store_true", help="Validate datasets and print stats without importing torch/GPU")
     return p.parse_args()
+
+
+NATIVE_DELEGATE_SYSTEM = (
+    "You are a fast tactical play delegate in a live Rusty Tales RPG. "
+    "Given the Active Goal and [LIVE GAME STATE], call ONE tool each turn to advance the directive cleanly. "
+    "Use `tales_walk_to` on revealed tiles, `tales_move_steps` to explore into fog, `tales_play` or `tales_act` "
+    "for interactions and combat actions, and `delegate_finish(status=\"done\")` as soon as the directive is fulfilled. "
+    "Call `delegate_finish(status=\"escalate\", reason=..., summary=...)` immediately on hard boundaries "
+    "(low party HP <= 40%, open NPC dialogue, decision menus, area transitions, hazard damage, or campaign end)."
+)
+
+DELEGATE_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "tales_play",
+            "description": "Execute one player-facing Rusty Tales command (movement, look, map, talk, ask, bye, choose, object verbs, buy/sell, equip, use, cast, save/load, or combat commands).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string", "description": "Exact player command to execute."},
+                },
+                "required": ["command"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "tales_move_steps",
+            "description": "Execute a sequence of 1-20 cardinal/relative movement steps, stopping immediately on walls, combat, area transitions, menus, or hazards.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "directions": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Ordered movement directions (north, south, east, west, forward, back, left, right, around).",
+                    },
+                },
+                "required": ["directions"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "tales_walk_to",
+            "description": "Walk fog-safely along shortest revealed path to map coordinates [x, y].",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "x": {"type": "number", "description": "Destination X coordinate."},
+                    "y": {"type": "number", "description": "Destination Y coordinate."},
+                    "adjacent": {"type": "boolean", "description": "Walk adjacent to blocked tile [x, y]."},
+                    "allow_hazards": {"type": "boolean", "description": "Allow routing across hazard tiles."},
+                },
+                "required": ["x", "y"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "tales_act",
+            "description": "Dispatch a structured tales.command.v1 JSON payload (e.g. combat-action, combat-end-turn, continue).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "payload": {"type": "object", "description": "Structured tales.command.v1 action object."},
+                },
+                "required": ["payload"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "delegate_finish",
+            "description": "Finish the delegated tactical slice (status='done') or escalate to strategist (status='escalate') with reason and summary.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "status": {"type": "string", "enum": ["done", "escalate"]},
+                    "summary": {"type": "string", "description": "Concise factual summary."},
+                    "reason": {"type": "string", "description": "Short snake_case reason when escalating."},
+                },
+                "required": ["status", "summary"],
+            },
+        },
+    },
+]
 
 
 def to_prompt_completion(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
     Converts each chat-messages example into TRL's conversational prompt/completion
     format so `completion_only_loss=True` masks loss strictly onto the final
-    assistant JSON tool call (works identically for 3-msg steps and 5-msg
-    refusal-recovery pairs, without needing custom chat-template response tags).
+    assistant JSON tool call.
     """
     converted: list[dict[str, Any]] = []
     for row in rows:
@@ -160,6 +257,64 @@ def to_prompt_completion(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "completion": [msgs[-1]],
             }
         )
+    return converted
+
+
+def _json_msg_to_tool_call_msg(content: str) -> dict[str, Any]:
+    parsed = json.loads(content)
+    return {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {
+                "type": "function",
+                "function": {
+                    "name": parsed["tool"],
+                    "arguments": parsed["args"],
+                },
+            }
+        ],
+    }
+
+
+def to_native_tool_prompt_completion(rows: list[dict[str, Any]], tokenizer: Any) -> list[dict[str, str]]:
+    """
+    Renders each example through the model's native chat template with `tools=DELEGATE_TOOLS`
+    into exact `{prompt, completion}` strings so `completion_only_loss=True` trains strictly
+    on native `<tool_call>...</tool_call>` emissions matching Pi/OpenAI function calling.
+    """
+    converted: list[dict[str, str]] = []
+    for idx, row in enumerate(rows):
+        msgs = row["messages"]
+        prompt_msgs: list[dict[str, Any]] = [{"role": "system", "content": NATIVE_DELEGATE_SYSTEM}]
+        for i in range(1, len(msgs) - 1):
+            m = msgs[i]
+            role = m["role"]
+            content = m["content"]
+            if role == "assistant":
+                prompt_msgs.append(_json_msg_to_tool_call_msg(content))
+            elif role == "user" and i > 1 and msgs[i - 1]["role"] == "assistant":
+                # Multi-turn refusal feedback right after a refused assistant tool call -> native tool result.
+                prompt_msgs.append({"role": "tool", "content": content})
+            else:
+                prompt_msgs.append({"role": role, "content": content})
+
+        final_msg = _json_msg_to_tool_call_msg(msgs[-1]["content"])
+        prompt_str = tokenizer.apply_chat_template(
+            prompt_msgs,
+            tools=DELEGATE_TOOLS,
+            tokenize=False,
+            add_generation_prompt=True,
+        )
+        full_str = tokenizer.apply_chat_template(
+            prompt_msgs + [final_msg],
+            tools=DELEGATE_TOOLS,
+            tokenize=False,
+        )
+        if not full_str.startswith(prompt_str):
+            raise ValueError(f"Row {idx}: rendered full chat template does not start with prompt prefix.")
+        completion_str = full_str[len(prompt_str):]
+        converted.append({"prompt": prompt_str, "completion": completion_str})
     return converted
 
 
@@ -211,16 +366,24 @@ def main() -> None:
         tokenizer.pad_token = tokenizer.eos_token
 
     dtype = torch.bfloat16 if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else torch.float16
+    import transformers as _tf
+    major_tf = int(str(_tf.__version__).split(".", 1)[0])
+    dtype_kw = {"dtype": dtype} if major_tf >= 5 else {"torch_dtype": dtype}
     model = AutoModelForCausalLM.from_pretrained(
         args.model,
-        torch_dtype=dtype,
+        **dtype_kw,
         device_map="auto",
         attn_implementation=args.attn_impl,
     )
     model.config.use_cache = False
 
-    train_ds = Dataset.from_list(to_prompt_completion(train_rows))
-    eval_ds = Dataset.from_list(to_prompt_completion(eval_rows)) if eval_rows else None
+    print(f"Formatting dataset with --format {args.format} ({len(train_rows)} train, {len(eval_rows)} eval)...")
+    if args.format == "native-tools":
+        train_ds = Dataset.from_list(to_native_tool_prompt_completion(train_rows, tokenizer))
+        eval_ds = Dataset.from_list(to_native_tool_prompt_completion(eval_rows, tokenizer)) if eval_rows else None
+    else:
+        train_ds = Dataset.from_list(to_prompt_completion(train_rows))
+        eval_ds = Dataset.from_list(to_prompt_completion(eval_rows)) if eval_rows else None
 
     peft_config = LoraConfig(
         r=args.lora_r,
@@ -283,7 +446,7 @@ def main() -> None:
     if args.merge_out:
         print(f"Merging LoRA adapter into standalone bf16 weights -> {args.merge_out}")
         args.merge_out.mkdir(parents=True, exist_ok=True)
-        base = AutoModelForCausalLM.from_pretrained(args.model, torch_dtype=dtype, device_map="cpu")
+        base = AutoModelForCausalLM.from_pretrained(args.model, **dtype_kw, device_map="cpu")
         merged = PeftModel.from_pretrained(base, str(args.out)).merge_and_unload()
         merged.save_pretrained(str(args.merge_out), safe_serialization=True)
         tokenizer.save_pretrained(str(args.merge_out))
