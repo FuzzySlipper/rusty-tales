@@ -650,7 +650,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
     }
 
     if (areaChanged) {
-      const areaObs = bridge.observe("position,terrainMap,map,actors,objects,menu,ask");
+      const areaObs = bridge.observe("position,clock,tactics,terrainMap,map,actors,objects,menu,ask");
       if (areaObs.ok && areaObs.observation) {
         updateTrackedState(areaObs.observation);
         extra.push(...formatAreaTransitionContext(areaObs.observation));
@@ -660,7 +660,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
     }
 
     if (!parsed.refused && parsed.screen === "play") {
-      const quickObs = bridge.observe("position,objects,actors,shop,tavern,temple,vault,training");
+      const quickObs = bridge.observe("position,clock,tactics,objects,actors,shop,tavern,temple,vault,training");
       if (quickObs.ok && quickObs.observation) {
         updateTrackedState(quickObs.observation);
         extra.push(...formatInReachSummary(quickObs.observation));

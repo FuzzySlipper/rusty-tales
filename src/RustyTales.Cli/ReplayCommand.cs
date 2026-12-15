@@ -1014,14 +1014,14 @@ internal static class ReplayCommand
                     area = a.GetString();
                 }
 
-                if (pos.TryGetProperty("x", out JsonElement xEl) && xEl.TryGetInt32(out int xv))
+                if (pos.TryGetProperty("x", out JsonElement xEl) && xEl.ValueKind == JsonValueKind.Number && xEl.TryGetDouble(out double xv))
                 {
-                    x = xv;
+                    x = (int)Math.Round(xv);
                 }
 
-                if (pos.TryGetProperty("y", out JsonElement yEl) && yEl.TryGetInt32(out int yv))
+                if (pos.TryGetProperty("y", out JsonElement yEl) && yEl.ValueKind == JsonValueKind.Number && yEl.TryGetDouble(out double yv))
                 {
-                    y = yv;
+                    y = (int)Math.Round(yv);
                 }
 
                 if (pos.TryGetProperty("facing", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String)

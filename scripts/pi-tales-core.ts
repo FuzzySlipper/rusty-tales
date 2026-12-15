@@ -500,11 +500,28 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
     const areaName = pos.name || pos.area || "?";
     const steps = j?.location?.elapsedSteps;
     const stepStr = typeof steps === "number" ? ` · steps=${steps}` : "";
-    lines.push(
-      `Screen: ${screen}${ended ? " [ENDED]" : ""} | Location: ${areaName} [${pos.x ?? "?"}, ${pos.y ?? "?"}] facing ${pos.facing ?? "?"}${stepStr}`,
-    );
+    if (pos.continuous) {
+      const px = typeof pos.x === "number" ? pos.x.toFixed(1) : (pos.x ?? "?");
+      const py = typeof pos.y === "number" ? pos.y.toFixed(1) : (pos.y ?? "?");
+      const pz = typeof pos.z === "number" ? `, z=${pos.z.toFixed(1)}` : "";
+      const yaw = typeof pos.yaw === "number" ? ` yaw=${Math.round(pos.yaw)}°` : "";
+      lines.push(
+        `Screen: ${screen}${ended ? " [ENDED]" : ""} | Location: ${areaName} [${px}, ${py}${pz}]${yaw} facing ${pos.facing ?? "?"} (continuous 3D)${stepStr}`,
+      );
+    } else {
+      lines.push(
+        `Screen: ${screen}${ended ? " [ENDED]" : ""} | Location: ${areaName} [${pos.x ?? "?"}, ${pos.y ?? "?"}] facing ${pos.facing ?? "?"}${stepStr}`,
+      );
+    }
   } else {
     lines.push(`Screen: ${screen}${ended ? " [ENDED]" : ""}`);
+  }
+
+  if (obs.clock && typeof obs.clock === "object" && obs.clock.mode === "real_time") {
+    const sh = obs.clock.superhot ? "ON" : "OFF";
+    const paused = obs.clock.paused ? " paused" : "";
+    const elapsed = typeof obs.clock.elapsedMs === "number" ? ` elapsed=${obs.clock.elapsedMs}ms` : "";
+    lines.push(`Clock: real_time (superhot=${sh}${paused}${elapsed})`);
   }
 
   if (ended && typeof obs.endedText === "string" && obs.endedText.trim()) {
@@ -692,7 +709,7 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
         const legendParts = Object.entries(tm.legend).map(([k, v]) => `${k}=${v}`);
         lines.push(`Legend: ${legendParts.join(", ")}`);
       }
-    } else if (typeof obs.map === "string" && obs.map.trim()) {
+    } else if (!pos?.continuous && typeof obs.map === "string" && obs.map.trim()) {
       lines.push(`Map:\n${obs.map.trim()}`);
     }
 
@@ -703,6 +720,27 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
           `${a.name}(${a.id} [${a.x},${a.y}] d=${a.distance}${a.adjacent ? " adj" : ""}${a.hostile ? " hostile" : a.talkable ? " talk" : ""})`,
       );
       lines.push(`Actors: ${parts.join(" | ")}`);
+    } else if (Array.isArray(obs.tactics?.bodies) && obs.tactics.bodies.length > 0 && pos) {
+      const px = typeof pos.x === "number" ? pos.x : 0;
+      const py = typeof pos.y === "number" ? pos.y : 0;
+      const nearby = obs.tactics.bodies
+        .filter((b: any) => b && !b.party && !b.defeated)
+        .map((b: any) => {
+          const bx = Array.isArray(b.pos) && typeof b.pos[0] === "number" ? b.pos[0] : Number(b.x ?? 0);
+          const by = Array.isArray(b.pos) && typeof b.pos[1] === "number" ? b.pos[1] : Number(b.y ?? 0);
+          const dist = Math.hypot(bx - px, by - py);
+          return { b, bx, by, dist };
+        })
+        .sort((a: any, c: any) => a.dist - c.dist);
+      if (nearby.length > 0) {
+        const shown = nearby.slice(0, 12).map(({ b, bx, by, dist }: any) => {
+          const fac = b.faction ? ` ${b.faction}` : "";
+          const fly = b.flying ? " flying" : "";
+          return `${b.name}(${b.id},${fac}${fly} [${Math.round(bx)},${Math.round(by)}] d=${dist.toFixed(0)}u)`;
+        });
+        const more = nearby.length > 12 ? ` (+${nearby.length - 12} more)` : "";
+        lines.push(`Nearby Bodies: ${shown.join(" | ")}${more} — run 'targets' for doors/NPCs in reach`);
+      }
     }
 
     const objects = Array.isArray(obs.objects) ? obs.objects : [];
