@@ -225,7 +225,7 @@ function createTalesBridge() {
   }
 
   function screenshot(outPath: string, width = 1280, height = 720): { ok: boolean; path?: string; bytes?: number; error?: string } {
-    const res = runTales([
+    const res = execTales([
       "live",
       "screenshot",
       outPath,

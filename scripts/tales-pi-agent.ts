@@ -293,6 +293,7 @@ class PiRpcSession {
   private toolCallStartedInMsg = false;
   private spiralCutInFlight = false;
   private pendingSpiralRecoveryReason: string | null = null;
+  private suppressNextSettled = false;
   private spiralTimer: ReturnType<typeof setInterval> | null = null;
   private readonly spiralConfig: SpiralGuardConfig;
   private readonly log: (msg: string) => void;
@@ -482,11 +483,18 @@ class PiRpcSession {
     }
 
     if (msg.type === "agent_settled" || msg.type === "agent_end") {
+      if (msg.type === "agent_settled" && this.suppressNextSettled) {
+        this.suppressNextSettled = false;
+        return;
+      }
       this.resetThinkingTracker();
       if (this.pendingSpiralRecoveryReason) {
         const reason = this.pendingSpiralRecoveryReason;
         this.pendingSpiralRecoveryReason = null;
         this.spiralCutInFlight = false;
+        if (msg.type === "agent_end") {
+          this.suppressNextSettled = true;
+        }
         const recoveryMsg =
           `[SPIRAL RECOVERY — previous reasoning turn cut cleanly (${reason}); your prior context and game state are intact.]\n` +
           `Do NOT reply with plain text only and do NOT enter a long thinking chain. Immediately emit a tool call:\n` +
@@ -494,6 +502,7 @@ class PiRpcSession {
           `2. Emit ONE concrete next game action tool call right away (use \`[LIVE GAME STATE]\` — in combat, exact action IDs, targets, and reachable cells are already shown there).`;
         this.prompt(recoveryMsg).catch((err) => {
           this.log(`[tales-pi-agent] spiral recovery prompt failed: ${err?.message || err}`);
+          this.suppressNextSettled = false;
           this.busy = false;
           this.flushSettledWaiters();
         });
