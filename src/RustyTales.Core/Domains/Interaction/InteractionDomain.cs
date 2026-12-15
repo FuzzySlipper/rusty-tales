@@ -258,14 +258,9 @@ public sealed class InteractionDomain : ITalesDomain
             }
 
             CampaignContext campaign = CampaignContext.Of(context);
-            if (words.Count is 1 or 2)
-            {
-                campaign.Runner.Interactions.Interact(words.Count == 2 ? words[1] : null, context.Dice, campaign.FactSink);
-                campaign.Runner.PartyStatus.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
-                return;
-            }
-
-            campaign.FactSink.Add(new RefusedFact($"there is nothing matching '{string.Join(" ", words.Skip(1))}' to {verb} here."));
+            string? target = words.Count >= 2 ? string.Join(" ", words.Skip(1)) : null;
+            campaign.Runner.Interactions.Interact(target, context.Dice, campaign.FactSink);
+            campaign.Runner.PartyStatus.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
         }
     }
 

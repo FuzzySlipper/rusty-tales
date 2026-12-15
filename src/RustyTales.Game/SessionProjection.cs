@@ -252,7 +252,8 @@ internal static partial class SessionProjection
             AreaClock clock = runner.EvaluateClock(state.Area);
             projection["map"] = runner.Lighting.RenderPlayerMap(mapVisibility);
             projection["mapFog"] = MapFog(runner, mapVisibility);
-            if (runner.Lighting.RenderPlayerTerrainMap(mapVisibility) is PlayerTerrainMap terrainMap)
+            if ((runner.Lighting.RenderPlayerTerrainMap(mapVisibility)
+                ?? runner.Lighting.RenderPlayerGridTerrainMap(mapVisibility)) is PlayerTerrainMap terrainMap)
             {
                 JsonObject terrainObj = new()
                 {
@@ -393,7 +394,7 @@ internal static partial class SessionProjection
                     bool adjacent = adjacentDirections.TryGetValue(actor.Id, out Facing dir);
                     int distance = Math.Abs(actor.X - state.X) + Math.Abs(actor.Y - state.Y);
                     string? bearing = distance > 0 ? Facings.Name(runner.Grid.PrimaryDirectionTo(actor.X, actor.Y)) : null;
-                    string disposition = actor.Event is not null ? "friendly" : "neutral";
+                    string disposition = actor.IsHostile ? "hostile" : actor.Event is not null ? "friendly" : "neutral";
                     return (JsonNode)new JsonObject
                     {
                         ["id"] = actor.Id,
@@ -405,6 +406,7 @@ internal static partial class SessionProjection
                         ["direction"] = adjacent ? Facings.Name(dir) : null,
                         ["bearing"] = bearing,
                         ["talkable"] = actor.Event is not null,
+                        ["passable"] = actor.Passable,
                         ["disposition"] = disposition,
                         ["iconPicture"] = Picture(playRules, actor.Sprite, imageUrl),
                     };

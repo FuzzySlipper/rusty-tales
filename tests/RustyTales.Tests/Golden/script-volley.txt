@@ -206,7 +206,7 @@ Queries:
   expr(expression: string, member: string) => string: Evaluates any campaign/character expression (including all registered expression functions such as carried, balance, skill_level, actor_present, owner_of, witnesses, fault_count, in_sight, has_condition). Pass optional member name for self.* stats.
 Projection slices (read via slice(key)):
   slice("vault") => unknown
-  slice("roaming_parties") => RoamingPartiesSlice: { id: string; name: string; area: string; x: number; y: number; route_index: number; wait_remaining: number; state: string; faction: string | null; hostile: boolean; members: string[]; items: string[]; currency: string | null; currency_amount: number }[]
+  slice("roaming_parties") => RoamingPartiesSlice: { id: string; name: string; area: string; x: number; y: number; route_index: number; wait_remaining: number; state: string; faction: string | null; hostile: boolean; passable: boolean; members: string[]; items: string[]; currency: string | null; currency_amount: number }[]
   slice("world_interaction") => unknown
   slice("automap") => unknown
   slice("calendar") => unknown

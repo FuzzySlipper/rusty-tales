@@ -112,38 +112,66 @@ public sealed class Interactions(CampaignRunner runner)
         }
     }
 
-    internal void Interact(string? direction, DiceRoller dice, List<PlayFact> facts)
+    internal void Interact(string? target, DiceRoller dice, List<PlayFact> facts)
     {
-        TryInteract(direction, dice, facts, quietRefusal: false);
+        TryInteract(target, dice, facts, quietRefusal: false);
     }
 
-    internal bool TryInteract(string? direction, DiceRoller dice, List<PlayFact> facts, bool quietRefusal)
+    internal bool TryInteract(string? target, DiceRoller dice, List<PlayFact> facts, bool quietRefusal)
     {
         Facing targetFacing;
-        if (direction is null)
+        bool explicitDirection = false;
+        string? matchedLabel = null;
+        if (target is null)
         {
             targetFacing = State.Facing;
         }
-        else if (!Facings.TryParse(direction, out targetFacing))
+        else if (Facings.TryParse(target, out targetFacing))
         {
-            if (!quietRefusal)
+            explicitDirection = true;
+        }
+        else
+        {
+            IReadOnlyList<AvailableInteraction> available = AvailableInteractions();
+            AvailableInteraction? matched = MatchAvailableInteraction(available, target);
+            if (matched is not null)
             {
-                facts.Add(new RefusedFact($"'{direction}' is not a direction: {string.Join(", ", Facings.Names)}."));
+                targetFacing = matched.Direction ?? State.Facing;
+                explicitDirection = matched.Direction is not null;
+                matchedLabel = matched.Label;
             }
+            else if (available.Count > 0)
+            {
+                if (!quietRefusal)
+                {
+                    string options = string.Join(", ", available.Select(item => $"'{item.Label}'"));
+                    facts.Add(new RefusedFact($"there is nothing matching '{target}' to interact with here. Available: {options} (or a direction: {string.Join(", ", Facings.Names)})."));
+                }
 
-            return false;
+                return false;
+            }
+            else
+            {
+                if (!quietRefusal)
+                {
+                    facts.Add(new RefusedFact($"'{target}' is not a direction ({string.Join(", ", Facings.Names)}) and there is nothing matching it to interact with here."));
+                }
+
+                return false;
+            }
         }
 
         Definition area = State.Area;
         int px = State.X;
         int py = State.Y;
         string facingName = Facings.Name(targetFacing);
-        bool activated = TryActivateAt(area, px, py, px, py, facingName, dice, facts);
+        bool activated = TryActivateAt(area, px, py, px, py, facingName, matchedLabel, dice, facts);
 
-        // When a direction was given and the current cell had no matching interaction,
-        // fall back to the adjacent cell one step in that direction (so closed/impassable
-        // overhead doors, chests, and fixtures can be interacted with from beside them).
-        if (!activated && direction is not null)
+        // When a direction was given (or a matched interaction lives on the adjacent facing cell)
+        // and the current cell had no matching interaction, fall back to the adjacent cell one step
+        // in that direction (so closed/impassable overhead doors, chests, and fixtures can be
+        // interacted with from beside them).
+        if (!activated && explicitDirection)
         {
             AreaMap map = runner.Grid.Map(area);
             (int nx, int ny) = map.StepFrom(px, py, targetFacing);
@@ -162,7 +190,7 @@ public sealed class Interactions(CampaignRunner runner)
 
             if (map.Contains(nx, ny) && !wallBlocked)
             {
-                activated = TryActivateAt(area, nx, ny, px, py, facingName, dice, facts);
+                activated = TryActivateAt(area, nx, ny, px, py, facingName, matchedLabel, dice, facts);
             }
         }
 
@@ -174,7 +202,80 @@ public sealed class Interactions(CampaignRunner runner)
         return activated;
     }
 
-    private bool TryActivateAt(Definition area, int cx, int cy, int originX, int originY, string facingName, DiceRoller dice, List<PlayFact> facts)
+    private static AvailableInteraction? MatchAvailableInteraction(IReadOnlyList<AvailableInteraction> available, string target)
+    {
+        if (available.Count == 0 || string.IsNullOrWhiteSpace(target))
+        {
+            return null;
+        }
+
+        string query = StripLeadingArticle(target.Trim());
+        if (query.Length == 0)
+        {
+            return null;
+        }
+
+        foreach (AvailableInteraction item in available)
+        {
+            if (StringComparer.OrdinalIgnoreCase.Equals(item.Label, query)
+                || StringComparer.OrdinalIgnoreCase.Equals(item.Label, target.Trim()))
+            {
+                return item;
+            }
+        }
+
+        foreach (AvailableInteraction item in available)
+        {
+            if (item.Label.StartsWith(query, StringComparison.OrdinalIgnoreCase))
+            {
+                return item;
+            }
+        }
+
+        foreach (AvailableInteraction item in available)
+        {
+            if (item.Label.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                return item;
+            }
+        }
+
+        string[] tokens = query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tokens.Length > 1)
+        {
+            foreach (AvailableInteraction item in available)
+            {
+                if (tokens.All(token => item.Label.Contains(token, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return item;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static string StripLeadingArticle(string text)
+    {
+        if (text.StartsWith("the ", StringComparison.OrdinalIgnoreCase))
+        {
+            return text[4..].TrimStart();
+        }
+
+        if (text.StartsWith("an ", StringComparison.OrdinalIgnoreCase))
+        {
+            return text[3..].TrimStart();
+        }
+
+        if (text.StartsWith("a ", StringComparison.OrdinalIgnoreCase))
+        {
+            return text[2..].TrimStart();
+        }
+
+        return text;
+    }
+
+    private bool TryActivateAt(Definition area, int cx, int cy, int originX, int originY, string facingName, string? matchedLabel, DiceRoller dice, List<PlayFact> facts)
     {
         bool activated = false;
 
@@ -186,7 +287,14 @@ public sealed class Interactions(CampaignRunner runner)
             bool hasPrefabInteract = !hasCellInteract && !cell.TryGetProperty("event", out _)
                 && prefab is { Visible: true, DefaultInteract: true, DefaultEvent: not null };
 
+            string cellLabel = cell.TryGetProperty("label", out JsonElement cellLabelEl) && !string.IsNullOrWhiteSpace(cellLabelEl.GetString())
+                ? cellLabelEl.GetString()!
+                : !string.IsNullOrWhiteSpace(prefab?.Label)
+                    ? prefab!.Label!
+                    : "Examine";
+
             if ((hasCellInteract || hasPrefabInteract)
+                && (matchedLabel is null || StringComparer.OrdinalIgnoreCase.Equals(cellLabel, matchedLabel))
                 && (!cell.TryGetProperty("facing", out JsonElement cellFacing) || cellFacing.GetString() == facingName)
                 && (!cell.TryGetProperty("when", out _) || runner.IsTrue(area, $"$.cells[{cellIndex}].when")))
             {
@@ -217,8 +325,12 @@ public sealed class Interactions(CampaignRunner runner)
                 if (trigger.TryGetProperty("interact", out JsonElement trigInteract) && trigInteract.GetBoolean())
                 {
                     string path = $"$.triggers[{index}]";
+                    string trigLabel = trigger.TryGetProperty("label", out JsonElement trigLabelEl) && !string.IsNullOrWhiteSpace(trigLabelEl.GetString())
+                        ? trigLabelEl.GetString()!
+                        : "Interact";
                     JsonElement at = trigger.GetProperty("at");
                     if (at[0].GetInt32() == cx && at[1].GetInt32() == cy
+                        && (matchedLabel is null || StringComparer.OrdinalIgnoreCase.Equals(trigLabel, matchedLabel))
                         && (!trigger.TryGetProperty("facing", out JsonElement trigFacing) || trigFacing.GetString() == facingName)
                         && (!trigger.TryGetProperty("when", out _) || runner.IsTrue(area, $"{path}.when")))
                     {
@@ -321,7 +433,9 @@ public sealed class Interactions(CampaignRunner runner)
             return true;
         }
 
-        IReadOnlyList<ActiveActor> blockingActors = runner.Actors.At(targetArea, destX, destY);
+        List<ActiveActor> blockingActors = runner.Actors.At(targetArea, destX, destY)
+            .Where(actor => !actor.Passable)
+            .ToList();
         if (blockingActors.Count > 0)
         {
             string verb = blockingActors.Count == 1 ? "blocks" : "block";

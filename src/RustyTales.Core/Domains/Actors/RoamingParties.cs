@@ -29,6 +29,8 @@ public sealed class RoamingPartyState
 
     public bool Hostile { get; set; }
 
+    public bool Passable { get; set; }
+
     public string? Faction { get; set; }
 
     public List<string> CarriedItems { get; set; } = [];
@@ -69,6 +71,7 @@ public sealed partial class AreaActors
                 ? sEl.GetString()!
                 : "roaming";
             bool hostile = party.TryGetProperty("hostile", out JsonElement hEl) && hEl.ValueKind == JsonValueKind.True;
+            bool passable = party.TryGetProperty("passable", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.True;
             string? faction = party.TryGetProperty("faction", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String
                 ? fEl.GetString()
                 : null;
@@ -95,6 +98,7 @@ public sealed partial class AreaActors
                 WaitRemaining = wait,
                 Status = status,
                 Hostile = hostile,
+                Passable = passable,
                 Faction = faction,
                 CarriedItems = items,
                 CurrencyId = currencyId,
@@ -170,7 +174,8 @@ public sealed partial class AreaActors
                 OnContact: onContact,
                 RoamingPartyId: id,
                 Faction: rp.Faction,
-                IsHostile: rp.Hostile);
+                IsHostile: rp.Hostile,
+                Passable: rp.Passable);
         }
     }
 
@@ -343,7 +348,7 @@ public sealed partial class AreaActors
         }
     }
 
-    public void SetRoamingPartyState(string partyId, string? status, bool? hostile, string? faction, List<PlayFact> facts)
+    public void SetRoamingPartyState(string partyId, string? status, bool? hostile, string? faction, List<PlayFact> facts, bool? passable = null)
     {
         EnsureRoamingPartiesInitialized();
         if (!Places.RoamingParties.TryGetValue(partyId, out RoamingPartyState? rp))
@@ -360,6 +365,11 @@ public sealed partial class AreaActors
         if (hostile is bool h)
         {
             rp.Hostile = h;
+        }
+
+        if (passable is bool p)
+        {
+            rp.Passable = p;
         }
 
         if (faction is not null)
@@ -528,6 +538,7 @@ public sealed partial class AreaActors
                 ["state"] = rp.Status,
                 ["faction"] = rp.Faction,
                 ["hostile"] = rp.Hostile,
+                ["passable"] = rp.Passable,
                 ["members"] = members,
                 ["items"] = new JsonArray(rp.CarriedItems.Select(x => (JsonNode)x).ToArray()),
                 ["currency"] = rp.CurrencyId,

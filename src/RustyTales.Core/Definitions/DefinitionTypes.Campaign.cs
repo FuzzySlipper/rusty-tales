@@ -1001,6 +1001,7 @@ public static partial class DefinitionTypes
         new("faction", new TextKind(), false, "Optional faction identifier (for example \"umpani\" or \"trynnies\"), passed into dialogue and slices."),
         new("attitude", new IntegerKind(), false, "Initial persisted attitude toward the party (whole number; defaults to 0)."),
         new("hostile", new BooleanKind(), false, "If true, contacting this roaming party starts combat unless an authored dialogue/contact event intercepts it."),
+        new("passable", new BooleanKind(), false, "If true, the party can walk through this roaming party's cell (for example after stepping aside) while still talking to it."),
         new("state", new EnumKind(["roaming", "waiting", "departed", "defeated", "joined"]), false, "Starting lifecycle state: \"roaming\" (default, advances along route), \"waiting\" (stationary in place), \"departed\", \"defeated\", or \"joined\"."),
         new("members", new ListKind(new ReferenceKind("monster")), false, "Optional monster roster used if this roaming party enters combat without an explicit encounter reference."),
         new("encounter", new ReferenceKind("encounter"), false, "Optional encounter started when this roaming party fights."),

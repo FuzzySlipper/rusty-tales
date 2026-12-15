@@ -269,7 +269,7 @@ public sealed class GridWorld(CampaignRunner runner) : ISpatialWorld
             return new MoveResult(from, true, "wall");
         }
 
-        if (runner.Actors.At(area, end.X, end.Y).FirstOrDefault(actor => actor.Id != mover) is ActiveActor blocker)
+        if (runner.Actors.At(area, end.X, end.Y).FirstOrDefault(actor => actor.Id != mover && !actor.Passable) is ActiveActor blocker)
         {
             return new MoveResult(from, true, blocker.Id);
         }

@@ -246,7 +246,7 @@ internal static class FeatureCommands
             }
             else
             {
-                string renderedMap = lighting.RenderPlayerMap();
+                string renderedMap = lighting.RenderAnnotatedPlayerMap();
                 context.Emit(new TextFact(string.IsNullOrEmpty(renderedMap) ? "It is too dark to read the map." : renderedMap.TrimEnd('\n')));
             }
         }

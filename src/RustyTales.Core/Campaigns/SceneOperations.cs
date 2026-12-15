@@ -561,8 +561,9 @@ public sealed class SceneOperations(CampaignRunner runner)
                     string partyId = operation.GetProperty("party").GetString()!;
                     string? nextState = operation.TryGetProperty("state", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.String ? stEl.GetString() : null;
                     bool? hostile = operation.TryGetProperty("hostile", out JsonElement hEl) && hEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? hEl.GetBoolean() : null;
+                    bool? passable = operation.TryGetProperty("passable", out JsonElement pEl) && pEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? pEl.GetBoolean() : null;
                     string? faction = operation.TryGetProperty("faction", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String ? fEl.GetString() : null;
-                    runner.Actors.SetRoamingPartyState(partyId, nextState, hostile, faction, facts);
+                    runner.Actors.SetRoamingPartyState(partyId, nextState, hostile, faction, facts, passable);
                     break;
                 }
                 case "set_speaker_attitude":

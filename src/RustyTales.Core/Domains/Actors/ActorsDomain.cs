@@ -107,14 +107,15 @@ public sealed class ActorsDomain : ITalesDomain
         ],
         """{ "type": "event", "id": "reroute_patrol", "kind": "move_roaming_party", "party": "umpani_patrol", "area": "world:road", "at": [3, 2] }""");
 
-    /// <summary>The set_roaming_state event: updates a persistent roaming party's status, hostility, or faction.</summary>
+    /// <summary>The set_roaming_state event: updates a persistent roaming party's status, hostility, passability, or faction.</summary>
     public static DefinitionType SetRoamingState { get; } = new(
         "set_roaming_state",
-        "Updates a persistent campaign roaming party's lifecycle state (roaming, waiting, departed, defeated, joined), hostility, or faction.",
+        "Updates a persistent campaign roaming party's lifecycle state (roaming, waiting, departed, defeated, joined), hostility, passability, or faction.",
         [
             new("party", new TextKind(), true, "Roaming party ID declared in campaign.roaming_parties."),
             new("state", new EnumKind(["roaming", "waiting", "departed", "defeated", "joined"]), false, "Optional new lifecycle state."),
             new("hostile", new BooleanKind(), false, "Optional new hostility flag."),
+            new("passable", new BooleanKind(), false, "Optional passability flag; when true the party can walk through this roaming party's cell while still talking to it."),
             new("faction", new TextKind(), false, "Optional new faction ID."),
             EventTypes.Next,
         ],
@@ -144,7 +145,7 @@ public sealed class ActorsDomain : ITalesDomain
             CampaignContext campaign = CampaignContext.Of(context);
             campaign.Runner.Actors.AdvanceRoamingParties(ticks, context.Dice, campaign.FactSink);
         }));
-        const string roamingSliceType = "{ id: string; name: string; area: string; x: number; y: number; route_index: number; wait_remaining: number; state: string; faction: string | null; hostile: boolean; members: string[]; items: string[]; currency: string | null; currency_amount: number }[]";
+        const string roamingSliceType = "{ id: string; name: string; area: string; x: number; y: number; route_index: number; wait_remaining: number; state: string; faction: string | null; hostile: boolean; passable: boolean; members: string[]; items: string[]; currency: string | null; currency_amount: number }[]";
         domain.ProjectionSlice(new ProjectionSlice("roaming_parties", context => CampaignContext.Of(context).Runner.Actors.ProjectRoamingParties(), roamingSliceType));
         domain.Fact("world.fault", "An observable fault (theft, trespass, door-forcing, pickpocketing, attack/kill) with its resolving witness list.");
         domain.SetCheck("event.move-actor", CheckMoveActor);
@@ -182,8 +183,9 @@ public sealed class ActorsDomain : ITalesDomain
         string partyId = def.Json.GetProperty("party").GetString()!;
         string? nextState = def.Json.TryGetProperty("state", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.String ? stEl.GetString() : null;
         bool? hostile = def.Json.TryGetProperty("hostile", out JsonElement hEl) && hEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? hEl.GetBoolean() : null;
+        bool? passable = def.Json.TryGetProperty("passable", out JsonElement pEl) && pEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? pEl.GetBoolean() : null;
         string? faction = def.Json.TryGetProperty("faction", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String ? fEl.GetString() : null;
-        campaign.Runner.Actors.SetRoamingPartyState(partyId, nextState, hostile, faction, campaign.FactSink);
+        campaign.Runner.Actors.SetRoamingPartyState(partyId, nextState, hostile, faction, campaign.FactSink, passable);
         return campaign.Runner.Chain.Next(def, "$.next");
     }
 
@@ -519,6 +521,11 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
                 writer.WriteNumber("wait_remaining", rp.WaitRemaining);
                 writer.WriteString("state", rp.Status);
                 writer.WriteBoolean("hostile", rp.Hostile);
+                if (rp.Passable)
+                {
+                    writer.WriteBoolean("passable", true);
+                }
+
                 if (rp.Faction is not null)
                 {
                     writer.WriteString("faction", rp.Faction);
@@ -778,6 +785,7 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
             string status = obj.TryGetProperty("state", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.String ? sEl.GetString()! : "roaming";
             bool hostile = obj.TryGetProperty("hostile", out JsonElement hEl) && hEl.ValueKind == JsonValueKind.True;
             string? faction = obj.TryGetProperty("faction", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String ? fEl.GetString() : null;
+            bool passable = obj.TryGetProperty("passable", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.True;
             List<string> items = [];
             if (obj.TryGetProperty("items", out JsonElement iEl) && iEl.ValueKind == JsonValueKind.Array)
             {
@@ -801,6 +809,7 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
                 WaitRemaining = waitRemaining,
                 Status = status,
                 Hostile = hostile,
+                Passable = passable,
                 Faction = faction,
                 CarriedItems = items,
                 CurrencyId = currencyId,

@@ -335,7 +335,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
                 Copy("campaignName", "rulesetTitle", "partySize", "party", "draftScores", "races", "classes", "hosting");
                 break;
             case Screen.Play:
-                Copy("position", "ended", "clock", "tactics", "hud", "terrainMap", "menu", "ask", "actors", "objects", "shop", "temple", "tavern", "vault", "training", "campaignActions", "party");
+                Copy("position", "ended", "clock", "tactics", "hud", "map", "terrainMap", "menu", "ask", "actors", "objects", "shop", "temple", "tavern", "vault", "training", "campaignActions", "party");
                 if (projection["endedText"] is JsonNode endedTextNode)
                 {
                     summary["endedText"] = endedTextNode.DeepClone();

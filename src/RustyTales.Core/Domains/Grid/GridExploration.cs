@@ -230,7 +230,9 @@ public sealed class GridExploration(CampaignRunner runner)
             }
         }
 
-        IReadOnlyList<ActiveActor> blockingActors = runner.Actors.At(State.Area, x, y);
+        List<ActiveActor> blockingActors = runner.Actors.At(State.Area, x, y)
+            .Where(actor => !actor.Passable)
+            .ToList();
         if (blockingActors.Count > 0)
         {
             if (silentBlock)
@@ -834,14 +836,42 @@ public sealed class GridExploration(CampaignRunner runner)
 
         AreaLighting lighting = runner.Lighting.EvaluateLighting();
         AreaMapVisibility mapVisibility = runner.Lighting.EvaluateMapVisibility(State.Area, lighting);
+        List<ActiveActor> actorsHere = runner.Actors.At(State.Area, State.X, State.Y)
+            .Where(actor => runner.Lighting.IsCellVisible(actor.X, actor.Y, lighting)
+                && mapVisibility.IsVisible(actor.X, actor.Y))
+            .ToList();
         List<(ActiveActor Actor, Facing Direction)> nearbyActors = runner.Actors.Adjacent()
-            .Where(entry => entry.Actor.Event is not null
-                && runner.Lighting.IsCellVisible(entry.Actor.X, entry.Actor.Y, lighting)
+            .Where(entry => runner.Lighting.IsCellVisible(entry.Actor.X, entry.Actor.Y, lighting)
                 && mapVisibility.IsVisible(entry.Actor.X, entry.Actor.Y))
             .ToList();
-        if (nearbyActors.Count > 0)
+        if (actorsHere.Count > 0 || nearbyActors.Count > 0)
         {
-            sides.Add($"Nearby: {string.Join(", ", nearbyActors.Select(entry => $"{entry.Actor.Name} ({Facings.Name(entry.Direction)})"))} (use talk)");
+            List<string> actorLabels = [];
+            bool anyTalkable = false;
+            foreach (ActiveActor actor in actorsHere)
+            {
+                if (actor.Event is not null)
+                {
+                    anyTalkable = true;
+                }
+
+                string suffix = actor.IsHostile && actor.Event is null ? ", hostile" : "";
+                actorLabels.Add($"{actor.Name} (here{suffix})");
+            }
+
+            foreach ((ActiveActor actor, Facing direction) in nearbyActors)
+            {
+                if (actor.Event is not null)
+                {
+                    anyTalkable = true;
+                }
+
+                string suffix = actor.IsHostile && actor.Event is null ? ", hostile" : "";
+                actorLabels.Add($"{actor.Name} ({Facings.Name(direction)}{suffix})");
+            }
+
+            string talkHint = anyTalkable ? " (use talk)" : "";
+            sides.Add($"Nearby: {string.Join(", ", actorLabels)}{talkHint}");
         }
 
         CampaignContext domains = new(runner, null, []);

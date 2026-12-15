@@ -486,6 +486,145 @@ public sealed class Lighting(CampaignRunner runner)
     }
 
     /// <summary>
+    /// Renders the active grid area's player-view ASCII map with column/row coordinate rulers
+    /// and a compact legend for human and agent text play (<c>map</c> command).
+    /// </summary>
+    public string RenderAnnotatedPlayerMap(AreaMapVisibility? visibility = null)
+    {
+        if (runner.Grid.IsDarkAtParty())
+        {
+            return "";
+        }
+
+        AreaMapVisibility resolved = visibility ?? EvaluateMapVisibility(State.Area);
+        AreaMap map = runner.Grid.PlayerMap(State.Area);
+        (int originX, int originY, int winW, int winH) = ComputeMapWindow(map.Width, map.Height, State.X, State.Y);
+        string raw = RenderPlayerMap(resolved);
+        if (string.IsNullOrEmpty(raw))
+        {
+            return "";
+        }
+
+        int rowNumWidth = Math.Max(2, (originY + winH - 1).ToString(System.Globalization.CultureInfo.InvariantCulture).Length);
+        string blankGutter = new(' ', rowNumWidth + 1);
+        System.Text.StringBuilder sb = new();
+
+        sb.Append(blankGutter);
+        for (int x = originX; x < originX + winW; x++)
+        {
+            sb.Append(' ');
+            string col = (x % 100).ToString(System.Globalization.CultureInfo.InvariantCulture).PadLeft(2);
+            sb.Append(col);
+        }
+
+        sb.Append('\n');
+
+        string[] lines = raw.TrimEnd('\n').Split('\n');
+        for (int i = 0; i < lines.Length; i++)
+        {
+            if (i % 2 == 1)
+            {
+                int rowY = originY + (i / 2);
+                sb.Append(rowY.ToString(System.Globalization.CultureInfo.InvariantCulture).PadLeft(rowNumWidth));
+                sb.Append(' ');
+            }
+            else
+            {
+                sb.Append(blankGutter);
+            }
+
+            sb.Append(lines[i]);
+            sb.Append('\n');
+        }
+
+        sb.Append($"Party: ({State.X}, {State.Y}) facing {Facings.Name(State.Facing)} · Legend: ^^/>>/vv/<< = you (N/E/S/W), --/| = wall, DD/D = door");
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Synthesizes a player-filtered <see cref="PlayerTerrainMap"/> for classic wall-edge grid areas
+    /// (non-tilemap areas) so agent tools and <c>tales.observe</c> receive structured grid terrain data
+    /// alongside the edge-based ASCII <c>map</c>.
+    /// </summary>
+    public PlayerTerrainMap? RenderPlayerGridTerrainMap(AreaMapVisibility? visibility = null)
+    {
+        if (runner.Grid.IsDarkAtParty() || Rules.AreaTilemaps.ContainsKey(State.Area))
+        {
+            return null;
+        }
+
+        AreaMapVisibility resolved = visibility ?? EvaluateMapVisibility(State.Area);
+        AreaMap map = runner.Grid.PlayerMap(State.Area);
+        bool wrap = State.Area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.GetBoolean();
+        (int originX, int originY, int winW, int winH) = ComputeMapWindow(map.Width, map.Height, State.X, State.Y);
+        List<string> rows = new(winH);
+        bool drewFloor = false;
+        bool drewWall = false;
+
+        for (int wy = 0; wy < winH; wy++)
+        {
+            int y = originY + wy;
+            char[] row = new char[winW];
+            for (int wx = 0; wx < winW; wx++)
+            {
+                int x = originX + wx;
+                bool revealed = !resolved.Enabled || resolved.IsExplored(x, y) || resolved.IsVisible(x, y);
+                if (!revealed)
+                {
+                    row[wx] = ' ';
+                    continue;
+                }
+
+                if (x == State.X && y == State.Y)
+                {
+                    row[wx] = '@';
+                    continue;
+                }
+
+                bool allBlocked = true;
+                foreach (Facing dir in Enum.GetValues<Facing>())
+                {
+                    Edge eff = AreaMap.EffectiveEdge(runner.Grid.EdgeFor(map, x, y, dir), dir);
+                    if (eff is Edge.Open or Edge.Door)
+                    {
+                        allBlocked = false;
+                        break;
+                    }
+                }
+
+                if (allBlocked)
+                {
+                    row[wx] = '#';
+                    drewWall = true;
+                }
+                else
+                {
+                    row[wx] = '.';
+                    drewFloor = true;
+                }
+            }
+
+            rows.Add(new string(row));
+        }
+
+        Dictionary<string, string> legend = new(StringComparer.Ordinal)
+        {
+            ["@"] = $"Party at [{State.X}, {State.Y}] facing {Facings.Name(State.Facing)}",
+        };
+        if (drewFloor)
+        {
+            legend["."] = "Floor (see 'map' for wall/door edges)";
+        }
+
+        if (drewWall)
+        {
+            legend["#"] = "Solid wall (blocked)";
+        }
+
+        return new PlayerTerrainMap(winW, winH, wrap, State.X, State.Y, State.Facing, rows, legend, originX, originY, map.Width, map.Height);
+    }
+
+    /// <summary>
     /// Player-filtered terrain map for tilemap areas (respecting fog of war and darkness),
     /// exposing revealed terrain/landmark glyphs and a human/agent-readable legend.
     /// </summary>

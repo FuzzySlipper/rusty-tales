@@ -41,6 +41,7 @@ public sealed partial class CampaignRunner
         "hold <input>",
         "release [input]",
         "status",
+        "help [command]",
     ];
 
     /// <summary>The commands play understands for <paramref name="domains"/>, for help text and errors.</summary>
@@ -456,18 +457,24 @@ public sealed partial class CampaignRunner
                 return facts;
             }
 
+            if (verb == "help")
+            {
+                ShowHelp(words.Length > 1 ? string.Join(" ", words[1..]) : null, facts);
+                return facts;
+            }
+
             facts.Add(new RefusedFact("the adventure has ended."));
             return facts;
         }
 
         bool plainLook = verb == "look" && words.Length == 1;
-        if (_state.PendingCombat is not null && !plainLook && verb != "status")
+        if (_state.PendingCombat is not null && !plainLook && verb is not ("status" or "help"))
         {
             facts.Add(new RefusedFact("combat is waiting for a combat command; inspect the live combat and submit its typed action first."));
             return facts;
         }
 
-        if ((_state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null) && !plainLook && verb is not ("choose" or "view" or "status" or "journal" or "codex" or "inspect"))
+        if ((_state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null) && !plainLook && verb is not ("choose" or "view" or "status" or "journal" or "codex" or "inspect" or "help"))
         {
             facts.Add(new RefusedFact((_state.PendingCheck is not null || _state.PendingPay is not null)
                 ? "choose a party member first (choose <n>)."
@@ -475,7 +482,7 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if (_state.PendingPrompt is not null && !plainLook && verb is not ("answer" or "cancel" or "leave" or "bye" or "view" or "status" or "journal" or "codex" or "inspect"))
+        if (_state.PendingPrompt is not null && !plainLook && verb is not ("answer" or "cancel" or "leave" or "bye" or "view" or "status" or "journal" or "codex" or "inspect" or "help"))
         {
             facts.Add(new RefusedFact(Choices.PromptAllowsCancel(_state.PendingPrompt)
                 ? "answer the prompt first (answer <text>, or cancel)."
@@ -483,13 +490,13 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if (OpenGate() is CommandGate gate && !plainLook && !gate.Verbs.Contains(verb) && verb is not ("leave" or "view" or "status" or "journal" or "codex" or "inspect"))
+        if (OpenGate() is CommandGate gate && !plainLook && !gate.Verbs.Contains(verb) && verb is not ("leave" or "view" or "status" or "journal" or "codex" or "inspect" or "help"))
         {
             facts.Add(new RefusedFact(gate.Refusal(Context(dice, facts))));
             return facts;
         }
 
-        if (_state.PendingAsk is not null && !plainLook && verb is not ("ask" or "tell" or "topics" or "bye" or "leave" or "view" or "status" or "journal" or "codex" or "inspect"))
+        if (_state.PendingAsk is not null && !plainLook && verb is not ("ask" or "tell" or "topics" or "bye" or "leave" or "view" or "status" or "journal" or "codex" or "inspect" or "help"))
         {
             if (verb == "give" && AreaObjects.CanAutoCloseAskForGive(command))
             {
@@ -507,7 +514,7 @@ public sealed partial class CampaignRunner
             && (OpenGate() is not null
                 || _state.PendingAsk is not null
                 || _state.PendingPrompt is not null);
-        if (PartyDomain.IsIn(_rules.Domains) && _state.Party.Count == 0 && _state.Domains.Find(TavernDomain.Section)?.Open is null && !leavingPendingService && !plainLook && verb is not ("status" or "choose" or "answer" or "journal" or "codex" or "inspect"))
+        if (PartyDomain.IsIn(_rules.Domains) && _state.Party.Count == 0 && _state.Domains.Find(TavernDomain.Section)?.Open is null && !leavingPendingService && !plainLook && verb is not ("status" or "choose" or "answer" or "journal" or "codex" or "inspect" or "help"))
         {
             facts.Add(new RefusedFact("the active party is empty; form a party at the tavern first."));
             return facts;
@@ -574,6 +581,9 @@ public sealed partial class CampaignRunner
                     OpenGate()?.Show(Context(dice, facts));
 
                     break;
+                case "help":
+                    ShowHelp(words.Length > 1 ? string.Join(" ", words[1..]) : null, facts);
+                    break;
                 default:
                     if (words.Length == 1 && TryRunCampaignAction(words[0], dice, facts))
                     {
@@ -596,13 +606,21 @@ public sealed partial class CampaignRunner
                         break;
                     }
 
+                    if (verb == "use" && words.Length >= 2 && InteractionDomain.IsIn(_rules.Domains)
+                        && Interactions.TryInteract(string.Join(" ", words[1..]), dice, facts, quietRefusal: true))
+                    {
+                        PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                        costsTime = true;
+                        break;
+                    }
+
                     if (words.Length >= 2 && Domains.Systemic.SystemicDomain.ExplainRefusal(this, verb, string.Join(" ", words[1..])) is string systemicRefusal)
                     {
                         facts.Add(new RefusedFact(systemicRefusal));
                         break;
                     }
 
-                    facts.Add(new RefusedFact($"'{command}' is not a command. Commands: {CommandListFor(_rules.Domains)}."));
+                    facts.Add(new RefusedFact(FormatUnknownCommandRefusal(command, verb)));
                     break;
             }
         }
@@ -619,6 +637,178 @@ public sealed partial class CampaignRunner
 
         Lighting.RecordExploredCells();
         return facts;
+    }
+
+    private void ShowHelp(string? topic, List<PlayFact> facts)
+    {
+        if (string.IsNullOrWhiteSpace(topic))
+        {
+            facts.Add(new TextFact($"Commands: {CommandListFor(_rules.Domains)}."));
+            facts.Add(new TextFact("Type 'help <command>' for usage and details on a specific command."));
+            return;
+        }
+
+        string query = topic.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries)[0].ToLowerInvariant();
+        (List<string> syntaxes, List<string> descriptions) = SyntaxesForVerb(_rules.Domains, query);
+        if (syntaxes.Count > 0)
+        {
+            facts.Add(new TextFact($"Usage: {string.Join(" | ", syntaxes)}"));
+            foreach (string description in descriptions)
+            {
+                facts.Add(new TextFact(description));
+            }
+
+            return;
+        }
+
+        List<string> suggestions = ClosestVerbs(_rules.Domains, query);
+        if (suggestions.Count > 0)
+        {
+            facts.Add(new RefusedFact($"No command named '{query}'. Did you mean: {string.Join(", ", suggestions)}? Type 'help' to list all commands."));
+        }
+        else
+        {
+            facts.Add(new RefusedFact($"No command named '{query}'. Type 'help' to list all commands."));
+        }
+    }
+
+    private string FormatUnknownCommandRefusal(string command, string verb)
+    {
+        if (string.IsNullOrEmpty(verb))
+        {
+            return "No command given. Type 'help' for all commands.";
+        }
+
+        (List<string> syntaxes, _) = SyntaxesForVerb(_rules.Domains, verb);
+        if (syntaxes.Count > 0)
+        {
+            return $"'{command}' is not a valid '{verb}' command. Usage: {string.Join(" | ", syntaxes)}. Type 'help {verb}' for details.";
+        }
+
+        List<string> suggestions = ClosestVerbs(_rules.Domains, verb);
+        if (suggestions.Count > 0)
+        {
+            return $"'{command}' is not a command. Did you mean: {string.Join(", ", suggestions)}? Type 'help' for all commands.";
+        }
+
+        return $"'{command}' is not a command. Type 'help' for all commands.";
+    }
+
+    private static (List<string> Syntaxes, List<string> Descriptions) SyntaxesForVerb(DomainRegistry domains, string verb)
+    {
+        List<string> syntaxes = [];
+        List<string> descriptions = [];
+        HashSet<string> seenSyntax = new(StringComparer.Ordinal);
+        HashSet<string> seenDesc = new(StringComparer.Ordinal);
+
+        foreach (ICommand cmd in domains.Commands)
+        {
+            if (!StringComparer.OrdinalIgnoreCase.Equals(cmd.Verb, verb))
+            {
+                continue;
+            }
+
+            foreach (string syntax in cmd.Syntax)
+            {
+                if (seenSyntax.Add(syntax))
+                {
+                    syntaxes.Add(syntax);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(cmd.Description) && seenDesc.Add(cmd.Description))
+            {
+                descriptions.Add(cmd.Description);
+            }
+        }
+
+        foreach (string syntax in BuiltInCommandSyntax)
+        {
+            if (StringComparer.OrdinalIgnoreCase.Equals(syntax.Split(' ')[0], verb) && seenSyntax.Add(syntax))
+            {
+                syntaxes.Add(syntax);
+            }
+        }
+
+        if (StringComparer.OrdinalIgnoreCase.Equals(verb, "move") && GridWorldDomain.IsIn(domains))
+        {
+            string moveSyntax = "move <north|east|south|west|forward|back|left|right|around>";
+            if (seenSyntax.Add(moveSyntax))
+            {
+                syntaxes.Add(moveSyntax);
+            }
+        }
+
+        return (syntaxes, descriptions);
+    }
+
+    private static List<string> ClosestVerbs(DomainRegistry domains, string verb)
+    {
+        if (string.IsNullOrWhiteSpace(verb))
+        {
+            return [];
+        }
+
+        IReadOnlySet<string> allVerbs = HostVerbsFor(domains);
+        List<(int Bucket, int Distance, string Candidate)> matches = [];
+        foreach (string candidate in allVerbs)
+        {
+            bool prefix = verb.Length >= 2
+                && (candidate.StartsWith(verb, StringComparison.OrdinalIgnoreCase)
+                    || verb.StartsWith(candidate, StringComparison.OrdinalIgnoreCase));
+            int distance = EditDistance(verb, candidate);
+            int maxDist = verb.Length <= 3 ? 1 : 2;
+            if (prefix || (distance <= maxDist && distance < Math.Max(verb.Length, candidate.Length)))
+            {
+                matches.Add((prefix ? 0 : 1, distance, candidate));
+            }
+        }
+
+        return matches
+            .OrderBy(m => m.Bucket)
+            .ThenBy(m => m.Distance)
+            .ThenBy(m => m.Candidate, StringComparer.Ordinal)
+            .Take(5)
+            .Select(m => m.Candidate)
+            .ToList();
+    }
+
+    private static int EditDistance(string a, string b)
+    {
+        int m = a.Length;
+        int n = b.Length;
+        if (m == 0)
+        {
+            return n;
+        }
+
+        if (n == 0)
+        {
+            return m;
+        }
+
+        int[] prev = new int[n + 1];
+        int[] curr = new int[n + 1];
+        for (int j = 0; j <= n; j++)
+        {
+            prev[j] = j;
+        }
+
+        for (int i = 1; i <= m; i++)
+        {
+            curr[0] = i;
+            for (int j = 1; j <= n; j++)
+            {
+                int cost = char.ToLowerInvariant(a[i - 1]) == char.ToLowerInvariant(b[j - 1]) ? 0 : 1;
+                curr[j] = Math.Min(
+                    Math.Min(curr[j - 1] + 1, prev[j] + 1),
+                    prev[j - 1] + cost);
+            }
+
+            (prev, curr) = (curr, prev);
+        }
+
+        return prev[n];
     }
 
     /// <summary>Returns <see langword="true"/> while the campaign is waiting on a modal menu, shop, temple, training, tavern, vault, conversation, or combat prompt.</summary>

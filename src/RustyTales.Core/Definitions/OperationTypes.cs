@@ -490,11 +490,12 @@ public static class OperationTypes
 
     public static DefinitionType SetRoamingState { get; } = new(
         "set_roaming_state",
-        "Updates a persistent campaign roaming party's lifecycle state (roaming, waiting, departed, defeated, joined), hostility, or faction.",
+        "Updates a persistent campaign roaming party's lifecycle state (roaming, waiting, departed, defeated, joined), hostility, passability, or faction.",
         [
             new("party", new TextKind(), true, "The roaming party ID declared in campaign.roaming_parties."),
             new("state", new EnumKind(["roaming", "waiting", "departed", "defeated", "joined"]), false, "Optional new lifecycle state."),
             new("hostile", new BooleanKind(), false, "Optional new hostility flag."),
+            new("passable", new BooleanKind(), false, "Optional passability flag; when true the party can walk through this roaming party's cell while still talking to it."),
             new("faction", new TextKind(), false, "Optional new faction ID."),
         ],
         """{ "op": "set_roaming_state", "party": "umpani_patrol", "state": "departed" }""");

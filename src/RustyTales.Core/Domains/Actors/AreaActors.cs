@@ -32,7 +32,8 @@ public sealed record ActiveActor(
     Definition? OnWitness = null,
     string? RoamingPartyId = null,
     string? Faction = null,
-    bool IsHostile = false);
+    bool IsHostile = false,
+    bool Passable = false);
 
 /// <summary>
 /// An area's NPC actors (<see cref="ActorsDomain"/>) over the runner: who is
@@ -914,21 +915,27 @@ public sealed partial class AreaActors(CampaignRunner runner)
         return false;
     }
 
-    /// <summary><c>talk [direction|name]</c>: runs the event of an actor beside the party.</summary>
+    /// <summary><c>talk [direction|name]</c>: runs the event of an actor beside or sharing the party's cell.</summary>
     internal void Talk(string? target, DiceRoller dice, List<PlayFact> facts)
     {
         IReadOnlyList<(ActiveActor Actor, Facing Direction)> adjacent = Adjacent();
+        List<(ActiveActor Actor, Facing Direction)> reachable = [.. adjacent];
+        foreach (ActiveActor here in At(State.Area, State.X, State.Y))
+        {
+            reachable.Add((here, State.Facing));
+        }
+
         if (string.IsNullOrWhiteSpace(target))
         {
-            if (adjacent.Count == 0)
+            if (reachable.Count == 0)
             {
                 facts.Add(new RefusedFact("there is no one adjacent to talk to."));
                 return;
             }
 
-            if (adjacent.Count == 1)
+            if (reachable.Count == 1)
             {
-                BeginTalk(adjacent[0].Actor, adjacent[0].Direction, dice, facts);
+                BeginTalk(reachable[0].Actor, reachable[0].Direction, dice, facts);
                 return;
             }
 
@@ -939,7 +946,10 @@ public sealed partial class AreaActors(CampaignRunner runner)
                 return;
             }
 
-            string options = string.Join(", ", adjacent.Select(entry => $"{entry.Actor.Name} ({Facings.Name(entry.Direction)})"));
+            string options = string.Join(", ", reachable.Select(entry =>
+                entry.Actor.X == State.X && entry.Actor.Y == State.Y
+                    ? $"{entry.Actor.Name} (here)"
+                    : $"{entry.Actor.Name} ({Facings.Name(entry.Direction)})"));
             facts.Add(new RefusedFact($"several people are nearby: {options}. Use `talk <direction>` or `talk <name>`."));
             return;
         }
@@ -964,7 +974,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
             return;
         }
 
-        if (AreaObjects.FindMatchingAdjacentActor(adjacent, trimmed) is (ActiveActor matchedActor, Facing matchedDir))
+        if (AreaObjects.FindMatchingAdjacentActor(reachable, trimmed) is (ActiveActor matchedActor, Facing matchedDir))
         {
             BeginTalk(matchedActor, matchedDir, dice, facts);
             return;
