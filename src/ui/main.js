@@ -71,6 +71,9 @@ export function mountProductUi(root, context) {
     open: (what) => {
       const switched = open !== null && JSON.stringify(open) !== JSON.stringify(what);
       open = what;
+      if (what?.kind === 'spellbook' && typeof lastView?.packs?.open === 'number') {
+        send({ action: 'inventory', member: null });
+      }
       if (switched) {
         playUiCue('page_turn');
       }
@@ -82,6 +85,9 @@ export function mountProductUi(root, context) {
         || JSON.stringify(open) === JSON.stringify(what);
       const switched = !closing && open !== null;
       open = closing ? null : what;
+      if (!closing && what?.kind === 'spellbook' && typeof lastView?.packs?.open === 'number') {
+        send({ action: 'inventory', member: null });
+      }
       if (switched) {
         playUiCue('page_turn');
       }
@@ -334,6 +340,9 @@ export function mountProductUi(root, context) {
       controls.render(projection);
       combatOverlay.render(projection);
       viewmodel.render(projection);
+      if (typeof projection.packs?.open === 'number' && open?.kind === 'spellbook') {
+        open = null;
+      }
       overlay.render(projection, open?.kind === 'spellbook' ? null : open);
       spellbook.render(projection, open);
       syncOverlayPause();
@@ -576,6 +585,18 @@ export function mountProductUi(root, context) {
       return;
     }
     const tag = ev.target?.tagName;
+    if (ev.code === 'Escape' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && !ev.target?.isContentEditable) {
+      if (open !== null) {
+        ev.preventDefault();
+        ui.close();
+        return;
+      }
+      if (typeof lastView?.packs?.open === 'number') {
+        ev.preventDefault();
+        send({ action: 'inventory', member: null });
+        return;
+      }
+    }
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || ev.target?.isContentEditable) {
       return;
     }

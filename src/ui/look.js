@@ -825,13 +825,13 @@ img.gb-picture { object-fit: contain; }
 .gb-doll-drawn .gb-doll-fallback { display: none; }
 .gb-worn { display: flex; flex-wrap: wrap; gap: .3em; min-height: 3.2em; padding: .25em; border: 1px dashed color-mix(in srgb, var(--gb-border) 60%, transparent); border-radius: 3px; }
 .gb-worn > .gb-cell { width: 3em; }
-.gb-inv-stats { overflow: auto; font-size: .9em; }
+.gb-inv-stats { overflow: auto; font-size: .88em; padding-inline-end: .45em; }
 .gb-inv-who { display: flex; flex-direction: column; gap: .1em; }
 .gb-inv-who b { color: var(--gb-accent); font-size: 1.1em; }
 .gb-inv-line { padding: .05em 0; }
 .gb-warn-text { color: var(--gb-warn); }
-.gb-inv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.5em, 1fr)); gap: .25em; }
-.gb-inv-stat { display: flex; justify-content: space-between; gap: .4em; padding: .12em .35em; border-radius: 2px; background: color-mix(in srgb, var(--gb-inset) 70%, transparent); }
+.gb-inv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.2em, 1fr)); gap: .25em; }
+.gb-inv-stat { display: flex; justify-content: space-between; gap: .35em; padding: .12em .4em; border-radius: 2px; background: color-mix(in srgb, var(--gb-inset) 70%, transparent); }
 .gb-inv-stat b { color: var(--gb-text); }
 .gb-pack-scroll { flex: 1; min-height: 4em; overflow: auto; padding: .3em; border: 1px solid var(--gb-border); border-radius: 3px; background: var(--gb-inset); }
 .gb-pack-grid { display: grid; grid-template-columns: repeat(var(--gb-pack-columns), minmax(2.4em, 1fr)); gap: .25em; }

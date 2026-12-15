@@ -83,12 +83,6 @@ export function createStatus(ui, send) {
       }
     }
 
-    // At a hosted table, who the party is waiting for comes first.
-    const day = view.screen === 'play' ? `Day ${(view.elapsedDays ?? 0) + 1}` : view.fight?.done ? 'Fight over' : '';
-    const metaText = [view.waiting, day].filter(Boolean).join(' · ');
-    meta.textContent = metaText;
-    meta.hidden = !metaText;
-
     const fpsMode = view.screen === 'play' && view.camera?.controls === 'fps';
     lockBtn.hidden = !fpsMode;
     const fullViewport = view.screen === 'play' && (view.skin?.layoutPreset === 'full_viewport' || view.skin?.layoutPreset === 'fps_bar');
@@ -98,6 +92,14 @@ export function createStatus(ui, send) {
     const hudItems = view.screen === 'play'
       ? (view.hud ?? []).filter((entry) => entry.slot === 'top' || (fullViewport && entry.slot === 'context'))
       : [];
+    const hasFormattedDate = hudItems.some((entry) => /date|time/i.test(String(entry.id ?? entry.label ?? '')));
+    // At a hosted table, who the party is waiting for comes first.
+    const wholeDay = Math.floor((view.elapsedDays ?? 0) + 1 + 1e-9);
+    const day = view.screen === 'play' ? (hasFormattedDate ? '' : `Day ${wholeDay}`) : view.fight?.done ? 'Fight over' : '';
+    const metaText = [view.waiting, day].filter(Boolean).join(' · ');
+    meta.textContent = metaText;
+    meta.hidden = !metaText;
+
     const hudKey = JSON.stringify(hudItems);
     if (hudKey !== shownTopHud) {
       shownTopHud = hudKey;

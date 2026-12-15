@@ -26,6 +26,7 @@ export function createSpellbook(send, ui, dragDrop = null) {
 
   let selectedSchool = null;
   let memberIndex = 0;
+  let lastMemberIndex = -1;
   let targetingSpellId = null;
   let lastView = null;
   let isOpen = false;
@@ -148,9 +149,13 @@ export function createSpellbook(send, ui, dragDrop = null) {
     const spells = who.spells ?? [];
     const schools = resolveSchools(view, spells);
 
-    const activeBucket = schools.find((s) => s.id === selectedSchool)
-      ?? schools.find((s) => s.spells.length > 0)
-      ?? schools[0];
+    const switchedMember = memberIndex !== lastMemberIndex;
+    lastMemberIndex = memberIndex;
+
+    const currentBucket = schools.find((s) => s.id === selectedSchool);
+    const activeBucket = (currentBucket && (!switchedMember || currentBucket.spells.length > 0))
+      ? currentBucket
+      : (schools.find((s) => s.spells.length > 0) ?? schools[0]);
     selectedSchool = activeBucket?.id ?? null;
 
     const busy = Boolean(view.menu?.length || view.ask || view.prompt || view.shop || view.temple || view.training || view.tavern || view.vault || view.ended);

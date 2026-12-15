@@ -581,11 +581,29 @@ test('#11746-#11749 Cutout HUD, dual HP/SP bars, portrait hotbar switching, Spel
   fireCards[1].dispatchEvent({ type: 'contextmenu', preventDefault() {} });
   assert.ok(payloads.some((p) => p.action === 'play' && p.command === 'cast 1 enroth:torch_light'));
   assert.ok(payloads.some((p) => p.action === 'play' && p.command === 'hotbar bind 2 spell enroth:fireball 1'));
-  win.dispatch('keydown', { code: 'Escape', preventDefault() {} });
+  // Switching from Aldric (Fire tab) to Lyra (Fire 0, Body 1) auto-selects Body instead of staying on empty Fire!
+  const lyraBtn = sb.querySelector('[data-sb-member="1"]');
+  lyraBtn.dispatchEvent({ type: 'click' });
+  const lyraCards = sb.querySelectorAll('.gb-sb-card');
+  assert.deepEqual(lyraCards.map((c) => c.getAttribute('data-spell-id')), ['enroth:first_aid'], 'member switch jumps to first non-empty school tab');
+
+  // Escape closes Spellbook even when focus is on a <button> inside Spellbook!
+  win.dispatch('keydown', { code: 'Escape', target: { tagName: 'BUTTON' }, preventDefault() {} });
   assert.equal(sb.hidden, true);
 
+  // Opening Inventory dismisses an open Spellbook so Spellbook never lingers behind Inventory!
+  win.dispatch('keydown', { code: 'KeyB', preventDefault() {} });
+  assert.equal(sb.hidden, false);
+  publish({ value: makeView({ packs: { ...makeView().packs, open: 0 }, elapsedDays: 0.0014930555555555 }) });
+  assert.equal(sb.hidden, true, 'opening Inventory dismisses Spellbook');
+  const statusDay = root.querySelector('.gb-status-day');
+  assert.equal(statusDay.textContent, 'Day 1', 'fractional elapsedDays rounds to clean integer day');
+
+  // When a formatted DATE HUD pill is present, raw Day prefix hides cleanly.
+  publish({ value: makeView({ packs: { ...makeView().packs, open: 0 }, elapsedDays: 0.0014930555555555, hud: [{ id: 'date', label: 'Date', value: 'Mon Jan 1 09:02', slot: 'top' }] }) });
+  assert.equal(statusDay.hidden, true, 'redundant raw Day hides when formatted DATE pill is shown');
+
   // #11749: Open Inventory -> dragging item mounts ghost on root (NOT clipped inside .gb-inventory) and highlights external hotbar/world targets!
-  publish({ value: makeView({ packs: { ...makeView().packs, open: 0 } }) });
   const inv = root.querySelector('.gb-inventory');
   assert.equal(inv.hidden, false);
   const tile = inv.querySelector('.gb-tile');
