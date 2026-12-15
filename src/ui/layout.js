@@ -23,6 +23,7 @@ export function applyLayout(node, layout) {
   node.style.setProperty('--gb-dock-share', `${dock}%`);
   node.style.setProperty('--gb-side-width', String(layout.side_width));
   node.style.setProperty('--gb-text-scale', String(layout.text_scale));
+  node.style.setProperty('--gb-log-text-scale', String(layout.log_text_scale ?? 1));
   node.style.setProperty('--gb-control-scale', String(layout.control_scale));
   node.style.setProperty('--gb-portrait-scale', String(layout.portrait_scale));
 }

@@ -345,7 +345,7 @@ public sealed partial class RuleSetBuilder
         if (skin.Json.TryGetProperty("layout", out JsonElement layout) && layout.ValueKind == JsonValueKind.Object)
         {
             Dictionary<string, double> values = layout.EnumerateObject()
-                .Where(part => part.Name is not ("preset" or "right_stack") && part.Value.ValueKind == JsonValueKind.Number)
+                .Where(part => part.Name is not ("preset" or "right_stack" or "right_map_side") && part.Value.ValueKind == JsonValueKind.Number)
                 .ToDictionary(part => part.Name, part => part.Value.GetDouble());
             foreach ((string part, string problem) in SkinLayout.Problems(values))
             {
@@ -353,10 +353,11 @@ public sealed partial class RuleSetBuilder
             }
         }
 
-        foreach (string part in new[] { "frame", "button", "hud_chrome", "hotbar_slot", "hotbar_slot_active" })
+        foreach (string part in new[] { "frame", "button", "hud_chrome", "hotbar_slot", "hotbar_slot_active", "portrait_frame", "portrait_active_frame" })
         {
             string path = $"$.{part}.picture";
             if (!skin.Json.TryGetProperty(part, out JsonElement nine)
+                || nine.ValueKind != JsonValueKind.Object
                 || !_rules.References.TryGetValue((skin, path), out Definition? picture)
                 || !_rules.ImageSizes.TryGetValue(picture, out (int Width, int Height) size))
             {

@@ -15,7 +15,10 @@ public static class SkinLayout
     public static IReadOnlyList<string> Presets { get; } = ["classic", "full_viewport", "widescreen_bar", "fps_bar"];
 
     /// <summary>Right-column stacking orders for <c>widescreen_bar</c>.</summary>
-    public static IReadOnlyList<string> RightStacks { get; } = ["status_top", "status_bottom"];
+    public static IReadOnlyList<string> RightStacks { get; } = ["status_top", "status_bottom", "map_bottom_right"];
+
+    /// <summary>Horizontal side for the minimap relative to controls in <c>widescreen_bar</c>.</summary>
+    public static IReadOnlyList<string> RightMapSides { get; } = ["left", "right"];
 
     /// <summary>Resolves the active layout preset (<c>"classic"</c>, <c>"full_viewport"</c>, <c>"widescreen_bar"</c>, or <c>"fps_bar"</c>) from a skin definition.</summary>
     public static string ResolvePreset(Definition? skin)
@@ -40,7 +43,7 @@ public static class SkinLayout
         return "classic";
     }
 
-    /// <summary>Resolves the right-column stacking order (<c>"status_top"</c> or <c>"status_bottom"</c>) for <c>widescreen_bar</c> from a skin definition.</summary>
+    /// <summary>Resolves the right-column stacking order (<c>"status_top"</c>, <c>"status_bottom"</c>, or <c>"map_bottom_right"</c>) for <c>widescreen_bar</c> from a skin definition.</summary>
     public static string ResolveRightStack(Definition? skin)
     {
         if (skin is not null
@@ -57,12 +60,30 @@ public static class SkinLayout
         return "status_top";
     }
 
+    /// <summary>Resolves the minimap side relative to controls (<c>"left"</c> or <c>"right"</c>) in <c>widescreen_bar</c>.</summary>
+    public static string ResolveRightMapSide(Definition? skin)
+    {
+        if (skin is not null
+            && skin.Json.TryGetProperty("layout", out System.Text.Json.JsonElement layout)
+            && layout.ValueKind == System.Text.Json.JsonValueKind.Object
+            && layout.TryGetProperty("right_map_side", out System.Text.Json.JsonElement sideEl)
+            && sideEl.ValueKind == System.Text.Json.JsonValueKind.String
+            && sideEl.GetString() is string side
+            && RightMapSides.Contains(side))
+        {
+            return side;
+        }
+
+        return "left";
+    }
+
     public static IReadOnlyList<SkinLayoutPart> Parts { get; } =
     [
         new("log_share", "Log share", 0.15, 0.7, 0.36, "How much of the main column the text log under the view takes"),
         new("dock_share", "HUD dock width", 0.2, 0.65, 0.38, "How much of the journal row width the beside-log HUD dock takes when active"),
         new("side_width", "Side column", 18, 50, 26, "Width of the status, portraits, map and context column, in percent of the window"),
         new("text_scale", "Text scale", 0.6, 2, 1, "How large text is, relative to the window"),
+        new("log_text_scale", "Log text scale", 0.6, 1.5, 1, "How large journal/log prose is relative to panel text"),
         new("control_scale", "Controls scale", 0.6, 2.5, 1, "How large the movement pad and command buttons are"),
         new("portrait_scale", "Portrait size", 0.5, 2.5, 1, "How large portrait cards are"),
         new("ultrawide_from", "Ultrawide from", 1.5, 4, 2.1, "The window aspect ratio (width / height) from which portraits get their own column"),

@@ -476,13 +476,18 @@ public sealed class HotbarAndDragDropTests
                 "id": "svg_skin",
                 "name": "Vector Basalt HUD",
                 "minimap_shape": "circle",
-                "layout": { "preset": "widescreen_bar", "right_stack": "status_bottom" },
+                "layout": {
+                  "preset": "widescreen_bar",
+                  "right_stack": "status_bottom",
+                  "right_map_side": "right",
+                  "log_text_scale": 0.85
+                },
                 "frame": { "picture": "svg_chrome", "slice": 8 },
                 "hud_chrome": { "picture": "svg_chrome", "slice": 8 },
                 "hotbar_slot": { "picture": "svg_slot", "slice": 10 },
                 "hotbar_slot_active": { "picture": "svg_slot", "slice": 10 },
-                "portrait_frame": "svg_chrome",
-                "portrait_active_frame": "svg_slot",
+                "portrait_frame": { "picture": "svg_chrome", "slice": 8 },
+                "portrait_active_frame": { "picture": "svg_slot", "slice": 10 },
                 "minimap_bezel": "svg_bezel",
                 "hud_divider": "svg_divider"
               }

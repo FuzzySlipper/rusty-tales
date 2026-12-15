@@ -245,6 +245,12 @@ public sealed record SkinLayoutFieldKind(ObjectKind ObjectShape) : FieldKind
     public override string Describe() => "\"classic\", \"full_viewport\", \"widescreen_bar\", \"fps_bar\", or layout proportions object";
 }
 
+/// <summary>Portrait frame chrome: either a whole-overlay picture asset reference or a nine-slice <c>{ picture, slice }</c> object.</summary>
+public sealed record PortraitFrameFieldKind(ReferenceKind PictureKind, ObjectKind NineSliceShape) : FieldKind
+{
+    public override string Describe() => "image asset ID or { picture, slice } nine-slice object";
+}
+
 /// <summary>
 /// Selects an active party member: a positive 1-based whole number, optionally
 /// <c>"choose"</c> (prompt the player to pick a member) or <c>"selected"</c>

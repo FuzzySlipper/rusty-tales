@@ -652,6 +652,7 @@ test('#11752-#11755 right_stack status_bottom, unified center HUD bar with full-
   const sculptedSkin = {
     layoutPreset: 'widescreen_bar',
     rightStack: 'status_bottom',
+    rightMapSide: 'right',
     minimapShape: 'circle',
     hudChrome: { picture: { url: '/img/chrome.svg', width: 64, height: 64, sampling: 'linear' }, slice: 8 },
     frame: { picture: { url: '/img/frame.svg', width: 64, height: 64, sampling: 'linear' }, slice: 8 },
@@ -661,7 +662,7 @@ test('#11752-#11755 right_stack status_bottom, unified center HUD bar with full-
     hudCenterCap: { url: '/img/cap.png', width: 240, height: 40 },
     hudDivider: { url: '/img/div.svg', width: 240, height: 10, sampling: 'linear' },
     portraitFrame: { url: '/img/p-frame.svg', width: 64, height: 64, sampling: 'linear' },
-    portraitActiveFrame: { url: '/img/p-active.svg', width: 64, height: 64, sampling: 'linear' },
+    portraitActiveFrame: { picture: { url: '/img/p-active.svg', width: 64, height: 64, sampling: 'linear' }, slice: 8 },
     hotbarSlot: { picture: { url: '/img/slot.svg', width: 64, height: 64, sampling: 'linear' }, slice: 10 },
     hotbarSlotActive: { picture: { url: '/img/slot-act.svg', width: 64, height: 64, sampling: 'linear' }, slice: 10 },
     spellbookBackground: { url: '/img/sb-bg.png', width: 512, height: 384 },
@@ -690,13 +691,18 @@ test('#11752-#11755 right_stack status_bottom, unified center HUD bar with full-
 
   publish({ value: playProjection(sculptedSkin) });
 
-  // #11752 + #11755: unified center area, right_stack & minimap bezel data attributes + CSS rules
+  // #11752 + #11755 + #11756: unified center area, right_stack, right_map_side, journal overflow constraint, and flank auto-hide rules
   const frame = root.querySelector('.gb-frame');
   assert.equal(frame.dataset.rightStack, 'status_bottom');
+  assert.equal(frame.dataset.rightMapSide, 'right');
   assert.equal(frame.dataset.minimapShape, 'circle');
   assert.equal(frame.dataset.hasMinimapBezel, 'true');
   assert.match(BASE_LOOK, /\[data-right-stack="status_bottom"\]/);
+  assert.match(BASE_LOOK, /\[data-right-map-side="right"\]/);
+  assert.match(BASE_LOOK, /"log center controls map"/);
   assert.match(BASE_LOOK, /"log center status status"/);
+  assert.match(BASE_LOOK, /\.gb-log-row\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)[^}]*overflow:\s*hidden/);
+  assert.match(BASE_LOOK, /\.gb-flank-cramped\s*\{\s*display:\s*none;\s*\}/);
   assert.match(BASE_LOOK, /\.gb-hud-flank-left\s*\{[^}]*height:\s*calc\(100%/);
   assert.match(BASE_LOOK, /\.gb-hud-flank-right\s*\{[^}]*height:\s*calc\(100%/);
 
@@ -731,7 +737,8 @@ test('#11752-#11755 right_stack status_bottom, unified center HUD bar with full-
   assert.match(css, /\[data-minimap-shape="circle"\]\s+\.gb-map\{border-image:none/);
   assert.match(css, /\.gb-map-bezel\{display:block;background-image:url\("\/img\/bezel\.svg"\);image-rendering:auto\}/);
   assert.match(css, /\.gb-card::after\{[^}]*pointer-events:none[^}]*\/img\/p-frame\.svg/);
-  assert.match(css, /\.gb-card\.gb-current::after\{[^}]*\/img\/p-active\.svg/);
+  assert.match(css, /\.gb-card\.gb-current::after\{[^}]*border-image:url\("\/img\/p-active\.svg"\) 8/);
+  assert.match(css, /\.gb-card\.gb-current\{outline:none;box-shadow:none\}/);
   assert.match(css, /\.gb-hotbar-slot\{[^}]*\/img\/slot\.svg[^}]*image-rendering:auto/);
   assert.match(css, /\.gb-hotbar-slot:hover[^}]*\/img\/slot-act\.svg/);
   assert.match(css, /\.gb-spellbook\{[^}]*\/img\/sb-bg\.png/);

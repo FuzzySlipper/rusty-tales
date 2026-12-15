@@ -553,6 +553,21 @@ public static partial class DefinitionReader
 
                     Error("definition.field-type", path, $"Expected {skinLayout.Describe()}, but this is {Show(value)}.");
                     break;
+                case PortraitFrameFieldKind portraitFrame:
+                    if (value.ValueKind == JsonValueKind.String)
+                    {
+                        ReadValue(value, portraitFrame.PictureKind, path);
+                        break;
+                    }
+
+                    if (value.ValueKind == JsonValueKind.Object)
+                    {
+                        ReadObject(value, portraitFrame.NineSliceShape.Fields, path, "a portrait frame");
+                        break;
+                    }
+
+                    Error("definition.field-type", path, $"Expected {portraitFrame.Describe()}, but this is {Show(value)}.");
+                    break;
                 case MemberSelectorKind selector:
                     if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _))
                     {

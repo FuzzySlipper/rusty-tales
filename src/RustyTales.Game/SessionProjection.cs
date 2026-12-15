@@ -1639,6 +1639,9 @@ internal static partial class SessionProjection
             ? new JsonObject { ["picture"] = Picture(rules, rules.Reference(skin, $"$.{part}.picture"), imageUrl), ["slice"] = nine.GetProperty("slice").GetInt32() }
             : null;
         JsonObject? Whole(string part) => skin.Json.TryGetProperty(part, out _) ? Picture(rules, rules.Reference(skin, $"$.{part}"), imageUrl) : null;
+        JsonObject? PortraitFrame(string part) => skin.Json.TryGetProperty(part, out JsonElement pf)
+            ? pf.ValueKind == JsonValueKind.Object ? Nine(part) : Whole(part)
+            : null;
         JsonObject? FontSlot(string part)
         {
             if (!skin.Json.TryGetProperty(part, out _)
@@ -1716,8 +1719,8 @@ internal static partial class SessionProjection
             ["hudFlankRight"] = Whole("hud_flank_right"),
             ["hudCenterCap"] = Whole("hud_center_cap"),
             ["hudDivider"] = Whole("hud_divider"),
-            ["portraitFrame"] = Whole("portrait_frame"),
-            ["portraitActiveFrame"] = Whole("portrait_active_frame"),
+            ["portraitFrame"] = PortraitFrame("portrait_frame"),
+            ["portraitActiveFrame"] = PortraitFrame("portrait_active_frame"),
             ["hotbarSlot"] = Nine("hotbar_slot"),
             ["hotbarSlotActive"] = Nine("hotbar_slot_active"),
             ["minimapShape"] = minimapShape,
@@ -1732,6 +1735,7 @@ internal static partial class SessionProjection
             ["marker"] = Whole("marker"),
             ["layoutPreset"] = SkinLayout.ResolvePreset(skin),
             ["rightStack"] = SkinLayout.ResolveRightStack(skin),
+            ["rightMapSide"] = SkinLayout.ResolveRightMapSide(skin),
             ["hasSounds"] = skin.Json.TryGetProperty("sounds", out _),
         };
     }

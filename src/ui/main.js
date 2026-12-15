@@ -219,6 +219,80 @@ export function mountProductUi(root, context) {
       centerHud.hidden = true;
     }
   };
+  const syncFlankClearance = () => {
+    if (frame.dataset.layoutPreset !== 'widescreen_bar' || centerHud.hidden) {
+      hudFlankLeft.classList.remove('gb-flank-cramped');
+      hudFlankRight.classList.remove('gb-flank-cramped');
+      return;
+    }
+    if (typeof centerHud.getBoundingClientRect !== 'function' || typeof logRow.getBoundingClientRect !== 'function') {
+      return;
+    }
+    const cRect = centerHud.getBoundingClientRect();
+    if (!cRect || cRect.width <= 0 || cRect.height <= 0) {
+      return;
+    }
+    const lRect = logRow.getBoundingClientRect();
+    let rightDockLeft = panel.clientWidth || Infinity;
+    for (const candidate of [status.node, map.node, controls.node]) {
+      if (candidate.hidden || typeof candidate.getBoundingClientRect !== 'function') {
+        continue;
+      }
+      const r = candidate.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.bottom > cRect.top && r.top < cRect.bottom) {
+        rightDockLeft = Math.min(rightDockLeft, r.left);
+      }
+    }
+    const maxFlankPx = Math.max(48, (panel.clientWidth || 1280) * 0.095);
+    const measureFlankWidth = (img) => {
+      if (img.hidden) {
+        return 0;
+      }
+      const nw = Number(img.naturalWidth || 0);
+      const nh = Number(img.naturalHeight || 0);
+      if (nw > 0 && nh > 0) {
+        return Math.min(cRect.height * (nw / nh), maxFlankPx);
+      }
+      const r = typeof img.getBoundingClientRect === 'function' ? img.getBoundingClientRect() : null;
+      return r && r.width > 0 ? r.width : 0;
+    };
+    const leftClear = cRect.left - (lRect?.right ?? 0);
+    const rightClear = rightDockLeft - cRect.right;
+    const leftW = measureFlankWidth(hudFlankLeft);
+    const rightW = measureFlankWidth(hudFlankRight);
+    const leftMin = Math.max(44, leftW * 0.65);
+    const rightMin = Math.max(44, rightW * 0.65);
+    const leftCramped = leftW > 0 && leftClear < leftMin;
+    const rightCramped = rightW > 0 && rightClear < rightMin;
+    hudFlankLeft.classList.toggle('gb-flank-cramped', leftCramped);
+    hudFlankRight.classList.toggle('gb-flank-cramped', rightCramped);
+    if (!leftCramped && leftClear > 0) {
+      hudFlankLeft.style.setProperty('--gb-flank-max-w', `${Math.max(0, Math.floor(leftClear))}px`);
+    } else {
+      hudFlankLeft.style.removeProperty('--gb-flank-max-w');
+    }
+    if (!rightCramped && rightClear > 0) {
+      hudFlankRight.style.setProperty('--gb-flank-max-w', `${Math.max(0, Math.floor(rightClear))}px`);
+    } else {
+      hudFlankRight.style.removeProperty('--gb-flank-max-w');
+    }
+  };
+  hudFlankLeft.addEventListener?.('load', syncFlankClearance);
+  hudFlankRight.addEventListener?.('load', syncFlankClearance);
+  let flankClearanceRaf = 0;
+  const scheduleFlankClearance = () => {
+    if (typeof window?.requestAnimationFrame !== 'function') {
+      syncFlankClearance();
+      return;
+    }
+    if (flankClearanceRaf) {
+      return;
+    }
+    flankClearanceRaf = window.requestAnimationFrame(() => {
+      flankClearanceRaf = 0;
+      syncFlankClearance();
+    });
+  };
   const applyHudOrnaments = (skin, showDivider) => {
     const syncImg = (img, pic, visible = true) => {
       const url = visible ? (pic?.url ?? '') : '';
@@ -237,6 +311,7 @@ export function mountProductUi(root, context) {
     syncImg(hudFlankRight, skin?.hudFlankRight);
     syncImg(hudDivider, skin?.hudDivider, showDivider);
     syncImg(hudCenterCap, skin?.hudCenterCap);
+    scheduleFlankClearance();
   };
   const logRow = element('div', { class: 'gb-log-row', 'data-has-dock': 'false' }, log.node, besideLogDock);
   const side = element('div', { class: 'gb-side' }, portraits.node, map.node, controls.node);
@@ -290,6 +365,7 @@ export function mountProductUi(root, context) {
   let shownLayout = '';
   const arrange = () => {
     frame.dataset.arrangement = arrangementFor(panel.clientWidth, panel.clientHeight, layout);
+    scheduleFlankClearance();
   };
   const showLayout = (next) => {
     const key = JSON.stringify(next ?? null);
@@ -382,6 +458,7 @@ export function mountProductUi(root, context) {
       frame.dataset.hasHotbar = showBottomHotbar ? 'true' : 'false';
       frame.dataset.minimapShape = projection.skin?.minimapShape ?? 'square';
       frame.dataset.rightStack = projection.skin?.rightStack ?? 'status_top';
+      frame.dataset.rightMapSide = projection.skin?.rightMapSide ?? 'left';
       frame.dataset.hasMinimapBezel = projection.skin?.minimapBezel?.url ? 'true' : 'false';
       applyHudOrnaments(projection.skin, showBottomHotbar);
       logRow.dataset.hasDock = hudState?.beside_log ? 'true' : 'false';
