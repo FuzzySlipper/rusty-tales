@@ -186,14 +186,38 @@ export function mountProductUi(root, context) {
     'data-rusty-ui-interactive': '',
     hidden: true,
   });
+  const hudFlankLeft = element('img', { class: 'gb-hud-ornament gb-hud-flank-left', alt: '', 'aria-hidden': 'true', hidden: '' });
+  const hudFlankRight = element('img', { class: 'gb-hud-ornament gb-hud-flank-right', alt: '', 'aria-hidden': 'true', hidden: '' });
+  const hudDivider = element('img', { class: 'gb-hud-ornament gb-hud-divider', alt: '', 'aria-hidden': 'true', hidden: '' });
+  const hudCenterCap = element('img', { class: 'gb-hud-ornament gb-hud-center-cap', alt: '', 'aria-hidden': 'true', hidden: '' });
+  const hotbarPanelSlot = element('div', { class: 'gb-hotbar-panel-slot' });
+  const hotbarScroll = element('div', { class: 'gb-hotbar-scroll' }, hotbar.node, hotbarPanelSlot);
   const bottomHotbarDock = element('aside', {
     class: 'gb-panel gb-bottom-hotbar-dock',
     'aria-label': 'Hotbar',
     'data-rusty-ui-interactive': '',
     hidden: true,
-  }, hotbar.node);
-  const hotbarPanelSlot = element('div', { class: 'gb-hotbar-panel-slot' });
-  bottomHotbarDock.append(hotbarPanelSlot);
+  }, hudFlankLeft, hudFlankRight, hudDivider, hotbarScroll);
+  portraits.node.append(hudCenterCap);
+  const applyHudOrnaments = (skin) => {
+    const syncImg = (img, pic) => {
+      const url = pic?.url ?? '';
+      if (!url) {
+        img.hidden = true;
+        img.removeAttribute('src');
+        return;
+      }
+      if (img.getAttribute('src') !== url) {
+        img.src = url;
+      }
+      img.dataset.gbSampling = pic.sampling === 'linear' ? 'linear' : 'nearest';
+      img.hidden = false;
+    };
+    syncImg(hudFlankLeft, skin?.hudFlankLeft);
+    syncImg(hudFlankRight, skin?.hudFlankRight);
+    syncImg(hudDivider, skin?.hudDivider);
+    syncImg(hudCenterCap, skin?.hudCenterCap);
+  };
   const logRow = element('div', { class: 'gb-log-row', 'data-has-dock': 'false' }, log.node, besideLogDock);
   const side = element('div', { class: 'gb-side' }, portraits.node, map.node, controls.node);
   const playPanels = [status.node, view, logRow, side, bottomHotbarDock, fpsBar.node, overlay.node, spellbook.node, inventory.node];
@@ -336,6 +360,9 @@ export function mountProductUi(root, context) {
       bottomHotbarDock.hidden = !showBottomHotbar;
       frame.dataset.hasHotbar = showBottomHotbar ? 'true' : 'false';
       frame.dataset.minimapShape = projection.skin?.minimapShape ?? 'square';
+      frame.dataset.rightStack = projection.skin?.rightStack ?? 'status_top';
+      frame.dataset.hasMinimapBezel = projection.skin?.minimapBezel?.url ? 'true' : 'false';
+      applyHudOrnaments(projection.skin);
       logRow.dataset.hasDock = hudState?.beside_log ? 'true' : 'false';
       controls.render(projection);
       combatOverlay.render(projection);

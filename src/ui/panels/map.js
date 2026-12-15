@@ -576,8 +576,9 @@ export function createMap(onPickTarget = null) {
     hidden: 'hidden',
   });
   const mapWrap = element('div', { class: 'gb-map-wrap' }, map);
+  const bezel = element('div', { class: 'gb-map-bezel', 'aria-hidden': 'true' });
   const foes = element('ul', { class: 'gb-foes' });
-  const node = element('section', { class: 'gb-panel gb-map', 'data-rusty-ui-interactive': '' }, title, mapWrap, foes, tooltip);
+  const node = element('section', { class: 'gb-panel gb-map', 'data-rusty-ui-interactive': '' }, title, mapWrap, bezel, foes, tooltip);
   let lastRenderKey = null;
   let hoveredCellKey = null;
   let lastActorsByCell = new Map();

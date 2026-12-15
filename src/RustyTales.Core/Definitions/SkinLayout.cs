@@ -14,6 +14,9 @@ public static class SkinLayout
     /// <summary>Named UI layout presets a skin may select.</summary>
     public static IReadOnlyList<string> Presets { get; } = ["classic", "full_viewport", "widescreen_bar", "fps_bar"];
 
+    /// <summary>Right-column stacking orders for <c>widescreen_bar</c>.</summary>
+    public static IReadOnlyList<string> RightStacks { get; } = ["status_top", "status_bottom"];
+
     /// <summary>Resolves the active layout preset (<c>"classic"</c>, <c>"full_viewport"</c>, <c>"widescreen_bar"</c>, or <c>"fps_bar"</c>) from a skin definition.</summary>
     public static string ResolvePreset(Definition? skin)
     {
@@ -35,6 +38,23 @@ public static class SkinLayout
         }
 
         return "classic";
+    }
+
+    /// <summary>Resolves the right-column stacking order (<c>"status_top"</c> or <c>"status_bottom"</c>) for <c>widescreen_bar</c> from a skin definition.</summary>
+    public static string ResolveRightStack(Definition? skin)
+    {
+        if (skin is not null
+            && skin.Json.TryGetProperty("layout", out System.Text.Json.JsonElement layout)
+            && layout.ValueKind == System.Text.Json.JsonValueKind.Object
+            && layout.TryGetProperty("right_stack", out System.Text.Json.JsonElement stackEl)
+            && stackEl.ValueKind == System.Text.Json.JsonValueKind.String
+            && stackEl.GetString() is string stack
+            && RightStacks.Contains(stack))
+        {
+            return stack;
+        }
+
+        return "status_top";
     }
 
     public static IReadOnlyList<SkinLayoutPart> Parts { get; } =

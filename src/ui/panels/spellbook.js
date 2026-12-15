@@ -68,6 +68,7 @@ export function createSpellbook(send, ui, dragDrop = null) {
         name: entry.name ?? formatSchoolName(entry.id),
         color: entry.color ?? null,
         iconPicture: entry.iconPicture ?? null,
+        pagePicture: entry.pagePicture ?? null,
         spells: [],
       };
       byId.set(entry.id, bucket);
@@ -157,6 +158,14 @@ export function createSpellbook(send, ui, dragDrop = null) {
       ? currentBucket
       : (schools.find((s) => s.spells.length > 0) ?? schools[0]);
     selectedSchool = activeBucket?.id ?? null;
+
+    if (activeBucket?.pagePicture?.url) {
+      node.style.setProperty('--gb-sb-page-bg', `url("${activeBucket.pagePicture.url}")`);
+      node.dataset.hasSchoolPage = 'true';
+    } else {
+      node.style.removeProperty('--gb-sb-page-bg');
+      delete node.dataset.hasSchoolPage;
+    }
 
     const busy = Boolean(view.menu?.length || view.ask || view.prompt || view.shop || view.temple || view.training || view.tavern || view.vault || view.ended);
     const key = JSON.stringify([memberIndex, selectedSchool, targetingSpellId, busy, spells, view.skin?.spellSchools, view.hotbar?.active_member]);

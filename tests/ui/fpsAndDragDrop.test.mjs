@@ -34,7 +34,12 @@ function createDomShim() {
       this.children = [];
       this.parentNode = null;
       this.listeners = new Map();
-      this.style = { setProperty: () => {} };
+      const props = new Map();
+      this.style = {
+        setProperty: (k, v) => props.set(k, String(v)),
+        removeProperty: (k) => props.delete(k),
+        getPropertyValue: (k) => props.get(k) ?? '',
+      };
       this.dataset = {};
       this.disabled = false;
       this.hidden = false;
@@ -627,6 +632,106 @@ test('#11746-#11749 Cutout HUD, dual HP/SP bars, portrait hotbar switching, Spel
   payloads.length = 0;
   win.dispatch('pointerup', { clientX: 220, clientY: 420 });
   assert.ok(payloads.some((p) => p.action === 'play' && p.command === 'ui-drop item enroth:red_potion hotbar 1:2 1 pack/1'));
+
+  ui.dispose();
+});
+
+test('#11752-#11753 right_stack status_bottom, borderless circle minimap, sculpted HUD ornaments, and per-school spellbook pages', async () => {
+  const { root, win } = createDomShim();
+  const { mountProductUi } = await import('../../src/ui/main.js');
+  const { BASE_LOOK, skinLook } = await import('../../src/ui/look.js');
+  let publish = null;
+
+  const ui = mountProductUi(root, {
+    projection: { subscribe: (fn) => { publish = fn; return () => {}; } },
+    intents: { claim: () => {} },
+    viewport: { anchor: () => () => {} },
+    ui: { setScale: () => {} },
+  });
+
+  const sculptedSkin = {
+    layoutPreset: 'widescreen_bar',
+    rightStack: 'status_bottom',
+    minimapShape: 'circle',
+    hudChrome: { picture: { url: '/img/chrome.png', width: 32, height: 32 }, slice: 6 },
+    frame: { picture: { url: '/img/frame.png', width: 32, height: 32 }, slice: 6 },
+    minimapBezel: { url: '/img/bezel.png', width: 128, height: 128, sampling: 'linear' },
+    hudFlankLeft: { url: '/img/flank-l.png', width: 120, height: 180, sampling: 'linear' },
+    hudFlankRight: { url: '/img/flank-r.png', width: 120, height: 180, sampling: 'linear' },
+    hudCenterCap: { url: '/img/cap.png', width: 240, height: 40 },
+    hudDivider: { url: '/img/div.png', width: 240, height: 10 },
+    portraitFrame: { url: '/img/p-frame.png', width: 64, height: 64 },
+    portraitActiveFrame: { url: '/img/p-active.png', width: 64, height: 64 },
+    hotbarSlot: { picture: { url: '/img/slot.png', width: 32, height: 32 }, slice: 4 },
+    hotbarSlotActive: { picture: { url: '/img/slot-act.png', width: 32, height: 32 }, slice: 4 },
+    spellbookBackground: { url: '/img/sb-bg.png', width: 512, height: 384 },
+    inventoryBackground: { url: '/img/inv-bg.png', width: 512, height: 384 },
+    journalBackground: { url: '/img/log-bg.png', width: 512, height: 256 },
+    spellSchools: [
+      { id: 'fire', name: 'Fire', color: '#e06040', pagePicture: { url: '/img/page-fire.png', width: 512, height: 384 } },
+      { id: 'body', name: 'Body', color: '#60c070' },
+    ],
+  };
+
+  publish({
+    value: {
+      screen: 'play',
+      skin: sculptedSkin,
+      position: { name: 'Emerald Isle', x: 1, y: 1, facing: 'north' },
+      hotbar: { active_member: 1, slot_count: 10, has_bindings: true, shared: [], members: [{ member: 1, name: 'Aldric', slots: [] }] },
+      party: [{
+        name: 'Aldric',
+        tracks: [{ id: 'hp', name: 'HP', current: 20, max: 20, vital: true }],
+        spells: [
+          { id: 'enroth:fireball', name: 'Fireball', school: 'fire', tier: 1, cost: 2, canCast: true },
+          { id: 'enroth:heal', name: 'Heal', school: 'body', tier: 1, cost: 2, canCast: true },
+        ],
+      }],
+    },
+  });
+
+  // #11752: right_stack & minimap bezel data attributes + CSS rules
+  const frame = root.querySelector('.gb-frame');
+  assert.equal(frame.dataset.rightStack, 'status_bottom');
+  assert.equal(frame.dataset.minimapShape, 'circle');
+  assert.equal(frame.dataset.hasMinimapBezel, 'true');
+  assert.match(BASE_LOOK, /\[data-right-stack="status_bottom"\]/);
+  assert.match(BASE_LOOK, /"log hotbar status status"/);
+
+  // #11752 + #11753: skinLook CSS excludes circle minimap from rectangular border-image and wires all chrome slots!
+  const css = skinLook(sculptedSkin);
+  assert.match(css, /:not\(\[data-minimap-shape="circle"\]\)\s+\.gb-map/);
+  assert.match(css, /\[data-minimap-shape="circle"\]\s+\.gb-map\{border-image:none/);
+  assert.match(css, /\.gb-map-bezel\{display:block;background-image:url\("\/img\/bezel\.png"\)/);
+  assert.match(css, /\.gb-card::after\{[^}]*pointer-events:none[^}]*\/img\/p-frame\.png/);
+  assert.match(css, /\.gb-card\.gb-current::after\{[^}]*\/img\/p-active\.png/);
+  assert.match(css, /\.gb-hotbar-slot\{[^}]*\/img\/slot\.png/);
+  assert.match(css, /\.gb-hotbar-slot:hover[^}]*\/img\/slot-act\.png/);
+  assert.match(css, /\.gb-spellbook\{[^}]*\/img\/sb-bg\.png/);
+  assert.match(css, /\.gb-inventory:not\(:has\(\.gb-doll-drawn\)\)\{[^}]*\/img\/inv-bg\.png/);
+  assert.match(css, /\.gb-log\{[^}]*\/img\/log-bg\.png/);
+
+  // #11753: Sculpted HUD ornament images mounted with pointer-events:none CSS class and exact src URLs
+  const flankL = root.querySelector('.gb-hud-flank-left');
+  const flankR = root.querySelector('.gb-hud-flank-right');
+  const cap = root.querySelector('.gb-hud-center-cap');
+  const div = root.querySelector('.gb-hud-divider');
+  assert.equal(flankL.hidden, false);
+  assert.equal(flankL.src, '/img/flank-l.png');
+  assert.equal(flankR.hidden, false);
+  assert.equal(flankR.src, '/img/flank-r.png');
+  assert.equal(cap.hidden, false);
+  assert.equal(div.hidden, false);
+
+  // Per-school Spellbook page backdrop swaps cleanly between Fire (has page) and Body (no page)!
+  win.dispatch('keydown', { code: 'KeyB', preventDefault() {} });
+  const sb = root.querySelector('.gb-spellbook');
+  assert.equal(sb.hidden, false);
+  assert.equal(sb.dataset.hasSchoolPage, 'true');
+  assert.equal(sb.style.getPropertyValue('--gb-sb-page-bg'), 'url("/img/page-fire.png")');
+  const bodyTab = sb.querySelectorAll('.gb-sb-school-tab')[1];
+  bodyTab.dispatchEvent({ type: 'click' });
+  assert.equal(sb.dataset.hasSchoolPage, undefined);
 
   ui.dispose();
 });

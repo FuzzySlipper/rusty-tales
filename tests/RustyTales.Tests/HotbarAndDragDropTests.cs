@@ -351,4 +351,88 @@ public sealed class HotbarAndDragDropTests
         Assert.False(bad.IsValid);
         Assert.Contains(bad.Diagnostics, d => d.Rule == "skin.hud-backdrop-opacity");
     }
+
+    [Fact]
+    public void SkinRightStackAndSculptedHudChromeSlotsValidateAndDocumentInSchema()
+    {
+        // Den #11752 + #11753: layout.right_stack, minimap_bezel, sculpted flanks, portrait frames, hotbar sockets, and drawer/school backgrounds.
+        using TempModules modules = new();
+        modules.Module("rules", "ruleset");
+        modules.Write("rules/core.json", """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 },
+              { "type": "track", "id": "hp", "name": "HP", "max": "10" },
+              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "array", "array": [10], "default": true }
+            ]
+            """);
+
+        string artDir = modules.Module("art", "assets");
+        File.Copy(AssetTests.Image("rgba-32x96.png"), Path.Combine(artDir, "ornament.png"));
+        modules.Write("art/assets.json", """
+            [
+              { "type": "asset", "id": "ornament", "media": "image", "file": "ornament.png" },
+              { "type": "asset", "id": "socket", "media": "image", "file": "ornament.png" }
+            ]
+            """);
+        modules.Write("art/skin.json", """
+            {
+              "type": "skin",
+              "id": "sculpted",
+              "name": "Sculpted Stone",
+              "minimap_shape": "circle",
+              "minimap_bezel": "ornament",
+              "hud_chrome": { "picture": "socket", "slice": 4 },
+              "hud_flank_left": "ornament",
+              "hud_flank_right": "ornament",
+              "hud_center_cap": "ornament",
+              "hud_divider": "ornament",
+              "portrait_frame": "ornament",
+              "portrait_active_frame": "ornament",
+              "hotbar_slot": { "picture": "socket", "slice": 4 },
+              "hotbar_slot_active": { "picture": "socket", "slice": 4 },
+              "spellbook_background": "ornament",
+              "inventory_background": "ornament",
+              "journal_background": "ornament",
+              "spell_schools": [
+                { "id": "fire", "name": "Fire", "color": "#e06040", "icon": "ornament", "page": "ornament" }
+              ],
+              "layout": { "preset": "widescreen_bar", "right_stack": "status_bottom" }
+            }
+            """);
+
+        string campDir = modules.Module("tale", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}");
+        modules.Write("tale/campaign.json", """
+            [
+              { "type": "campaign", "id": "tale", "name": "Skin Test", "skin": "art:sculpted", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 1 } },
+              { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [modules.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.ToString())));
+
+        Definition skinDef = set.Rules!.Find(DefinitionTypes.Skin, "art:sculpted", out _)!;
+        Assert.Equal("widescreen_bar", SkinLayout.ResolvePreset(skinDef));
+        Assert.Equal("status_bottom", SkinLayout.ResolveRightStack(skinDef));
+
+        // Schema documents right_stack and new chrome slots.
+        StringWriter schemaOut = new();
+        Assert.Equal(0, RustyTales.Cli.TalesCli.Run(["schema", "skin"], schemaOut, Rules.RepositoryRoot));
+        string schemaText = schemaOut.ToString();
+        Assert.Contains("right_stack", schemaText, StringComparison.Ordinal);
+        Assert.Contains("hud_flank_left", schemaText, StringComparison.Ordinal);
+        Assert.Contains("hud_flank_right", schemaText, StringComparison.Ordinal);
+        Assert.Contains("minimap_bezel", schemaText, StringComparison.Ordinal);
+        Assert.Contains("portrait_frame", schemaText, StringComparison.Ordinal);
+        Assert.Contains("hotbar_slot", schemaText, StringComparison.Ordinal);
+        Assert.Contains("spellbook_background", schemaText, StringComparison.Ordinal);
+
+        // Invalid hotbar_slot slice is rejected.
+        modules.Write("art/bad_slice.json", """
+            { "type": "skin", "id": "bad_slice", "name": "Bad Slice", "hotbar_slot": { "picture": "socket", "slice": 99 } }
+            """);
+        ModuleSet badSlice = ModuleLoader.Load(campDir, [modules.Root]);
+        Assert.False(badSlice.IsValid);
+        Assert.Contains(badSlice.Diagnostics, d => d.Rule == "skin.slice");
+    }
 }

@@ -345,7 +345,7 @@ public sealed partial class RuleSetBuilder
         if (skin.Json.TryGetProperty("layout", out JsonElement layout) && layout.ValueKind == JsonValueKind.Object)
         {
             Dictionary<string, double> values = layout.EnumerateObject()
-                .Where(part => part.Name != "preset" && part.Value.ValueKind == JsonValueKind.Number)
+                .Where(part => part.Name is not ("preset" or "right_stack") && part.Value.ValueKind == JsonValueKind.Number)
                 .ToDictionary(part => part.Name, part => part.Value.GetDouble());
             foreach ((string part, string problem) in SkinLayout.Problems(values))
             {
@@ -353,7 +353,7 @@ public sealed partial class RuleSetBuilder
             }
         }
 
-        foreach (string part in new[] { "frame", "button", "hud_chrome" })
+        foreach (string part in new[] { "frame", "button", "hud_chrome", "hotbar_slot", "hotbar_slot_active" })
         {
             string path = $"$.{part}.picture";
             if (!skin.Json.TryGetProperty(part, out JsonElement nine)
@@ -394,7 +394,13 @@ public sealed partial class RuleSetBuilder
             }
         }
 
-        foreach (string micro in new[] { "reticle", "cursor", "marker" })
+        foreach (string micro in new[]
+        {
+            "reticle", "cursor", "marker",
+            "minimap_bezel", "hud_flank_left", "hud_flank_right", "hud_center_cap", "hud_divider",
+            "portrait_frame", "portrait_active_frame",
+            "spellbook_background", "inventory_background", "journal_background",
+        })
         {
             string path = $"$.{micro}";
             if (_rules.References.TryGetValue((skin, path), out Definition? asset)

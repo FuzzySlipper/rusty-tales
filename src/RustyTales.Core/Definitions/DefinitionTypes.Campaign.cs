@@ -1241,21 +1241,35 @@ public static partial class DefinitionTypes
             new("reticle", new ReferenceKind("asset", "picture"), false, "Optional themeable targeting reticle graphic overlaid on combat targets."),
             new("cursor", new ReferenceKind("asset", "picture"), false, "Optional themeable tactical tile cursor / AoE highlight graphic."),
             new("marker", new ReferenceKind("asset", "picture"), false, "Optional themeable minimap / compass marker graphic."),
-            new("minimap_shape", new EnumKind(["square", "circle"]), false, "Optional minimap frame shape for HUD layouts: \"square\" (default) or \"circle\" (circular bezel)."),
+            new("minimap_shape", new EnumKind(["square", "circle"]), false, "Optional minimap frame shape for HUD layouts: \"square\" (default, edge-to-edge full-fill square) or \"circle\" (true borderless circular bezel, excluding rectangular border-image)."),
+            new("minimap_bezel", new ReferenceKind("asset", "picture"), false, "Optional transparent PNG bezel overlaid around the minimap container (works with both square and circle minimap_shape; pointer-events: none)."),
             new("hud_chrome", NineSlice, false, "Optional nine-slice ornamental chrome border applied to bottom cutout HUD clusters."),
             new("hud_backdrop_opacity", new NumberKind(), false, "Optional translucent backdrop opacity (0.0 to 1.0) for cutout HUD clusters over the 3D/2D viewport."),
+            new("hud_flank_left", new ReferenceKind("asset", "picture"), false, "Optional sculpted decorative art asset anchored flush to the left side of the bottom-center portraits+hotbar cluster (pointer-events: none)."),
+            new("hud_flank_right", new ReferenceKind("asset", "picture"), false, "Optional sculpted decorative art asset anchored flush to the right side of the bottom-center portraits+hotbar cluster (pointer-events: none)."),
+            new("hud_center_cap", new ReferenceKind("asset", "picture"), false, "Optional ornamental crest or header trim anchored along the top of the bottom-center portraits+hotbar cluster (pointer-events: none)."),
+            new("hud_divider", new ReferenceKind("asset", "picture"), false, "Optional ornamental divider strip drawn between the portrait strip and the hotbar (pointer-events: none)."),
+            new("portrait_frame", new ReferenceKind("asset", "picture"), false, "Optional transparent PNG ornamental frame overlaid around each party portrait card (pointer-events: none)."),
+            new("portrait_active_frame", new ReferenceKind("asset", "picture"), false, "Optional transparent PNG ornamental frame overlaid around the active selected party portrait card (pointer-events: none)."),
+            new("hotbar_slot", NineSlice, false, "Optional nine-slice forged socket chrome applied to hotbar slots."),
+            new("hotbar_slot_active", NineSlice, false, "Optional nine-slice hover/active socket chrome applied to hovered or active hotbar slots."),
+            new("spellbook_background", new ReferenceKind("asset", "picture"), false, "Optional textured background surface image for the Spellbook drawer."),
+            new("inventory_background", new ReferenceKind("asset", "picture"), false, "Optional textured background surface image for the Inventory drawer."),
+            new("journal_background", new ReferenceKind("asset", "picture"), false, "Optional textured background surface image for the Journal / log panel."),
             new("spell_schools", new ListKind(new ObjectKind(
             [
                 new("id", new TextKind(), true, "School ID matching spell.school."),
                 new("name", new TextKind(), true, "Display label for the Spellbook school tab."),
                 new("color", new TextKind(), false, "Optional accent color (#rgb or #rrggbb) for the school tab and badges."),
                 new("icon", new ReferenceKind("asset", "picture"), false, "Optional school icon asset."),
-            ])), false, "Optional ordered spell school metadata (tab order, display names, accent colors, and icons) for the Spellbook UI."),
+                new("page", new ReferenceKind("asset", "picture"), false, "Optional per-school parchment/page backdrop image swapped into the Spellbook body when this school tab is active."),
+            ])), false, "Optional ordered spell school metadata (tab order, display names, accent colors, icons, and optional per-school page backdrops) for the Spellbook UI."),
             new("layout", new SkinLayoutFieldKind(new ObjectKind(SkinLayout.Parts.Select(part => new Field(
                 part.Name, new NumberKind(), false, $"{part.Description}; {part.Minimum} to {part.Maximum}, {part.Default} when left out."))
-                .Append(new Field("preset", new EnumKind(SkinLayout.Presets), false, "UI layout preset: \"classic\" (default Gold Box framed panels), \"full_viewport\" (full-screen 3D viewport with compact bottom FPS status bar and modal overlays), \"fps_bar\" (full-screen 3D viewport over a retro FPS bottom bar with live reactive leader portrait, big vital/track counters, and arms strip), or \"widescreen_bar\" (full-width upper viewport with a 3-zone bottom bar: left log/console, center horizontal party portraits over bottom_hotbar dock, right minimap/clock/controls)."))
+                .Append(new Field("preset", new EnumKind(SkinLayout.Presets), false, "UI layout preset: \"classic\" (default Gold Box framed panels), \"full_viewport\" (full-screen 3D viewport with compact bottom FPS status bar and modal overlays), \"fps_bar\" (full-screen 3D viewport over a retro FPS bottom bar with live reactive leader portrait, big vital/track counters, and arms strip), or \"widescreen_bar\" (full-bleed viewport behind bottom-anchored cutout HUD clusters: left log/console, center horizontal party portraits over hotbar, right minimap/clock/controls)."))
+                .Append(new Field("right_stack", new EnumKind(SkinLayout.RightStacks), false, "Right-column stack order in widescreen_bar: \"status_top\" (default: status above map+controls) or \"status_bottom\" (map+controls above status, pinning status flush along the bottom-right edge aligned with hotbar and log)."))
                 .ToList())), false,
-                "The panels' layout preset (\"classic\", \"full_viewport\", \"fps_bar\", or \"widescreen_bar\") or proportions object (with optional \"preset\"). Any proportions left out keep the Game's own; the player's own layout overrides them."),
+                "The panels' layout preset (\"classic\", \"full_viewport\", \"fps_bar\", or \"widescreen_bar\") or proportions object (with optional \"preset\" and \"right_stack\"). Any proportions left out keep the Game's own; the player's own layout overrides them."),
             new("sounds", SkinSoundsFieldKind, false, "Optional UI sound cues (click, menu_open, menu_close, buy, sell, page_turn, refuse) played on the UI audio bus while this skin is active."),
         ],
         """

@@ -1681,12 +1681,14 @@ internal static partial class SessionProjection
             foreach (JsonElement schoolEl in schoolsEl.EnumerateArray())
             {
                 Definition? schoolIcon = rules.TryReference(skin, $"$.spell_schools[{idx}].icon");
+                Definition? schoolPage = rules.TryReference(skin, $"$.spell_schools[{idx}].page");
                 spellSchools.Add((JsonNode)new JsonObject
                 {
                     ["id"] = schoolEl.GetProperty("id").GetString(),
                     ["name"] = schoolEl.GetProperty("name").GetString(),
                     ["color"] = schoolEl.TryGetProperty("color", out JsonElement colEl) && colEl.ValueKind == JsonValueKind.String ? colEl.GetString() : null,
                     ["iconPicture"] = schoolIcon is not null ? Picture(rules, schoolIcon, imageUrl) : null,
+                    ["pagePicture"] = schoolPage is not null ? Picture(rules, schoolPage, imageUrl) : null,
                 });
                 idx++;
             }
@@ -1710,13 +1712,26 @@ internal static partial class SessionProjection
             ["button"] = Nine("button"),
             ["hudChrome"] = Nine("hud_chrome"),
             ["hudBackdropOpacity"] = hudBackdropOpacity,
+            ["hudFlankLeft"] = Whole("hud_flank_left"),
+            ["hudFlankRight"] = Whole("hud_flank_right"),
+            ["hudCenterCap"] = Whole("hud_center_cap"),
+            ["hudDivider"] = Whole("hud_divider"),
+            ["portraitFrame"] = Whole("portrait_frame"),
+            ["portraitActiveFrame"] = Whole("portrait_active_frame"),
+            ["hotbarSlot"] = Nine("hotbar_slot"),
+            ["hotbarSlotActive"] = Nine("hotbar_slot_active"),
             ["minimapShape"] = minimapShape,
+            ["minimapBezel"] = Whole("minimap_bezel"),
+            ["spellbookBackground"] = Whole("spellbook_background"),
+            ["inventoryBackground"] = Whole("inventory_background"),
+            ["journalBackground"] = Whole("journal_background"),
             ["spellSchools"] = spellSchools,
             ["title"] = Whole("title"),
             ["reticle"] = Whole("reticle"),
             ["cursor"] = Whole("cursor"),
             ["marker"] = Whole("marker"),
             ["layoutPreset"] = SkinLayout.ResolvePreset(skin),
+            ["rightStack"] = SkinLayout.ResolveRightStack(skin),
             ["hasSounds"] = skin.Json.TryGetProperty("sounds", out _),
         };
     }
