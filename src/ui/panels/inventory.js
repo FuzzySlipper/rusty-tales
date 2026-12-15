@@ -1,4 +1,4 @@
-import { element, button, picture, trackText, formatBalances } from '../dom.js';
+import { element, button, picture, trackText, currencyName, formatBalances } from '../dom.js';
 
 /**
  * The inventory: covers the view with one party member's gear. On the left
@@ -322,7 +322,7 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
       element('div', { class: 'gb-inv-stat-list' },
         statRow('Weight', who.weight ?? 0),
         ...(balanceEntries.length
-          ? balanceEntries.map(([curr, amt]) => statRow(curr, amt))
+          ? balanceEntries.map(([curr, amt]) => statRow(currencyName(curr), amt))
           : [statRow('Funds', formatBalances(who.balances))])));
   };
 

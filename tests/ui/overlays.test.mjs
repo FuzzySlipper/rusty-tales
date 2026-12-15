@@ -328,7 +328,7 @@ test('#11768 / #11767 Inventory polishes stats labels and renders multi-slot Tet
         derived: [{ name: 'armor_class', value: 18 }],
         attributes: ['might 16', 'intellect 11'],
         weight: 20.1,
-        balances: { gold: 250 },
+        balances: { 'enroth-rules:gold': 250, 'enroth-rules:food': 12 },
         slots: [],
         worn: [],
       },
@@ -341,7 +341,8 @@ test('#11768 / #11767 Inventory polishes stats labels and renders multi-slot Tet
   assert.ok(statLabels.includes('Armor Class'), `Expected Title-Case 'Armor Class', got ${statLabels}`);
   assert.ok(statLabels.includes('Might'), `Expected Title-Case 'Might', got ${statLabels}`);
   assert.ok(statLabels.includes('Weight'), `Expected Title-Case 'Weight', got ${statLabels}`);
-  assert.ok(statLabels.includes('Gold'), `Expected Title-Case 'Gold', got ${statLabels}`);
+  assert.ok(statLabels.includes('Gold'), `Expected stripped Title-Case 'Gold', got ${statLabels}`);
+  assert.ok(statLabels.includes('Food'), `Expected stripped Title-Case 'Food', got ${statLabels}`);
 
   const coords = inv.node.findAll((n) => n.classList.contains('gb-cell-coord'));
   assert.equal(coords.length, 0, 'showCoords: false should omit .gb-cell-coord labels');
