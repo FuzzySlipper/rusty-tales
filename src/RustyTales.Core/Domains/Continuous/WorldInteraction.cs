@@ -176,8 +176,16 @@ public static class WorldInteraction
         }
         else
         {
+            string normArg = AreaObjects.NormalizeNoun(arg);
             WorldTargetSummary? match = acquirable.FirstOrDefault(c =>
-                c.Id.Equals(arg, StringComparison.OrdinalIgnoreCase) || c.Name.Equals(arg, StringComparison.OrdinalIgnoreCase));
+                    c.Id.Equals(arg, StringComparison.OrdinalIgnoreCase) || c.Name.Equals(arg, StringComparison.OrdinalIgnoreCase))
+                ?? (normArg.Length > 0
+                    ? acquirable.FirstOrDefault(c =>
+                        AreaObjects.NormalizeNoun(c.Id).Equals(normArg, StringComparison.OrdinalIgnoreCase)
+                        || AreaObjects.NormalizeNoun(c.Name).Equals(normArg, StringComparison.OrdinalIgnoreCase))
+                      ?? acquirable.FirstOrDefault(c =>
+                        AreaObjects.NormalizeNoun(c.Name).Contains(normArg, StringComparison.OrdinalIgnoreCase))
+                    : null);
             if (match is null)
             {
                 facts.Add(new RefusedFact($"'{arg}' is not currently acquirable in the reticle."));
@@ -532,6 +540,79 @@ public static class WorldInteraction
         }
     }
 
+    private static Candidate? MatchCandidate(
+        List<Candidate> all,
+        string targetToken,
+        SpatialVec3 eye,
+        double yaw,
+        double pitch,
+        ContinuousReticleConfig reticle,
+        ISpatialSession? session)
+    {
+        if (all.FirstOrDefault(c => c.Id.Equals(targetToken, StringComparison.OrdinalIgnoreCase)) is Candidate exactId)
+        {
+            return exactId;
+        }
+
+        if (all.FirstOrDefault(c => c.Name.Equals(targetToken, StringComparison.OrdinalIgnoreCase)) is Candidate exactName)
+        {
+            return exactName;
+        }
+
+        string stripped = AreaObjects.StripLeadingArticles(targetToken.Trim());
+        string normQuery = AreaObjects.NormalizeNoun(targetToken);
+        string normStripped = AreaObjects.NormalizeNoun(stripped);
+        if (normQuery.Length == 0 && normStripped.Length == 0)
+        {
+            return null;
+        }
+
+        Candidate? PickNearest(List<Candidate> matches)
+        {
+            if (matches.Count == 0)
+            {
+                return null;
+            }
+
+            if (matches.Count == 1)
+            {
+                return matches[0];
+            }
+
+            return matches
+                .Select(c => (Candidate: c, Summary: Measure(c, eye, yaw, pitch, reticle, session, focused: false)))
+                .OrderByDescending(e => e.Summary.InReach)
+                .ThenBy(e => e.Summary.Distance)
+                .ThenBy(e => e.Candidate.Id, StringComparer.Ordinal)
+                .First()
+                .Candidate;
+        }
+
+        // Exact normalized match (apostrophe- and punctuation-insensitive, with or without leading article).
+        List<Candidate> exactNorm = all.Where(c =>
+        {
+            string nId = AreaObjects.NormalizeNoun(c.Id);
+            string nName = AreaObjects.NormalizeNoun(c.Name);
+            string nStrippedName = AreaObjects.NormalizeNoun(AreaObjects.StripLeadingArticles(c.Name));
+            return (normQuery.Length > 0 && (nId.Equals(normQuery, StringComparison.OrdinalIgnoreCase)
+                    || nName.Equals(normQuery, StringComparison.OrdinalIgnoreCase)))
+                || (normStripped.Length > 0 && (nId.Equals(normStripped, StringComparison.OrdinalIgnoreCase)
+                    || nName.Equals(normStripped, StringComparison.OrdinalIgnoreCase)
+                    || nStrippedName.Equals(normStripped, StringComparison.OrdinalIgnoreCase)));
+        }).ToList();
+        if (PickNearest(exactNorm) is Candidate matchedExact)
+        {
+            return matchedExact;
+        }
+
+        // Substring normalized match (e.g. "knights blade" -> "The Knight's Blade", "bakers wife" -> "Baker's Wife").
+        string needle = normStripped.Length > 0 ? normStripped : normQuery;
+        List<Candidate> partial = all.Where(c =>
+            AreaObjects.NormalizeNoun(c.Name).Contains(needle, StringComparison.OrdinalIgnoreCase)
+            || AreaObjects.NormalizeNoun(c.Id).Contains(needle, StringComparison.OrdinalIgnoreCase)).ToList();
+        return PickNearest(partial);
+    }
+
     /// <summary>Executes <c>use</c>, <c>open</c>, <c>pick</c>, <c>disarm</c>, or <c>talk</c> against a 3D world target.</summary>
     public static void Execute(
         CampaignRunner runner,
@@ -562,8 +643,7 @@ public static class WorldInteraction
 
         if (!string.IsNullOrWhiteSpace(targetToken))
         {
-            target = all.FirstOrDefault(c => c.Id.Equals(targetToken, StringComparison.OrdinalIgnoreCase))
-                ?? all.FirstOrDefault(c => c.Name.Equals(targetToken, StringComparison.OrdinalIgnoreCase));
+            target = MatchCandidate(all, targetToken, eye, pose.Yaw, pose.Pitch, reticle, session);
             if (target is null)
             {
                 facts.Add(new RefusedFact($"there is no 3D target '{targetToken}' here."));

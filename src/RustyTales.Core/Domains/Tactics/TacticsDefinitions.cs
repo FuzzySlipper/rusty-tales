@@ -76,6 +76,7 @@ public static class TacticsTypes
             new("radius", new NumberKind(), false, "Body collision/hit radius in world units (default 0.5)."),
             new("height", new NumberKind(), false, "Body height in world units (default 1.8)."),
             new("corpse_ttl_ms", new IntegerKind(), false, "Optional corpse lifetime in ms when defeated (0 = instant spoils; overrides area default)."),
+            new("corpse", new BooleanKind(), false, "Whether a defeated body lingers on its final death frame as a corpse (default true). Set false for destructible props/hazards that disappear once their death animation finishes."),
             new("aggro_radius", new NumberKind(), false, "Optional world-unit radius within which attacking this body provokes nearby faction allies."),
             TacticsActionTypes.BodyActions,
             TacticsTargeting.BodyBlocks,
@@ -115,6 +116,7 @@ public static class TacticsTypes
                 new("label", new TextKind(), false, "Optional reticle action label when targeting this non-hostile body (defaults to \"Talk to <name>\")."),
                 new("reach", new NumberKind(), false, "Optional interaction reach override in world units (> 0; defaults to continuous.reticle.reach)."),
                 new("corpse_ttl_ms", new IntegerKind(), false, "Optional corpse lifetime override in ms when defeated."),
+                new("corpse", new BooleanKind(), false, "Optional override for whether this body lingers as a corpse after its death animation finishes (defaults to the body definition's corpse flag, else true)."),
                 new("actor", new TextKind(), false, "Optional named area actor ID represented by this tactical body; attacking or defeating it emits actor-aware world.fault facts."),
                 TacticsBehaviors.PlacementBehavior,
                 TacticsMembers.PlacementMembers,
@@ -236,7 +238,8 @@ public sealed record EncounterSpawner(
     IReadOnlyList<SpatialVec3>? Waypoints = null,
     IDefinition? InteractEvent = null,
     string? InteractLabel = null,
-    double? InteractReach = null);
+    double? InteractReach = null,
+    bool Corpse = true);
 
 /// <summary>Damage-triggered pain/stagger configuration on a tactical body.</summary>
 public sealed record BodyPainRule(
@@ -280,7 +283,8 @@ public sealed record BodyPlacement(
     IReadOnlyList<SpatialVec3>? Waypoints = null,
     IDefinition? InteractEvent = null,
     string? InteractLabel = null,
-    double? InteractReach = null)
+    double? InteractReach = null,
+    bool Corpse = true)
 {
     /// <summary>The members a body that isn't the party names; none for the party body and for a body that acts as itself.</summary>
     public IReadOnlyList<MemberPlacement> Members { get; } = Members ?? [];
@@ -397,7 +401,8 @@ public sealed class TacticsArea
             Waypoints: spawner.Waypoints,
             InteractEvent: spawner.InteractEvent,
             InteractLabel: spawner.InteractLabel,
-            InteractReach: spawner.InteractReach);
+            InteractReach: spawner.InteractReach,
+            Corpse: !body.Json.TryGetProperty("corpse", out JsonElement spCorpseEl) || spCorpseEl.GetBoolean());
     }
 
     /// <summary>The tactics for the area <paramref name="areaId"/> (qualified), or null.</summary>
@@ -437,6 +442,9 @@ public sealed class TacticsArea
                 : pos.HasValue ? ((int)Math.Floor(pos.Value.X), (int)Math.Floor(pos.Value.Y)) : null;
             int? bodyCorpse = body.Json.TryGetProperty("corpse_ttl_ms", out JsonElement bcEl) ? bcEl.GetInt32() : null;
             int? entryCorpse = entry.TryGetProperty("corpse_ttl_ms", out JsonElement ecEl) ? ecEl.GetInt32() : null;
+            bool keepCorpse = entry.TryGetProperty("corpse", out JsonElement entryKeepCorpse)
+                ? entryKeepCorpse.GetBoolean()
+                : !body.Json.TryGetProperty("corpse", out JsonElement bodyKeepCorpse) || bodyKeepCorpse.GetBoolean();
             BodyPainRule? pain = null;
             if (body.Json.TryGetProperty("pain", out JsonElement painEl) && painEl.ValueKind == JsonValueKind.Object)
             {
@@ -494,7 +502,8 @@ public sealed class TacticsArea
                 Waypoints: waypoints,
                 InteractEvent: interactEvent,
                 InteractLabel: interactLabel,
-                InteractReach: interactReach));
+                InteractReach: interactReach,
+                Corpse: keepCorpse));
             index++;
         }
 

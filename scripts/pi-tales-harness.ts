@@ -1000,6 +1000,21 @@ export default function talesHarness(pi: ExtensionAPI): void {
         };
       }
 
+      if (obs.position && obs.position.continuous === true) {
+        const stride = typeof obs.position.stepStride === "number" && obs.position.stepStride > 0
+          ? `${obs.position.stepStride.toFixed(1)}u`
+          : "world-scaled";
+        const msg =
+          `Cannot use grid-tile \`tales_walk_to\` in continuous 3D area '${obs.position.area ?? "current"}' ` +
+          `(each step moves ${stride}, not 1 grid tile). Use \`tales_play("goto ${targetX} ${targetY}")\` to walk directly to world coordinates, ` +
+          `or \`tales_play("move <dir> <dist>")\` / \`tales_move_steps\` for short manual steps.`;
+        return {
+          isError: true,
+          content: [{ type: "text", text: msg }],
+          details: { ok: false, reason: "continuous_area" },
+        };
+      }
+
       const maxPathSteps = delegateMode ? Math.max(1, delegateMaxSteps - delegateSteps) : 64;
       const traceBefore = captureTraceBefore(true);
       const planned = planFogSafePath(obs.terrainMap, obs.actors, targetX, targetY, {

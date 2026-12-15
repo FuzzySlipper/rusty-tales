@@ -75,6 +75,9 @@ public interface IFigure
     /// <summary>Whether it has the named animation (<c>idle</c>, <c>walk</c>, <c>attack</c>, <c>hit</c>, <c>die</c>, or any the asset names).</summary>
     bool HasAnimation(string animation);
 
+    /// <summary>Total playback duration in seconds of <paramref name="animation"/> when known (for example sprite sheet clips), else <see langword="null"/>.</summary>
+    float? AnimationDuration(string animation) => null;
+
     /// <summary>
     /// Plays the named animation, looping it unless <paramref name="loop"/> says
     /// otherwise or the asset declares it once-only. An animation it doesn't

@@ -136,6 +136,22 @@ public sealed class DirectionalStillsFigure : IFigure
 
     public bool HasAnimation(string animation) => _art.Animations.Contains(animation);
 
+    public float? AnimationDuration(string animation)
+    {
+        if (!_art.TryGetAnimation(animation, out SpritePlaybackFrame[] frames, out _) || frames.Length == 0)
+        {
+            return null;
+        }
+
+        double total = 0;
+        for (int i = 0; i < frames.Length; i++)
+        {
+            total += Math.Max(1e-4, frames[i].DurationSeconds);
+        }
+
+        return (float)total;
+    }
+
     public void Play(string animation, bool? loop = null)
     {
         if (!_art.TryGetAnimation(animation, out SpritePlaybackFrame[] frames, out bool defaultLoop) || frames.Length == 0)

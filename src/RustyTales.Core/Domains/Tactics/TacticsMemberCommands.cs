@@ -9,6 +9,8 @@ internal static partial class TacticsCommands
     {
         public override string Verb => "members";
 
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
+
         public override IReadOnlyList<string> Syntax => ["members"];
 
         public override string Description => "In a tactical area, lists each body's members (the party's and every other body's monsters) with their tracks and conditions and whether each is down, and the bodies defeated here.";

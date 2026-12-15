@@ -10,6 +10,7 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Rules;
 using RustyTales.Game.Presentation;
 using RustyTales.Kernel.Facts;
@@ -755,6 +756,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
         List<string> logBefore = [.. _session.Log];
         string? areaBeforeId = _session.Runner?.State.Area.QualifiedId;
         string? areaBeforeName = _session.Runner?.State.Area.Name;
+        Dictionary<(string Member, string Track), decimal> tracksBefore = SnapshotPartyTracks(_session.Runner);
         List<string> combatBefore = _session.Combat is CombatObservation combatSnap
             ? combatSnap.Facts.Select(fact => fact.Describe()).ToList()
             : [];
@@ -786,6 +788,10 @@ public sealed class TalesDebugModule : IDebugCommandModule
                 lines.Add($"Area transition: left {areaBeforeName} and entered {state.Area.Name} at [{state.X}, {state.Y}].");
             }
             lines.AddRange(DiffSuffix(logBefore, _session.Log));
+            if (FormatPartyDamageWarning(runner, tracksBefore) is string damageWarning)
+            {
+                lines.Add(damageWarning);
+            }
 
             IReadOnlyList<(int Number, string Label)> menu = runner.Choices.Options();
             if (menu.Count > 0)
@@ -813,6 +819,121 @@ public sealed class TalesDebugModule : IDebugCommandModule
         }
 
         return DebugCommandResult.Success(string.Join('\n', lines));
+    }
+
+    private static Dictionary<(string Member, string Track), decimal> SnapshotPartyTracks(CampaignRunner? runner)
+    {
+        Dictionary<(string Member, string Track), decimal> snapshot = [];
+        if (runner is null)
+        {
+            return snapshot;
+        }
+
+        foreach (Character member in runner.State.Party)
+        {
+            foreach ((string trackId, TrackValue track) in member.Tracks)
+            {
+                if (track.Current is decimal cur)
+                {
+                    snapshot[(member.Name, trackId)] = cur;
+                }
+            }
+        }
+
+        return snapshot;
+    }
+
+    private static string? FormatPartyDamageWarning(CampaignRunner runner, Dictionary<(string Member, string Track), decimal> before)
+    {
+        if (before.Count == 0)
+        {
+            return null;
+        }
+
+        static string Fmt(decimal value) => value.ToString("0.############", CultureInfo.InvariantCulture);
+
+        List<string> losses = [];
+        foreach (Character member in runner.State.Party)
+        {
+            foreach ((string trackId, TrackValue track) in member.Tracks)
+            {
+                if (!IsHealthTrack(runner.Rules, trackId) || track.Current is not decimal cur)
+                {
+                    continue;
+                }
+
+                if (before.TryGetValue((member.Name, trackId), out decimal prev) && cur < prev)
+                {
+                    decimal delta = prev - cur;
+                    string cap = track.Max is decimal max ? $"/{Fmt(max)}" : "";
+                    losses.Add($"{member.Name} -{Fmt(delta)} {trackId.ToUpperInvariant()} ({Fmt(cur)}{cap})");
+                }
+            }
+        }
+
+        if (losses.Count == 0)
+        {
+            return null;
+        }
+
+        List<string> hostiles = [];
+        if (TacticsArea.Find(runner.Rules, runner.State.Area.QualifiedId) is TacticsArea tacticsSetup
+            && runner.State.Domains.Find(TacticsDomain.Section) is TacticsState tacticsState
+            && tacticsState.Areas.TryGetValue(runner.State.Area.QualifiedId, out SortedDictionary<string, TacticalBody>? bodies))
+        {
+            string partyFaction = tacticsSetup.Party?.Faction ?? "party";
+            ContinuousPoseState? contPose = ContinuousWorldDomain.Find(runner.State.Domains) is { Active: true } cp && cp.Area == runner.State.Area ? cp : null;
+            foreach (TacticalBody body in bodies.Values)
+            {
+                BodyPlacement? placement = tacticsSetup.ResolvePlacement(body.Id, tacticsState);
+                if (placement is null || placement.Party || string.Equals(placement.Faction, partyFaction, StringComparison.Ordinal) || string.Equals(placement.Faction, "neutral", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (contPose is not null && body.HasWorldPose)
+                {
+                    double dx = body.WorldX!.Value - contPose.X;
+                    double dy = body.WorldY!.Value - contPose.Y;
+                    double dist = Math.Sqrt((dx * dx) + (dy * dy));
+                    if (dist <= 20.0)
+                    {
+                        hostiles.Add($"{placement.Name} ({Math.Round(dist)}u)");
+                    }
+                }
+                else
+                {
+                    int dist = Math.Abs(body.X - runner.State.X) + Math.Abs(body.Y - runner.State.Y);
+                    if (dist <= 4)
+                    {
+                        hostiles.Add($"{placement.Name} ({dist} tiles)");
+                    }
+                }
+            }
+        }
+
+        string suffix = hostiles.Count > 0 ? $" [Hostiles nearby: {string.Join(", ", hostiles.Take(4))}]" : "";
+        return $"Damage taken: {string.Join(", ", losses)}.{suffix}";
+    }
+
+    private static bool IsHealthTrack(RuleSet rules, string trackId)
+    {
+        if (string.Equals(trackId, "hp", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trackId, "health", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        foreach (Definition combat in rules.OfType(DefinitionTypes.Combat))
+        {
+            if (combat.Json.TryGetProperty("track", out JsonElement trackEl)
+                && string.Equals(trackEl.GetString(), trackId, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     [DebugCommand("tales.goto", Description = "Teleport to a named area, cell [x, y] and optional facing.")]

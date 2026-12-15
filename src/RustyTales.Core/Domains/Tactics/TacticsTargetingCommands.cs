@@ -17,6 +17,8 @@ internal static partial class TacticsCommands
     {
         public override string Verb => "targets";
 
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
+
         public override IReadOnlyList<string> Syntax => ["targets <action> [actor]"];
 
         public override string Description => "In a tactical area, lists the bodies an actor's action reaches now (how far ahead and to the side, and whether it sees each) and the one it would aim at.";
@@ -51,6 +53,8 @@ internal static partial class TacticsCommands
     private sealed class SightCommand : Command<(string? From, string To)>
     {
         public override string Verb => "sight";
+
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
 
         public override IReadOnlyList<string> Syntax => ["sight [from] <to>"];
 

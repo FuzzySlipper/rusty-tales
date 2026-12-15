@@ -1204,3 +1204,23 @@ test("formatPinnedLiveState surfaces #11750 floorItems, object/tile/party system
   assert.match(pinned, /Floor Items: Water Flask\(water_flask \[4,2\] here; use take\) \| Full Water Bucket\(water_bucket \[1,5\]\)/);
   assert.match(pinned, /Conditions: Warden:Choking \| \[4,1\]:Burning/);
 });
+
+test("runMoveStepLoop stops immediately on inline on-map Damage taken even if stopOnHazard is false", () => {
+  const outputs = [
+    "Play: enroth [10, 10] east",
+    "Play: enroth [11, 10] east\nDamage taken: Roderick -6 HP (24/30). [Hostiles nearby: Goblin (3u)]",
+    "Play: enroth [12, 10] east",
+  ];
+  let idx = 0;
+  const outcome = runMoveStepLoop(
+    ["east", "east", "east"],
+    "enroth",
+    "play",
+    () => ({ ok: true, output: outputs[idx++] }),
+    undefined,
+    { stopOnHazard: false },
+  );
+  assert.equal(outcome.completed, 2);
+  assert.equal(outcome.stoppedReason, "hazard_damage");
+  assert.equal(outcome.lastParsed?.hazardDamage, true);
+});

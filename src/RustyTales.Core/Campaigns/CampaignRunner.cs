@@ -395,7 +395,7 @@ public sealed partial class CampaignRunner
                 continue;
             }
 
-            if (c is '"' or '\'')
+            if (c == '"' || (c == '\'' && !hasToken && command.IndexOf('\'', i + 1) >= 0))
             {
                 quote = c;
                 hasToken = true;

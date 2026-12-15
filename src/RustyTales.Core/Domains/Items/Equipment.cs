@@ -38,7 +38,7 @@ public sealed class Equipment(CampaignRunner runner)
     /// </summary>
     private sealed record WornPlace(int Member, Character Character, Definition? Slot, int Position, string Label) : ItemPlace(Label);
 
-    /// <summary>Moves one existing carried copy from the member's pack (by item ID or pack cell) to whichever slot takes it.</summary>
+    /// <summary>Moves one existing carried copy from the member's pack (by item ID, display name, or pack cell) to whichever slot takes it.</summary>
     internal void Equip(int member, string itemOrPlace, List<PlayFact> facts)
     {
         if (!TryPartyMember(member, "equip", out Character character, facts))
@@ -50,7 +50,7 @@ public sealed class Equipment(CampaignRunner runner)
         int cell;
         CellPlace source;
         ItemCopy copy;
-        if (Rules.Find(DefinitionTypes.Item, itemOrPlace, out string? problem) is Definition item)
+        if (Rules.Find(DefinitionTypes.Item, itemOrPlace, out _) is Definition item)
         {
             cell = pack.IndexOf(item);
             if (cell < 0)
@@ -67,11 +67,16 @@ public sealed class Equipment(CampaignRunner runner)
             source = resolvedSource!;
             copy = resolvedCopy!;
         }
+        else if (facts.Count == 0 && TryMatchCarriedItem(character, pack, itemOrPlace, facts, out CellPlace? matchedSource, out ItemCopy? matchedCopy))
+        {
+            source = matchedSource!;
+            copy = matchedCopy!;
+        }
         else
         {
             if (facts.Count == 0)
             {
-                facts.Add(new RefusedFact($"{problem ?? $"There is no item '{itemOrPlace}'."} {CarriedGuidance(character)}"));
+                facts.Add(new RefusedFact($"There is no item '{itemOrPlace}' in {PackLabel(character)}. {CarriedGuidance(character)}"));
             }
 
             return;
@@ -86,7 +91,7 @@ public sealed class Equipment(CampaignRunner runner)
         Move(source, new WornPlace(member, character, null, -1, character.Name), copy, facts);
     }
 
-    /// <summary>Moves one existing equipped copy (by item ID or slot/worn place) to the first free space of the member's pack.</summary>
+    /// <summary>Moves one existing equipped copy (by item ID, display name, or slot/worn place) to the first free space of the member's pack.</summary>
     internal void Unequip(int member, string itemOrSlot, List<PlayFact> facts)
     {
         if (!TryPartyMember(member, "unequip", out Character character, facts))
@@ -96,7 +101,7 @@ public sealed class Equipment(CampaignRunner runner)
 
         WornPlace from;
         ItemCopy copy;
-        if (Rules.Find(DefinitionTypes.Item, itemOrSlot, out string? problem) is Definition item)
+        if (Rules.Find(DefinitionTypes.Item, itemOrSlot, out _) is Definition item)
         {
             int index = character.Equipment.IndexOf(item);
             if (index < 0)
@@ -116,11 +121,16 @@ public sealed class Equipment(CampaignRunner runner)
             from = resolvedWorn!;
             copy = resolvedCopy!;
         }
+        else if (facts.Count == 0 && TryMatchEquippedItem(member, character, itemOrSlot, facts, out WornPlace? matchedWorn, out ItemCopy? matchedCopy))
+        {
+            from = matchedWorn!;
+            copy = matchedCopy!;
+        }
         else
         {
             if (facts.Count == 0)
             {
-                facts.Add(new RefusedFact($"{problem ?? $"There is no item '{itemOrSlot}'."} {EquippedGuidance(character)}"));
+                facts.Add(new RefusedFact($"There is no item '{itemOrSlot}' equipped on {character.Name}. {EquippedGuidance(character)}"));
             }
 
             return;
@@ -132,6 +142,128 @@ public sealed class Equipment(CampaignRunner runner)
         }
 
         Move(from, new CellPlace(runner.Packs.PackOf(State, character), null, PackLabel(character)), copy, facts);
+    }
+
+    private bool TryMatchCarriedItem(Character character, Pack pack, string query, List<PlayFact> facts, out CellPlace? source, out ItemCopy? copy)
+    {
+        source = null;
+        copy = null;
+        string norm = AreaObjects.NormalizeNoun(query);
+        if (norm.Length == 0)
+        {
+            return false;
+        }
+
+        List<(int Cell, ItemCopy Copy)> entries = [];
+        for (int i = 0; i < pack.Cells.Count; i++)
+        {
+            if (pack.CopyAt(i) is ItemCopy candidate)
+            {
+                entries.Add((i, candidate));
+            }
+        }
+
+        if (entries.Count == 0)
+        {
+            return false;
+        }
+
+        List<(int Cell, ItemCopy Copy)> matches = entries
+            .Where(e => string.Equals(AreaObjects.NormalizeNoun(e.Copy.DisplayName), norm, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(AreaObjects.NormalizeNoun(e.Copy.Item.Name), norm, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(AreaObjects.NormalizeNoun(e.Copy.Item.Id), norm, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (matches.Count == 0)
+        {
+            matches = entries
+                .Where(e => AreaObjects.NormalizeNoun(e.Copy.DisplayName).StartsWith(norm, StringComparison.OrdinalIgnoreCase)
+                    || AreaObjects.NormalizeNoun(e.Copy.Item.Name).StartsWith(norm, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+
+        if (matches.Count == 0)
+        {
+            matches = entries
+                .Where(e => AreaObjects.NormalizeNoun(e.Copy.DisplayName).Contains(norm, StringComparison.OrdinalIgnoreCase)
+                    || AreaObjects.NormalizeNoun(e.Copy.Item.Name).Contains(norm, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+
+        if (matches.Count == 0)
+        {
+            return false;
+        }
+
+        // Collapse duplicate copies of the exact same item definition so two Longswords aren't ambiguous.
+        List<string> distinctIds = matches.Select(m => m.Copy.Item.QualifiedId).Distinct(StringComparer.Ordinal).ToList();
+        if (distinctIds.Count > 1)
+        {
+            string choices = string.Join(", ", matches
+                .GroupBy(m => m.Copy.Item.QualifiedId, StringComparer.Ordinal)
+                .Select(g => $"{g.First().Copy.DisplayName} ({g.First().Copy.Item.Id})"));
+            facts.Add(new RefusedFact($"'{query}' matches multiple carried items in {PackLabel(character)}: {choices}."));
+            return false;
+        }
+
+        (int matchedCell, ItemCopy matchedCopy) = matches[0];
+        source = new CellPlace(pack, matchedCell, PackLabel(character));
+        copy = matchedCopy;
+        return true;
+    }
+
+    private bool TryMatchEquippedItem(int member, Character character, string query, List<PlayFact> facts, out WornPlace? worn, out ItemCopy? copy)
+    {
+        worn = null;
+        copy = null;
+        string norm = AreaObjects.NormalizeNoun(query);
+        if (norm.Length == 0 || character.Equipment.Count == 0)
+        {
+            return false;
+        }
+
+        List<(int Index, ItemCopy Copy)> entries = [];
+        for (int i = 0; i < character.Equipment.Count; i++)
+        {
+            entries.Add((i, character.Equipment.CopyAt(i)));
+        }
+
+        List<(int Index, ItemCopy Copy)> matches = entries
+            .Where(e => string.Equals(AreaObjects.NormalizeNoun(e.Copy.DisplayName), norm, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(AreaObjects.NormalizeNoun(e.Copy.Item.Name), norm, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(AreaObjects.NormalizeNoun(e.Copy.Item.Id), norm, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (matches.Count == 0)
+        {
+            matches = entries
+                .Where(e => AreaObjects.NormalizeNoun(e.Copy.DisplayName).Contains(norm, StringComparison.OrdinalIgnoreCase)
+                    || AreaObjects.NormalizeNoun(e.Copy.Item.Name).Contains(norm, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+
+        if (matches.Count == 0)
+        {
+            return false;
+        }
+
+        List<string> distinctIds = matches.Select(m => m.Copy.Item.QualifiedId).Distinct(StringComparer.Ordinal).ToList();
+        if (distinctIds.Count > 1)
+        {
+            string choices = string.Join(", ", matches
+                .GroupBy(m => m.Copy.Item.QualifiedId, StringComparer.Ordinal)
+                .Select(g => $"{g.First().Copy.DisplayName} ({g.First().Copy.Item.Id})"));
+            facts.Add(new RefusedFact($"'{query}' matches multiple equipped items on {character.Name}: {choices}."));
+            return false;
+        }
+
+        int index = matches[0].Index;
+        copy = matches[0].Copy;
+        SlotPlacement? placed = EquipmentSlots.Place(Rules, character.Equipment)[index];
+        worn = placed is null
+            ? new WornPlace(member, character, null, Unslotted(character).IndexOf(index), character.Name)
+            : new WornPlace(member, character, placed.Slot, placed.Position, $"{character.Name}'s {placed.Slot.Name}");
+        return true;
     }
 
     internal bool TryResolvePackSource(Character character, string target, string verb, List<PlayFact> facts, out CellPlace? source, out ItemCopy? copy)

@@ -44,12 +44,12 @@ public sealed class EquipmentDomain : ITalesDomain
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string Item) payload)
         {
             payload = default;
-            if (words.Count != 3 || !CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, words[1], out int member))
+            if (words.Count < 3 || !CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, words[1], out int member))
             {
                 return false;
             }
 
-            payload = (member, words[2]);
+            payload = (member, words.Count == 3 ? words[2] : string.Join(" ", words.Skip(2)));
             return true;
         }
 

@@ -133,6 +133,7 @@ export function parsePlayOutput(rawText: string): ParsedPlayOutput {
       ended = true;
     }
     if (
+      /^Damage taken:/i.test(trimmed) ||
       /\b(takes?\s+\d+\s+(?:hp\s+)?damage|loses?\s+\d+\s+hp|suffers?\s+\d+\s+damage|triggered?\s+a\s+trap|steps?\s+on\s+a\s+trap|falls?\s+into\s+a\s+pit|burned\s+by|scorched\s+by|poisoned\s+by)\b/i.test(
         trimmed,
       )
@@ -224,7 +225,8 @@ export function runMoveStepLoop(
       break;
     }
 
-    if (stopOnHazard && parsed.hazardDamage) {
+    const isCombatDamage = parsed.lines.some((line) => /^Damage taken:/i.test(line.trim()));
+    if (isCombatDamage || (stopOnHazard && parsed.hazardDamage)) {
       stoppedReason = "hazard_damage";
       break;
     }

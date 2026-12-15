@@ -80,7 +80,26 @@ public sealed class BillboardFigure : IFigure
 
     public SpriteArt Art => _art;
 
+    /// <summary>The currently active animation name, or null when none has been started.</summary>
+    public string? ActiveAnimation => _animation;
+
     public bool HasAnimation(string animation) => _art.Animations.Contains(animation);
+
+    public float? AnimationDuration(string animation)
+    {
+        if (!_art.TryGetAnimation(animation, out SpritePlaybackFrame[] frames, out _) || frames.Length == 0)
+        {
+            return null;
+        }
+
+        double total = 0;
+        for (int i = 0; i < frames.Length; i++)
+        {
+            total += Math.Max(1e-4, frames[i].DurationSeconds);
+        }
+
+        return (float)total;
+    }
 
     public void Play(string animation, bool? loop = null)
     {

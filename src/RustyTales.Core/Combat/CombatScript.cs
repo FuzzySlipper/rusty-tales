@@ -66,8 +66,9 @@ public static class CombatScript
         System.Text.StringBuilder word = new();
         char quote = '\0';
         bool escaped = false;
-        foreach (char character in text)
+        for (int i = 0; i < text.Length; i++)
         {
+            char character = text[i];
             if (escaped)
             {
                 word.Append(character);
@@ -95,7 +96,11 @@ public static class CombatScript
                 continue;
             }
 
-            if (character is '\'' or '"')
+            if (character == '"')
+            {
+                quote = character;
+            }
+            else if (character == '\'' && word.Length == 0 && text.IndexOf('\'', i + 1) >= 0)
             {
                 quote = character;
             }

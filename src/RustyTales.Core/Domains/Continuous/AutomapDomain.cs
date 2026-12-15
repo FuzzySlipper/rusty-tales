@@ -855,6 +855,8 @@ public sealed class AutomapDomain : ITalesDomain
     {
         public override string Verb => verb;
 
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
+
         public override IReadOnlyList<string> Syntax => [verb];
 
         public override string Description => "Shows the continuous/3D automap: explored cells, party pose arrow, landmarks, and live detected markers.";

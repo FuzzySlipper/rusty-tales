@@ -9,6 +9,8 @@ internal static partial class TacticsCommands
     {
         public override string Verb => "behaviors";
 
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
+
         public override IReadOnlyList<string> Syntax => ["behaviors"];
 
         public override string Description => "In a tactical area, lists each body that acts on its own: its behavior's state and since when, the foe it is after, and where and when it last saw one.";

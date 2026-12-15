@@ -228,6 +228,7 @@ internal static partial class SessionProjection
                 positionObj["grounded"] = contPose.Grounded;
                 positionObj["flying"] = contPose.Flying;
                 positionObj["surface"] = contPose.SurfaceId;
+                positionObj["stepStride"] = ContinuousAreaConfig.ResolveStepStride(state.Area, state.Campaign);
             }
 
             projection["position"] = positionObj;
@@ -419,25 +420,57 @@ internal static partial class SessionProjection
                     member.Conditions.Any(condition => playRules.HasTag(condition, "radar"))
                     || member.Equipment.Any(item => playRules.HasTag(item, "radar")));
                 string partyFaction = tacticsSetup.Party?.Faction ?? "party";
+                ContinuousPoseState? activeContPose = ContinuousWorldDomain.Find(state.Domains) is { Active: true } cp && cp.Area == state.Area
+                    ? cp
+                    : null;
                 foreach (TacticalBody body in tacticalBodies.Values)
                 {
-                    BodyPlacement? placement = tacticsSetup.Placement(body.Id);
+                    BodyPlacement? placement = tacticsSetup.ResolvePlacement(body.Id, tacticsState);
                     if (placement is null || placement.Party)
                     {
                         continue;
                     }
 
-                    bool normallyVisible = !runner.Grid.IsDarkAtParty()
-                        && runner.Lighting.IsCellVisible(body.X, body.Y, lighting)
-                        && mapVisibility.IsVisible(body.X, body.Y);
-                    bool radarVisible = hasRadar && (mapVisibility.IsVisible(body.X, body.Y) || mapVisibility.IsExplored(body.X, body.Y));
+                    bool normallyVisible;
+                    bool radarVisible;
+                    int distance;
+                    string? bearing;
+                    bool isAdjacent = false;
+                    if (activeContPose is not null && body.HasWorldPose)
+                    {
+                        double dx = body.WorldX!.Value - activeContPose.X;
+                        double dy = body.WorldY!.Value - activeContPose.Y;
+                        double dz = body.WorldZ!.Value - activeContPose.Z;
+                        double dist3d = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+                        normallyVisible = !runner.Grid.IsDarkAtParty() && dist3d <= 40.0;
+                        radarVisible = hasRadar && dist3d <= 80.0;
+                        distance = (int)Math.Round(dist3d);
+                        isAdjacent = dist3d <= (placement.InteractReach ?? 3.5);
+                        if (dist3d > 0.05)
+                        {
+                            double yawDeg = ContinuousAreaConfig.NormalizeYaw(Math.Atan2(dx, -dy) * (180.0 / Math.PI));
+                            bearing = Facings.Name(ContinuousAreaConfig.NearestFacing(yawDeg));
+                        }
+                        else
+                        {
+                            bearing = null;
+                        }
+                    }
+                    else
+                    {
+                        normallyVisible = !runner.Grid.IsDarkAtParty()
+                            && runner.Lighting.IsCellVisible(body.X, body.Y, lighting)
+                            && mapVisibility.IsVisible(body.X, body.Y);
+                        radarVisible = hasRadar && (mapVisibility.IsVisible(body.X, body.Y) || mapVisibility.IsExplored(body.X, body.Y));
+                        distance = Math.Abs(body.X - state.X) + Math.Abs(body.Y - state.Y);
+                        bearing = distance > 0 ? Facings.Name(runner.Grid.PrimaryDirectionTo(body.X, body.Y)) : null;
+                    }
+
                     if (!normallyVisible && !radarVisible)
                     {
                         continue;
                     }
 
-                    int distance = Math.Abs(body.X - state.X) + Math.Abs(body.Y - state.Y);
-                    string? bearing = distance > 0 ? Facings.Name(runner.Grid.PrimaryDirectionTo(body.X, body.Y)) : null;
                     string disposition = string.Equals(placement.Faction, partyFaction, StringComparison.Ordinal)
                         ? "friendly"
                         : string.Equals(placement.Faction, "neutral", StringComparison.Ordinal)
@@ -473,10 +506,11 @@ internal static partial class SessionProjection
                         ["x"] = body.X,
                         ["y"] = body.Y,
                         ["distance"] = distance,
-                        ["adjacent"] = false,
-                        ["direction"] = null,
+                        ["adjacent"] = isAdjacent,
+                        ["direction"] = isAdjacent ? bearing : null,
                         ["bearing"] = bearing,
-                        ["talkable"] = false,
+                        ["talkable"] = placement.InteractEvent is not null,
+                        ["hostile"] = disposition == "hostile",
                         ["tactical"] = true,
                         ["radar"] = !normallyVisible && radarVisible,
                         ["faction"] = placement.Faction,

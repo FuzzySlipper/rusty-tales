@@ -145,12 +145,25 @@ public sealed class TacticalFigures : IDisposable
                             drawn.MotionKey = null;
                             CancelBodyLunges(id);
                             drawn.Figure.Play(deathClip, loop: false);
+                            if (!drawn.KeepCorpse)
+                            {
+                                float clipSeconds = MathF.Max(0.1f, drawn.Figure.AnimationDuration(deathClip) ?? 0.8f);
+                                drawn.DespawnAtMs = nowMs + Math.Max(100L, (long)Math.Ceiling(clipSeconds * 1000f));
+                                drawn.DespawnRemaining = clipSeconds;
+                            }
+
                             continue;
                         }
                     }
                     else
                     {
-                        continue;
+                        bool despawnDue = !drawn.KeepCorpse
+                            && ((drawn.DespawnAtMs is long despawnAt && nowMs >= despawnAt)
+                                || (drawn.DespawnRemaining is <= 0f));
+                        if (!despawnDue)
+                        {
+                            continue;
+                        }
                     }
                 }
 
@@ -164,7 +177,7 @@ public sealed class TacticalFigures : IDisposable
         {
             if (setup.ResolvePlacement(body.Id, state) is BodyPlacement placement && !placement.Party && !_bodies.ContainsKey(body.Id))
             {
-                _bodies[body.Id] = new Drawn(Figure(scene, placement));
+                _bodies[body.Id] = new Drawn(Figure(scene, placement)) { KeepCorpse = placement.Corpse };
             }
         }
 
@@ -235,7 +248,7 @@ public sealed class TacticalFigures : IDisposable
                     Facings.TryParse(pushed.To.Facing, out Facing pushedFacing);
                     Party = new PartyMove(pushed.To.X, pushed.To.Y, pushedFacing, pushed.DurationMs / 1000f, Elapsed(nowMs, pushed.StartMs), $"{pushed.Motion}:{pushed.StartMs}");
                     break;
-                case BodyMotionFact motion when motion.Area == areaId && _bodies.TryGetValue(motion.Body, out Drawn? drawn):
+                case BodyMotionFact motion when motion.Area == areaId && _bodies.TryGetValue(motion.Body, out Drawn? drawn) && !drawn.Dead:
                     float seconds = motion.DurationMs / 1000f;
                     TweenEasing easing = motion.Motion switch
                     {
@@ -246,7 +259,7 @@ public sealed class TacticalFigures : IDisposable
                     _pending.Add(new Pending(drawn, PoseOf(motion.From), PoseOf(motion.To), seconds > 0f ? seconds : SettleSeconds, Elapsed(nowMs, motion.StartMs), easing, null));
                     drawn.MotionKey = $"{motion.Motion}:{motion.StartMs}";
                     break;
-                case BodyCancelledFact cancelled when cancelled.Area == areaId && _bodies.TryGetValue(cancelled.Body, out Drawn? drawn):
+                case BodyCancelledFact cancelled when cancelled.Area == areaId && _bodies.TryGetValue(cancelled.Body, out Drawn? drawn) && !drawn.Dead:
                     Pose at = PoseOf(cancelled.At);
                     _pending.Add(new Pending(drawn, at, at, SettleSeconds, 0f, TweenEasingKind.QuadOut, null));
                     drawn.MotionKey = null;
@@ -480,13 +493,41 @@ public sealed class TacticalFigures : IDisposable
         int playing = _fx.TransientCount;
         bool changed = _fx.Tick(worldSeconds, frames);
         changed |= AdvanceWalkHolds(worldSeconds);
+        bool despawned = AdvanceDespawns(worldSeconds);
         foreach (Drawn drawn in _bodies.Values)
         {
             changed |= drawn.Figure.Tick(frames);
         }
 
-        emit = _fx.TransientCount != playing;
+        emit = _fx.TransientCount != playing || despawned;
         return changed || emit;
+    }
+
+    private bool AdvanceDespawns(float worldSeconds)
+    {
+        if (worldSeconds <= 0f)
+        {
+            return false;
+        }
+
+        bool removed = false;
+        foreach ((string id, Drawn drawn) in _bodies.ToList())
+        {
+            if (drawn.Dead && !drawn.KeepCorpse && drawn.DespawnRemaining is float rem)
+            {
+                float next = MathF.Max(0f, rem - worldSeconds);
+                drawn.DespawnRemaining = next;
+                if (next <= 0f)
+                {
+                    drawn.Figure.Retire(_retired);
+                    _bodies.Remove(id);
+                    CancelBodyLunges(id);
+                    removed = true;
+                }
+            }
+        }
+
+        return removed;
     }
 
     internal bool AdvanceWalkHolds(float worldSeconds)
@@ -627,7 +668,7 @@ public sealed class TacticalFigures : IDisposable
         float seconds = phase.DurationMs / 1000f;
         float elapsed = Elapsed(nowMs, phase.StartMs);
         _bodies.TryGetValue(phase.Body, out Drawn? drawn);
-        if (drawn is not null)
+        if (drawn is not null && !drawn.Dead)
         {
             string local = phase.Action[(phase.Action.IndexOf(':') + 1)..];
             string clip = drawn.Figure.HasAnimation($"{local}.{phase.Phase}") ? $"{local}.{phase.Phase}"
@@ -674,7 +715,7 @@ public sealed class TacticalFigures : IDisposable
             _playSound(ctx.Set, sound);
         }
 
-        if (drawn is not null && beat.TryGetProperty("lunge", out JsonElement lungeEl) && lungeEl.GetDouble() > 0)
+        if (drawn is not null && !drawn.Dead && beat.TryGetProperty("lunge", out JsonElement lungeEl) && lungeEl.GetDouble() > 0)
         {
             _pending.Add(new Pending(drawn, default, default, MathF.Max(seconds, 0.2f), elapsed, TweenEasing.Linear, facing * (float)lungeEl.GetDouble(), (phase.Body, phase.Actor)));
         }
@@ -724,7 +765,7 @@ public sealed class TacticalFigures : IDisposable
             CancelLunges(lunges);
         }
 
-        if (_bodies.TryGetValue(body, out Drawn? drawn))
+        if (_bodies.TryGetValue(body, out Drawn? drawn) && !drawn.Dead)
         {
             drawn.Stand("idle");
         }
@@ -735,7 +776,7 @@ public sealed class TacticalFigures : IDisposable
     {
         _actorFx.Remove((body, actor));
         _lunges.Remove((body, actor));
-        if (_bodies.TryGetValue(body, out Drawn? drawn))
+        if (_bodies.TryGetValue(body, out Drawn? drawn) && !drawn.Dead)
         {
             drawn.Stand("idle");
         }
@@ -775,6 +816,11 @@ public sealed class TacticalFigures : IDisposable
 
         public void Stand(string animation)
         {
+            if (Dead)
+            {
+                return;
+            }
+
             if (Standing != animation)
             {
                 Standing = animation;
@@ -802,6 +848,15 @@ public sealed class TacticalFigures : IDisposable
 
         /// <summary>Whether this figure is playing/holding its death clip as a defeated corpse.</summary>
         public bool Dead { get; set; }
+
+        /// <summary>Whether this figure lingers on its final death frame after defeat (false for destructible props/hazards).</summary>
+        public bool KeepCorpse { get; set; } = true;
+
+        /// <summary>Simulation clock ms at which a non-corpse defeated figure retires once its death clip finishes.</summary>
+        public long? DespawnAtMs { get; set; }
+
+        /// <summary>Remaining world seconds before a non-corpse defeated figure retires.</summary>
+        public float? DespawnRemaining { get; set; }
 
         /// <summary>Clock ms until which a hit-triggered pain recoil clip holds before returning to idle/walk.</summary>
         public long PainUntilMs { get; set; }
