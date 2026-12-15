@@ -380,6 +380,7 @@ public static partial class DefinitionTypes
         new("mode", new EnumKind(["turn", "real_time", "stepped", "superhot"]), false, "\"turn\" (default: turn-based exploration), \"real_time\" (game time runs every frame), \"stepped\" (runs after each party command until free), or \"superhot\" (active-time mode: real-time clock runs only while the player moves, acts/animates, or holds pass_time, freezing while thinking)."),
         new("start_paused", new BooleanKind(), false, "In a real_time area: whether entering the area starts the clock paused (default false; resume with `resume` or Space)."),
         new("superhot", new BooleanKind(), false, "When true in a real_time area, starts with Superhot active-time mode enabled (toggleable at runtime via `superhot on|off|toggle`)."),
+        new("superhot_action_ms", new IntegerKind(), false, "In Superhot active-time mode: deterministic simulation milliseconds advanced by each discrete gameplay command (move, take, interact) that does not already schedule a timed duration or continuous hold (default 500; 0 disables discrete action ticks)."),
     ];
 
     internal static readonly ObjectKind AreaClockFieldKind = new(ClockModeFields);

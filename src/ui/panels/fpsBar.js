@@ -86,7 +86,7 @@ export function createFpsBar(ui, send) {
     if (realTime) {
       const paused = Boolean(view.clock?.paused);
       const superhot = Boolean(view.clock?.superhot);
-      const moving = Boolean(view.clock?.superhotActive);
+      const moving = view.clock?.advancing !== undefined ? Boolean(view.clock.advancing) : Boolean(view.clock?.superhotActive);
       if (paused) {
         clockBtn.textContent = '⏸ Paused';
         clockBtn.dataset.state = 'paused';

@@ -189,6 +189,8 @@ public sealed class InteractionDomain : ITalesDomain
     {
         public override string Verb => "topics";
 
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
+
         public override IReadOnlyList<string> Syntax => ["topics"];
 
         public override string Description => "Lists available topics in the current conversation and known campaign dialogue topics.";
@@ -209,6 +211,8 @@ public sealed class InteractionDomain : ITalesDomain
     private sealed class ByeCommand : Command<bool>
     {
         public override string Verb => "bye";
+
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
 
         public override IReadOnlyList<string> Syntax => ["bye"];
 
@@ -269,6 +273,8 @@ public sealed class InteractionDomain : ITalesDomain
     private sealed class LookAtCommand : Command<string>
     {
         public override string Verb => "look";
+
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
 
         public override IReadOnlyList<string> Syntax => ["look at <object>"];
 

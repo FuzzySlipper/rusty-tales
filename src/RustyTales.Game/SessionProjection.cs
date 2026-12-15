@@ -235,15 +235,19 @@ internal static partial class SessionProjection
             {
                 projection["terrainMap"] = null;
             }
+            ClockStatus clockStatus = runner.GetClockStatus(externalHold: session.OverlayOpen || session.InventoryMember is not null);
             projection["clock"] = new JsonObject
             {
-                ["mode"] = clock.Mode,
+                ["mode"] = clockStatus.Mode,
                 ["stepMs"] = state.Clock.StepMs,
                 ["step"] = state.Clock.Step,
                 ["elapsedMs"] = state.Clock.ElapsedMs,
-                ["paused"] = session.ClockPaused,
-                ["superhot"] = runner.SuperhotMode,
-                ["superhotActive"] = runner.IsSuperhotActive(),
+                ["paused"] = clockStatus.Paused,
+                ["superhot"] = clockStatus.Superhot,
+                ["superhotActive"] = clockStatus.Active,
+                ["superhotActionMs"] = clockStatus.SuperhotActionMs,
+                ["holding"] = clockStatus.Holding,
+                ["advancing"] = clockStatus.Advancing,
                 ["held"] = new JsonArray(runner.HeldInputs.Order(StringComparer.Ordinal).Select(input => (JsonNode)input).ToArray()),
             };
             string cameraControls = ContinuousAreaConfig.ResolveControls(state.Area, state.Campaign);

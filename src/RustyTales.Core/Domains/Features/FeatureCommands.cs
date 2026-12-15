@@ -225,6 +225,8 @@ internal static class FeatureCommands
     {
         public override string Verb => "map";
 
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
+
         public override IReadOnlyList<string> Syntax => ["map"];
 
         public override string Description => "Shows the party's map of the area: what it has explored and can see, or the terrain map in a tiled area.";

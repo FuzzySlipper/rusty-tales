@@ -37,6 +37,10 @@ public sealed class DomainRegistration
 
     public IReadOnlyList<ClockJumpHandler> ClockJumpHandlers => _clockJumpHandlers;
 
+    public IReadOnlyList<ClockActivityCheck> ClockActivityChecks => _clockActivityChecks;
+
+    public IReadOnlyList<ClockHoldCheck> ClockHoldChecks => _clockHoldChecks;
+
     public IReadOnlyList<ScriptRoot> ScriptRoots => _scriptRoots;
 
     public IReadOnlyList<ScriptFunction> ScriptFunctions => _scriptFunctions;
@@ -96,6 +100,10 @@ public sealed class DomainRegistration
 
     private readonly List<ClockJumpHandler> _clockJumpHandlers = [];
 
+    private readonly List<ClockActivityCheck> _clockActivityChecks = [];
+
+    private readonly List<ClockHoldCheck> _clockHoldChecks = [];
+
     private readonly List<ScriptRoot> _scriptRoots = [];
 
     private readonly List<ScriptFunction> _scriptFunctions = [];
@@ -147,6 +155,12 @@ public sealed class DomainRegistration
 
     /// <summary>An observer notified whenever the campaign clock jumps discretely (rest, wait, travel, training).</summary>
     public void ClockJump(ClockJumpHandler handler) => _clockJumpHandlers.Add(handler);
+
+    /// <summary>An active-time probe indicating when player motion/actions in this domain keep Superhot time advancing.</summary>
+    public void ClockActivity(ClockActivityCheck check) => _clockActivityChecks.Add(check);
+
+    /// <summary>A simulation clock hold probe indicating when this domain holds time (e.g. turn-based tactical pacing).</summary>
+    public void ClockHold(ClockHoldCheck check) => _clockHoldChecks.Add(check);
 
     public void ScriptRoot(ScriptRoot root) => _scriptRoots.Add(root);
 

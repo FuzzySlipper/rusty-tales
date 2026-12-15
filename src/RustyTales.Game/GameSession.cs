@@ -178,22 +178,16 @@ internal sealed class GameSession(ModuleLibrary library)
     public void ToggleClockPaused() => SetClockPaused(!ClockPaused);
 
     /// <summary>
-    /// Whether the Engine's gameplay time should hold: the player paused a
-    /// real-time area, Superhot active-time mode is waiting on player input/motion,
-    /// a menu, sheet or inventory covers it, or the campaign ended or is awaiting
-    /// player input on a modal prompt. World audio, tweens and particles then hold
-    /// with the simulation.
+    /// Whether the Engine's gameplay time should hold: determined solely by the
+    /// centralized campaign clock (<see cref="CampaignRunner.GetClockStatus"/>)
+    /// when play is in a real-time area (incorporating pause, Superhot active-time
+    /// gating, domain holds, campaign end, awaiting input, and presentation overlays).
+    /// World audio, tweens and particles then hold with the simulation.
     /// </summary>
     public bool HoldsWorld =>
         Screen == Screen.Play
         && Runner is CampaignRunner runner
-        && runner.EvaluateClock().IsRealTime
-        && (ClockPaused
-            || (runner.SuperhotMode && !runner.IsSuperhotActive())
-            || OverlayOpen
-            || InventoryMember is not null
-            || runner.State.Ended
-            || runner.IsAwaitingInput());
+        && runner.GetClockStatus(externalHold: OverlayOpen || InventoryMember is not null) is { IsRealTime: true, Holding: true };
 
     /// <summary>
     /// One Engine update's time and hosting, after its input: runs the clock on

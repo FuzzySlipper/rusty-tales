@@ -273,10 +273,12 @@ public sealed partial class CampaignRunner
         }
 
         _state.Commands++;
-        List<PlayFact> facts = WithDice(random, dice => Execute(command, dice));
+        bool commandCostTime = false;
+        List<PlayFact> facts = WithDice(random, dice => Execute(command, dice, out commandCostTime));
         if (!facts.Any(fact => fact is RefusedFact))
         {
             RunUntilPartyFree(random, facts);
+            AdvanceSuperhotDiscreteAction(commandCostTime, random, facts);
         }
 
         return facts;
@@ -423,9 +425,12 @@ public sealed partial class CampaignRunner
         return words.ToArray();
     }
 
+    private List<PlayFact> Execute(string command, DiceRoller dice) => Execute(command, dice, out _);
+
     /// <summary>One command. Unknown or impossible commands give a refused fact and change nothing.</summary>
-    private List<PlayFact> Execute(string command, DiceRoller dice)
+    private List<PlayFact> Execute(string command, DiceRoller dice, out bool costsTime)
     {
+        costsTime = false;
         List<PlayFact> facts = [];
         string[] words = SplitWords(command);
         string verb = words.Length == 0 ? "" : words[0].ToLowerInvariant();
@@ -516,13 +521,14 @@ public sealed partial class CampaignRunner
             verb = words[0].ToLowerInvariant();
         }
 
-        if (!_rules.Domains.TryRun(words, Context(dice, facts)))
+        if (!_rules.Domains.TryRun(words, Context(dice, facts), out bool domainCostsTime))
         {
             switch (verb)
             {
                 case "talk":
                     Actors.Talk(words.Length > 1 ? string.Join(" ", words[1..]) : null, dice, facts);
                     PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                    costsTime = true;
                     break;
                 case "journal" when words.Length == 1:
                     ShowJournal(facts);
@@ -535,6 +541,7 @@ public sealed partial class CampaignRunner
                     break;
                 case "act" when words.Length == 2:
                     Act(words[1], dice, facts);
+                    costsTime = true;
                     break;
                 case "leave" when words.Length == 1:
                     if (OpenGate() is CommandGate openGate)
@@ -570,6 +577,7 @@ public sealed partial class CampaignRunner
                 default:
                     if (words.Length == 1 && TryRunCampaignAction(words[0], dice, facts))
                     {
+                        costsTime = true;
                         break;
                     }
 
@@ -577,12 +585,14 @@ public sealed partial class CampaignRunner
                     {
                         facts.AddRange(systemicFacts);
                         PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                        costsTime = true;
                         break;
                     }
 
                     if (words.Length >= 2 && InteractionDomain.IsIn(_rules.Domains) && AreaObjects.TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
                     {
                         PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                        costsTime = verb != "look";
                         break;
                     }
 
@@ -595,6 +605,10 @@ public sealed partial class CampaignRunner
                     facts.Add(new RefusedFact($"'{command}' is not a command. Commands: {CommandListFor(_rules.Domains)}."));
                     break;
             }
+        }
+        else
+        {
+            costsTime = domainCostsTime;
         }
 
         if (!_state.Ended && !IsAwaitingInput() && _state.PendingEvents.Count > 0)

@@ -200,6 +200,8 @@ internal static partial class TacticsCommands
     {
         public override string Verb => "bodies";
 
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
+
         public override IReadOnlyList<string> Syntax => ["bodies"];
 
         public override string Description => "Lists the area's bodies: cell, facing, slots, and whether each is ready or in a motion until when.";
@@ -443,6 +445,8 @@ internal static partial class TacticsCommands
     private sealed class PacingCommand : Command<string>
     {
         public override string Verb => "pacing";
+
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
 
         public override IReadOnlyList<string> Syntax => ["pacing [turn|real_time|toggle|status]"];
 

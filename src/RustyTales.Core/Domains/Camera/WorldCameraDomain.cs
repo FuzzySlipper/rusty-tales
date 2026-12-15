@@ -798,6 +798,8 @@ public sealed class WorldCameraDomain : ITalesDomain
     {
         public override string Verb => "camera";
 
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
+
         public override IReadOnlyList<string> Syntax =>
         [
             "camera [status]",

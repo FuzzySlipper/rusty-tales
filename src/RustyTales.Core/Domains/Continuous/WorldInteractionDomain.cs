@@ -273,6 +273,8 @@ public sealed class WorldInteractionDomain : ITalesDomain
     {
         public override string Verb => "targets";
 
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
+
         public override IReadOnlyList<string> Syntax => ["targets", "targets world"];
 
         public override string Description => "In a continuous 3D area, lists world reticle targets (fixtures, doors, chests, secrets, corpses, NPCs) with distance, LOS, reach, and focus.";
@@ -300,6 +302,8 @@ public sealed class WorldInteractionDomain : ITalesDomain
     private sealed class FocusCommand : Command<string?>
     {
         public override string Verb => "focus";
+
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
 
         public override IReadOnlyList<string> Syntax => ["focus", "focus next", "focus prev", "focus <id>"];
 

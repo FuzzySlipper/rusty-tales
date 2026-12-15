@@ -191,8 +191,16 @@ public sealed class ScriptSet
     /// text it returns refuses the command with that reason. False when no
     /// script command has the verb.
     /// </summary>
-    public bool TryRunCommand(IReadOnlyList<string> words, DomainContext context)
+    public bool TryRunCommand(IReadOnlyList<string> words, DomainContext context) => TryRunCommand(words, context, out _);
+
+    /// <summary>
+    /// Runs a module script command, setting <paramref name="mutated"/> to <see langword="true"/>
+    /// only when the handler committed at least one state mutation, timer, or operation (so
+    /// pure <c>say(...)</c> inspection commands do not consume active time).
+    /// </summary>
+    public bool TryRunCommand(IReadOnlyList<string> words, DomainContext context, out bool mutated)
     {
+        mutated = false;
         string verb = words.Count == 0 ? "" : words[0].ToLowerInvariant();
         ModuleScriptsLoaded? module = _modules.FirstOrDefault(candidate => candidate.Commands.Contains(verb));
         if (module is null)
@@ -201,7 +209,7 @@ public sealed class ScriptSet
         }
 
         string? refusal = null;
-        Call(context, module, $"command {verb}", handlers => handlers.Commands[verb], (engine, handler, state) =>
+        mutated = Call(context, module, $"command {verb}", handlers => handlers.Commands[verb], (engine, handler, state) =>
         {
             JsArray said = new(engine, words.Select(word => (JsValue)new JsString(word)).ToArray());
             Freeze(engine, said);
@@ -216,6 +224,7 @@ public sealed class ScriptSet
         if (refusal is not null)
         {
             context.Emit(new RefusedFact(refusal));
+            mutated = false;
         }
 
         return true;
@@ -279,9 +288,9 @@ public sealed class ScriptSet
         }, readOnly);
     }
 
-    private void Call(DomainContext context, ModuleScriptsLoaded module, string call, Func<Handlers, JsValue> handlerOf, Func<Engine, JsValue, JsValue, bool> invoke, string? readOnly = null)
+    private bool Call(DomainContext context, ModuleScriptsLoaded module, string call, Func<Handlers, JsValue> handlerOf, Func<Engine, JsValue, JsValue, bool> invoke, string? readOnly = null)
     {
-        List<Action> effects = [];
+        List<(Action Apply, bool Mutates)> effects = [];
         bool commit;
         try
         {
@@ -299,21 +308,25 @@ public sealed class ScriptSet
         catch (Exception error) when (ScriptProgram.Describe(error) is string reason)
         {
             context.Emit(new ScriptFailedFact(module.Id, call, reason));
-            return;
+            return false;
         }
 
         if (!commit)
         {
-            return;
+            return false;
         }
 
-        foreach (Action effect in effects)
+        bool mutated = false;
+        foreach ((Action apply, bool mutates) in effects)
         {
-            effect();
+            mutated |= mutates;
+            apply();
         }
+
+        return mutated;
     }
 
-    private void InstallCall(Engine engine, DomainContext context, ModuleScriptsLoaded module, List<Action> effects)
+    private void InstallCall(Engine engine, DomainContext context, ModuleScriptsLoaded module, List<(Action Apply, bool Mutates)> effects)
     {
         ModuleScriptState state = context.State.Get(ScriptsSection.Instance).Of(module.Id);
         Function(engine, "set", 2, args =>
@@ -335,11 +348,11 @@ public sealed class ScriptSet
             }
 
             Value value = ScriptValues.FromScript(Arg(args, 1), startValue.Type, $"state field {field}");
-            effects.Add(() =>
+            effects.Add((() =>
             {
                 state.Fields[field] = value;
                 context.Emit(new ScriptStateFact(module.Id, field, value));
-            });
+            }, true));
             return JsValue.Undefined;
         });
         Function(engine, "after", 2, args =>
@@ -357,17 +370,17 @@ public sealed class ScriptSet
             }
 
             long at = context.NowMs + (long)ms;
-            effects.Add(() =>
+            effects.Add((() =>
             {
                 state.Timers.Add(new ScriptTimer(at, name));
                 context.Emit(new ScriptTimerSetFact(module.Id, name, at));
-            });
+            }, true));
             return JsValue.Undefined;
         });
         Function(engine, "say", 1, args =>
         {
             string text = Text(args, 0, "say's text");
-            effects.Add(() => context.Emit(new ScriptSaidFact(module.Id, text)));
+            effects.Add((() => context.Emit(new ScriptSaidFact(module.Id, text)), false));
             return JsValue.Undefined;
         });
         Function(engine, "op", 1, args =>
@@ -380,7 +393,7 @@ public sealed class ScriptSet
             ScriptOperation registered = _registry.ScriptOperations.FirstOrDefault(candidate => candidate.Shape.Name == name)
                 ?? throw new ScriptValueException($"op \"{name}\" isn't a registered operation; operations: {Names(_registry.ScriptOperations.Select(candidate => candidate.Shape.Name))}");
             JsonElement fields = document.RootElement.Clone();
-            effects.Add(() =>
+            effects.Add((() =>
             {
                 context.Emit(new ScriptOperationFact(module.Id, name, fields.GetRawText()));
                 try
@@ -395,7 +408,7 @@ public sealed class ScriptSet
                 {
                     context.Emit(new ScriptRefusedFact(module.Id, $"op {name}", refused.Message));
                 }
-            });
+            }, true));
             return JsValue.Undefined;
         });
         Function(engine, "roll", 1, args =>

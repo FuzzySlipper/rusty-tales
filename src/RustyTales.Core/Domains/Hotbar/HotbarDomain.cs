@@ -547,6 +547,9 @@ public sealed class HotbarDomain : ITalesDomain
     {
         public override string Verb => "hotbar";
 
+        public override bool CostsTime(IReadOnlyList<string> words) =>
+            words.Count >= 2 && (words[1].Equals("use", StringComparison.OrdinalIgnoreCase) || int.TryParse(words[1], out _));
+
         public override IReadOnlyList<string> Syntax =>
         [
             "hotbar <1-12>",

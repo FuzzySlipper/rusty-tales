@@ -17,13 +17,20 @@ namespace RustyTales.Core.Campaigns;
 /// on its own, the host advancing the clock) or <c>stepped</c> (the clock runs after each party
 /// command until the party's actors are free again). In the last two the tactics domain acts on the clock.
 /// </summary>
-public sealed record AreaClock(string Mode, bool StartPaused = false, bool StartSuperhot = false)
+public sealed record AreaClock(
+    string Mode,
+    bool StartPaused = false,
+    bool StartSuperhot = false,
+    int SuperhotActionMs = AreaClock.DefaultSuperhotActionMs)
 {
     public const string RealTime = "real_time";
 
     public const string Stepped = "stepped";
 
     public const string Superhot = "superhot";
+
+    /// <summary>Default active-time quantum (ms) advanced per discrete gameplay command under Superhot mode.</summary>
+    public const int DefaultSuperhotActionMs = 500;
 
     /// <summary>Whether this area defaults to Superhot active-time mode.</summary>
     public bool IsSuperhot => string.Equals(Mode, Superhot, StringComparison.Ordinal) || StartSuperhot;
@@ -36,6 +43,26 @@ public sealed record AreaClock(string Mode, bool StartPaused = false, bool Start
 
     /// <summary>Whether this area's time is the campaign clock's (real time, superhot, or stepped), where the tactics domain acts.</summary>
     public bool RunsClock => IsRealTime || IsStepped;
+}
+
+/// <summary>
+/// Centralized snapshot of the campaign clock's current gating and pacing state.
+/// Hosts, projections, and UI panels read this single authority instead of checking
+/// <c>Paused</c>, <c>SuperhotMode</c>, or domain-specific timers individually.
+/// </summary>
+public readonly record struct ClockStatus(
+    string Mode,
+    bool RunsClock,
+    bool IsRealTime,
+    bool IsStepped,
+    bool Paused,
+    bool Superhot,
+    bool Active,
+    bool Holding,
+    int SuperhotActionMs)
+{
+    /// <summary>Whether live frame ticks should currently advance the real-time simulation clock.</summary>
+    public bool Advancing => IsRealTime && !Holding;
 }
 
 public sealed partial class CampaignRunner
@@ -59,36 +86,84 @@ public sealed partial class CampaignRunner
     public bool SuperhotMode { get; set; }
 
     /// <summary>
-    /// When <see cref="SuperhotMode"/> is enabled, returns <see langword="true"/> only while the
-    /// player is actively moving, executing a timed action/motion/animation, airborne/jumping,
-    /// holding <c>pass_time</c>/<c>wait</c>, or inside an explicit <c>wait</c> command.
+    /// Evaluates the centralized clock status for the current area, incorporating
+    /// area mode, <see cref="Paused"/>, <see cref="SuperhotMode"/>, held inputs,
+    /// registered domain <see cref="ClockActivityCheck"/> and <see cref="ClockHoldCheck"/> probes,
+    /// campaign end / awaiting-input gates, and any host-level <paramref name="externalHold"/>
+    /// (such as a presentation-only modal overlay or open inventory).
     /// </summary>
-    public bool IsSuperhotActive()
+    public ClockStatus GetClockStatus(bool externalHold = false)
     {
-        if (!SuperhotMode || _inExplicitWait)
+        AreaClock clock = EvaluateClock(_state.Area);
+        bool hasActivity = _inExplicitWait || HasHeldClockInput() || AnyDomainClockActivity();
+        bool active = !SuperhotMode || hasActivity;
+        bool domainHolding = AnyDomainClockHold();
+        bool holding = !clock.RunsClock
+            || _state.Ended
+            || IsAwaitingInput()
+            || Paused
+            || externalHold
+            || domainHolding
+            || (SuperhotMode && !hasActivity);
+        return new ClockStatus(
+            clock.Mode,
+            clock.RunsClock,
+            clock.IsRealTime,
+            clock.IsStepped,
+            Paused,
+            SuperhotMode,
+            active,
+            holding,
+            clock.SuperhotActionMs);
+    }
+
+    /// <summary>Returns <see langword="true"/> when the centralized clock is currently holding simulation time.</summary>
+    public bool IsClockHolding(bool externalHold = false) => GetClockStatus(externalHold).Holding;
+
+    /// <summary>
+    /// When <see cref="SuperhotMode"/> is enabled, returns <see langword="true"/> only while the
+    /// centralized clock sees active player input, domain activity, or an explicit wait/action pulse.
+    /// </summary>
+    public bool IsSuperhotActive() => GetClockStatus().Active;
+
+    private bool HasHeldClockInput() =>
+        _held.Contains("pass_time")
+        || _held.Contains("wait")
+        || _held.Any(h => !string.Equals(h, "sprint", StringComparison.Ordinal));
+
+    private bool AnyDomainClockActivity()
+    {
+        if (_rules.Domains.ClockActivityChecks.Count == 0)
         {
-            return true;
+            return false;
         }
 
-        if (_held.Contains("pass_time") || _held.Contains("wait"))
+        CampaignContext ctx = new(this, null, []);
+        foreach (ClockActivityCheck check in _rules.Domains.ClockActivityChecks)
         {
-            return true;
+            if (check.IsActive(ctx))
+            {
+                return true;
+            }
         }
 
-        if (_held.Any(h => !string.Equals(h, "sprint", StringComparison.Ordinal)))
+        return false;
+    }
+
+    private bool AnyDomainClockHold()
+    {
+        if (_rules.Domains.ClockHoldChecks.Count == 0)
         {
-            return true;
+            return false;
         }
 
-        if (Domains.Tactics.TacticsDomain.PartyBusyUntil(new CampaignContext(this, null, [])) is not null)
+        CampaignContext ctx = new(this, null, []);
+        foreach (ClockHoldCheck check in _rules.Domains.ClockHoldChecks)
         {
-            return true;
-        }
-
-        if (ContinuousWorldDomain.Find(_state.Domains) is { Active: true } cp
-            && (cp.PendingLeapScale is not null || (cp.StepsAdmitted > 0 && !cp.Grounded)))
-        {
-            return true;
+            if (check.IsHolding(ctx))
+            {
+                return true;
+            }
         }
 
         return false;
@@ -229,6 +304,7 @@ public sealed partial class CampaignRunner
         string mode = "turn";
         bool startPaused = false;
         bool startSuperhot = false;
+        int superhotActionMs = AreaClock.DefaultSuperhotActionMs;
         if (hasCampaign)
         {
             if (campClock.TryGetProperty("mode", out JsonElement campMode))
@@ -244,6 +320,11 @@ public sealed partial class CampaignRunner
             if (campClock.TryGetProperty("superhot", out JsonElement campSuperhot))
             {
                 startSuperhot = campSuperhot.GetBoolean();
+            }
+
+            if (campClock.TryGetProperty("superhot_action_ms", out JsonElement campActionMs) && campActionMs.GetInt32() >= 0)
+            {
+                superhotActionMs = campActionMs.GetInt32();
             }
         }
 
@@ -263,9 +344,14 @@ public sealed partial class CampaignRunner
             {
                 startSuperhot = areaSuperhot.GetBoolean();
             }
+
+            if (areaClock.TryGetProperty("superhot_action_ms", out JsonElement areaActionMs) && areaActionMs.GetInt32() >= 0)
+            {
+                superhotActionMs = areaActionMs.GetInt32();
+            }
         }
 
-        return new AreaClock(mode, startPaused, startSuperhot);
+        return new AreaClock(mode, startPaused, startSuperhot, superhotActionMs);
     }
 
     internal void ApplyAreaClockOnEnter()
@@ -302,12 +388,45 @@ public sealed partial class CampaignRunner
     /// <summary>True while turn-based pacing is explicitly advancing the clock to the next actor's turn.</summary>
     internal bool InPacingAdvance { get; set; }
 
-    private bool ClockBlocked() =>
-        _state.Ended
-        || IsAwaitingInput()
-        || !EvaluateClock(_state.Area).RunsClock
-        || (SuperhotMode && !IsSuperhotActive())
-        || (!InPacingAdvance && Domains.Tactics.TacticsPacing.IsHoldingClock(this));
+    private bool ClockBlocked() => IsClockHolding();
+
+    /// <summary>
+    /// Under Superhot active-time mode in a real-time area, advances the clock by one deterministic
+    /// action quantum (<see cref="AreaClock.SuperhotActionMs"/>) after an accepted discrete gameplay
+    /// command that did not already activate a continuous hold or domain busy window.
+    /// Non-mutating inspection commands (<paramref name="commandCostTime"/> = false) advance 0 ms.
+    /// </summary>
+    private void AdvanceSuperhotDiscreteAction(bool commandCostTime, ITalesRandom random, List<PlayFact> facts)
+    {
+        if (!commandCostTime || !SuperhotMode || Paused || _state.Ended || IsAwaitingInput())
+        {
+            return;
+        }
+
+        AreaClock clock = EvaluateClock(_state.Area);
+        if (!clock.IsRealTime || clock.SuperhotActionMs <= 0)
+        {
+            return;
+        }
+
+        // If a continuous hold or domain activity window (e.g. tactics PartyBusyUntil or a leap) is already
+        // driving active time, let live frame ticks advance through that window without double-ticking.
+        if (HasHeldClockInput() || AnyDomainClockActivity() || AnyDomainClockHold())
+        {
+            return;
+        }
+
+        bool prevExplicit = _inExplicitWait;
+        _inExplicitWait = true;
+        try
+        {
+            facts.AddRange(Advance(clock.SuperhotActionMs, random));
+        }
+        finally
+        {
+            _inExplicitWait = prevExplicit;
+        }
+    }
 
     /// <summary>Advances the campaign clock by <paramref name="deltaMs"/> while turn-based pacing steps between turns.</summary>
     internal void AdvanceClockForPacing(long deltaMs, ITalesRandom random, List<PlayFact> facts)

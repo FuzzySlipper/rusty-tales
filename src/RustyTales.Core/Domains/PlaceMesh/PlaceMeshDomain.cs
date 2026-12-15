@@ -1503,6 +1503,8 @@ public sealed class PlaceMeshDomain : ITalesDomain
     {
         public override string Verb => "place";
 
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
+
         public override IReadOnlyList<string> Syntax => ["place"];
 
         public override string Description => "Report doors, switches, lights, and trigger volumes in the current place_mesh area.";

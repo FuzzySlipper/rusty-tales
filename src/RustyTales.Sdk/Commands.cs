@@ -20,6 +20,13 @@ public interface ICommand
     string Description { get; }
 
     /// <summary>
+    /// Whether an accepted invocation of this command represents an in-world action that consumes
+    /// an active-time quantum under Superhot mode (default <see langword="true"/>; pure inspection
+    /// and UI-only commands such as <c>look</c>, <c>map</c>, or <c>verbs</c> return <see langword="false"/>).
+    /// </summary>
+    bool CostsTime(IReadOnlyList<string> words) => true;
+
+    /// <summary>
     /// Parses and runs the words if they are this command's syntax. Returns
     /// false, changing nothing, when they aren't, so the host goes on to its
     /// own commands; when they are, the command either refuses (a refused fact
@@ -36,6 +43,8 @@ public abstract class Command<TPayload> : ICommand
     public abstract IReadOnlyList<string> Syntax { get; }
 
     public abstract string Description { get; }
+
+    public virtual bool CostsTime(IReadOnlyList<string> words) => true;
 
     /// <summary>
     /// Parses the words (the verb is <c>words[0]</c>) into the payload; false

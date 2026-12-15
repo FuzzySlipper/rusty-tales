@@ -30,6 +30,8 @@ public sealed class DomainRegistry
             .SelectMany(phase => registrations.SelectMany(registration => registration.ClockSteps.Where(step => step.Phase == phase)))
             .ToList();
         ClockJumpHandlers = registrations.SelectMany(registration => registration.ClockJumpHandlers).ToList();
+        ClockActivityChecks = registrations.SelectMany(registration => registration.ClockActivityChecks).ToList();
+        ClockHoldChecks = registrations.SelectMany(registration => registration.ClockHoldChecks).ToList();
         ScriptRoots = registrations.SelectMany(registration => registration.ScriptRoots).ToList();
         ScriptFunctions = registrations.SelectMany(registration => registration.ScriptFunctions).ToList();
         ScriptQueries = registrations.SelectMany(registration => registration.ScriptQueries).ToList();
@@ -73,6 +75,12 @@ public sealed class DomainRegistry
 
     /// <summary>Every discrete clock-jump observer, in registration order.</summary>
     public IReadOnlyList<ClockJumpHandler> ClockJumpHandlers { get; }
+
+    /// <summary>Every domain active-time probe, in registration order.</summary>
+    public IReadOnlyList<ClockActivityCheck> ClockActivityChecks { get; }
+
+    /// <summary>Every domain clock-hold probe, in registration order.</summary>
+    public IReadOnlyList<ClockHoldCheck> ClockHoldChecks { get; }
 
     public IReadOnlyList<ScriptRoot> ScriptRoots { get; }
 
@@ -260,8 +268,17 @@ public sealed class DomainRegistry
     /// loaded module script command with their verb: true when one did (it ran
     /// or refused), false when none did and the host's own commands should take them.
     /// </summary>
-    public bool TryRun(IReadOnlyList<string> words, DomainContext context)
+    public bool TryRun(IReadOnlyList<string> words, DomainContext context) => TryRun(words, context, out _);
+
+    /// <summary>
+    /// Runs the first registered command whose syntax the words match, else the
+    /// loaded module script command with their verb. Sets <paramref name="costsTime"/>
+    /// to <see langword="false"/> for pure inspection/meta commands and non-mutating
+    /// script commands (e.g. read-only status printouts).
+    /// </summary>
+    public bool TryRun(IReadOnlyList<string> words, DomainContext context, out bool costsTime)
     {
+        costsTime = false;
         if (words.Count == 0)
         {
             return false;
@@ -272,11 +289,18 @@ public sealed class DomainRegistry
         {
             if (command.Verb == verb && command.TryRun(words, context))
             {
+                costsTime = command.CostsTime(words);
                 return true;
             }
         }
 
-        return context.Scripts?.TryRunCommand(words, context) == true;
+        if (context.Scripts is ScriptSet scripts && scripts.TryRunCommand(words, context, out bool mutated))
+        {
+            costsTime = mutated;
+            return true;
+        }
+
+        return false;
     }
 
     private static void Unique(List<DomainRegistration> registrations, Func<DomainRegistration, IEnumerable<string>> names, string what)

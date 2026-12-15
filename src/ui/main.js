@@ -650,6 +650,11 @@ export function mountProductUi(root, context) {
     const playingScreen = lastView?.screen === 'play' || lastView?.screen === 'combat';
     const busyInteraction = Boolean(lastView?.menu?.length || lastView?.ask || lastView?.prompt || lastView?.shop || lastView?.temple || lastView?.training || lastView?.tavern || lastView?.vault);
     if (!ev.ctrlKey && playingScreen && !busyInteraction && !isFpsControls()) {
+      if (ev.code === 'KeyP' && isRealTimeClock() && open === null && !overlay.hasModulePanel() && typeof lastView?.packs?.open !== 'number') {
+        ev.preventDefault();
+        send({ action: 'play', command: 'superhot toggle' });
+        return;
+      }
       if (ev.code === 'KeyB' && !overlay.hasModulePanel()) {
         ev.preventDefault();
         const activeIdx = Math.max(0, Number(lastView?.hotbar?.active_member ?? 1) - 1);

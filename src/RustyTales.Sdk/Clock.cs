@@ -59,3 +59,16 @@ public readonly record struct ClockJump(
 
 /// <summary>A domain's observer invoked whenever the campaign clock jumps discretely.</summary>
 public sealed record ClockJumpHandler(string Name, Action<DomainContext, ClockJump> Run);
+
+/// <summary>
+/// A domain's active-time probe for Superhot / active-time mode: returns <see langword="true"/>
+/// while the player has an active motion, leap, animation, or timed action in progress so the
+/// centralized clock keeps advancing until it completes.
+/// </summary>
+public sealed record ClockActivityCheck(string Name, Func<DomainContext, bool> IsActive);
+
+/// <summary>
+/// A domain's simulation-level clock hold probe: returns <see langword="true"/> when the domain
+/// itself holds simulation time (for example, turn-based tactical pacing waiting on player orders).
+/// </summary>
+public sealed record ClockHoldCheck(string Name, Func<DomainContext, bool> IsHolding);

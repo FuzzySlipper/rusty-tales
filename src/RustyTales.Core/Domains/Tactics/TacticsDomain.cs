@@ -176,6 +176,12 @@ public sealed class TacticsDomain : ITalesDomain
         domain.ClockStep(new ClockStep(ClockPhase.Ai, "tactics.routes", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.EndMs - tick.StepMs)?.WalkRoutes()));
         domain.ClockStep(new ClockStep(ClockPhase.Actions, "tactics.act", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.EndMs - tick.StepMs)?.Act(tick.EndMs)));
         domain.ClockStep(new ClockStep(ClockPhase.Movement, "tactics.move", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.EndMs - tick.StepMs)?.Move(tick.EndMs)));
+        domain.ClockActivity(new ClockActivityCheck("tactics.party_busy", context => PartyBusyUntil(CampaignContext.Of(context)) is not null));
+        domain.ClockHold(new ClockHoldCheck("tactics.pacing", context =>
+        {
+            CampaignRunner runner = CampaignContext.Of(context).Runner;
+            return !runner.InPacingAdvance && TacticsPacing.IsHoldingClock(runner);
+        }));
         domain.ClockJump(new ClockJumpHandler("tactics.jump", (context, jump) =>
         {
             CampaignContext campaign = CampaignContext.Of(context);

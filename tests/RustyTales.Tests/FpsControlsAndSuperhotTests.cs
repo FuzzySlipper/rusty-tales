@@ -160,6 +160,144 @@ public sealed class FpsControlsAndSuperhotTests
         });
     }
 
+    [Fact]
+    public void SuperhotDiscreteRealTimeGrid_AdvancesActionQuantumOnGameplayCommandsAndZeroOnInspectionOrIdle()
+    {
+        // Den #11751: Centralized ClockStatus + deterministic Superhot action quantum for discrete real-time grid areas.
+        using TempModules scratch = new();
+        scratch.Module("grid-sh-rules", "ruleset");
+        scratch.Write("grid-sh-rules/rules.json", """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "class", "id": "warden_class", "name": "Warden", "levels": [{ "xp": 0, "hp": "10" }] },
+              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "array", "array": [10], "default": true },
+              { "type": "item", "id": "flask", "name": "Water Flask", "kind": "gear", "cost": 1, "currency": "gold", "weight": 1 }
+            ]
+            """);
+
+        scratch.Module("grid-sh-art", "assets");
+        string campDir = scratch.Module(
+            "grid-sh",
+            "campaign",
+            requires: $"{TempModules.Require("grid-sh-rules", "*")}, {TempModules.Require("grid-sh-art", "*")}");
+        scratch.Write("grid-sh/campaign.json", """
+            [
+              {
+                "type": "npc",
+                "id": "warden",
+                "character": {
+                  "name": "Warden",
+                  "creation": "grid-sh-rules:std",
+                  "levels": [{ "class": "grid-sh-rules:warden_class", "gain": 10 }],
+                  "experience": 0,
+                  "attributes": { "str": 10 },
+                  "tracks": { "hp": { "current": 10, "max": 10 } },
+                  "balances": { "gold": 0 },
+                  "equipment": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "grid_sh",
+                "name": "Grid Superhot Test",
+                "clock": { "mode": "real_time", "superhot": true, "superhot_action_ms": 500, "step_ms": 100 },
+                "start": { "area": "room", "entry": "start" },
+                "party": { "min": 1, "max": 1 },
+                "starting_party": [ "warden" ]
+              },
+              {
+                "type": "area",
+                "id": "room",
+                "name": "Test Room",
+                "map": [
+                  "+--+--+--+",
+                  "|        |",
+                  "+--+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } },
+                "objects": [
+                  {
+                    "id": "lever",
+                    "name": "Wall Lever",
+                    "at": [1, 0],
+                    "verbs": [
+                      { "verb": "pull", "text": "You pull the wall lever." }
+                    ]
+                  }
+                ]
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.ToString())));
+
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 11);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+
+        // Drop a floor item at [1, 0] to test `take` advancing time.
+        Definition flask = rules.Find(DefinitionTypes.Item, "grid-sh-rules:flask", out _)!;
+        state.Features.FloorItems.Add(new FloorItem { Area = state.Area, X = 1, Y = 0, Copy = Core.Characters.ItemCopy.Default(flask), Count = 1 });
+
+        // 1. Centralized ClockStatus reflects superhot holding when idle.
+        ClockStatus idleStatus = runner.GetClockStatus();
+        Assert.True(idleStatus.IsRealTime);
+        Assert.True(idleStatus.Superhot);
+        Assert.False(idleStatus.Active);
+        Assert.True(idleStatus.Holding);
+        Assert.False(idleStatus.Advancing);
+        Assert.Equal(500, idleStatus.SuperhotActionMs);
+
+        // 2. Host Advance while idle/thinking advances 0 ms.
+        runner.Advance(2000, DeterministicRandom.Shared);
+        Assert.Equal(0L, state.Clock.ElapsedMs);
+
+        // 3. Pure inspection commands (`look`, `status`, `journal`) advance 0 ms.
+        runner.Execute("look", DeterministicRandom.Shared);
+        runner.Execute("status", DeterministicRandom.Shared);
+        runner.Execute("journal", DeterministicRandom.Shared);
+        Assert.Equal(0L, state.Clock.ElapsedMs);
+
+        // 4. Refused command (walking west into wall) advances 0 ms.
+        IReadOnlyList<PlayFact> bumped = runner.Execute("west", DeterministicRandom.Shared);
+        Assert.Contains(bumped, f => f is RefusedFact);
+        Assert.Equal(0L, state.Clock.ElapsedMs);
+
+        // 5. Discrete movement (`east`) advances exactly 500 ms (5 steps of 100 ms).
+        runner.Execute("east", DeterministicRandom.Shared);
+        Assert.Equal(500L, state.Clock.ElapsedMs);
+
+        // 6. Discrete item pickup (`take flask`) advances another 500 ms -> 1000 ms.
+        runner.Execute("take flask", DeterministicRandom.Shared);
+        Assert.Equal(1000L, state.Clock.ElapsedMs);
+
+        // 7. Discrete object interaction (`pull lever`) advances another 500 ms -> 1500 ms.
+        runner.Execute("pull lever", DeterministicRandom.Shared);
+        Assert.Equal(1500L, state.Clock.ElapsedMs);
+
+        // 8. Explicit `wait 300ms` advances 300 ms -> 1800 ms.
+        runner.Execute("wait 300ms", DeterministicRandom.Shared);
+        Assert.Equal(1800L, state.Clock.ElapsedMs);
+
+        // 9. Toggling superhot OFF releases hold cleanly; externalHold still holds via single authority.
+        runner.Execute("superhot off", DeterministicRandom.Shared);
+        Assert.False(runner.GetClockStatus().Holding);
+        Assert.True(runner.GetClockStatus().Advancing);
+        Assert.True(runner.GetClockStatus(externalHold: true).Holding);
+        Assert.False(runner.GetClockStatus(externalHold: true).Advancing);
+
+        // 10. `tales schema area` documents `superhot_action_ms`.
+        StringWriter schemaOut = new();
+        Assert.Equal(0, RustyTales.Cli.TalesCli.Run(["schema", "area"], schemaOut, Rules.RepositoryRoot));
+        Assert.Contains("superhot_action_ms", schemaOut.ToString(), StringComparison.Ordinal);
+    }
+
     private static string WriteFpsSuperhotFixture(TempModules scratch)
     {
         scratch.Module("fps-sh-rules", "ruleset");

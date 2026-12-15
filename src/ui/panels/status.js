@@ -67,7 +67,7 @@ export function createStatus(ui, send) {
     if (realTime) {
       const paused = Boolean(view.clock?.paused);
       const superhot = Boolean(view.clock?.superhot);
-      const active = Boolean(view.clock?.superhotActive);
+      const active = view.clock?.advancing !== undefined ? Boolean(view.clock.advancing) : Boolean(view.clock?.superhotActive);
       if (paused) {
         clockBtn.textContent = '⏸ Paused';
         clockBtn.dataset.state = 'paused';

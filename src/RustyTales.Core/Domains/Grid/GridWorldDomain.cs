@@ -103,6 +103,8 @@ public sealed class GridWorldDomain : ITalesDomain
     {
         public override string Verb => "look";
 
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
+
         public override IReadOnlyList<string> Syntax => ["look"];
 
         public override string Description => "Describes where the party stands: the area, its cell and facing, and what lies on each side.";
@@ -124,6 +126,8 @@ public sealed class GridWorldDomain : ITalesDomain
     private sealed class InspectCommand : Command<IReadOnlyList<string>>
     {
         public override string Verb => "inspect";
+
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
 
         public override IReadOnlyList<string> Syntax => ["inspect", "inspect <direction>", "inspect here", "inspect <x> <y>"];
 

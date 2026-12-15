@@ -495,6 +495,8 @@ public sealed class SystemicDomain : ITalesDomain
     {
         public override string Verb => "verbs";
 
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
+
         public override IReadOnlyList<string> Syntax => ["verbs <target>", "verbs <target> with <subject>"];
 
         public override string Description => "Lists all authored interaction verbs currently applicable to a target entity.";

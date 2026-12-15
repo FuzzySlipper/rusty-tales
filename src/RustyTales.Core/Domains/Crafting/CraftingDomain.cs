@@ -164,6 +164,8 @@ public sealed class CraftingDomain : ITalesDomain
     {
         public override string Verb => "recipes";
 
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
+
         public override IReadOnlyList<string> Syntax => ["recipes"];
 
         public override string Description => "Lists the recipes available now, and whether the party has their inputs.";

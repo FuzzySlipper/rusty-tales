@@ -167,6 +167,8 @@ public sealed class EquipmentDomain : ITalesDomain
     {
         public override string Verb => "contents";
 
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
+
         public override IReadOnlyList<string> Syntax => ["contents <container>"];
 
         public override string Description => "Lists the items, nested containers and weight inside a container.";

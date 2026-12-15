@@ -118,6 +118,9 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             RendererSubject.Area,
             "Draws a continuous 3D area's inline \"continuous.geometry\" (floor plane, solid boxes, sloped ramps) for fixtures and prototypes."));
         domain.ClockStep(new ClockStep(ClockPhase.Movement, "continuous.movement", RunClockStep));
+        domain.ClockActivity(new ClockActivityCheck("continuous.motion", context =>
+            Find(context.State) is { Active: true } cp
+            && (cp.PendingLeapScale is not null || (cp.StepsAdmitted > 0 && !cp.Grounded))));
 
         domain.Command(new MoveCommand());
         domain.Command(new TurnCommand());
@@ -691,6 +694,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
     {
         public override string Verb => "turn";
 
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
+
         public override IReadOnlyList<string> Syntax => ["turn <degrees>", "turn <left|right> [degrees]"];
 
         public override string Description => "Rotates continuous yaw by degrees (positive clockwise) or turns left/right.";
@@ -739,6 +744,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
     private sealed class PitchCommand : Command<(bool Reset, double Delta)>
     {
         public override string Verb => "pitch";
+
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
 
         public override IReadOnlyList<string> Syntax => ["pitch <degrees|level>", "pitch <up|down> [degrees]"];
 
@@ -1055,6 +1062,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
     {
         public override string Verb => "pose";
 
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
+
         public override IReadOnlyList<string> Syntax => ["pose"];
 
         public override string Description => "Reports the party's current continuous 3D position, yaw, pitch, grounded/flying state, and surface.";
@@ -1077,6 +1086,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
     private sealed class ContinuousLookCommand : Command<bool>
     {
         public override string Verb => "look";
+
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
 
         public override IReadOnlyList<string> Syntax => ["look"];
 
