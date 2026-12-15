@@ -507,6 +507,10 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
     lines.push(`Screen: ${screen}${ended ? " [ENDED]" : ""}`);
   }
 
+  if (ended && typeof obs.endedText === "string" && obs.endedText.trim()) {
+    lines.push(`Ending: ${obs.endedText.trim()}`);
+  }
+
   if (screen !== "combat" && Array.isArray(j?.party) && j.party.length > 0) {
     const members = j.party.map((m: any) => {
       const tracks = Array.isArray(m.tracks) ? m.tracks.join(", ") : "";
@@ -704,16 +708,59 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
     const objects = Array.isArray(obs.objects) ? obs.objects : [];
     if (objects.length > 0) {
       const parts = objects.map((o: any) => {
+        const condNames = Array.isArray(o.conditions)
+          ? o.conditions.map((c: any) => String(c?.name || c?.id || "").trim()).filter(Boolean)
+          : [];
+        const condTag = condNames.length > 0 ? ` [${condNames.join(", ")}]` : "";
         if (o.adjacent && Array.isArray(o.verbs) && o.verbs.length > 0) {
           const cmds = o.verbs
             .filter((v: any) => v.available !== false)
             .map((v: any) => v.command)
             .join(", ");
-          return `${o.name}(${o.id} [${o.x},${o.y}] adj; ${cmds || "look"})`;
+          return `${o.name}${condTag}(${o.id} [${o.x},${o.y}] adj; ${cmds || "look"})`;
         }
-        return `${o.name}(${o.id} [${o.x},${o.y}] d=${o.distance}${o.adjacent ? " adj" : ""})`;
+        return `${o.name}${condTag}(${o.id} [${o.x},${o.y}] d=${o.distance}${o.adjacent ? " adj" : ""})`;
       });
       lines.push(`Objects: ${parts.join(" | ")}`);
+    }
+
+    const floorItems = Array.isArray(obs.floorItems) ? obs.floorItems : [];
+    if (floorItems.length > 0) {
+      const itemParts = floorItems.slice(0, 16).map((fi: any) => {
+        const qty = typeof fi.count === "number" && fi.count > 1 ? ` x${fi.count}` : "";
+        const here = fi.atParty ? " here; use take" : "";
+        return `${fi.name || fi.itemId}${qty}(${fi.itemId} [${fi.x},${fi.y}]${here})`;
+      });
+      const more = floorItems.length > 16 ? ` (+${floorItems.length - 16} more)` : "";
+      lines.push(`Floor Items: ${itemParts.join(" | ")}${more}`);
+    }
+
+    if (obs.systemic && typeof obs.systemic === "object") {
+      const sysParts: string[] = [];
+      const sysParty = Array.isArray(obs.systemic.party) ? obs.systemic.party : [];
+      for (const m of sysParty) {
+        const conds = Array.isArray(m?.conditions)
+          ? m.conditions.map((c: any) => String(c?.name || c?.id || "").trim()).filter(Boolean)
+          : [];
+        if (conds.length > 0) {
+          sysParts.push(`${m.name || m.id || "Party"}:${conds.join(",")}`);
+        }
+      }
+      const sysTiles = Array.isArray(obs.systemic.tiles) ? obs.systemic.tiles : [];
+      for (const t of sysTiles.slice(0, 16)) {
+        const conds = Array.isArray(t?.conditions)
+          ? t.conditions.map((c: any) => String(c?.name || c?.id || "").trim()).filter(Boolean)
+          : [];
+        if (conds.length > 0) {
+          sysParts.push(`[${t.x},${t.y}]:${conds.join(",")}`);
+        }
+      }
+      if (sysTiles.length > 16) {
+        sysParts.push(`(+${sysTiles.length - 16} more tiles)`);
+      }
+      if (sysParts.length > 0) {
+        lines.push(`Conditions: ${sysParts.join(" | ")}`);
+      }
     }
 
     if (Array.isArray(obs.menu) && obs.menu.length > 0) {

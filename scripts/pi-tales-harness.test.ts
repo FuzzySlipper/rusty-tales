@@ -1171,3 +1171,36 @@ test("formatPinnedLiveState and planFogSafePath support large windowed terrainMa
   assert.deepEqual(res.targetReached, { x: 304, y: 354 });
   assert.deepEqual(res.directions, ["south", "east"]);
 });
+
+test("formatPinnedLiveState surfaces #11750 floorItems, object/tile/party systemic conditions, and endedText", () => {
+  const pinned = formatPinnedLiveState({
+    screen: "play",
+    ended: true,
+    endedText: "House saved! All fires extinguished.",
+    position: { name: "The Widow's House", x: 4, y: 2, facing: "north" },
+    objects: [
+      {
+        id: "curtain",
+        name: "Heavy Curtain",
+        x: 4,
+        y: 1,
+        distance: 1,
+        adjacent: true,
+        conditions: [{ id: "fire-rules:burning", name: "Burning" }],
+        verbs: [{ command: "pour water_flask on curtain", available: true }],
+      },
+    ],
+    floorItems: [
+      { x: 4, y: 2, itemId: "water_flask", name: "Water Flask", count: 1, atParty: true },
+      { x: 1, y: 5, itemId: "water_bucket", name: "Full Water Bucket", count: 1, atParty: false },
+    ],
+    systemic: {
+      tiles: [{ x: 4, y: 1, conditions: [{ id: "fire-rules:burning", name: "Burning" }] }],
+      party: [{ name: "Warden", conditions: [{ id: "fire-rules:choking", name: "Choking" }] }],
+    },
+  })!;
+  assert.match(pinned, /Ending: House saved! All fires extinguished\./);
+  assert.match(pinned, /Heavy Curtain \[Burning\]\(curtain \[4,1\] adj; pour water_flask on curtain\)/);
+  assert.match(pinned, /Floor Items: Water Flask\(water_flask \[4,2\] here; use take\) \| Full Water Bucket\(water_bucket \[1,5\]\)/);
+  assert.match(pinned, /Conditions: Warden:Choking \| \[4,1\]:Burning/);
+});
