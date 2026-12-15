@@ -8,6 +8,7 @@ import {
   buildCrystallizedRule,
   classifyBlastRadius,
   findMatchingAuthoredRule,
+  formatModelBUserPrompt,
   scanModuleVocabulary,
   validateModelBOutput,
 } from "./interaction-coverage-core.ts";
@@ -49,6 +50,18 @@ test("scanModuleVocabulary loads Silent Mill closed vocabulary and matches autho
     targetCond: "hot",
   });
   assert.equal(unauthored, null);
+
+  // Prompt includes 0-hop TARGET_MATERIAL_REACTIONS cue when target tags match declared materials
+  const prompt = formatModelBUserPrompt(vocab, {
+    moduleId: "ultima-systemic-demo",
+    verb: "use",
+    subjectId: "flint",
+    subjectCond: null,
+    targetId: "forge",
+    targetKind: "object",
+    targetCond: null,
+  });
+  assert.ok(prompt.includes("TARGET_MATERIAL_REACTIONS:") || vocab.materials.length === 0);
 });
 
 test("validateModelBOutput enforces strict closed vocabulary and classifies blast radius", () => {

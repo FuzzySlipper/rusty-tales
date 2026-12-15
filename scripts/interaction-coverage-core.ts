@@ -689,6 +689,21 @@ export function formatClosedVocabularyBlock(vocab: ModuleVocabulary): string {
   return lines.join("\n");
 }
 
+export function formatEntityMaterialReactions(vocab: ModuleVocabulary, entity: VocabEntity | null): string | null {
+  if (!entity || !entity.tags.length || !vocab.materials.length) return null;
+  const tagSet = new Set(entity.tags);
+  const matched = vocab.materials.filter((m) => tagSet.has(m.tag) && m.catches.length > 0);
+  if (matched.length === 0) return null;
+  return matched
+    .map((m) => {
+      const cs = m.catches
+        .map((c) => `${c.on}>=${c.at_least}->${c.becomes || c.transform_to || "effect"}`)
+        .join(",");
+      return `${m.tag}[${cs}]`;
+    })
+    .join(" | ");
+}
+
 export function formatModelBUserPrompt(vocab: ModuleVocabulary, tuple: InteractionTuple): string {
   const subj = findEntity(vocab, tuple.subjectId, "item");
   const targ = findEntity(vocab, tuple.targetId, tuple.targetKind);
@@ -700,6 +715,8 @@ export function formatModelBUserPrompt(vocab: ModuleVocabulary, tuple: Interacti
     lines.push(
       `SUBJECT: item ${subj.id} "${subj.name}" tags=[${subj.tags.join(",")}] cond=${tuple.subjectCond || "none"}${subj.description ? ` desc="${subj.description}"` : ""}`,
     );
+    const subjMat = formatEntityMaterialReactions(vocab, subj);
+    if (subjMat) lines.push(`SUBJECT_MATERIAL_REACTIONS: ${subjMat}`);
   } else {
     lines.push("SUBJECT: none (bare-handed / unary)");
   }
@@ -707,6 +724,8 @@ export function formatModelBUserPrompt(vocab: ModuleVocabulary, tuple: Interacti
     lines.push(
       `TARGET: ${targ.kind} ${targ.id} "${targ.name}" tags=[${targ.tags.join(",")}] cond=${tuple.targetCond || "none"}${targ.description ? ` desc="${targ.description}"` : ""}`,
     );
+    const targMat = formatEntityMaterialReactions(vocab, targ);
+    if (targMat) lines.push(`TARGET_MATERIAL_REACTIONS: ${targMat}`);
   } else {
     lines.push(`TARGET: ${tuple.targetKind} ${tuple.targetId} cond=${tuple.targetCond || "none"}`);
   }

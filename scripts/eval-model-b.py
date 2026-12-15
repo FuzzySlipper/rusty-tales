@@ -265,6 +265,8 @@ def main() -> None:
     classes = ["matched", "invalid", "missing_vocabulary"]
     mf1, per_cls = macro_f1(y_true, y_pred, classes)
     latencies.sort()
+    invalid_gold_n = sum(1 for t in y_true if t == "invalid")
+    invalid_to_matched_fp = confusion.get("invalid->matched", 0)
     report = {
         "label": args.label or args.model,
         "eval_file": str(args.eval),
@@ -274,6 +276,7 @@ def main() -> None:
         "matched_vocab_compliance_pct": round(100.0 * matched_pred_vocab_ok / max(1, matched_pred_n), 2) if matched_pred_n else 100.0,
         "class_acc_pct": round(100.0 * sum(1 for t, p in zip(y_true, y_pred) if t == p) / max(1, len(rows)), 2),
         "macro_f1": mf1,
+        "invalid_to_matched_fp_pct": round(100.0 * invalid_to_matched_fp / max(1, invalid_gold_n), 2),
         "per_class": per_cls,
         "matched_gold_n": matched_gold_n,
         "matched_op_overlap_pct": round(100.0 * op_overlap_hits / max(1, matched_gold_n), 2),

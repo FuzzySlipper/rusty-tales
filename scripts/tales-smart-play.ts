@@ -7,7 +7,7 @@
  *           -> `command`: executes translated Tales command(s) live
  *           -> `clarify`: prints concise player-facing clarification
  *           -> `unmapped_intent`: hands off to Tier 2 (Model B)
- *   Tier 2: Model B (`user.tales-model-b-v2-1.7b-Q8_0` via Lemonade/OpenAI HTTP)
+ *   Tier 2: Model B (`user.tales-model-b-v3-1.7b-Q8_0` via Lemonade/OpenAI HTTP)
  *           -> strictly validated against the active module's [CLOSED VOCABULARY]
  *           -> `matched`: logs proposal (+ blast_radius + crystallized rule) to Coverage DB,
  *                         optionally applies safe local `deliver_stimulus` live via `--apply-safe`
@@ -46,7 +46,7 @@ const DEFAULT_TALES_BIN =
   "/home/agent/dev/rusty-tales-playtest/src/RustyTales.Cli/bin/Debug/net10.0/tales";
 const DEFAULT_BASE_URL = process.env.TALES_ROUTER_URL || "http://192.168.1.24:13305/api/v1";
 const DEFAULT_PARSER_MODEL = process.env.TALES_PARSER_MODEL || "user.tales-parser-v2-1.7b-Q8_0";
-const DEFAULT_MODEL_B = process.env.TALES_MODEL_B || "user.tales-model-b-v2-1.7b-Q8_0";
+const DEFAULT_MODEL_B = process.env.TALES_MODEL_B || "user.tales-model-b-v3-1.7b-Q8_0";
 const DEFAULT_DB = ".runtime/interaction-coverage/live-router.sqlite";
 
 const OBSERVE_SECTIONS =
@@ -93,7 +93,7 @@ function parseArgs(argv: string[]): SmartPlayArgs {
           "  --seed <n>               Campaign seed (default: 1)",
           "  --base-url <url>         OpenAI/Lemonade base URL (default: http://192.168.1.24:13305/api/v1)",
           "  --parser-model <id>      Model A ID (default: user.tales-parser-v2-1.7b-Q8_0)",
-          "  --model-b <id>           Model B ID (default: user.tales-model-b-v2-1.7b-Q8_0)",
+          "  --model-b <id>           Model B ID (default: user.tales-model-b-v3-1.7b-Q8_0)",
           "  --vocab-dirs <d1,d2>     Module JSON dirs for Model B closed vocabulary",
           "  --module-id <id>         Module ID tag for Coverage DB logging (default: campaign)",
           "  --db <path>              SQLite Coverage DB path (default: .runtime/interaction-coverage/live-router.sqlite)",

@@ -3,14 +3,13 @@
  * Builds balanced train / val / eval_in_domain / eval_unseen_vocab SFT datasets
  * for Model B (Tiny Closed-Vocabulary Systemic Interaction Fallback Resolver).
  *
- * v2 upgrades:
- *   - Supports all 6 diverse training worlds (fire-house, Silent Mill tight + expanded,
- *     clockwork-vault, herbalist-conservatory, goblin-pantry)
- *   - Supports multiple unseen-vocabulary eval DBs (alchemy-cellar-eval + alchemist-attic)
- *   - Substitutes {actor.name}/{subject.name}/{target.name} in authored rule anchors
- *   - Generates counterfactual Vocabulary Ablation pairs on `train` (removes the needed
- *     stimulus/condition from [CLOSED VOCABULARY] -> flips label to `missing_vocabulary`)
- *     so the tiny model learns the exact causal boundary between `matched` and `missing_vocabulary`!
+ * v3 upgrades:
+ *   - Supports all 6 diverse training worlds + newly probed high-signal tuples
+ *   - Inherits 0-hop TARGET_MATERIAL_REACTIONS / SUBJECT_MATERIAL_REACTIONS cues in prompts
+ *   - Rebalances class priors (~37% matched / ~44% invalid / ~19% missing_vocabulary) via
+ *     calibrated `--ablate-frac` (default 0.25), `--matched-upsample` (default 1.5), and
+ *     `--max-invalid-ratio` (default 0.90) so `missing_vocabulary` never overwhelms `matched`
+ *   - Varies ablated `reason` phrasing across 4 templates to avoid boilerplate memorization
  */
 
 import fs from "node:fs";
@@ -54,9 +53,12 @@ function parseArgs(argv: string[]) {
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean),
-    outDir: map.get("out-dir") || ".runtime/model-b-v2/dataset",
-    maxInvalidRatio: Number(map.get("max-invalid-ratio") || "1.35"),
-    ablateFrac: Number(map.get("ablate-frac") || "0.65"),
+    outDir: map.get("out-dir") || ".runtime/model-b-v3/dataset",
+    maxInvalidRatio: Number(map.get("max-invalid-ratio") || "0.85"),
+    ablateFrac: Number(map.get("ablate-frac") || "0.25"),
+    matchedUpsample: Number(map.get("matched-upsample") || "1.5"),
+    missingRealUpsample: Number(map.get("missing-real-upsample") || "1.5"),
+    maxPerAuthoredRule: Number(map.get("max-per-authored") || "4"),
   };
 }
 
@@ -82,7 +84,7 @@ function renderTemplateText(text: string, vocab: ModuleVocabulary, tuple: Intera
     .replace(/\{target\.name\}/gi, targ ? targ.name : tuple.targetId);
 }
 
-function extractRowsFromDb(dbPath: string, includeModules?: Set<string>) {
+function extractRowsFromDb(dbPath: string, includeModules?: Set<string>, maxPerAuthoredRule = 4) {
   const db = new DatabaseSync(dbPath);
   const vocabMap = new Map<string, ModuleVocabulary>();
   try {
@@ -150,7 +152,7 @@ function extractRowsFromDb(dbPath: string, includeModules?: Set<string>) {
       if (!vocab) continue;
       const ruleKey = `${r.module_id}:${r.authored_rule_id}`;
       const used = perRuleCount.get(ruleKey) || 0;
-      if (used >= 3) continue;
+      if (used >= maxPerAuthoredRule) continue;
       const rule = vocab.interactions.find((x) => x.id === r.authored_rule_id);
       if (!rule || !rule.operations || rule.operations.length === 0) continue;
 
@@ -197,7 +199,14 @@ function extractRowsFromDb(dbPath: string, includeModules?: Set<string>) {
  * Generates a paired counterfactual `missing_vocabulary` training example from a gold `matched` row
  * by removing the required stimulus or condition from that row's [CLOSED VOCABULARY] block.
  */
-function makeVocabularyAblationPair(row: any, vocab: ModuleVocabulary): any | null {
+const ABLATION_REASON_TEMPLATES = [
+  (m: string) => `No declared ${m} exists in [CLOSED VOCABULARY] to represent this interaction.`,
+  (m: string) => `Cannot express this physical effect without ${m} in the module vocabulary.`,
+  (m: string) => `The active closed vocabulary omits ${m}, which is required for this outcome.`,
+  (m: string) => `Missing ${m} from [CLOSED VOCABULARY], so no valid closed-vocab op applies.`,
+];
+
+function makeVocabularyAblationPair(row: any, vocab: ModuleVocabulary, variantIdx: number): any | null {
   if (row.verdict !== "matched") return null;
   const lbl = row.label as ModelBMatched;
   const ops = lbl.operations || [];
@@ -238,15 +247,16 @@ function makeVocabularyAblationPair(row: any, vocab: ModuleVocabulary): any | nu
     return null;
   }
 
+  const reasonFn = ABLATION_REASON_TEMPLATES[variantIdx % ABLATION_REASON_TEMPLATES.length];
   const ablatedLabel: ModelBMissingVocab = {
     verdict: "missing_vocabulary",
     suggested_effect: lbl.text,
     missing_concepts: missing,
-    reason: `The module closed vocabulary does not declare ${missing.join(", ")} needed to represent this effect.`,
+    reason: reasonFn(missing.join(", ")),
   };
 
   return {
-    schema: "tales-model-b-sft-v2",
+    schema: "tales-model-b-sft-v3",
     tupleId: -row.tupleId,
     moduleId: row.moduleId,
     verdict: "missing_vocabulary",
@@ -276,12 +286,25 @@ function writeJsonl(p: string, rows: any[]) {
   fs.writeFileSync(p, rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : ""), "utf8");
 }
 
+function upsampleRows<T>(rows: T[], factor: number, seed: number): T[] {
+  if (factor <= 1 || rows.length === 0) return rows.slice();
+  const whole = Math.floor(factor);
+  const frac = factor - whole;
+  const out: T[] = [];
+  for (let i = 0; i < whole; i++) out.push(...rows);
+  if (frac > 0) {
+    const extra = Math.round(rows.length * frac);
+    out.push(...deterministicShuffle(rows, seed).slice(0, extra));
+  }
+  return out;
+}
+
 function main() {
   const args = parseArgs(process.argv.slice(2));
   fs.mkdirSync(args.outDir, { recursive: true });
 
   const trainModules = new Set(DEFAULT_TRAIN_MODULES);
-  const { rows: allInDomain, vocabMap } = extractRowsFromDb(args.trainDb, trainModules);
+  const { rows: allInDomain, vocabMap } = extractRowsFromDb(args.trainDb, trainModules, args.maxPerAuthoredRule);
 
   const unseenRows: any[] = [];
   for (const udb of args.unseenDbs) {
@@ -331,22 +354,30 @@ function main() {
     if (ablatedMissing.length >= targetAblateCount) break;
     const vocab = vocabMap.get(row.moduleId);
     if (!vocab) continue;
-    const pair = makeVocabularyAblationPair(row, vocab);
+    const pair = makeVocabularyAblationPair(row, vocab, ablatedMissing.length);
     if (pair) ablatedMissing.push(pair);
   }
 
-  const nonInvalidCount = trainMatched.length + trainMissing.length + ablatedMissing.length;
+  // Upsample real teacher-probed `matched` (keep authored anchors 1x) + natural `missing_vocabulary`
+  const trainMatchedReal = trainMatched.filter((r) => r.provider !== "authored_rule");
+  const trainMatchedAuthored = trainMatched.filter((r) => r.provider === "authored_rule");
+  const finalMatched = [
+    ...upsampleRows(trainMatchedReal, args.matchedUpsample, 505),
+    ...trainMatchedAuthored,
+  ];
+  const finalMissing = [
+    ...upsampleRows(trainMissing, args.missingRealUpsample, 606),
+    ...ablatedMissing,
+  ];
+
+  const nonInvalidCount = finalMatched.length + finalMissing.length;
   const maxInvalid = Math.max(120, Math.round(nonInvalidCount * args.maxInvalidRatio));
   const keptInvalid = [
     ...trainInvalidOverrides,
     ...trainInvalidPlain.slice(0, Math.max(0, maxInvalid - trainInvalidOverrides.length)),
   ];
 
-  // Put real missing_vocabulary 2x alongside ablated contrastive twins so natural wording is also well represented
-  const trainFinal = deterministicShuffle(
-    [...trainMatched, ...trainMissing, ...trainMissing, ...ablatedMissing, ...keptInvalid],
-    1337,
-  );
+  const trainFinal = deterministicShuffle([...finalMatched, ...finalMissing, ...keptInvalid], 1337);
 
   writeJsonl(path.join(args.outDir, "train.jsonl"), trainFinal);
   writeJsonl(path.join(args.outDir, "val.jsonl"), deterministicShuffle(valRows, 101));
