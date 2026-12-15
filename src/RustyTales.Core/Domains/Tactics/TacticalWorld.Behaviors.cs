@@ -314,6 +314,9 @@ internal sealed partial class TacticalWorld
 
         switch (state.Do)
         {
+            case "wander":
+                Wander(body);
+                break;
             case "alert":
                 Face(body, goal);
                 break;

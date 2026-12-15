@@ -6,6 +6,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Facts;
 
 namespace RustyTales.Presentation.Scene;
@@ -80,6 +81,9 @@ public sealed class TacticalFigures : IDisposable
 
     /// <summary>The figure drawing the body <paramref name="id"/>, if it shows.</summary>
     public IFigure? FigureOf(string id) => _bodies.TryGetValue(id, out Drawn? drawn) ? drawn.Figure : null;
+
+    /// <summary>The standing/walking clip currently held for <paramref name="id"/>, for checks.</summary>
+    internal string? StandingOf(string id) => _bodies.TryGetValue(id, out Drawn? drawn) ? drawn.Standing : null;
 
     /// <summary>Whether the area showing has tactics bodies drawn.</summary>
     public bool IsActive => _areaId is not null;
@@ -186,11 +190,36 @@ public sealed class TacticalFigures : IDisposable
                 : body.Motion is BodyMotion motion
                     ? Place(layout, motion.X, motion.Y, motion.Slots, motion.Facing, groundAt)
                     : PoseOf(body.Pose);
-            bool movedContinuous = body.HasWorldPose
-                && drawn.HasLastGround
-                && Vector3.DistanceSquared(shown.Ground, drawn.LastGround) > 1e-6f;
+            float moveDist = body.HasWorldPose && drawn.HasLastGround
+                ? Vector3.Distance(shown.Ground, drawn.LastGround)
+                : 0f;
+            bool movedContinuous = moveDist > 1e-4f;
             drawn.MovedThisShow = movedContinuous;
+            if (body.HasWorldPose && drawn.HasLastGround)
+            {
+                int thinkMs = 200;
+                if (setup.ResolvePlacement(body.Id, state)?.Behavior is IDefinition bhv
+                    && bhv.Json.TryGetProperty("think_ms", out JsonElement thinkEl)
+                    && thinkEl.TryGetInt32(out int parsedThink)
+                    && parsedThink > 0)
+                {
+                    thinkMs = parsedThink;
+                }
+
+                float stepSec = Math.Clamp(thinkMs / 1000f, 0.06f, 0.8f);
+                if (movedContinuous && moveDist < 8f)
+                {
+                    _pending.Add(new Pending(drawn, new Pose(drawn.LastGround, drawn.LastYaw), shown, stepSec, 0f, TweenEasing.Linear, null));
+                    drawn.WalkHoldUntilMs = nowMs + thinkMs + 140L;
+                }
+                else if (!movedContinuous && MathF.Abs(ShortestTurn(shown.Yaw - drawn.LastYaw)) > 0.02f)
+                {
+                    _pending.Add(new Pending(drawn, new Pose(drawn.LastGround, drawn.LastYaw), shown, SettleSeconds, 0f, TweenEasingKind.QuadOut, null));
+                }
+            }
+
             drawn.LastGround = shown.Ground;
+            drawn.LastYaw = shown.Yaw;
             drawn.HasLastGround = true;
             drawn.Facing = new Vector3(MathF.Sin(shown.Yaw), 0f, MathF.Cos(shown.Yaw));
             drawn.Figure.Place(new FigurePose(shown.Ground, shown.Yaw, FaceRight(drawn.Figure, shown.Yaw)));
@@ -295,7 +324,8 @@ public sealed class TacticalFigures : IDisposable
             }
             else if (!acting && !drawn.Dead)
             {
-                bool walking = (body.Motion is { Kind: not "turn" } || drawn.MovedThisShow) && drawn.Figure.HasAnimation("walk");
+                bool walking = (body.Motion is { Kind: not "turn" } || drawn.MovedThisShow || nowMs < drawn.WalkHoldUntilMs)
+                    && drawn.Figure.HasAnimation("walk");
                 drawn.Stand(walking ? "walk" : "idle");
             }
         }
@@ -729,12 +759,17 @@ public sealed class TacticalFigures : IDisposable
         /// <summary>Which way the body faces as a flat unit vector, where it stands now (flat figures don't turn their placement).</summary>
         public Vector3 Facing { get; set; } = Vector3.UnitZ;
 
-        /// <summary>Last world position shown, used to drive continuous 3D walk animation.</summary>
+        /// <summary>Last world position shown, used to drive continuous 3D interpolation and walk animation.</summary>
         public Vector3 LastGround { get; set; }
+
+        public float LastYaw { get; set; }
 
         public bool HasLastGround { get; set; }
 
         public bool MovedThisShow { get; set; }
+
+        /// <summary>Clock ms until which a continuous moving body holds its looping walk clip between think_ms ticks.</summary>
+        public long WalkHoldUntilMs { get; set; }
 
         /// <summary>Whether this figure is playing/holding its death clip as a defeated corpse.</summary>
         public bool Dead { get; set; }

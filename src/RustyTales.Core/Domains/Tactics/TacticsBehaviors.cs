@@ -20,7 +20,7 @@ internal static class TacticsBehaviors
     internal const int DefaultMin = 2;
 
     /// <summary>What a state does.</summary>
-    public static readonly string[] Kinds = ["patrol", "alert", "chase", "search", "retreat", "hold_range"];
+    public static readonly string[] Kinds = ["patrol", "wander", "alert", "chase", "search", "retreat", "hold_range"];
 
     /// <summary>What a body knows as it thinks, read by guards and scores as behavior.&lt;name&gt;.</summary>
     public static readonly string[] Values = ["foes_seen", "distance", "state_ms", "since_seen_ms", "at_last_seen", "heard", "since_heard_ms"];
@@ -31,7 +31,7 @@ internal static class TacticsBehaviors
 
     public static DefinitionType Type { get; } = new(
         "tactical_behavior",
-        "How a body that isn't the party acts on its own in a tactical area: named states, each doing one thing, and the transitions between them. patrol walks the body's route; alert stands and faces the foe it noticed; chase goes after its target and uses act when the target is in reach; search goes to where it last saw a foe and then wanders; retreat backs away from the threat until it is distance steps off; hold_range keeps its target between min and max steps away and uses act from there. A foe is a body of another faction (not neutral) within sight steps that it can see. Every think_ms of game time the body looks, takes the transition of its state whose guard holds with the highest score (the first listed on a tie), and does its state's thing. Guards and scores read " + WhatItKnows + ". Put the behavior on a body in an area's tactics (behavior).",
+        "How a body that isn't the party acts on its own in a tactical area: named states, each doing one thing, and the transitions between them. patrol walks the body's route or continuous waypoints; wander strolls deterministically around its spawn pos within radius (pausing naturally and avoiding fluid/hazard surfaces); alert stands and faces the foe it noticed; chase goes after its target and uses act when the target is in reach; search goes to where it last saw a foe and then wanders; retreat backs away from the threat until it is distance steps off; hold_range keeps its target between min and max steps away and uses act from there. A foe is a body of another faction (not neutral) within sight steps that it can see. Every think_ms of game time the body looks, takes the transition of its state whose guard holds with the highest score (the first listed on a tie), and does its state's thing. Guards and scores read " + WhatItKnows + ". Put the behavior on a body in an area's tactics (behavior).",
         [
             new("name", new TextKind(), true, "What the behavior is called."),
             new("think_ms", new IntegerKind(), false, "How often the body thinks, in game milliseconds (default 200)."),
@@ -46,7 +46,11 @@ internal static class TacticsBehaviors
                 new("act", new ReferenceKind(TacticsActionTypes.TimedAction.Name), false, "chase, retreat and hold_range: one of the body's actions it uses on its target when it can (the action's target shape decides what it reaches)."),
                 new("min", new IntegerKind(), false, "hold_range: the nearest it lets its target come, in steps (default 2)."),
                 new("max", new IntegerKind(), false, "hold_range: the farthest it lets its target get, in steps (default min + 2)."),
-                new("distance", new IntegerKind(), false, "retreat: how many steps from the threat it backs away to (default 3)."),
+                new("distance", new IntegerKind(), false, "retreat: how many steps from the threat it backs away to (default 3); wander: alias for radius."),
+                new("radius", new NumberKind(), false, "wander: horizontal tether radius in world units around spawn pos (default 8.0)."),
+                new("pause_min_ms", new IntegerKind(), false, "wander / patrol: minimum idle pause in ms upon reaching a wander point or waypoint (default 1200 for wander, 0 for patrol)."),
+                new("pause_max_ms", new IntegerKind(), false, "wander / patrol: maximum idle pause in ms upon reaching a wander point or waypoint (default 3500 for wander, 0 for patrol)."),
+                new("speed_scale", new NumberKind(), false, "Optional continuous movement speed multiplier (> 0; defaults to 0.6 for wander, 0.75 for patrol, 1.0 otherwise)."),
                 new("to", new ListKind(new ObjectKind(
                 [
                     new("state", new TextKind(), true, "The state it moves to."),
@@ -104,7 +108,17 @@ internal static class TacticsBehaviors
         {
             string path = $"$.states.{state.Name}";
             string kind = state.Value.GetProperty("do").GetString()!;
-            foreach ((string field, string[] kinds) in new[] { ("act", new[] { "chase", "retreat", "hold_range" }), ("min", ["hold_range"]), ("max", ["hold_range"]), ("distance", ["retreat"]) })
+            foreach ((string field, string[] kinds) in new[]
+            {
+                ("act", new[] { "chase", "retreat", "hold_range" }),
+                ("min", ["hold_range"]),
+                ("max", ["hold_range"]),
+                ("distance", ["retreat", "wander"]),
+                ("radius", ["wander"]),
+                ("pause_min_ms", ["wander", "patrol"]),
+                ("pause_max_ms", ["wander", "patrol"]),
+                ("speed_scale", ["wander", "patrol", "chase", "search", "retreat", "hold_range"]),
+            })
             {
                 if (state.Value.TryGetProperty(field, out _) && !kinds.Contains(kind))
                 {
@@ -112,12 +126,29 @@ internal static class TacticsBehaviors
                 }
             }
 
-            foreach (string field in new[] { "min", "max", "distance" })
+            foreach (string field in new[] { "min", "max", "distance", "pause_min_ms", "pause_max_ms" })
             {
                 if (state.Value.TryGetProperty(field, out JsonElement value) && value.GetInt32() < 0)
                 {
-                    report($"{path}.{field}", $"{field} is a number of steps, 0 or more.");
+                    report($"{path}.{field}", $"{field} must be 0 or more.");
                 }
+            }
+
+            if (state.Value.TryGetProperty("radius", out JsonElement radEl) && radEl.GetDouble() < 0)
+            {
+                report($"{path}.radius", "radius must be 0 or more.");
+            }
+
+            if (state.Value.TryGetProperty("speed_scale", out JsonElement spdEl) && spdEl.GetDouble() <= 0)
+            {
+                report($"{path}.speed_scale", "speed_scale must be greater than 0.");
+            }
+
+            if (state.Value.TryGetProperty("pause_min_ms", out JsonElement pMinEl)
+                && state.Value.TryGetProperty("pause_max_ms", out JsonElement pMaxEl)
+                && pMaxEl.GetInt32() < pMinEl.GetInt32())
+            {
+                report($"{path}.pause_max_ms", $"pause_max_ms ({pMaxEl.GetInt32()}) must be at least pause_min_ms ({pMinEl.GetInt32()}).");
             }
 
             if (kind == "hold_range" && state.Value.TryGetProperty("max", out JsonElement maxEl))
@@ -186,6 +217,18 @@ internal sealed record TacticalBehavior(Definition Definition, int ThinkMs, int 
                 }
             }
 
+            double radius = state.Value.TryGetProperty("radius", out JsonElement radVal)
+                ? radVal.GetDouble()
+                : state.Value.TryGetProperty("distance", out JsonElement distAsRad) && kind == "wander"
+                    ? distAsRad.GetDouble()
+                    : 8.0;
+            int defaultPauseMin = kind == "wander" ? 1200 : 0;
+            int defaultPauseMax = kind == "wander" ? 3500 : 0;
+            int pauseMinMs = state.Value.TryGetProperty("pause_min_ms", out JsonElement pMinVal) ? pMinVal.GetInt32() : defaultPauseMin;
+            int pauseMaxMs = state.Value.TryGetProperty("pause_max_ms", out JsonElement pMaxVal) ? Math.Max(pauseMinMs, pMaxVal.GetInt32()) : Math.Max(pauseMinMs, defaultPauseMax);
+            double defaultSpeedScale = kind == "wander" ? 0.6 : kind == "patrol" ? 0.75 : 1.0;
+            double speedScale = state.Value.TryGetProperty("speed_scale", out JsonElement spdVal) ? spdVal.GetDouble() : defaultSpeedScale;
+
             states[state.Name] = new BehaviorState(
                 state.Name,
                 kind,
@@ -193,7 +236,11 @@ internal sealed record TacticalBehavior(Definition Definition, int ThinkMs, int 
                 min,
                 state.Value.TryGetProperty("max", out JsonElement maxEl) ? maxEl.GetInt32() : min + 2,
                 state.Value.TryGetProperty("distance", out JsonElement distance) ? distance.GetInt32() : 3,
-                to);
+                to,
+                radius,
+                pauseMinMs,
+                pauseMaxMs,
+                speedScale);
         }
 
         return new TacticalBehavior(
@@ -211,7 +258,18 @@ internal sealed record TacticalBehavior(Definition Definition, int ThinkMs, int 
 }
 
 /// <summary>One state of a behavior: what it does (<paramref name="Do"/>) and where it may go.</summary>
-internal sealed record BehaviorState(string Name, string Do, string? Act, int Min, int Max, int Distance, IReadOnlyList<BehaviorTransition> To);
+internal sealed record BehaviorState(
+    string Name,
+    string Do,
+    string? Act,
+    int Min,
+    int Max,
+    int Distance,
+    IReadOnlyList<BehaviorTransition> To,
+    double Radius = 8.0,
+    int PauseMinMs = 1200,
+    int PauseMaxMs = 3500,
+    double SpeedScale = 1.0);
 
 /// <summary>A transition, the <paramref name="Index"/>th of its state's to list.</summary>
 internal sealed record BehaviorTransition(int Index, string State, bool HasWhen, bool HasScore);
@@ -242,6 +300,18 @@ public sealed class BehaviorMind
 
     /// <summary>Game-clock millisecond when a loud action from a non-allied body was last heard, or null.</summary>
     public long? HeardMs { get; set; }
+
+    /// <summary>Continuous wander destination (X, Y in Tales coordinates), or null when idle/choosing.</summary>
+    public (double X, double Y)? WanderGoal { get; set; }
+
+    /// <summary>Game-clock millisecond when the current wander pause ends or current stroll times out.</summary>
+    public long WanderUntilMs { get; set; }
+
+    /// <summary>True while pausing between continuous wander strolls or patrol stops.</summary>
+    public bool WanderPaused { get; set; }
+
+    /// <summary>Current continuous patrol waypoint index.</summary>
+    public int WaypointIndex { get; set; }
 }
 
 /// <summary>The tactics section's part for behaviors: a body's mind, saved under "mind".</summary>
@@ -284,6 +354,29 @@ public sealed partial class TacticsSection
             writer.WriteNumber("heard_ms", heardMs);
         }
 
+        if (mind.WanderGoal is (double wx, double wy))
+        {
+            writer.WriteStartArray("wander_goal");
+            writer.WriteNumberValue(wx);
+            writer.WriteNumberValue(wy);
+            writer.WriteEndArray();
+        }
+
+        if (mind.WanderUntilMs > 0)
+        {
+            writer.WriteNumber("wander_until_ms", mind.WanderUntilMs);
+        }
+
+        if (mind.WanderPaused)
+        {
+            writer.WriteBoolean("wander_paused", true);
+        }
+
+        if (mind.WaypointIndex > 0)
+        {
+            writer.WriteNumber("waypoint_index", mind.WaypointIndex);
+        }
+
         writer.WriteEndObject();
     }
 
@@ -312,6 +405,20 @@ public sealed partial class TacticsSection
             return false;
         }
 
+        (double X, double Y)? wanderGoal = null;
+        if (mind.TryGetProperty("wander_goal", out JsonElement wgEl)
+            && wgEl.ValueKind == JsonValueKind.Array
+            && wgEl.GetArrayLength() == 2
+            && wgEl[0].ValueKind == JsonValueKind.Number
+            && wgEl[1].ValueKind == JsonValueKind.Number)
+        {
+            wanderGoal = (wgEl[0].GetDouble(), wgEl[1].GetDouble());
+        }
+
+        long wanderUntilMs = mind.TryGetProperty("wander_until_ms", out JsonElement wuEl) && wuEl.TryGetInt64(out long wu) && wu >= 0 ? wu : 0;
+        bool wanderPaused = mind.TryGetProperty("wander_paused", out JsonElement wpEl) && wpEl.ValueKind == JsonValueKind.True;
+        int waypointIndex = mind.TryGetProperty("waypoint_index", out JsonElement wiEl) && wiEl.TryGetInt32(out int wi) && wi >= 0 ? wi : 0;
+
         body.Mind = new BehaviorMind
         {
             State = state.GetString()!,
@@ -323,6 +430,10 @@ public sealed partial class TacticsSection
             Searched = mind.TryGetProperty("searched", out JsonElement searched) && searched.ValueKind == JsonValueKind.True,
             Heard = mind.TryGetProperty("heard", out JsonElement heard) && heard.ValueKind == JsonValueKind.True,
             HeardMs = hasHeardMs ? heardMs : null,
+            WanderGoal = wanderGoal,
+            WanderUntilMs = wanderUntilMs,
+            WanderPaused = wanderPaused,
+            WaypointIndex = waypointIndex,
         };
         return true;
     }

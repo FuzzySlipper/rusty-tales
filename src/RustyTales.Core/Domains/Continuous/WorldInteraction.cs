@@ -7,6 +7,7 @@ using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
@@ -42,7 +43,9 @@ public static class WorldInteraction
         int? AuthoredIndex,
         JsonElement Json,
         bool IsCorpse,
-        bool IsAutoDoor);
+        bool IsAutoDoor,
+        bool IsTacticalNpc = false,
+        IDefinition? TacticalInteractEvent = null);
 
     public sealed record Evaluation(
         WorldTargetSummary? Focused,
@@ -615,6 +618,52 @@ public static class WorldInteraction
             return;
         }
 
+        // 1b. Interactive non-hostile tactical bodies (wandering/patrolling townsfolk & NPCs).
+        if (target.IsTacticalNpc)
+        {
+            string normalizedNpcVerb = verb.ToLowerInvariant();
+            if (normalizedNpcVerb is not ("talk" or "use"))
+            {
+                facts.Add(new RefusedFact($"you can't {verb} {target.Name} ({target.Id}); try `talk` or `use`."));
+                return;
+            }
+
+            if (runner.State.Domains.Find(TacticsDomain.Section) is TacticsState tState
+                && tState.Areas.TryGetValue(area.QualifiedId, out SortedDictionary<string, TacticalBody>? areaBodies)
+                && areaBodies.TryGetValue(target.Id, out TacticalBody? npcBody))
+            {
+                double bx = npcBody.WorldX ?? (npcBody.X + 0.5);
+                double by = npcBody.WorldY ?? (npcBody.Y + 0.5);
+                double bz = npcBody.WorldZ ?? runner.Grid.GroundAt(area, bx, by);
+                double dx = pose.X - bx;
+                double dy = pose.Y - by;
+                if ((dx * dx) + (dy * dy) > 1e-6)
+                {
+                    double faceYaw = ContinuousAreaConfig.NormalizeYaw(Math.Atan2(dx, -dy) * (180.0 / Math.PI));
+                    npcBody.SetWorldPose(bx, by, bz, faceYaw);
+                }
+
+                if (npcBody.Mind is BehaviorMind mind)
+                {
+                    long pauseEnd = runner.State.Clock.ElapsedMs + 2500L;
+                    mind.WanderGoal = null;
+                    mind.WanderPaused = true;
+                    if (mind.WanderUntilMs < pauseEnd)
+                    {
+                        mind.WanderUntilMs = pauseEnd;
+                    }
+                }
+            }
+
+            facts.Add(new WorldInteractionFact(area.QualifiedId, target.Id, target.Name, "npc", normalizedNpcVerb, target.Label));
+            if (target.TacticalInteractEvent is Definition evtDef)
+            {
+                runner.Chain.Run(evtDef, dice, facts);
+            }
+
+            return;
+        }
+
         string normalizedVerb = verb.ToLowerInvariant();
 
         // 2. Talk verb!
@@ -958,6 +1007,60 @@ public static class WorldInteraction
                     Json: default,
                     IsCorpse: true,
                     IsAutoDoor: false));
+            }
+
+            // Auto-discover non-hostile interactive tactical bodies (townsfolk / wandering NPCs with scene/event).
+            if (TacticsArea.Find(runner.Rules, area.QualifiedId) is TacticsArea tacticsArea
+                && tactics.Areas.TryGetValue(area.QualifiedId, out SortedDictionary<string, TacticalBody>? areaBodies))
+            {
+                string partyFaction = tacticsArea.Party?.Faction ?? "party";
+                foreach (TacticalBody body in areaBodies.Values)
+                {
+                    if (tacticsArea.ResolvePlacement(body.Id, tactics) is not BodyPlacement placement
+                        || placement.Party
+                        || placement.InteractEvent is null
+                        || body.Provoked)
+                    {
+                        continue;
+                    }
+
+                    bool hostileToParty = tacticsArea.Factions.TryGetValue(placement.Faction, out FactionRule? rule)
+                        && rule.HostileTo.Contains(partyFaction);
+                    if (hostileToParty)
+                    {
+                        continue;
+                    }
+
+                    double bx = body.WorldX ?? (body.X + 0.5);
+                    double by = body.WorldY ?? (body.Y + 0.5);
+                    double bz = (body.WorldZ ?? runner.Grid.GroundAt(area, bx, by)) + (placement.Height * 0.5);
+                    string label = !string.IsNullOrWhiteSpace(placement.InteractLabel)
+                        ? placement.InteractLabel!
+                        : $"Talk to {placement.Name}";
+
+                    result.Add(new Candidate(
+                        body.Id,
+                        placement.Name,
+                        "npc",
+                        bx, by, bz,
+                        Math.Max(0.45, placement.Radius),
+                        placement.InteractReach ?? reticle.Reach,
+                        RequiresSight: true,
+                        Label: label,
+                        Description: null,
+                        DoorId: null,
+                        SwitchId: null,
+                        Locked: false,
+                        Trapped: false,
+                        Opened: false,
+                        Once: false,
+                        AuthoredIndex: null,
+                        Json: default,
+                        IsCorpse: false,
+                        IsAutoDoor: false,
+                        IsTacticalNpc: true,
+                        TacticalInteractEvent: placement.InteractEvent));
+                }
             }
         }
 

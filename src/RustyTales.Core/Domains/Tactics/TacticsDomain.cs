@@ -685,12 +685,50 @@ public sealed class TacticsDomain : ITalesDomain
                 }
             }
 
+            CheckContinuousBodyOptions(entry, path, report);
             index++;
+        }
+
+        if (tactics.Json.TryGetProperty("spawns", out JsonElement spawns))
+        {
+            int sIdx = 0;
+            foreach (JsonElement sp in spawns.EnumerateArray())
+            {
+                CheckContinuousBodyOptions(sp, $"$.spawns[{sIdx}]", report);
+                sIdx++;
+            }
         }
 
         if (parties > 1)
         {
             report("$.bodies", "At most one body is the party.");
+        }
+    }
+
+    private static void CheckContinuousBodyOptions(JsonElement entry, string path, Action<string, string> report)
+    {
+        if (entry.TryGetProperty("scene", out _) && entry.TryGetProperty("event", out _))
+        {
+            report(path, "Specify at most one of \"scene\" or \"event\" on a tactical body.");
+        }
+
+        if (entry.TryGetProperty("reach", out JsonElement reachEl) && reachEl.ValueKind == JsonValueKind.Number && reachEl.GetDouble() <= 0)
+        {
+            report($"{path}.reach", "reach must be greater than 0.");
+        }
+
+        if (entry.TryGetProperty("waypoints", out JsonElement wpEl) && wpEl.ValueKind == JsonValueKind.Array)
+        {
+            int wi = 0;
+            foreach (JsonElement pt in wpEl.EnumerateArray())
+            {
+                if (pt.ValueKind != JsonValueKind.Array || pt.GetArrayLength() is not (2 or 3))
+                {
+                    report($"{path}.waypoints[{wi}]", "Each continuous waypoint must be [x, y] or [x, y, z].");
+                }
+
+                wi++;
+            }
         }
     }
 

@@ -1056,21 +1056,59 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>
-    /// Steps a continuous 3D monster body using Engine <c>EvaluateNavigationStep</c> (ground) or
-    /// 3D flying steering (<c>Flying = true</c>) over <c>ISpatialSession.ProposeCharacterStep</c>.
+    /// Steps a continuous 3D body using Engine <c>EvaluateNavigationStep</c> (ground) or
+    /// 3D flying steering (<c>Flying = true</c>) over <c>ISpatialSession.ProposeCharacterStep</c>
+    /// (with a deterministic ground-clamped fallback when running headless without a spatial backend).
+    /// Returns true when the body actually advanced at least 0.02 world units.
     /// </summary>
-    internal void StepContinuousBody(TacticalBody body, WorldPoint targetPoint, bool toward, double stepSeconds)
+    internal bool StepContinuousBody(
+        TacticalBody body,
+        WorldPoint targetPoint,
+        bool toward,
+        double stepSeconds,
+        double speedScale = 1.0,
+        bool avoidHazards = false)
     {
-        if (_context.Runner.SpatialBackend is null || stepSeconds <= 0)
+        if (stepSeconds <= 0)
         {
-            return;
+            return false;
         }
 
         BodyPlacement placement = PlacementOf(body);
         ContinuousAreaConfig areaCfg = _context.Runner.Continuous.ConfigOf(Area);
-        ISpatialSession session = _context.Runner.Continuous.SyncPlaceCollision(Area, out IReadOnlyList<SpatialMovingMesh> movingMeshes);
-
         SpatialVec3 fromPos = WorldPosOf(body);
+        double speed = placement.EffectiveMoveSpeed * Math.Max(0.05, speedScale);
+
+        if (_context.Runner.SpatialBackend is null)
+        {
+            double fdx = targetPoint.X - fromPos.X;
+            double fdy = targetPoint.Y - fromPos.Y;
+            double fdist = Math.Sqrt((fdx * fdx) + (fdy * fdy));
+            if (fdist < 1e-4)
+            {
+                return false;
+            }
+
+            double dirSign = toward ? 1.0 : -1.0;
+            double travel = Math.Min(fdist, speed * stepSeconds);
+            double nx = Math.Clamp(fromPos.X + (fdx / fdist * travel * dirSign), areaCfg.BoundsMin.X, areaCfg.BoundsMax.X);
+            double ny = Math.Clamp(fromPos.Y + (fdy / fdist * travel * dirSign), areaCfg.BoundsMin.Y, areaCfg.BoundsMax.Y);
+            double nz = placement.Flying
+                ? Math.Clamp(fromPos.Z, areaCfg.BoundsMin.Z, areaCfg.BoundsMax.Z)
+                : Math.Clamp(_context.Runner.Grid.GroundAt(Area, nx, ny), areaCfg.BoundsMin.Z, areaCfg.BoundsMax.Z);
+
+            if (avoidHazards && IsHazardousOrFluidSurface(areaCfg, nx, ny, nz))
+            {
+                return false;
+            }
+
+            double fallbackYaw = ContinuousAreaConfig.NormalizeYaw(Math.Atan2(fdx * dirSign, -(fdy * dirSign)) * (180.0 / Math.PI));
+            body.SetWorldPose(nx, ny, nz, fallbackYaw);
+            double movedSq = ((nx - fromPos.X) * (nx - fromPos.X)) + ((ny - fromPos.Y) * (ny - fromPos.Y));
+            return movedSq >= 0.0004;
+        }
+
+        ISpatialSession session = _context.Runner.Continuous.SyncPlaceCollision(Area, out IReadOnlyList<SpatialMovingMesh> movingMeshes);
         SpatialVec3 steerGoal = new(targetPoint.X, targetPoint.Y, targetPoint.Z);
 
         // Ground monsters query Engine collision-derived navigation for obstacle-avoiding waypoints.
@@ -1094,7 +1132,6 @@ internal sealed partial class TacticalWorld
             : YawOf(body);
         double headingRad = yawDeg * (Math.PI / 180.0);
 
-        double speed = placement.EffectiveMoveSpeed;
         double vertical = 0.0;
         if (placement.Flying)
         {
@@ -1138,8 +1175,27 @@ internal sealed partial class TacticalWorld
         double clampedY = Math.Clamp(after.Y, areaCfg.BoundsMin.Y, areaCfg.BoundsMax.Y);
         double clampedZ = Math.Clamp(after.Z, areaCfg.BoundsMin.Z, areaCfg.BoundsMax.Z);
 
+        if (avoidHazards && IsHazardousOrFluidSurface(areaCfg, clampedX, clampedY, clampedZ, result.SurfaceId))
+        {
+            return false;
+        }
+
         body.SetWorldPose(clampedX, clampedY, clampedZ, yawDeg);
         body.NavContinuation = result.Continuation;
+        double stepMovedSq = ((clampedX - fromPos.X) * (clampedX - fromPos.X)) + ((clampedY - fromPos.Y) * (clampedY - fromPos.Y));
+        return stepMovedSq >= 0.0004;
+    }
+
+    private bool IsHazardousOrFluidSurface(ContinuousAreaConfig areaCfg, double x, double y, double z, string? hitSurfaceId = null)
+    {
+        if (areaCfg.ClassifySurface(x, y, z, hitSurfaceId) is ContinuousSurfaceRule rule
+            && (string.Equals(rule.Kind, "fluid", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(rule.Kind, "hazard", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>Faces a continuous 3D monster body toward <paramref name="targetPoint"/>.</summary>
@@ -1180,6 +1236,12 @@ internal sealed partial class TacticalWorld
 
         switch (state.Do)
         {
+            case "wander":
+                DoContinuousWander(body, placement, state, mind, stepSeconds);
+                break;
+            case "patrol":
+                DoContinuousPatrol(body, placement, state, mind, stepSeconds);
+                break;
             case "alert":
                 if (goalPoint is WorldPoint ap) FaceContinuous(body, ap);
                 break;
@@ -1192,7 +1254,7 @@ internal sealed partial class TacticalWorld
                     : Math.Sqrt(Math.Pow(cp.X - WorldPosOf(body).X, 2) + Math.Pow(cp.Y - WorldPosOf(body).Y, 2));
                 if (chaseDist > meleeStop)
                 {
-                    StepContinuousBody(body, cp, toward: true, stepSeconds: stepSeconds);
+                    StepContinuousBody(body, cp, toward: true, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
                 }
 
                 break;
@@ -1202,7 +1264,7 @@ internal sealed partial class TacticalWorld
                     double searchDist = Math.Sqrt(Math.Pow(sp.X - WorldPosOf(body).X, 2) + Math.Pow(sp.Y - WorldPosOf(body).Y, 2));
                     if (searchDist > 1.0)
                     {
-                        StepContinuousBody(body, sp, toward: true, stepSeconds: stepSeconds);
+                        StepContinuousBody(body, sp, toward: true, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
                     }
                     else
                     {
@@ -1216,7 +1278,7 @@ internal sealed partial class TacticalWorld
                 double retDist = target is not null ? Distance3D(body, target) : 0;
                 if (retDist < state.Distance)
                 {
-                    StepContinuousBody(body, rp, toward: false, stepSeconds: stepSeconds);
+                    StepContinuousBody(body, rp, toward: false, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
                 }
                 else
                 {
@@ -1231,11 +1293,11 @@ internal sealed partial class TacticalWorld
                 FaceContinuous(body, hp);
                 if (holdDist < state.Min)
                 {
-                    StepContinuousBody(body, hp, toward: false, stepSeconds: stepSeconds);
+                    StepContinuousBody(body, hp, toward: false, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
                 }
                 else if (holdDist > state.Max)
                 {
-                    StepContinuousBody(body, hp, toward: true, stepSeconds: stepSeconds);
+                    StepContinuousBody(body, hp, toward: true, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
                 }
                 else
                 {
@@ -1244,6 +1306,144 @@ internal sealed partial class TacticalWorld
 
                 break;
         }
+    }
+
+    private void DoContinuousWander(TacticalBody body, BodyPlacement placement, BehaviorState state, BehaviorMind mind, double stepSeconds)
+    {
+        if (mind.WanderPaused)
+        {
+            if (NowMs < mind.WanderUntilMs)
+            {
+                return;
+            }
+
+            mind.WanderPaused = false;
+            mind.WanderGoal = null;
+        }
+
+        ContinuousAreaConfig areaCfg = _context.Runner.Continuous.ConfigOf(Area);
+        SpatialVec3 current = WorldPosOf(body);
+        SpatialVec3 anchor = placement.Pos ?? (placement.At is (int ax, int ay)
+            ? new SpatialVec3(ax + 0.5, ay + 0.5, current.Z)
+            : current);
+        double tether = state.Radius > 0 ? state.Radius : 8.0;
+        double margin = Math.Max(0.5, placement.Radius + 0.25);
+
+        if (mind.WanderGoal is null || (mind.WanderUntilMs > 0 && NowMs >= mind.WanderUntilMs))
+        {
+            DiceRoller dice = _context.Dice.Keyed(Campaign.Seed, $"tactics.wander:{Area.QualifiedId}:{body.Id}:{NowMs}");
+            (double X, double Y)? picked = null;
+            for (int attempt = 0; attempt < 8; attempt++)
+            {
+                double angle = ((dice.Roll(1, 3600) - 1) / 3600.0) * (Math.PI * 2.0);
+                double frac = Math.Sqrt((dice.Roll(1, 10000) - 1) / 10000.0);
+                double dist = Math.Max(Math.Min(1.5, tether * 0.5), tether * frac);
+                double gx = Math.Clamp(anchor.X + (Math.Cos(angle) * dist), areaCfg.BoundsMin.X + margin, areaCfg.BoundsMax.X - margin);
+                double gy = Math.Clamp(anchor.Y + (Math.Sin(angle) * dist), areaCfg.BoundsMin.Y + margin, areaCfg.BoundsMax.Y - margin);
+                double gz = _context.Runner.Grid.GroundAt(Area, gx, gy);
+                if (!IsHazardousOrFluidSurface(areaCfg, gx, gy, gz))
+                {
+                    picked = (gx, gy);
+                    break;
+                }
+            }
+
+            if (picked is not (double tx, double ty))
+            {
+                EnterWanderPause(body, state, mind);
+                return;
+            }
+
+            double d = Math.Sqrt(((tx - current.X) * (tx - current.X)) + ((ty - current.Y) * (ty - current.Y)));
+            double speed = Math.Max(0.4, placement.EffectiveMoveSpeed * Math.Max(0.05, state.SpeedScale));
+            mind.WanderGoal = (tx, ty);
+            mind.WanderUntilMs = NowMs + Math.Clamp((long)((d / speed) * 1000.0) + 2000L, 1500L, 12000L);
+        }
+
+        (double goalX, double goalY) = mind.WanderGoal.Value;
+        double rem = Math.Sqrt(((goalX - current.X) * (goalX - current.X)) + ((goalY - current.Y) * (goalY - current.Y)));
+        double arrive = Math.Max(0.6, placement.Radius + 0.25);
+        if (rem <= arrive)
+        {
+            EnterWanderPause(body, state, mind);
+            return;
+        }
+
+        double goalZ = _context.Runner.Grid.GroundAt(Area, goalX, goalY);
+        bool moved = StepContinuousBody(body, new WorldPoint(Area.QualifiedId, goalX, goalY, goalZ), toward: true, stepSeconds: stepSeconds, speedScale: state.SpeedScale, avoidHazards: true);
+        if (!moved)
+        {
+            // Blocked by geometry or a shoreline: pause briefly and pick a fresh target next cycle.
+            mind.WanderGoal = null;
+            mind.WanderPaused = true;
+            mind.WanderUntilMs = NowMs + Math.Clamp(state.PauseMinMs > 0 ? state.PauseMinMs / 2 : 500, 300, 1200);
+        }
+    }
+
+    private void DoContinuousPatrol(TacticalBody body, BodyPlacement placement, BehaviorState state, BehaviorMind mind, double stepSeconds)
+    {
+        IReadOnlyList<SpatialVec3> waypoints = placement.Waypoints;
+        if (waypoints.Count < 2 && placement.Route.Count >= 2)
+        {
+            waypoints = placement.Route
+                .Select(c => new SpatialVec3(c.X + 0.5, c.Y + 0.5, _context.Runner.Grid.GroundAt(Area, c.X + 0.5, c.Y + 0.5)))
+                .ToList();
+        }
+
+        if (waypoints.Count < 2)
+        {
+            return;
+        }
+
+        if (mind.WanderPaused)
+        {
+            if (NowMs < mind.WanderUntilMs)
+            {
+                return;
+            }
+
+            mind.WanderPaused = false;
+        }
+
+        int idx = ((mind.WaypointIndex % waypoints.Count) + waypoints.Count) % waypoints.Count;
+        SpatialVec3 wp = waypoints[idx];
+        SpatialVec3 current = WorldPosOf(body);
+        double rem = Math.Sqrt(((wp.X - current.X) * (wp.X - current.X)) + ((wp.Y - current.Y) * (wp.Y - current.Y)));
+        double arrive = Math.Max(0.75, placement.Radius + 0.3);
+        if (rem <= arrive)
+        {
+            mind.WaypointIndex = (idx + 1) % waypoints.Count;
+            if (state.PauseMaxMs > 0)
+            {
+                EnterWanderPause(body, state, mind);
+                return;
+            }
+
+            wp = waypoints[mind.WaypointIndex];
+        }
+
+        double wpZ = wp.Z != 0.0 ? wp.Z : _context.Runner.Grid.GroundAt(Area, wp.X, wp.Y);
+        bool moved = StepContinuousBody(body, new WorldPoint(Area.QualifiedId, wp.X, wp.Y, wpZ), toward: true, stepSeconds: stepSeconds, speedScale: state.SpeedScale, avoidHazards: true);
+        if (!moved)
+        {
+            mind.WaypointIndex = (idx + 1) % waypoints.Count;
+        }
+    }
+
+    private void EnterWanderPause(TacticalBody body, BehaviorState state, BehaviorMind mind)
+    {
+        mind.WanderGoal = null;
+        mind.WanderPaused = true;
+        int minMs = Math.Max(0, state.PauseMinMs);
+        int maxMs = Math.Max(minMs, state.PauseMaxMs);
+        long pause = minMs;
+        if (maxMs > minMs)
+        {
+            DiceRoller dice = _context.Dice.Keyed(Campaign.Seed, $"tactics.pause:{Area.QualifiedId}:{body.Id}:{NowMs}");
+            pause = minMs + (dice.Roll(1, maxMs - minMs + 1) - 1);
+        }
+
+        mind.WanderUntilMs = NowMs + pause;
     }
 
     /// <summary>

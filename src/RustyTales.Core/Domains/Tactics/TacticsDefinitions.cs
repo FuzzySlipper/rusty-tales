@@ -34,6 +34,11 @@ public static class TacticsTypes
         TacticsBehaviors.PlacementBehavior,
         TacticsMembers.PlacementMembers,
         TacticsMembers.PlacementOnDefeat,
+        new("waypoints", new ListKind(new ListKind(new NumberKind())), false, "Optional continuous patrol waypoints [[x, y], ...] or [[x, y, z], ...] in Tales coordinates for bodies running do: \"patrol\"."),
+        new("scene", new ReferenceKind("event"), false, "Optional scene run when the party interacts with (use / talk / click) a non-hostile spawned body (mutually exclusive with event)."),
+        new("event", new ReferenceKind("event"), false, "Optional event run when the party interacts with (use / talk / click) a non-hostile spawned body (mutually exclusive with scene)."),
+        new("label", new TextKind(), false, "Optional reticle action label when targeting this non-hostile body (defaults to \"Talk to <name>\")."),
+        new("reach", new NumberKind(), false, "Optional interaction reach override in world units (> 0; defaults to continuous.reticle.reach)."),
         new("corpse_ttl_ms", new IntegerKind(), false, "Optional corpse lifetime override in ms for bodies from this spawner."),
     ]);
 
@@ -104,6 +109,11 @@ public static class TacticsTypes
                 new("yaw", new NumberKind(), false, "Optional continuous starting clockwise yaw in degrees (0 = north, 90 = east)."),
                 new("facing", FacingKind, false, "Its starting facing (default north)."),
                 new("route", new ListKind(CellKind), false, "A loop of cells it walks when it isn't moving, starting with at; each cell is next to the one before, and the last next to the first. With a behavior, it walks it only while patrolling."),
+                new("waypoints", new ListKind(new ListKind(new NumberKind())), false, "Optional continuous 3D patrol waypoints [[x, y], ...] or [[x, y, z], ...] in Tales world coordinates walked in a loop when running a do: \"patrol\" behavior."),
+                new("scene", new ReferenceKind("event"), false, "Optional scene run when the party interacts with (use / talk / click) a non-hostile body in a continuous area (mutually exclusive with event)."),
+                new("event", new ReferenceKind("event"), false, "Optional event run when the party interacts with (use / talk / click) a non-hostile body in a continuous area (mutually exclusive with scene)."),
+                new("label", new TextKind(), false, "Optional reticle action label when targeting this non-hostile body (defaults to \"Talk to <name>\")."),
+                new("reach", new NumberKind(), false, "Optional interaction reach override in world units (> 0; defaults to continuous.reticle.reach)."),
                 new("corpse_ttl_ms", new IntegerKind(), false, "Optional corpse lifetime override in ms when defeated."),
                 new("actor", new TextKind(), false, "Optional named area actor ID represented by this tactical body; attacking or defeating it emits actor-aware world.fault facts."),
                 TacticsBehaviors.PlacementBehavior,
@@ -222,7 +232,11 @@ public sealed record EncounterSpawner(
     IDefinition? Behavior,
     IReadOnlyList<MemberPlacement> Members,
     IDefinition? OnDefeat,
-    int? CorpseTtlMs);
+    int? CorpseTtlMs,
+    IReadOnlyList<SpatialVec3>? Waypoints = null,
+    IDefinition? InteractEvent = null,
+    string? InteractLabel = null,
+    double? InteractReach = null);
 
 /// <summary>Damage-triggered pain/stagger configuration on a tactical body.</summary>
 public sealed record BodyPainRule(
@@ -262,10 +276,17 @@ public sealed record BodyPlacement(
     string? ActorId = null,
     BodyPainRule? Pain = null,
     IDefinition? OnDamaged = null,
-    bool DropPickups = false)
+    bool DropPickups = false,
+    IReadOnlyList<SpatialVec3>? Waypoints = null,
+    IDefinition? InteractEvent = null,
+    string? InteractLabel = null,
+    double? InteractReach = null)
 {
     /// <summary>The members a body that isn't the party names; none for the party body and for a body that acts as itself.</summary>
     public IReadOnlyList<MemberPlacement> Members { get; } = Members ?? [];
+
+    /// <summary>Optional continuous world patrol waypoints in Tales coordinates.</summary>
+    public IReadOnlyList<SpatialVec3> Waypoints { get; } = Waypoints ?? [];
 
     public double EffectiveMoveSpeed => MoveSpeed > 0 ? MoveSpeed : 1000.0 / Math.Max(1, StepMs);
 }
@@ -372,7 +393,11 @@ public sealed class TacticsArea
             Radius: body.Json.TryGetProperty("radius", out JsonElement radEl) ? radEl.GetDouble() : 0.5,
             Height: body.Json.TryGetProperty("height", out JsonElement hEl) ? hEl.GetDouble() : 1.8,
             CorpseTtlMs: spawner.CorpseTtlMs ?? (body.Json.TryGetProperty("corpse_ttl_ms", out JsonElement cEl) ? cEl.GetInt32() : null),
-            AggroRadius: body.Json.TryGetProperty("aggro_radius", out JsonElement agEl) ? agEl.GetDouble() : 0);
+            AggroRadius: body.Json.TryGetProperty("aggro_radius", out JsonElement agEl) ? agEl.GetDouble() : 0,
+            Waypoints: spawner.Waypoints,
+            InteractEvent: spawner.InteractEvent,
+            InteractLabel: spawner.InteractLabel,
+            InteractReach: spawner.InteractReach);
     }
 
     /// <summary>The tactics for the area <paramref name="areaId"/> (qualified), or null.</summary>
@@ -424,6 +449,18 @@ public sealed class TacticsArea
             }
 
             IDefinition? onDamaged = body.Json.TryGetProperty("on_damaged", out _) ? definitions.Reference(body, "$.on_damaged") : null;
+            IDefinition? interactEvent = entry.TryGetProperty("scene", out _)
+                ? definitions.Reference(tactics, $"$.bodies[{index}].scene")
+                : entry.TryGetProperty("event", out _)
+                    ? definitions.Reference(tactics, $"$.bodies[{index}].event")
+                    : null;
+            string? interactLabel = entry.TryGetProperty("label", out JsonElement lblEl) && lblEl.ValueKind == JsonValueKind.String
+                ? lblEl.GetString()
+                : null;
+            double? interactReach = entry.TryGetProperty("reach", out JsonElement reachEl) && reachEl.ValueKind == JsonValueKind.Number
+                ? reachEl.GetDouble()
+                : null;
+            List<SpatialVec3> waypoints = ReadWaypoints(entry);
             placements.Add(new BodyPlacement(
                 entry.GetProperty("id").GetString()!,
                 entry.TryGetProperty("name", out JsonElement name) ? name.GetString()! : body.Json.GetProperty("name").GetString()!,
@@ -453,7 +490,11 @@ public sealed class TacticsArea
                 ActorId: entry.TryGetProperty("actor", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.String ? actEl.GetString() : null,
                 Pain: pain,
                 OnDamaged: onDamaged,
-                DropPickups: body.Json.TryGetProperty("drop_pickups", out JsonElement dpEl) && dpEl.GetBoolean()));
+                DropPickups: body.Json.TryGetProperty("drop_pickups", out JsonElement dpEl) && dpEl.GetBoolean(),
+                Waypoints: waypoints,
+                InteractEvent: interactEvent,
+                InteractLabel: interactLabel,
+                InteractReach: interactReach));
             index++;
         }
 
@@ -501,13 +542,43 @@ public sealed class TacticsArea
                 IDefinition? behavior = sp.TryGetProperty("behavior", out _) ? definitions.Reference(tactics, $"$.spawns[{sIdx}].behavior") : null;
                 IDefinition? onDefeat = sp.TryGetProperty("on_defeat", out _) ? definitions.Reference(tactics, $"$.spawns[{sIdx}].on_defeat") : null;
                 int? sCorpse = sp.TryGetProperty("corpse_ttl_ms", out JsonElement scEl) ? scEl.GetInt32() : null;
+                IDefinition? sInteract = sp.TryGetProperty("scene", out _)
+                    ? definitions.Reference(tactics, $"$.spawns[{sIdx}].scene")
+                    : sp.TryGetProperty("event", out _)
+                        ? definitions.Reference(tactics, $"$.spawns[{sIdx}].event")
+                        : null;
+                string? sLabel = sp.TryGetProperty("label", out JsonElement slEl) && slEl.ValueKind == JsonValueKind.String ? slEl.GetString() : null;
+                double? sReach = sp.TryGetProperty("reach", out JsonElement srchEl) && srchEl.ValueKind == JsonValueKind.Number ? srchEl.GetDouble() : null;
+                List<SpatialVec3> sWaypoints = ReadWaypoints(sp);
                 List<MemberPlacement> members = ReadSpawnerMembers(definitions, tactics, sp, sIdx, sid);
-                spawners.Add(new EncounterSpawner(sid, sBody, sName, center, radius, yaw, minCount, maxCount, behavior, members, onDefeat, sCorpse));
+                spawners.Add(new EncounterSpawner(sid, sBody, sName, center, radius, yaw, minCount, maxCount, behavior, members, onDefeat, sCorpse, sWaypoints, sInteract, sLabel, sReach));
                 sIdx++;
             }
         }
 
         return new TacticsArea(tactics, area, placements, factions, provocationRadius, corpseTtlMs, respawnDays, turnMovementMs, spawners);
+    }
+
+    private static List<SpatialVec3> ReadWaypoints(JsonElement owner)
+    {
+        if (!owner.TryGetProperty("waypoints", out JsonElement wpEl) || wpEl.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        List<SpatialVec3> result = [];
+        foreach (JsonElement pt in wpEl.EnumerateArray())
+        {
+            if (pt.ValueKind == JsonValueKind.Array && pt.GetArrayLength() >= 2)
+            {
+                double x = pt[0].GetDouble();
+                double y = pt[1].GetDouble();
+                double z = pt.GetArrayLength() >= 3 ? pt[2].GetDouble() : 0.0;
+                result.Add(new SpatialVec3(x, y, z));
+            }
+        }
+
+        return result;
     }
 
     private static List<MemberPlacement> ReadSpawnerMembers(IDefinitionLookup definitions, IDefinition tactics, JsonElement sp, int spawnerIndex, string spawnerId)
