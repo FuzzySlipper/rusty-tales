@@ -128,6 +128,82 @@ internal static partial class PlaytestCommand
                 ManagedByWorkbench: false))
             .ToList();
 
+    /// <summary>Spawns an isolated staged host for internal callers (e.g. <c>tales replay watch</c>).</summary>
+    internal static (StagedSessionRecord? Record, string? Error) SpawnIsolatedHost(
+        string instance,
+        IReadOnlyList<string> workspaces,
+        string? persistenceRoot = null,
+        string? stageDir = null,
+        string? label = null)
+    {
+        string effectiveStageDir = string.IsNullOrWhiteSpace(stageDir) ? DefaultStageDir() : Path.GetFullPath(stageDir);
+        if (!File.Exists(Path.Combine(effectiveStageDir, "product.json")))
+        {
+            return (null, $"No staged RustyTales.Game product found at {effectiveStageDir}. Run `tales playtest stage` once first.");
+        }
+
+        foreach (string ws in workspaces)
+        {
+            if (!Directory.Exists(ws))
+            {
+                return (null, $"Workspace directory '{ws}' does not exist.");
+            }
+        }
+
+        string hostBinary = TryReadMetadata(effectiveStageDir)?.HostBinary ?? ContentPacker.FindProductHost();
+        if (!Path.IsPathRooted(hostBinary) && !File.Exists(hostBinary))
+        {
+            hostBinary = ContentPacker.FindProductHost();
+        }
+
+        string effectivePersistence = string.IsNullOrWhiteSpace(persistenceRoot)
+            ? Path.Combine(PersistenceBaseDir(), instance)
+            : Path.GetFullPath(persistenceRoot);
+        Directory.CreateDirectory(effectivePersistence);
+        string sessionLogsDir = Path.Combine(effectivePersistence, "sessions");
+        Directory.CreateDirectory(sessionLogsDir);
+        string hostLogPath = Path.Combine(effectivePersistence, "host.log");
+        TryDeleteFile(hostLogPath);
+
+        (int pid, string? spawnError) = SpawnDetachedHost(hostBinary, effectiveStageDir, effectivePersistence, sessionLogsDir, workspaces, hostLogPath);
+        if (spawnError is not null || pid <= 0)
+        {
+            return (null, spawnError ?? $"Failed to launch {hostBinary}.");
+        }
+
+        (string? url, int port, string? waitError) = WaitForListeningUrl(pid, hostLogPath, timeoutMs: 20_000);
+        if (waitError is not null || url is null)
+        {
+            TerminateProcess(pid);
+            return (null, waitError ?? "Staged host did not report a listening URL.");
+        }
+
+        StagedSessionRecord record = new(
+            $"staged:{instance}",
+            instance,
+            string.IsNullOrWhiteSpace(label) ? $"staged:{instance}" : label,
+            pid,
+            port,
+            url,
+            effectiveStageDir,
+            workspaces.ToList(),
+            effectivePersistence,
+            hostLogPath,
+            DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+        Directory.CreateDirectory(SessionsDir());
+        File.WriteAllText(
+            RecordPath(instance),
+            JsonSerializer.Serialize(record, new JsonSerializerOptions { WriteIndented = true }));
+        return (record, null);
+    }
+
+    /// <summary>Terminates a staged host spawned by <see cref="SpawnIsolatedHost"/> and removes its session record.</summary>
+    internal static void StopStagedRecord(StagedSessionRecord record)
+    {
+        TerminateProcess(record.Pid);
+        TryDeleteFile(RecordPath(record.Instance));
+    }
+
     internal static List<StagedSessionRecord> ListLiveRecords()
     {
         string dir = SessionsDir();

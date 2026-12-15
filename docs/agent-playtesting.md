@@ -227,77 +227,75 @@ includes `--party <session>.party/member-1.json,...` in its generated
 
 ---
 
-## 5. Visually "Watching" a Replay or Inspecting Graphics at Step `N`
+## 5. Visually "Watching" a Replay, Screenshots & MP4 Movie Dumps
 
 Agents play through text/JSON projections, not screenshots — so when an agent
-flags a bug or interesting scene at command `N`, you have **two ways today** to
-see the exact 3D/2D graphics rendered by `RustyTales.Game`:
+flags a bug or interesting scene (even at step 1,840 of a multi-hour Ultima 4
+run), use **`tales replay watch`** to jump straight there and inspect or record
+the exact 3D/2D graphics rendered by `RustyTales.Game`:
 
-### Method A — Instant Checkpoint Jump (Fastest for Inspecting One Moment)
+### Instant Checkpoint + Screenshot / MP4 Dump (`tales replay watch`)
 
-Replay the first `N` commands headlessly in milliseconds and write a save slot
-directly into the Game's Engine persistence store (`--store`), then open the
-graphical Game and load that slot:
+`tales replay watch` fast-forwards steps `0..--from` headlessly in Core (takes
+milliseconds even for thousands of commands), writes a save checkpoint into an
+isolated staged host, loads it into the graphical renderer, and captures full
+WYSIWYG PNGs (`+ manifest.json` mapping every frame to its step, command, area,
+coordinates, and milestone) and/or an H.264 `.mp4` movie via headless Chromium
+and `ffmpeg`:
 
 ```bash
-# 1. Cut the exported script right at the moment you want to inspect (e.g. first 45 lines)
-grep -v '^#' /tmp/qa-run-1/regression.script | sed '/^$/d' | head -n 45 > /tmp/qa-run-1/step45.script
+SESS="<persistenceRoot>/sessions/u4-hythloth-overhead-seed42-....jsonl"
 
-# 2. Replay headlessly and save directly into the Game's persistence store
-"$TALES" play \
+# 1. Inspect a specific slice of a long run: fast-forward to step 10, dump PNGs + MP4 movie
+"$TALES" replay watch "$SESS" \
   --campaign /home/agent/dev/tales-ultima/modules/u4-hythloth-overhead \
-  --modules /home/agent/dev/tales-ultima/modules \
-  --seed 42 \
-  --combat-control manual \
-  --script /tmp/qa-run-1/step45.script \
-  --save inspect-step45 \
-  --store /home/agent/dev/rusty-tales/.runtime/persistence
+  --from 10 --until 25 \
+  --screenshots /tmp/u4-replay \
+  --movie /tmp/u4-replay/hythloth.mp4 \
+  --fps 2
 
-# 3. Open the graphical Game (browser URL printed by rusty dev) and load the slot!
-TALES_WORKSPACES=/home/agent/dev/tales-ultima \
-  rusty dev start --output stream --live-debug --instance visual-check --port 8787
-"$TALES" live cmd --instance visual-check tales.start u4-hythloth-overhead 42
-"$TALES" live play --instance visual-check "load inspect-step45"
+# 2. Multi-hour highlight reel: capture only milestones (area changes, combat starts/rounds, ending) + every 25 steps
+"$TALES" replay watch "$SESS" \
+  --campaign /home/agent/dev/tales-ultima/modules/u4-hythloth-overhead \
+  --milestones --step 25 \
+  --screenshots /tmp/u4-highlights \
+  --movie /tmp/u4-highlights/timelapse.mp4 \
+  --fps 3
+
+# 3. Jump straight to step 1840 and leave the browser host alive so you can inspect/play interactively
+"$TALES" replay watch "$SESS" \
+  --campaign /home/agent/dev/tales-ultima/modules/u4-full \
+  --from 1840 --until 1840 \
+  --keep-alive
+# -> prints http://127.0.0.1:<port> and `tales playtest stop <instance>`
+
+# 4. Watch a slice unfold live in a browser at human reading pace (400 ms/step)
+"$TALES" replay watch "$SESS" \
+  --instance visual-check \
+  --from 10 --until 40 \
+  --delay 400
 ```
 
-Open `http://127.0.0.1:8787` (or capture a screenshot via `playtest capture`) —
-you are now standing on the **exact tile, facing, party state, quest state, and
-visual scene** the agent experienced at step 45, with full interactive camera
-and UI.
+Key flags on `tales replay watch`:
+- `--from <n>` / `--until <n>`: headless fast-forward start and inclusive end step.
+- `--step <k>` / `--milestones`: stride or milestone-triggered capture (`area:*`, `screen:*`, `combat-round:*`, `ended`).
+- `--screenshots <dir>`: writes `step-NNNN.png` frames + `manifest.json`.
+- `--movie <out.mp4>` / `--fps <n>`: encodes an H.264 MP4 clip (default `3` fps; browser & Asset Studio Hub compatible).
+- `--width <px>` / `--height <px>` / `--settle-ms <ms>`: viewport size (default `1280x720`) and post-command paint settle (default `220` ms).
+- `--instance <id>` / `--origin <url>`: attach to an already-running host instead of auto-spawning a temporary staged host.
+- `--workspace <dir>`: mount extra workspace(s) when auto-spawning (automatically inferred from `<ws>/modules/<campaign>` when `--campaign` is given).
+- `--keep-alive`: keep the auto-spawned host alive at the final step so you can open its URL in a browser.
 
-### Method B — Live Step-by-Step Playback & MP4 Video Capture
+### Exact-Step Frame Clip via Crew Playtest (`scripts/playtest-clip.sh`)
 
-To **watch** a full replay unfold visually (or capture an exact-step video clip
-for review):
-
-```bash
-# Start a graphical streamed host (or a crew `playtest` session for capture/video)
-TALES_WORKSPACES=/home/agent/dev/tales-ultima \
-  rusty dev start --output stream --live-debug --instance watch-replay --port 8787
-"$TALES" live cmd --instance watch-replay tales.start u4-hythloth-overhead 42
-
-# Open http://127.0.0.1:8787 in a browser, then step through the exported script:
-grep -v '^#' /tmp/qa-run-1/regression.script | sed '/^$/d' | while IFS= read -r cmd; do
-  echo ">>> $cmd"
-  "$TALES" live play --instance watch-replay "$cmd" >/dev/null
-  sleep 0.4   # adjust pacing for human viewing
-done
-```
-
-For automated visual proofs (stills or MP4 video posted to Asset Studio Hub),
-drive the same commands against a crew `playtest` session (`rusty-tales-hosted`)
-and record any sequence of frames with:
+For 60 Hz animation/FX proofs (smooth walk interpolation, particles, combat
+choreography) on a crew `playtest` browser session (`rusty-tales-hosted`),
+combine `tales replay watch --instance ... --from N --until N` with:
 
 ```bash
 # Captures 60 deterministic frames (4 x 60 Hz steps per frame) into an MP4
 scripts/playtest-clip.sh <playtest-session> /tmp/step45-clip.mp4 60 66
 ```
-
-> **Current limitation:** There is not yet a single built-in `tales replay watch`
-> CLI subcommand that automates opening the host, pacing `wait <N>ms` lines, and
-> snapping periodic screenshots at step milestones. Today, use **Method A**
-> (`--save` + `--store` + `load`) to jump straight to any step in <1 s, or
-> **Method B**'s shell loop for continuous visual playback.
 
 ---
 

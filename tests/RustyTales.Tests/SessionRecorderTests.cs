@@ -332,4 +332,41 @@ public sealed class SessionRecorderTests
             Assert.Equal(["choose 1"], chooseLines);
         });
     }
+
+    [Fact]
+    public void ReplayWatchRangeMilestoneAndWorkspaceHelpersValidateCleanly()
+    {
+        // SliceRange clamping & error cases
+        Assert.Equal((0, 50, null), ReplayCommand.SliceRange(50, 0, null));
+        Assert.Equal((10, 25, null), ReplayCommand.SliceRange(50, 10, 25));
+        Assert.Equal((10, 50, null), ReplayCommand.SliceRange(50, 10, 999));
+        Assert.NotNull(ReplayCommand.SliceRange(50, 60, null).Error);
+        Assert.NotNull(ReplayCommand.SliceRange(50, 20, 10).Error);
+
+        // DetectMilestone classifies area, screen, combat-round, and ending transitions
+        var s0 = new ReplayCommand.WatchStateSnapshot("play", "town", 1, 1, "north", null, false);
+        var sWalk = new ReplayCommand.WatchStateSnapshot("play", "town", 1, 2, "north", null, false);
+        var sArea = new ReplayCommand.WatchStateSnapshot("play", "dungeon", 0, 0, "east", null, false);
+        var sCombat1 = new ReplayCommand.WatchStateSnapshot("combat", "dungeon", 0, 0, "east", 1, false);
+        var sCombat2 = new ReplayCommand.WatchStateSnapshot("combat", "dungeon", 0, 0, "east", 2, false);
+        var sEnd = new ReplayCommand.WatchStateSnapshot("end", "dungeon", 0, 0, "east", null, true);
+
+        Assert.Null(ReplayCommand.DetectMilestone(s0, sWalk));
+        Assert.Equal("area:dungeon", ReplayCommand.DetectMilestone(sWalk, sArea));
+        Assert.Equal("screen:combat", ReplayCommand.DetectMilestone(sArea, sCombat1));
+        Assert.Equal("combat-round:2", ReplayCommand.DetectMilestone(sCombat1, sCombat2));
+        Assert.Equal("ended", ReplayCommand.DetectMilestone(sCombat2, sEnd));
+
+        // InferWorkspaceRoot resolves <workspace>/modules/<campaign> -> <workspace>
+        string sampleCampaign = Path.Combine(Rules.RepositoryRoot, "modules", "sample-crypt");
+        Assert.Equal(Path.GetFullPath(Rules.RepositoryRoot), ReplayCommand.InferWorkspaceRoot(sampleCampaign));
+        Assert.Null(ReplayCommand.InferWorkspaceRoot(Rules.RepositoryRoot));
+
+        // CLI argument checks for `tales replay watch`
+        using StringWriter badFpsOut = new();
+        Assert.Equal(TalesCli.Usage, TalesCli.Run(["replay", "watch", "latest", "--fps", "0"], badFpsOut, Rules.RepositoryRoot));
+
+        using StringWriter missingOut = new();
+        Assert.Equal(TalesCli.Invalid, TalesCli.Run(["replay", "watch", "nonexistent-session-xyz", "--json"], missingOut, Rules.RepositoryRoot));
+    }
 }
