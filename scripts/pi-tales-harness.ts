@@ -1755,11 +1755,22 @@ export default function talesHarness(pi: ExtensionAPI): void {
           ...(traceFile ? { TALES_HARNESS_TRACE_FILE: traceFile } : {}),
         };
 
+        const delegateSystemPrompt =
+          "You are a fast tactical play delegate in a live Rusty Tales RPG. " +
+          "Given the Active Goal and [LIVE GAME STATE], call ONE tool each turn to advance the directive cleanly. " +
+          "Use `tales_walk_to` on revealed tiles, `tales_move_steps` to explore into fog, `tales_play` or `tales_act` " +
+          "for interactions and combat actions, and `delegate_finish(status=\"done\")` as soon as the directive is fulfilled. " +
+          "Call `delegate_finish(status=\"escalate\", reason=..., summary=...)` immediately on hard boundaries " +
+          "(low party HP <= 40%, open NPC dialogue, decision menus, area transitions, hazard damage, or campaign end).";
+
         const childArgs = [
           "--mode",
           "rpc",
           "--no-session",
           "--no-mcp",
+          "--no-prompt-templates",
+          "--system-prompt",
+          delegateSystemPrompt,
           "-e",
           THIS_HARNESS_PATH,
           "--tools",
