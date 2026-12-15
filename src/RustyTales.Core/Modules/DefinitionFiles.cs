@@ -94,10 +94,11 @@ internal static class DefinitionFiles
     {
         string[] parts = file.Split('/');
         return file.EndsWith(".json", StringComparison.Ordinal)
+            && !file.EndsWith(".parahuman.json", StringComparison.OrdinalIgnoreCase)
             && file != ManifestReader.FileName
             && parts[0] != ManifestReader.SourceDirectory
             && parts[0] != ModuleNative.Directory
             && parts[0] != ModuleScripts.Directory
-            && !parts[..^1].Any(part => part.StartsWith('.'));
+            && !parts[..^1].Any(part => part.StartsWith('.') || string.Equals(part, "parahuman", StringComparison.OrdinalIgnoreCase));
     }
 }

@@ -113,6 +113,15 @@ public sealed class PlaceMeshDomain : ITalesDomain
         new("material", new ScalarKind(), false, "Material ID or index."),
     ]);
 
+    private static readonly ObjectKind PartCutawayFieldKind = new(
+    [
+        new("roof", new TextKind(), true, "Roof footprint ID matching an entry in area.roofs[].id."),
+        new("role", new EnumKind(["roof", "upper_story", "front_wall", "front_wall_stub"]), true,
+            "Cutaway role: \"roof\" (hidden when party enters roof footprint), \"upper_story\" (hidden when party_story < story), \"front_wall\" (hidden when inside roof and facing toward camera), or \"front_wall_stub\" (shown only when its matching camera-facing front_wall is cut away)."),
+        new("story", new IntegerKind(), false, "Optional 0-based floor index for upper_story cutaway (default 1 when role is upper_story, else 0)."),
+        new("facing", new EnumKind(Facings.Names), false, "Optional outward wall normal (\"north\"|\"east\"|\"south\"|\"west\") for camera-facing front_wall / front_wall_stub cutaway."),
+    ]);
+
     private static readonly ObjectKind PartFieldKind = new(
     [
         new("id", new TextKind(), false, "Optional part identifier."),
@@ -120,6 +129,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
         new("surface", new TextKind(), false, "Optional continuous surface rule ID hit by standing on this part."),
         new("door", new TextKind(), false, "Optional door ID binding this part to a movable door in place_mesh.doors."),
         new("switch", new TextKind(), false, "Optional switch ID binding this part to a switchable face group in place_mesh.switches."),
+        new("cutaway", PartCutawayFieldKind, false, "Optional per-building roof, multi-story, and camera-facing front-wall cutaway binding tied to area.roofs[]."),
         new("starts_hidden", new BooleanKind(), false, "If true, hidden visually until shown by a switch operation."),
         new("starts_ethereal", new BooleanKind(), false, "If true, non-colliding until made solid by a switch operation."),
         new("solid", new BooleanKind(), false, "Whether this part contributes collision (default true)."),
@@ -1292,6 +1302,57 @@ public sealed class PlaceMeshDomain : ITalesDomain
                     }
 
                     i++;
+                }
+            }
+
+            // Validate place_mesh cutaway.roof bindings against area.roofs[].id.
+            HashSet<string> declaredRoofs = new(StringComparer.Ordinal);
+            if (area.Json.TryGetProperty("roofs", out JsonElement areaRoofsEl) && areaRoofsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement r in areaRoofsEl.EnumerateArray())
+                {
+                    if (r.TryGetProperty("id", out JsonElement rIdEl) && rIdEl.ValueKind == JsonValueKind.String)
+                    {
+                        declaredRoofs.Add(rIdEl.GetString()!);
+                    }
+                }
+            }
+
+            void CheckCutawayParts(JsonElement partsArray, string basePath)
+            {
+                int pIdx = 0;
+                foreach (JsonElement partEl in partsArray.EnumerateArray())
+                {
+                    if (partEl.TryGetProperty("cutaway", out JsonElement cutEl) && cutEl.ValueKind == JsonValueKind.Object)
+                    {
+                        string roofId = cutEl.GetProperty("roof").GetString()!;
+                        if (string.IsNullOrWhiteSpace(roofId) || !declaredRoofs.Contains(roofId))
+                        {
+                            Problem($"{basePath}[{pIdx}].cutaway.roof",
+                                $"Cutaway roof '{roofId}' does not match any entry in area.roofs[] (declared: {(declaredRoofs.Count == 0 ? "none" : string.Join(", ", declaredRoofs.OrderBy(x => x, StringComparer.Ordinal)))}).");
+                        }
+                    }
+
+                    pIdx++;
+                }
+            }
+
+            if (pm.TryGetProperty("parts", out JsonElement rootPartsEl) && rootPartsEl.ValueKind == JsonValueKind.Array)
+            {
+                CheckCutawayParts(rootPartsEl, "$.place_mesh.parts");
+            }
+
+            if (pm.TryGetProperty("objects", out JsonElement objectsForCutaway) && objectsForCutaway.ValueKind == JsonValueKind.Array)
+            {
+                int oIdx = 0;
+                foreach (JsonElement objEl in objectsForCutaway.EnumerateArray())
+                {
+                    if (objEl.TryGetProperty("parts", out JsonElement objPartsEl) && objPartsEl.ValueKind == JsonValueKind.Array)
+                    {
+                        CheckCutawayParts(objPartsEl, $"$.place_mesh.objects[{oIdx}].parts");
+                    }
+
+                    oIdx++;
                 }
             }
 

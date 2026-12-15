@@ -63,6 +63,8 @@ internal sealed class SceneView : IDisposable
     private readonly Appearance _partyProjectileAppearance;
     private readonly Appearance _hostileProjectileAppearance;
     private readonly Appearance _floorItemAppearance;
+    private readonly Dictionary<string, Appearance?> _floorItemMeshes = new(StringComparer.Ordinal);
+    private readonly List<IDisposable> _floorItemMeshHandles = [];
     private readonly Appearance _plateAppearance;
     private readonly Appearance _platePressedAppearance;
     private readonly SceneLights _lights;
@@ -373,7 +375,7 @@ internal sealed class SceneView : IDisposable
                 ShowProps(runner, state.Area, scene, dark, lighting);
                 _prefabs.Sync(rules, session.Set, runner, state.Area, dark, lighting, isClassicOverhead, facts, isClassicOverhead && isTilemap ? null : Floor);
                 ShowPlates(runner, state.Area, facts, dark, isClassicOverhead, lighting);
-                ShowFloorItems(runner, state.Area, facts, dark, isClassicOverhead, lighting);
+                ShowFloorItems(rules, session.Set, runner, state.Area, facts, dark, isClassicOverhead, isOverhead, lighting);
                 ShowActors(rules, session.Set, runner, state, scene, dark, lighting);
 
                 // The party's own timed move (a real-time area's step, turn or push) carries the camera over its length.
@@ -1175,6 +1177,13 @@ internal sealed class SceneView : IDisposable
         _partyProjectileAppearance.Dispose();
         _hostileProjectileAppearance.Dispose();
         _floorItemAppearance.Dispose();
+        foreach (IDisposable handle in _floorItemMeshHandles)
+        {
+            handle.Dispose();
+        }
+
+        _floorItemMeshHandles.Clear();
+        _floorItemMeshes.Clear();
         _plateAppearance.Dispose();
         _platePressedAppearance.Dispose();
         _partyProjectileMesh.Dispose();
@@ -1551,7 +1560,7 @@ internal sealed class SceneView : IDisposable
         }
     }
 
-    private void ShowFloorItems(CampaignRunner runner, Definition area, List<AppearanceFact> facts, bool dark, bool isOverhead, AreaLighting lighting)
+    private void ShowFloorItems(RuleSet rules, ModuleSet set, CampaignRunner runner, Definition area, List<AppearanceFact> facts, bool dark, bool isClassicOverhead, bool isTopDownView, AreaLighting lighting)
     {
         if (dark)
         {
@@ -1566,10 +1575,10 @@ internal sealed class SceneView : IDisposable
 
         ulong id = 0;
         Dictionary<(int X, int Y), int> cellSlots = [];
-        float baseY = isOverhead ? 0.06f : 0.045f;
         foreach (FloorItem stack in items)
         {
-            if (!runner.Lighting.IsCellVisible(stack.X, stack.Y, lighting))
+            if (!runner.Lighting.IsCellVisible(stack.X, stack.Y, lighting)
+                || FloorItemPlacement.IsHiddenByRoof(runner, area, stack.X, stack.Y, isTopDownView))
             {
                 continue;
             }
@@ -1577,20 +1586,52 @@ internal sealed class SceneView : IDisposable
             (int X, int Y) cellKey = (stack.X, stack.Y);
             int slot = cellSlots.GetValueOrDefault(cellKey);
             cellSlots[cellKey] = slot + 1;
-            float offsetX = slot switch
-            {
-                0 => 0f,
-                1 => -0.18f,
-                2 => 0.18f,
-                _ => ((slot % 3) - 1) * 0.16f,
-            };
-            float offsetZ = slot == 0 ? 0f : (slot % 2 == 0 ? 0.14f : -0.14f);
+
+            FloorItemWorldPlacement placed = FloorItemPlacement.ComputePlacement(
+                rules,
+                runner,
+                area,
+                stack.Copy.Item,
+                stack.X,
+                stack.Y,
+                slot,
+                isClassicOverhead,
+                GroundUnder);
+
+            Appearance? meshAppearance = placed.WorldMeshAsset is Definition meshAsset
+                ? ResolveFloorItemMesh(set, meshAsset)
+                : null;
+            Appearance appearance = meshAppearance ?? _floorItemAppearance;
+            Vector3 scale = meshAppearance is not null
+                ? new Vector3(placed.Scale, placed.Scale, placed.Scale)
+                : new Vector3(0.14f, 0.06f, 0.14f);
+            float y = meshAppearance is not null || !placed.OnTabletop
+                ? placed.Y
+                : placed.Y + 0.03f;
             Transform placement = new(
-                new Vector3(stack.X + 0.5f + offsetX, GroundUnder(stack.X + 0.5f + offsetX, stack.Y + 0.5f + offsetZ) + baseY, stack.Y + 0.5f + offsetZ),
+                new Vector3(placed.X, y, placed.Z),
                 Quaternion.Identity,
-                new Vector3(0.14f, 0.06f, 0.14f));
-            facts.Add(new AppearanceFact(_floorItemIds[id++], false, 0, placement, _floorItemAppearance, true, RenderLayer.Scene));
+                scale);
+            facts.Add(new AppearanceFact(_floorItemIds[id++], false, 0, placement, appearance, true, RenderLayer.Scene));
         }
+    }
+
+    private Appearance? ResolveFloorItemMesh(ModuleSet set, Definition meshAsset)
+    {
+        ModuleSource source = set.LoadOrder.First(loaded => loaded.Manifest.Id == meshAsset.Module).Manifest.Source;
+        string cacheKey = $"{meshAsset.QualifiedId}@{source.CacheKey}";
+        if (_floorItemMeshes.TryGetValue(cacheKey, out Appearance? cached))
+        {
+            return cached;
+        }
+
+        string file = meshAsset.Json.GetProperty("file").GetString()!;
+        byte[]? bytes = _library.ReadModule(source.Location, bundle => bundle.ReadBytes(file).ToArray());
+        Appearance? loaded = bytes is not null
+            ? SocketAttachments.LoadGlbStaticMesh(_engine, bytes, new Color(1f, 1f, 1f, 1f), _floorItemMeshHandles)
+            : null;
+        _floorItemMeshes[cacheKey] = loaded;
+        return loaded;
     }
 
     private static MeshResource CreateProjectileBoltMesh(IGraphicsService graphics, Material material)

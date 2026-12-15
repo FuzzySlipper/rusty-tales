@@ -59,6 +59,8 @@ public static partial class DefinitionTypes
             new("anchor", new EnumKind(PrefabAnchors), false, "Default placement anchor: \"floor\" (default), \"wall\", or \"ceiling\"."),
             new("offset", new ListKind(new NumberKind(), 3), false, "Default [x, y, z] offset from the cell centre in cells."),
             new("scale", new NumberKind(), false, "Default uniform scale multiplier (> 0; defaults to 1.0)."),
+            new("surface_y", new NumberKind(), false, "Optional tabletop or counter surface height in metres above cell ground (for example 0.78 for a counter or 0.85 for an anvil); floor items placed on this cell rest on top of it."),
+            new("surface_slots", new ListKind(new ListKind(new NumberKind(), 2)), false, "Optional list of [dx, dz] cell-centre offsets (in cells) where tabletop items are arranged on this surface."),
             new("sprite", new ReferenceKind("asset", "figure"), false, "Default figure sheet asset (mutually exclusive with mesh)."),
             new("mesh", new TextKind(), false, "Default module-relative static binary glTF (.glb) mesh outside source/ (mutually exclusive with sprite)."),
             new("materials", new MapKind(new TextKind(), Domains.MeshKitDomain.MaterialSpecFieldKind), false, "Optional named PBR surface overrides keyed by glTF material name (or \"*\" for every primitive), letting static .glb props share module surface textures without duplicating embedded PNGs."),

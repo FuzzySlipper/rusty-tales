@@ -140,6 +140,10 @@ public sealed partial class RuleSetBuilder
                 {
                     CheckModel(definition, source, file);
                 }
+                else if (Media.MediaOf(definition) == "mesh")
+                {
+                    CheckStaticMesh(definition, source, file);
+                }
                 else
                 {
                     CheckImage(definition, source, file);
@@ -429,6 +433,16 @@ public sealed partial class RuleSetBuilder
         {
             if (!area.Json.TryGetProperty("tilemap", out JsonElement tilemapEl))
             {
+                if (area.Json.TryGetProperty("roofs", out JsonElement nonTilemapRoofs))
+                {
+                    bool roofsValid = true;
+                    List<Campaigns.RoofFootprint> footprints = ReadAreaRoofs(area, nonTilemapRoofs, null, null, ref roofsValid);
+                    if (roofsValid && footprints.Count > 0)
+                    {
+                        _rules.AreaRoofs[area] = footprints;
+                    }
+                }
+
                 continue;
             }
 
@@ -450,6 +464,10 @@ public sealed partial class RuleSetBuilder
             if (CheckTilemap(area, tilemapEl, "$.tilemap", expectedW, expectedH, cellPassableWhenPaths, cellOneWay, cellPassableFrom) is Campaigns.ResolvedTilemap resolved)
             {
                 _rules.AreaTilemaps[area] = resolved;
+                if (resolved.Roofs.Count > 0)
+                {
+                    _rules.AreaRoofs[area] = resolved.Roofs;
+                }
                 if (!area.Json.TryGetProperty("map", out _))
                 {
                     foreach (JsonProperty entry in area.Json.GetProperty("entries").EnumerateObject())
@@ -980,7 +998,7 @@ public sealed partial class RuleSetBuilder
         return valid ? Campaigns.AutoTiler.Resolve(tileset, layers, zoom, cellPassableWhenPaths, cellOneWay, cellPassableFrom, roofLayerIndex, roofs) : null;
     }
 
-    private List<Campaigns.RoofFootprint> ReadAreaRoofs(Definition area, JsonElement roofsEl, int width, int height, ref bool valid)
+    private List<Campaigns.RoofFootprint> ReadAreaRoofs(Definition area, JsonElement roofsEl, int? width, int? height, ref bool valid)
     {
         List<Campaigns.RoofFootprint> footprints = [];
         HashSet<string> seenIds = new(StringComparer.Ordinal);
@@ -1010,9 +1028,11 @@ public sealed partial class RuleSetBuilder
                 int ry = rectEl[1].GetInt32();
                 int rw = rectEl[2].GetInt32();
                 int rh = rectEl[3].GetInt32();
-                if (rw <= 0 || rh <= 0 || rx < 0 || ry < 0 || rx + rw > width || ry + rh > height)
+                bool outOfBounds = (width is int w && (rx < 0 || rx + rw > w)) || (height is int h && (ry < 0 || ry + rh > h));
+                if (rw <= 0 || rh <= 0 || outOfBounds)
                 {
-                    Error(area, "area.roofs", $"{entryPath}.rect", $"Roof rect [{rx}, {ry}, {rw}, {rh}] must have positive size and fit within the {width}x{height} tilemap.");
+                    string boundsMsg = width is int bw && height is int bh ? $" and fit within the {bw}x{bh} tilemap" : "";
+                    Error(area, "area.roofs", $"{entryPath}.rect", $"Roof rect [{rx}, {ry}, {rw}, {rh}] must have positive size{boundsMsg}.");
                     valid = false;
                 }
                 else
@@ -1033,7 +1053,8 @@ public sealed partial class RuleSetBuilder
                 {
                     int cx = cellsEl[ci][0].GetInt32();
                     int cy = cellsEl[ci][1].GetInt32();
-                    if (cx < 0 || cy < 0 || cx >= width || cy >= height)
+                    bool outOfBounds = (width is int w && (cx < 0 || cx >= w)) || (height is int h && (cy < 0 || cy >= h));
+                    if (outOfBounds)
                     {
                         Error(area, "area.roofs", $"{entryPath}.cells[{ci}]", $"Roof cell [{cx}, {cy}] is outside the {width}x{height} tilemap.");
                         valid = false;
@@ -1415,7 +1436,7 @@ public sealed partial class RuleSetBuilder
     /// <summary>An icon-only figure binds an icon asset to a spell, condition, action, track, currency, or event.</summary>
     private void CheckIconFigure(Definition figure, string kindName, Dictionary<Definition, Definition> targetMap)
     {
-        foreach (string forbidden in new[] { "sprite", "wears", "attachment", "attachments", "fx", "viewmodel", "unknown_sprite", "unknown_icon", "portrait", "portrait_states", "wardrobe_portraits", "combat" })
+        foreach (string forbidden in new[] { "sprite", "wears", "attachment", "attachments", "fx", "viewmodel", "world_mesh", "world_scale", "unknown_sprite", "unknown_icon", "portrait", "portrait_states", "wardrobe_portraits", "combat" })
         {
             if (figure.Json.TryGetProperty(forbidden, out _))
             {
@@ -1476,6 +1497,7 @@ public sealed partial class RuleSetBuilder
         bool hasMultiAtt = figure.Json.TryGetProperty("attachments", out JsonElement attMap) && attMap.EnumerateObject().Any();
         bool hasFx = figure.Json.TryGetProperty("fx", out _);
         bool hasViewmodel = figure.Json.TryGetProperty("viewmodel", out _);
+        bool hasWorldMesh = figure.Json.TryGetProperty("world_mesh", out _);
         if (hasSingleAtt && hasMultiAtt)
         {
             Error(figure, "figure.attachment", "$.attachments", "Give either \"attachment\" or \"attachments\", not both.");
@@ -1486,9 +1508,14 @@ public sealed partial class RuleSetBuilder
             Error(figure, "figure.attachment", "$.fx", "An item figure's \"fx\" enchantment overlay requires \"attachment\" or \"attachments\".");
         }
 
-        if (!icon && !dresses && !hasSingleAtt && !hasMultiAtt && !hasViewmodel)
+        if (figure.Json.TryGetProperty("world_scale", out JsonElement scaleEl) && scaleEl.GetDouble() <= 0)
         {
-            Error(figure, "figure.item", "$.wears", "An item figure needs \"wears\", \"icon\", \"attachment\", \"attachments\" or \"viewmodel\".");
+            Error(figure, "figure.world-scale", "$.world_scale", "world_scale must be greater than 0.");
+        }
+
+        if (!icon && !dresses && !hasSingleAtt && !hasMultiAtt && !hasViewmodel && !hasWorldMesh)
+        {
+            Error(figure, "figure.item", "$.wears", "An item figure needs \"wears\", \"icon\", \"attachment\", \"attachments\", \"viewmodel\", or \"world_mesh\".");
             return;
         }
 
@@ -1555,6 +1582,12 @@ public sealed partial class RuleSetBuilder
         if (hasViewmodel)
         {
             _rules.ItemViewmodels[item] = figure;
+        }
+
+        if (hasWorldMesh && _rules.References.TryGetValue((figure, "$.world_mesh"), out Definition? worldMeshAsset))
+        {
+            float worldScale = figure.Json.TryGetProperty("world_scale", out JsonElement wsEl) ? (float)wsEl.GetDouble() : 1f;
+            _rules.ItemWorldMeshes[item] = (worldMeshAsset, worldScale > 0f ? worldScale : 1f);
         }
 
         Definition? fxOverride = hasFx && _rules.References.TryGetValue((figure, "$.fx"), out Definition? fxRef) ? fxRef : null;
@@ -1640,9 +1673,10 @@ public sealed partial class RuleSetBuilder
             return;
         }
 
-        if (!asset.Json.TryGetProperty("puppet", out _) && !asset.Json.TryGetProperty("vdtm", out _))
+        bool isParahuman = Media.MediaOf(asset) == "model" && RendererKinds.FigureKindOf(asset) == RendererKinds.Parahuman;
+        if (!asset.Json.TryGetProperty("puppet", out _) && !asset.Json.TryGetProperty("vdtm", out _) && !isParahuman)
         {
-            Error(asset, "asset.wardrobe", "$.wardrobe", "A wardrobe's choices drive a puppet or vdtm figure, but this sheet has neither \"puppet\" nor \"vdtm\".");
+            Error(asset, "asset.wardrobe", "$.wardrobe", "A wardrobe's choices drive a puppet, vdtm, or parahuman figure, but this asset has none of them.");
             return;
         }
 

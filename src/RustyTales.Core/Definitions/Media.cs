@@ -16,7 +16,7 @@ public static class Media
     public sealed record Slot(string Name, string Description, string Accepts);
 
     /// <summary>The media an asset can be.</summary>
-    public static IReadOnlyList<string> Types { get; } = ["image", "sheet", "video", "audio", "font", "model"];
+    public static IReadOnlyList<string> Types { get; } = ["image", "sheet", "video", "audio", "font", "model", "mesh"];
 
     /// <summary>How a visual asset is sampled when it is scaled.</summary>
     /// <remarks>Nearest is the default so existing pixel art keeps its authored look.</remarks>
@@ -60,6 +60,7 @@ public static class Media
         new("sound", "A sound played once or looped in a cue/emitter: an event's sound effect, combat cue, UI cue, or ambient emitter.", "audio asset or sound_bank"),
         new("music", "Music that loops until something else changes it: an event's music.", "audio"),
         new("font", "A custom UI typeface loaded by a skin (body_font, heading_font, mono_font).", "TrueType (.ttf), OpenType (.otf), WOFF (.woff), or WOFF2 (.woff2) font"),
+        new("mesh", "A static 3D binary glTF (.glb) prop or item mesh placed in the world (for example item.world_mesh or figure.world_mesh).", "a static mesh asset (media: \"mesh\") or model asset (.glb)"),
     ];
 
     public static Slot? FindSlot(string name) => Slots.FirstOrDefault(slot => slot.Name == name);
@@ -103,6 +104,18 @@ public static class Media
         if (media == "font")
         {
             return $"{asset.QualifiedId} is a font, but a {slot} expects visual or audio media.";
+        }
+
+        if (slot == "mesh")
+        {
+            return media is "mesh" or "model"
+                ? null
+                : $"{asset.QualifiedId} is {WithArticle(media)}, but a mesh slot needs a static .glb mesh (media: \"mesh\") or model asset.";
+        }
+
+        if (media == "mesh")
+        {
+            return $"{asset.QualifiedId} is a static 3D mesh, which only a mesh slot draws; {(slot == "wall_set" ? "a wall set" : $"a {slot}")} needs {(slot is "sound" or "music" ? "audio" : "an image, sheet, or figure")}.";
         }
 
         if (media == "model")

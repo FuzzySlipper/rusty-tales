@@ -161,6 +161,9 @@ public sealed class RuleSet : IDefinitionLookup
     /// <summary>Each item's first-person viewmodel figure definition, from its figure's "viewmodel" (overrides any viewmodel on the item itself).</summary>
     public Dictionary<Definition, Definition> ItemViewmodels { get; } = [];
 
+    /// <summary>Item world-mesh bindings from item figures (item definition -> (mesh asset, uniform scale)).</summary>
+    public Dictionary<Definition, (Definition MeshAsset, float Scale)> ItemWorldMeshes { get; } = [];
+
     /// <summary>The definition carrying the item's first-person viewmodel (its item figure's "viewmodel" if bound, otherwise the item itself if it declares "viewmodel").</summary>
     public Definition? ViewmodelSourceOf(Definition item) =>
         ItemViewmodels.TryGetValue(item, out Definition? figure)
@@ -282,6 +285,9 @@ public sealed class RuleSet : IDefinitionLookup
 
     /// <summary>Compiled multi-layer auto-tiled tilemaps for areas that declare <c>tilemap</c>.</summary>
     public Dictionary<Definition, Campaigns.ResolvedTilemap> AreaTilemaps { get; } = [];
+
+    /// <summary>Per-area overhead roof footprints (<c>area.roofs[]</c>) for both tilemap and terrain/place_mesh areas.</summary>
+    public Dictionary<Definition, IReadOnlyList<Campaigns.RoofFootprint>> AreaRoofs { get; } = [];
 
     /// <summary>Compiled multi-layer auto-tiled tilemaps for combat encounters that declare <c>tilemap</c>.</summary>
     public Dictionary<Definition, Campaigns.ResolvedTilemap> EncounterTilemaps { get; } = [];

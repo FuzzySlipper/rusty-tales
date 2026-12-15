@@ -21,6 +21,11 @@ public sealed partial class RuleSetBuilder
             CheckMeshKitFiles(kit);
         }
 
+        foreach (Definition bundle in _rules.OfType(DefinitionTypes.ParahumanBundle))
+        {
+            CheckParahumanBundle(bundle);
+        }
+
         foreach (Definition asset in _rules.OfType(DefinitionTypes.Asset))
         {
             if (Media.MediaOf(asset) == "sheet" && asset.Json.TryGetProperty("figure", out JsonElement figure))
@@ -172,31 +177,76 @@ public sealed partial class RuleSetBuilder
         }
     }
 
-    /// <summary>A model asset is a glTF 2.0 binary whose figure block names a model kind, and whose clips and sockets are in it.</summary>
+    /// <summary>A static mesh asset is a binary glTF 2.0 (.glb) prop or item mesh with no sheet/figure fields.</summary>
+    private void CheckStaticMesh(Definition asset, ModuleSource source, string file)
+    {
+        foreach (string field in Media.SheetFields.Append("regions").Append("sampling").Append("fallback").Append("portrait_states").Append("wardrobe_portraits").Append("figure").Where(field => asset.Json.TryGetProperty(field, out _)))
+        {
+            Error(asset, "asset.mesh", $"$.{field}", $"\"{field}\" is not valid on a static mesh asset (media: \"mesh\").");
+        }
+
+        if (!file.EndsWith(".glb", StringComparison.OrdinalIgnoreCase))
+        {
+            Error(asset, "asset.mesh", "$.file", $"'{file}' must be a binary glTF with the .glb extension.");
+            return;
+        }
+
+        byte[] bytes;
+        try
+        {
+            bytes = source.Read(file);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Error(asset, "asset.file", "$.file", $"Can't read '{file}': {exception.Message}");
+            return;
+        }
+
+        if (GlbModel.Read(bytes, out string? problem) is null)
+        {
+            Error(asset, "asset.mesh", "$.file", $"'{file}' {problem}");
+        }
+    }
+
+    /// <summary>A model asset is a glTF 2.0 binary (rigged_glb) or parahuman/1 JSON recipe (parahuman) whose figure block names a model kind.</summary>
     private void CheckModel(Definition asset, ModuleSource source, string file)
     {
-        foreach (string field in Media.SheetFields.Append("regions").Append("sampling").Append("fallback").Append("portrait_states").Append("wardrobe_portraits").Where(field => asset.Json.TryGetProperty(field, out _)))
+        bool hasFigure = asset.Json.TryGetProperty("figure", out JsonElement figure);
+        string? kind = hasFigure && figure.TryGetProperty("kind", out JsonElement kindEl) && kindEl.ValueKind == JsonValueKind.String
+            ? kindEl.GetString()
+            : null;
+        bool isParahuman = kind == RendererKinds.Parahuman;
+
+        foreach (string field in Media.SheetFields
+            .Where(f => !(isParahuman && f == "wardrobe"))
+            .Append("regions").Append("sampling").Append("fallback").Append("portrait_states").Append("wardrobe_portraits")
+            .Where(field => asset.Json.TryGetProperty(field, out _)))
         {
             Error(asset, "asset.model", $"$.{field}", $"\"{field}\" is for images or sheets; this asset is a model. A model's figure settings go in \"figure\".");
+        }
+
+        if (!hasFigure)
+        {
+            Error(asset, "asset.model", "$", "A model needs a \"figure\" block: its kind (\"rigged_glb\" or \"parahuman\"), how tall it stands and the clips it plays.");
+            return;
+        }
+
+        if (kind is null || RendererKinds.Find(RendererSubject.Figure, kind, _rules.Domains) is null || kind is RendererKinds.Billboard or RendererKinds.Vdtm or RendererKinds.DirectionalStills)
+        {
+            string known = string.Join(", ", RendererKinds.All(_rules.Domains).Where(k => k.Subject == RendererSubject.Figure && k.Name is not (RendererKinds.Billboard or RendererKinds.Vdtm or RendererKinds.DirectionalStills)).Select(k => k.Name));
+            Error(asset, "asset.figure", "$.figure.kind", $"'{kind}' is not a figure kind that draws a model. Model kinds: {known} (`tales schema renderers`); billboard, vdtm and directional_stills draw sheets.");
+        }
+
+        if (isParahuman)
+        {
+            CheckParahumanModel(asset, source, file, figure);
+            return;
         }
 
         if (!file.EndsWith(".glb", StringComparison.OrdinalIgnoreCase))
         {
             Error(asset, "asset.model", "$.file", $"'{file}' must be a binary glTF with the .glb extension.");
             return;
-        }
-
-        if (!asset.Json.TryGetProperty("figure", out JsonElement figure))
-        {
-            Error(asset, "asset.model", "$", "A model needs a \"figure\" block: its kind (\"rigged_glb\"), how tall it stands and the clips it plays.");
-            return;
-        }
-
-        string kind = figure.GetProperty("kind").GetString()!;
-        if (RendererKinds.Find(RendererSubject.Figure, kind, _rules.Domains) is null || kind is RendererKinds.Billboard or RendererKinds.Vdtm or RendererKinds.DirectionalStills)
-        {
-            string known = string.Join(", ", RendererKinds.All(_rules.Domains).Where(k => k.Subject == RendererSubject.Figure && k.Name is not (RendererKinds.Billboard or RendererKinds.Vdtm or RendererKinds.DirectionalStills)).Select(k => k.Name));
-            Error(asset, "asset.figure", "$.figure.kind", $"'{kind}' is not a figure kind that draws a model. Model kinds: {known} (`tales schema renderers`); billboard, vdtm and directional_stills draw sheets.");
         }
 
         if (!figure.TryGetProperty("height", out JsonElement height))
@@ -255,6 +305,135 @@ public sealed partial class RuleSetBuilder
                     Error(asset, "asset.figure", $"$.figure.sockets.{entry.Name}.joint", $"'{file}' has no skin joint '{joint}'; its joints are {string.Join(", ", joints.Select(name => $"'{name}'"))}.");
                 }
             }
+        }
+    }
+
+    /// <summary>Validates a parahuman_bundle definition's module kind, manifest/clip paths, and numeric options.</summary>
+    private void CheckParahumanBundle(Definition bundle)
+    {
+        ModuleKind kind = _manifests[bundle.Module].Kind;
+        if (kind == ModuleKind.Ruleset)
+        {
+            Error(bundle, "parahuman_bundle.module", "$", $"Parahuman bundles are art, so they live in assets, extension or campaign modules; '{bundle.Module}' is a {ModuleKinds.Name(kind)}.");
+        }
+
+        CheckParahumanBundleConfig(bundle, bundle.Json, "$");
+    }
+
+    private void CheckParahumanBundleConfig(Definition owner, JsonElement config, string basePath)
+    {
+        if (config.TryGetProperty("base", out JsonElement baseEl) && baseEl.ValueKind == JsonValueKind.String)
+        {
+            CheckParahumanRelativePath(owner, baseEl.GetString()!, $"{basePath}.base", ".json", "parahuman_bundle.path");
+        }
+
+        if (config.TryGetProperty("overlay", out JsonElement overlayEl) && overlayEl.ValueKind == JsonValueKind.String)
+        {
+            CheckParahumanRelativePath(owner, overlayEl.GetString()!, $"{basePath}.overlay", ".json", "parahuman_bundle.path");
+        }
+
+        if (config.TryGetProperty("overlays", out JsonElement overlaysEl) && overlaysEl.ValueKind == JsonValueKind.Array)
+        {
+            int idx = 0;
+            foreach (JsonElement item in overlaysEl.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String)
+                {
+                    CheckParahumanRelativePath(owner, item.GetString()!, $"{basePath}.overlays[{idx}]", ".json", "parahuman_bundle.path");
+                }
+
+                idx++;
+            }
+        }
+
+        if (config.TryGetProperty("clips", out JsonElement clipsEl) && clipsEl.ValueKind == JsonValueKind.String)
+        {
+            CheckParahumanRelativePath(owner, clipsEl.GetString()!, $"{basePath}.clips", ".glb", "parahuman_bundle.clips");
+        }
+
+        if (config.TryGetProperty("skin_texture_size", out JsonElement texEl) && texEl.ValueKind == JsonValueKind.Number && texEl.GetInt32() < 0)
+        {
+            Error(owner, "parahuman_bundle.skin_texture_size", $"{basePath}.skin_texture_size", "skin_texture_size must be >= 0.");
+        }
+    }
+
+    private void CheckParahumanRelativePath(Definition owner, string path, string jsonPath, string requiredExtension, string rule)
+    {
+        if (path.Split('/').Any(part => part is "" or "." or "..") || path.Contains('\\', StringComparison.Ordinal) || path.Contains(':', StringComparison.Ordinal))
+        {
+            Error(owner, rule, jsonPath, $"'{path}' must be a clean relative path with forward slashes.");
+            return;
+        }
+
+        if (!path.EndsWith(requiredExtension, StringComparison.OrdinalIgnoreCase))
+        {
+            Error(owner, rule, jsonPath, $"'{path}' must end with '{requiredExtension}'.");
+        }
+    }
+
+    /// <summary>Validates a model asset with figure.kind == "parahuman": JSON parahuman/1 recipe, bundle reference/config, and optional wardrobe.</summary>
+    private void CheckParahumanModel(Definition asset, ModuleSource source, string file, JsonElement figure)
+    {
+        if (!file.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+        {
+            Error(asset, "asset.parahuman", "$.file", $"'{file}' must be a parahuman/1 JSON recipe (.parahuman.json or .json).");
+            return;
+        }
+
+        if (figure.TryGetProperty("height", out JsonElement height) && height.GetDouble() <= 0)
+        {
+            Error(asset, "asset.figure", "$.figure.height", "height must be greater than 0 cells.");
+        }
+
+        if (figure.TryGetProperty("skin_texture_size", out JsonElement texEl) && texEl.ValueKind == JsonValueKind.Number && texEl.GetInt32() < 0)
+        {
+            Error(asset, "asset.figure", "$.figure.skin_texture_size", "skin_texture_size must be >= 0.");
+        }
+
+        bool hasBundleRef = figure.TryGetProperty("parahuman_bundle", out _);
+        bool hasInlineBundle = figure.TryGetProperty("bundle", out JsonElement inlineBundle);
+        if (!hasBundleRef && !hasInlineBundle)
+        {
+            Error(asset, "asset.figure", "$.figure", "A parahuman figure must name either \"parahuman_bundle\" (referencing a parahuman_bundle definition) or an inline \"bundle\" block.");
+        }
+
+        if (hasInlineBundle)
+        {
+            CheckParahumanBundleConfig(asset, inlineBundle, "$.figure.bundle");
+        }
+
+        CheckWardrobe(asset);
+
+        byte[] bytes;
+        try
+        {
+            bytes = source.Read(file);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Error(asset, "asset.file", "$.file", $"Can't read '{file}': {exception.Message}");
+            return;
+        }
+
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(bytes);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                Error(asset, "asset.parahuman", "$.file", $"'{file}' must be a JSON object with \"schema\": \"parahuman/1\".");
+                return;
+            }
+
+            if (!doc.RootElement.TryGetProperty("schema", out JsonElement schemaEl)
+                || schemaEl.ValueKind != JsonValueKind.String
+                || !string.Equals(schemaEl.GetString(), "parahuman/1", StringComparison.Ordinal))
+            {
+                Error(asset, "asset.parahuman", "$.file", $"'{file}' must declare \"schema\": \"parahuman/1\".");
+            }
+        }
+        catch (JsonException exception)
+        {
+            Error(asset, "asset.parahuman", "$.file", $"'{file}' is not valid JSON: {exception.Message}");
         }
     }
 

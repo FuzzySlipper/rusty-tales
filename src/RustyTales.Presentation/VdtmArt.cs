@@ -7,20 +7,28 @@ using RustyTales.Kernel.Modules;
 namespace RustyTales.Presentation;
 
 /// <summary>
-/// Shared product shader (<c>vdtm.wgsl</c>) and hidden-slot discard material
-/// used by every live GPU Bone-Local VDTM figure in <c>SceneView</c>.
+/// Shared product shaders (<c>vdtm.wgsl</c> unlit and <c>vdtm_lit.wgsl</c> scene-lit) and
+/// hidden-slot discard material used by every live GPU Bone-Local VDTM figure in <c>SceneView</c>.
 /// </summary>
 public sealed class VdtmShader : IDisposable
 {
     private const string ShaderPath = "vdtm.wgsl";
+    private const string LitShaderPath = "vdtm_lit.wgsl";
 
-    private VdtmShader(RenderResource shader, Material hidden)
+    private VdtmShader(RenderResource shader, RenderResource? litShader, Material hidden)
     {
         Shader = shader;
+        _ownedLitShader = litShader;
+        LitShader = litShader ?? shader;
         Hidden = hidden;
     }
 
+    private readonly RenderResource? _ownedLitShader;
+
     public RenderResource Shader { get; }
+
+    /// <summary>Scene-lit VDTM product shader (<c>vdtm_lit.wgsl</c>) modulating sampled orbit RGB by ambient + directional + point lights.</summary>
+    public RenderResource LitShader { get; }
 
     /// <summary>Discards every fragment (<c>bbox_span == 0</c>) to hide an overridden body or head slot during modular swaps.</summary>
     public Material Hidden { get; }
@@ -28,6 +36,16 @@ public sealed class VdtmShader : IDisposable
     public static VdtmShader Load(IGraphicsService graphics)
     {
         RenderResource shader = graphics.OpenResource(new RenderResourceRequest(ShaderPath)).Handle;
+        RenderResource? litShader = null;
+        try
+        {
+            litShader = graphics.OpenResource(new RenderResourceRequest(LitShaderPath)).Handle;
+        }
+        catch (EngineCallException)
+        {
+            litShader = null;
+        }
+
         Material hidden = graphics.CreateMaterial(new MaterialRequest(
             new Color(1, 1, 1, 1),
             default,
@@ -45,12 +63,13 @@ public sealed class VdtmShader : IDisposable
             TextureOffset = Vector2.Zero,
             Unlit = true,
         });
-        return new VdtmShader(shader, hidden);
+        return new VdtmShader(shader, litShader, hidden);
     }
 
     public void Dispose()
     {
         Hidden.Dispose();
+        _ownedLitShader?.Dispose();
         Shader.Dispose();
     }
 }
@@ -236,6 +255,10 @@ public sealed class VdtmArt : IDisposable
         IDefinition sprite,
         string descriptorPath)
     {
+        bool sheetLit = sprite.Json.TryGetProperty("lit", out JsonElement sheetLitEl) && sheetLitEl.ValueKind == JsonValueKind.True;
+        float sheetRoughness = sprite.Json.TryGetProperty("roughness", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.Number
+            ? Math.Clamp((float)rEl.GetDouble(), 0f, 1f)
+            : 0.90f;
         return library.ReadModule(source.Location, bundle =>
         {
             Dictionary<string, VdtmVariant> loaded = new(StringComparer.Ordinal);
@@ -243,7 +266,7 @@ public sealed class VdtmArt : IDisposable
             try
             {
                 (VdtmVariant baseVariant, Dictionary<string, Dictionary<string, string>> variantPaths) =
-                    LoadVariant(engine, bundle, shader, descriptorPath);
+                    LoadVariant(engine, bundle, shader, descriptorPath, sheetLit, sheetRoughness);
                 loaded[descriptorPath] = baseVariant;
                 owned.Add(baseVariant);
 
@@ -265,7 +288,7 @@ public sealed class VdtmArt : IDisposable
 
                         if (!loaded.TryGetValue(variantPath, out VdtmVariant? variant))
                         {
-                            (variant, _) = LoadVariant(engine, bundle, shader, variantPath);
+                            (variant, _) = LoadVariant(engine, bundle, shader, variantPath, sheetLit, sheetRoughness);
                             loaded[variantPath] = variant;
                             owned.Add(variant);
                         }
@@ -331,7 +354,9 @@ public sealed class VdtmArt : IDisposable
         IEngineContext engine,
         ProductContentBundle bundle,
         VdtmShader shader,
-        string descriptorPath)
+        string descriptorPath,
+        bool sheetLit,
+        float sheetRoughness)
     {
         using JsonDocument doc = JsonDocument.Parse(bundle.ReadBytes(descriptorPath));
         JsonElement root = doc.RootElement;
@@ -431,10 +456,18 @@ public sealed class VdtmArt : IDisposable
             Vector4 p4 = new(relSpan.X, relSpan.Y, relSpan.Z, views);
             RenderResourceReference fallbackRefHandle = fallbackAtlas is { } fb ? fb : default(RenderResourceReference);
 
+            bool lit = sheetLit || (root.TryGetProperty("lit", out JsonElement litEl) && litEl.ValueKind == JsonValueKind.True);
+            RenderResource chosenShader = lit ? shader.LitShader : shader.Shader;
+            float roughness = lit
+                ? (root.TryGetProperty("roughness", out JsonElement descRoughEl) && descRoughEl.ValueKind == JsonValueKind.Number
+                    ? Math.Clamp((float)descRoughEl.GetDouble(), 0f, 1f)
+                    : sheetRoughness)
+                : 0f;
+
             MaterialRequest baseRequest = new MaterialRequest(
                 new Color(1, 1, 1, 1),
                 colorAtlas,
-                0f,
+                roughness,
                 new Color(1, 1, 1, 1),
                 Vector3.Zero,
                 0f,
@@ -443,14 +476,14 @@ public sealed class VdtmArt : IDisposable
                 0.5f)
             with
             {
-                Shader = new MaterialShader(shader.Shader, p0, p1, p2, p3, depthAtlas, fallbackRefHandle) with
+                Shader = new MaterialShader(chosenShader, p0, p1, p2, p3, depthAtlas, fallbackRefHandle) with
                 {
                     Parameter4 = p4,
                     Skinned = true,
                 },
                 TextureScale = new Vector2(cols, rows),
                 TextureOffset = new Vector2(yaw0Rad, yawStepRad),
-                Unlit = true,
+                Unlit = !lit,
             };
             material = engine.Graphics.CreateMaterial(baseRequest);
 

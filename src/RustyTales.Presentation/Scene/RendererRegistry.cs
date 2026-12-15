@@ -41,6 +41,7 @@ public sealed class RendererRegistry
         registry.AddFigure(RendererKinds.Billboard, services => new BillboardFigureRenderer(services));
         registry.AddFigure(RendererKinds.Vdtm, services => new VdtmFigureRenderer(services));
         registry.AddFigure(RendererKinds.RiggedGlb, services => new RiggedGlbFigureRenderer(services));
+        registry.AddFigure(RendererKinds.Parahuman, services => new ParahumanFigureRenderer(services));
         registry.AddFigure(RendererKinds.DirectionalStills, services => new DirectionalStillsFigureRenderer(services));
         return registry;
     }

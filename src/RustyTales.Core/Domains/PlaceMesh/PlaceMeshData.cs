@@ -46,7 +46,11 @@ public sealed record CompiledPlaceMeshPart(
     Vector2[] Uvs,
     Vector3[] Travel,
     uint[] Indices,
-    IReadOnlyList<CompiledPlaceMeshGroup> Groups)
+    IReadOnlyList<CompiledPlaceMeshGroup> Groups,
+    string? CutawayRoofId = null,
+    string? CutawayRole = null,
+    int? CutawayStory = null,
+    Facing? CutawayFacing = null)
 {
     /// <summary>Returns vertex positions with door <paramref name="offsetFactor"/> applied.</summary>
     public Vector3[] DisplacedPositions(double offsetFactor)
@@ -397,7 +401,12 @@ public sealed class CompiledPlaceMesh
         return part.RestOpen ? 1.0 - openProgress : openProgress;
     }
 
-    public bool IsPartHidden(CompiledPlaceMeshPart part, PlaceMeshAreaState? areaState)
+    public bool IsPartHidden(
+        CompiledPlaceMeshPart part,
+        PlaceMeshAreaState? areaState,
+        IReadOnlySet<string>? activeCutawayRoofs = null,
+        double cameraYawDegrees = 0.0,
+        int partyStory = 0)
     {
         if (part.SwitchId is not null)
         {
@@ -412,7 +421,66 @@ public sealed class CompiledPlaceMesh
             }
         }
 
+        if (part.CutawayRoofId is not null)
+        {
+            return IsPartCutawayHidden(part, activeCutawayRoofs, cameraYawDegrees, partyStory);
+        }
+
         return part.StartsHidden;
+    }
+
+    /// <summary>
+    /// Evaluates whether a cutaway-tagged <see cref="CompiledPlaceMeshPart"/> should be visually hidden given
+    /// the set of currently active <c>area.roofs[]</c> IDs, active camera yaw (degrees, 0 looking north/-Z),
+    /// and party story index.
+    /// </summary>
+    public static bool IsPartCutawayHidden(
+        CompiledPlaceMeshPart part,
+        IReadOnlySet<string>? activeCutawayRoofs,
+        double cameraYawDegrees,
+        int partyStory = 0)
+    {
+        if (part.CutawayRoofId is null)
+        {
+            return part.StartsHidden;
+        }
+
+        bool roofActive = activeCutawayRoofs is not null && activeCutawayRoofs.Contains(part.CutawayRoofId);
+        return part.CutawayRole switch
+        {
+            "roof" => roofActive,
+            "upper_story" => roofActive && partyStory < (part.CutawayStory ?? 1),
+            "front_wall" => roofActive && IsFacingTowardCamera(part.CutawayFacing, cameraYawDegrees),
+            "front_wall_stub" => !(roofActive && IsFacingTowardCamera(part.CutawayFacing, cameraYawDegrees)),
+            _ => part.StartsHidden,
+        };
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when a wall whose outward normal is <paramref name="facing"/> faces toward
+    /// a camera with azimuth <paramref name="cameraYawDegrees"/> (Engine convention: yaw 0 looks north -Z,
+    /// camera sits to the south +Z; positive yaw turns clockwise toward east +X).
+    /// </summary>
+    public static bool IsFacingTowardCamera(Facing? facing, double cameraYawDegrees)
+    {
+        if (facing is null)
+        {
+            return true;
+        }
+
+        double yawRad = cameraYawDegrees * (Math.PI / 180.0);
+        // Camera forward XZ = (sin(yaw), -cos(yaw)), so vector from target toward camera = (-sin(yaw), +cos(yaw)).
+        double toCamX = -Math.Sin(yawRad);
+        double toCamZ = Math.Cos(yawRad);
+        (double nx, double nz) = facing.Value switch
+        {
+            Facing.North => (0.0, -1.0),
+            Facing.South => (0.0, 1.0),
+            Facing.East => (1.0, 0.0),
+            Facing.West => (-1.0, 0.0),
+            _ => (0.0, 0.0),
+        };
+        return (nx * toCamX) + (nz * toCamZ) > 0.05;
     }
 
     public bool IsPartSolid(CompiledPlaceMeshPart part, PlaceMeshAreaState? areaState)
@@ -819,9 +887,32 @@ public sealed class CompiledPlaceMesh
         string? doorId = partEl.TryGetProperty("door", out JsonElement dEl) ? dEl.GetString() : null;
         string? switchId = partEl.TryGetProperty("switch", out JsonElement sEl) ? sEl.GetString() : null;
         string? surfaceId = partEl.TryGetProperty("surface", out JsonElement sfEl) ? sfEl.GetString() : null;
-        bool startsHidden = partEl.TryGetProperty("starts_hidden", out JsonElement shEl) && shEl.GetBoolean();
+        string? cutawayRoofId = null;
+        string? cutawayRole = null;
+        int? cutawayStory = null;
+        Facing? cutawayFacing = null;
+        if (partEl.TryGetProperty("cutaway", out JsonElement cutEl) && cutEl.ValueKind == JsonValueKind.Object)
+        {
+            cutawayRoofId = cutEl.TryGetProperty("roof", out JsonElement crEl) ? crEl.GetString() : null;
+            cutawayRole = cutEl.TryGetProperty("role", out JsonElement roleEl) ? roleEl.GetString() : null;
+            if (cutEl.TryGetProperty("story", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.Number)
+            {
+                cutawayStory = stEl.GetInt32();
+            }
+
+            if (cutEl.TryGetProperty("facing", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String
+                && Facings.TryParse(fEl.GetString()!, out Facing parsedFacing))
+            {
+                cutawayFacing = parsedFacing;
+            }
+        }
+
+        bool startsHidden = (partEl.TryGetProperty("starts_hidden", out JsonElement shEl) && shEl.GetBoolean())
+            || string.Equals(cutawayRole, "front_wall_stub", StringComparison.Ordinal);
         bool startsEthereal = partEl.TryGetProperty("starts_ethereal", out JsonElement seEl) && seEl.GetBoolean();
-        bool solid = !partEl.TryGetProperty("solid", out JsonElement solEl) || solEl.GetBoolean();
+        bool solid = partEl.TryGetProperty("solid", out JsonElement solEl)
+            ? solEl.GetBoolean()
+            : !string.Equals(cutawayRole, "front_wall_stub", StringComparison.Ordinal);
 
         int defaultMat = ResolveMat(partEl, "material", materialById, materials.Count, 0);
 
@@ -1072,7 +1163,11 @@ public sealed class CompiledPlaceMesh
             Uvs: uvs.ToArray(),
             Travel: trvArr,
             Indices: indices.ToArray(),
-            Groups: groups));
+            Groups: groups,
+            CutawayRoofId: cutawayRoofId,
+            CutawayRole: cutawayRole,
+            CutawayStory: cutawayStory,
+            CutawayFacing: cutawayFacing));
     }
 
     private static int ResolveMat(JsonElement obj, string prop, Dictionary<string, int> byId, int count, int fallback)

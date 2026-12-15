@@ -453,6 +453,10 @@ public static partial class DefinitionTypes
                 "In-combat item use for a carried or equipped copy (scrolls, potions, wands, staves). Spends turn budget, decrements charges or rolls decay_chance, and consumes or replaces with decay_to."),
             new("viewmodel", Shared.Viewmodel, false,
                 "Optional first-person held-weapon viewmodel sprite sheet and muzzle-flash overlay rendered at the bottom of the 3D viewport when equipped by the party leader (may instead be bound in a campaign or extension module via an item figure's \"viewmodel\" so the ruleset stays art-free)."),
+            new("world_mesh", new ReferenceKind("asset", "mesh"), false,
+                "Optional static binary glTF (.glb) mesh asset rendered when this item rests on the floor or a tabletop (may instead be bound in a campaign or extension module via an item figure's \"world_mesh\" so the ruleset stays art-free)."),
+            new("world_scale", new NumberKind(), false,
+                "Optional uniform scale multiplier (> 0; defaults to 1.0) for world_mesh."),
         ],
         """
         { "type": "item", "id": "healing_draught", "name": "Healing draught", "kind": "consumable", "cost": 5, "currency": "gold", "weight": 1, "use": { "operations": [ { "op": "heal", "track": "hit_points", "amount": "1d8 + 1" } ] } }

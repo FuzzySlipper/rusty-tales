@@ -1351,20 +1351,35 @@ public sealed class GridExploration(CampaignRunner runner)
         }
     }
 
+    private (int X, int Y) PartyRoofCell() =>
+        ContinuousWorldDomain.Find(State.Domains) is { Active: true } pose && pose.Area == State.Area
+            ? ((int)Math.Floor(pose.X), (int)Math.Floor(pose.Y))
+            : (State.X, State.Y);
+
+    private IReadOnlyList<RoofFootprint>? RoofsOf(Definition area)
+    {
+        if (Rules.AreaRoofs.TryGetValue(area, out IReadOnlyList<RoofFootprint>? roofs) && roofs.Count > 0)
+        {
+            return roofs;
+        }
+
+        return Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap) && tilemap.Roofs.Count > 0
+            ? tilemap.Roofs
+            : null;
+    }
+
     /// <summary>IDs of <c>area.roofs[]</c> footprints currently cut away because the party stands inside them.</summary>
     public IReadOnlyList<string> ActiveCutawayRoofs(Definition? area = null)
     {
         Definition targetArea = area ?? State.Area;
-        if (targetArea != State.Area
-            || !Rules.AreaTilemaps.TryGetValue(targetArea, out ResolvedTilemap? tilemap)
-            || tilemap.Roofs.Count == 0)
+        if (targetArea != State.Area || RoofsOf(targetArea) is not IReadOnlyList<RoofFootprint> roofs)
         {
             return [];
         }
 
         List<string>? active = null;
-        (int X, int Y) partyCell = (State.X, State.Y);
-        foreach (RoofFootprint roof in tilemap.Roofs)
+        (int X, int Y) partyCell = PartyRoofCell();
+        foreach (RoofFootprint roof in roofs)
         {
             if (roof.Cells.Contains(partyCell))
             {
@@ -1380,16 +1395,14 @@ public sealed class GridExploration(CampaignRunner runner)
     public HashSet<(int X, int Y)>? CutawayRoofCells(Definition? area = null)
     {
         Definition targetArea = area ?? State.Area;
-        if (targetArea != State.Area
-            || !Rules.AreaTilemaps.TryGetValue(targetArea, out ResolvedTilemap? tilemap)
-            || tilemap.Roofs.Count == 0)
+        if (targetArea != State.Area || RoofsOf(targetArea) is not IReadOnlyList<RoofFootprint> roofs)
         {
             return null;
         }
 
         HashSet<(int X, int Y)>? cells = null;
-        (int X, int Y) partyCell = (State.X, State.Y);
-        foreach (RoofFootprint roof in tilemap.Roofs)
+        (int X, int Y) partyCell = PartyRoofCell();
+        foreach (RoofFootprint roof in roofs)
         {
             if (roof.Cells.Contains(partyCell))
             {
@@ -1401,35 +1414,58 @@ public sealed class GridExploration(CampaignRunner runner)
         return cells;
     }
 
-    /// <summary>Whether an uncut overhead roof tile currently occludes cell (<paramref name="x"/>, <paramref name="y"/>) visually.</summary>
+    /// <summary>Whether an uncut overhead roof (tilemap roof layer or <c>area.roofs[]</c> building roof) currently occludes cell (<paramref name="x"/>, <paramref name="y"/>) visually.</summary>
     public bool IsRoofVisibleAt(Definition area, int x, int y)
     {
-        if (!Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap)
-            || tilemap.RoofLayerIndex is not int roofIdx
-            || x < 0 || y < 0 || x >= tilemap.Width || y >= tilemap.Height)
+        (int X, int Y) queryCell = (x, y);
+        if (Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap)
+            && tilemap.RoofLayerIndex is int roofIdx)
         {
-            return false;
-        }
-
-        if (tilemap.Layers[roofIdx].At(x, y).Frame < 0)
-        {
-            return false;
-        }
-
-        if (area == State.Area && tilemap.Roofs.Count > 0)
-        {
-            (int X, int Y) partyCell = (State.X, State.Y);
-            (int X, int Y) queryCell = (x, y);
-            foreach (RoofFootprint roof in tilemap.Roofs)
+            if (x < 0 || y < 0 || x >= tilemap.Width || y >= tilemap.Height
+                || tilemap.Layers[roofIdx].At(x, y).Frame < 0)
             {
-                if (roof.Cells.Contains(partyCell) && roof.Cells.Contains(queryCell))
+                return false;
+            }
+
+            if (area == State.Area && tilemap.Roofs.Count > 0)
+            {
+                (int X, int Y) partyCell = PartyRoofCell();
+                foreach (RoofFootprint roof in tilemap.Roofs)
+                {
+                    if (roof.Cells.Contains(partyCell) && roof.Cells.Contains(queryCell))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        // Non-tilemap areas (e.g. terrain + place_mesh with area.roofs[]): cell is covered if any uncut roof footprint contains it.
+        if (RoofsOf(area) is IReadOnlyList<RoofFootprint> areaRoofs)
+        {
+            bool covered = false;
+            (int X, int Y) partyCell = area == State.Area ? PartyRoofCell() : (int.MinValue, int.MinValue);
+            foreach (RoofFootprint roof in areaRoofs)
+            {
+                if (!roof.Cells.Contains(queryCell))
+                {
+                    continue;
+                }
+
+                if (area == State.Area && roof.Cells.Contains(partyCell))
                 {
                     return false;
                 }
+
+                covered = true;
             }
+
+            return covered;
         }
 
-        return true;
+        return false;
     }
 
     private Definition? MatchPartySprite(Definition owner)

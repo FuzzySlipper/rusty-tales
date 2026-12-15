@@ -59,7 +59,8 @@ public sealed class PlaceMeshOverlay : IDisposable
         }
 
         PlaceMeshAreaState? areaState = PlaceMeshDomain.Find(ctx.Runner.State.Domains)?.FindArea(ctx.Area.QualifiedId);
-        SyncDynamicParts(_compiled, areaState);
+        (HashSet<string>? activeRoofs, double cameraYaw, int partyStory) = ResolveCutawayContext(ctx);
+        SyncDynamicParts(_compiled, areaState, activeRoofs, cameraYaw, partyStory);
 
         for (int i = 0; i < _parts.Count; i++)
         {
@@ -107,28 +108,49 @@ public sealed class PlaceMeshOverlay : IDisposable
         }
 
         PlaceMeshAreaState? areaState = PlaceMeshDomain.Find(ctx.Runner.State.Domains)?.FindArea(ctx.Area.QualifiedId);
+        (HashSet<string>? activeRoofs, double cameraYaw, int partyStory) = ResolveCutawayContext(ctx);
         foreach (CompiledPlaceMeshPart part in mesh.Parts)
         {
             double offset = mesh.DoorOffsetFactor(part, areaState);
-            bool hidden = mesh.IsPartHidden(part, areaState);
+            bool hidden = mesh.IsPartHidden(part, areaState, activeRoofs, cameraYaw, partyStory);
             int? matOverride = mesh.SwitchMaterialOverride(part, areaState);
             _parts.Add(BuildPart(part, offset, hidden, matOverride));
         }
     }
 
-    private void SyncDynamicParts(CompiledPlaceMesh mesh, PlaceMeshAreaState? areaState)
+    private static (HashSet<string>? ActiveRoofs, double CameraYaw, int PartyStory) ResolveCutawayContext(GameAreaContext ctx)
+    {
+        IReadOnlyList<string> roofIds = ctx.Runner.Grid.ActiveCutawayRoofs(ctx.Area);
+        HashSet<string>? activeRoofs = roofIds.Count > 0 ? new HashSet<string>(roofIds, StringComparer.Ordinal) : null;
+        WorldCameraSpec cam = WorldCameraDomain.ResolveFor(ctx.Runner);
+        int partyStory = 0;
+        if (ContinuousWorldDomain.Find(ctx.Runner.State.Domains) is { Active: true } pose && pose.Area == ctx.Area)
+        {
+            double groundZ = ctx.Runner.Grid.GroundAt(ctx.Area, pose.X, pose.Y);
+            partyStory = Math.Max(0, (int)Math.Floor((pose.Z - groundZ + 0.25) / 3.0));
+        }
+
+        return (activeRoofs, cam.Yaw, partyStory);
+    }
+
+    private void SyncDynamicParts(
+        CompiledPlaceMesh mesh,
+        PlaceMeshAreaState? areaState,
+        IReadOnlySet<string>? activeRoofs,
+        double cameraYaw,
+        int partyStory)
     {
         for (int i = 0; i < _parts.Count; i++)
         {
             DrawnPart drawn = _parts[i];
             CompiledPlaceMeshPart part = drawn.Part;
-            if (part.DoorId is null && part.SwitchId is null)
+            if (part.DoorId is null && part.SwitchId is null && part.CutawayRoofId is null)
             {
                 continue;
             }
 
             double nextOffset = mesh.DoorOffsetFactor(part, areaState);
-            bool nextHidden = mesh.IsPartHidden(part, areaState);
+            bool nextHidden = mesh.IsPartHidden(part, areaState, activeRoofs, cameraYaw, partyStory);
             int? nextMat = mesh.SwitchMaterialOverride(part, areaState);
 
             bool geomChanged = Math.Abs(nextOffset - drawn.OffsetFactor) > 1e-5 || nextMat != drawn.MaterialOverride;

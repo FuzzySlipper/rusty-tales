@@ -17,7 +17,7 @@ public static partial class DefinitionTypes
         [
             Attribute, Track, Currency, Derived, Table, Race, Class, Advancement, Npc, CombatBehavior,
             Feature, Reaction, Check, Condition, ItemState, Item, Slot, Economy, Spell, Monster, Action, Encounter, Combat,
-            CharacterCreation, Variable, Asset, SoundBank, SoundCue, Fx, FxCue, Attachment, Prefab, Vignette, Tileset, TopicTable, Transport, Area, Event, Scene, Campaign, Figure, Skin, Lifepath,
+            CharacterCreation, Variable, Asset, ParahumanBundle, SoundBank, SoundCue, Fx, FxCue, Attachment, Prefab, Vignette, Tileset, TopicTable, Transport, Area, Event, Scene, Campaign, Figure, Skin, Lifepath,
             Generator, Fragment,
         ];
         Patch = new DefinitionType(

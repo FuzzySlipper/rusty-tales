@@ -40,11 +40,12 @@ public sealed class RendererContractTests
         Assert.Equal("billboard", RendererKinds.FigureKindOf(Parse("""{ "type": "asset", "id": "s", "media": "sheet", "file": "s.png" }""")));
         Assert.Equal("vdtm", RendererKinds.FigureKindOf(Parse("""{ "type": "asset", "id": "s", "media": "sheet", "file": "s.png", "vdtm": "s.vdtm" }""")));
         Assert.Equal("rigged_glb", RendererKinds.FigureKindOf(Parse("""{ "type": "asset", "id": "m", "media": "model", "file": "m.glb", "figure": { "kind": "rigged_glb", "height": 1 } }""")));
+        Assert.Equal("parahuman", RendererKinds.FigureKindOf(Parse("""{ "type": "asset", "id": "p", "media": "model", "file": "p.parahuman.json", "figure": { "kind": "parahuman" } }""")));
 
         // A kind is registered once; a native domain adds kinds of its own beside the built-in ones.
         RendererRegistry registry = GameRenderers.BuiltIn();
         Assert.Equal(["continuous", "edge_walls", "mesh_kit", "place_mesh", "terrain", "tilemap", "voxels"], registry.AreaKinds.Order());
-        Assert.Equal(["billboard", "directional_stills", "rigged_glb", "vdtm"], registry.FigureKinds.Order());
+        Assert.Equal(["billboard", "directional_stills", "parahuman", "rigged_glb", "vdtm"], registry.FigureKinds.Order());
         Assert.Throws<InvalidOperationException>(() => registry.AddFigure("vdtm", services => new VdtmFigureRenderer(services)));
         Assert.Throws<InvalidOperationException>(() => registry.AddArea("voxels", services => new EdgeWallAreaRenderer(services)));
         registry.AddArea("heightfield", services => new EdgeWallAreaRenderer(services));

@@ -40,6 +40,10 @@ public static partial class DefinitionTypes
                 "With item (and attachment/attachments): optional looping enchantment fx overlay applied to the mounted attachment(s), overriding the attachment's own fx."),
             new("viewmodel", Shared.Viewmodel, false,
                 "With item: optional first-person held-weapon viewmodel sprite sheet and muzzle-flash overlay rendered at the bottom of the 3D viewport when equipped by the party leader (overrides any viewmodel declared on the item itself, keeping rulesets art-free)."),
+            new("world_mesh", new ReferenceKind("asset", "mesh"), false,
+                "With item: optional static binary glTF (.glb) mesh asset drawn when this item rests on the floor or a tabletop (overrides any world_mesh declared on the item itself, keeping rulesets art-free)."),
+            new("world_scale", new NumberKind(), false,
+                "With item: optional uniform scale multiplier (> 0; defaults to 1.0) for world_mesh."),
             new("portrait", new ReferenceKind("asset", "picture"), false,
                 "With class or monster: optional default portrait image or sheet asset used when a character does not specify its own portrait."),
             new("portrait_states", new MapKind(new TextKind(), new ReferenceKind("asset", "picture")), false,
@@ -72,27 +76,94 @@ public static partial class DefinitionTypes
     /// <summary>The scope a campaign variable's pick draws from, keyed by the variable's qualified ID.</summary>
     public const string VariablePickScope = "tales.campaign.pick";
 
+    internal static readonly ObjectKind FigureClipMapEntryKind = new(
+    [
+        new("clip", new TextKind(), true, "The name of the glTF animation this animation plays."),
+        new("loop", new BooleanKind(), false, "Repeat (true, the default) or play once and hold the last pose."),
+    ]);
+
+    internal static readonly ObjectKind FigureSocketEntryKind = new(
+    [
+        new("joint", new TextKind(), true, "The name of the skin joint (glTF node or Mixamo bone such as \"mixamorig:RightHand\") the socket rides."),
+        new("offset", new ListKind(new NumberKind(), 3), false, "[x, y, z] grip position in the joint's space, in model units. Defaults to the joint's origin."),
+        new("rotation", new ListKind(new NumberKind(), 3), false, "[x, y, z] grip rotation in degrees (applied yaw, pitch, roll). Defaults to none."),
+        new("scale", new NumberKind(), false, "Grip scale. Defaults to 1."),
+    ]);
+
+    internal static readonly ObjectKind ParahumanBundleConfigKind = new(
+    [
+        new("base", new TextKind(), true, "Path to the base MPFB2 Parahuman pack manifest.json (relative to the module or product content root, for example \"people/parahuman/base/manifest.json\" or \"parahuman-base/manifest.json\")."),
+        new("overlay", new TextKind(), false, "Optional path to a parahuman-overlay/1 theme pack manifest.json layered onto base (for example medieval garments, faces, and wardrobe)."),
+        new("overlays", new ListKind(new TextKind()), false, "Optional ordered list of parahuman-overlay/1 manifest.json paths layered onto base (applied after \"overlay\" if both are given; later overlays win)."),
+        new("clips", new TextKind(), true, "Path to the shared Mixamo/UAL1 animation clip pack (.clips.glb or .glb) inside this module or product content root."),
+        new("lod", new EnumKind(["low", "medium"]), false, "Mesh detail built by ICharactersService: \"low\" (~3.1k tris, default, ideal for crowds/townsfolk) or \"medium\" (~26.8k tris, foreground)."),
+        new("skin_texture_size", new IntegerKind(), false, "Composited skin/face texture side in texels (>= 0; 0 draws untextured skin tone; default 256)."),
+        new("nearest", new BooleanKind(), false, "Nearest-neighbor sampling for pixel-art skin and iris textures (default true)."),
+        new("hips_joint", new TextKind(), false, "Root hips joint whose clip translation is fitted to each body's HipsScale (default \"mixamorig:Hips\")."),
+        new("clip_producer", new TextKind(), false, "Optional producer metadata string passed to Engine clip association (default \"RustyTales Parahuman\")."),
+        new("clip_license", new TextKind(), false, "Optional license metadata string passed to Engine clip association (default \"Module\")."),
+    ]);
+
+    internal static readonly ObjectKind ParahumanWardrobePatchKind = new(
+    [
+        new("wardrobe", new MapKind(new TextKind(), new TextKind()), false, "3D wardrobe piece overrides merged into recipe.wardrobe (use \"none\" or empty string to remove a slot)."),
+        new("wardrobeTints", new MapKind(new TextKind(), new TextKind()), false, "Optional hex tint overrides merged into recipe.wardrobeTints."),
+        new("params", new MapKind(new TextKind(), new TextKind()), false, "Optional string parameter overrides merged into recipe.params (for example \"outfit.armor\": \"plate\", \"outfit.top\": \"tunic\")."),
+    ]);
+
+    public static DefinitionType ParahumanBundle { get; } = new(
+        "parahuman_bundle",
+        "A shared Engine Parahuman bundle declaration referenced by figure.kind \"parahuman\" assets: names the base MPFB2 manifest, optional theme overlays, shared Mixamo/UAL1 .clips.glb clip pack, LOD/sampling defaults, and shared clip/socket aliases.",
+        [
+            new("base", new TextKind(), true, "Path to the base MPFB2 Parahuman pack manifest.json (relative to this module or product content root)."),
+            new("overlay", new TextKind(), false, "Optional path to a parahuman-overlay/1 theme pack manifest.json layered onto base."),
+            new("overlays", new ListKind(new TextKind()), false, "Optional ordered list of parahuman-overlay/1 manifest.json paths layered onto base (later overlays win)."),
+            new("clips", new TextKind(), true, "Path to the shared Mixamo/UAL1 animation clip pack (.clips.glb or .glb)."),
+            new("lod", new EnumKind(["low", "medium"]), false, "Default mesh detail: \"low\" (default) or \"medium\"."),
+            new("skin_texture_size", new IntegerKind(), false, "Default composited skin/face texture side in texels (>= 0; default 256)."),
+            new("nearest", new BooleanKind(), false, "Default nearest-neighbor skin/iris sampling (default true)."),
+            new("hips_joint", new TextKind(), false, "Root hips joint fitted by body.HipsScale (default \"mixamorig:Hips\")."),
+            new("clip_producer", new TextKind(), false, "Optional producer metadata string for clip association."),
+            new("clip_license", new TextKind(), false, "Optional license metadata string for clip association."),
+            new("default_clips", new MapKind(new TextKind(), FigureClipMapEntryKind), false, "Default figure animation map (idle, walk, work, talk, sit, hold_lantern, attack, cast, ...) shared by all parahuman assets referencing this bundle; individual assets can override entries in figure.clips."),
+            new("default_sockets", new MapKind(new TextKind(), FigureSocketEntryKind), false, "Default joint sockets shared by all parahuman assets referencing this bundle (built-in Mixamo defaults hand_r -> mixamorig:RightHand, hand_l -> mixamorig:LeftHand, back -> mixamorig:Spine2, head -> mixamorig:Head are always available)."),
+        ],
+        """
+        {
+          "type": "parahuman_bundle",
+          "id": "britannia_folk",
+          "base": "people/parahuman/base/manifest.json",
+          "overlay": "people/parahuman/britannia-medieval/manifest.json",
+          "clips": "people/parahuman/townsfolk.clips.glb",
+          "lod": "low",
+          "skin_texture_size": 256,
+          "nearest": true,
+          "default_clips": {
+            "idle": { "clip": "idle", "loop": true },
+            "walk": { "clip": "walk", "loop": true },
+            "work": { "clip": "work", "loop": true },
+            "talk": { "clip": "talk", "loop": true }
+          }
+        }
+        """);
+
     /// <summary>A model asset's figure block: what draws it and how it stands, plays and holds things.</summary>
     internal static readonly ObjectKind FigureFieldKind = new(
     [
-        new("kind", new TextKind(), true, "The figure renderer that draws the asset: \"rigged_glb\" for a model, \"directional_stills\" for a sheet of views, or a kind a native domain registers (`tales schema renderers`)."),
-        new("height", new NumberKind(), false, "A model: how tall the figure stands, in cells, from the model's lowest point to its highest; the model is scaled to it. Required for a model; a sheet stands its own \"height\"."),
+        new("kind", new TextKind(), true, "The figure renderer that draws the asset: \"rigged_glb\" for a skinned .glb model, \"parahuman\" for an Engine ICharactersService parahuman/1 JSON recipe, \"directional_stills\" for a sheet of views, or a kind a native domain registers (`tales schema renderers`)."),
+        new("height", new NumberKind(), false, "A model: how tall the figure stands, in cells, from the model's lowest point to its highest; the model is scaled to it. Required for rigged_glb; optional for parahuman (defaults to the baked CharacterBody.Height in metres); a sheet stands its own \"height\"."),
         new("views", new IntegerKind(), false, "directional_stills: how many views of the figure the sheet holds, evenly around it (1, 2, 4, 8 or 16). Frame p * view_frames + v is pose p seen from view v: view 0 from in front, then each a turn of 360 / views degrees clockwise (from above) around the figure, so of 8, view 2 is its right side, 4 its back and 6 its left."),
         new("view_frames", new IntegerKind(), false, "directional_stills: optional number of unique stored views per pose when symmetric angles are mirrored (for example 5 unique views for an 8-angle Doom-style sheet with mirror { \"5\": 3, \"6\": 2, \"7\": 1 }). Defaults to \"views\"."),
         new("mirror", new MapKind(new TextKind(), new IntegerKind()), false, "directional_stills: optional map from view index (as string, e.g. \"5\", \"6\", \"7\") to a source view index rendered horizontally mirrored (for symmetric Doom-style sprite sheets)."),
         new("facing", new NumberKind(), false, "Degrees about +Y that turn the model to look along +Z (glTF's forward). Defaults to 0; 180 for a model authored looking along -Z."),
-        new("clips", new MapKind(new TextKind(), new ObjectKind(
-        [
-            new("clip", new TextKind(), true, "The name of the glTF animation this animation plays."),
-            new("loop", new BooleanKind(), false, "Repeat (true, the default) or play once and hold the last pose."),
-        ])), false, "The figure's animations by name (idle, walk, attack, hit, die, ...) and the glTF animation each plays."),
-        new("sockets", new MapKind(new TextKind(), new ObjectKind(
-        [
-            new("joint", new TextKind(), true, "The name of the skin joint (glTF node) the socket rides."),
-            new("offset", new ListKind(new NumberKind(), 3), false, "[x, y, z] grip position in the joint's space, in model units. Defaults to the joint's origin."),
-            new("rotation", new ListKind(new NumberKind(), 3), false, "[x, y, z] grip rotation in degrees (applied yaw, pitch, roll). Defaults to none."),
-            new("scale", new NumberKind(), false, "Grip scale. Defaults to 1."),
-        ])), false, "Named places on the figure's joints that attachments and effects are held on, such as hand_r, hand_l, head or back. A socket with no entry here falls back to a joint of the same name."),
+        new("parahuman_bundle", new ReferenceKind("parahuman_bundle"), false, "parahuman only: reference to a declared parahuman_bundle definition providing the base MPFB2 pack, theme overlay(s), and shared Mixamo/UAL1 .clips.glb clip pack. Give either parahuman_bundle or inline bundle."),
+        new("bundle", ParahumanBundleConfigKind, false, "parahuman only: inline bundle configuration (base, overlay/overlays, clips, lod, skin_texture_size, nearest) when not referencing a shared parahuman_bundle definition."),
+        new("lod", new EnumKind(["low", "medium"]), false, "parahuman only: optional per-figure mesh detail override (\"low\" or \"medium\")."),
+        new("skin_texture_size", new IntegerKind(), false, "parahuman only: optional per-figure composited skin texture size override in texels (>= 0)."),
+        new("nearest", new BooleanKind(), false, "parahuman only: optional per-figure nearest-neighbor skin/iris sampling override."),
+        new("wardrobe_overrides", new MapKind(new TextKind(), ParahumanWardrobePatchKind), false, "parahuman only: optional recipe patch map keyed by \"param=choice\" (matching asset.wardrobe) applied when IFigure.Wear switches equipment/outfits."),
+        new("clips", new MapKind(new TextKind(), FigureClipMapEntryKind), false, "The figure's animations by name (idle, walk, work, talk, sit, hold_lantern, attack, cast, hit, die, ...) and the glTF/clip-pack animation each plays."),
+        new("sockets", new MapKind(new TextKind(), FigureSocketEntryKind), false, "Named places on the figure's joints that attachments and effects are held on, such as hand_r, hand_l, head or back. For parahuman figures, hand_r/hand_l/back/head automatically resolve to Mixamo joints (mixamorig:RightHand, mixamorig:LeftHand, mixamorig:Spine2, mixamorig:Head); any other name falls back to a joint of the same name."),
     ]);
 
     /// <summary>The asset kinds the presentation draws, each an RGBA PNG.</summary>
@@ -104,9 +175,9 @@ public static partial class DefinitionTypes
         + "videos are WebM (.webm), the format the Engine video service plays; audio is Ogg (Vorbis or Opus), WAV or FLAC, the formats the Engine decodes; "
         + "fonts are TrueType (.ttf), OpenType (.otf), WOFF (.woff) or WOFF2 (.woff2), loaded for UI skins through Engine UiFontRequest.",
         [
-            new("media", new EnumKind(Media.Types), true, "What the file is: \"image\" (one picture, optionally with named regions), \"sheet\" (equal frames, optionally animated), \"video\" (a WebM cutscene), \"audio\" (a sound or music), \"font\" (a UI typeface) or \"model\" (a 3D figure: a binary glTF .glb drawn by its \"figure\" kind)."),
+            new("media", new EnumKind(Media.Types), true, "What the file is: \"image\" (one picture, optionally with named regions), \"sheet\" (equal frames, optionally animated), \"video\" (a WebM cutscene), \"audio\" (a sound or music), \"font\" (a UI typeface), \"model\" (a rigged 3D figure: a binary glTF .glb for \"rigged_glb\" or a parahuman/1 .parahuman.json recipe for \"parahuman\", drawn by its \"figure\" kind), or \"mesh\" (a static binary glTF .glb prop or item mesh)."),
             new("sampling", new EnumKind(Media.SamplingModes), false, "Visual scaling: \"nearest\" keeps pixel art sharp (the default), while \"linear\" smoothly scales illustrated art. Omit it for nearest. A linear sheet frame or named region cut from a larger image needs at least 2 pixels on every cropped axis; use nearest for a one-pixel crop."),
-            new("file", new TextKind(), true, "Path of the file inside this module, with forward slashes: an 8-bit RGBA PNG for an image or sheet (or a well-formed .svg with viewBox/width/height for DOM-rendered skin UI image slots); a .webm file for video; an Ogg, WAV or FLAC file for audio; a .ttf, .otf, .woff or .woff2 file for a font; a binary glTF (.glb) for a model."),
+            new("file", new TextKind(), true, "Path of the file inside this module, with forward slashes: an 8-bit RGBA PNG for an image or sheet (or a well-formed .svg with viewBox/width/height for DOM-rendered skin UI image slots); a .webm file for video; an Ogg, WAV or FLAC file for audio; a .ttf, .otf, .woff or .woff2 file for a font; a binary glTF (.glb) for a rigged_glb model or static mesh; or a parahuman/1 JSON recipe (.parahuman.json / .json) for a parahuman model."),
             new("fallback", new ReferenceKind("asset", "picture"), false, "video only: optional image or sheet asset shown where video can't play (portraits, icons, backdrops) and after a cutscene finishes or is skipped."),
             new("regions", new MapKind(new TextKind(), new ListKind(new IntegerKind(), 4)), false,
                 "image only: named pixel rectangles [x, y, width, height] inside the image. A wall set needs wall and door, and may have floor and ceiling."),
@@ -125,7 +196,7 @@ public static partial class DefinitionTypes
             new("anchor", new ListKind(new IntegerKind(), 2), false, "sheet only: the pixel [x, y] in a frame that stands on the floor. Defaults to the bottom centre."),
             new("height", new NumberKind(), false, "sheet only: how tall a frame stands, in cells (a cell is 1 x 1 x 1); the width follows the frame's shape. A figure needs it."),
             new("normal", new TextKind(), false, "sheet only: optional path inside this module to a pixel-aligned linear 8-bit RGBA tangent-space normal atlas matching this sheet's image dimensions and frame_size. Enables lit normal-mapped billboard and directional_stills shading."),
-            new("lit", new BooleanKind(), false, "sheet only: whether billboard and directional_stills figures drawn from this sheet use 3D PBR scene lighting (ambient, carried light, area point lights, and dynamic FX lights). Defaults to false (unlit); automatically true when \"normal\" is provided."),
+            new("lit", new BooleanKind(), false, "sheet only: whether billboard, directional_stills, or VDTM figures drawn from this sheet use 3D PBR scene lighting (ambient, carried light, area point lights, and dynamic FX lights; VDTM uses vdtm_lit.wgsl). Defaults to false (unlit); automatically true when \"normal\" is provided."),
             new("roughness", new NumberKind(), false, "sheet only: PBR surface roughness in [0, 1] used when lit or normal-mapped (default 0.85)."),
             new("normal_scale", new NumberKind(), false, "sheet only: nonnegative normal-map intensity multiplier used when \"normal\" is provided (default 1.0)."),
             new("puppet", new TextKind(), false,
@@ -136,13 +207,13 @@ public static partial class DefinitionTypes
                 + "Draws this figure live on the GPU with its 14-bone skinned `.vdtm.glb` mesh and calibrated orbit color/depth atlases (supporting dynamic 3D facing, tactical/overhead pitch, clip cross-fading and modular outfit/head swaps). "
                 + "The sheet's frames stay the picture, the icon and the baked fallback."),
             new("wardrobe", new MapKind(new TextKind(), new ListKind(new TextKind())), false,
-                "sheet only, with a \"puppet\" or \"vdtm\": the figure's wardrobe params and their choices in order, for example { \"outfit\": [\"leather\", \"plate\", \"robe\"], \"head\": [\"elder\", \"braided\"] }. "
-                + "Wearing a param's nth choice sets the puppet param to n (or selects the matching VDTM wardrobe variant); 0 is the figure's own (no outfit, the base head). "
+                "sheet with \"puppet\"/\"vdtm\", or \"parahuman\" model: the figure's wardrobe params and their choices in order, for example { \"outfit\": [\"leather\", \"plate\", \"robe\"], \"head\": [\"elder\", \"braided\"] }. "
+                + "Wearing a param's nth choice sets the puppet param to n (or selects the matching VDTM/Parahuman wardrobe override); 0 is the figure's own (no outfit, the base recipe). "
                 + "A character's look and the item figures' wears name choices from it. `tales puppet export-sheet` writes it from a puppet-studio wardrobe."),
             new("figure", FigureFieldKind, false,
-                "model only (required): how the model stands as a figure. \"kind\" names the figure renderer that draws it (see `tales schema renderers`); rigged_glb draws a skinned glTF animated by the Engine. "
-                + "It stands \"height\" cells tall from its lowest point, turned \"facing\" degrees about +Y so it looks along +Z; \"clips\" maps the figure's animations (idle, walk, attack, hit, die, or any an action names) to the glTF animations they play; "
-                + "\"sockets\" names the skin joints that equipment, attachments and effects are held on (hand_r, hand_l, head, back), with a grip offset in the joint's space. An animation with no entry plays the glTF animation of the same name when there is one."),
+                "model (required) or directional_stills sheet: how the asset stands as a figure. \"kind\" names the figure renderer that draws it (see `tales schema renderers`): \"rigged_glb\" draws a skinned glTF animated by the Engine, and \"parahuman\" builds a full-framerate CharacterBody via Engine ICharactersService from a parahuman/1 JSON recipe and a declared \"parahuman_bundle\" (or inline \"bundle\"). "
+                + "It stands \"height\" cells tall from its lowest point (optional for parahuman, defaulting to body height), turned \"facing\" degrees about +Y so it looks along +Z; \"clips\" maps the figure's animations (idle, walk, work, talk, sit, hold_lantern, attack, cast, hit, die, or any an action names) to the glTF/clip-pack animations they play; "
+                + "\"sockets\" names the skin joints that equipment, attachments and effects are held on (hand_r, hand_l, head, back — defaulting to Mixamo joints on parahuman), with a grip offset in the joint's space. An animation with no entry plays the animation of the same name when there is one."),
             new("tags", new ListKind(new TextKind()), false, "Words that say what the art is meant for, so pickers can offer it: \"portrait\" puts it in the portrait chooser. They don't limit where it can be used."),
             new("portrait_states", new MapKind(new TextKind(), new ReferenceKind("asset", "picture")), false,
                 "image or sheet only: optional dynamic portrait variants keyed by state or condition ID (such as \"hurt\", \"critical\", \"dead\", \"speaking\", \"guarding\", \"poisoned\"). Resolved automatically from live campaign and combat state with fallback to this base portrait."),
@@ -282,6 +353,8 @@ public static partial class DefinitionTypes
         new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; this object is visible and interactable only while true."),
         new("description", new TextKind(), false, "Default narration for `look at <object>` / `examine <object>` when no explicit `look` verb rule overrides it."),
         new("sprite", new ReferenceKind("asset", "figure"), false, "Optional visual figure or image sprite rendered on this cell."),
+        new("surface_y", new NumberKind(), false, "Optional tabletop or counter surface height in metres above cell ground (for example 0.78 for a counter or 0.85 for an anvil); floor items placed on this cell rest on top of it."),
+        new("surface_slots", new ListKind(new ListKind(new NumberKind(), 2)), false, "Optional list of [dx, dz] cell-centre offsets (in cells) where tabletop items are arranged on this surface."),
         new("locked", new BooleanKind(), false, "Optional initial lock state for chests, cabinets, or sealed objects."),
         new("lit", new BooleanKind(), false, "Optional initial lit/burning state (for example torches, braziers, campfires)."),
         new("hidden", new BooleanKind(), false, "If true, this object is concealed until revealed by a spell or search."),
