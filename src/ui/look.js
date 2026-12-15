@@ -1374,6 +1374,11 @@ img.gb-picture { object-fit: contain; }
 }
 .gb-sb-title { font-size: .95em; font-weight: 700; color: var(--gb-accent); letter-spacing: .04em; text-transform: uppercase; }
 .gb-sb-title small { font-weight: 400; color: var(--gb-muted); text-transform: none; letter-spacing: 0; }
+.gb-sb-quick-pill { display: inline-flex; align-items: center; gap: .15em; padding: .08em .28em; border: 1px solid color-mix(in srgb, var(--gb-accent) 65%, var(--gb-border)); border-radius: 3px; background: color-mix(in srgb, var(--gb-accent) 14%, var(--gb-inset)); font-size: .78em; }
+.gb-sb-quick-cast { padding: .06em .32em; border: 0; background: transparent; color: var(--gb-accent); font-weight: 700; font-size: 1em; cursor: pointer; }
+.gb-sb-quick-cast:hover { text-decoration: underline; }
+.gb-sb-quick-clear { padding: .02em .26em; border: 0; background: transparent; color: var(--gb-muted); font-size: 1.05em; line-height: 1; cursor: pointer; }
+.gb-sb-quick-clear:hover { color: var(--gb-bad); }
 .gb-sb-members { display: flex; flex-wrap: wrap; gap: .24em; margin-inline-start: auto; }
 .gb-sb-member-btn { padding: .16em .5em; font-size: .78em; border-radius: 3px; }
 .gb-sb-member-btn.is-active { border-color: var(--gb-accent); color: var(--gb-accent); background: color-mix(in srgb, var(--gb-accent) 16%, var(--gb-button)); }
@@ -1411,6 +1416,10 @@ img.gb-picture { object-fit: contain; }
 .gb-sb-card:hover { border-color: var(--gb-accent); background: color-mix(in srgb, var(--gb-accent) 12%, var(--gb-button)); }
 .gb-sb-card.is-unavailable { opacity: .52; cursor: not-allowed; }
 .gb-sb-card.is-targeting { border-color: var(--gb-accent); box-shadow: 0 0 0 1px var(--gb-accent); }
+.gb-sb-card.is-quick { border-color: var(--gb-accent); background: color-mix(in srgb, var(--gb-accent) 11%, var(--gb-button)); }
+.gb-sb-quick-btn { flex: none; padding: .02em .28em; margin-inline-start: .2em; font-size: .92em; line-height: 1; border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--gb-muted); cursor: pointer; }
+.gb-sb-quick-btn:hover { color: var(--gb-accent); border-color: color-mix(in srgb, var(--gb-accent) 55%, transparent); background: color-mix(in srgb, var(--gb-accent) 12%, transparent); }
+.gb-sb-quick-btn.is-active { color: var(--gb-accent); border-color: color-mix(in srgb, var(--gb-accent) 60%, transparent); background: color-mix(in srgb, var(--gb-accent) 18%, transparent); }
 .gb-sb-icon {
   width: 32px; height: 32px; flex: none; display: grid; place-items: center;
   border-radius: 3px; border: 1px solid color-mix(in srgb, var(--gb-border) 70%, transparent);

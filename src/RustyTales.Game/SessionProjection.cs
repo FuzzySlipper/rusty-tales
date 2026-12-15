@@ -2437,6 +2437,21 @@ internal static partial class SessionProjection
         string activePortraitState = resolvedPortrait?.State ?? "normal";
         IReadOnlyList<FieldSpellOffer>? fieldSpellList = runner?.Spells.FieldSpellsOf(character);
         Dictionary<string, FieldSpellOffer>? fieldOffersById = fieldSpellList?.ToDictionary(o => o.Spell.QualifiedId, StringComparer.Ordinal);
+        string? quickSpellId = null;
+        string? quickSpellName = null;
+        if (runner is not null)
+        {
+            int partyIdx = runner.State.Party.IndexOf(character);
+            if (partyIdx >= 0
+                && HotbarDomain.Find(runner.State.Domains) is HotbarState hotbarState
+                && hotbarState.QuickSpells.TryGetValue(partyIdx + 1, out string? qId)
+                && !string.IsNullOrWhiteSpace(qId))
+            {
+                Definition? qDef = rules.Find(DefinitionTypes.Spell, qId, out _);
+                quickSpellId = qDef?.QualifiedId ?? qId;
+                quickSpellName = qDef?.Name ?? qId;
+            }
+        }
         JsonObject member = new()
         {
             ["name"] = character.Name,
@@ -2484,6 +2499,8 @@ internal static partial class SessionProjection
                     .ToArray())
                 : null,
             ["spells"] = Spells(rules, character.Spells, imageUrl, character, fieldOffersById),
+            ["quickSpellId"] = quickSpellId,
+            ["quickSpellName"] = quickSpellName,
             ["memorisable"] = Spells(rules, character.Spells.Where(spell => CharacterRules.NeedsPreparing(rules, character, spell)), imageUrl, character, fieldOffersById),
             ["memorised"] = Spells(rules, CharacterRules.MemorisedPlan(rules, character), imageUrl, character, fieldOffersById),
             ["memorisedChosen"] = character.Memorised.Count > 0,

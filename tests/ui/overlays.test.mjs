@@ -41,7 +41,7 @@ function createDomShim() {
       this.children = [];
       this.parentNode = null;
       this.listeners = new Map();
-      this.style = { setProperty(k, v) { this[k] = String(v); } };
+      this.style = { setProperty(k, v) { this[k] = String(v); }, removeProperty(k) { delete this[k]; } };
       this.dataset = {};
       this.disabled = false;
       this.hidden = false;
@@ -351,4 +351,59 @@ test('#11768 / #11767 Inventory polishes stats labels and renders multi-slot Tet
   assert.equal(multiTiles.length, 1);
   assert.equal(multiTiles[0].style.gridColumn, '1 / span 2');
   assert.equal(multiTiles[0].style.gridRow, '1 / span 3');
+});
+
+const { createSpellbook } = await import('../../src/ui/panels/spellbook.js');
+
+test('#11772 Spellbook drawer assigns, highlights, casts, and clears per-character Quick Spells without casting on star click', () => {
+  const sent = [];
+  const sb = createSpellbook((payload) => sent.push(payload), { close: () => {} });
+  const baseView = {
+    screen: 'play',
+    party: [
+      {
+        name: 'Serena',
+        quickSpellId: null,
+        quickSpellName: null,
+        spells: [
+          { id: 'rules:fire_bolt', name: 'Fire Bolt', school: 'fire', tier: 1, cost: 2, target: 'none', canCast: true },
+          { id: 'rules:mend', name: 'Mend', school: 'fire', tier: 1, cost: 3, target: 'self', canCast: true },
+        ],
+      },
+    ],
+  };
+
+  sb.render(baseView, { kind: 'spellbook', member: 0 });
+  const starBtns = sb.node.findAll((n) => n.classList.contains('gb-sb-quick-btn'));
+  assert.equal(starBtns.length, 2);
+  assert.equal(starBtns[0].textContent, '☆');
+
+  // Click star toggle on Fire Bolt -> sends quickspell set without casting.
+  let stopped = false;
+  for (const fn of starBtns[0].listeners.get('click') ?? []) {
+    fn({ stopPropagation() { stopped = true; } });
+  }
+  assert.equal(stopped, true);
+  assert.deepEqual(sent, [{ action: 'play', command: 'quickspell set 1 rules:fire_bolt' }]);
+
+  // Re-render with Fire Bolt assigned as Quick Spell -> highlights card & shows header pill.
+  sent.length = 0;
+  sb.render({
+    ...baseView,
+    party: [{ ...baseView.party[0], quickSpellId: 'rules:fire_bolt', quickSpellName: 'Fire Bolt' }],
+  }, { kind: 'spellbook', member: 0 });
+
+  const quickCards = sb.node.findAll((n) => n.classList.contains('is-quick'));
+  assert.equal(quickCards.length, 1);
+  assert.equal(quickCards[0].getAttribute('data-spell-id'), 'rules:fire_bolt');
+
+  const pills = sb.node.findAll((n) => n.classList.contains('gb-sb-quick-pill'));
+  assert.equal(pills.length, 1);
+  assert.match(pills[0].allText, /Quick: Fire Bolt/);
+
+  const clearBtn = sb.node.findAll((n) => n.classList.contains('gb-sb-quick-clear'))[0];
+  for (const fn of clearBtn.listeners.get('click') ?? []) {
+    fn({ stopPropagation() {} });
+  }
+  assert.deepEqual(sent, [{ action: 'play', command: 'quickspell clear 1' }]);
 });

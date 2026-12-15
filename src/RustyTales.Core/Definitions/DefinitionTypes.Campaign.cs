@@ -1055,6 +1055,15 @@ public static partial class DefinitionTypes
                 new("shared", new BooleanKind(), false, "If true, binds the shared party hotbar slot."),
                 new("label", new TextKind(), false, "Optional short slot label."),
             ])), false, "Optional initial persistent hotbar bindings seeded when a new campaign starts (`HotbarDomain`)."),
+            new("spellbook", new ObjectKind(
+            [
+                new("quick_spell", new ObjectKind(
+                [
+                    new("assign_command", new TextKind(), false, "Optional custom command template dispatched alongside `quickspell set <member> <spell>` (supports {member}, {spell}, {spell_id} placeholders)."),
+                    new("clear_command", new TextKind(), false, "Optional custom command template dispatched alongside `quickspell clear <member>` (supports {member})."),
+                    new("cast_command", new TextKind(), false, "Optional custom command template dispatched by `quickspell cast <member>` instead of `cast <member> <spell>` (supports {member}, {spell}, {spell_id}, {target})."),
+                ]), false, "Optional command hooks synchronizing native per-member Quick Spells with a ruleset's custom quick-spell script commands."),
+            ]), false, "Optional Spellbook drawer configuration, including quick-spell hooks."),
             new("starting_roster", new ListKind(new ReferenceKind("npc")), false, "Optional pre-authored NPC characters who start in the campaign's reserve roster, ready to be added at a tavern event."),
             new("roaming_parties", RoamingPartiesFieldKind, false, "Optional persistent campaign-level roaming NPC parties that travel across areas along deterministic routes on the campaign clock/turn tick, persist across saves, and integrate with talk, on_contact, dialogue memory, and combat."),
             new("wipe", new ObjectKind(

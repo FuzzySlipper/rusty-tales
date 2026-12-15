@@ -34,6 +34,9 @@ public sealed class HotbarState
     /// <summary>Optional shared party-wide hotbar slots keyed by 1-based slot (1..12).</summary>
     public Dictionary<int, HotbarSlot> Shared { get; } = [];
 
+    /// <summary>Per-member assigned Quick Spell qualified IDs, keyed by 1-based member index.</summary>
+    public Dictionary<int, string> QuickSpells { get; } = [];
+
     public bool SeededStartingHotbar { get; set; }
 
     public Dictionary<int, HotbarSlot> SlotsForMember(int member)
@@ -47,7 +50,7 @@ public sealed class HotbarState
         return slots;
     }
 
-    public bool HasAnyBindings() => Shared.Count > 0 || Members.Values.Any(m => m.Count > 0);
+    public bool HasAnyBindings() => Shared.Count > 0 || Members.Values.Any(m => m.Count > 0) || QuickSpells.Count > 0;
 }
 
 /// <summary>
@@ -81,6 +84,15 @@ public sealed class HotbarDomain : ITalesDomain
         ],
         """{ "op": "hotbar_clear", "slot": 1, "member": 1 }""");
 
+    public static DefinitionType QuickSpellSetOp { get; } = new(
+        "quickspell_set",
+        "Assigns or clears a party member's persistent Quick Spell shown and toggled in the Spellbook drawer.",
+        [
+            new("member", new IntegerKind(), false, "1-based party member index (omit for active member)."),
+            new("spell", new OrNullKind(new TextKind()), true, "Spell ID (qualified or unqualified) to assign, or null/empty to clear."),
+        ],
+        """{ "op": "quickspell_set", "member": 1, "spell": "rules:fire_bolt" }""");
+
     public string Id => "hotbar";
 
     public string Description => "Persistent per-member and shared interactive hotbar bindings (items, spells, actions, commands) plus generalized UI drag-and-drop (`ui-drop` + `ui.drop` script hooks).";
@@ -93,13 +105,15 @@ public sealed class HotbarDomain : ITalesDomain
     {
         domain.StateSection(Section);
         domain.Command(new HotbarCommand());
+        domain.Command(new QuickSpellCommand());
         domain.Command(new UiDropCommand());
         domain.HookPoint(UiHooks.UiDrop);
         domain.EventPoint(UiHooks.UiDropped);
         domain.ScriptOperation(new ScriptOperation(HotbarBindOp, ApplyHotbarBindOp));
         domain.ScriptOperation(new ScriptOperation(HotbarClearOp, ApplyHotbarClearOp));
+        domain.ScriptOperation(new ScriptOperation(QuickSpellSetOp, ApplyQuickSpellSetOp));
 
-        const string hotbarSliceType = "{ active_member: number; slot_count: number; has_bindings: boolean; shared: Array<{ slot: number; kind: string; id: string; label: string; count: number | null; charges: number | null; cost: number | null; available: boolean; equipped: boolean; reason: string | null }>; members: Array<{ member: number; name: string; slots: Array<{ slot: number; kind: string; id: string; label: string; count: number | null; charges: number | null; cost: number | null; available: boolean; equipped: boolean; reason: string | null }> }> }";
+        const string hotbarSliceType = "{ active_member: number; slot_count: number; has_bindings: boolean; shared: Array<{ slot: number; kind: string; id: string; label: string; count: number | null; charges: number | null; cost: number | null; available: boolean; equipped: boolean; reason: string | null }>; members: Array<{ member: number; name: string; quick_spell: { id: string; name: string } | null; slots: Array<{ slot: number; kind: string; id: string; label: string; count: number | null; charges: number | null; cost: number | null; available: boolean; equipped: boolean; reason: string | null }> }> }";
         domain.ProjectionSlice(new ProjectionSlice("hotbar", context => ProjectHotbar(CampaignContext.Of(context).Runner), hotbarSliceType));
         domain.Fact("hotbar", "A persistent hotbar slot was bound, cleared, swapped, or selected.");
         domain.Fact("ui.drop", "A UI drag-and-drop resolved through Core or a module script.");
@@ -199,6 +213,28 @@ public sealed class HotbarDomain : ITalesDomain
         }
     }
 
+    private static void ApplyQuickSpellSetOp(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        HotbarState hotbar = StateOf(campaign.Runner.State.Domains);
+        int member = json.TryGetProperty("member", out JsonElement mEl) && mEl.TryGetInt32(out int m) && m >= 1 ? m : hotbar.ActiveMember;
+        if (!json.TryGetProperty("spell", out JsonElement spellEl) || spellEl.ValueKind == JsonValueKind.Null)
+        {
+            hotbar.QuickSpells.Remove(member);
+            return;
+        }
+
+        string? raw = spellEl.ValueKind == JsonValueKind.String ? spellEl.GetString()?.Trim() : null;
+        if (string.IsNullOrWhiteSpace(raw) || raw.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            hotbar.QuickSpells.Remove(member);
+            return;
+        }
+
+        Definition? spellDef = campaign.Runner.Rules.Find(DefinitionTypes.Spell, raw, out _);
+        hotbar.QuickSpells[member] = spellDef?.QualifiedId ?? raw;
+    }
+
     private static JsonObject ProjectHotbar(CampaignRunner runner)
     {
         HotbarState hotbar = StateOf(runner.State.Domains);
@@ -226,10 +262,22 @@ public sealed class HotbarDomain : ITalesDomain
                 }
             }
 
+            JsonObject? quickSpellObj = null;
+            if (hotbar.QuickSpells.TryGetValue(memberNum, out string? quickId) && !string.IsNullOrWhiteSpace(quickId))
+            {
+                Definition? qDef = runner.Rules.Find(DefinitionTypes.Spell, quickId, out _);
+                quickSpellObj = new JsonObject
+                {
+                    ["id"] = qDef?.QualifiedId ?? quickId,
+                    ["name"] = qDef?.Name ?? quickId,
+                };
+            }
+
             membersArr.Add((JsonNode?)new JsonObject
             {
                 ["member"] = memberNum,
                 ["name"] = member.Name,
+                ["quick_spell"] = quickSpellObj,
                 ["slots"] = slotsArr,
             });
         }
@@ -736,6 +784,227 @@ public sealed class HotbarDomain : ITalesDomain
         }
     }
 
+    private sealed class QuickSpellCommand : Command<IReadOnlyList<string>>
+    {
+        public override string Verb => "quickspell";
+
+        public override bool CostsTime(IReadOnlyList<string> words) =>
+            words.Count >= 2 && words[1].Equals("cast", StringComparison.OrdinalIgnoreCase);
+
+        public override IReadOnlyList<string> Syntax =>
+        [
+            "quickspell [member]",
+            "quickspell set <member> <spell>",
+            "quickspell clear [member]",
+            "quickspell cast [member] [target]",
+        ];
+
+        public override string Description => "Inspects, assigns, clears, or casts a party member's persistent Quick Spell (also assignable from the Spellbook drawer's ★ toggle).";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out IReadOnlyList<string> payload)
+        {
+            payload = words;
+            return words.Count >= 1 && words[0].Equals(Verb, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public override void Run(DomainContext context, IReadOnlyList<string> words)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignRunner runner = campaign.Runner;
+            HotbarState hotbar = StateOf(runner.State.Domains);
+            int partyCount = runner.State.Party.Count;
+            if (partyCount == 0)
+            {
+                campaign.FactSink.Add(new RefusedFact("There are no active party members."));
+                return;
+            }
+
+            if (words.Count == 1)
+            {
+                List<string> summary = [];
+                for (int i = 0; i < partyCount; i++)
+                {
+                    int m = i + 1;
+                    string label = hotbar.QuickSpells.TryGetValue(m, out string? qId)
+                        ? (runner.Rules.Find(DefinitionTypes.Spell, qId, out _)?.Name ?? qId)
+                        : "none";
+                    summary.Add($"{m}. {runner.State.Party[i].Name}: {label}");
+                }
+
+                campaign.FactSink.Add(new TextFact($"Quick spells: {string.Join(", ", summary)}."));
+                return;
+            }
+
+            string sub = words[1].ToLowerInvariant();
+            if (int.TryParse(sub, NumberStyles.Integer, CultureInfo.InvariantCulture, out int directMember))
+            {
+                if (words.Count == 2)
+                {
+                    if (directMember < 1 || directMember > partyCount)
+                    {
+                        campaign.FactSink.Add(new RefusedFact($"Member {directMember} is out of range (1..{partyCount})."));
+                        return;
+                    }
+
+                    string label = hotbar.QuickSpells.TryGetValue(directMember, out string? qId)
+                        ? (runner.Rules.Find(DefinitionTypes.Spell, qId, out _)?.Name ?? qId)
+                        : "none";
+                    campaign.FactSink.Add(new TextFact($"{runner.State.Party[directMember - 1].Name}'s quick spell: {label}."));
+                    return;
+                }
+
+                // Shorthand: `quickspell <member> <spell|none>`
+                string arg = words[2];
+                if (arg.Equals("none", StringComparison.OrdinalIgnoreCase) || arg.Equals("clear", StringComparison.OrdinalIgnoreCase))
+                {
+                    ClearQuickSpell(runner, hotbar, directMember, context.Dice, campaign.FactSink);
+                }
+                else
+                {
+                    SetQuickSpell(runner, hotbar, directMember, arg, context.Dice, campaign.FactSink);
+                }
+
+                return;
+            }
+
+            switch (sub)
+            {
+                case "set":
+                {
+                    if (words.Count < 4 || !int.TryParse(words[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int m))
+                    {
+                        campaign.FactSink.Add(new RefusedFact("Usage: quickspell set <member> <spell>"));
+                        return;
+                    }
+
+                    SetQuickSpell(runner, hotbar, m, words[3], context.Dice, campaign.FactSink);
+                    return;
+                }
+                case "clear":
+                {
+                    int m = words.Count >= 3 && int.TryParse(words[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed)
+                        ? parsed
+                        : hotbar.ActiveMember;
+                    ClearQuickSpell(runner, hotbar, m, context.Dice, campaign.FactSink);
+                    return;
+                }
+                case "cast":
+                {
+                    int m = words.Count >= 3 && int.TryParse(words[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed)
+                        ? parsed
+                        : hotbar.ActiveMember;
+                    string? target = words.Count >= 4 ? string.Join(' ', words.Skip(3)) : null;
+                    CastQuickSpell(runner, hotbar, m, target, context.Dice, campaign.FactSink);
+                    return;
+                }
+                default:
+                    campaign.FactSink.Add(new RefusedFact($"Unknown quickspell action '{sub}'. Use: set, clear, cast, or a member number."));
+                    return;
+            }
+        }
+
+        private static string? CampaignHook(CampaignRunner runner, string field) =>
+            runner.State.Campaign.Json.TryGetProperty("spellbook", out JsonElement sb)
+            && sb.ValueKind == JsonValueKind.Object
+            && sb.TryGetProperty("quick_spell", out JsonElement qs)
+            && qs.ValueKind == JsonValueKind.Object
+            && qs.TryGetProperty(field, out JsonElement val)
+            && val.ValueKind == JsonValueKind.String
+                ? val.GetString()
+                : null;
+
+        private static string ExpandHook(string template, int member, Definition? spell, string? target = null)
+        {
+            string expanded = template
+                .Replace("{member}", member.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+                .Replace("{spell}", spell?.QualifiedId ?? "", StringComparison.Ordinal)
+                .Replace("{spell_id}", spell?.Id ?? "", StringComparison.Ordinal)
+                .Replace("{target}", target ?? "", StringComparison.Ordinal);
+            return expanded.Trim();
+        }
+
+        private static void SetQuickSpell(CampaignRunner runner, HotbarState hotbar, int member, string spellRef, DiceRoller dice, List<PlayFact> facts)
+        {
+            int partyCount = runner.State.Party.Count;
+            if (member < 1 || member > partyCount)
+            {
+                facts.Add(new RefusedFact($"Member {member} is out of range (1..{partyCount})."));
+                return;
+            }
+
+            Definition? spellDef = runner.Rules.Find(DefinitionTypes.Spell, spellRef, out string? problem);
+            if (spellDef is null)
+            {
+                facts.Add(new RefusedFact(problem ?? $"Unknown spell '{spellRef}'."));
+                return;
+            }
+
+            Character caster = runner.State.Party[member - 1];
+            if (!caster.Spells.Contains(spellDef))
+            {
+                facts.Add(new RefusedFact($"{caster.Name} does not know {spellDef.Name}."));
+                return;
+            }
+
+            hotbar.QuickSpells[member] = spellDef.QualifiedId;
+            if (CampaignHook(runner, "assign_command") is string hook && hook.Length > 0)
+            {
+                runner.ExecuteNestedCommand(ExpandHook(hook, member, spellDef), dice, facts);
+                return;
+            }
+
+            facts.Add(new TextFact($"{caster.Name}'s quick spell set to {spellDef.Name}."));
+        }
+
+        private static void ClearQuickSpell(CampaignRunner runner, HotbarState hotbar, int member, DiceRoller dice, List<PlayFact> facts)
+        {
+            int partyCount = runner.State.Party.Count;
+            if (member < 1 || member > partyCount)
+            {
+                facts.Add(new RefusedFact($"Member {member} is out of range (1..{partyCount})."));
+                return;
+            }
+
+            hotbar.QuickSpells.Remove(member);
+            if (CampaignHook(runner, "clear_command") is string hook && hook.Length > 0)
+            {
+                runner.ExecuteNestedCommand(ExpandHook(hook, member, null), dice, facts);
+                return;
+            }
+
+            facts.Add(new TextFact($"Cleared {runner.State.Party[member - 1].Name}'s quick spell."));
+        }
+
+        private static void CastQuickSpell(CampaignRunner runner, HotbarState hotbar, int member, string? target, DiceRoller dice, List<PlayFact> facts)
+        {
+            int partyCount = runner.State.Party.Count;
+            if (member < 1 || member > partyCount)
+            {
+                facts.Add(new RefusedFact($"Member {member} is out of range (1..{partyCount})."));
+                return;
+            }
+
+            Character caster = runner.State.Party[member - 1];
+            if (!hotbar.QuickSpells.TryGetValue(member, out string? spellId) || string.IsNullOrWhiteSpace(spellId))
+            {
+                facts.Add(new RefusedFact($"{caster.Name} has no quick spell assigned. Open the Spellbook (B) and click ★ on a spell, or run `quickspell set {member} <spell>`."));
+                return;
+            }
+
+            Definition? spellDef = runner.Rules.Find(DefinitionTypes.Spell, spellId, out _);
+            if (CampaignHook(runner, "cast_command") is string hook && hook.Length > 0)
+            {
+                runner.ExecuteNestedCommand(ExpandHook(hook, member, spellDef, target), dice, facts);
+                return;
+            }
+
+            string cmd = string.IsNullOrWhiteSpace(target)
+                ? $"cast {member} {spellDef?.QualifiedId ?? spellId}"
+                : $"cast {member} {spellDef?.QualifiedId ?? spellId} {target}";
+            runner.ExecuteNestedCommand(cmd, dice, facts);
+        }
+    }
+
     private sealed class UiDropCommand : Command<UiDropPayload>
     {
         public override string Verb => "ui-drop";
@@ -1096,6 +1365,20 @@ public sealed class HotbarSection : StateSection<HotbarState>
 
             writer.WriteEndObject();
         }
+
+        if (state.QuickSpells.Count > 0)
+        {
+            writer.WriteStartObject("quick_spells");
+            foreach ((int member, string spellId) in state.QuickSpells.OrderBy(e => e.Key))
+            {
+                if (!string.IsNullOrWhiteSpace(spellId))
+                {
+                    writer.WriteString(member.ToString(CultureInfo.InvariantCulture), spellId);
+                }
+            }
+
+            writer.WriteEndObject();
+        }
     }
 
     private static void WriteSlot(Utf8JsonWriter writer, string key, HotbarSlot entry)
@@ -1142,6 +1425,20 @@ public sealed class HotbarSection : StateSection<HotbarState>
                     && member >= 1 && memberProp.Value.ValueKind == JsonValueKind.Object)
                 {
                     ReadSlotMap(memberProp.Value, state.SlotsForMember(member));
+                }
+            }
+        }
+
+        if (json.TryGetProperty("quick_spells", out JsonElement qsEl) && qsEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty prop in qsEl.EnumerateObject())
+            {
+                if (int.TryParse(prop.Name, NumberStyles.Integer, CultureInfo.InvariantCulture, out int member)
+                    && member >= 1
+                    && prop.Value.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(prop.Value.GetString()))
+                {
+                    state.QuickSpells[member] = prop.Value.GetString()!;
                 }
             }
         }

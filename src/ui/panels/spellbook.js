@@ -168,7 +168,10 @@ export function createSpellbook(send, ui, dragDrop = null) {
     }
 
     const busy = Boolean(view.menu?.length || view.ask || view.prompt || view.shop || view.temple || view.training || view.tavern || view.vault || view.ended);
-    const key = JSON.stringify([memberIndex, selectedSchool, targetingSpellId, busy, spells, view.skin?.spellSchools, view.hotbar?.active_member]);
+    const memberHotbar = (view.hotbar?.members ?? []).find((m) => m.member === memberNum);
+    const quickSpellId = who.quickSpellId ?? memberHotbar?.quick_spell?.id ?? null;
+    const quickSpellName = who.quickSpellName ?? memberHotbar?.quick_spell?.name ?? (quickSpellId ? (spells.find((s) => s.id === quickSpellId)?.name ?? quickSpellId) : null);
+    const key = JSON.stringify([memberIndex, selectedSchool, targetingSpellId, busy, quickSpellId, spells, view.skin?.spellSchools, view.hotbar?.active_member]);
     if (key === shownKey) {
       return;
     }
@@ -193,8 +196,22 @@ export function createSpellbook(send, ui, dragDrop = null) {
         return btn;
       }));
 
+    const quickPill = quickSpellId
+      ? [element('span', { class: 'gb-sb-quick-pill', 'data-quick-spell-id': quickSpellId },
+        button(`★ Quick: ${quickSpellName}`, () => play(`quickspell cast ${memberNum}`), {
+          class: 'gb-sb-quick-cast',
+          title: `Cast ${who.name}'s Quick Spell (${quickSpellName})`,
+        }),
+        button('×', () => play(`quickspell clear ${memberNum}`), {
+          class: 'gb-sb-quick-clear',
+          'aria-label': `Clear ${who.name}'s Quick Spell`,
+          title: 'Clear Quick Spell',
+        }))]
+      : [];
+
     heading.replaceChildren(
       element('span', { class: 'gb-sb-title' }, 'Spellbook', element('small', {}, ` ${spells.length} known`)),
+      ...quickPill,
       memberSwitcher,
       button('×', () => ui.close(), { class: 'gb-sb-close', 'aria-label': 'Close Spellbook (Esc)', title: 'Close Spellbook (Esc)' }),
     );
@@ -232,24 +249,42 @@ export function createSpellbook(send, ui, dragDrop = null) {
 
     const grid = element('div', { class: 'gb-sb-grid' }, ...shownSpells.map((spell) => {
       const canCast = !busy && spell.canCast !== false;
+      const isQuick = Boolean(quickSpellId && (quickSpellId === spell.id || quickSpellId.endsWith(`:${spell.id}`) || spell.id.endsWith(`:${quickSpellId}`)));
       const costText = spell.costLabel ?? (typeof spell.cost === 'number' ? `${spell.cost} SP` : '');
       const tierText = typeof spell.tier === 'number' ? `T${spell.tier}` : '';
       const tipParts = [
         spell.name,
+        isQuick ? 'Quick Spell' : null,
         spell.school ? formatSchoolName(spell.school) : null,
         tierText ? `Tier ${spell.tier}` : null,
         costText || null,
         spell.description || null,
         spell.reason || null,
-        'Click to cast · Drag to hotbar or portrait · Right-click to quick-bind',
+        'Click to cast · ★ set Quick Spell · Drag to hotbar or portrait · Right-click to quick-bind',
       ].filter(Boolean);
 
       const iconNode = spell.iconPicture?.url
         ? element('span', { class: 'gb-sb-icon' }, ...picture(spell.iconPicture, spell.name, 32))
         : element('span', { class: 'gb-sb-icon gb-sb-icon-abbr' }, (spell.name ?? spell.id).slice(0, 2).toUpperCase());
 
+      const quickBtn = element('button', {
+        type: 'button',
+        class: `gb-sb-quick-btn${isQuick ? ' is-active' : ''}`,
+        'data-quick-toggle': spell.id,
+        'aria-pressed': String(isQuick),
+        'aria-label': isQuick ? `Clear ${spell.name} as Quick Spell` : `Set ${spell.name} as Quick Spell`,
+        title: isQuick ? 'Clear Quick Spell' : 'Set as Quick Spell',
+      }, isQuick ? '★' : '☆');
+      quickBtn.addEventListener('pointerdown', (ev) => {
+        ev.stopPropagation();
+      });
+      quickBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        play(isQuick ? `quickspell clear ${memberNum}` : `quickspell set ${memberNum} ${spell.id}`);
+      });
+
       const card = element('div', {
-        class: `gb-sb-card${canCast ? '' : ' is-unavailable'}${targetingSpellId === spell.id ? ' is-targeting' : ''}`,
+        class: `gb-sb-card${canCast ? '' : ' is-unavailable'}${targetingSpellId === spell.id ? ' is-targeting' : ''}${isQuick ? ' is-quick' : ''}`,
         role: 'button',
         tabindex: '0',
         'data-spell-id': spell.id,
@@ -263,7 +298,8 @@ export function createSpellbook(send, ui, dragDrop = null) {
           element('div', { class: 'gb-sb-name-row' },
             ...(tierText ? [element('span', { class: 'gb-sb-tier' }, tierText)] : []),
             element('strong', { class: 'gb-sb-name' }, spell.name),
-            ...(costText ? [element('span', { class: 'gb-sb-cost' }, costText)] : [])),
+            ...(costText ? [element('span', { class: 'gb-sb-cost' }, costText)] : []),
+            quickBtn),
           ...(spell.description ? [element('div', { class: 'gb-sb-desc' }, spell.description)] : []),
           ...(spell.reason ? [element('div', { class: 'gb-sb-reason' }, spell.reason)] : [])));
 

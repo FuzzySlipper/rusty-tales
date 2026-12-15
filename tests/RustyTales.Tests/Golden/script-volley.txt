@@ -175,6 +175,7 @@ Operations:
   { "op": "grant_skill_points", "member": 1, "amount": 5 }: Adds spendable ranked-skill points to a party member.
   { "op": "hotbar_bind", "slot": 1, "kind": "spell", "id": "rules:heal", "member": 1 }: Binds a persistent hotbar slot (1..12) for a party member (or shared party bar) to an item, spell, action, or command.
   { "op": "hotbar_clear", "slot": 1, "member": 1 }: Clears a persistent hotbar slot (1..12) for a party member or the shared party bar.
+  { "op": "quickspell_set", "member": 1, "spell": "rules:fire_bolt" }: Assigns or clears a party member's persistent Quick Spell shown and toggled in the Spellbook drawer.
   { "op": "step_body", "body": "party", "direction": "forward", "speed_ms": 150 }: Starts a grid-legal timed step for a tactical body on the game clock, obeying walls, doors and occupancy (refusing via script_refused if blocked).
   { "op": "interrupt_action", "actor": "Ada" }: Interrupts an actor's (or a whole body's) interruptible timed action in the current tactical area, as an order.
   { "op": "set_tactics_pacing", "mode": "turn" }: Switches live combat pacing between real-time and recovery-ordered turn-based rounds over the current tactical area.
@@ -213,7 +214,7 @@ Projection slices (read via slice(key)):
   slice("dialogue") => DialogueSlice: { speaker_id: string | null; speaker_name: string | null; faction: string | null; roaming_party_id: string | null; attitude: number; known_topics: string[]; asked_topics: string[]; speakers: Record<string, { attitude: number; meetings: number; last_area: string | null; last_step: number; asked_topics: string[]; once_topics: string[] }> }
   slice("travel_service") => unknown
   slice("skills") => unknown
-  slice("hotbar") => HotbarSlice: { active_member: number; slot_count: number; has_bindings: boolean; shared: Array<{ slot: number; kind: string; id: string; label: string; count: number | null; charges: number | null; cost: number | null; available: boolean; equipped: boolean; reason: string | null }>; members: Array<{ member: number; name: string; slots: Array<{ slot: number; kind: string; id: string; label: string; count: number | null; charges: number | null; cost: number | null; available: boolean; equipped: boolean; reason: string | null }> }> }
+  slice("hotbar") => HotbarSlice: { active_member: number; slot_count: number; has_bindings: boolean; shared: Array<{ slot: number; kind: string; id: string; label: string; count: number | null; charges: number | null; cost: number | null; available: boolean; equipped: boolean; reason: string | null }>; members: Array<{ member: number; name: string; quick_spell: { id: string; name: string } | null; slots: Array<{ slot: number; kind: string; id: string; label: string; count: number | null; charges: number | null; cost: number | null; available: boolean; equipped: boolean; reason: string | null }> }> }
   slice("tactics") => unknown
   slice("formation") => unknown
   slice("world_camera") => WorldCameraSlice: { preset: string; projection: string; yaw: number; pitch: number; ortho_size: number | null; zoom: number; distance: number; clamp_bounds: boolean; input_mapping: string; pan: [number, number]; target: [number, number, number] | null; selected_cell: [number, number] | null }
