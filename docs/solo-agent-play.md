@@ -5,8 +5,11 @@ playtester) at a running Rusty Tales campaign to play **solo** from start to
 finish through the `tales live` CLI — useful for blind playtesting, UX/feedback
 sweeps, and cross-provider evaluation.
 
-For co-op pair-gaming where a human shares the table with a seated companion,
-see [pair-gaming-sherpa.md](pair-gaming-sherpa.md).
+For a quick-start cookbook aimed at campaign/module-authoring agents (QA notes,
+journal extraction, deterministic replay export, and visual replay inspection),
+see [agent-playtesting.md](agent-playtesting.md). For co-op pair-gaming where a
+human shares the table with a seated companion, see
+[pair-gaming-sherpa.md](pair-gaming-sherpa.md).
 
 ---
 
