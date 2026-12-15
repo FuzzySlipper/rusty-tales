@@ -644,8 +644,10 @@ public sealed class Fights(CampaignRunner runner)
             }
             else
             {
+                const string fallenText = "The party has fallen.";
                 State.Ended = true;
-                facts.Add(new EndedFact("The party has fallen."));
+                State.EndedText = fallenText;
+                facts.Add(new EndedFact(fallenText));
                 runner.PartyStatus.RaiseDefeated(State.Area, "ended", dice, facts);
             }
         }

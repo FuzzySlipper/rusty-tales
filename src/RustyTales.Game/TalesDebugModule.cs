@@ -229,8 +229,8 @@ public sealed class TalesDebugModule : IDebugCommandModule
         "fight", "position", "map", "mapFog", "terrainMap", "clock", "floorItems", "pits", "plates", "menu", "ask", "actors", "sky",
         "interactions", "objects", "lighting", "recipes", "hud", "campaignActions", "codex", "journal",
         "commands", "elapsedDays", "elapsedSteps", "training", "reclassClasses", "tavern", "vault",
-        "strandedHere", "shop", "temple", "inventory", "packs", "ended", "log", "picture", "vignette", "music",
-        "viewEvent", "viewOptions", "view", "tactics", "panels", "formation", "scripts",
+        "strandedHere", "shop", "temple", "inventory", "packs", "ended", "endedText", "log", "picture", "vignette", "music",
+        "viewEvent", "viewOptions", "view", "tactics", "panels", "formation", "scripts", "systemic",
     };
 
     [DebugCommand("tales.observe", Description = "Read live SessionProjection JSON ('summary', 'all', or comma-separated section names).")]
@@ -334,6 +334,20 @@ public sealed class TalesDebugModule : IDebugCommandModule
                 break;
             case Screen.Play:
                 Copy("position", "ended", "clock", "tactics", "hud", "terrainMap", "menu", "ask", "actors", "objects", "shop", "temple", "tavern", "vault", "training", "campaignActions", "party");
+                if (projection["endedText"] is JsonNode endedTextNode)
+                {
+                    summary["endedText"] = endedTextNode.DeepClone();
+                }
+
+                if (projection["floorItems"] is JsonArray floorItems && floorItems.Count > 0)
+                {
+                    summary["floorItems"] = floorItems.DeepClone();
+                }
+
+                if (BuildVisibleSystemicSummary(projection) is JsonObject systemicSummary)
+                {
+                    summary["systemic"] = systemicSummary;
+                }
                 if (projection["journal"] is JsonObject journalObj)
                 {
                     JsonArray quests = [];
@@ -375,6 +389,81 @@ public sealed class TalesDebugModule : IDebugCommandModule
         }
 
         return summary;
+    }
+
+    private JsonObject? BuildVisibleSystemicSummary(JsonObject projection)
+    {
+        if (projection["systemic"] is not JsonObject raw || _session.Runner is not CampaignRunner runner)
+        {
+            return null;
+        }
+
+        bool dark = runner.Grid.IsDarkAtParty();
+        AreaLighting? lighting = dark ? null : runner.Lighting.EvaluateLighting();
+        AreaMapVisibility? visibility = dark ? null : runner.Lighting.EvaluateMapVisibility(runner.State.Area, lighting);
+
+        bool IsVisibleEntry(JsonObject entry)
+        {
+            if (dark || lighting is null || visibility is null)
+            {
+                return false;
+            }
+
+            int x = entry["x"]?.GetValue<int>() ?? 0;
+            int y = entry["y"]?.GetValue<int>() ?? 0;
+            return runner.Lighting.IsCellVisible(x, y, lighting) && visibility.IsVisible(x, y);
+        }
+
+        JsonArray tiles = [];
+        if (raw["tiles"] is JsonArray rawTiles)
+        {
+            foreach (JsonNode? node in rawTiles)
+            {
+                if (node is JsonObject tileObj && IsVisibleEntry(tileObj))
+                {
+                    tiles.Add((JsonNode)tileObj.DeepClone());
+                }
+            }
+        }
+
+        JsonArray objects = [];
+        if (raw["objects"] is JsonArray rawObjects)
+        {
+            foreach (JsonNode? node in rawObjects)
+            {
+                if (node is JsonObject objNode && IsVisibleEntry(objNode))
+                {
+                    objects.Add((JsonNode)objNode.DeepClone());
+                }
+            }
+        }
+
+        JsonArray party = [];
+        if (raw["party"] is JsonArray rawParty)
+        {
+            foreach (JsonNode? node in rawParty)
+            {
+                if (node is JsonObject memberNode
+                    && memberNode["conditions"] is JsonArray conds
+                    && conds.Count > 0)
+                {
+                    party.Add((JsonNode)memberNode.DeepClone());
+                }
+            }
+        }
+
+        if (tiles.Count == 0 && objects.Count == 0 && party.Count == 0)
+        {
+            return null;
+        }
+
+        return new JsonObject
+        {
+            ["area"] = raw["area"]?.DeepClone(),
+            ["tiles"] = tiles,
+            ["objects"] = objects,
+            ["party"] = party,
+        };
     }
 
     private static JsonObject CompactFight(JsonObject fight)

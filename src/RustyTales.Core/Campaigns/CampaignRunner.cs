@@ -586,6 +586,12 @@ public sealed partial class CampaignRunner
                         break;
                     }
 
+                    if (words.Length == 2 && Domains.Systemic.InteractionEngine.HintForBareItemCommand(this, verb, words[1]) is string itemHint)
+                    {
+                        facts.Add(new RefusedFact(itemHint));
+                        break;
+                    }
+
                     facts.Add(new RefusedFact($"'{command}' is not a command. Commands: {CommandListFor(_rules.Domains)}."));
                     break;
             }

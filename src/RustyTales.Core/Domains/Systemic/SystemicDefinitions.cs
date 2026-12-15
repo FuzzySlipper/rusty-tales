@@ -313,6 +313,29 @@ public static class SystemicDefinitions
         return result;
     }
 
+    /// <summary>Reads the optional <c>map_glyph</c> single character declared on <paramref name="condition"/>.</summary>
+    public static char? MapGlyphOf(Definition condition)
+    {
+        if (condition.Json.TryGetProperty("map_glyph", out JsonElement glyphEl)
+            && glyphEl.ValueKind == JsonValueKind.String
+            && glyphEl.GetString() is { Length: 1 } text
+            && !char.IsControl(text[0])
+            && !char.IsWhiteSpace(text[0]))
+        {
+            return text[0];
+        }
+
+        return null;
+    }
+
+    /// <summary>Reads the optional <c>map_priority</c> integer declared on <paramref name="condition"/> (defaults to 0).</summary>
+    public static int MapPriorityOf(Definition condition)
+    {
+        return condition.Json.TryGetProperty("map_priority", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.Number
+            ? pEl.GetInt32()
+            : 0;
+    }
+
     /// <summary>Reads the optional <c>on_expire</c> transition on <paramref name="condition"/>.</summary>
     public static ConditionExpireSpec? OnExpireOf(Definition condition)
     {

@@ -596,6 +596,277 @@ public static class InteractionEngine
         return results;
     }
 
+    /// <summary>
+    /// Lists authored systemic interaction verbs applicable to an area object (for <c>observe.objects[].verbs</c>
+    /// and <c>look</c>), covering both unary rules (<c>vent window_north</c>) and binary rules
+    /// (<c>use water_flask on curtain</c> when a matching item is carried, or a requirement hint when not yet carried).
+    /// </summary>
+    public static List<ActiveObjectVerb> VisibleVerbsForObject(CampaignRunner runner, string objectId, IReadOnlySet<string>? existingVerbs = null)
+    {
+        if (runner.State.Party.Count == 0)
+        {
+            return [];
+        }
+
+        ResolvedEntity? target = StimulusEngine.Resolve(runner, EntityPlace.AreaObject(runner.State.Area.QualifiedId, objectId));
+        if (target is null)
+        {
+            return [];
+        }
+
+        List<CompiledInteractionRule> rules = CompileRules(runner.Rules);
+        List<ResolvedEntity>? carriedItems = null;
+        List<ActiveObjectVerb> result = [];
+        HashSet<string> seenCommands = new(StringComparer.OrdinalIgnoreCase);
+
+        foreach (CompiledInteractionRule rule in rules)
+        {
+            if (rule.IsLoweredInline || !MatchesPattern(runner.Rules, rule.Target, target))
+            {
+                continue;
+            }
+
+            if (rule.HasWhen && !runner.IsTrue(rule.Owner, "$.when"))
+            {
+                continue;
+            }
+
+            string verb = rule.Verbs.FirstOrDefault() ?? "use";
+            bool spatialOk = CheckSpatialConstraints(runner, rule.Target, target, out string spatialReason);
+
+            if (rule.Subject is null)
+            {
+                if (existingVerbs is not null && existingVerbs.Contains(verb))
+                {
+                    continue;
+                }
+
+                string command = $"{verb} {objectId}";
+                if (!seenCommands.Add(command))
+                {
+                    continue;
+                }
+
+                string label = rule.Label ?? $"{verb} {target.Name}";
+                result.Add(new ActiveObjectVerb(verb, label, command, Available: spatialOk, Hint: spatialOk ? null : spatialReason));
+            }
+            else
+            {
+                carriedItems ??= EnumerateCarriedItems(runner);
+                List<ResolvedEntity> matchingSubjects = [];
+                HashSet<string> seenItemIds = new(StringComparer.OrdinalIgnoreCase);
+                foreach (ResolvedEntity item in carriedItems)
+                {
+                    string itemId = item.ItemCopy?.Item.Id ?? item.LocalId ?? item.Name;
+                    if (seenItemIds.Contains(itemId))
+                    {
+                        continue;
+                    }
+
+                    if (MatchesPattern(runner.Rules, rule.Subject, item))
+                    {
+                        seenItemIds.Add(itemId);
+                        matchingSubjects.Add(item);
+                    }
+                }
+
+                if (matchingSubjects.Count > 0)
+                {
+                    foreach (ResolvedEntity subject in matchingSubjects)
+                    {
+                        string subjectId = subject.ItemCopy?.Item.Id ?? subject.LocalId ?? subject.Name;
+                        string command = $"{verb} {subjectId} on {objectId}";
+                        if (!seenCommands.Add(command))
+                        {
+                            continue;
+                        }
+
+                        string label = rule.Label ?? $"{verb} {subject.Name} on {target.Name}";
+                        result.Add(new ActiveObjectVerb(verb, label, command, Available: spatialOk, Hint: spatialOk ? null : spatialReason));
+                    }
+                }
+                else
+                {
+                    string req = DescribeSubjectRequirement(rule.Subject);
+                    string command = $"{verb} <item> on {objectId}";
+                    if (!seenCommands.Add(command))
+                    {
+                        continue;
+                    }
+
+                    string label = rule.Label ?? $"{verb} <item> on {target.Name}";
+                    result.Add(new ActiveObjectVerb(verb, label, command, Available: false, Hint: req));
+                }
+            }
+        }
+
+        result.Sort((a, b) => b.Available.CompareTo(a.Available));
+        return result;
+    }
+
+    /// <summary>Returns <see langword="true"/> when any authored systemic interaction rule supports <paramref name="verb"/> on <paramref name="objectId"/> (ignoring spatial reach).</summary>
+    public static bool ObjectSupportsVerb(CampaignRunner runner, string objectId, string verb)
+    {
+        ResolvedEntity? target = StimulusEngine.Resolve(runner, EntityPlace.AreaObject(runner.State.Area.QualifiedId, objectId));
+        if (target is null)
+        {
+            return false;
+        }
+
+        string normVerb = verb.Trim().ToLowerInvariant();
+        foreach (CompiledInteractionRule rule in CompileRules(runner.Rules))
+        {
+            if (rule.IsLoweredInline)
+            {
+                continue;
+            }
+
+            if (MatchesVerb(rule, normVerb) && MatchesPattern(runner.Rules, rule.Target, target))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Produces a helpful refusal hint when a player types a bare two-word item verb (such as <c>use water_flask</c>
+    /// or <c>pour water_bucket</c>) without specifying a target or party member.
+    /// </summary>
+    public static string? HintForBareItemCommand(CampaignRunner runner, string verb, string itemToken)
+    {
+        if (runner.State.Party.Count == 0 || string.IsNullOrWhiteSpace(itemToken))
+        {
+            return null;
+        }
+
+        ResolvedEntity? item = FindCarriedItem(runner, itemToken.Trim());
+        if (item is null)
+        {
+            return null;
+        }
+
+        string normVerb = verb.Trim().ToLowerInvariant();
+        string itemId = item.ItemCopy?.Item.Id ?? item.LocalId ?? item.Name;
+        List<CompiledInteractionRule> matchingRules = [];
+        foreach (CompiledInteractionRule rule in CompileRules(runner.Rules))
+        {
+            if (rule.IsLoweredInline || rule.Subject is null)
+            {
+                continue;
+            }
+
+            if (MatchesVerb(rule, normVerb) && MatchesPattern(runner.Rules, rule.Subject, item))
+            {
+                matchingRules.Add(rule);
+            }
+        }
+
+        bool selfUsable = normVerb == "use" && item.ItemCopy?.Item.Json.TryGetProperty("use", out _) == true;
+        if (matchingRules.Count > 0)
+        {
+            // Find any currently reachable area objects matching one of the target patterns.
+            List<string> reachableTargets = [];
+            if (runner.State.Area.Json.TryGetProperty("objects", out JsonElement objs) && objs.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement obj in objs.EnumerateArray())
+                {
+                    string objId = obj.GetProperty("id").GetString()!;
+                    if (StimulusEngine.Resolve(runner, EntityPlace.AreaObject(runner.State.Area.QualifiedId, objId)) is not ResolvedEntity target)
+                    {
+                        continue;
+                    }
+
+                    if (matchingRules.Any(r => MatchesPattern(runner.Rules, r.Target, target) && CheckSpatialConstraints(runner, r.Target, target, out _)))
+                    {
+                        reachableTargets.Add(objId);
+                    }
+                }
+            }
+
+            if (matchingRules.Any(r => string.Equals(r.Target.Kind, "party", StringComparison.OrdinalIgnoreCase)))
+            {
+                reachableTargets.Add("self");
+            }
+
+            string targetList = reachableTargets.Count > 0
+                ? $" (in reach: {string.Join(", ", reachableTargets.Distinct(StringComparer.OrdinalIgnoreCase).Take(6))})"
+                : "";
+            string selfHint = selfUsable ? $" Or: use 1 {itemId}." : "";
+            return $"Specify a target: {normVerb} {itemId} on <target>{targetList}.{selfHint}";
+        }
+
+        if (selfUsable)
+        {
+            return $"Specify a member: use 1 {itemId} (syntax: use <member> <item>).";
+        }
+
+        if (normVerb == "use")
+        {
+            return $"Usage: use <member> {itemId} or use {itemId} on <target>.";
+        }
+
+        return null;
+    }
+
+    private static string DescribeSubjectRequirement(EntityPattern subject)
+    {
+        if (!string.IsNullOrWhiteSpace(subject.Id))
+        {
+            return $"Requires {subject.Id}";
+        }
+
+        if (subject.Tags.Count > 0)
+        {
+            string kind = string.IsNullOrWhiteSpace(subject.Kind) ? "item" : subject.Kind;
+            return $"Requires {kind} ({string.Join(", ", subject.Tags.OrderBy(t => t, StringComparer.OrdinalIgnoreCase))})";
+        }
+
+        return $"Requires {subject.Kind ?? "item"}";
+    }
+
+    private static List<ResolvedEntity> EnumerateCarriedItems(CampaignRunner runner)
+    {
+        List<ResolvedEntity> list = [];
+        IReadOnlyList<ItemCopy?> shared = runner.State.Inventory.CopyCells;
+        for (int c = 0; c < shared.Count; c++)
+        {
+            if (shared[c] is not null && StimulusEngine.Resolve(runner, EntityPlace.PackItem(-1, c)) is ResolvedEntity e)
+            {
+                list.Add(e);
+            }
+        }
+
+        for (int m = 0; m < runner.State.Party.Count; m++)
+        {
+            Character member = runner.State.Party[m];
+            IReadOnlyList<ItemCopy?> pack = member.Pack.CopyCells;
+            for (int c = 0; c < pack.Count; c++)
+            {
+                if (pack[c] is not null && StimulusEngine.Resolve(runner, EntityPlace.PackItem(m, c)) is ResolvedEntity e)
+                {
+                    list.Add(e);
+                }
+            }
+
+            Dictionary<string, int> slotPos = new(StringComparer.Ordinal);
+            for (int e = 0; e < member.Equipment.Count; e++)
+            {
+                ItemCopy copy = member.Equipment.CopyAt(e);
+                string slot = StimulusEngine.SlotOfItem(runner.Rules, copy.Item);
+                int pos = slotPos.GetValueOrDefault(slot);
+                slotPos[slot] = pos + 1;
+                if (StimulusEngine.Resolve(runner, EntityPlace.WornItem(m, slot, pos)) is ResolvedEntity worn)
+                {
+                    list.Add(worn);
+                }
+            }
+        }
+
+        return list;
+    }
+
     /// <summary>Static dry-run explanation of why rules match, fail, or override each other for <c>tales interact explain</c>.</summary>
     public static ExplainResult Explain(
         RuleSet rules,
@@ -1320,7 +1591,9 @@ public static class InteractionEngine
             return StimulusEngine.Resolve(runner, EntityPlace.Tile(runner.State.Area.QualifiedId, tx, ty));
         }
 
-        if (string.Equals(token, "self", StringComparison.OrdinalIgnoreCase) || string.Equals(token, "me", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(token, "self", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(token, "me", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(token, "party", StringComparison.OrdinalIgnoreCase))
         {
             return runner.State.Party.Count > 0 ? StimulusEngine.Resolve(runner, EntityPlace.PartyMember(0)) : null;
         }

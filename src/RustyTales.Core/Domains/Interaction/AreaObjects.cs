@@ -1,6 +1,7 @@
 using RustyTales.Core.Campaigns;
 using Held = RustyTales.Core.Domains.Items.Held;
 using RustyTales.Core.Domains;
+using RustyTales.Core.Domains.Systemic;
 using System.Globalization;
 using System.Text.Json;
 using RustyTales.Core.Characters;
@@ -370,34 +371,7 @@ public sealed class AreaObjects(CampaignRunner runner)
     /// </summary>
     public IReadOnlyList<ActiveAreaObject> ObjectsInReach()
     {
-        if (runner.Grid.IsDarkAtParty())
-        {
-            return [];
-        }
-
-        List<AreaObjectEntry> reachable = ActiveObjectsInArea(State.Area, reachableOnly: true);
-        if (reachable.Count == 0)
-        {
-            return [];
-        }
-
-        List<ActiveAreaObject> result = new(reachable.Count);
-        foreach (AreaObjectEntry entry in reachable)
-        {
-            List<ActiveObjectVerb> verbs = ActiveVerbsOf(entry);
-            result.Add(new ActiveAreaObject(
-                entry.Index,
-                entry.Id,
-                entry.Name,
-                entry.X,
-                entry.Y,
-                entry.Direction,
-                entry.Sprite,
-                verbs,
-                InReach: true));
-        }
-
-        return result;
+        return VisibleObjects().Where(o => o.InReach).ToList();
     }
 
     /// <summary>
@@ -421,7 +395,31 @@ public sealed class AreaObjects(CampaignRunner runner)
         List<ActiveAreaObject> result = new(active.Count);
         foreach (AreaObjectEntry entry in active)
         {
-            IReadOnlyList<ActiveObjectVerb> verbs = entry.InReach ? ActiveVerbsOf(entry) : [];
+            bool effectiveInReach = entry.InReach;
+            IReadOnlyList<ActiveObjectVerb> verbs;
+            if (entry.InReach)
+            {
+                verbs = ActiveVerbsOf(entry);
+            }
+            else if (AreaActors.Distance(entry.X, entry.Y, State.X, State.Y) <= 1)
+            {
+                // Objects mounted on walls/impassable tiles (such as windows) may still be reachable by systemic interactions.
+                List<ActiveObjectVerb> systemicVerbs = InteractionEngine.VisibleVerbsForObject(runner, entry.Id);
+                if (systemicVerbs.Count > 0)
+                {
+                    effectiveInReach = true;
+                    verbs = systemicVerbs;
+                }
+                else
+                {
+                    verbs = [];
+                }
+            }
+            else
+            {
+                verbs = [];
+            }
+
             result.Add(new ActiveAreaObject(
                 entry.Index,
                 entry.Id,
@@ -431,7 +429,7 @@ public sealed class AreaObjects(CampaignRunner runner)
                 entry.Direction,
                 entry.Sprite,
                 verbs,
-                entry.InReach));
+                effectiveInReach));
         }
 
         return result;
@@ -553,6 +551,10 @@ public sealed class AreaObjects(CampaignRunner runner)
         {
             list.Insert(0, new ActiveObjectVerb("look", $"Look: {entry.Name}", $"look at {entry.Id}", Available: true, Hint: null));
         }
+
+        // Merge applicable systemic interaction verbs (e.g. `vent window_north`, `use water_flask on curtain`).
+        HashSet<string> existingVerbs = new(list.Select(v => v.Verb), StringComparer.OrdinalIgnoreCase);
+        list.AddRange(InteractionEngine.VisibleVerbsForObject(runner, entry.Id, existingVerbs));
 
         return list;
     }
@@ -863,6 +865,20 @@ public sealed class AreaObjects(CampaignRunner runner)
             AreaObjectEntry? distant = FindMatchingObject(allActive, parsed);
             if (distant is not null)
             {
+                int manhattan = Math.Abs(distant.X - State.X) + Math.Abs(distant.Y - State.Y);
+                bool verbSupported = parsed.Verb == "look"
+                    || ScoreVerbAffinity(distant, parsed) > 0
+                    || InteractionEngine.ObjectSupportsVerb(runner, distant.Id, parsed.Verb);
+                if (manhattan <= 1 && !verbSupported)
+                {
+                    List<ActiveObjectVerb> availableVerbs = ActiveVerbsOf(distant);
+                    string choices = availableVerbs.Count > 0
+                        ? $" Try: {string.Join(", ", availableVerbs.Select(v => v.Command).Distinct())}."
+                        : "";
+                    facts.Add(new RefusedFact($"you can't {parsed.Verb} {distant.Name}.{choices}"));
+                    return true;
+                }
+
                 facts.Add(new RefusedFact($"{distant.Name} is too far away; move closer first."));
                 return true;
             }

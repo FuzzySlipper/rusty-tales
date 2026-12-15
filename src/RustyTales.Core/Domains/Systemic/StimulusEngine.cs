@@ -1258,9 +1258,9 @@ public static class StimulusEngine
         return best;
     }
 
-    internal static string ObjectKey(string areaQualifiedId, string objectId) => $"{areaQualifiedId}@{objectId}";
+    public static string ObjectKey(string areaQualifiedId, string objectId) => $"{areaQualifiedId}@{objectId}";
 
-    internal static string TileKey(string areaQualifiedId, int x, int y) => $"{areaQualifiedId}@{x},{y}";
+    public static string TileKey(string areaQualifiedId, int x, int y) => $"{areaQualifiedId}@{x},{y}";
 
     internal static WorldObjectState GetOrCreateObjectState(CampaignState state, Definition area, string objectId, JsonElement objJson, RuleSet rules)
     {

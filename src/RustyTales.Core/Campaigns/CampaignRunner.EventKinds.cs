@@ -52,8 +52,10 @@ public sealed partial class CampaignRunner
                 MovePartyToArea(area, json.GetProperty("entry").GetString()!, dice, facts);
                 return Chain.Next(evt, "$.next");
             case "end":
+                string endText = json.GetProperty("text").GetString()!;
                 _state.Ended = true;
-                facts.Add(new EndedFact(json.GetProperty("text").GetString()!));
+                _state.EndedText = endText;
+                facts.Add(new EndedFact(endText));
                 return null;
             default:
                 throw new InvalidOperationException($"Unhandled built-in event kind '{kind}' on {evt.QualifiedId}.");

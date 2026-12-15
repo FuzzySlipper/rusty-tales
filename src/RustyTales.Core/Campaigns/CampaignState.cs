@@ -350,6 +350,9 @@ public sealed class CampaignState
 
     public bool Ended { get; set; }
 
+    /// <summary>Final outcome narration emitted when <see cref="Ended"/> became true (persisted in saves and projected in observe).</summary>
+    public string? EndedText { get; set; }
+
     /// <summary>Commands taken so far; command n rolls on random scope tales.play.n.</summary>
     public int Commands { get; set; }
 

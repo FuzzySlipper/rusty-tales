@@ -130,8 +130,10 @@ public sealed class PartyStatus(CampaignRunner runner)
 
         if (!State.Campaign.Json.TryGetProperty("wipe", out JsonElement wipe))
         {
+            const string fallenText = "The party has fallen.";
             State.Ended = true;
-            facts.Add(new EndedFact("The party has fallen."));
+            State.EndedText = fallenText;
+            facts.Add(new EndedFact(fallenText));
             RaiseDefeated(State.Area, "ended", dice, facts);
             return;
         }

@@ -36,7 +36,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "sections", "campaign", "seed", "commands", "ended",
+        "format", "modules", "extensions", "sections", "campaign", "seed", "commands", "ended", "ended_text",
     ];
 
     /// <summary>
@@ -93,6 +93,10 @@ public static class SaveFile
             writer.WriteString("seed", state.Seed.ToString(CultureInfo.InvariantCulture));
             writer.WriteNumber("commands", state.Commands);
             writer.WriteBoolean("ended", state.Ended);
+            if (!string.IsNullOrEmpty(state.EndedText))
+            {
+                writer.WriteString("ended_text", state.EndedText);
+            }
             writer.WriteEndObject();
         }
 
@@ -415,6 +419,10 @@ public static class SaveFile
             state.Ended = root.TryGetProperty("ended", out JsonElement ended) && ended.ValueKind is JsonValueKind.True or JsonValueKind.False
                 ? ended.GetBoolean()
                 : Fail<bool>("$.ended", "ended must be true or false.");
+            if (root.TryGetProperty("ended_text", out JsonElement endedText) && endedText.ValueKind == JsonValueKind.String)
+            {
+                state.EndedText = endedText.GetString();
+            }
         }
 
         private Definition? Find(JsonElement root, string name, DefinitionType type)

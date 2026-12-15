@@ -1,5 +1,7 @@
 using RustyTales.Core.Rules;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Conditions;
+using RustyTales.Core.Domains.Systemic;
 using System.Text.Json;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Grids;
@@ -497,7 +499,7 @@ public sealed class Lighting(CampaignRunner runner)
         AreaMapVisibility resolved = visibility ?? EvaluateMapVisibility(State.Area);
         bool wrap = State.Area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.GetBoolean();
         (int originX, int originY, int winW, int winH) = ComputeMapWindow(tilemap.Width, tilemap.Height, State.X, State.Y);
-        List<string> rows = new(winH);
+        char[][] grid = new char[winH][];
         Dictionary<char, TileGlyph> seen = [];
 
         for (int wy = 0; wy < winH; wy++)
@@ -525,12 +527,192 @@ public sealed class Lighting(CampaignRunner runner)
                     : top?.Glyph ?? '.';
             }
 
-            rows.Add(new string(row));
+            grid[wy] = row;
         }
+
+        // Collect visible systemic conditions (on tiles and objects) and visible floor items in the map window.
+        string areaId = State.Area.QualifiedId;
+        Dictionary<(int X, int Y), List<Definition>> cellConditions = [];
+        void AddCellCondition(int cx, int cy, Definition cond)
+        {
+            if (cx < originX || cx >= originX + winW || cy < originY || cy >= originY + winH)
+            {
+                return;
+            }
+
+            if (resolved.Enabled && !resolved.IsVisible(cx, cy))
+            {
+                return;
+            }
+
+            if (!cellConditions.TryGetValue((cx, cy), out List<Definition>? list))
+            {
+                list = [];
+                cellConditions[(cx, cy)] = list;
+            }
+
+            if (!list.Contains(cond))
+            {
+                list.Add(cond);
+            }
+        }
+
+        string tilePrefix = areaId + "@";
+        foreach ((string key, ConditionSet conds) in State.Features.TileConditions)
+        {
+            if (conds.Count == 0 || !key.StartsWith(tilePrefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            string coords = key[tilePrefix.Length..];
+            int comma = coords.IndexOf(',');
+            if (comma <= 0 || !int.TryParse(coords[..comma], out int cx) || !int.TryParse(coords[(comma + 1)..], out int cy))
+            {
+                continue;
+            }
+
+            foreach (ActiveCondition ac in conds.Entries)
+            {
+                AddCellCondition(cx, cy, ac.Condition);
+            }
+        }
+
+        if (State.Area.Json.TryGetProperty("objects", out JsonElement objDefs) && objDefs.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement objDef in objDefs.EnumerateArray())
+            {
+                string objId = objDef.GetProperty("id").GetString()!;
+                string objKey = StimulusEngine.ObjectKey(areaId, objId);
+                if (!State.Features.ObjectStates.TryGetValue(objKey, out WorldObjectState? os)
+                    || os.Removed
+                    || os.ActiveConditions.Count == 0)
+                {
+                    continue;
+                }
+
+                int ox = os.X ?? objDef.GetProperty("at")[0].GetInt32();
+                int oy = os.Y ?? objDef.GetProperty("at")[1].GetInt32();
+                foreach (ActiveCondition ac in os.ActiveConditions.Entries)
+                {
+                    AddCellCondition(ox, oy, ac.Condition);
+                }
+            }
+        }
+
+        Dictionary<(int X, int Y), List<FloorItem>> floorByCell = [];
+        foreach (FloorItem stack in runner.Puzzles.FloorItemsInArea(State.Area))
+        {
+            if (stack.X < originX || stack.X >= originX + winW || stack.Y < originY || stack.Y >= originY + winH)
+            {
+                continue;
+            }
+
+            if (resolved.Enabled && !resolved.IsVisible(stack.X, stack.Y))
+            {
+                continue;
+            }
+
+            if (!floorByCell.TryGetValue((stack.X, stack.Y), out List<FloorItem>? list))
+            {
+                list = [];
+                floorByCell[(stack.X, stack.Y)] = list;
+            }
+
+            list.Add(stack);
+        }
+
+        HashSet<char> usedGlyphs = ['@', ' '];
+        foreach (char g in seen.Keys)
+        {
+            usedGlyphs.Add(g);
+        }
+
+        Dictionary<Definition, char> condGlyphs = [];
+        List<Definition> orderedActiveConds = cellConditions.Values
+            .SelectMany(list => list)
+            .Distinct()
+            .OrderByDescending(SystemicDefinitions.MapPriorityOf)
+            .ThenByDescending(c => SystemicDefinitions.EmitsOf(c).Count > 0 || SystemicDefinitions.LightRadiusOf(c) is > 0 ? 1 : 0)
+            .ThenBy(c => c.QualifiedId, StringComparer.Ordinal)
+            .ToList();
+
+        foreach (Definition cond in orderedActiveConds)
+        {
+            char chosen = PickConditionMapGlyph(cond, usedGlyphs);
+            condGlyphs[cond] = chosen;
+            usedGlyphs.Add(chosen);
+        }
+
+        char floorItemGlyph = PickUnusedGlyph(['i', '+', '*', '?', '$', '%'], usedGlyphs);
+        bool drewFloorItems = false;
+        List<string> drawnFloorItemNames = [];
+        Dictionary<char, Definition> drawnConditionLegend = [];
+
+        foreach (((int cx, int cy), List<Definition> conds) in cellConditions)
+        {
+            if (cx == State.X && cy == State.Y)
+            {
+                continue;
+            }
+
+            Definition topCond = conds
+                .OrderByDescending(SystemicDefinitions.MapPriorityOf)
+                .ThenByDescending(c => SystemicDefinitions.EmitsOf(c).Count > 0 || SystemicDefinitions.LightRadiusOf(c) is > 0 ? 1 : 0)
+                .ThenBy(c => c.QualifiedId, StringComparer.Ordinal)
+                .First();
+            char glyph = condGlyphs[topCond];
+            grid[cy - originY][cx - originX] = glyph;
+            drawnConditionLegend.TryAdd(glyph, topCond);
+        }
+
+        foreach (((int fx, int fy), List<FloorItem> items) in floorByCell.OrderBy(e => e.Key.Y).ThenBy(e => e.Key.X))
+        {
+            if (fx == State.X && fy == State.Y)
+            {
+                continue;
+            }
+
+            if (cellConditions.ContainsKey((fx, fy)))
+            {
+                continue;
+            }
+
+            grid[fy - originY][fx - originX] = floorItemGlyph;
+            drewFloorItems = true;
+            foreach (FloorItem stack in items)
+            {
+                if (!drawnFloorItemNames.Contains(stack.Copy.DisplayName, StringComparer.Ordinal))
+                {
+                    drawnFloorItemNames.Add(stack.Copy.DisplayName);
+                }
+            }
+        }
+
+        List<string> rows = new(winH);
+        for (int wy = 0; wy < winH; wy++)
+        {
+            rows.Add(new string(grid[wy]));
+        }
+
+        List<string> partyNotes = [];
+        if (cellConditions.TryGetValue((State.X, State.Y), out List<Definition>? hereConds) && hereConds.Count > 0)
+        {
+            partyNotes.Add($"conditions: {string.Join(", ", hereConds.Select(c => c.Name))}");
+        }
+
+        if (floorByCell.TryGetValue((State.X, State.Y), out List<FloorItem>? hereItems) && hereItems.Count > 0)
+        {
+            partyNotes.Add($"floor: {string.Join(", ", hereItems.Select(s => s.Count > 1 ? $"{s.Copy.DisplayName} x{s.Count}" : s.Copy.DisplayName))}");
+        }
+
+        string partyLegend = partyNotes.Count > 0
+            ? $"Party at [{State.X}, {State.Y}] facing {Facings.Name(State.Facing)} ({string.Join("; ", partyNotes)})"
+            : $"Party at [{State.X}, {State.Y}] facing {Facings.Name(State.Facing)}";
 
         Dictionary<string, string> legend = new(StringComparer.Ordinal)
         {
-            ["@"] = $"Party at [{State.X}, {State.Y}] facing {Facings.Name(State.Facing)}",
+            ["@"] = partyLegend,
         };
         foreach (TileGlyph glyph in seen.Values.OrderBy(g => g.Glyph))
         {
@@ -540,7 +722,53 @@ public sealed class Lighting(CampaignRunner runner)
             legend[glyph.Glyph.ToString()] = passable ? glyph.Name : $"{glyph.Name} (blocked)";
         }
 
+        foreach ((char glyph, Definition cond) in drawnConditionLegend.OrderBy(e => e.Key))
+        {
+            legend[glyph.ToString()] = $"Condition: {cond.Name} ({cond.QualifiedId})";
+        }
+
+        if (drewFloorItems)
+        {
+            string sample = drawnFloorItemNames.Count <= 5
+                ? string.Join(", ", drawnFloorItemNames)
+                : $"{string.Join(", ", drawnFloorItemNames.Take(5))} (+{drawnFloorItemNames.Count - 5} more)";
+            legend[floorItemGlyph.ToString()] = $"Floor item: {sample} (move onto cell and take)";
+        }
+
         return new PlayerTerrainMap(winW, winH, wrap, State.X, State.Y, State.Facing, rows, legend, originX, originY, tilemap.Width, tilemap.Height);
+    }
+
+    private static char PickConditionMapGlyph(Definition cond, HashSet<char> used)
+    {
+        if (SystemicDefinitions.MapGlyphOf(cond) is char explicitGlyph && explicitGlyph != '@')
+        {
+            return explicitGlyph;
+        }
+
+        string id = cond.Id;
+        if (id.Length > 0 && char.IsAsciiLetter(id[0]))
+        {
+            char upper = char.ToUpperInvariant(id[0]);
+            if (!used.Contains(upper))
+            {
+                return upper;
+            }
+        }
+
+        return PickUnusedGlyph(['!', '*', '~', '^', '%', '&', '?', '$', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z'], used);
+    }
+
+    private static char PickUnusedGlyph(ReadOnlySpan<char> candidates, HashSet<char> used)
+    {
+        foreach (char c in candidates)
+        {
+            if (!used.Contains(c))
+            {
+                return c;
+            }
+        }
+
+        return '*';
     }
 
     internal static TileGlyph? TopTileGlyphAt(ResolvedTilemap tilemap, int x, int y)

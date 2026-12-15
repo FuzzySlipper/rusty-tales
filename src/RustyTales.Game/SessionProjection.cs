@@ -7,6 +7,7 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
+using RustyTales.Core.Domains.Systemic;
 using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
@@ -455,7 +456,22 @@ internal static partial class SessionProjection
                 {
                     int distance = Math.Abs(obj.X - state.X) + Math.Abs(obj.Y - state.Y);
                     string? bearing = distance > 0 ? Facings.Name(runner.Grid.PrimaryDirectionTo(obj.X, obj.Y)) : null;
-                    return (JsonNode)new JsonObject
+                    JsonArray objConditions = [];
+                    string objKey = StimulusEngine.ObjectKey(state.Area.QualifiedId, obj.Id);
+                    if (state.Features.ObjectStates.TryGetValue(objKey, out WorldObjectState? os) && os.ActiveConditions.Count > 0)
+                    {
+                        foreach (RustyTales.Core.Conditions.ActiveCondition ac in os.ActiveConditions.Entries)
+                        {
+                            objConditions.Add((JsonNode)new JsonObject
+                            {
+                                ["id"] = ac.Condition.QualifiedId,
+                                ["name"] = ac.Condition.Name,
+                                ["slot"] = ac.Slot,
+                            });
+                        }
+                    }
+
+                    JsonObject objNode = new()
                     {
                         ["id"] = obj.Id,
                         ["name"] = obj.Name,
@@ -474,6 +490,12 @@ internal static partial class SessionProjection
                             ["hint"] = v.Hint,
                         }).ToArray()),
                     };
+                    if (objConditions.Count > 0)
+                    {
+                        objNode["conditions"] = objConditions;
+                    }
+
+                    return (JsonNode)objNode;
                 }).ToArray());
             IReadOnlyList<RecipeSummary> recipes = runner.Crafting.Recipes();
             projection["recipes"] = recipes.Count > 0
@@ -609,6 +631,7 @@ internal static partial class SessionProjection
                 ["open"] = session.InventoryMember,
             };
             projection["ended"] = state.Ended;
+            projection["endedText"] = state.EndedText;
             projection["log"] = Strings(session.Log);
             projection["picture"] = state.Picture is Definition shown ? Picture(session.Rules!, shown, imageUrl) : null;
             projection["vignette"] = state.Picture is Definition { Type.Name: "vignette" } activeVignette

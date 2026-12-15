@@ -344,6 +344,8 @@ public static partial class DefinitionTypes
             new("clear_on_rest", new BooleanKind(), false, "If true, this condition is automatically cleared from party members whenever they complete a rest event (for example temporary fountain, well, or shrine stat buffs)."),
             new("instant", new BooleanKind(), false, "If true, applying it only runs its on_apply operations: the creature never has it, and no one sees it come and go. A shared procedure such as absorbing a hit, applied with values like { \"shifts\": \"check.margin\" }."),
             new("light_radius", new NumberKind(), false, "Optional illumination radius in grid cells owned by this condition while active (one source of truth for condition-owned flame/glow; skips separate burn-down timers)."),
+            new("map_glyph", new TextKind(), false, "Optional single-character glyph overlaid on terrainMap cells where this condition is active (defaults to an auto-assigned collision-free glyph)."),
+            new("map_priority", new IntegerKind(), false, "Optional priority when multiple conditions occupy the same terrainMap cell (higher wins; defaults to 0)."),
             new("every_ms", new NumberKind(), false, "Optional periodic emission interval in campaign GameMs (for fast real-time systemic ticks such as fire spread). Mutually exclusive with every_seconds and every_minutes."),
             new("every_seconds", new NumberKind(), false, "Optional periodic emission interval in game seconds (mutually exclusive with every_ms and every_minutes)."),
             new("every_minutes", new NumberKind(), false, "Optional periodic emission interval in game minutes (mutually exclusive with every_ms and every_seconds)."),

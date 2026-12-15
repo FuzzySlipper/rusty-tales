@@ -1,8 +1,10 @@
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
+using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Domains.Systemic;
 using RustyTales.Core.Grids;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Clock;
@@ -863,7 +865,8 @@ public sealed class GridExploration(CampaignRunner runner)
         IReadOnlyList<ActiveAreaObject> objectsHere = runner.AreaObjects.ObjectsInReach();
         if (objectsHere.Count > 0)
         {
-            sides.Add($"Objects: {string.Join("; ", objectsHere.Select(o => o.Verbs.Count > 0 ? $"{o.Name} ({string.Join(", ", o.Verbs.Select(v => v.Verb).Distinct())})" : o.Name))}");
+            string areaId = State.Area.QualifiedId;
+            sides.Add($"Objects: {string.Join("; ", objectsHere.Select(o => FormatLookObject(areaId, o)))}");
         }
 
         IReadOnlyList<FloorItem> floorItemsHere = runner.Puzzles.FloorItemsAt(State.Area, State.X, State.Y);
@@ -872,7 +875,103 @@ public sealed class GridExploration(CampaignRunner runner)
             sides.Add($"On the floor: {string.Join(", ", floorItemsHere.Select(s => s.Count > 1 ? $"{s.Copy.DisplayName} x{s.Count}" : s.Copy.DisplayName))} (use take)");
         }
 
+        List<FloorItem> visibleOtherFloorItems = runner.Puzzles.FloorItemsInArea(State.Area)
+            .Where(s => (s.X != State.X || s.Y != State.Y)
+                && runner.Lighting.IsCellVisible(s.X, s.Y, lighting)
+                && mapVisibility.IsVisible(s.X, s.Y))
+            .OrderBy(s => Math.Abs(s.X - State.X) + Math.Abs(s.Y - State.Y))
+            .ThenBy(s => s.Y)
+            .ThenBy(s => s.X)
+            .ToList();
+        if (visibleOtherFloorItems.Count > 0)
+        {
+            string formatted = string.Join(", ", visibleOtherFloorItems.Take(8).Select(s =>
+                s.Count > 1 ? $"{s.Copy.DisplayName} x{s.Count} at [{s.X},{s.Y}]" : $"{s.Copy.DisplayName} at [{s.X},{s.Y}]"));
+            string extra = visibleOtherFloorItems.Count > 8 ? $" (+{visibleOtherFloorItems.Count - 8} more)" : "";
+            sides.Add($"Items in sight: {formatted}{extra}");
+        }
+
+        AppendVisibleSystemicConditions(sides, lighting, mapVisibility);
+
         return new LookFact(State.Area.Name, State.X, State.Y, State.Facing, sides, zone);
+    }
+
+    private string FormatLookObject(string areaId, ActiveAreaObject obj)
+    {
+        string condTag = "";
+        string objKey = StimulusEngine.ObjectKey(areaId, obj.Id);
+        if (State.Features.ObjectStates.TryGetValue(objKey, out WorldObjectState? os) && os.ActiveConditions.Count > 0)
+        {
+            condTag = $" [{string.Join(", ", os.ActiveConditions.Entries.Select(e => e.Condition.Name))}]";
+        }
+
+        string verbTag = obj.Verbs.Count > 0
+            ? $" ({string.Join(", ", obj.Verbs.Select(v => v.Verb).Distinct(StringComparer.OrdinalIgnoreCase))})"
+            : "";
+        return $"{obj.Name}{condTag}{verbTag}";
+    }
+
+    private void AppendVisibleSystemicConditions(List<string> sides, AreaLighting lighting, AreaMapVisibility mapVisibility)
+    {
+        string areaId = State.Area.QualifiedId;
+        string hereKey = StimulusEngine.TileKey(areaId, State.X, State.Y);
+        if (State.Features.TileConditions.TryGetValue(hereKey, out ConditionSet? hereConds) && hereConds.Count > 0)
+        {
+            sides.Add($"Cell conditions: {string.Join(", ", hereConds.Entries.Select(e => e.Condition.Name))}");
+        }
+
+        string prefix = areaId + "@";
+        Dictionary<string, List<(int X, int Y)>> byCondition = new(StringComparer.Ordinal);
+        foreach ((string key, ConditionSet conds) in State.Features.TileConditions)
+        {
+            if (conds.Count == 0 || !key.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            string coords = key[prefix.Length..];
+            int comma = coords.IndexOf(',');
+            if (comma <= 0 || !int.TryParse(coords[..comma], out int cx) || !int.TryParse(coords[(comma + 1)..], out int cy))
+            {
+                continue;
+            }
+
+            if ((cx == State.X && cy == State.Y)
+                || !runner.Lighting.IsCellVisible(cx, cy, lighting)
+                || !mapVisibility.IsVisible(cx, cy))
+            {
+                continue;
+            }
+
+            foreach (ActiveCondition ac in conds.Entries)
+            {
+                if (!byCondition.TryGetValue(ac.Condition.Name, out List<(int X, int Y)>? list))
+                {
+                    list = [];
+                    byCondition[ac.Condition.Name] = list;
+                }
+
+                list.Add((cx, cy));
+            }
+        }
+
+        if (byCondition.Count > 0)
+        {
+            List<string> parts = [];
+            foreach ((string name, List<(int X, int Y)> coords) in byCondition.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            {
+                List<(int X, int Y)> sorted = coords
+                    .OrderBy(c => Math.Abs(c.X - State.X) + Math.Abs(c.Y - State.Y))
+                    .ThenBy(c => c.Y)
+                    .ThenBy(c => c.X)
+                    .ToList();
+                string listed = string.Join(", ", sorted.Take(6).Select(c => $"[{c.X},{c.Y}]"));
+                string more = sorted.Count > 6 ? $" +{sorted.Count - 6} more" : "";
+                parts.Add($"{name} at {listed}{more}");
+            }
+
+            sides.Add($"Conditions in sight: {string.Join("; ", parts)}");
+        }
     }
 
     private LookFact LookAtRemote(Definition remoteArea, RemoteViewState remote)

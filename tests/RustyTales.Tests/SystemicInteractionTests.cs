@@ -1225,4 +1225,96 @@ public sealed class SystemicInteractionTests
         crc ^= 0xFFFFFFFFu;
         dst.Write([(byte)(crc >> 24), (byte)(crc >> 16), (byte)(crc >> 8), (byte)crc]);
     }
+
+    [Fact]
+    public void SystemicConditionsFloorItemsVerbsRefusalsAndEndedTextSurfaceInTerrainMapLookAndObserve()
+    {
+        // Den #11750: terrainMap condition & floor-item overlays, look conditions/floor-items/verbs,
+        // helpful refusals (`open` vs `vent`, bare `use <item>`), and `endedText` round-trip.
+        using TempModules modules = new();
+        string campaign = WriteChemistryCampaign(modules);
+
+        // Add a wall-mounted window with unary `vent` interaction and an explicit `map_glyph` on `burning`.
+        modules.Write("rules/vent.json", """
+            {
+              "type": "interaction",
+              "id": "vent_window",
+              "label": "Vent window",
+              "verbs": ["vent"],
+              "target": { "kind": "object", "tags": ["window"], "reach": 1 },
+              "text": "Fresh air rushes through {target.name}."
+            }
+            """);
+
+        string barnPath = Path.Combine(campaign, "barn.json");
+        string barnText = File.ReadAllText(barnPath).Replace(
+            """{ "id": "haystack", "name": "Haystack", "at": [2, 1], "tags": ["wood"], "conditions": ["rules:soaked"] }""",
+            """
+            { "id": "haystack", "name": "Haystack", "at": [2, 1], "tags": ["wood"], "conditions": ["rules:burning"] },
+            { "id": "window_north", "name": "North Window", "at": [1, 0], "tags": ["window"] }
+            """,
+            StringComparison.Ordinal);
+        File.WriteAllText(barnPath, barnText);
+
+        (ModuleSet set, CampaignRunner runner) = Start(campaign);
+        runner.State.X = 1;
+        runner.State.Y = 1;
+        SystemicDomain.InitializeCurrentArea(runner);
+
+        // Drop a visible floor item at [3, 1] (not on the party's cell) and add a burning tile condition at [2, 2].
+        Definition flask = set.Rules!.Find(DefinitionTypes.Item, "rules:waterskin", out _)!;
+        runner.State.Features.FloorItems.Add(new FloorItem { Area = runner.State.Area, X = 3, Y = 1, Copy = ItemCopy.Default(flask), Count = 1 });
+        Definition burning = set.Rules.Find(DefinitionTypes.Condition, "rules:burning", out _)!;
+        SystemicRuntimeState runtime = SystemicDomain.StateOf(runner.State.Domains);
+        StimulusEngine.ApplyCondition(runner, EntityPlace.Tile(runner.State.Area.QualifiedId, 2, 2), burning, 0, null, null, runtime.ClockIndex, [], "test");
+
+        // 1. PlayerTerrainMap overlays visible condition glyphs AND floor items with legend entries.
+        PlayerTerrainMap terrain = runner.Lighting.RenderPlayerTerrainMap()!;
+        Assert.NotNull(terrain);
+        Assert.Contains(terrain.Legend, kv => kv.Value.Contains("Condition: Burning", StringComparison.Ordinal));
+        Assert.Contains(terrain.Legend, kv => kv.Value.Contains("Floor item:", StringComparison.Ordinal) && kv.Value.Contains("Waterskin", StringComparison.Ordinal));
+        Assert.Equal('B', terrain.Rows[1][2]); // burning Haystack at [2,1]
+        Assert.Equal('B', terrain.Rows[2][2]); // burning tile at [2,2]
+        Assert.Equal('i', terrain.Rows[1][3]); // Waterskin at [3,1]
+
+        // 2. VisibleObjects surfaces merged systemic verbs (including wall-mounted North Window at [1,0]).
+        IReadOnlyList<ActiveAreaObject> visible = runner.AreaObjects.VisibleObjects();
+        ActiveAreaObject haystack = Assert.Single(visible, o => o.Id == "haystack");
+        Assert.True(haystack.InReach);
+        Assert.Contains(haystack.Verbs, v => v.Verb == "douse" || v.Verb == "pour" || v.Verb == "use");
+        ActiveAreaObject window = Assert.Single(visible, o => o.Id == "window_north");
+        Assert.True(window.InReach);
+        Assert.Contains(window.Verbs, v => v.Verb == "vent" && v.Command == "vent window_north" && v.Available);
+
+        // 3. `look` surfaces object conditions, systemic verbs, visible floor items, and visible tile conditions.
+        LookFact look = Assert.Single(runner.Execute("look", DeterministicRandom.Shared).OfType<LookFact>());
+        Assert.Contains(look.Sides, line => line.Contains("Haystack [Burning]", StringComparison.Ordinal));
+        Assert.Contains(look.Sides, line => line.Contains("North Window (vent)", StringComparison.Ordinal));
+        Assert.Contains(look.Sides, line => line.Contains("Items in sight:", StringComparison.Ordinal) && line.Contains("Waterskin at [3,1]", StringComparison.Ordinal));
+        Assert.Contains(look.Sides, line => line.Contains("Conditions in sight:", StringComparison.Ordinal) && line.Contains("Burning at [2,2]", StringComparison.Ordinal));
+
+        // 4. Refusals: `open window_north` at distance 1 says "you can't open ... Try: vent window_north." (not "too far away").
+        IReadOnlyList<PlayFact> openWindow = runner.Execute("open window_north", DeterministicRandom.Shared);
+        RefusedFact openRefused = Assert.Single(openWindow.OfType<RefusedFact>());
+        Assert.DoesNotContain("too far away", openRefused.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("vent window_north", openRefused.Reason, StringComparison.Ordinal);
+
+        // 5. Bare `use waterskin` gives an actionable target hint instead of "'use waterskin' is not a command."
+        runner.State.Inventory.Add(flask);
+        IReadOnlyList<PlayFact> bareUse = runner.Execute("use waterskin", DeterministicRandom.Shared);
+        RefusedFact useRefused = Assert.Single(bareUse.OfType<RefusedFact>());
+        Assert.DoesNotContain("is not a command", useRefused.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("waterskin on <target>", useRefused.Reason, StringComparison.Ordinal);
+
+        // 6. EndedText persists through SaveFile round-trip.
+        runner.State.Ended = true;
+        runner.State.EndedText = "The fire is out; the house is saved!";
+        string saved = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> loadDiags = [];
+        CampaignState? reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "test.save", set, loadDiags);
+        Assert.Empty(loadDiags);
+        Assert.NotNull(reloaded);
+        Assert.True(reloaded!.Ended);
+        Assert.Equal("The fire is out; the house is saved!", reloaded.EndedText);
+    }
 }
