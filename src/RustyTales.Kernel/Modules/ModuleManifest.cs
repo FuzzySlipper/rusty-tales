@@ -19,7 +19,8 @@ public sealed record ModuleManifest(
     string Provenance,
     ReleaseSource? Releases = null,
     ModuleNative? Native = null,
-    ModuleScripts? Scripts = null)
+    ModuleScripts? Scripts = null,
+    IReadOnlyList<ModuleOption>? Options = null)
 {
     public string ManifestPath => Source.ManifestPath;
 }

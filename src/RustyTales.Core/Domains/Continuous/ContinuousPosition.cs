@@ -52,6 +52,9 @@ public sealed class ContinuousPoseState
     /// <summary>Last landing fall height recorded above safe_height.</summary>
     public double LastFallHeight { get; set; }
 
+    /// <summary>Optional runtime movement mode override ("free" or "step"; null uses area/campaign default).</summary>
+    public string? MovementMode { get; set; }
+
     public bool Grounded => StepsAdmitted > 0 && Continuation.Grounded;
 
     public WorldPose Pose => new(new WorldPoint(Area?.QualifiedId ?? string.Empty, X, Y, Z), Yaw, Pitch);

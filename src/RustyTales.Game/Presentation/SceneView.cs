@@ -412,7 +412,10 @@ internal sealed class SceneView : IDisposable
                     _eyeOverGround = null;
                     float eyeHeight = (float)ContinuousAreaConfig.Read(state.Area).EyeHeight;
                     Vector3 continuousEye = new((float)cPose.Point.X, (float)(cPose.Point.Z + eyeHeight), (float)cPose.Point.Y);
-                    SetContinuousCamera(state.Area.QualifiedId, continuousEye, cPose.Yaw, cPose.Pitch, state.Clock.StepMs / 1000.0);
+                    double glideSeconds = string.Equals(session.EffectiveMovementMode, "step", StringComparison.OrdinalIgnoreCase)
+                        ? 0.16
+                        : state.Clock.StepMs / 1000.0;
+                    SetContinuousCamera(state.Area.QualifiedId, continuousEye, cPose.Yaw, cPose.Pitch, glideSeconds);
                     (Vector3 fpEye, double fpYaw, _) = CameraAt(_worldSeconds);
                     _formationView.Sync(GameAreaScene.Create(rules, session.Set, runner, state.Area, AreaViewMode.FirstPerson, dark, lighting), news, eyeHeight, fpEye, fpYaw, Gliding);
                 }

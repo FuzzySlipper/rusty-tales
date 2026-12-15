@@ -228,6 +228,13 @@ public sealed class TacticalBody(string id)
 /// <summary>The tactics domain's saved state: every area's bodies, as they stand and move.</summary>
 public sealed partial class TacticsState
 {
+    /// <summary>
+    /// Transient counter bumped whenever a continuous tactical body's world pose
+    /// changes without necessarily emitting a <see cref="PlayFact"/> (for example,
+    /// silent wander/patrol steps), so hosts refresh scene figures smoothly without
+    /// spamming the Journal.
+    /// </summary>
+    public long VisualVersion { get; internal set; }
     /// <summary>Bodies by area qualified ID, then body ID. An area appears once its bodies have been placed.</summary>
     public SortedDictionary<string, SortedDictionary<string, TacticalBody>> Areas { get; } = new(StringComparer.Ordinal);
 

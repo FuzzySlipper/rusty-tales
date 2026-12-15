@@ -17,6 +17,17 @@ function createDomShim() {
       }
       this.node.setAttribute('class', current.join(' '));
     }
+    remove(...names) {
+      const current = (this.node.getAttribute('class') ?? '').split(/\s+/).filter((c) => c && !names.includes(c));
+      this.node.setAttribute('class', current.join(' '));
+    }
+    toggle(name, force) {
+      const has = this.contains(name);
+      const want = force === undefined ? !has : Boolean(force);
+      if (want) this.add(name);
+      else this.remove(name);
+      return want;
+    }
     contains(name) {
       return (this.node.getAttribute('class') ?? '').split(/\s+/).includes(name);
     }
@@ -30,7 +41,7 @@ function createDomShim() {
       this.children = [];
       this.parentNode = null;
       this.listeners = new Map();
-      this.style = {};
+      this.style = { setProperty(k, v) { this[k] = String(v); } };
       this.dataset = {};
       this.disabled = false;
       this.hidden = false;
@@ -226,4 +237,117 @@ test('character sheet Tracks table renders track figure icons inline instead of 
   assert.equal(cells[2].textContent, 'Stamina 6/6');
 
   overlay.dispose();
+});
+
+const { createInventory } = await import('../../src/ui/panels/inventory.js');
+
+test('#11769 / #11765 / #11766 tabbed Options menu renders 5 tabs and declarative module options', () => {
+  const sent = [];
+  const overlay = createOverlay((payload) => sent.push(payload), {
+    open: () => {},
+    close: () => {},
+    scale: () => {},
+    toggle: () => {},
+    textScale: () => {},
+  });
+
+  overlay.render({
+    screen: 'play',
+    verboseJournal: false,
+    movementMode: 'step',
+    movementModePicked: 'step',
+    stepStride: 2,
+    turnStepDegrees: 22.5,
+    volumes: { music: 0.8, sound: 0.9, ambient: 0.7, ui: 1.0 },
+    moduleOptions: [
+      {
+        id: 'hardcore',
+        qualifiedId: 'enroth:hardcore',
+        moduleId: 'enroth',
+        moduleTitle: 'Enroth Rules',
+        label: 'Hardcore Mode',
+        description: 'Stronger foes.',
+        kind: 'toggle',
+        value: true,
+        default: false,
+      },
+      {
+        id: 'rate',
+        qualifiedId: 'enroth:rate',
+        moduleId: 'enroth',
+        moduleTitle: 'Enroth Rules',
+        label: 'Encounter Rate',
+        kind: 'range',
+        min: 0.5,
+        max: 2.0,
+        step: 0.25,
+        value: 1.25,
+        default: 1.0,
+      },
+    ],
+  }, { kind: 'menu' });
+
+  const tabs = overlay.node.findAll((n) => n.getAttribute('role') === 'tab');
+  assert.equal(tabs.length, 5);
+  assert.deepEqual(tabs.map((t) => t.getAttribute('data-opt-tab')), ['game', 'video', 'audio', 'controls', 'modules']);
+
+  const modPanels = overlay.node.findAll((n) => n.getAttribute('data-opt-tab') === 'modules' && n.getAttribute('role') === 'tabpanel');
+  assert.equal(modPanels.length, 1);
+  assert.match(modPanels[0].allText, /Enroth Rules/);
+  assert.match(modPanels[0].allText, /Hardcore Mode/);
+  assert.match(modPanels[0].allText, /Encounter Rate/);
+
+  overlay.dispose();
+});
+
+test('#11768 / #11767 Inventory polishes stats labels and renders multi-slot Tetris grid without coords when showCoords is false', () => {
+  const inv = createInventory(() => {}, null);
+  inv.render({
+    screen: 'play',
+    packs: {
+      open: 0,
+      shared: true,
+      spaces: 60,
+      columns: 10,
+      showCoords: false,
+      fillPanel: true,
+      cells: [
+        { id: 'plate', name: 'Plate Armor', kind: 'armour', weight: 20, width: 2, height: 3 },
+        null,
+        { id: 'ring', name: 'Gold Ring', kind: 'trinket', weight: 0.1, width: 1, height: 1 },
+      ],
+    },
+    party: [
+      {
+        name: 'Roderick',
+        race: 'Human',
+        class: 'Knight',
+        level: 2,
+        experience: 1200,
+        tracks: [{ id: 'hit_points', name: 'hit_points', current: 42, max: 42 }],
+        derived: [{ name: 'armor_class', value: 18 }],
+        attributes: ['might 16', 'intellect 11'],
+        weight: 20.1,
+        balances: { gold: 250 },
+        slots: [],
+        worn: [],
+      },
+    ],
+  });
+
+  assert.equal(inv.node.hidden, false);
+  const statLabels = inv.node.findAll((n) => n.classList.contains('gb-inv-stat-label')).map((n) => n.allText);
+  assert.ok(statLabels.includes('Hit Points'), `Expected Title-Case 'Hit Points', got ${statLabels}`);
+  assert.ok(statLabels.includes('Armor Class'), `Expected Title-Case 'Armor Class', got ${statLabels}`);
+  assert.ok(statLabels.includes('Might'), `Expected Title-Case 'Might', got ${statLabels}`);
+  assert.ok(statLabels.includes('Weight'), `Expected Title-Case 'Weight', got ${statLabels}`);
+  assert.ok(statLabels.includes('Gold'), `Expected Title-Case 'Gold', got ${statLabels}`);
+
+  const coords = inv.node.findAll((n) => n.classList.contains('gb-cell-coord'));
+  assert.equal(coords.length, 0, 'showCoords: false should omit .gb-cell-coord labels');
+
+  const multiTiles = inv.node.findAll((n) => n.classList.contains('gb-tile-multi'));
+  assert.equal(multiTiles.length, 1);
+  assert.equal(multiTiles[0].style.gridColumn, '1 / span 2');
+  assert.equal(multiTiles[0].style.gridRow, '1 / span 3');
 });

@@ -11,10 +11,31 @@ namespace RustyTales.Core.Campaigns;
 /// "inventory"): one shared pack or one each, and how many grid spaces a pack
 /// has, in rows of <see cref="Columns"/>.
 /// </summary>
-public sealed record PackRules(bool Shared, int Spaces, int Columns, bool HasMaxWeight = false)
+public sealed record PackRules(
+    bool Shared,
+    int Spaces,
+    int Columns,
+    bool HasMaxWeight = false,
+    bool ShowCoords = true,
+    bool FillPanel = false)
 {
     public const int DefaultSpaces = 24;
     public const int DefaultColumns = 6;
+
+    /// <summary>Returns the declared 2D inventory grid footprint [width, height] of <paramref name="item"/>, defaulting to (1, 1).</summary>
+    public static (int Width, int Height) ItemSize(Definition item)
+    {
+        if (item.Json.TryGetProperty("size", out JsonElement sizeEl)
+            && sizeEl.ValueKind == JsonValueKind.Array
+            && sizeEl.GetArrayLength() == 2)
+        {
+            int w = Math.Clamp(sizeEl[0].GetInt32(), 1, 12);
+            int h = Math.Clamp(sizeEl[1].GetInt32(), 1, 12);
+            return (w, h);
+        }
+
+        return (1, 1);
+    }
 
     /// <summary>
     /// Whether <paramref name="text"/> has the shape of a column-row grid
@@ -158,7 +179,9 @@ public sealed record PackRules(bool Shared, int Spaces, int Columns, bool HasMax
             !inventory.TryGetProperty("shared", out JsonElement shared) || shared.GetBoolean(),
             inventory.TryGetProperty("spaces", out JsonElement spaces) ? spaces.GetInt32() : DefaultSpaces,
             inventory.TryGetProperty("columns", out JsonElement columns) ? columns.GetInt32() : DefaultColumns,
-            inventory.TryGetProperty("max_weight", out _));
+            inventory.TryGetProperty("max_weight", out _),
+            !inventory.TryGetProperty("show_coords", out JsonElement showCoords) || showCoords.GetBoolean(),
+            inventory.TryGetProperty("fill_panel", out JsonElement fillPanel) && fillPanel.GetBoolean());
     }
 
     /// <summary>Evaluates the optional <c>campaign.inventory.max_weight</c> capacity for <paramref name="member"/> (or shared pack), returning null when unbounded.</summary>
@@ -224,17 +247,18 @@ public sealed record PackRules(bool Shared, int Spaces, int Columns, bool HasMax
     /// </summary>
     public void Stow(CampaignState state, Definition item) => Stow(state, ItemCopy.Default(item));
 
-    /// <summary>Stows one item copy with its per-copy state intact.</summary>
+    /// <summary>Stows one item copy with its per-copy state intact, honoring 2D item size footprints.</summary>
     public void Stow(CampaignState state, ItemCopy copy)
     {
+        (int w, int h) = ItemSize(copy.Item);
         if (Shared || state.Party.Count == 0)
         {
-            state.Inventory.Add(copy);
+            state.Inventory.AddRect(copy, Columns, Spaces);
             return;
         }
 
-        Character carrier = state.Party.FirstOrDefault(member => member.Pack.FreeCell(Spaces) >= 0) ?? state.Party[0];
-        carrier.Pack.Add(copy);
+        Character carrier = state.Party.FirstOrDefault(member => member.Pack.FindFreeRect(w, h, Columns, Spaces) >= 0) ?? state.Party[0];
+        carrier.Pack.AddRect(copy, Columns, Spaces);
     }
 
     /// <summary>

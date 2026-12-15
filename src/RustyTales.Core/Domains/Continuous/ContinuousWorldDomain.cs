@@ -123,6 +123,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             && (cp.PendingLeapScale is not null || (cp.StepsAdmitted > 0 && !cp.Grounded))));
 
         domain.Command(new MoveCommand());
+        domain.Command(new StepStrideCommand());
+        domain.Command(new MovementModeCommand());
         domain.Command(new TurnCommand());
         domain.Command(new PitchCommand());
         domain.Command(new JumpCommand());
@@ -1151,18 +1153,170 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             if (verb is "left" or "right")
             {
                 ContinuousPoseState pose = StateOf(runner.State.Domains);
-                pose.Yaw = ContinuousAreaConfig.NormalizeYaw(pose.Yaw + (verb == "left" ? -15.0 : 15.0));
+                double turnDeg = ContinuousAreaConfig.ResolveTurnStepDegrees(runner.State.Area, runner.State.Campaign);
+                pose.Yaw = ContinuousAreaConfig.NormalizeYaw(pose.Yaw + (verb == "left" ? -turnDeg : turnDeg));
                 SyncGridPosition(runner.State, runner.State.Area, pose);
                 campaign.FactSink.Add(new ContinuousMovedFact(runner.State.Area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, pose.SurfaceId));
                 return;
             }
 
-            int steps = Math.Max(1, (int)Math.Ceiling(200.0 / Math.Max(1, stepMs)));
-            double forward = verb == "forward" ? 1.0 : -1.0;
-            for (int i = 0; i < steps; i++)
+            double stride = ContinuousAreaConfig.ResolveStepStride(runner.State.Area, runner.State.Campaign);
+            RunContinuousStride(runner, verb == "forward" ? 1.0 : -1.0, 0.0, stride, context.Dice, campaign.FactSink);
+        }
+    }
+
+    internal static void RunContinuousStride(
+        CampaignRunner runner,
+        double forward,
+        double strafe,
+        double stride,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        if (Tactics.TacticsPacing.ContinuousMoveRefusal(runner) is string moveRefused)
+        {
+            facts.Add(new RefusedFact(moveRefused));
+            return;
+        }
+
+        ContinuousAreaConfig config = runner.Continuous.ConfigOf(runner.State.Area);
+        ContinuousPoseState pose = StateOf(runner.State.Domains);
+        double speed = Math.Max(0.5, forward != 0 ? config.WalkSpeed : config.StrafeSpeed);
+        double totalSeconds = Math.Clamp(stride / speed, 0.05, 4.0);
+        int stepMs = Math.Max(10, runner.State.Clock.StepMs);
+        double stepSeconds = stepMs / 1000.0;
+        int steps = Math.Max(1, (int)Math.Ceiling(totalSeconds / stepSeconds));
+        Definition startArea = runner.State.Area;
+        double startX = pose.X;
+        double startY = pose.Y;
+
+        for (int i = 0; i < steps; i++)
+        {
+            if (Tactics.TacticsPacing.ContinuousMoveRefusal(runner) is not null)
             {
-                StepOnce(runner, forward, 0, 0, 0, 0, false, false, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: i == steps - 1);
+                break;
             }
+
+            double beforeX = pose.X;
+            double beforeY = pose.Y;
+            double dt = i == steps - 1
+                ? Math.Max(0.01, totalSeconds - (i * stepSeconds))
+                : stepSeconds;
+            StepOnce(runner, forward, strafe, 0, 0, 0, false, false, dt, dice, facts, emitMovedFact: false);
+            if (runner.State.Area != startArea)
+            {
+                return;
+            }
+
+            double moved = Math.Sqrt(((pose.X - startX) * (pose.X - startX)) + ((pose.Y - startY) * (pose.Y - startY)));
+            double stepMoved = Math.Sqrt(((pose.X - beforeX) * (pose.X - beforeX)) + ((pose.Y - beforeY) * (pose.Y - beforeY)));
+            if (moved >= stride - 0.02 || stepMoved < 1e-4)
+            {
+                break;
+            }
+        }
+
+        facts.Add(new ContinuousMovedFact(runner.State.Area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, pose.SurfaceId));
+    }
+
+    private sealed class StepStrideCommand : Command<(string Direction, double? Stride)>
+    {
+        public override string Verb => "step";
+
+        public override IReadOnlyList<string> Syntax => ["step <forward|back|strafe_left|strafe_right> [stride]"];
+
+        public override string Description => "Takes one discrete collision-checked stride in a continuous 3D area (default stride from area/campaign config, usually 2.0m).";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string Direction, double? Stride) payload)
+        {
+            payload = default;
+            if (!IsActive(CampaignContext.Of(context).Campaign) || words.Count is < 2 or > 3)
+            {
+                return false;
+            }
+
+            string dir = words[1].ToLowerInvariant().Replace('-', '_');
+            if (dir is not ("forward" or "back" or "strafe_left" or "strafe_right"))
+            {
+                return false;
+            }
+
+            double? stride = null;
+            if (words.Count == 3)
+            {
+                if (!double.TryParse(words[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) || parsed <= 0)
+                {
+                    return false;
+                }
+
+                stride = Math.Clamp(parsed, 0.25, 16.0);
+            }
+
+            payload = (dir, stride);
+            return true;
+        }
+
+        public override void Run(DomainContext context, (string Direction, double? Stride) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignRunner runner = campaign.Runner;
+            double stride = payload.Stride ?? ContinuousAreaConfig.ResolveStepStride(runner.State.Area, runner.State.Campaign);
+            double forward = payload.Direction == "forward" ? 1 : payload.Direction == "back" ? -1 : 0;
+            double strafe = payload.Direction == "strafe_right" ? 1 : payload.Direction == "strafe_left" ? -1 : 0;
+            RunContinuousStride(runner, forward, strafe, stride, context.Dice, campaign.FactSink);
+        }
+    }
+
+    private sealed class MovementModeCommand : Command<string?>
+    {
+        public override string Verb => "movement";
+
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
+
+        public override IReadOnlyList<string> Syntax => ["movement", "movement <free|step|toggle>"];
+
+        public override string Description => "Inspects or switches continuous 3D movement between free (smooth velocity) and step-based movement.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string? payload)
+        {
+            payload = null;
+            if (!IsActive(CampaignContext.Of(context).Campaign) || words.Count > 2)
+            {
+                return false;
+            }
+
+            if (words.Count == 1)
+            {
+                return true;
+            }
+
+            string arg = words[1].ToLowerInvariant();
+            if (arg is "free" or "step" or "toggle")
+            {
+                payload = arg;
+                return true;
+            }
+
+            return false;
+        }
+
+        public override void Run(DomainContext context, string? payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignRunner runner = campaign.Runner;
+            ContinuousPoseState pose = StateOf(runner.State.Domains);
+            string current = pose.MovementMode ?? ContinuousAreaConfig.ResolveMovementMode(runner.State.Area, runner.State.Campaign);
+            if (payload is null)
+            {
+                campaign.FactSink.Add(new TextFact($"Movement mode: {current}."));
+                return;
+            }
+
+            string next = payload == "toggle"
+                ? (string.Equals(current, "step", StringComparison.OrdinalIgnoreCase) ? "free" : "step")
+                : payload;
+            pose.MovementMode = next;
+            campaign.FactSink.Add(new TextFact($"Movement mode set to {next}."));
         }
     }
 }

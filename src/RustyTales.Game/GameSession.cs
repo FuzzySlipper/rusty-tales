@@ -1,6 +1,7 @@
 using RustyTales.Core.Domains;
 using RustyTales.Core.Domains.Tactics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Rusty.Engine;
 using Rusty.Engine.Persistence;
 using RustyTales.Core.Campaigns;
@@ -175,6 +176,313 @@ internal sealed class GameSession(ModuleLibrary library)
     /// <summary>Optional player-overridden vertical camera FOV in degrees (30..130; null uses campaign/area default).</summary>
     public double? FieldOfViewOverride { get; set; }
 
+    /// <summary>Player's override for verbose/diagnostic Journal logging; null uses campaign.journal.verbose (default false).</summary>
+    public bool? VerboseJournalPicked { get; private set; }
+
+    /// <summary>Whether low-level diagnostic movement pose, periodic calendar tick, and variable-change lines appear in the Journal.</summary>
+    public bool VerboseJournal
+    {
+        get
+        {
+            if (VerboseJournalPicked is bool picked)
+            {
+                return picked;
+            }
+
+            return Campaign is Definition campaign
+                && campaign.Json.TryGetProperty("journal", out JsonElement journalEl)
+                && journalEl.ValueKind == JsonValueKind.Object
+                && journalEl.TryGetProperty("verbose", out JsonElement verboseEl)
+                && verboseEl.ValueKind == JsonValueKind.True;
+        }
+    }
+
+    public void SetVerboseJournal(bool? verbose)
+    {
+        Notes.Clear();
+        VerboseJournalPicked = verbose;
+    }
+
+    /// <summary>Player's override for continuous 3D movement mode ("free" or "step"; null uses area/campaign default).</summary>
+    public string? MovementModePicked { get; private set; }
+
+    /// <summary>Resolved continuous 3D movement mode ("free" or "step").</summary>
+    public string EffectiveMovementMode
+    {
+        get
+        {
+            if (Runner is CampaignRunner runner
+                && ContinuousWorldDomain.Find(runner.State.Domains) is { MovementMode: string runtimeMode })
+            {
+                return runtimeMode;
+            }
+
+            if (MovementModePicked is string picked)
+            {
+                return picked;
+            }
+
+            if (Runner is CampaignRunner activeRunner)
+            {
+                return ContinuousAreaConfig.ResolveMovementMode(activeRunner.State.Area, activeRunner.State.Campaign);
+            }
+
+            if (Campaign is Definition campaign
+                && campaign.Json.TryGetProperty("camera", out JsonElement cam)
+                && cam.TryGetProperty("movement_mode", out JsonElement modeEl)
+                && modeEl.ValueKind == JsonValueKind.String)
+            {
+                return modeEl.GetString()!;
+            }
+
+            return "free";
+        }
+    }
+
+    public double EffectiveStepStride =>
+        Runner is CampaignRunner runner
+            ? ContinuousAreaConfig.ResolveStepStride(runner.State.Area, runner.State.Campaign)
+            : 2.0;
+
+    public double EffectiveTurnStepDegrees =>
+        Runner is CampaignRunner runner
+            ? ContinuousAreaConfig.ResolveTurnStepDegrees(runner.State.Area, runner.State.Campaign)
+            : 22.5;
+
+    public void SetMovementMode(string? mode)
+    {
+        Notes.Clear();
+        if (mode is null || mode.Length == 0 || string.Equals(mode, "default", StringComparison.OrdinalIgnoreCase))
+        {
+            MovementModePicked = null;
+            if (Runner is CampaignRunner clearRunner && ContinuousWorldDomain.Find(clearRunner.State.Domains) is { } cp)
+            {
+                cp.MovementMode = null;
+            }
+
+            return;
+        }
+
+        string norm = mode.Trim().ToLowerInvariant();
+        if (norm is not ("free" or "step"))
+        {
+            Notes.Add($"'{mode}' is not a movement mode; use free or step.");
+            return;
+        }
+
+        MovementModePicked = norm;
+        if (Runner is CampaignRunner runner && ContinuousWorldDomain.Find(runner.State.Domains) is { } pose)
+        {
+            pose.MovementMode = norm;
+        }
+    }
+
+    /// <summary>Persisted player values for declarative module options, keyed by <c>moduleId:optionId</c>.</summary>
+    public Dictionary<string, JsonNode?> ModuleOptionValues { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>All declarative module options declared by the active module set and campaign.</summary>
+    public IReadOnlyList<ResolvedModuleOption> ResolvedModuleOptions() =>
+        ModuleOptionsReader.Collect(Set, Campaign);
+
+    /// <summary>Returns the active value for a declared module option (player override or declared default).</summary>
+    public Kernel.Expressions.Value CurrentOptionValue(ResolvedModuleOption entry)
+    {
+        if (ModuleOptionValues.TryGetValue(entry.QualifiedId, out JsonNode? stored) && stored is not null)
+        {
+            if (TryCoerceOptionValue(entry.Option, stored, out Kernel.Expressions.Value coerced))
+            {
+                return coerced;
+            }
+        }
+
+        return entry.Option.Default;
+    }
+
+    /// <summary>Loads a raw persisted module option value without requiring the owning module to be open yet.</summary>
+    internal void RestoreModuleOption(string qualifiedId, JsonNode? node)
+    {
+        if (!string.IsNullOrWhiteSpace(qualifiedId) && node is not null)
+        {
+            ModuleOptionValues[qualifiedId] = node.DeepClone();
+        }
+    }
+
+    /// <summary>Sets a declarative module option by qualified ID (or unqualified ID when unique), persists it, and syncs live game state.</summary>
+    public bool SetModuleOption(string id, JsonElement rawValue)
+    {
+        Notes.Clear();
+        IReadOnlyList<ResolvedModuleOption> declared = ResolvedModuleOptions();
+        ResolvedModuleOption? match = declared.FirstOrDefault(o => string.Equals(o.QualifiedId, id, StringComparison.OrdinalIgnoreCase))
+            ?? declared.FirstOrDefault(o => string.Equals(o.Option.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (match is null)
+        {
+            Notes.Add($"'{id}' is not a declared module option.");
+            return false;
+        }
+
+        JsonNode? node = JsonNode.Parse(rawValue.GetRawText());
+        if (node is null || !TryCoerceOptionValue(match.Option, node, out Kernel.Expressions.Value typed))
+        {
+            Notes.Add($"Value '{rawValue.GetRawText()}' is not valid for option '{match.Option.Label}'.");
+            return false;
+        }
+
+        ModuleOptionValues[match.QualifiedId] = ValueToJsonNode(typed);
+        ApplyModuleOptionToRunner(match, typed, runCommand: true);
+        return true;
+    }
+
+    /// <summary>Applies all persisted module options (and movement mode override) onto the active runner.</summary>
+    internal void ApplyAllModuleOptions()
+    {
+        if (Runner is not CampaignRunner runner)
+        {
+            return;
+        }
+
+        if (MovementModePicked is string pickedMode && ContinuousWorldDomain.Find(runner.State.Domains) is { } pose)
+        {
+            pose.MovementMode = pickedMode;
+        }
+
+        foreach (ResolvedModuleOption entry in ResolvedModuleOptions())
+        {
+            Kernel.Expressions.Value value = CurrentOptionValue(entry);
+            ApplyModuleOptionToRunner(entry, value, runCommand: false);
+        }
+    }
+
+    private void ApplyModuleOptionToRunner(ResolvedModuleOption entry, Kernel.Expressions.Value value, bool runCommand)
+    {
+        if (Runner is not CampaignRunner runner)
+        {
+            return;
+        }
+
+        if (entry.Option.ScriptState is string fieldName)
+        {
+            RustyTales.Sdk.Scripts.ScriptState scripts = runner.State.Domains.Get(RustyTales.Sdk.Scripts.ScriptsSection.Instance);
+            scripts.Of(entry.ModuleId).Fields[fieldName] = value;
+        }
+
+        if (entry.Option.Variable is string varId)
+        {
+            runner.State.Variables[varId] = value;
+        }
+
+        if (runCommand && entry.Option.Command is string cmdTemplate && Screen == Screen.Play)
+        {
+            string formattedVal = value.Type switch
+            {
+                Kernel.Expressions.ExprType.Boolean => value.Boolean ? "true" : "false",
+                Kernel.Expressions.ExprType.Number => value.Number.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                _ => value.Text,
+            };
+            string cmd = cmdTemplate.Contains("{value}", StringComparison.Ordinal)
+                ? cmdTemplate.Replace("{value}", formattedVal, StringComparison.Ordinal)
+                : $"{cmdTemplate} {formattedVal}";
+            try
+            {
+                List<PlayFact> facts = runner.Execute(cmd, DeterministicRandom.Shared);
+                if (facts.Count > 0)
+                {
+                    Record(null, facts);
+                }
+            }
+            catch (RuleFailure failure)
+            {
+                Notes.Add(Describe(failure.Diagnostic));
+            }
+        }
+    }
+
+    internal static JsonNode ValueToJsonNode(Kernel.Expressions.Value value) => value.Type switch
+    {
+        Kernel.Expressions.ExprType.Boolean => JsonValue.Create(value.Boolean)!,
+        Kernel.Expressions.ExprType.Number => JsonValue.Create(value.Number)!,
+        _ => JsonValue.Create(value.Text)!,
+    };
+
+    private static bool TryCoerceOptionValue(Kernel.Modules.ModuleOption opt, JsonNode node, out Kernel.Expressions.Value value)
+    {
+        value = default;
+        if (opt.Kind == Kernel.Modules.ModuleOption.ToggleKind)
+        {
+            if (node is JsonValue jv && jv.TryGetValue(out bool b))
+            {
+                value = Kernel.Expressions.Value.Of(b);
+                return true;
+            }
+
+            if (node is JsonValue jvs && jvs.TryGetValue(out string? s))
+            {
+                if (s is "true" or "on" or "1")
+                {
+                    value = Kernel.Expressions.Value.Of(true);
+                    return true;
+                }
+
+                if (s is "false" or "off" or "0")
+                {
+                    value = Kernel.Expressions.Value.Of(false);
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if (opt.Kind == Kernel.Modules.ModuleOption.SelectKind)
+        {
+            if (node is JsonValue jv && jv.TryGetValue(out string? s)
+                && opt.Choices is not null && opt.Choices.Any(c => c.Value == s))
+            {
+                value = Kernel.Expressions.Value.Of(s);
+                return true;
+            }
+
+            return false;
+        }
+
+        if (opt.Kind == Kernel.Modules.ModuleOption.RangeKind)
+        {
+            decimal num;
+            if (node is JsonValue jv && jv.TryGetValue(out decimal dec))
+            {
+                num = dec;
+            }
+            else if (node is JsonValue jvd && jvd.TryGetValue(out double dbl))
+            {
+                num = (decimal)dbl;
+            }
+            else if (node is JsonValue jvs && jvs.TryGetValue(out string? s)
+                && decimal.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out decimal parsed))
+            {
+                num = parsed;
+            }
+            else
+            {
+                return false;
+            }
+
+            double d = (double)num;
+            if (opt.Min is double min && d < min)
+            {
+                num = (decimal)min;
+            }
+
+            if (opt.Max is double max && d > max)
+            {
+                num = (decimal)max;
+            }
+
+            value = Kernel.Expressions.Value.Of(num);
+            return true;
+        }
+
+        return false;
+    }
+
     public void ToggleClockPaused() => SetClockPaused(!ClockPaused);
 
     /// <summary>
@@ -233,6 +541,7 @@ internal sealed class GameSession(ModuleLibrary library)
         }
 
         long before = runner.Step;
+        long visualBefore = TacticsDomain.StateOf(runner.State.Domains).VisualVersion;
         try
         {
             LastRefusal = null;
@@ -244,13 +553,19 @@ internal sealed class GameSession(ModuleLibrary library)
             }
 
             Recorder.AddClockSteps(ran, runner.State.Clock.StepMs, runner.Step);
-            if (facts.Count == 0)
+            long visualAfter = TacticsDomain.StateOf(runner.State.Domains).VisualVersion;
+            bool visualChanged = visualAfter != visualBefore;
+            if (facts.Count == 0 && !visualChanged)
             {
                 return false;
             }
 
-            Record(null, facts);
-            SyncCombat(engine);
+            if (facts.Count > 0)
+            {
+                Record(null, facts);
+                SyncCombat(engine);
+            }
+
             return true;
         }
         catch (RuleFailure failure)
@@ -1524,7 +1839,9 @@ internal sealed class GameSession(ModuleLibrary library)
             _inventoryMember = null;
             LastRefusal = null;
             Screen = Screen.Play;
+            ApplyAllModuleOptions();
             Record(null, Runner.Begin(DeterministicRandom.Shared));
+            ApplyAllModuleOptions();
             SyncCombat(engine);
             Recorder.StartSession(this, initialPartyJson);
         }
@@ -1945,6 +2262,7 @@ internal sealed class GameSession(ModuleLibrary library)
             SpatialBackend = new EngineSpatialBackend(engine.Spatial),
         };
         Runner.DefaultCombatControl = CombatControlMode.Manual;
+        ApplyAllModuleOptions();
         Log.Clear();
         Log.Add($"Loaded {SaveSlots.Location(slot)}.");
         Log.AddRange(warnings.Select(warning => $"Warning: {Describe(warning)}"));
@@ -2403,7 +2721,15 @@ internal sealed class GameSession(ModuleLibrary library)
 
             // Media tags ([music ...], [sound ...], [picture ...]) and routine step/turn
             // readouts are shown by audio, scene, compass and minimap rather than prose log.
-            if (fact is MediaFact || (quiet && fact is MovedFact or TurnedFact))
+            // In default (non-verbose) journal mode, also silence low-level continuous Pose
+            // diagnostics, bare periodic calendar ticks, and internal variable-change lines.
+            if (fact is MediaFact
+                || (quiet && fact is MovedFact or TurnedFact)
+                || (!VerboseJournal && fact is ContinuousMovedFact
+                    or ClockPeriodicFact
+                    or VariableFact
+                    or RustyTales.Sdk.Scripts.ScriptStateFact
+                    or RustyTales.Sdk.Scripts.ScriptTimerSetFact))
             {
                 continue;
             }
@@ -2476,11 +2802,37 @@ internal sealed class GameSession(ModuleLibrary library)
     private static bool IsQuietCommand(string command)
     {
         string trimmed = command.Trim();
-        return trimmed.Equals("forward", StringComparison.OrdinalIgnoreCase)
-            || trimmed.Equals("back", StringComparison.OrdinalIgnoreCase)
-            || trimmed.Equals("left", StringComparison.OrdinalIgnoreCase)
-            || trimmed.Equals("right", StringComparison.OrdinalIgnoreCase)
-            || trimmed.Equals("around", StringComparison.OrdinalIgnoreCase);
+        if (trimmed.Length == 0)
+        {
+            return false;
+        }
+
+        int sp = trimmed.IndexOf(' ');
+        string verb = sp < 0 ? trimmed : trimmed[..sp];
+        if (verb.Equals("forward", StringComparison.OrdinalIgnoreCase)
+            || verb.Equals("back", StringComparison.OrdinalIgnoreCase)
+            || verb.Equals("left", StringComparison.OrdinalIgnoreCase)
+            || verb.Equals("right", StringComparison.OrdinalIgnoreCase)
+            || verb.Equals("around", StringComparison.OrdinalIgnoreCase)
+            || verb.Equals("hold", StringComparison.OrdinalIgnoreCase)
+            || verb.Equals("release", StringComparison.OrdinalIgnoreCase)
+            || verb.Equals("step", StringComparison.OrdinalIgnoreCase)
+            || verb.Equals("turn", StringComparison.OrdinalIgnoreCase)
+            || verb.Equals("pitch", StringComparison.OrdinalIgnoreCase)
+            || verb.Equals("jump", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (verb.Equals("move", StringComparison.OrdinalIgnoreCase) && sp > 0)
+        {
+            string rest = trimmed[(sp + 1)..].TrimStart();
+            int sp2 = rest.IndexOf(' ');
+            string arg = sp2 < 0 ? rest : rest[..sp2];
+            return ContinuousWorldDomain.IsMoveDirection(arg);
+        }
+
+        return false;
     }
 
     private static string Describe(ModuleDiagnostic diagnostic)

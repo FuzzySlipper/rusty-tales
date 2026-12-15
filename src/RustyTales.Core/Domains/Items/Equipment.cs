@@ -248,6 +248,15 @@ public sealed class Equipment(CampaignRunner runner)
             return;
         }
 
+        if (from is CellPlace srcCell && srcCell.Cell is int rawCell)
+        {
+            int anchor = srcCell.Pack.AnchorOf(rawCell, runner.Packs.Columns);
+            if (anchor >= 0 && anchor != rawCell)
+            {
+                from = srcCell with { Cell = anchor };
+            }
+        }
+
         if (CopyAt(from) is not ItemCopy copy)
         {
             facts.Add(new RefusedFact($"There is nothing at {fromText} ({from.Label}). Places: {PlaceForms}."));
@@ -263,6 +272,15 @@ public sealed class Equipment(CampaignRunner runner)
         if (ParsePlace(placeText, facts) is not ItemPlace place)
         {
             return;
+        }
+
+        if (place is CellPlace discardCell && discardCell.Cell is int rawDiscardCell)
+        {
+            int anchor = discardCell.Pack.AnchorOf(rawDiscardCell, runner.Packs.Columns);
+            if (anchor >= 0 && anchor != rawDiscardCell)
+            {
+                place = discardCell with { Cell = anchor };
+            }
         }
 
         if (place is CellPlace { Cell: null } || place is WornPlace { Slot: null, Position: < 0 } || CopyAt(place) is not ItemCopy copy)
@@ -404,13 +422,30 @@ public sealed class Equipment(CampaignRunner runner)
 
     private void MoveToPack(ItemPlace from, CellPlace to, ItemCopy copy, List<PlayFact> facts)
     {
+        int cols = Math.Max(1, runner.Packs.Columns);
+        (int w, int h) = PackRules.ItemSize(copy.Item);
         int cell;
+        List<int> overlapping = [];
+        int? samePackSource = from is CellPlace srcSame && srcSame.Pack == to.Pack ? srcSame.Cell : null;
+
         if (to.Cell is int named)
         {
             int limit = Math.Max(runner.Packs.Spaces, to.Pack.Cells.Count);
             if (named >= limit)
             {
                 facts.Add(new RefusedFact($"{Capital(to.Label)} has {runner.Packs.Spaces} spaces; {named + 1} is past them."));
+                return;
+            }
+
+            if (!to.Pack.CanPlaceRect(named, w, h, cols, limit, ignoreOrigin: samePackSource, out overlapping, out string? boundsReason))
+            {
+                facts.Add(new RefusedFact($"{copy.DisplayName} ({w}×{h}) doesn't fit at {runner.Packs.FormatCell(named)} ({boundsReason})."));
+                return;
+            }
+
+            if (overlapping.Count > 1)
+            {
+                facts.Add(new RefusedFact($"{copy.DisplayName} ({w}×{h}) overlaps more than one item at {runner.Packs.FormatCell(named)}; move them aside first."));
                 return;
             }
 
@@ -423,18 +458,23 @@ public sealed class Equipment(CampaignRunner runner)
         }
         else
         {
-            cell = to.Pack.FreeCell(runner.Packs.Spaces);
+            cell = to.Pack.FindFreeRect(w, h, cols, runner.Packs.Spaces);
             if (cell < 0)
             {
-                facts.Add(new RefusedFact($"{Capital(to.Label)} is full ({runner.Packs.Spaces} spaces). Move, sell or discard something first, or name a cell to swap with."));
+                string reason = w == 1 && h == 1
+                    ? $"{Capital(to.Label)} is full ({runner.Packs.Spaces} spaces). Move, sell or discard something first, or name a cell to swap with."
+                    : $"{Capital(to.Label)} has no free {w}×{h} space ({runner.Packs.Spaces} spaces). Move, sell or discard something first, or name a cell to swap with.";
+                facts.Add(new RefusedFact(reason));
                 return;
             }
         }
 
-        ItemCopy? occupant = to.Pack.CopyAt(cell);
+        int occupantAnchor = overlapping.Count == 1 ? overlapping[0] : -1;
+        ItemCopy? occupant = occupantAnchor >= 0 ? to.Pack.CopyAt(occupantAnchor) : null;
         if (from is CellPlace pack)
         {
-            if (pack.Pack == to.Pack && pack.Cell == cell)
+            int srcCell = pack.Cell!.Value;
+            if (pack.Pack == to.Pack && srcCell == cell)
             {
                 facts.Add(new RefusedFact($"{copy.DisplayName} is already there."));
                 return;
@@ -462,8 +502,46 @@ public sealed class Equipment(CampaignRunner runner)
                 }
             }
 
-            pack.Pack.Put(pack.Cell!.Value, occupant);
+            if (occupant is not null)
+            {
+                (int ow, int oh) = PackRules.ItemSize(occupant.Item);
+                int srcLimit = Math.Max(runner.Packs.Spaces, pack.Pack.Cells.Count);
+                // Temporarily verify occupant fits at srcCell without overlapping copy (when same pack) or other items.
+                bool fitsSource = pack.Pack.CanPlaceRect(srcCell, ow, oh, cols, srcLimit, ignoreOrigin: srcCell, out List<int> srcOverlap, out string? srcBounds);
+                if (pack.Pack == to.Pack)
+                {
+                    srcOverlap.Remove(occupantAnchor);
+                    int ox = srcCell % cols;
+                    int oy = srcCell / cols;
+                    int cx = cell % cols;
+                    int cy = cell / cols;
+                    bool hitsMovedCopy = ox < cx + w && ox + ow > cx && oy < cy + h && oy + oh > cy;
+                    if (hitsMovedCopy)
+                    {
+                        fitsSource = false;
+                        srcBounds = $"would overlap {copy.DisplayName}";
+                    }
+                }
+
+                if (!fitsSource || srcOverlap.Count > 0)
+                {
+                    facts.Add(new RefusedFact($"Can't swap with {occupant.DisplayName} ({ow}×{oh}): it doesn't fit at {runner.Packs.FormatCell(srcCell)}{(srcBounds is null ? "" : $" ({srcBounds})")}."));
+                    return;
+                }
+            }
+
+            pack.Pack.RemoveAt(srcCell);
+            if (occupantAnchor >= 0)
+            {
+                to.Pack.RemoveAt(occupantAnchor);
+            }
+
             to.Pack.Put(cell, copy);
+            if (occupant is not null)
+            {
+                pack.Pack.Put(srcCell, occupant);
+            }
+
             facts.Add(new StowedFact(copy.Item, to.Label, copy.DisplayName));
             if (occupant is not null && pack.Pack != to.Pack)
             {
@@ -489,6 +567,10 @@ public sealed class Equipment(CampaignRunner runner)
             }
 
             worn.Character.Equipment.SetCopy(index, occupant);
+            if (occupantAnchor >= 0)
+            {
+                to.Pack.RemoveAt(occupantAnchor);
+            }
         }
         else
         {

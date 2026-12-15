@@ -213,6 +213,29 @@ public static partial class DefinitionReader
                 {
                     CheckClock(campClock, "campaign.clock");
                 }
+
+                if (root.TryGetProperty("options", out JsonElement campOptions) && campOptions.ValueKind == JsonValueKind.Array)
+                {
+                    HashSet<string> seenOpts = new(StringComparer.Ordinal);
+                    int optIdx = 0;
+                    foreach (JsonElement optEl in campOptions.EnumerateArray())
+                    {
+                        ManifestReader.ParseOption(optEl, $"$.options[{optIdx++}]", seenOpts, Error);
+                    }
+                }
+
+                if (root.TryGetProperty("camera", out JsonElement campCamera) && campCamera.ValueKind == JsonValueKind.Object)
+                {
+                    if (campCamera.TryGetProperty("step_stride", out JsonElement strideEl) && strideEl.GetDouble() <= 0)
+                    {
+                        Error("campaign.camera.step_stride", "$.camera.step_stride", "step_stride must be positive.");
+                    }
+
+                    if (campCamera.TryGetProperty("turn_step_degrees", out JsonElement turnStepEl) && (turnStepEl.GetDouble() <= 0 || turnStepEl.GetDouble() > 180))
+                    {
+                        Error("campaign.camera.turn_step_degrees", "$.camera.turn_step_degrees", "turn_step_degrees must be between 0 (exclusive) and 180.");
+                    }
+                }
             }
 
             if (type == DefinitionTypes.Item && diagnostics.Count == _errorsBefore)
@@ -225,6 +248,16 @@ public static partial class DefinitionReader
                 if (root.TryGetProperty("charges", out JsonElement charges) && charges.GetInt32() < 1)
                 {
                     Error("item.charges", "$.charges", "Item charges must be at least 1.");
+                }
+
+                if (root.TryGetProperty("size", out JsonElement itemSize) && itemSize.ValueKind == JsonValueKind.Array && itemSize.GetArrayLength() == 2)
+                {
+                    int w = itemSize[0].GetInt32();
+                    int h = itemSize[1].GetInt32();
+                    if (w < 1 || w > 12 || h < 1 || h > 12)
+                    {
+                        Error("item.size", "$.size", $"Item size [{w}, {h}] must have width and height between 1 and 12.");
+                    }
                 }
 
                 if (root.TryGetProperty("decay_chance", out JsonElement decayChance) && decayChance.GetDecimal() is < 0 or > 1)

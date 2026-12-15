@@ -109,6 +109,60 @@ internal static class ConsoleCommands
             case "decide" when words.Length == 1 && session.Screen == Screen.Play && session.Table is not null:
                 payload = new JsonObject { ["action"] = "decide" };
                 return true;
+            case "journal" when words.Length >= 2 && words[1].Equals("verbose", StringComparison.OrdinalIgnoreCase):
+            {
+                bool next = words.Length == 2
+                    ? !session.VerboseJournal
+                    : words[2].ToLowerInvariant() switch
+                    {
+                        "on" or "true" or "1" => true,
+                        "off" or "false" or "0" => false,
+                        "toggle" => !session.VerboseJournal,
+                        _ => !session.VerboseJournal,
+                    };
+                payload = new JsonObject { ["action"] = "verbose-journal", ["verbose"] = next };
+                return true;
+            }
+            case "movement" when words.Length is 1 or 2:
+            {
+                if (words.Length == 1)
+                {
+                    localNotice = $"Movement mode: {session.EffectiveMovementMode} (stride {session.EffectiveStepStride:0.##}m, turn {session.EffectiveTurnStepDegrees:0.#}°).";
+                    return true;
+                }
+
+                string arg = words[1].ToLowerInvariant();
+                string? nextMode = arg switch
+                {
+                    "free" => "free",
+                    "step" => "step",
+                    "default" => null,
+                    "toggle" => string.Equals(session.EffectiveMovementMode, "step", StringComparison.OrdinalIgnoreCase) ? "free" : "step",
+                    _ => "?",
+                };
+                if (nextMode == "?")
+                {
+                    localNotice = "Usage: movement [free|step|toggle|default]";
+                    return false;
+                }
+
+                payload = new JsonObject { ["action"] = "movement-mode", ["mode"] = nextMode };
+                return true;
+            }
+            case "option" when words.Length >= 3:
+            {
+                string optId = words[1];
+                string rawVal = string.Join(' ', words.Skip(2));
+                JsonNode valNode = rawVal.ToLowerInvariant() switch
+                {
+                    "true" or "on" => JsonValue.Create(true)!,
+                    "false" or "off" => JsonValue.Create(false)!,
+                    _ when decimal.TryParse(rawVal, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal d) => JsonValue.Create(d)!,
+                    _ => JsonValue.Create(rawVal)!,
+                };
+                payload = new JsonObject { ["action"] = "module-option", ["id"] = optId, ["value"] = valNode };
+                return true;
+            }
             case "journal" when words.Length == 1 && session.Screen == Screen.Combat && session.Runner is not null:
                 localNotice = string.Join("\n", session.Runner.FormatJournalLines());
                 return true;

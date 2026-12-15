@@ -835,6 +835,17 @@ export function mountProductUi(root, context) {
     if (isContinuousRealTime() && !isFpsControls() && continuousKeyMap[ev.code]) {
       ev.preventDefault();
       const input = continuousKeyMap[ev.code];
+      if (lastView?.movementMode === 'step') {
+        if (input === 'forward' || input === 'back' || input === 'strafe_left' || input === 'strafe_right') {
+          send({ action: 'play', command: `step ${input}` });
+          return;
+        }
+        if (input === 'turn_left' || input === 'turn_right') {
+          const turnDeg = typeof lastView?.turnStepDegrees === 'number' ? lastView.turnStepDegrees : 22.5;
+          send({ action: 'play', command: `turn ${input === 'turn_left' ? -turnDeg : turnDeg}` });
+          return;
+        }
+      }
       if (!heldContinuousKeys.has(ev.code)) {
         heldContinuousKeys.add(ev.code);
         send({ action: 'play', command: `hold ${input}` });

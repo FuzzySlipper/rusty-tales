@@ -152,6 +152,63 @@ public sealed record ContinuousAreaConfig(
         && cam.TryGetProperty("invert_y", out JsonElement inv)
         && inv.ValueKind == JsonValueKind.True;
 
+    public static string ResolveMovementMode(Definition area, Definition campaign)
+    {
+        if (area.Json.TryGetProperty("continuous", out JsonElement cont)
+            && cont.TryGetProperty("movement_mode", out JsonElement modeEl)
+            && modeEl.ValueKind == JsonValueKind.String)
+        {
+            return modeEl.GetString()!;
+        }
+
+        if (campaign.Json.TryGetProperty("camera", out JsonElement cam)
+            && cam.TryGetProperty("movement_mode", out JsonElement camMode)
+            && camMode.ValueKind == JsonValueKind.String)
+        {
+            return camMode.GetString()!;
+        }
+
+        return "free";
+    }
+
+    public static double ResolveStepStride(Definition area, Definition campaign)
+    {
+        if (area.Json.TryGetProperty("continuous", out JsonElement cont)
+            && cont.TryGetProperty("step_stride", out JsonElement strideEl)
+            && strideEl.ValueKind == JsonValueKind.Number)
+        {
+            return Math.Clamp(strideEl.GetDouble(), 0.25, 16.0);
+        }
+
+        if (campaign.Json.TryGetProperty("camera", out JsonElement cam)
+            && cam.TryGetProperty("step_stride", out JsonElement camStride)
+            && camStride.ValueKind == JsonValueKind.Number)
+        {
+            return Math.Clamp(camStride.GetDouble(), 0.25, 16.0);
+        }
+
+        return 2.0;
+    }
+
+    public static double ResolveTurnStepDegrees(Definition area, Definition campaign)
+    {
+        if (area.Json.TryGetProperty("continuous", out JsonElement cont)
+            && cont.TryGetProperty("turn_step_degrees", out JsonElement turnEl)
+            && turnEl.ValueKind == JsonValueKind.Number)
+        {
+            return Math.Clamp(turnEl.GetDouble(), 5.0, 90.0);
+        }
+
+        if (campaign.Json.TryGetProperty("camera", out JsonElement cam)
+            && cam.TryGetProperty("turn_step_degrees", out JsonElement camTurn)
+            && camTurn.ValueKind == JsonValueKind.Number)
+        {
+            return Math.Clamp(camTurn.GetDouble(), 5.0, 90.0);
+        }
+
+        return 22.5;
+    }
+
     public SpatialSessionOptions ToSessionOptions() => new(
         ChunkSize: 32f,
         VoxelSize: 0.25f,

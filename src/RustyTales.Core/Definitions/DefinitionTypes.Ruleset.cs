@@ -409,6 +409,7 @@ public static partial class DefinitionTypes
             new("cost", new NumberKind(), true, "Price, at least 0, in the currency named by \"currency\". Shops charge this and buy back at the economy's sell_fraction of it."),
             new("currency", new ReferenceKind("currency"), true, "The currency in which this item's cost is paid."),
             new("weight", new NumberKind(), true, "Weight, in the ruleset's unit."),
+            new("size", new ListKind(new IntegerKind(), Count: 2), false, "Optional 2D inventory pack grid footprint [width, height] in cells (default [1, 1]; e.g. [1, 2] dagger/boots, [2, 2] helm/shield, [2, 3] sword/armor)."),
             new("container", new ObjectKind(
             [
                 new("spaces", new IntegerKind(), true, "How many item slots this container holds (positive whole number)."),

@@ -194,7 +194,7 @@ internal static class GameCommands
 
     /// <summary>Actions that only change this player's own settings or library, which a guest still does itself.</summary>
     private static readonly HashSet<string> LocalActions =
-        ["volume", "ui-sound", "skin", "layout-config", "ui-scale", "module-preview", "module-install", "module-updates", "module-remove", "module-cancel", "host", "join", "leave", "chat", "stable-save", "stable-export-party", "stable-remove", "workbench-url", "roll-scores", "skip-video"];
+        ["volume", "ui-sound", "skin", "layout-config", "ui-scale", "verbose-journal", "movement-mode", "module-option", "module-preview", "module-install", "module-updates", "module-remove", "module-cancel", "host", "join", "leave", "chat", "stable-save", "stable-export-party", "stable-remove", "workbench-url", "roll-scores", "skip-video"];
 
     /// <summary>Gameplay and table actions captured in <see cref="SessionRecorder"/> once a campaign is active.</summary>
     private static readonly HashSet<string> RecordedActions =
@@ -713,6 +713,32 @@ internal static class GameCommands
                 case "ui-scale":
                     session.SetUiScale(Number(payload, "scale"));
                     SaveSettings(session, engine);
+                    break;
+                case "verbose-journal":
+                    session.SetVerboseJournal(payload.TryGetProperty("verbose", out JsonElement verboseEl) && verboseEl.ValueKind is JsonValueKind.True or JsonValueKind.False
+                        ? verboseEl.GetBoolean()
+                        : (bool?)null);
+                    SaveSettings(session, engine);
+                    break;
+                case "movement-mode":
+                    session.SetMovementMode(payload.TryGetProperty("mode", out JsonElement modeEl) && modeEl.ValueKind == JsonValueKind.String
+                        ? modeEl.GetString()
+                        : null);
+                    SaveSettings(session, engine);
+                    break;
+                case "module-option":
+                    if (payload.TryGetProperty("value", out JsonElement optVal))
+                    {
+                        if (session.SetModuleOption(Text(payload, "id"), optVal))
+                        {
+                            SaveSettings(session, engine);
+                        }
+                    }
+                    else
+                    {
+                        throw new PayloadException("\"value\" is required for module-option");
+                    }
+
                     break;
                 case "module-preview":
                     session.Installer.PreviewFrom(Text(payload, "source"));

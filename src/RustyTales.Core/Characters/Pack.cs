@@ -129,6 +129,187 @@ public sealed class Pack : IEnumerable<Definition>
         return -1;
     }
 
+    /// <summary>
+    /// Returns the top-left anchor cell index of the item whose 2D footprint covers
+    /// <paramref name="cell"/> in a grid of <paramref name="columns"/> columns, or -1 if empty.
+    /// </summary>
+    public int AnchorOf(int cell, int columns)
+    {
+        if (cell < 0)
+        {
+            return -1;
+        }
+
+        if (CopyAt(cell) is not null)
+        {
+            return cell;
+        }
+
+        int cols = Math.Max(1, columns);
+        int cx = cell % cols;
+        int cy = cell / cols;
+        for (int i = 0; i < _cells.Count; i++)
+        {
+            if (_cells[i] is not ItemCopy existing)
+            {
+                continue;
+            }
+
+            (int w, int h) = Campaigns.PackRules.ItemSize(existing.Item);
+            if (w == 1 && h == 1)
+            {
+                continue;
+            }
+
+            int ex = i % cols;
+            int ey = i / cols;
+            if (cx >= ex && cx < ex + w && cy >= ey && cy < ey + h)
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>
+    /// Checks whether a rectangle of <paramref name="width"/>×<paramref name="height"/> anchored at
+    /// <paramref name="originCell"/> fits inside <paramref name="spaces"/> (across <paramref name="columns"/>)
+    /// and collects the anchor indices of any existing items whose footprints overlap it.
+    /// </summary>
+    public bool CanPlaceRect(
+        int originCell,
+        int width,
+        int height,
+        int columns,
+        int spaces,
+        int? ignoreOrigin,
+        out List<int> overlapping,
+        out string? boundsReason)
+    {
+        overlapping = [];
+        boundsReason = null;
+        int cols = Math.Max(1, columns);
+        int w = Math.Max(1, width);
+        int h = Math.Max(1, height);
+        if (originCell < 0)
+        {
+            boundsReason = "cell is out of range";
+            return false;
+        }
+
+        int ox = originCell % cols;
+        int oy = originCell / cols;
+        if (ox + w > cols)
+        {
+            boundsReason = $"extends past column {Campaigns.PackRules.ColumnLabel(cols - 1)}";
+            return false;
+        }
+
+        int rows = Math.Max(1, (int)Math.Ceiling((double)Math.Max(spaces, _cells.Count) / cols));
+        if (oy + h > rows)
+        {
+            boundsReason = $"extends past row {rows}";
+            return false;
+        }
+
+        int maxCell = (oy + h - 1) * cols + (ox + w - 1);
+        if (spaces < int.MaxValue && maxCell >= Math.Max(spaces, _cells.Count))
+        {
+            boundsReason = $"extends past the pack's {spaces} spaces";
+            return false;
+        }
+
+        for (int i = 0; i < _cells.Count; i++)
+        {
+            if (ignoreOrigin.HasValue && i == ignoreOrigin.Value)
+            {
+                continue;
+            }
+
+            if (_cells[i] is not ItemCopy existing)
+            {
+                continue;
+            }
+
+            (int ew, int eh) = Campaigns.PackRules.ItemSize(existing.Item);
+            int ex = i % cols;
+            int ey = i / cols;
+            bool intersects = ox < ex + ew && ox + w > ex && oy < ey + eh && oy + h > ey;
+            if (intersects)
+            {
+                overlapping.Add(i);
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Finds the first row-major anchor cell within <paramref name="spaces"/> where a <paramref name="width"/>×<paramref name="height"/> item fits without overlap, or -1.</summary>
+    public int FindFreeRect(int width, int height, int columns, int spaces)
+    {
+        int cols = Math.Max(1, columns);
+        int w = Math.Max(1, width);
+        int h = Math.Max(1, height);
+        if (w > cols)
+        {
+            return -1;
+        }
+
+        int rows = spaces / cols;
+        for (int y = 0; y <= rows - h; y++)
+        {
+            for (int x = 0; x <= cols - w; x++)
+            {
+                int origin = (y * cols) + x;
+                if (CanPlaceRect(origin, w, h, cols, spaces, ignoreOrigin: null, out List<int> overlapping, out _) && overlapping.Count == 0)
+                {
+                    return origin;
+                }
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>Auto-packs <paramref name="copy"/> into the first fitting rectangle, overflowing cleanly onto new rows past <paramref name="spaces"/> when full.</summary>
+    public int AddRect(ItemCopy copy, int columns, int spaces)
+    {
+        int cols = Math.Max(1, columns);
+        (int w, int h) = Campaigns.PackRules.ItemSize(copy.Item);
+        int free = FindFreeRect(w, h, cols, spaces);
+        if (free >= 0)
+        {
+            Put(free, copy);
+            return free;
+        }
+
+        // Event loot is never lost: scan past spaces onto overflow rows so multi-slot items never overlap.
+        int maxRows = Math.Max(spaces / cols, (_cells.Count + cols - 1) / cols) + h + 2;
+        int overflowSpaces = maxRows * cols;
+        int overflow = FindFreeRect(Math.Min(w, cols), h, cols, overflowSpaces);
+        if (overflow >= 0)
+        {
+            Put(overflow, copy);
+            return overflow;
+        }
+
+        return Add(copy);
+    }
+
+    /// <summary>Total grid cells occupied by all items in this pack (counting each item's width × height footprint).</summary>
+    public int OccupiedCellCount()
+    {
+        int total = 0;
+        foreach (ItemCopy copy in Copies)
+        {
+            (int w, int h) = Campaigns.PackRules.ItemSize(copy.Item);
+            total += w * h;
+        }
+
+        return total;
+    }
+
     public IEnumerator<Definition> GetEnumerator() => _cells.OfType<ItemCopy>().Select(copy => copy.Item).GetEnumerator();
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();

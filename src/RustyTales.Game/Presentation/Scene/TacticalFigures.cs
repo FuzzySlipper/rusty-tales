@@ -211,6 +211,7 @@ public sealed class TacticalFigures : IDisposable
                 {
                     _pending.Add(new Pending(drawn, new Pose(drawn.LastGround, drawn.LastYaw), shown, stepSec, 0f, TweenEasing.Linear, null));
                     drawn.WalkHoldUntilMs = nowMs + thinkMs + 140L;
+                    drawn.WalkHoldRemaining = (thinkMs + 140) / 1000f;
                 }
                 else if (!movedContinuous && MathF.Abs(ShortestTurn(shown.Yaw - drawn.LastYaw)) > 0.02f)
                 {
@@ -478,6 +479,7 @@ public sealed class TacticalFigures : IDisposable
     {
         int playing = _fx.TransientCount;
         bool changed = _fx.Tick(worldSeconds, frames);
+        changed |= AdvanceWalkHolds(worldSeconds);
         foreach (Drawn drawn in _bodies.Values)
         {
             changed |= drawn.Figure.Tick(frames);
@@ -485,6 +487,30 @@ public sealed class TacticalFigures : IDisposable
 
         emit = _fx.TransientCount != playing;
         return changed || emit;
+    }
+
+    internal bool AdvanceWalkHolds(float worldSeconds)
+    {
+        if (worldSeconds <= 0f)
+        {
+            return false;
+        }
+
+        bool changed = false;
+        foreach (Drawn drawn in _bodies.Values)
+        {
+            if (drawn.WalkHoldRemaining > 0f)
+            {
+                drawn.WalkHoldRemaining = MathF.Max(0f, drawn.WalkHoldRemaining - worldSeconds);
+                if (drawn.WalkHoldRemaining == 0f && drawn.Standing == "walk" && !drawn.Dead && drawn.MotionKey is null)
+                {
+                    drawn.Stand("idle");
+                    changed = true;
+                }
+            }
+        }
+
+        return changed;
     }
 
     /// <summary>Retires every figure and FX: the area changed, or none shows.</summary>
@@ -770,6 +796,9 @@ public sealed class TacticalFigures : IDisposable
 
         /// <summary>Clock ms until which a continuous moving body holds its looping walk clip between think_ms ticks.</summary>
         public long WalkHoldUntilMs { get; set; }
+
+        /// <summary>Remaining world-clock seconds to hold the looping walk clip so paused NPCs transition cleanly to idle.</summary>
+        public float WalkHoldRemaining { get; set; }
 
         /// <summary>Whether this figure is playing/holding its death clip as a defeated corpse.</summary>
         public bool Dead { get; set; }

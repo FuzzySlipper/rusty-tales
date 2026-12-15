@@ -50,6 +50,53 @@ internal static partial class SessionProjection
             ["layout"] = new JsonObject(session.Layout.Select(part => KeyValuePair.Create(part.Key, (JsonNode?)part.Value))),
             ["layoutPicked"] = session.LayoutPicked is not null,
             ["uiScale"] = session.UiScale,
+            ["verboseJournal"] = session.VerboseJournal,
+            ["verboseJournalPicked"] = session.VerboseJournalPicked,
+            ["movementMode"] = session.EffectiveMovementMode,
+            ["movementModePicked"] = session.MovementModePicked,
+            ["stepStride"] = session.EffectiveStepStride,
+            ["turnStepDegrees"] = session.EffectiveTurnStepDegrees,
+            ["moduleOptions"] = new JsonArray(session.ResolvedModuleOptions().Select(entry =>
+            {
+                ModuleOption opt = entry.Option;
+                JsonObject item = new()
+                {
+                    ["id"] = opt.Id,
+                    ["qualifiedId"] = entry.QualifiedId,
+                    ["moduleId"] = entry.ModuleId,
+                    ["moduleTitle"] = entry.ModuleTitle,
+                    ["label"] = opt.Label,
+                    ["description"] = opt.Description,
+                    ["kind"] = opt.Kind,
+                    ["value"] = GameSession.ValueToJsonNode(session.CurrentOptionValue(entry)),
+                    ["default"] = GameSession.ValueToJsonNode(opt.Default),
+                };
+                if (opt.Min is double min)
+                {
+                    item["min"] = min;
+                }
+
+                if (opt.Max is double max)
+                {
+                    item["max"] = max;
+                }
+
+                if (opt.Step is double step)
+                {
+                    item["step"] = step;
+                }
+
+                if (opt.Choices is not null)
+                {
+                    item["choices"] = new JsonArray(opt.Choices.Select(c => (JsonNode)new JsonObject
+                    {
+                        ["value"] = c.Value,
+                        ["label"] = c.Label,
+                    }).ToArray());
+                }
+
+                return (JsonNode)item;
+            }).ToArray()),
             ["layoutParts"] = new JsonArray(SkinLayout.Parts.Select(part => (JsonNode)new JsonObject
             {
                 ["id"] = part.Name,
@@ -631,6 +678,9 @@ internal static partial class SessionProjection
                 ["shared"] = runner.Packs.Shared,
                 ["spaces"] = runner.Packs.Spaces,
                 ["columns"] = runner.Packs.Columns,
+                ["showCoords"] = runner.Packs.ShowCoords,
+                ["fillPanel"] = runner.Packs.FillPanel,
+                ["occupied"] = state.Inventory.OccupiedCellCount(),
                 ["cells"] = Cells(session.Rules!, state.Inventory, imageUrl),
                 ["open"] = session.InventoryMember,
             };
@@ -2595,12 +2645,15 @@ internal static partial class SessionProjection
             ? descEl.GetString()
             : null;
 
+        (int itemW, int itemH) = PackRules.ItemSize(item);
         return new JsonObject
         {
             ["id"] = item.QualifiedId,
             ["name"] = copy.DisplayName,
             ["kind"] = item.Json.GetProperty("kind").GetString(),
             ["weight"] = item.Json.GetProperty("weight").GetDecimal(),
+            ["width"] = itemW,
+            ["height"] = itemH,
             ["value"] = valueText,
             ["description"] = description,
             ["usable"] = copy.Identified && item.Json.TryGetProperty("use", out _),

@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json;
 using System.Text;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
@@ -269,6 +270,40 @@ public sealed class ContinuousTownsfolkTests
             runner.Advance(450, DeterministicRandom.Shared);
             figures.Show(areaScene, [], (_, _) => 0f, Vector3.Zero, Vector3.UnitZ);
             Assert.Equal("idle", figures.StandingOf("villager"));
+
+            // Also verify world-time AdvanceWalkHolds() alone returns a stopped figure to idle even without another Show() call.
+            villager.SetWorldPose(9.0, 8.0, 0.0, 90.0);
+            figures.Show(areaScene, [], (_, _) => 0f, Vector3.Zero, Vector3.UnitZ);
+            Assert.Equal("walk", figures.StandingOf("villager"));
+            Assert.True(figures.AdvanceWalkHolds(0.5f));
+            Assert.Equal("idle", figures.StandingOf("villager"));
+
+            // Verify unlit sprite figures default to alpha-mask (writing depth so horizon distance fog never bleeds through).
+            Definition spriteAsset = rules.OfType(DefinitionTypes.Asset).Single(a => a.Id == "villager_sprite");
+            SpriteArt? admitted = art.SpriteArtOf(GameAreaScene.CreateFigureRequest(rules, loadedSet, spriteAsset, new Dictionary<string, int>(), FigureBillboard.Upright).Resources, spriteAsset);
+            Assert.NotNull(admitted);
+            Assert.Equal(SpriteAlphaMode.Mask, admitted!.UnlitAlphaMode);
+
+            // Verify GameSession.AdvanceClock signals scene refresh on silent continuous wander/patrol steps without adding journal entries.
+            using (JsonDocument open = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "77" })))
+            {
+                GameCommands.Run(session, engine, open.RootElement);
+            }
+
+            Assert.NotNull(session.Runner);
+            session.Runner!.SpatialBackend = new EngineSpatialBackend(engine.Spatial);
+            int beforeLog = session.Log.Count;
+            int visualUpdates = 0;
+            for (int i = 0; i < 40; i++)
+            {
+                if (session.AdvanceClock(engine, 3, 1.0 / 60.0))
+                {
+                    visualUpdates++;
+                }
+            }
+
+            Assert.True(visualUpdates > 0, "Expected AdvanceClock to signal visual refresh on silent continuous wander/patrol ticks.");
+            Assert.Equal(beforeLog, session.Log.Count);
         });
     }
 

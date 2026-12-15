@@ -31,6 +31,16 @@ export function createOverlay(send, ui, dragDrop = null) {
   const uiVolume = slider('ui', 'UI');
   const skinPick = selectBox({ 'aria-label': 'Skin' });
   skinPick.addEventListener('change', () => send({ action: 'skin', skin: skinPick.value || null }));
+  const verboseJournal = element('input', { type: 'checkbox', 'aria-label': 'Show diagnostic log in Journal' });
+  verboseJournal.addEventListener('change', () => send({ action: 'verbose-journal', verbose: verboseJournal.checked }));
+  const movementPick = selectBox({ 'aria-label': 'Continuous movement mode' });
+  fill(movementPick, [
+    { id: '', name: '(campaign default)' },
+    { id: 'free', name: 'Free Movement (smooth)' },
+    { id: 'step', name: 'Step-Based Movement (discrete stride)' },
+  ]);
+  movementPick.addEventListener('change', () => send({ action: 'movement-mode', mode: movementPick.value || null }));
+  const movementHint = element('small', { class: 'gb-opt-desc' }, '');
   const uiScale = element('input', { type: 'range', min: '0.5', max: '2.5', step: '0.05', value: '1', 'aria-label': 'Interface scale' });
   const uiScaleShown = element('output', { class: 'gb-slider-value' }, '1.00×');
   uiScale.addEventListener('input', () => {
@@ -62,12 +72,105 @@ export function createOverlay(send, ui, dragDrop = null) {
     }
   };
   let lastLayout = {};
+  const moduleOptionsBody = element('div', { class: 'gb-mod-options' });
+  const moduleOptionControls = new Map();
+  let moduleOptionsSignature = '';
+
+  const rebuildModuleOptions = (items) => {
+    moduleOptionControls.clear();
+    if (!items.length) {
+      moduleOptionsBody.replaceChildren(
+        element('p', { class: 'gb-muted gb-opt-empty' }, 'No module-specific options are declared by the active modules.'),
+      );
+      return;
+    }
+
+    const groups = new Map();
+    for (const item of items) {
+      const groupKey = item.moduleId || 'module';
+      if (!groups.has(groupKey)) {
+        groups.set(groupKey, { title: item.moduleTitle || groupKey, items: [] });
+      }
+      groups.get(groupKey).items.push(item);
+    }
+
+    const sections = [];
+    for (const group of groups.values()) {
+      const rows = [];
+      for (const item of group.items) {
+        const key = item.qualifiedId;
+        if (item.kind === 'toggle') {
+          const input = element('input', { type: 'checkbox', 'aria-label': item.label });
+          input.checked = Boolean(item.value);
+          input.addEventListener('change', () => send({ action: 'module-option', id: key, value: input.checked }));
+          moduleOptionControls.set(key, { kind: 'toggle', input });
+          rows.push(element('div', { class: 'gb-opt-row' },
+            element('label', { class: 'gb-opt-toggle' }, input, element('span', {}, item.label)),
+            ...(item.description ? [element('small', { class: 'gb-opt-desc' }, item.description)] : [])));
+        } else if (item.kind === 'select') {
+          const box = selectBox({ 'aria-label': item.label });
+          fill(box, (item.choices ?? []).map((c) => ({ id: c.value, name: c.label })));
+          box.value = String(item.value ?? item.default ?? '');
+          box.addEventListener('change', () => send({ action: 'module-option', id: key, value: box.value }));
+          moduleOptionControls.set(key, { kind: 'select', input: box });
+          rows.push(element('div', { class: 'gb-opt-row' },
+            element('label', { class: 'gb-slider-field gb-slider-select' },
+              element('span', { class: 'gb-slider-label' }, item.label),
+              box),
+            ...(item.description ? [element('small', { class: 'gb-opt-desc' }, item.description)] : [])));
+        } else if (item.kind === 'range') {
+          const min = item.min ?? 0;
+          const max = item.max ?? 100;
+          const step = item.step ?? ((max - min) >= 10 ? 1 : 0.1);
+          const input = element('input', {
+            type: 'range',
+            min: String(min),
+            max: String(max),
+            step: String(step),
+            value: String(item.value ?? item.default ?? min),
+            'aria-label': item.label,
+          });
+          const shown = element('output', { class: 'gb-slider-value' }, String(item.value ?? item.default ?? min));
+          input.addEventListener('input', () => {
+            shown.textContent = String(Number(input.value));
+          });
+          input.addEventListener('change', () => send({ action: 'module-option', id: key, value: Number(input.value) }));
+          moduleOptionControls.set(key, { kind: 'range', input, shown });
+          rows.push(element('div', { class: 'gb-opt-row' },
+            element('label', { class: 'gb-slider-field' },
+              element('span', { class: 'gb-slider-label' }, item.label),
+              input,
+              shown),
+            ...(item.description ? [element('small', { class: 'gb-opt-desc' }, item.description)] : [])));
+        }
+      }
+
+      sections.push(element('div', { class: 'gb-mod-opt-group' },
+        element('h4', { class: 'gb-opt-heading' }, group.title),
+        ...rows));
+    }
+
+    moduleOptionsBody.replaceChildren(...sections);
+  };
 
   /** Keeps the menu's inputs in step with the projection; called on every screen, as the title screen shows them too. */
   const syncSettings = (view) => {
     if (layoutSliders.size === 0 && view.layoutParts?.length) {
       buildLayoutSliders(view.layoutParts);
     }
+
+    if (document.activeElement !== verboseJournal) {
+      verboseJournal.checked = Boolean(view.verboseJournal);
+    }
+
+    if (document.activeElement !== movementPick) {
+      movementPick.value = view.movementModePicked ?? '';
+    }
+
+    const activeMode = view.movementMode === 'step' ? 'Step-Based' : 'Free';
+    const stride = typeof view.stepStride === 'number' ? view.stepStride : 2;
+    const turnDeg = typeof view.turnStepDegrees === 'number' ? view.turnStepDegrees : 22.5;
+    movementHint.textContent = `Active: ${activeMode} (Step stride ${stride}m · Turn snap ${turnDeg}° in continuous 3D areas). Console: movement free|step|toggle`;
 
     if (typeof view.uiScale === 'number' && document.activeElement !== uiScale) {
       uiScale.value = String(view.uiScale);
@@ -98,6 +201,32 @@ export function createOverlay(send, ui, dragDrop = null) {
         input.value = String(value);
         shown.textContent = `${Math.round(Number(value) * 100)}%`;
       }
+    }
+
+    const modOpts = Array.isArray(view.moduleOptions) ? view.moduleOptions : [];
+    const sig = JSON.stringify(modOpts.map((o) => [o.qualifiedId, o.kind, o.label, o.description ?? '', o.min ?? null, o.max ?? null, o.step ?? null, o.choices ?? null]));
+    if (sig !== moduleOptionsSignature) {
+      moduleOptionsSignature = sig;
+      rebuildModuleOptions(modOpts);
+    } else {
+      for (const item of modOpts) {
+        const ctrl = moduleOptionControls.get(item.qualifiedId);
+        if (!ctrl || document.activeElement === ctrl.input) {
+          continue;
+        }
+        if (ctrl.kind === 'toggle') {
+          ctrl.input.checked = Boolean(item.value);
+        } else if (ctrl.kind === 'select') {
+          ctrl.input.value = String(item.value ?? item.default ?? '');
+        } else if (ctrl.kind === 'range') {
+          ctrl.input.value = String(item.value ?? item.default ?? 0);
+          ctrl.shown.textContent = String(Number(ctrl.input.value));
+        }
+      }
+    }
+
+    if (modulesTabBadge) {
+      modulesTabBadge.textContent = modOpts.length > 0 ? ` (${modOpts.length})` : '';
     }
   };
 
@@ -131,20 +260,105 @@ export function createOverlay(send, ui, dragDrop = null) {
     });
 
   // Built once: moving a control between containers would drop a drag or a focus in progress.
-  const settings = element('div', { class: 'gb-settings' },
-    element('h3', {}, 'Sound and look'),
+  // Reorganized into clean top tabs (Game, Video, Audio, Controls, Modules) for compact navigation.
+  const modulesTabBadge = element('span', { class: 'gb-opt-badge' }, '');
+  const gameTabPanel = element('div', { class: 'gb-opt-panel', role: 'tabpanel', 'data-opt-tab': 'game' },
+    element('h4', { class: 'gb-opt-heading' }, 'Journal'),
+    element('div', { class: 'gb-opt-row' },
+      element('label', { class: 'gb-opt-toggle' }, verboseJournal, element('span', {}, 'Show diagnostic log in Journal')),
+      element('small', { class: 'gb-opt-desc' }, 'Includes continuous movement poses, periodic calendar ticks, and internal state mutations.')),
+    element('h4', { class: 'gb-opt-heading' }, 'Appearance & Layout'),
+    element('div', { class: 'gb-slider-grid' },
+      element('label', { class: 'gb-slider-field' }, element('span', { class: 'gb-slider-label' }, 'Interface scale'), uiScale, uiScaleShown),
+      element('label', { class: 'gb-slider-field gb-slider-select' }, element('span', { class: 'gb-slider-label' }, 'Skin'), skinPick)),
+    layoutRows,
+    row(layoutReset));
+
+  const videoTabPanel = element('div', { class: 'gb-opt-panel', role: 'tabpanel', 'data-opt-tab': 'video', hidden: true },
+    video);
+
+  const audioTabPanel = element('div', { class: 'gb-opt-panel', role: 'tabpanel', 'data-opt-tab': 'audio', hidden: true },
     element('div', { class: 'gb-slider-grid' },
       element('label', { class: 'gb-slider-field' }, element('span', { class: 'gb-slider-label' }, 'Music'), musicVolume.input, musicVolume.shown),
       element('label', { class: 'gb-slider-field' }, element('span', { class: 'gb-slider-label' }, 'Sound'), soundVolume.input, soundVolume.shown),
       element('label', { class: 'gb-slider-field' }, element('span', { class: 'gb-slider-label' }, 'Ambient'), ambientVolume.input, ambientVolume.shown),
-      element('label', { class: 'gb-slider-field' }, element('span', { class: 'gb-slider-label' }, 'UI'), uiVolume.input, uiVolume.shown),
-      element('label', { class: 'gb-slider-field' }, element('span', { class: 'gb-slider-label' }, 'Interface scale'), uiScale, uiScaleShown),
-      element('label', { class: 'gb-slider-field gb-slider-select' }, element('span', { class: 'gb-slider-label' }, 'Skin'), skinPick)),
-    element('h3', {}, 'Video'),
-    video,
-    element('h3', {}, 'Layout'),
-    layoutRows,
-    row(layoutReset));
+      element('label', { class: 'gb-slider-field' }, element('span', { class: 'gb-slider-label' }, 'UI'), uiVolume.input, uiVolume.shown)));
+
+  const controlsTabPanel = element('div', { class: 'gb-opt-panel', role: 'tabpanel', 'data-opt-tab': 'controls', hidden: true },
+    element('h4', { class: 'gb-opt-heading' }, 'Continuous 3D Movement'),
+    element('div', { class: 'gb-opt-row' },
+      element('label', { class: 'gb-slider-field gb-slider-select' }, element('span', { class: 'gb-slider-label' }, 'Movement mode'), movementPick),
+      movementHint),
+    element('h4', { class: 'gb-opt-heading' }, 'Keybinds'),
+    element('div', { class: 'gb-controls-grid' },
+      element('span', { class: 'gb-ctrl-key' }, 'W / S / ↑ / ↓'), element('span', {}, 'Move forward / back'),
+      element('span', { class: 'gb-ctrl-key' }, 'A / D'), element('span', {}, 'Strafe left / right'),
+      element('span', { class: 'gb-ctrl-key' }, 'Q / E / ← / →'), element('span', {}, 'Turn left / right'),
+      element('span', { class: 'gb-ctrl-key' }, 'PgUp / PgDn'), element('span', {}, 'Look up / down'),
+      element('span', { class: 'gb-ctrl-key' }, 'Space / Tab'), element('span', {}, 'Jump / Pause real-time clock'),
+      element('span', { class: 'gb-ctrl-key' }, 'I / B / M / C'), element('span', {}, 'Inventory / Spellbook / Map / Codex'),
+      element('span', { class: 'gb-ctrl-key' }, '1–9 · F9'), element('span', {}, 'Choices & hotbar · Workbench')));
+
+  const modulesTabPanel = element('div', { class: 'gb-opt-panel', role: 'tabpanel', 'data-opt-tab': 'modules', hidden: true },
+    moduleOptionsBody);
+
+  const optTabs = [
+    { id: 'game', label: 'Game', panel: gameTabPanel },
+    { id: 'video', label: 'Video', panel: videoTabPanel },
+    { id: 'audio', label: 'Audio', panel: audioTabPanel },
+    { id: 'controls', label: 'Controls', panel: controlsTabPanel },
+    { id: 'modules', label: 'Modules', badge: modulesTabBadge, panel: modulesTabPanel },
+  ];
+  let activeOptTab = 'game';
+  const optTabButtons = [];
+  const selectOptTab = (id) => {
+    activeOptTab = id;
+    for (const tab of optTabs) {
+      const selected = tab.id === id;
+      tab.panel.hidden = !selected;
+    }
+    for (const btn of optTabButtons) {
+      const selected = btn.dataset.optTab === id;
+      btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+      btn.tabIndex = selected ? 0 : -1;
+      btn.classList.toggle('gb-opt-tab-active', selected);
+    }
+  };
+  const optTabBar = element('div', { class: 'gb-opt-tabs', role: 'tablist', 'aria-label': 'Options categories' });
+  optTabs.forEach((tab, index) => {
+    const btn = element('button', {
+      type: 'button',
+      role: 'tab',
+      class: `gb-opt-tab${tab.id === activeOptTab ? ' gb-opt-tab-active' : ''}`,
+      'aria-selected': tab.id === activeOptTab ? 'true' : 'false',
+      tabindex: tab.id === activeOptTab ? '0' : '-1',
+      'data-opt-tab': tab.id,
+      'data-focus-key': `options:tab:${tab.id}`,
+    }, tab.label, ...(tab.badge ? [tab.badge] : []));
+    btn.addEventListener('click', () => selectOptTab(tab.id));
+    btn.addEventListener('keydown', (ev) => {
+      let nextIdx = -1;
+      if (ev.key === 'ArrowRight') nextIdx = (index + 1) % optTabs.length;
+      else if (ev.key === 'ArrowLeft') nextIdx = (index - 1 + optTabs.length) % optTabs.length;
+      else if (ev.key === 'Home') nextIdx = 0;
+      else if (ev.key === 'End') nextIdx = optTabs.length - 1;
+      if (nextIdx >= 0) {
+        ev.preventDefault();
+        selectOptTab(optTabs[nextIdx].id);
+        optTabButtons[nextIdx].focus();
+      }
+    });
+    optTabButtons.push(btn);
+    optTabBar.append(btn);
+  });
+
+  const settings = element('div', { class: 'gb-settings' },
+    optTabBar,
+    gameTabPanel,
+    videoTabPanel,
+    audioTabPanel,
+    controlsTabPanel,
+    modulesTabPanel);
   // Playing together: the invitation to share and leaving the session, kept in place so the copy button stays clickable.
   const together = element('div', {});
   let togetherShown = '';
@@ -180,8 +394,9 @@ export function createOverlay(send, ui, dragDrop = null) {
     ];
   };
 
-  const menuColumns = element('div', { class: 'gb-columns' });
-  const menu = frame('Game', '', menuColumns);
+  const menuRail = element('div', { class: 'gb-menu-rail' }, saving, together);
+  const menuColumns = element('div', { class: 'gb-menu-layout' });
+  const menu = frame('Game & Options', '', menuColumns);
 
   const member = (view, index) => {
     const who = view.party?.[index];
@@ -537,7 +752,7 @@ export function createOverlay(send, ui, dragDrop = null) {
       if (node.dataset.showing !== 'menu') {
         node.dataset.showing = 'menu';
         // The title screen borrows the settings; take them back.
-        menuColumns.replaceChildren(saving, together, settings);
+        menuColumns.replaceChildren(menuRail, settings);
         node.replaceChildren(...menu);
       }
 

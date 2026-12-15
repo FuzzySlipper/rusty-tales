@@ -29,16 +29,19 @@ public static class ManifestReader
         ("releases", $"optional string: where this module's releases are published, {ReleaseSource.FormatDescription}"),
         ("native", $"optional object: the C# domain in the module's native/ folder that a Tales build bakes in, {ModuleNative.FormatDescription}"),
         ("scripts", $"optional object: the module's TypeScript and the state it keeps, {ModuleScripts.FormatDescription}"),
+        ("options", "optional array of declarative player options surfaced under the Options menu's Modules tab ({ \"id\", \"label\", \"kind\": \"toggle\"|\"select\"|\"range\", \"default\", ... })"),
     ];
 
     /// <summary>Fields a manifest may leave out.</summary>
-    public static IReadOnlyList<string> OptionalFields { get; } = ["releases", "native", "scripts"];
+    public static IReadOnlyList<string> OptionalFields { get; } = ["releases", "native", "scripts", "options"];
 
     private static readonly string[] RequirementFields = ["id", "version", "releases"];
 
     private static readonly string[] NativeFields = ["domain", "game", "sdk"];
 
     private static readonly string[] ScriptsFields = ["files", "state"];
+
+    private static readonly string[] OptionFields = ["id", "label", "description", "kind", "default", "min", "max", "step", "choices", "command", "script_state", "variable"];
 
     /// <summary>
     /// Reads <c>module.json</c> from <paramref name="moduleDirectory"/>. Every
@@ -118,13 +121,16 @@ public static class ManifestReader
             ModuleScripts? scripts = root.TryGetProperty("scripts", out JsonElement scriptsValue)
                 ? ReadScripts(scriptsValue)
                 : null;
+            IReadOnlyList<ModuleOption>? options = root.TryGetProperty("options", out JsonElement optionsValue)
+                ? ReadOptions(optionsValue)
+                : null;
 
             if (diagnostics.Count > _errorsBefore)
             {
                 return null;
             }
 
-            return new ModuleManifest(source, format!.Value, id!, kind!.Value, version!.Value, title!, requires, provenance!, releases, native, scripts);
+            return new ModuleManifest(source, format!.Value, id!, kind!.Value, version!.Value, title!, requires, provenance!, releases, native, scripts, options);
         }
 
         private void CheckUnknownFields(JsonElement root)
@@ -496,9 +502,288 @@ public static class ManifestReader
             return diagnostics.Count > errorsBefore ? null : new ModuleScripts(files, state);
         }
 
+        private IReadOnlyList<ModuleOption>? ReadOptions(JsonElement value)
+        {
+            int errorsBefore = diagnostics.Count;
+            if (value.ValueKind != JsonValueKind.Array)
+            {
+                Error("manifest.field-type", "$.options", $"\"options\" must be an array of option objects, but it is {JsonFiles.Describe(value.ValueKind)}.");
+                return null;
+            }
+
+            List<ModuleOption> list = [];
+            HashSet<string> seen = new(StringComparer.Ordinal);
+            int index = 0;
+            foreach (JsonElement item in value.EnumerateArray())
+            {
+                string at = $"$.options[{index++}]";
+                ModuleOption? parsed = ParseOption(item, at, seen, Error);
+                if (parsed is not null)
+                {
+                    list.Add(parsed);
+                }
+            }
+
+            return diagnostics.Count > errorsBefore ? null : list;
+        }
+
         private void Error(string rule, string jsonPath, string message)
         {
             diagnostics.Add(new ModuleDiagnostic(rule, message, _module, source.ManifestPath, jsonPath));
         }
+    }
+
+    /// <summary>Parses and validates one declarative <see cref="ModuleOption"/> JSON object (shared by manifest and campaign definitions).</summary>
+    public static ModuleOption? ParseOption(
+        JsonElement item,
+        string at,
+        HashSet<string> seen,
+        Action<string, string, string> error)
+    {
+        if (item.ValueKind != JsonValueKind.Object)
+        {
+            error("options.type", at, $"Each option entry must be a JSON object, but it is {JsonFiles.Describe(item.ValueKind)}.");
+            return null;
+        }
+
+        bool valid = true;
+        foreach (JsonProperty prop in item.EnumerateObject())
+        {
+            if (!OptionFields.Contains(prop.Name))
+            {
+                error("options.unknown-field", $"{at}.{prop.Name}", $"'{prop.Name}' is not an option field. Fields are: {string.Join(", ", OptionFields)}.");
+                valid = false;
+            }
+        }
+
+        string? id = null;
+        if (!item.TryGetProperty("id", out JsonElement idEl) || idEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(idEl.GetString()))
+        {
+            error("options.id", $"{at}.id", "An option requires a non-empty string \"id\".");
+            valid = false;
+        }
+        else
+        {
+            id = idEl.GetString()!.Trim();
+            if (!ModuleScripts.IsFieldName(id))
+            {
+                error("options.id", $"{at}.id", $"Option id '{id}' must start with a lowercase letter and contain only lowercase letters, digits, and underscores.");
+                valid = false;
+            }
+            else if (!seen.Add(id))
+            {
+                error("options.duplicate", $"{at}.id", $"Duplicate option id '{id}'.");
+                valid = false;
+            }
+        }
+
+        string? label = null;
+        if (!item.TryGetProperty("label", out JsonElement labelEl) || labelEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(labelEl.GetString()))
+        {
+            error("options.label", $"{at}.label", "An option requires a non-empty string \"label\".");
+            valid = false;
+        }
+        else
+        {
+            label = labelEl.GetString()!.Trim();
+        }
+
+        string? description = null;
+        if (item.TryGetProperty("description", out JsonElement descEl))
+        {
+            if (descEl.ValueKind != JsonValueKind.String)
+            {
+                error("options.description", $"{at}.description", $"\"description\" must be a string, not {JsonFiles.Describe(descEl.ValueKind)}.");
+                valid = false;
+            }
+            else
+            {
+                description = descEl.GetString();
+            }
+        }
+
+        string? kind = null;
+        if (!item.TryGetProperty("kind", out JsonElement kindEl) || kindEl.ValueKind != JsonValueKind.String || !ModuleOption.Kinds.Contains(kindEl.GetString()!))
+        {
+            error("options.kind", $"{at}.kind", $"\"kind\" must be one of: {string.Join(", ", ModuleOption.Kinds)}.");
+            valid = false;
+        }
+        else
+        {
+            kind = kindEl.GetString()!;
+        }
+
+        List<ModuleOptionChoice>? choices = null;
+        if (item.TryGetProperty("choices", out JsonElement choicesEl))
+        {
+            if (choicesEl.ValueKind != JsonValueKind.Array || choicesEl.GetArrayLength() == 0)
+            {
+                error("options.choices", $"{at}.choices", "\"choices\" must be a non-empty array of strings or { \"value\", \"label\" } objects.");
+                valid = false;
+            }
+            else
+            {
+                choices = [];
+                HashSet<string> seenChoice = new(StringComparer.Ordinal);
+                int ci = 0;
+                foreach (JsonElement c in choicesEl.EnumerateArray())
+                {
+                    string cat = $"{at}.choices[{ci++}]";
+                    if (c.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(c.GetString()))
+                    {
+                        string v = c.GetString()!;
+                        if (seenChoice.Add(v))
+                        {
+                            choices.Add(new ModuleOptionChoice(v, v));
+                        }
+                    }
+                    else if (c.ValueKind == JsonValueKind.Object
+                        && c.TryGetProperty("value", out JsonElement cv) && cv.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(cv.GetString())
+                        && c.TryGetProperty("label", out JsonElement cl) && cl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(cl.GetString()))
+                    {
+                        string v = cv.GetString()!;
+                        if (seenChoice.Add(v))
+                        {
+                            choices.Add(new ModuleOptionChoice(v, cl.GetString()!));
+                        }
+                    }
+                    else
+                    {
+                        error("options.choices", cat, "Each choice must be a non-empty string or an object with non-empty \"value\" and \"label\".");
+                        valid = false;
+                    }
+                }
+            }
+        }
+
+        double? min = null, max = null, step = null;
+        if (item.TryGetProperty("min", out JsonElement minEl))
+        {
+            if (minEl.ValueKind != JsonValueKind.Number)
+            {
+                error("options.min", $"{at}.min", "\"min\" must be a number.");
+                valid = false;
+            }
+            else
+            {
+                min = minEl.GetDouble();
+            }
+        }
+
+        if (item.TryGetProperty("max", out JsonElement maxEl))
+        {
+            if (maxEl.ValueKind != JsonValueKind.Number)
+            {
+                error("options.max", $"{at}.max", "\"max\" must be a number.");
+                valid = false;
+            }
+            else
+            {
+                max = maxEl.GetDouble();
+            }
+        }
+
+        if (item.TryGetProperty("step", out JsonElement stepEl))
+        {
+            if (stepEl.ValueKind != JsonValueKind.Number || stepEl.GetDouble() <= 0)
+            {
+                error("options.step", $"{at}.step", "\"step\" must be a positive number.");
+                valid = false;
+            }
+            else
+            {
+                step = stepEl.GetDouble();
+            }
+        }
+
+        if (kind == ModuleOption.SelectKind && (choices is null || choices.Count == 0))
+        {
+            error("options.choices", $"{at}.choices", "A \"select\" option requires a non-empty \"choices\" array.");
+            valid = false;
+        }
+
+        if (kind == ModuleOption.RangeKind)
+        {
+            if (min is null || max is null || min.Value >= max.Value)
+            {
+                error("options.range", at, "A \"range\" option requires numeric \"min\" and \"max\" with min < max.");
+                valid = false;
+            }
+        }
+
+        Value defaultVal = default;
+        if (!item.TryGetProperty("default", out JsonElement defEl))
+        {
+            error("options.default", $"{at}.default", "An option requires a \"default\" value.");
+            valid = false;
+        }
+        else if (kind == ModuleOption.ToggleKind)
+        {
+            if (defEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                error("options.default", $"{at}.default", "A \"toggle\" option's default must be true or false.");
+                valid = false;
+            }
+            else
+            {
+                defaultVal = Value.Of(defEl.GetBoolean());
+            }
+        }
+        else if (kind == ModuleOption.SelectKind)
+        {
+            if (defEl.ValueKind != JsonValueKind.String || (choices is not null && !choices.Any(c => c.Value == defEl.GetString())))
+            {
+                error("options.default", $"{at}.default", "A \"select\" option's default must match one of its \"choices\" values.");
+                valid = false;
+            }
+            else
+            {
+                defaultVal = Value.Of(defEl.GetString()!);
+            }
+        }
+        else if (kind == ModuleOption.RangeKind)
+        {
+            if (defEl.ValueKind != JsonValueKind.Number)
+            {
+                error("options.default", $"{at}.default", "A \"range\" option's default must be a number.");
+                valid = false;
+            }
+            else
+            {
+                double dv = defEl.GetDouble();
+                if (min is not null && max is not null && (dv < min.Value || dv > max.Value))
+                {
+                    error("options.default", $"{at}.default", $"\"default\" ({dv}) must be within [{min.Value}, {max.Value}].");
+                    valid = false;
+                }
+
+                defaultVal = Value.Of(defEl.GetDecimal());
+            }
+        }
+
+        string? command = OptionalNonEmptyString(item, "command", at, error, ref valid);
+        string? scriptState = OptionalNonEmptyString(item, "script_state", at, error, ref valid);
+        string? variable = OptionalNonEmptyString(item, "variable", at, error, ref valid);
+
+        return valid && id is not null && label is not null && kind is not null
+            ? new ModuleOption(id, label, kind, defaultVal, description, min, max, step, choices, command, scriptState, variable)
+            : null;
+    }
+
+    private static string? OptionalNonEmptyString(JsonElement item, string name, string at, Action<string, string, string> error, ref bool valid)
+    {
+        if (!item.TryGetProperty(name, out JsonElement el))
+        {
+            return null;
+        }
+
+        if (el.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(el.GetString()))
+        {
+            error($"options.{name}", $"{at}.{name}", $"\"{name}\" must be a non-empty string.");
+            valid = false;
+            return null;
+        }
+
+        return el.GetString()!.Trim();
     }
 }

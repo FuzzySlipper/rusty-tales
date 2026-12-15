@@ -30,6 +30,11 @@ internal static class PlayerSettings
             ["skin"] = session.PickedSkin?.Choice.Id,
             ["ui_scale"] = session.UiScale,
             ["layout"] = session.LayoutPicked is { } layout ? new JsonObject(layout.Select(part => KeyValuePair.Create(part.Key, (JsonNode?)part.Value))) : null,
+            ["verbose_journal"] = session.VerboseJournalPicked,
+            ["movement_mode"] = session.MovementModePicked,
+            ["module_options"] = session.ModuleOptionValues.Count > 0
+                ? new JsonObject(session.ModuleOptionValues.Select(pair => KeyValuePair.Create(pair.Key, pair.Value?.DeepClone())))
+                : null,
         };
         using ProductStateStore<byte[]> store = new(engine, Scope, new Utf8Codec());
         store.Save(Key, System.Text.Encoding.UTF8.GetBytes(settings.ToJsonString()));
@@ -95,6 +100,26 @@ internal static class PlayerSettings
                     .Where(part => part.Value.ValueKind == JsonValueKind.Number)
                     .ToDictionary(part => part.Name, part => part.Value.GetDouble()));
                 problems.AddRange(session.Notes);
+            }
+
+            if (root.TryGetProperty("verbose_journal", out JsonElement verboseEl) && verboseEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                session.SetVerboseJournal(verboseEl.GetBoolean());
+                problems.AddRange(session.Notes);
+            }
+
+            if (root.TryGetProperty("movement_mode", out JsonElement modeEl) && modeEl.ValueKind == JsonValueKind.String)
+            {
+                session.SetMovementMode(modeEl.GetString());
+                problems.AddRange(session.Notes);
+            }
+
+            if (root.TryGetProperty("module_options", out JsonElement modOpts) && modOpts.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty entry in modOpts.EnumerateObject())
+                {
+                    session.RestoreModuleOption(entry.Name, JsonNode.Parse(entry.Value.GetRawText()));
+                }
             }
         }
         catch (JsonException exception)

@@ -68,7 +68,13 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
     if (!drag.started && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 5) {
       drag.started = true;
       picked = null;
+      const gw = Math.max(1, Number(drag.item.width ?? 1));
+      const gh = Math.max(1, Number(drag.item.height ?? 1));
       drag.ghost = element('div', { class: 'gb-drag-ghost', 'aria-hidden': 'true' }, tileFace(drag.item));
+      if (gw > 1 || gh > 1) {
+        drag.ghost.style.width = `${Math.min(11, 2.7 * gw)}em`;
+        drag.ghost.style.height = `${Math.min(11, 2.7 * gh)}em`;
+      }
       (root ?? document.body ?? node).append(drag.ghost);
       node.dataset.dragging = drag.item.kind ?? '';
       markTargets(drag.item);
@@ -272,23 +278,52 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
         : []));
   };
 
+  const titleCaseLabel = (raw) => {
+    const text = String(raw ?? '').trim();
+    if (!text) return '';
+    return text
+      .replace(/[_-]+/g, ' ')
+      .split(/\s+/)
+      .map((word) => {
+        if (word.length <= 3 && word === word.toUpperCase()) return word;
+        if (word === word.toLowerCase()) return word[0].toUpperCase() + word.slice(1);
+        return word;
+      })
+      .join(' ');
+  };
+
+  const statRow = (label, value, extraClass = '') => element('div', { class: `gb-inv-stat${extraClass ? ` ${extraClass}` : ''}` },
+    element('span', { class: 'gb-inv-stat-label' }, titleCaseLabel(label)),
+    element('b', { class: 'gb-inv-stat-value' }, String(value)));
+
   const stats = (who) => {
     const kind = [who.race, who.class && `${who.class} ${who.level}`].filter(Boolean).join(' ');
-    const derived = (who.derived ?? []).map((stat) => element('div', { class: 'gb-inv-stat' }, element('span', {}, stat.name), element('b', {}, String(stat.value))));
+    const trackRows = (who.tracks ?? []).map((track) => {
+      const label = track.name || track.id || 'Track';
+      const val = track.max !== undefined && track.max !== null ? `${track.current} / ${track.max}` : trackText(track);
+      return statRow(label, val, 'gb-inv-stat-track');
+    });
+    const derived = (who.derived ?? []).map((stat) => statRow(stat.name, stat.value));
+    const attrRows = (who.attributes ?? []).map((attribute) => {
+      const split = attribute.lastIndexOf(' ');
+      if (split <= 0) return statRow(attribute, '');
+      return statRow(attribute.slice(0, split), attribute.slice(split + 1));
+    });
+    const balanceEntries = Object.entries(who.balances ?? {}).filter(([, amt]) => amt !== undefined && amt !== null);
     return element('div', { class: 'gb-inv-stats' },
       element('div', { class: 'gb-inv-who' }, element('b', {}, who.name), element('span', { class: 'gb-muted' }, `${kind} · ${who.experience} xp`)),
       element('h3', {}, 'Condition'),
-      ...(who.tracks ?? []).map((track) => element('div', { class: 'gb-inv-line' }, trackText(track))),
-      ...(who.conditions?.length ? [element('div', { class: 'gb-inv-line gb-warn-text' }, who.conditions.join(', '))] : []),
+      element('div', { class: 'gb-inv-stat-list' }, ...trackRows),
+      ...(who.conditions?.length ? [element('div', { class: 'gb-inv-conds gb-warn-text' }, who.conditions.map(titleCaseLabel).join(', '))] : []),
       ...(derived.length ? [element('h3', {}, 'Ratings'), element('div', { class: 'gb-inv-grid' }, ...derived)] : []),
       element('h3', {}, 'Attributes'),
-      element('div', { class: 'gb-inv-grid' }, ...(who.attributes ?? []).map((attribute) => {
-        const split = attribute.lastIndexOf(' ');
-        return element('div', { class: 'gb-inv-stat' }, element('span', {}, attribute.slice(0, split)), element('b', {}, attribute.slice(split + 1)));
-      })),
+      element('div', { class: 'gb-inv-grid' }, ...attrRows),
       element('h3', {}, 'Carrying'),
-      element('div', { class: 'gb-inv-line' }, `weight ${who.weight ?? 0}`),
-      element('div', { class: 'gb-inv-line' }, formatBalances(who.balances)));
+      element('div', { class: 'gb-inv-stat-list' },
+        statRow('Weight', who.weight ?? 0),
+        ...(balanceEntries.length
+          ? balanceEntries.map(([curr, amt]) => statRow(curr, amt))
+          : [statRow('Funds', formatBalances(who.balances))])));
   };
 
   const pack = (view, member, who, enabled) => {
@@ -296,22 +331,70 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
     const shared = packs.shared;
     const cells = (shared ? packs.cells : who.pack) ?? [];
     const columns = Math.max(1, packs.columns);
-    const count = Math.max(packs.spaces, Math.ceil(cells.length / columns) * columns);
+    const showCoords = packs.showCoords !== false;
+    const fillPanel = Boolean(packs.fillPanel) || columns >= 8;
     const prefix = shared ? 'pack' : `${member + 1}/pack`;
-    const used = cells.filter(Boolean).length;
-    const grid = element('div', { class: 'gb-pack-grid' });
+
+    // Account for multi-slot item footprints (width x height) so the grid covers every occupied row.
+    let neededRows = Math.ceil(Math.max(packs.spaces, cells.length) / columns);
+    const covered = new Set();
+    let occupiedCells = 0;
+    const placedItems = [];
+    for (let index = 0; index < cells.length; index++) {
+      const item = cells[index];
+      if (!item) continue;
+      const w = Math.max(1, Math.min(columns, Number(item.width ?? 1)));
+      const h = Math.max(1, Number(item.height ?? 1));
+      const col = index % columns;
+      const row = Math.floor(index / columns);
+      neededRows = Math.max(neededRows, row + h);
+      occupiedCells += w * h;
+      placedItems.push({ index, item, col, row, w, h });
+      for (let dy = 0; dy < h; dy++) {
+        for (let dx = 0; dx < w; dx++) {
+          covered.add((row + dy) * columns + (col + dx));
+        }
+      }
+    }
+
+    const count = Math.max(packs.spaces, neededRows * columns);
+    body.classList.toggle('gb-inv-wide-pack', fillPanel);
+    const grid = element('div', { class: `gb-pack-grid${fillPanel ? ' gb-pack-fill' : ''}` });
     grid.style.setProperty('--gb-pack-columns', String(columns));
+    grid.style.setProperty('--gb-pack-rows', String(neededRows));
+
     for (let index = 0; index < count; index++) {
-      const item = cells[index] ?? null;
+      const col = index % columns;
+      const row = Math.floor(index / columns);
+      const coord = cellCoord(index, columns);
+      const at = `${prefix}/${index + 1}`;
+      const isCovered = covered.has(index);
+      const cellNode = place(
+        {
+          class: `gb-cell${index >= packs.spaces ? ' gb-cell-over' : ''}${isCovered ? ' gb-cell-occupied' : ''}`,
+          'data-coord': coord,
+          title: isCovered ? undefined : coord,
+        },
+        at,
+        ...(showCoords ? [element('span', { class: 'gb-cell-coord', 'aria-hidden': 'true' }, coord)] : []));
+      cellNode.style.gridColumn = String(col + 1);
+      cellNode.style.gridRow = String(row + 1);
+      grid.append(cellNode);
+    }
+
+    for (const { index, item, col, row, w, h } of placedItems) {
       const coord = cellCoord(index, columns);
       const at = `${prefix}/${index + 1}`;
       const quick = () => item?.usable ? play(`use ${member + 1} ${item.id}`) : play(`move ${at} ${member + 1}/worn`);
-      const label = element('span', { class: 'gb-cell-coord', 'aria-hidden': 'true' }, coord);
-      grid.append(place(
-        { class: `gb-cell${index >= packs.spaces ? ' gb-cell-over' : ''}`, 'data-coord': coord, title: item ? undefined : coord },
-        at,
-        label,
-        ...(item ? [tile(item, at, quick, enabled, coord)] : [])));
+      const tileNode = tile(item, at, quick, enabled, coord);
+      tileNode.classList.add('gb-tile-grid');
+      if (w > 1 || h > 1) {
+        tileNode.classList.add('gb-tile-multi');
+      }
+      tileNode.dataset.drop = at;
+      tileNode.style.gridColumn = `${col + 1} / span ${w}`;
+      tileNode.style.gridRow = `${row + 1} / span ${h}`;
+      grid.append(tileNode);
     }
 
     const scroller = element('div', { class: 'gb-pack-scroll', tabindex: '0', role: 'region', 'aria-label': shared ? 'Party pack' : `${who.name}'s pack` }, grid);
@@ -336,7 +419,7 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
         }))]
       : [];
     return element('div', { class: 'gb-inv-pack' },
-      element('h3', {}, shared ? 'Party pack' : `${who.name}'s pack`, element('small', {}, ` ${used}/${packs.spaces}`)),
+      element('h3', {}, shared ? 'Party pack' : `${who.name}'s pack`, element('small', {}, ` ${occupiedCells}/${packs.spaces}`)),
       scroller,
       ...confirmRow,
       element('div', { class: 'gb-inv-foot' },

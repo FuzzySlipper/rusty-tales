@@ -22,6 +22,7 @@ public sealed class SpriteArt : IDisposable
     private readonly Dictionary<string, bool> _directional = [];
     private readonly UvRect[] _frameRects;
     private readonly Material? _litMaterial;
+    private readonly SpriteMaterialDescriptor _unlitMaterial;
     private readonly Dictionary<(int Frame, bool Mirrored), (MeshResource Mesh, Appearance Appearance)> _litQuads = [];
 
     private SpriteArt(
@@ -37,7 +38,8 @@ public sealed class SpriteArt : IDisposable
         float roughness,
         float normalScale,
         bool hasNormalMap,
-        Material? litMaterial)
+        Material? litMaterial,
+        SpriteMaterialDescriptor unlitMaterial)
     {
         _graphics = graphics;
         Atlas = atlas;
@@ -52,6 +54,7 @@ public sealed class SpriteArt : IDisposable
         NormalScale = normalScale;
         HasNormalMap = hasNormalMap;
         _litMaterial = litMaterial;
+        _unlitMaterial = unlitMaterial;
     }
 
     public SpriteAtlas Atlas { get; }
@@ -157,6 +160,25 @@ public sealed class SpriteArt : IDisposable
                 normalScale));
         }
 
+        // Default unlit world figures to alpha-cutout (Mask) so opaque sprite pixels
+        // write depth cleanly and never inherit distant water/sky depth in distance fog.
+        SpriteAlphaMode alphaMode = json.TryGetProperty("alpha_mode", out JsonElement alphaModeEl)
+            && string.Equals(alphaModeEl.GetString(), "blend", StringComparison.OrdinalIgnoreCase)
+            ? SpriteAlphaMode.Blend
+            : SpriteAlphaMode.Mask;
+        float alphaCutoff = json.TryGetProperty("alpha_cutoff", out JsonElement cutoffEl)
+            ? Math.Clamp((float)cutoffEl.GetDouble(), 0f, 1f)
+            : 0.5f;
+        SpriteMaterialDescriptor unlitMaterial = new(
+            SpriteLightingMode.Unlit,
+            default,
+            default,
+            0f,
+            0f,
+            alphaMode,
+            alphaCutoff,
+            SpriteShadowPolicy.None);
+
         SpriteArt art = new(
             graphics,
             graphics.CreateSpriteAtlas(new SpriteAtlasCreateRequest(texture, frames)),
@@ -170,7 +192,8 @@ public sealed class SpriteArt : IDisposable
             roughness,
             normalScale,
             hasNormal,
-            litMaterial);
+            litMaterial,
+            unlitMaterial);
 
         if (json.TryGetProperty("animations", out JsonElement animations))
         {
@@ -304,6 +327,8 @@ public sealed class SpriteArt : IDisposable
         return Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(basis));
     }
 
+    public SpriteAlphaMode UnlitAlphaMode => _unlitMaterial.AlphaMode;
+
     /// <summary>
     /// A new unlit figure showing frame 0, standing on its anchor. Cylindrical
     /// figures turn to the camera around the vertical axis (for the level
@@ -313,7 +338,7 @@ public sealed class SpriteArt : IDisposable
     public Appearance CreateFigure(BillboardMode billboard = BillboardMode.Cylindrical)
     {
         return _graphics.CreateSpriteFromAtlas(new SpriteFromAtlasRequest(
-            Atlas, 0, Pivot, Vector2.One, billboard, SpriteSizeMode.World, 0, SpriteDepthPolicy.Default, new Color(1, 1, 1, 1)));
+            Atlas, 0, Pivot, Vector2.One, billboard, SpriteSizeMode.World, 0, SpriteDepthPolicy.Default, new Color(1, 1, 1, 1), _unlitMaterial));
     }
 
     /// <summary>

@@ -1103,7 +1103,7 @@ internal sealed partial class TacticalWorld
             }
 
             double fallbackYaw = ContinuousAreaConfig.NormalizeYaw(Math.Atan2(fdx * dirSign, -(fdy * dirSign)) * (180.0 / Math.PI));
-            body.SetWorldPose(nx, ny, nz, fallbackYaw);
+            SetBodyWorldPose(body, nx, ny, nz, fallbackYaw);
             double movedSq = ((nx - fromPos.X) * (nx - fromPos.X)) + ((ny - fromPos.Y) * (ny - fromPos.Y));
             return movedSq >= 0.0004;
         }
@@ -1180,10 +1180,25 @@ internal sealed partial class TacticalWorld
             return false;
         }
 
-        body.SetWorldPose(clampedX, clampedY, clampedZ, yawDeg);
+        SetBodyWorldPose(body, clampedX, clampedY, clampedZ, yawDeg);
         body.NavContinuation = result.Continuation;
         double stepMovedSq = ((clampedX - fromPos.X) * (clampedX - fromPos.X)) + ((clampedY - fromPos.Y) * (clampedY - fromPos.Y));
         return stepMovedSq >= 0.0004;
+    }
+
+    private void SetBodyWorldPose(TacticalBody body, double x, double y, double z, double yaw)
+    {
+        double normYaw = ContinuousAreaConfig.NormalizeYaw(yaw);
+        bool changed = !body.HasWorldPose
+            || Math.Abs(body.WorldX!.Value - x) > 1e-5
+            || Math.Abs(body.WorldY!.Value - y) > 1e-5
+            || Math.Abs(body.WorldZ!.Value - z) > 1e-5
+            || Math.Abs(ContinuousAreaConfig.NormalizeYaw(normYaw - (body.Yaw ?? 0.0))) > 0.05;
+        body.SetWorldPose(x, y, z, normYaw);
+        if (changed)
+        {
+            _state.VisualVersion++;
+        }
     }
 
     private bool IsHazardousOrFluidSurface(ContinuousAreaConfig areaCfg, double x, double y, double z, string? hitSurfaceId = null)
@@ -1207,7 +1222,7 @@ internal sealed partial class TacticalWorld
         if ((dx * dx) + (dy * dy) > 1e-6)
         {
             double yaw = ContinuousAreaConfig.NormalizeYaw(Math.Atan2(dx, -dy) * (180.0 / Math.PI));
-            body.SetWorldPose(from.X, from.Y, from.Z, yaw);
+            SetBodyWorldPose(body, from.X, from.Y, from.Z, yaw);
         }
     }
 
