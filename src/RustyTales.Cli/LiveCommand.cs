@@ -23,6 +23,7 @@ internal static class LiveCommand
           tales live observe [--section <keys>] [--origin <url> | --instance <id>] [--json]
           tales live act (<json> | @<file> | --stdin) [--origin <url> | --instance <id>] [--json]
           tales live play <command...> [--origin <url> | --instance <id>] [--json]
+          tales live screenshot <out.png> [--width <px>] [--height <px>] [--settle-ms <ms>] [--origin <url> | --instance <id>] [--json]
           tales live history [--tail <n|all>] [--refusals] [--origin <url> | --instance <id>] [--json]
           tales live wake [status | off | <loopback-url>] [--origin <url> | --instance <id>] [--json]
           tales live watch [--seat <name>] [--on-turn <cmd>] [--wake-url <url>] [--port <n>] [--timeout <sec>] [--once] [--origin <url> | --instance <id>] [--json]
@@ -95,6 +96,7 @@ internal static class LiveCommand
             "observe" => RunObserve(rest, output),
             "act" => RunAct(rest, output, workingDirectory),
             "play" => RunPlay(rest, output),
+            "screenshot" => RunScreenshot(rest, output, workingDirectory),
             "history" => RunHistory(rest, output),
             "wake" => RunWake(rest, output),
             "watch" => RunWatch(rest, output, workingDirectory),
@@ -388,6 +390,90 @@ internal static class LiveCommand
         else
         {
             output.Line(text);
+        }
+
+        return TalesCli.Ok;
+    }
+
+    private static int RunScreenshot(IEnumerable<string> args, Output output, string workingDirectory)
+    {
+        (Arguments parsed, string? error) = Arguments.Parse(
+            args,
+            ["--width", "--height", "--settle-ms", "--origin", "--instance"],
+            []);
+        if (error is null && parsed.Positionals.Count != 1)
+        {
+            error = "Usage: tales live screenshot <out.png> [--width <px>] [--height <px>] [--settle-ms <ms>] [--origin <url> | --instance <id>] [--json]";
+        }
+
+        int width = 1280;
+        int height = 720;
+        int settleMs = 300;
+        if (error is null && parsed.Single("--width") is string wText
+            && (!int.TryParse(wText, NumberStyles.Integer, CultureInfo.InvariantCulture, out width) || width < 320 || width > 3840))
+        {
+            error = $"--width must be between 320 and 3840, not '{wText}'.";
+        }
+
+        if (error is null && parsed.Single("--height") is string hText
+            && (!int.TryParse(hText, NumberStyles.Integer, CultureInfo.InvariantCulture, out height) || height < 240 || height > 2160))
+        {
+            error = $"--height must be between 240 and 2160, not '{hText}'.";
+        }
+
+        if (error is null && parsed.Single("--settle-ms") is string sText
+            && (!int.TryParse(sText, NumberStyles.Integer, CultureInfo.InvariantCulture, out settleMs) || settleMs < 0 || settleMs > 10_000))
+        {
+            error = $"--settle-ms must be between 0 and 10000, not '{sText}'.";
+        }
+
+        if (error is not null)
+        {
+            return output.UsageError(error);
+        }
+
+        (string? origin, string? resolveError) = ResolveOrigin(
+            parsed.Single("--origin"),
+            parsed.Single("--instance"),
+            PlaytestSession.DiscoverRunningSessions());
+        if (resolveError is not null || origin is null)
+        {
+            return Fail(output, "session", resolveError ?? "Could not resolve live session.");
+        }
+
+        string outPath = Path.GetFullPath(parsed.Positionals[0], workingDirectory);
+        (ReplayBrowserCapture? browser, string? startErr) = ReplayBrowserCapture.Start(width, height);
+        if (startErr is not null || browser is null)
+        {
+            return Fail(output, "capture", startErr ?? "Could not start headless Chromium capture.");
+        }
+
+        using (browser)
+        {
+            if (browser.NavigateAndWaitReady(origin) is string navErr)
+            {
+                return Fail(output, "capture", navErr);
+            }
+
+            if (settleMs > 0)
+            {
+                Thread.Sleep(settleMs);
+            }
+
+            if (browser.CapturePng(outPath) is string capErr)
+            {
+                return Fail(output, "capture", capErr);
+            }
+        }
+
+        long bytes = new FileInfo(outPath).Length;
+        if (output.Json)
+        {
+            output.WriteJson(new { ok = true, origin, path = outPath, width, height, bytes });
+        }
+        else
+        {
+            output.Line($"Saved screenshot ({width}x{height}, {bytes} bytes) -> {outPath}");
         }
 
         return TalesCli.Ok;

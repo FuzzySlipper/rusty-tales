@@ -287,8 +287,14 @@ internal static partial class TacticsCommands
         {
             payload = ("", null, null);
             if (words.Count is < 2 or > 5 || !words[0].Equals("act", StringComparison.OrdinalIgnoreCase)
-                || TacticsArea.Find(context.Definitions, CampaignContext.Of(context).Campaign.Area.QualifiedId) is not TacticsArea setup
-                || TacticalWorld.FindAction(context.Definitions, setup.Placements.Select(placement => placement.Body), words[1]) is null)
+                || TacticsArea.Find(context.Definitions, CampaignContext.Of(context).Campaign.Area.QualifiedId) is not TacticsArea setup)
+            {
+                return false;
+            }
+
+            // Keep 2-word `act <campaignActionId>` falling through to CampaignRunner when the word isn't a tactical action.
+            if (words.Count == 2
+                && TacticalWorld.FindAction(context.Definitions, setup.Placements.Select(placement => placement.Body), words[1]) is null)
             {
                 return false;
             }

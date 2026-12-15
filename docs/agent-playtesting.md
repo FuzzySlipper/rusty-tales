@@ -286,6 +286,23 @@ Key flags on `tales replay watch`:
 - `--workspace <dir>`: mount extra workspace(s) when auto-spawning (automatically inferred from `<ws>/modules/<campaign>` when `--campaign` is given).
 - `--keep-alive`: keep the auto-spawned host alive at the final step so you can open its URL in a browser.
 
+### On-Demand Screenshots During Play (`tales live screenshot` / `tales_screenshot`)
+
+Agents (or shell QA scripts) can capture a live PNG of the rendered game window
+at any moment during a playthrough:
+
+```bash
+# CLI: capture the current live 3D/2D frame + HUD
+"$TALES" live screenshot /tmp/qa-shot.png --instance qa-run-1 --json
+```
+
+Inside `scripts/tales-pi-agent.ts`, the agent can call `tales_screenshot(label?)`:
+- Always saves the PNG under `<notes-dir>/<session>/screenshots/` so QA
+  reviewers can inspect visual bugs alongside the agent's notes.
+- Pass `--vision` (or `TALES_PLAYTEST_VISION=1`) when using a vision-capable
+  model to also attach the PNG bytes inline in the tool result so the agent
+  itself can inspect rendering, layout, or 3D sightlines.
+
 ### Exact-Step Frame Clip via Crew Playtest (`scripts/playtest-clip.sh`)
 
 For 60 Hz animation/FX proofs (smooth walk interpolation, particles, combat

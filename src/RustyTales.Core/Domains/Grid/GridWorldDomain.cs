@@ -88,7 +88,7 @@ public sealed class GridWorldDomain : ITalesDomain
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string payload)
         {
             payload = verb;
-            return words.Count == 1;
+            return words.Count == 1 && !ContinuousAreaConfig.IsContinuous(CampaignContext.Of(context).Campaign.Area);
         }
 
         public override void Run(DomainContext context, string payload)

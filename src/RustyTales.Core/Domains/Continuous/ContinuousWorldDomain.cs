@@ -133,7 +133,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         domain.Command(new GotoCommand());
         domain.Command(new PoseCommand());
         domain.Command(new ContinuousLookCommand());
-        foreach (string verb in new[] { "forward", "back", "left", "right" })
+        foreach (string verb in new[] { "forward", "back", "left", "right", "around", "north", "east", "south", "west" })
         {
             domain.Command(new ContinuousStepAliasCommand(verb));
         }
@@ -1007,6 +1007,9 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             double stepSeconds = stepMs / 1000.0;
             const int maxSteps = 400;
             int stalledSteps = 0;
+            bool blocked = false;
+            double startX = pose.X;
+            double startY = pose.Y;
 
             if (Tactics.TacticsPacing.ContinuousMoveRefusal(runner) is string gotoRefused)
             {
@@ -1047,6 +1050,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                 {
                     if (++stalledSteps >= 4)
                     {
+                        blocked = true;
                         break;
                     }
                 }
@@ -1056,7 +1060,23 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                 }
             }
 
+            double totalMoved = Math.Sqrt(((pose.X - startX) * (pose.X - startX)) + ((pose.Y - startY) * (pose.Y - startY)));
+            double remDx = payload.X - pose.X;
+            double remDy = payload.Y - pose.Y;
+            double remaining = Math.Sqrt((remDx * remDx) + (remDy * remDy));
+            if (blocked && remaining > 0.5 && totalMoved < 0.1)
+            {
+                campaign.FactSink.Add(new RefusedFact(
+                    $"Blocked by terrain or obstacle at [{pose.X:F1}, {pose.Y:F1}] ({remaining:F1}u from [{payload.X:F1}, {payload.Y:F1}]). Try turning and steering around with 'turn' + 'move forward' or stepping sideways."));
+                return;
+            }
+
             campaign.FactSink.Add(new ContinuousMovedFact(area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, pose.SurfaceId));
+            if (blocked && remaining > 0.5)
+            {
+                campaign.FactSink.Add(new TextFact(
+                    $"Stopped at [{pose.X:F1}, {pose.Y:F1}]: blocked by terrain or obstacle ({remaining:F1}u short of [{payload.X:F1}, {payload.Y:F1}])."));
+            }
         }
     }
 
@@ -1150,18 +1170,33 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             CampaignRunner runner = campaign.Runner;
             int stepMs = runner.State.Clock.StepMs;
             double stepSeconds = stepMs / 1000.0;
-            if (verb is "left" or "right")
+            if (verb is "left" or "right" or "around")
             {
                 ContinuousPoseState pose = StateOf(runner.State.Domains);
-                double turnDeg = ContinuousAreaConfig.ResolveTurnStepDegrees(runner.State.Area, runner.State.Campaign);
+                double turnDeg = verb == "around"
+                    ? 180.0
+                    : ContinuousAreaConfig.ResolveTurnStepDegrees(runner.State.Area, runner.State.Campaign);
                 pose.Yaw = ContinuousAreaConfig.NormalizeYaw(pose.Yaw + (verb == "left" ? -turnDeg : turnDeg));
                 SyncGridPosition(runner.State, runner.State.Area, pose);
                 campaign.FactSink.Add(new ContinuousMovedFact(runner.State.Area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, pose.SurfaceId));
                 return;
             }
 
+            if (verb is "north" or "east" or "south" or "west")
+            {
+                ContinuousPoseState pose = StateOf(runner.State.Domains);
+                pose.Yaw = verb switch
+                {
+                    "north" => 0.0,
+                    "east" => 90.0,
+                    "south" => 180.0,
+                    _ => 270.0,
+                };
+                SyncGridPosition(runner.State, runner.State.Area, pose);
+            }
+
             double stride = ContinuousAreaConfig.ResolveStepStride(runner.State.Area, runner.State.Campaign);
-            RunContinuousStride(runner, verb == "forward" ? 1.0 : -1.0, 0.0, stride, context.Dice, campaign.FactSink);
+            RunContinuousStride(runner, verb == "back" ? -1.0 : 1.0, 0.0, stride, context.Dice, campaign.FactSink, refuseIfBlocked: true);
         }
     }
 
@@ -1171,7 +1206,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         double strafe,
         double stride,
         DiceRoller dice,
-        List<PlayFact> facts)
+        List<PlayFact> facts,
+        bool refuseIfBlocked = false)
     {
         if (Tactics.TacticsPacing.ContinuousMoveRefusal(runner) is string moveRefused)
         {
@@ -1214,6 +1250,13 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             {
                 break;
             }
+        }
+
+        double totalMoved = Math.Sqrt(((pose.X - startX) * (pose.X - startX)) + ((pose.Y - startY) * (pose.Y - startY)));
+        if (refuseIfBlocked && totalMoved < 0.05)
+        {
+            facts.Add(new RefusedFact($"Blocked by terrain or obstacle at [{pose.X:F1}, {pose.Y:F1}]."));
+            return;
         }
 
         facts.Add(new ContinuousMovedFact(runner.State.Area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, pose.SurfaceId));

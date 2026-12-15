@@ -224,7 +224,26 @@ function createTalesBridge() {
     };
   }
 
-  return { play, observe, act, notes, say, history, instance, seat, notesSession };
+  function screenshot(outPath: string, width = 1280, height = 720): { ok: boolean; path?: string; bytes?: number; error?: string } {
+    const res = runTales([
+      "live",
+      "screenshot",
+      outPath,
+      "--width",
+      String(width),
+      "--height",
+      String(height),
+      ...targetFlags(),
+      "--json",
+    ]);
+    if (!res.ok) {
+      const errText = res.json?.message || res.stderr.trim() || res.stdout.trim() || `tales live screenshot failed (${res.exitCode})`;
+      return { ok: false, error: errText };
+    }
+    return { ok: true, path: res.json?.path || outPath, bytes: Number(res.json?.bytes || 0) };
+  }
+
+  return { play, observe, act, notes, say, history, screenshot, instance, seat, notesSession };
 }
 
 export default function talesHarness(pi: ExtensionAPI): void {
@@ -1235,6 +1254,63 @@ export default function talesHarness(pi: ExtensionAPI): void {
       return {
         content: [{ type: "text", text: formatJournalSummary(journal) }],
         details: { ok: true, ended: Boolean(journal?.location?.ended) },
+      };
+    },
+  });
+
+  pi.registerTool({
+    name: "tales_screenshot",
+    label: "Capture live screenshot of the running game",
+    description:
+      "Captures a PNG screenshot of the live rendered game window (3D/2D canvas + full HUD) via `tales live screenshot`. " +
+      "Saves the PNG under the session notes screenshots folder for QA review; when running a vision-enabled session (`--vision` / `TALES_PLAYTEST_VISION=1`), " +
+      "also returns the image inline so you can visually inspect rendering, layout, or spatial alignment.",
+    parameters: Type.Object({
+      label: Type.Optional(
+        Type.String({
+          description: "Short slug describing what you are capturing (e.g. 'beach-hill', 'shop-ui', 'combat-view').",
+        }),
+      ),
+      width: Type.Optional(Type.Number({ description: "Viewport width in pixels (default 1280)." })),
+      height: Type.Optional(Type.Number({ description: "Viewport height in pixels (default 720)." })),
+    }),
+    async execute(_toolCallId, params) {
+      const slug = String(params.label || "shot")
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 40) || "shot";
+      const shotsDir = path.join(notesDir, bridge.notesSession, "screenshots");
+      fs.mkdirSync(shotsDir, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const outPath = path.join(shotsDir, `${stamp}-${slug}.png`);
+      const width = typeof params.width === "number" ? Math.round(params.width) : 1280;
+      const height = typeof params.height === "number" ? Math.round(params.height) : 720;
+
+      const res = bridge.screenshot(outPath, width, height);
+      if (!res.ok || !res.path) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: res.error || "tales live screenshot failed." }],
+          details: { ok: false },
+        };
+      }
+
+      const visionEnabled = process.env.TALES_PLAYTEST_VISION === "1";
+      const content: Array<any> = [
+        {
+          type: "text",
+          text: `Captured screenshot (${width}x${height}, ${res.bytes ?? 0} bytes) -> ${res.path}${visionEnabled ? "" : " (saved for QA review; pass --vision to inspect pixels inline with a vision-capable model)"}`,
+        },
+      ];
+      if (visionEnabled && fs.existsSync(res.path)) {
+        const b64 = fs.readFileSync(res.path).toString("base64");
+        content.push({ type: "image", data: b64, mimeType: "image/png" });
+      }
+
+      return {
+        content,
+        details: { ok: true, path: res.path, bytes: res.bytes ?? 0, visionAttached: visionEnabled },
       };
     },
   });

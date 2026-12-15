@@ -229,6 +229,49 @@ public sealed class Continuous3DTacticsTests
     }
 
     [Fact]
+    public void Continuous3D_CardinalStepsSyncPoseAndUnknownTacticalActGivesContextualError()
+    {
+        using TempModules scratch = new();
+        string campDir = WriteContinuousTacticsFixture(scratch);
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 42);
+            CampaignRunner runner = new(rules, state) { SpatialBackend = new EngineSpatialBackend(engine.Spatial) };
+            try
+            {
+                runner.Begin(DeterministicRandom.Shared);
+                ContinuousPoseState pose = ContinuousWorldDomain.StateOf(state.Domains);
+                double startX = pose.X;
+
+                // Cardinal `east` moves the continuous 3D pose AND keeps state.X synced (no grid/pose split-brain!).
+                IReadOnlyList<PlayFact> eastFacts = runner.Execute("east", DeterministicRandom.Shared);
+                Assert.Contains(eastFacts, f => f is ContinuousMovedFact);
+                Assert.True(pose.X > startX + 0.5, $"Expected continuous pose.X to advance east from {startX}, got {pose.X}.");
+                Assert.Equal((int)Math.Floor(pose.X), state.X);
+                Assert.Equal((int)Math.Floor(pose.Y), state.Y);
+                Assert.Equal(Facing.East, state.Facing);
+
+                // Unknown tactical action in `act <unknown> <actor> at <body>` gives contextual action hint, not full command list.
+                IReadOnlyList<PlayFact> badAct = runner.Execute("act nonexistent_swing Brom at goblin", DeterministicRandom.Shared);
+                RefusedFact refused = Assert.Single(badAct.OfType<RefusedFact>());
+                Assert.Contains("has no action 'nonexistent_swing'", refused.Reason, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("is not a command", refused.Reason, StringComparison.OrdinalIgnoreCase);
+            }
+            finally
+            {
+                runner.DisposeSpatial();
+            }
+        });
+    }
+
+    [Fact]
     public void Continuous3DTactics_DeterministicSeededSpawningAndMultiDayRespawn_WorkCleanly()
     {
         using TempModules scratch = new();

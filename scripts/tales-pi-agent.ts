@@ -69,6 +69,7 @@ interface RunnerOptions {
   pinState: boolean;
   pruneObserve: boolean;
   semanticCompact: boolean;
+  vision: boolean;
   quiet: boolean;
 }
 
@@ -111,6 +112,7 @@ Options:
   --no-pin                      Disable Slice 2 pinned [LIVE GAME STATE]
   --no-prune                    Disable Slice 2 stale observe/journal pruning
   --no-semantic                 Disable Slice 2 semantic-boundary compaction nudges
+  --vision                      Attach inline PNG bytes on \`tales_screenshot\` calls (for vision-capable models)
   --quiet                       Reduce stderr progress logs
   -h, --help                    Show this help`);
 }
@@ -141,6 +143,7 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
   let pinState = true;
   let pruneObserve = true;
   let semanticCompact = true;
+  let vision = process.env.TALES_PLAYTEST_VISION === "1";
   let quiet = false;
 
   const takeValue = (flag: string, i: number): string => {
@@ -205,6 +208,8 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
       pruneObserve = false;
     } else if (arg === "--no-semantic") {
       semanticCompact = false;
+    } else if (arg === "--vision") {
+      vision = true;
     } else if (arg === "--quiet") {
       quiet = true;
     } else {
@@ -257,6 +262,7 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
     pinState,
     pruneObserve,
     semanticCompact,
+    vision,
     quiet,
   };
 }
@@ -963,6 +969,7 @@ async function main(): Promise<void> {
           "tales_move_steps",
           "tales_observe",
           "tales_journal",
+          "tales_screenshot",
           "tales_act",
           "tales_notes",
           "tales_plan",
@@ -976,6 +983,7 @@ async function main(): Promise<void> {
           "tales_move_steps",
           "tales_observe",
           "tales_journal",
+          "tales_screenshot",
           "tales_act",
           "tales_notes",
           "tales_plan",
@@ -1008,6 +1016,7 @@ async function main(): Promise<void> {
     TALES_HARNESS_PIN_STATE: opts.pinState ? "1" : "0",
     TALES_HARNESS_PRUNE_OBSERVE: opts.pruneObserve ? "1" : "0",
     TALES_HARNESS_SEMANTIC_COMPACT: opts.semanticCompact ? "1" : "0",
+    TALES_PLAYTEST_VISION: opts.vision ? "1" : "0",
     TALES_HARNESS_PLAN_FILE: planFile,
     TALES_HARNESS_INTERRUPT_FILE: interruptFile,
     ...(opts.goal ? { TALES_HARNESS_GOAL: opts.goal } : {}),
