@@ -32,22 +32,24 @@ function parseArgs(argv: string[]) {
   return { trainDir, evalDir, outDir, valFrac };
 }
 
-function readJsonlDir(dir: string): any[] {
-  if (!fs.existsSync(dir)) return [];
-  const files = fs
-    .readdirSync(dir)
-    .filter((f) => f.endsWith(".jsonl"))
-    .sort();
+function readJsonlDirs(dirsCsv: string): any[] {
   const rows: any[] = [];
-  for (const f of files) {
-    const full = path.join(dir, f);
-    for (const line of fs.readFileSync(full, "utf8").split("\n")) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      try {
-        rows.push(JSON.parse(trimmed));
-      } catch {
-        // skip partial line
+  for (const rawDir of dirsCsv.split(",").map((s) => s.trim()).filter(Boolean)) {
+    if (!fs.existsSync(rawDir)) continue;
+    const files = fs
+      .readdirSync(rawDir)
+      .filter((f) => f.endsWith(".jsonl"))
+      .sort();
+    for (const f of files) {
+      const full = path.join(rawDir, f);
+      for (const line of fs.readFileSync(full, "utf8").split("\n")) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          rows.push(JSON.parse(trimmed));
+        } catch {
+          // skip partial line
+        }
       }
     }
   }
@@ -154,7 +156,7 @@ function main() {
   fs.mkdirSync(args.outDir, { recursive: true });
 
   const seenTrain = new Set<string>();
-  const rawTrain = readJsonlDir(args.trainDir);
+  const rawTrain = readJsonlDirs(args.trainDir);
   const { out: allTrain, droppedInvalid: trBad, droppedDup: trDup } = dedupeAndFormat(rawTrain, seenTrain);
 
   const shuffled = deterministicShuffle(allTrain, 1337);
@@ -163,7 +165,7 @@ function main() {
   const trainRows = shuffled.slice(valCount);
 
   const seenEval = new Set<string>();
-  const rawEval = args.evalDir ? readJsonlDir(args.evalDir) : [];
+  const rawEval = args.evalDir ? readJsonlDirs(args.evalDir) : [];
   const { out: evalUnseen, droppedInvalid: evBad, droppedDup: evDup } = dedupeAndFormat(rawEval, seenEval);
 
   // Guard: verify zero campaign overlap between train and eval_unseen
