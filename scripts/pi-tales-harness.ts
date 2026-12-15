@@ -1280,7 +1280,8 @@ export default function talesHarness(pi: ExtensionAPI): void {
         .replace(/[^a-z0-9_-]+/g, "-")
         .replace(/^-+|-+$/g, "")
         .slice(0, 40) || "shot";
-      const shotsDir = path.join(notesDir, bridge.notesSession, "screenshots");
+      const shotsBase = (process.env.TALES_NOTES_DIR || "").trim() || path.join(os.tmpdir(), "tales-screenshots");
+      const shotsDir = path.join(shotsBase, bridge.notesSession, "screenshots");
       fs.mkdirSync(shotsDir, { recursive: true });
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const outPath = path.join(shotsDir, `${stamp}-${slug}.png`);

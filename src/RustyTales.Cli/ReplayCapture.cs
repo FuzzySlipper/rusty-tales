@@ -189,11 +189,16 @@ internal sealed class ReplayBrowserCapture : IDisposable
                     ["expression"] = """
                         (() => {
                           if (document.readyState !== 'complete') return 'loading';
-                          const canvas = document.querySelector('canvas');
-                          const video = document.querySelector('video');
                           const textLen = (document.body?.innerText || '').trim().length;
-                          if ((canvas && canvas.width > 0 && canvas.height > 0) || (video && video.readyState >= 2)) {
-                            return textLen > 0 ? 'ready' : 'media';
+                          if (textLen === 0) return 'waiting';
+                          const videos = Array.from(document.querySelectorAll('video'));
+                          if (videos.length > 0) {
+                            const playing = videos.some(v => v.readyState >= 2 && v.videoWidth > 0 && v.currentTime > 0);
+                            return playing ? 'ready' : 'stream';
+                          }
+                          const canvas = document.querySelector('canvas');
+                          if (canvas && canvas.width > 0 && canvas.height > 0) {
+                            return 'ready';
                           }
                           return textLen > 20 ? 'dom' : 'waiting';
                         })()
@@ -203,8 +208,8 @@ internal sealed class ReplayBrowserCapture : IDisposable
                 string? status = eval?["result"]?["value"]?.GetValue<string>();
                 if (status == "ready")
                 {
-                    // Allow the initial WebRTC/canvas frame and DOM projection to paint cleanly.
-                    Thread.Sleep(500);
+                    // Allow one extra beat for the streamed video keyframe and DOM projection to settle.
+                    Thread.Sleep(700);
                     return null;
                 }
 
