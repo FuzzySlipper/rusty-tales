@@ -63,11 +63,12 @@ public static class AreaCombatProjector
         int originY,
         Facing facing,
         int width,
-        int height)
+        int height,
+        IReadOnlyDictionary<(int X, int Y), char>? tileOverrides = null)
     {
         if (AutoTiler.IsTopDownView(area) && rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? areaTilemap))
         {
-            return ProjectTilemapSlice(areaTilemap, originX, originY, width, height);
+            return ProjectTilemapSlice(areaTilemap, originX, originY, width, height, tileOverrides);
         }
 
         return ProjectDungeonArena(structuralMap, originX, originY, facing, width, height);
@@ -78,7 +79,8 @@ public static class AreaCombatProjector
         int originX,
         int originY,
         int width,
-        int height)
+        int height,
+        IReadOnlyDictionary<(int X, int Y), char>? tileOverrides = null)
     {
         int startX = source.Width >= width
             ? Math.Clamp(originX - (width / 2), 0, source.Width - width)
@@ -106,7 +108,18 @@ public static class AreaCombatProjector
                     int sx = startX + x;
                     if (sx >= 0 && sy >= 0 && sx < source.Width && sy < source.Height)
                     {
-                        ResolvedTile tile = srcLayer.At(sx, sy);
+                        ResolvedTile tile;
+                        if (tileOverrides is not null && tileOverrides.TryGetValue((sx, sy), out char ovGlyph))
+                        {
+                            tile = layerIndex == 0
+                                ? source.ResolveOverrideTile(ovGlyph)
+                                : new ResolvedTile(' ', -1, 0, null, Passable: true, Door: false);
+                        }
+                        else
+                        {
+                            tile = srcLayer.At(sx, sy);
+                        }
+
                         cells[x, y] = tile;
                         rowChars[x] = tile.Glyph;
                     }

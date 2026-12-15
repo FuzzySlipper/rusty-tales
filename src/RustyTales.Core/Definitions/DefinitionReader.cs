@@ -1462,11 +1462,12 @@ public static partial class DefinitionReader
                         && !trigger.TryGetProperty("close_cells", out _)
                         && !trigger.TryGetProperty("toggle_cells", out _)
                         && !trigger.TryGetProperty("set_walls", out _)
+                        && !trigger.TryGetProperty("set_tiles", out _)
                         && !trigger.TryGetProperty("set", out _)
                         && !trigger.TryGetProperty("event", out _)
                         && !trigger.TryGetProperty("text", out _))
                     {
-                        Error("area.trigger", path, "An area trigger needs at least one of \"open\", \"open_cells\", \"close_cells\", \"toggle_cells\", \"set_walls\", \"set\", \"event\", or \"text\".");
+                        Error("area.trigger", path, "An area trigger needs at least one of \"open\", \"open_cells\", \"close_cells\", \"toggle_cells\", \"set_walls\", \"set_tiles\", \"set\", \"event\", or \"text\".");
                     }
 
                     ti++;

@@ -70,7 +70,9 @@ public sealed record Scope(
     string? SpeakerRoamingParty = null,
     Func<string?, int>? SpeakerAttitude = null,
     Func<string, string?, bool>? TopicAsked = null,
-    Func<string, bool>? TopicKnown = null);
+    Func<string, bool>? TopicKnown = null,
+    Func<int, int, string?, (char Glyph, string Name)?>? TileAt = null,
+    Func<string, int, (char Glyph, string Name)?>? TileAtDir = null);
 
 /// <summary>
 /// Evaluates checked expressions against creatures. Dice need a
@@ -1154,6 +1156,29 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 Func<string, bool> lookup = scope.TopicKnown
                     ?? throw new ExpressionException("topic_known() needs a running campaign, but no known-topic lookup was given.", call.Column);
                 return Value.Of(lookup(Evaluate(call.Arguments[0]).Text));
+            }
+
+            if (call.Function is "tile_at" or "tile_name_at")
+            {
+                Func<int, int, string?, (char Glyph, string Name)?> lookup = scope.TileAt
+                    ?? throw new ExpressionException($"{call.Function}() needs a running campaign, but no tile lookup was given.", call.Column);
+                int x = (int)decimal.Truncate(Evaluate(call.Arguments[0]).Number);
+                int y = (int)decimal.Truncate(Evaluate(call.Arguments[1]).Number);
+                string? areaId = call.Arguments.Count == 3 ? Evaluate(call.Arguments[2]).Text : null;
+                (char Glyph, string Name)? found = lookup(x, y, areaId);
+                return Value.Of(found is null ? "" : call.Function == "tile_at" ? found.Value.Glyph.ToString() : found.Value.Name);
+            }
+
+            if (call.Function is "tile_at_dir" or "tile_name_at_dir")
+            {
+                Func<string, int, (char Glyph, string Name)?> lookup = scope.TileAtDir
+                    ?? throw new ExpressionException($"{call.Function}() needs a running campaign, but no directional tile lookup was given.", call.Column);
+                string dir = Evaluate(call.Arguments[0]).Text;
+                int dist = call.Arguments.Count == 2
+                    ? Math.Max(0, (int)decimal.Truncate(Evaluate(call.Arguments[1]).Number))
+                    : string.Equals(dir.Trim(), "here", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
+                (char Glyph, string Name)? found = lookup(dir, dist);
+                return Value.Of(found is null ? "" : call.Function == "tile_at_dir" ? found.Value.Glyph.ToString() : found.Value.Name);
             }
 
             if (call.Function == "spell_slots")

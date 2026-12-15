@@ -206,6 +206,56 @@ public sealed class ResolvedTilemap : IGridTopology
     /// <summary>True when either the tileset has a glyph-level <c>passable_when</c> or this area has per-cell <c>passable_when</c> overrides.</summary>
     public bool HasConditionalPassability => Tileset.HasConditionalPassability || CellPassableWhenPaths.Count > 0;
 
+    /// <summary>Resolves a tileset glyph token (single-character glyph or case-insensitive tile name).</summary>
+    public bool TryFindGlyph(string token, out TileGlyph? glyph)
+    {
+        glyph = null;
+        if (string.IsNullOrEmpty(token))
+        {
+            return false;
+        }
+
+        if (token.Length == 1 && Tileset.Tiles.TryGetValue(token[0], out TileGlyph? exact))
+        {
+            glyph = exact;
+            return true;
+        }
+
+        foreach (TileGlyph candidate in Tileset.Tiles.Values)
+        {
+            if (string.Equals(candidate.Name, token.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                glyph = candidate;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Builds a <see cref="ResolvedTile"/> for a runtime-mutated cell displaying <paramref name="glyphChar"/>.</summary>
+    public ResolvedTile ResolveOverrideTile(char glyphChar)
+    {
+        if (!Tileset.Tiles.TryGetValue(glyphChar, out TileGlyph? glyph))
+        {
+            return new ResolvedTile(glyphChar, -1, 0, null, Passable: true, Door: false);
+        }
+
+        int frame = glyph.Tile
+            ?? (glyph.Variants.Count > 0 ? glyph.Variants[0] : (int?)null)
+            ?? glyph.Autotile?.BaseFrame
+            ?? 0;
+        return new ResolvedTile(
+            glyph.Glyph,
+            frame,
+            0,
+            glyph.Autotile?.Mode,
+            glyph.Passable,
+            glyph.Door,
+            glyph.MoveCost,
+            glyph.BlocksSight);
+    }
+
     /// <summary>Whether moving in <paramref name="moveDirection"/> is allowed to enter cell (<paramref name="x"/>, <paramref name="y"/>).</summary>
     public bool AllowsEntry(int x, int y, Facing moveDirection)
     {

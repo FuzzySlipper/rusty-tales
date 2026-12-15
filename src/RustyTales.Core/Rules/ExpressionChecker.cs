@@ -686,6 +686,49 @@ internal sealed class ExpressionChecker(
             return ExprType.Boolean;
         }
 
+        if (function.Name is "tile_at" or "tile_name_at")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException($"{function.Name}() reads tilemap cells, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count is not (2 or 3))
+            {
+                throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            Expect(Check(call.Arguments[0]), ExprType.Number, call.Arguments[0].Column, $"{function.Name}()");
+            Expect(Check(call.Arguments[1]), ExprType.Number, call.Arguments[1].Column, $"{function.Name}()");
+            if (call.Arguments.Count == 3)
+            {
+                Expect(Check(call.Arguments[2]), ExprType.Text, call.Arguments[2].Column, $"{function.Name}()");
+            }
+
+            return ExprType.Text;
+        }
+
+        if (function.Name is "tile_at_dir" or "tile_name_at_dir")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException($"{function.Name}() reads tilemap cells, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count is not (1 or 2))
+            {
+                throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            Expect(Check(call.Arguments[0]), ExprType.Text, call.Arguments[0].Column, $"{function.Name}()");
+            if (call.Arguments.Count == 2)
+            {
+                Expect(Check(call.Arguments[1]), ExprType.Number, call.Arguments[1].Column, $"{function.Name}()");
+            }
+
+            return ExprType.Text;
+        }
+
         if (function.Name == "spell_slots" && !roots.HasFlag(Roots.Self))
         {
             throw new ExpressionException("spell_slots() reads self's classes, but this field can't read self.", call.Column);

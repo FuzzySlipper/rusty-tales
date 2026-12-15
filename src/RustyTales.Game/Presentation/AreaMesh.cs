@@ -227,8 +227,9 @@ public static class AreaMesh
         IReadOnlySet<(int X, int Y)>? closedCells = null,
         IReadOnlyDictionary<char, int>? frameOverrides = null,
         IReadOnlySet<(int X, int Y)>? pitCells = null,
-        IReadOnlySet<(int X, int Y)>? hiddenRoofCells = null) =>
-        TilemapRegion(tilemap, sheetAsset, sheetSize, 0, 0, tilemap.Width, tilemap.Height, openedCells, closedCells, frameOverrides, pitCells, hiddenRoofCells);
+        IReadOnlySet<(int X, int Y)>? hiddenRoofCells = null,
+        IReadOnlyDictionary<(int X, int Y), char>? tileOverrides = null) =>
+        TilemapRegion(tilemap, sheetAsset, sheetSize, 0, 0, tilemap.Width, tilemap.Height, openedCells, closedCells, frameOverrides, pitCells, hiddenRoofCells, tileOverrides);
 
     /// <summary>
     /// Builds flat ground/overlay quads for the tilemap sub-rectangle <c>[minX, maxX) × [minY, maxY)</c>,
@@ -246,7 +247,8 @@ public static class AreaMesh
         IReadOnlySet<(int X, int Y)>? closedCells = null,
         IReadOnlyDictionary<char, int>? frameOverrides = null,
         IReadOnlySet<(int X, int Y)>? pitCells = null,
-        IReadOnlySet<(int X, int Y)>? hiddenRoofCells = null)
+        IReadOnlySet<(int X, int Y)>? hiddenRoofCells = null,
+        IReadOnlyDictionary<(int X, int Y), char>? tileOverrides = null)
     {
         int x0 = Math.Clamp(minX, 0, tilemap.Width);
         int x1 = Math.Clamp(maxX, x0, tilemap.Width);
@@ -312,7 +314,21 @@ public static class AreaMesh
                         continue;
                     }
 
-                    ResolvedTile resolved = layer.At(x, z);
+                    ResolvedTile resolved;
+                    if (!isRoofLayer && tileOverrides is { Count: > 0 } && tileOverrides.TryGetValue((x, z), out char ovGlyph))
+                    {
+                        if (layerIndex > 0)
+                        {
+                            continue;
+                        }
+
+                        resolved = tilemap.ResolveOverrideTile(ovGlyph);
+                    }
+                    else
+                    {
+                        resolved = layer.At(x, z);
+                    }
+
                     int frame = resolved.Frame;
                     if (frame < 0)
                     {

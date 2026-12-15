@@ -42,6 +42,17 @@ public sealed class FeaturesDomain : ITalesDomain
         new("closed_edge", new EnumKind(EdgeNames.Names), false, "Optional non-open edge state used when toggle closes an open edge (defaults to \"wall\")."),
     ]);
 
+    /// <summary>Shared object schema for mutating one tilemap cell at runtime (by [x, y] or party-relative direction).</summary>
+    public static ObjectKind TileRewriteFieldKind { get; } = new(
+    [
+        new("at", new ListKind(new IntegerKind(), 2), false, "Explicit target cell [x, y]. Mutually exclusive with direction."),
+        new("direction", new EnumKind(["north", "east", "south", "west", "facing", "back", "left", "right", "here"]), false, "Optional direction relative to the party's current cell (for example \"north\", \"facing\", or \"here\")."),
+        new("distance", new IntegerKind(), false, "Optional step distance along direction (whole number >= 0; defaults to 1, or 0 for \"here\")."),
+        new("area", new ReferenceKind("area"), false, "Optional target area (defaults to the current area or enclosing set_tiles event area)."),
+        new("tile", new TextKind(), false, "Target tileset glyph (1-character string) or tile name (case-insensitive). Required unless clear is true."),
+        new("clear", new BooleanKind(), false, "If true, clears any runtime tile override on this cell and restores its original authored tilemap cell."),
+    ]);
+
     /// <summary>The open event kind: unlocks and opens a named door in the current area.</summary>
     public static DefinitionType OpenEvent { get; } = new(
         "open",
@@ -74,10 +85,27 @@ public sealed class FeaturesDomain : ITalesDomain
         ],
         """{ "type": "event", "id": "clear_rubble", "kind": "set_walls", "edges": [{ "id": "rubble_wall", "edge": "open" }], "text": "The rubble collapses into a clear passage." }""");
 
+    /// <summary>The set_tiles event kind: mutates tilemap cells at runtime (glyph, passability, sight blocking, on_step, rendering, and saves).</summary>
+    public static DefinitionType SetTilesEvent { get; } = new(
+        "set_tiles",
+        "Mutates one or more tilemap cells at runtime (by explicit [x, y] or direction relative to the party), updating passability, sight blocking, on_step effects, terrainMap, combat projection, and rendering, and persisting across saves.",
+        [
+            new("area", new ReferenceKind("area"), false, "Target area (defaults to the party's current area)."),
+            new("tiles", new ListKind(TileRewriteFieldKind), true, "List of tilemap cells to replace or restore."),
+            new("set", new MapKind(new ReferenceKind("variable"), new ExpressionKind(null, Roots.Campaign | Roots.Area)), false, "Optional campaign or area variables to set alongside the tile mutation."),
+            new("text", new TextKind(), false, "Optional narration emitted when the mutation runs."),
+            EventTypes.Next,
+            EventTypes.Picture,
+            EventTypes.Sound,
+            EventTypes.Music,
+        ],
+        """{ "type": "event", "id": "room_trigger", "kind": "set_tiles", "tiles": [{ "at": [4, 2], "tile": "." }, { "at": [4, 3], "tile": "L" }], "text": "The floor shifts beneath your feet." }""");
+
     public void Register(DomainRegistration domain)
     {
         domain.Kind(new DefinitionKind("event", OpenEvent, OpenByEvent));
         domain.Kind(new DefinitionKind("event", SetWallsEvent, RunSetWalls));
+        domain.Kind(new DefinitionKind("event", SetTilesEvent, RunSetTiles));
         domain.StateSection(Section);
         domain.SetCheck("area.features", FeatureChecks.Check);
         domain.SetCheck("event.set_walls", CheckSetWalls);
@@ -89,6 +117,35 @@ public sealed class FeaturesDomain : ITalesDomain
         domain.Fact("search", "A search of one wall for a secret door, and whether it was found.");
         domain.Fact("door", "A door opened, or an attempt to open, pick or force one that failed.");
         domain.Fact("walls_changed", "Map edges or cells rewritten at runtime by set_walls.");
+        domain.Fact("tiles_changed", "Tilemap cells mutated at runtime by set_tiles.");
+    }
+
+    private static IDefinition? RunSetTiles(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition rewrite = (Definition)evt;
+        Definition area = rewrite.Json.TryGetProperty("area", out _)
+            ? campaign.Rules.Reference(rewrite, "$.area")
+            : campaign.Campaign.Area;
+
+        int tilesChanged = campaign.Runner.Puzzles.ApplyTileRewrites(area, rewrite.Json.GetProperty("tiles"), rewrite, "$.tiles");
+        if (rewrite.Json.TryGetProperty("set", out JsonElement setMap))
+        {
+            foreach (JsonProperty entry in setMap.EnumerateObject())
+            {
+                Definition variable = campaign.Rules.Reference(rewrite, $"$.set.{entry.Name}");
+                Value value = campaign.Runner.Evaluate(rewrite, $"$.set.{entry.Name}", context.Dice, area);
+                campaign.Runner.SetVariable(variable, value, campaign.FactSink);
+            }
+        }
+
+        if (rewrite.Json.TryGetProperty("text", out JsonElement textEl) && !string.IsNullOrWhiteSpace(textEl.GetString()))
+        {
+            campaign.FactSink.Add(new TextFact(textEl.GetString()!));
+        }
+
+        campaign.FactSink.Add(new TilesChangedFact(area.QualifiedId, tilesChanged));
+        return campaign.Next(rewrite, "$.next");
     }
 
     private static IDefinition? OpenByEvent(DomainContext context, IDefinition evt)
@@ -424,6 +481,9 @@ public sealed class FeatureState
     /// <summary>Passable cells closed by reversible floor triggers, as "module:area@x,y".</summary>
     public HashSet<string> ClosedCells { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Runtime tilemap cell glyph overrides applied by <c>set_tile</c>/<c>set_tiles</c>, as "module:area@x,y" -> glyph.</summary>
+    public Dictionary<string, char> TileOverrides { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Cells the party has seen, for fog of war, as "module:area@x,y".</summary>
     public HashSet<string> ExploredCells { get; } = new(StringComparer.Ordinal);
 
@@ -502,7 +562,7 @@ public sealed class FeatureState
 public sealed class FeaturesSection : StateSection<FeatureState>
 {
     private static readonly string[] Fields =
-        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "object_states", "tile_conditions", "actor_conditions", "actor_taken_items", "pressed_triggers", "opened_cells", "closed_cells", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
+        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "object_states", "tile_conditions", "actor_conditions", "actor_taken_items", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
 
     public override string Id => "features";
 
@@ -526,6 +586,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         WriteKeys(writer, "pressed_triggers", state.PressedTriggers);
         WriteKeys(writer, "opened_cells", state.OpenedCells);
         WriteKeys(writer, "closed_cells", state.ClosedCells);
+        WriteTileOverrides(writer, state.TileOverrides);
         WriteKeys(writer, "explored_cells", state.ExploredCells);
         if (state.FloorItems.Count > 0)
         {
@@ -624,12 +685,64 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         ReadKeys(json, "pressed_triggers", rules, state.PressedTriggers, context);
         ReadKeys(json, "opened_cells", rules, state.OpenedCells, context);
         ReadKeys(json, "closed_cells", rules, state.ClosedCells, context);
+        ReadTileOverrides(json, state.TileOverrides, rules, context);
         ReadKeys(json, "explored_cells", rules, state.ExploredCells, context);
         ReadFloorItems(json, state.FloorItems, rules, context);
         ReadLightingOverride(json, state, context);
         ReadVisionEffects(json, state, context);
         ReadRemoteView(json, state, rules, context);
         return state;
+    }
+
+    private static void WriteTileOverrides(Utf8JsonWriter writer, Dictionary<string, char> overrides)
+    {
+        if (overrides.Count == 0)
+        {
+            return;
+        }
+
+        writer.WriteStartObject("tile_overrides");
+        foreach ((string key, char glyph) in overrides.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+        {
+            writer.WriteString(key, glyph.ToString());
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void ReadTileOverrides(JsonElement json, Dictionary<string, char> overrides, RuleSet rules, StateReadContext context)
+    {
+        if (!json.TryGetProperty("tile_overrides", out JsonElement element) || element.ValueKind == JsonValueKind.Null)
+        {
+            return;
+        }
+
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            context.Dropped("$.tile_overrides", "tile_overrides must be an object.");
+            return;
+        }
+
+        foreach (JsonProperty entry in element.EnumerateObject())
+        {
+            string? val = entry.Value.ValueKind == JsonValueKind.String ? entry.Value.GetString() : null;
+            if (string.IsNullOrEmpty(val) || val.Length != 1)
+            {
+                context.Dropped($"$.tile_overrides.{entry.Name}", "Tile override must be a single-character glyph.");
+                continue;
+            }
+
+            int at = entry.Name.IndexOf('@');
+            if (at <= 0 || rules.Find(DefinitionTypes.Area, entry.Name[..at], out _) is not Definition area
+                || !rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap)
+                || !tilemap.Tileset.Tiles.ContainsKey(val[0]))
+            {
+                context.Dropped($"$.tile_overrides.{entry.Name}", $"Tile override '{entry.Name}' -> '{val}' does not match a loaded area tileset glyph.");
+                continue;
+            }
+
+            overrides[entry.Name] = val[0];
+        }
     }
 
     private static void ReadLightingOverride(JsonElement json, FeatureState state, StateReadContext context)
@@ -1380,6 +1493,18 @@ public sealed record WallsChangedFact(string AreaId, int EdgesChanged, int Cells
             ? "The walls remain unchanged."
             : $"The stonework shifts ({string.Join(" and ", parts)} changed).";
     }
+}
+
+/// <summary>Tilemap cells mutated at runtime by <c>set_tiles</c>.</summary>
+public sealed record TilesChangedFact(string AreaId, int CellsChanged) : PlayFact
+{
+    public override string Kind => "tiles_changed";
+
+    public override string Describe() => CellsChanged == 0
+        ? "The terrain remains unchanged."
+        : CellsChanged == 1
+            ? "The terrain shifts (1 tile changed)."
+            : $"The terrain shifts ({CellsChanged} tiles changed).";
 }
 
 /// <summary>The media an event brings: a picture shown, a sound played once, music that loops from now on.</summary>

@@ -655,7 +655,7 @@ public sealed class Lighting(CampaignRunner runner)
                     continue;
                 }
 
-                TileGlyph? top = TopTileGlyphAt(tilemap, x, y);
+                TileGlyph? top = TopTileGlyphAt(State.Area, tilemap, x, y);
                 if (top is not null)
                 {
                     seen.TryAdd(top.Glyph, top);
@@ -910,6 +910,17 @@ public sealed class Lighting(CampaignRunner runner)
         return '*';
     }
 
+    internal TileGlyph? TopTileGlyphAt(Definition area, ResolvedTilemap tilemap, int x, int y)
+    {
+        if (State.TryGetTileOverride(area, x, y, out char overrideGlyph)
+            && tilemap.Tileset.Tiles.TryGetValue(overrideGlyph, out TileGlyph? mutated))
+        {
+            return mutated;
+        }
+
+        return TopTileGlyphAt(tilemap, x, y);
+    }
+
     internal static TileGlyph? TopTileGlyphAt(ResolvedTilemap tilemap, int x, int y)
     {
         for (int i = tilemap.Layers.Count - 1; i >= 0; i--)
@@ -1024,6 +1035,13 @@ public sealed class Lighting(CampaignRunner runner)
     internal bool DoesCellBlockSight(Definition area, ResolvedTilemap? tilemap, int x, int y)
     {
         string cellKey = State.CellKey(area, x, y);
+        if (tilemap is not null
+            && State.TileOverrides.TryGetValue(cellKey, out char overrideGlyph)
+            && tilemap.Tileset.Tiles.TryGetValue(overrideGlyph, out TileGlyph? mutatedGlyph))
+        {
+            return mutatedGlyph.BlocksSight;
+        }
+
         if (State.OpenedCells.Contains(cellKey))
         {
             return false;

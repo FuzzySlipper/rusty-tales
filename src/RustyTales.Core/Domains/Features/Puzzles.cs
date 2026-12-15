@@ -600,7 +600,7 @@ public sealed class Puzzles(CampaignRunner runner)
     {
         bool hasRelease = trigger.TryGetProperty("on_release", out JsonElement onRelease);
         bool releaseHandledDoor = hasRelease && onRelease.TryGetProperty("close", out _);
-        bool releaseHandledCells = hasRelease && (onRelease.TryGetProperty("open_cells", out _) || onRelease.TryGetProperty("close_cells", out _) || onRelease.TryGetProperty("toggle_cells", out _) || onRelease.TryGetProperty("set_walls", out _));
+        bool releaseHandledCells = hasRelease && (onRelease.TryGetProperty("open_cells", out _) || onRelease.TryGetProperty("close_cells", out _) || onRelease.TryGetProperty("toggle_cells", out _) || onRelease.TryGetProperty("set_walls", out _) || onRelease.TryGetProperty("set_tiles", out _));
 
         if (hasRelease && onRelease.TryGetProperty("text", out JsonElement textEl))
         {
@@ -797,12 +797,155 @@ public sealed class Puzzles(CampaignRunner runner)
         return null;
     }
 
+    internal int ApplyTileRewrites(Definition defaultArea, JsonElement tilesEl, Definition owner, string listPath)
+    {
+        int changed = 0;
+        int idx = 0;
+        foreach (JsonElement entry in tilesEl.EnumerateArray())
+        {
+            string path = $"{listPath}[{idx}]";
+            idx++;
+            Definition area = entry.TryGetProperty("area", out _)
+                ? Rules.Reference(owner, $"{path}.area")
+                : defaultArea;
+            int? atX = null;
+            int? atY = null;
+            if (entry.TryGetProperty("at", out JsonElement atEl) && atEl.ValueKind == JsonValueKind.Array && atEl.GetArrayLength() >= 2)
+            {
+                atX = atEl[0].GetInt32();
+                atY = atEl[1].GetInt32();
+            }
+
+            string? direction = entry.TryGetProperty("direction", out JsonElement dirEl) && dirEl.ValueKind == JsonValueKind.String
+                ? dirEl.GetString()
+                : null;
+            int distance = entry.TryGetProperty("distance", out JsonElement distEl) && distEl.TryGetInt32(out int dv)
+                ? Math.Max(0, dv)
+                : string.Equals(direction, "here", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
+            string? tileToken = entry.TryGetProperty("tile", out JsonElement tileEl) && tileEl.ValueKind == JsonValueKind.String
+                ? tileEl.GetString()
+                : null;
+            bool clear = entry.TryGetProperty("clear", out JsonElement clearEl) && clearEl.ValueKind == JsonValueKind.True;
+            if (ApplyTileRewrite(area, atX, atY, direction, distance, tileToken, clear))
+            {
+                changed++;
+            }
+        }
+
+        return changed;
+    }
+
+    internal bool ApplyTileRewrite(Definition area, int? atX, int? atY, string? direction, int distance, string? tileToken, bool clear)
+    {
+        if (!Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))
+        {
+            return false;
+        }
+
+        int x;
+        int y;
+        if (atX is int ex && atY is int ey)
+        {
+            x = ex;
+            y = ey;
+        }
+        else if (!string.IsNullOrWhiteSpace(direction))
+        {
+            (x, y) = ResolveDirectionalCell(area, tilemap, direction!, distance);
+        }
+        else
+        {
+            x = State.X;
+            y = State.Y;
+        }
+
+        bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
+        if (wrap)
+        {
+            x = ((x % tilemap.Width) + tilemap.Width) % tilemap.Width;
+            y = ((y % tilemap.Height) + tilemap.Height) % tilemap.Height;
+        }
+        else if (x < 0 || y < 0 || x >= tilemap.Width || y >= tilemap.Height)
+        {
+            return false;
+        }
+
+        string cellKey = State.CellKey(area, x, y);
+        if (clear || tileToken is null)
+        {
+            State.OpenedCells.Remove(cellKey);
+            State.ClosedCells.Remove(cellKey);
+            return State.TileOverrides.Remove(cellKey);
+        }
+
+        if (!tilemap.TryFindGlyph(tileToken, out TileGlyph? resolved) || resolved is null)
+        {
+            return false;
+        }
+
+        State.OpenedCells.Remove(cellKey);
+        State.ClosedCells.Remove(cellKey);
+        State.TileOverrides[cellKey] = resolved.Glyph;
+        return true;
+    }
+
+    internal (int X, int Y) ResolveDirectionalCell(Definition area, ResolvedTilemap tilemap, string direction, int distance)
+    {
+        int x = State.X;
+        int y = State.Y;
+        string lower = direction.Trim().ToLowerInvariant();
+        if (lower == "here" || distance <= 0)
+        {
+            return (x, y);
+        }
+
+        Facing? resolvedFacing = lower switch
+        {
+            "north" => Facing.North,
+            "east" => Facing.East,
+            "south" => Facing.South,
+            "west" => Facing.West,
+            "facing" or "forward" => State.Facing,
+            "back" or "behind" => Facings.Opposite(State.Facing),
+            "left" => Facings.Turn(State.Facing, -1),
+            "right" => Facings.Turn(State.Facing, 1),
+            _ => null,
+        };
+        if (resolvedFacing is not Facing dir)
+        {
+            return (x, y);
+        }
+
+        (int dx, int dy) = dir switch
+        {
+            Facing.North => (0, -1),
+            Facing.East => (1, 0),
+            Facing.South => (0, 1),
+            _ => (-1, 0),
+        };
+        x += dx * distance;
+        y += dy * distance;
+        bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
+        if (wrap)
+        {
+            x = ((x % tilemap.Width) + tilemap.Width) % tilemap.Width;
+            y = ((y % tilemap.Height) + tilemap.Height) % tilemap.Height;
+        }
+
+        return (x, y);
+    }
+
     internal int ApplyTriggerCellChanges(Definition area, JsonElement container)
     {
         int cellsChanged = 0;
         if (container.TryGetProperty("set_walls", out JsonElement setWalls))
         {
             ApplyEdgeRewrites(area, setWalls, area, "$.set_walls");
+        }
+
+        if (container.TryGetProperty("set_tiles", out JsonElement setTiles))
+        {
+            cellsChanged += ApplyTileRewrites(area, setTiles, area, "$.set_tiles");
         }
 
         if (container.TryGetProperty("open_cells", out JsonElement openCells))

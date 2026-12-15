@@ -145,6 +145,64 @@ public sealed class CampaignState
 
     public HashSet<string> ClosedCells => Features.ClosedCells;
 
+    /// <summary>Runtime tilemap cell overrides applied by <c>set_tile</c>/<c>set_tiles</c>, as "module:area@x,y" -> glyph.</summary>
+    public Dictionary<string, char> TileOverrides => Features.TileOverrides;
+
+    /// <summary>Whether <see cref="TileOverrides"/> has any entries for <paramref name="area"/>.</summary>
+    public bool HasTileOverridesIn(Definition area)
+    {
+        if (TileOverrides.Count == 0)
+        {
+            return false;
+        }
+
+        string prefix = $"{area.QualifiedId}@";
+        return TileOverrides.Keys.Any(key => key.StartsWith(prefix, StringComparison.Ordinal));
+    }
+
+    /// <summary>Returns the runtime tile override glyph at (<paramref name="x"/>, <paramref name="y"/>) in <paramref name="area"/>, if any.</summary>
+    public bool TryGetTileOverride(Definition area, int x, int y, out char glyph)
+    {
+        if (TileOverrides.Count == 0)
+        {
+            glyph = default;
+            return false;
+        }
+
+        return TileOverrides.TryGetValue(CellKey(area, x, y), out glyph);
+    }
+
+    /// <summary>Collects all runtime tile overrides for <paramref name="area"/> keyed by cell coordinate, or <see langword="null"/> if none.</summary>
+    public Dictionary<(int X, int Y), char>? TileOverridesIn(Definition area)
+    {
+        if (TileOverrides.Count == 0)
+        {
+            return null;
+        }
+
+        string prefix = $"{area.QualifiedId}@";
+        Dictionary<(int X, int Y), char>? result = null;
+        foreach ((string key, char glyph) in TileOverrides)
+        {
+            if (!key.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            ReadOnlySpan<char> rest = key.AsSpan(prefix.Length);
+            int comma = rest.IndexOf(',');
+            if (comma > 0
+                && int.TryParse(rest[..comma], out int cx)
+                && int.TryParse(rest[(comma + 1)..], out int cy))
+            {
+                result ??= [];
+                result[(cx, cy)] = glyph;
+            }
+        }
+
+        return result;
+    }
+
     /// <summary>Runtime edge-wall rewrites applied by <c>set_walls</c>, as "module:area|x,y,facing" -> <see cref="Edge"/>.</summary>
     public Dictionary<string, Edge> EdgeOverrides => Features.EdgeOverrides;
 

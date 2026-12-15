@@ -1667,6 +1667,11 @@ public sealed class AreaObjects(CampaignRunner runner)
             runner.Puzzles.ApplyEdgeRewrites(State.Area, setWalls, State.Area, $"{path}.set_walls");
         }
 
+        if (container.TryGetProperty("set_tiles", out JsonElement setTiles))
+        {
+            runner.Puzzles.ApplyTileRewrites(State.Area, setTiles, State.Area, $"{path}.set_tiles");
+        }
+
         if (container.TryGetProperty("give", out _))
         {
             Definition item = Rules.Reference(State.Area, $"{path}.give");

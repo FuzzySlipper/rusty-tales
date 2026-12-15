@@ -579,6 +579,32 @@ public sealed class SceneOperations(CampaignRunner runner)
                     runner.Asking.UnlockTopic(operation.GetProperty("topic").GetString()!);
                     break;
                 }
+                case "set_tile":
+                {
+                    Definition targetArea = operation.TryGetProperty("area", out _)
+                        ? Rules.Reference(owner, $"{path}.area")
+                        : State.Area;
+                    int? atX = null;
+                    int? atY = null;
+                    if (operation.TryGetProperty("at", out JsonElement atEl) && atEl.ValueKind == JsonValueKind.Array && atEl.GetArrayLength() >= 2)
+                    {
+                        atX = atEl[0].GetInt32();
+                        atY = atEl[1].GetInt32();
+                    }
+
+                    string? direction = operation.TryGetProperty("direction", out JsonElement dirEl) && dirEl.ValueKind == JsonValueKind.String
+                        ? dirEl.GetString()
+                        : null;
+                    int distance = operation.TryGetProperty("distance", out JsonElement distEl) && distEl.TryGetInt32(out int dv)
+                        ? Math.Max(0, dv)
+                        : string.Equals(direction, "here", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
+                    string? tileToken = operation.TryGetProperty("tile", out JsonElement tileEl) && tileEl.ValueKind == JsonValueKind.String
+                        ? tileEl.GetString()
+                        : null;
+                    bool clear = operation.TryGetProperty("clear", out JsonElement clearEl) && clearEl.ValueKind == JsonValueKind.True;
+                    runner.Puzzles.ApplyTileRewrite(targetArea, atX, atY, direction, distance, tileToken, clear);
+                    break;
+                }
                 case "set_lighting":
                 {
                     bool clear = operation.TryGetProperty("clear", out JsonElement clearEl) && clearEl.GetBoolean();
@@ -931,7 +957,51 @@ public sealed class SceneOperations(CampaignRunner runner)
             SpeakerRoamingParty: State.Ask.ActiveRoamingPartyId ?? "",
             SpeakerAttitude: id => runner.Asking.SpeakerAttitude(id),
             TopicAsked: (topic, id) => runner.Asking.HasAskedTopic(topic, id),
-            TopicKnown: topic => runner.Asking.IsTopicKnown(topic));
+            TopicKnown: topic => runner.Asking.IsTopicKnown(topic),
+            TileAt: (x, y, areaFilter) => ResolveTileInfo(activeArea, x, y, areaFilter),
+            TileAtDir: (dir, dist) => ResolveTileInfoDir(activeArea, dir, dist));
+    }
+
+    private (char Glyph, string Name)? ResolveTileInfo(Definition defaultArea, int x, int y, string? areaFilter)
+    {
+        Definition? targetArea = string.IsNullOrWhiteSpace(areaFilter)
+            ? defaultArea
+            : Rules.Find(DefinitionTypes.Area, areaFilter, out _);
+        if (targetArea is null || !Rules.AreaTilemaps.TryGetValue(targetArea, out ResolvedTilemap? tilemap))
+        {
+            return null;
+        }
+
+        bool wrap = targetArea.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
+        if (wrap)
+        {
+            x = ((x % tilemap.Width) + tilemap.Width) % tilemap.Width;
+            y = ((y % tilemap.Height) + tilemap.Height) % tilemap.Height;
+        }
+        else if (x < 0 || y < 0 || x >= tilemap.Width || y >= tilemap.Height)
+        {
+            return null;
+        }
+
+        TileGlyph? glyph = runner.Lighting.TopTileGlyphAt(targetArea, tilemap, x, y);
+        return glyph is null ? null : (glyph.Glyph, glyph.Name);
+    }
+
+    private (char Glyph, string Name)? ResolveTileInfoDir(Definition activeArea, string direction, int distance)
+    {
+        if (!Rules.AreaTilemaps.TryGetValue(activeArea, out ResolvedTilemap? tilemap))
+        {
+            return null;
+        }
+
+        (int x, int y) = runner.Puzzles.ResolveDirectionalCell(activeArea, tilemap, direction, distance);
+        if (x < 0 || y < 0 || x >= tilemap.Width || y >= tilemap.Height)
+        {
+            return null;
+        }
+
+        TileGlyph? glyph = runner.Lighting.TopTileGlyphAt(activeArea, tilemap, x, y);
+        return glyph is null ? null : (glyph.Glyph, glyph.Name);
     }
 
     /// <summary>

@@ -206,7 +206,7 @@ public sealed class Fights(CampaignRunner runner)
 
         int width = fieldEl.GetProperty("width").GetInt32();
         int height = fieldEl.GetProperty("height").GetInt32();
-        return AreaCombatProjector.Project(Rules, area, StructuralMap(area), origin.X, origin.Y, origin.Facing, width, height);
+        return AreaCombatProjector.Project(Rules, area, StructuralMap(area), origin.X, origin.Y, origin.Facing, width, height, State.TileOverridesIn(area));
     }
 
     /// <summary>Returns an area's structural map: discovered secrets become doorways while opened doors remain doorways.</summary>
@@ -342,7 +342,8 @@ public sealed class Fights(CampaignRunner runner)
                 origin.Y,
                 origin.Facing,
                 fieldEl.GetProperty("width").GetInt32(),
-                fieldEl.GetProperty("height").GetInt32())
+                fieldEl.GetProperty("height").GetInt32(),
+                State.TileOverridesIn(State.Area))
             : null;
         _combatDice = combatDice;
         _combat = CombatRunner.Create(Rules, combat, sides, combatDice, encounter, setup, projected);

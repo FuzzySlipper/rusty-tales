@@ -2113,6 +2113,26 @@ public static class ModuleGraphBuilder
         GraphTilemap? tilemap = rules.AreaTilemaps.TryGetValue(areaDef, out ResolvedTilemap? resolvedTm)
             ? BuildGraphTilemap(resolvedTm)
             : null;
+        if (!areaDef.Json.TryGetProperty("map", out _) && resolvedTm is not null)
+        {
+            HashSet<(int X, int Y)> triggerOpened = CollectTriggerOpenableTilemapCells(rules, areaDef, resolvedTm, eventsById);
+            if (triggerOpened.Count > 0)
+            {
+                bool wrap = areaDef.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
+                (bool openN, bool openE, bool openS, bool openW) = AutoTiler.ExitBordersOf(areaDef);
+                map = AreaMap.FromPassabilityLive(
+                    resolvedTm.Width,
+                    resolvedTm.Height,
+                    (x, y) => triggerOpened.Contains((x, y)) || resolvedTm.IsPassable(x, y),
+                    resolvedTm.HasDoorTile,
+                    wrap,
+                    openN,
+                    openE,
+                    openS,
+                    openW,
+                    resolvedTm.HasDirectionalPassability ? resolvedTm.DirectionalEdge : null);
+            }
+        }
         string? wallSet = TryRef(rules, areaDef, "$.wall_set")?.QualifiedId;
 
         List<EntryInfo> entries = [];
@@ -2627,6 +2647,118 @@ public static class ModuleGraphBuilder
         return (sceneId, nodeName);
     }
 
+    private static HashSet<(int X, int Y)> CollectTriggerOpenableTilemapCells(
+        RuleSet rules,
+        Definition areaDef,
+        ResolvedTilemap tilemap,
+        Dictionary<string, Definition> eventsById)
+    {
+        HashSet<(int X, int Y)> opened = [];
+
+        void CollectFromTileList(JsonElement tilesEl, Definition owner, string listPath, bool defaultMatchesArea)
+        {
+            int idx = 0;
+            foreach (JsonElement entry in tilesEl.EnumerateArray())
+            {
+                string path = $"{listPath}[{idx}]";
+                idx++;
+                bool matchesArea = entry.TryGetProperty("area", out _)
+                    ? TryRef(rules, owner, $"{path}.area") == areaDef
+                    : defaultMatchesArea;
+                if (!matchesArea)
+                {
+                    continue;
+                }
+
+                if (entry.TryGetProperty("at", out JsonElement atEl) && atEl.ValueKind == JsonValueKind.Array && atEl.GetArrayLength() >= 2
+                    && entry.TryGetProperty("tile", out JsonElement tileEl) && tileEl.ValueKind == JsonValueKind.String
+                    && tilemap.TryFindGlyph(tileEl.GetString()!, out TileGlyph? glyph) && glyph is { Passable: true })
+                {
+                    opened.Add((atEl[0].GetInt32(), atEl[1].GetInt32()));
+                }
+            }
+        }
+
+        void CollectFromContainer(JsonElement container, string containerPath)
+        {
+            if (container.TryGetProperty("open_cells", out JsonElement openCells))
+            {
+                foreach (JsonElement cell in openCells.EnumerateArray())
+                {
+                    opened.Add((cell[0].GetInt32(), cell[1].GetInt32()));
+                }
+            }
+
+            if (container.TryGetProperty("toggle_cells", out JsonElement toggleCells))
+            {
+                foreach (JsonElement cell in toggleCells.EnumerateArray())
+                {
+                    opened.Add((cell[0].GetInt32(), cell[1].GetInt32()));
+                }
+            }
+
+            if (container.TryGetProperty("set_tiles", out JsonElement setTiles))
+            {
+                CollectFromTileList(setTiles, areaDef, $"{containerPath}.set_tiles", defaultMatchesArea: true);
+            }
+        }
+
+        if (areaDef.Json.TryGetProperty("triggers", out JsonElement triggers))
+        {
+            int ti = 0;
+            foreach (JsonElement trig in triggers.EnumerateArray())
+            {
+                CollectFromContainer(trig, $"$.triggers[{ti}]");
+                if (trig.TryGetProperty("on_release", out JsonElement rel))
+                {
+                    CollectFromContainer(rel, $"$.triggers[{ti}].on_release");
+                }
+
+                ti++;
+            }
+        }
+
+        if (areaDef.Json.TryGetProperty("objects", out JsonElement objects))
+        {
+            int oi = 0;
+            foreach (JsonElement obj in objects.EnumerateArray())
+            {
+                if (obj.TryGetProperty("verbs", out JsonElement verbs))
+                {
+                    int vi = 0;
+                    foreach (JsonElement verb in verbs.EnumerateArray())
+                    {
+                        CollectFromContainer(verb, $"$.objects[{oi}].verbs[{vi}]");
+                        if (verb.TryGetProperty("on_success", out JsonElement succ))
+                        {
+                            CollectFromContainer(succ, $"$.objects[{oi}].verbs[{vi}].on_success");
+                        }
+
+                        if (verb.TryGetProperty("on_failure", out JsonElement fail))
+                        {
+                            CollectFromContainer(fail, $"$.objects[{oi}].verbs[{vi}].on_failure");
+                        }
+
+                        vi++;
+                    }
+                }
+
+                oi++;
+            }
+        }
+
+        foreach (Definition evt in eventsById.Values)
+        {
+            if (TryString(evt.Json, "kind") == "set_tiles" && evt.Json.TryGetProperty("tiles", out JsonElement evtTiles))
+            {
+                bool evtMatches = !evt.Json.TryGetProperty("area", out _) || TryRef(rules, evt, "$.area") == areaDef;
+                CollectFromTileList(evtTiles, evt, "$.tiles", defaultMatchesArea: evtMatches);
+            }
+        }
+
+        return opened;
+    }
+
     private static string SummarizeEvent(RuleSet rules, Definition evt, string kind)
     {
         return kind switch
@@ -2642,6 +2774,7 @@ public static class ModuleGraphBuilder
             "check" => $"Check: {TryRef(rules, evt, "$.check")?.Name ?? TryString(evt.Json, "check")}",
             "open" => $"Open door '{TryString(evt.Json, "door")}'",
             "set_walls" => $"Set walls ({(evt.Json.TryGetProperty("edges", out JsonElement e) ? e.GetArrayLength() : 0)} edges)",
+            "set_tiles" => $"Set tiles ({(evt.Json.TryGetProperty("tiles", out JsonElement tl) ? tl.GetArrayLength() : 0)} tiles)",
             "set" => $"Set {TryString(evt.Json, "variable")} = {TryString(evt.Json, "value")}",
             "give" => $"Give {TryRef(rules, evt, "$.item")?.Name ?? TryString(evt.Json, "item")}",
             "take" => $"Take {TryRef(rules, evt, "$.item")?.Name ?? TryString(evt.Json, "item")}",

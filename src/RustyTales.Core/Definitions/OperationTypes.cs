@@ -518,6 +518,19 @@ public static class OperationTypes
         ],
         """{ "op": "unlock_topic", "topic": "astral dominae" }""");
 
+    public static DefinitionType SetTile { get; } = new(
+        "set_tile",
+        "Mutates one tilemap cell at runtime (by explicit [x, y] or party-relative direction), updating passability, sight blocking, on_step effects, terrainMap, combat projection, and rendering, and persisting across saves.",
+        [
+            new("at", new ListKind(new IntegerKind(), 2), false, "Explicit target cell [x, y]. Mutually exclusive with direction."),
+            new("direction", new EnumKind(["north", "east", "south", "west", "facing", "back", "left", "right", "here"]), false, "Optional direction relative to the party's current cell."),
+            new("distance", new IntegerKind(), false, "Optional step distance along direction (whole number >= 0; defaults to 1, or 0 for \"here\")."),
+            new("area", new ReferenceKind("area"), false, "Optional target area (defaults to the current area)."),
+            new("tile", new TextKind(), false, "Target tileset glyph (1-character string) or tile name (case-insensitive). Required unless clear is true."),
+            new("clear", new BooleanKind(), false, "If true, clears any runtime tile override on this cell and restores its original authored tile."),
+        ],
+        """{ "op": "set_tile", "direction": "north", "tile": "." }""");
+
     /// <summary>Campaign-safe non-combat operations auto-projected into TypeScript's <c>InlineOp</c> union.</summary>
     public static IReadOnlyList<DefinitionType> CampaignSafe { get; } =
     [
@@ -526,10 +539,10 @@ public static class OperationTypes
         SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState,
         MoveObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem,
         GrantVision, RevealArea, GiveItem, TakeItem, GiveCurrency, TakeCurrency, SetVariable, SetTransport,
-        MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic,
+        MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile,
     ];
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

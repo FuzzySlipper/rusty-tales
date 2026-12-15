@@ -204,7 +204,7 @@ public sealed class GridExploration(CampaignRunner runner)
 
         if (area.Json.TryGetProperty("map", out _)
             && Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? hybridTilemap)
-            && (hybridTilemap.HasConditionalPassability || hybridTilemap.HasDirectionalPassability || State.HasOpenedCellsIn(area) || State.HasClosedCellsIn(area)))
+            && (hybridTilemap.HasConditionalPassability || hybridTilemap.HasDirectionalPassability || State.HasOpenedCellsIn(area) || State.HasClosedCellsIn(area) || State.HasTileOverridesIn(area)))
         {
             if (!IsTilemapCellPassable(area, hybridTilemap, x, y, out TileGlyph? hybridBlocker))
             {
@@ -435,6 +435,21 @@ public sealed class GridExploration(CampaignRunner runner)
         }
 
         string cellKey = State.CellKey(area, x, y);
+        if (State.TileOverrides.TryGetValue(cellKey, out char overrideGlyph)
+            && tilemap.Tileset.Tiles.TryGetValue(overrideGlyph, out TileGlyph? mutatedGlyph))
+        {
+            bool mutatedPassable = mutatedGlyph.PassableWhenPath is string mutatedPath
+                ? runner.IsTrue(tilemap.Tileset.Definition, mutatedPath)
+                : mutatedGlyph.Passable;
+            if (!mutatedPassable)
+            {
+                blockingGlyph = mutatedGlyph;
+                return false;
+            }
+
+            return true;
+        }
+
         if (State.ClosedCells.Contains(cellKey))
         {
             blockingGlyph = Lighting.TopTileGlyphAt(tilemap, x, y);
@@ -500,6 +515,51 @@ public sealed class GridExploration(CampaignRunner runner)
         Definition tilesetDef = tilemap.Tileset.Definition;
         JsonElement tilesJson = tilesetDef.Json.GetProperty("tiles");
         bool ranEvent = false;
+
+        if (State.TryGetTileOverride(enteredArea, enteredX, enteredY, out char overrideGlyph)
+            && tilemap.Tileset.Tiles.TryGetValue(overrideGlyph, out TileGlyph? overrideTile))
+        {
+            if (overrideTile.OnStepPath is not string overrideStepPath)
+            {
+                return false;
+            }
+
+            JsonElement onStep = tilesJson.GetProperty(overrideTile.Glyph.ToString()).GetProperty("on_step");
+            if (onStep.TryGetProperty("when", out _) && !runner.IsTrue(tilesetDef, $"{overrideStepPath}.when"))
+            {
+                return false;
+            }
+
+            if (onStep.TryGetProperty("text", out JsonElement textEl))
+            {
+                facts.Add(new TextFact(textEl.GetString()!));
+            }
+
+            if (onStep.TryGetProperty("event", out _))
+            {
+                runner.Chain.Run(Rules.Reference(tilesetDef, $"{overrideStepPath}.event"), dice, facts);
+                return true;
+            }
+
+            if (onStep.TryGetProperty("operations", out JsonElement operations) && State.Party.Count > 0)
+            {
+                string memberMode = onStep.TryGetProperty("member", out JsonElement memberEl)
+                    ? memberEl.GetString()!
+                    : "party";
+                List<(Character Character, int Member)> recipients = memberMode switch
+                {
+                    "leader" => [(State.Party[0], 1)],
+                    "random" => [(State.Party[(int)(dice.Roll(1, State.Party.Count) - 1)], 1)],
+                    _ => State.Party.Select((c, idx) => (c, idx + 1)).ToList(),
+                };
+                foreach ((Character character, int memberNum) in recipients)
+                {
+                    runner.Operations.Apply(tilesetDef, $"{overrideStepPath}.operations", operations, character, memberNum, dice, facts, null);
+                }
+            }
+
+            return false;
+        }
 
         for (int layerIndex = 0; layerIndex < tilemap.Layers.Count; layerIndex++)
         {
@@ -1119,7 +1179,7 @@ public sealed class GridExploration(CampaignRunner runner)
             if (Rules.AreaTilemaps.TryGetValue(State.Area, out ResolvedTilemap? inspectTilemap))
             {
                 bool passable = IsTilemapCellPassable(State.Area, inspectTilemap, x, y, out TileGlyph? blocker);
-                TileGlyph? topGlyph = Lighting.TopTileGlyphAt(inspectTilemap, x, y);
+                TileGlyph? topGlyph = runner.Lighting.TopTileGlyphAt(State.Area, inspectTilemap, x, y);
                 if (!passable)
                 {
                     string blockedName = blocker?.Name ?? topGlyph?.Name ?? "blocked";
@@ -1541,6 +1601,7 @@ public sealed class GridExploration(CampaignRunner runner)
             && (tilemap.HasConditionalPassability
                 || State.HasOpenedCellsIn(area)
                 || State.HasClosedCellsIn(area)
+                || State.HasTileOverridesIn(area)
                 || (area == State.Area && AutoTiler.IsTopDownView(area) && ActiveTransportTerrain() == "all")))
         {
             bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
