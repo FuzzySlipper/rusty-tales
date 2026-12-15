@@ -281,6 +281,7 @@ class PiRpcSession {
   private lastAssistantText = "";
   private compactions = 0;
   private spiralRecoveries = 0;
+  private totalToolCalls = 0;
   private thinkingBuf = "";
   private thinkingStartedAt = 0;
   private toolCallStartedInMsg = false;
@@ -309,6 +310,10 @@ class PiRpcSession {
 
   get spiralRecoveryCount(): number {
     return this.spiralRecoveries;
+  }
+
+  get toolCallCount(): number {
+    return this.totalToolCalls;
   }
 
   private resetThinkingTracker(): void {
@@ -439,6 +444,7 @@ class PiRpcSession {
 
     if (msg.type === "tool_execution_start") {
       this.resetThinkingTracker();
+      this.totalToolCalls += 1;
       const name = msg.toolName || "?";
       if (name === "playtest_compact") {
         this.compactions += 1;
@@ -477,9 +483,9 @@ class PiRpcSession {
         this.spiralCutInFlight = false;
         const recoveryMsg =
           `[SPIRAL RECOVERY — previous reasoning turn cut cleanly (${reason}); your prior context and game state are intact.]\n` +
-          `Do NOT enter a long thinking chain. Immediately:\n` +
+          `Do NOT reply with plain text only and do NOT enter a long thinking chain. Immediately emit a tool call:\n` +
           `1. Save a brief 3-5 bullet state & plan snapshot to \`tales_notes\` (or check \`tales_journal\`) so you anchor where you are.\n` +
-          `2. Emit ONE concrete next game action right away (use \`[LIVE GAME STATE]\` — in combat, exact action IDs, targets, and reachable cells are already shown there).`;
+          `2. Emit ONE concrete next game action tool call right away (use \`[LIVE GAME STATE]\` — in combat, exact action IDs, targets, and reachable cells are already shown there).`;
         this.prompt(recoveryMsg).catch((err) => {
           this.log(`[tales-pi-agent] spiral recovery prompt failed: ${err?.message || err}`);
           this.busy = false;
@@ -663,6 +669,40 @@ async function runSoloMode(opts: RunnerOptions, rpc: PiRpcSession, log: (m: stri
   log(`[tales-pi-agent] starting solo run on ${opts.instance || opts.origin} with ${opts.model}`);
   await rpc.prompt(promptText);
   await rpc.waitForSettled();
+
+  // Auto-nudge after spiral recovery (or premature text-only pause while campaign is still active):
+  // prevents a 1-sentence prose reply after spiral recovery from terminating a multi-hour run.
+  const maxAutoNudges = Math.max(0, Math.floor(Number(process.env.TALES_MAX_AUTO_NUDGES ?? 8)));
+  let nudgesSent = 0;
+  let consecutiveNoToolNudges = 0;
+
+  while (nudgesSent < maxAutoNudges && consecutiveNoToolNudges < 2) {
+    const meta = queryLiveSessionMeta(opts);
+    if (meta.ended) break;
+    if (opts.interviewPath && fs.existsSync(opts.interviewPath)) break;
+    if (/\bFINAL_STOP\b/.test(rpc.lastText || "")) break;
+
+    const beforeTools = rpc.toolCallCount;
+    nudgesSent += 1;
+    log(
+      `[tales-pi-agent] auto-nudge #${nudgesSent}/${maxAutoNudges}: agent paused with text while campaign is still active (ended=false, spirals=${rpc.spiralRecoveryCount}) — nudging for next tool call`,
+    );
+    const nudgePrompt =
+      `[AUTO-NUDGE #${nudgesSent}] The game is still active (ended: false) and your last turn stopped with plain text instead of a tool call. ` +
+      `Do NOT stop here — immediately call ONE concrete game tool (\`tales_play\`, \`tales_walk_to\`, \`tales_move_steps\`, \`tales_act\`, or \`tales_journal\`) to continue playing.` +
+      (opts.interviewPath
+        ? ` Only stop if you are genuinely finished or hard-blocked, in which case write your exit interview to \`${opts.interviewPath}\` and include \`FINAL_STOP\`.`
+        : ` Only stop if you are genuinely finished or hard-blocked, in which case reply with \`FINAL_STOP\`.`);
+    await rpc.prompt(nudgePrompt);
+    await rpc.waitForSettled();
+
+    if (rpc.toolCallCount === beforeTools) {
+      consecutiveNoToolNudges += 1;
+    } else {
+      consecutiveNoToolNudges = 0;
+    }
+  }
+
   if (rpc.lastText) {
     console.log(rpc.lastText);
   }
