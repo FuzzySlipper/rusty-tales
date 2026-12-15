@@ -134,9 +134,10 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
         }
 
         Definition area = runner.State.Area;
-        if (!area.Json.TryGetProperty("atmosphere", out JsonElement atmo)
-            || !atmo.TryGetProperty("ambient", out JsonElement ambEl)
-            || rules.TryReference(area, "$.atmosphere.ambient.sound") is not Definition soundRef)
+        ResolvedAreaAtmosphere resolved = AreaAtmosphereResolver.Resolve(area, runner.State.Campaign);
+        if (resolved.AmbientOwner is not Definition ambOwner
+            || resolved.Ambient is not JsonElement ambEl
+            || rules.TryReference(ambOwner, "$.atmosphere.ambient.sound") is not Definition soundRef)
         {
             StopAmbient();
             return;

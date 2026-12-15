@@ -36,6 +36,12 @@ public static class WorldCameraPresets
     public const double MaxZoom = 4.0;
     public const double MinOrthoPitch = 5.0;
     public const double MaxOrthoPitch = 89.0;
+    public const double DefaultNearClip = 0.05;
+    public const double DefaultFarClip = 64.0;
+    public const double MinNearClip = 0.01;
+    public const double MaxNearClip = 4.0;
+    public const double MinFarClip = 8.0;
+    public const double MaxFarClip = 8000.0;
 
     public static string NormalizePreset(string raw) => raw.Trim().ToLowerInvariant() switch
     {
@@ -65,7 +71,10 @@ public sealed record WorldCameraSpec(
     double PanZ,
     (double X, double Y, double Z)? TargetOverride,
     (int X, int Y)? SelectedCell,
-    bool ExplicitOptIn)
+    bool ExplicitOptIn,
+    double NearClip = WorldCameraPresets.DefaultNearClip,
+    double FarClip = WorldCameraPresets.DefaultFarClip,
+    bool HasExplicitFarClip = false)
 {
     public bool IsOrthographic => string.Equals(Projection, "orthographic", StringComparison.Ordinal);
 
@@ -111,6 +120,10 @@ public sealed class WorldCameraState
 
     public string? InputMappingOverride { get; set; }
 
+    public double? NearClipOverride { get; set; }
+
+    public double? FarClipOverride { get; set; }
+
     public double PanX { get; set; }
 
     public double PanZ { get; set; }
@@ -137,6 +150,8 @@ public sealed class WorldCameraState
         && ZoomOverride is null
         && ClampBoundsOverride is null
         && InputMappingOverride is null
+        && NearClipOverride is null
+        && FarClipOverride is null
         && Math.Abs(PanX) < 1e-9
         && Math.Abs(PanZ) < 1e-9
         && !HasTargetOverride
@@ -151,6 +166,8 @@ public sealed class WorldCameraState
         ZoomOverride = null;
         ClampBoundsOverride = null;
         InputMappingOverride = null;
+        NearClipOverride = null;
+        FarClipOverride = null;
         PanX = 0;
         PanZ = 0;
         HasTargetOverride = false;
@@ -198,6 +215,10 @@ public static class WorldCameraConfig
             "How directional movement keys map under top-down/isometric views: \"cardinal\" (default: W/A/S/D = north/west/south/east on the logical grid) or \"screen\" (maps screen up/right/down/left to the nearest cardinal direction under the current camera yaw)."),
         new("target", new ListKind(new NumberKind(), 3), false,
             "Optional static world target override [x, y, z] in world units (omit to follow the party)."),
+        new("near_clip", new NumberKind(), false,
+            "Near clip plane distance in world units (0.01..4.0; default 0.05)."),
+        new("far_clip", new NumberKind(), false,
+            "Far clip plane / view distance in world units (8..8000; default 64 for perspective/classic overhead). Raise for large outdoor terrain/place_mesh worlds (for example 320 or 512) paired with atmosphere.fog."),
     ]);
 
     /// <summary>Resolves the active <see cref="WorldCameraSpec"/> for <paramref name="area"/> (layering campaign default, area view/camera, and live runtime state).</summary>
@@ -257,15 +278,18 @@ public static class WorldCameraConfig
         bool clampBounds = true;
         string inputMapping = "cardinal";
         (double X, double Y, double Z)? targetOverride = null;
+        double nearClip = WorldCameraPresets.DefaultNearClip;
+        double farClip = WorldCameraPresets.DefaultFarClip;
+        bool hasExplicitFarClip = false;
 
         if (hasCampaignCam)
         {
-            ApplyFieldsFromJson(campaign!.Json.GetProperty("camera"), ref projection, ref yaw, ref pitch, ref orthoSize, ref zoom, ref distance, ref clampBounds, ref inputMapping, ref targetOverride, ref explicitOptIn);
+            ApplyFieldsFromJson(campaign!.Json.GetProperty("camera"), ref projection, ref yaw, ref pitch, ref orthoSize, ref zoom, ref distance, ref clampBounds, ref inputMapping, ref targetOverride, ref nearClip, ref farClip, ref hasExplicitFarClip, ref explicitOptIn);
         }
 
         if (hasAreaCam)
         {
-            ApplyFieldsFromJson(area.Json.GetProperty("camera"), ref projection, ref yaw, ref pitch, ref orthoSize, ref zoom, ref distance, ref clampBounds, ref inputMapping, ref targetOverride, ref explicitOptIn);
+            ApplyFieldsFromJson(area.Json.GetProperty("camera"), ref projection, ref yaw, ref pitch, ref orthoSize, ref zoom, ref distance, ref clampBounds, ref inputMapping, ref targetOverride, ref nearClip, ref farClip, ref hasExplicitFarClip, ref explicitOptIn);
         }
 
         // Preserve legacy behavior: `"view": "overhead"` without a tilemap and without an explicit camera block
@@ -315,6 +339,17 @@ public static class WorldCameraConfig
                 inputMapping = rm;
             }
 
+            if (runtime.NearClipOverride is double rNear)
+            {
+                nearClip = rNear;
+            }
+
+            if (runtime.FarClipOverride is double rFar)
+            {
+                farClip = rFar;
+                hasExplicitFarClip = true;
+            }
+
             if (runtime.HasTargetOverride)
             {
                 targetOverride = (runtime.TargetX, runtime.TargetY, runtime.TargetZ);
@@ -329,6 +364,8 @@ public static class WorldCameraConfig
         zoom = Math.Clamp(zoom, WorldCameraPresets.MinZoom, WorldCameraPresets.MaxZoom);
         distance = Math.Max(2.0, distance);
         yaw = WorldCameraSpec.NormalizeAngle(yaw);
+        nearClip = Math.Clamp(nearClip, WorldCameraPresets.MinNearClip, WorldCameraPresets.MaxNearClip);
+        farClip = Math.Clamp(farClip, Math.Max(WorldCameraPresets.MinFarClip, nearClip + 1.0), WorldCameraPresets.MaxFarClip);
 
         (int X, int Y)? selectedCell = runtime is { HasSelectedCell: true }
             ? (runtime.SelectedCellX, runtime.SelectedCellY)
@@ -348,7 +385,10 @@ public static class WorldCameraConfig
             runtime?.PanZ ?? 0.0,
             targetOverride,
             selectedCell,
-            explicitOptIn);
+            explicitOptIn,
+            nearClip,
+            farClip,
+            hasExplicitFarClip);
     }
 
     /// <summary>
@@ -435,6 +475,32 @@ public static class WorldCameraConfig
         {
             Error("camera.distance", $"{path}.distance", "Camera distance must be greater than 0.");
         }
+
+        double? nearVal = null;
+        if (cam.TryGetProperty("near_clip", out JsonElement nearEl) && nearEl.ValueKind == JsonValueKind.Number)
+        {
+            nearVal = nearEl.GetDouble();
+            if (nearVal < WorldCameraPresets.MinNearClip || nearVal > WorldCameraPresets.MaxNearClip)
+            {
+                Error("camera.near-clip", $"{path}.near_clip",
+                    $"Camera near_clip must be between {WorldCameraPresets.MinNearClip} and {WorldCameraPresets.MaxNearClip} (got {nearVal}).");
+            }
+        }
+
+        if (cam.TryGetProperty("far_clip", out JsonElement farEl) && farEl.ValueKind == JsonValueKind.Number)
+        {
+            double farVal = farEl.GetDouble();
+            if (farVal < WorldCameraPresets.MinFarClip || farVal > WorldCameraPresets.MaxFarClip)
+            {
+                Error("camera.far-clip", $"{path}.far_clip",
+                    $"Camera far_clip must be between {WorldCameraPresets.MinFarClip} and {WorldCameraPresets.MaxFarClip} (got {farVal}).");
+            }
+            else if (nearVal is double nv && farVal <= nv)
+            {
+                Error("camera.far-clip", $"{path}.far_clip",
+                    $"Camera far_clip ({farVal}) must be greater than near_clip ({nv}).");
+            }
+        }
     }
 
     private static string InferProjection(JsonElement cam)
@@ -492,6 +558,9 @@ public static class WorldCameraConfig
         ref bool clampBounds,
         ref string inputMapping,
         ref (double X, double Y, double Z)? targetOverride,
+        ref double nearClip,
+        ref double farClip,
+        ref bool hasExplicitFarClip,
         ref bool explicitOptIn)
     {
         if (cam.TryGetProperty("projection", out JsonElement prEl) && prEl.ValueKind == JsonValueKind.String)
@@ -541,6 +610,17 @@ public static class WorldCameraConfig
         if (cam.TryGetProperty("target", out JsonElement tEl) && tEl.ValueKind == JsonValueKind.Array && tEl.GetArrayLength() == 3)
         {
             targetOverride = (tEl[0].GetDouble(), tEl[1].GetDouble(), tEl[2].GetDouble());
+        }
+
+        if (cam.TryGetProperty("near_clip", out JsonElement nearEl) && nearEl.ValueKind == JsonValueKind.Number)
+        {
+            nearClip = nearEl.GetDouble();
+        }
+
+        if (cam.TryGetProperty("far_clip", out JsonElement farEl) && farEl.ValueKind == JsonValueKind.Number)
+        {
+            farClip = farEl.GetDouble();
+            hasExplicitFarClip = true;
         }
     }
 }
@@ -625,6 +705,16 @@ public sealed class WorldCameraSection : StateSection<WorldCameraState>
             writer.WriteString("input_mapping", mapping);
         }
 
+        if (state.NearClipOverride is double nearClip)
+        {
+            writer.WriteNumber("near_clip", nearClip);
+        }
+
+        if (state.FarClipOverride is double farClip)
+        {
+            writer.WriteNumber("far_clip", farClip);
+        }
+
         if (Math.Abs(state.PanX) > 1e-9 || Math.Abs(state.PanZ) > 1e-9)
         {
             writer.WriteStartArray("pan");
@@ -692,6 +782,16 @@ public sealed class WorldCameraSection : StateSection<WorldCameraState>
         if (json.TryGetProperty("input_mapping", out JsonElement imEl) && imEl.ValueKind == JsonValueKind.String)
         {
             state.InputMappingOverride = imEl.GetString();
+        }
+
+        if (json.TryGetProperty("near_clip", out JsonElement nearEl) && nearEl.ValueKind == JsonValueKind.Number)
+        {
+            state.NearClipOverride = nearEl.GetDouble();
+        }
+
+        if (json.TryGetProperty("far_clip", out JsonElement farEl) && farEl.ValueKind == JsonValueKind.Number)
+        {
+            state.FarClipOverride = farEl.GetDouble();
         }
 
         if (json.TryGetProperty("pan", out JsonElement panEl) && panEl.ValueKind == JsonValueKind.Array && panEl.GetArrayLength() == 2)
@@ -788,6 +888,8 @@ public sealed class WorldCameraDomain : ITalesDomain
             ["distance"] = Math.Round(spec.Distance, 4),
             ["clamp_bounds"] = spec.ClampBounds,
             ["input_mapping"] = spec.InputMapping,
+            ["near_clip"] = Math.Round(spec.NearClip, 4),
+            ["far_clip"] = Math.Round(spec.FarClip, 4),
             ["pan"] = new JsonArray(Math.Round(spec.PanX, 4), Math.Round(spec.PanZ, 4)),
             ["target"] = spec.TargetOverride is { } t ? new JsonArray(Math.Round(t.X, 4), Math.Round(t.Y, 4), Math.Round(t.Z, 4)) : null,
             ["selected_cell"] = spec.SelectedCell is { } sc ? new JsonArray(sc.X, sc.Y) : null,
@@ -809,6 +911,7 @@ public sealed class WorldCameraDomain : ITalesDomain
             "camera pan <dx> <dz> | camera pan <north|south|east|west> [steps]",
             "camera target <x> <z> | camera target <x> <y> <z> | camera follow",
             "camera clamp <on|off|default> | camera input <cardinal|screen|default>",
+            "camera far <units|default> | camera clip <near> <far>",
             "camera cell <x> <y> | camera cell clear | camera reset",
         ];
 
@@ -1125,6 +1228,57 @@ public sealed class WorldCameraDomain : ITalesDomain
                     state.SelectedCellX = cx;
                     state.SelectedCellY = cy;
                     Emit(runner, "cell", campaign.FactSink);
+                    return;
+                }
+
+                case "far":
+                {
+                    if (words.Count < 3)
+                    {
+                        campaign.FactSink.Add(new RefusedFact("Usage: camera far <units|default>"));
+                        return;
+                    }
+
+                    if (words[2].Equals("default", StringComparison.OrdinalIgnoreCase))
+                    {
+                        state.FarClipOverride = null;
+                        Emit(runner, "far", campaign.FactSink);
+                        return;
+                    }
+
+                    if (!TryDouble(words[2], out double far) || far < WorldCameraPresets.MinFarClip || far > WorldCameraPresets.MaxFarClip)
+                    {
+                        campaign.FactSink.Add(new RefusedFact($"camera far expects a number between {WorldCameraPresets.MinFarClip} and {WorldCameraPresets.MaxFarClip}, or default."));
+                        return;
+                    }
+
+                    state.FarClipOverride = far;
+                    Emit(runner, "far", campaign.FactSink);
+                    return;
+                }
+
+                case "clip":
+                {
+                    if (words.Count >= 3 && words[2].Equals("default", StringComparison.OrdinalIgnoreCase))
+                    {
+                        state.NearClipOverride = null;
+                        state.FarClipOverride = null;
+                        Emit(runner, "clip", campaign.FactSink);
+                        return;
+                    }
+
+                    if (words.Count < 4 || !TryDouble(words[2], out double near) || !TryDouble(words[3], out double far)
+                        || near < WorldCameraPresets.MinNearClip || near > WorldCameraPresets.MaxNearClip
+                        || far < WorldCameraPresets.MinFarClip || far > WorldCameraPresets.MaxFarClip
+                        || far <= near)
+                    {
+                        campaign.FactSink.Add(new RefusedFact("Usage: camera clip <near 0.01..4> <far 8..8000> | camera clip default"));
+                        return;
+                    }
+
+                    state.NearClipOverride = near;
+                    state.FarClipOverride = far;
+                    Emit(runner, "clip", campaign.FactSink);
                     return;
                 }
 

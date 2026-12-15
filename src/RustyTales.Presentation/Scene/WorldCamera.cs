@@ -14,7 +14,10 @@ public readonly record struct OrthographicWorldCameraParams(
     double PanX,
     double PanZ,
     Vector3? TargetOverride,
-    bool IsClassicOverhead);
+    bool IsClassicOverhead,
+    double NearClip = 0.05,
+    double FarClip = 64.0,
+    bool HasExplicitFarClip = false);
 
 /// <summary>Evaluated orthographic world camera frame ready to publish to Engine <see cref="ICameraViewService"/> and query via <see cref="CameraQueries"/>.</summary>
 public readonly record struct OrthographicCameraFrame(
@@ -125,15 +128,18 @@ public static class WorldCamera
         Vector3 forward = new((float)(sinY * cosP), (float)(-sinP), (float)(-cosY * cosP));
         float dist = (float)Math.Max(2.0, p.Distance);
         CameraPose pose = new(target - (forward * dist), -pitchDeg, p.YawDegrees);
-        double far = p.IsClassicOverhead
-            ? 64.0
-            : Math.Max(160.0, (dist * 3.0) + (Math.Max(layout.Width, layout.Height) * layout.CellSize * 1.5));
+        double near = Math.Max(0.01, p.NearClip);
+        double far = p.HasExplicitFarClip
+            ? Math.Max(p.FarClip, dist + 8.0)
+            : p.IsClassicOverhead
+                ? Math.Max(64.0, p.FarClip)
+                : Math.Max(Math.Max(160.0, p.FarClip), (dist * 3.0) + (Math.Max(layout.Width, layout.Height) * layout.CellSize * 1.5));
 
         CameraDescriptor descriptor = new(
             pose,
             CameraBasisMode.Derived,
             default,
-            new CameraProjection(CameraProjectionKind.Orthographic, 0, orthoHeight, 0.05, far),
+            new CameraProjection(CameraProjectionKind.Orthographic, 0, orthoHeight, near, far),
             CameraViewports.Full);
 
         return new OrthographicCameraFrame(descriptor, pose, target, orthoHeight, safeAspect);

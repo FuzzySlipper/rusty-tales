@@ -32,6 +32,8 @@ internal sealed class SceneView : IDisposable
 
     private const double FieldOfView = 70;
     private double _activeFieldOfView = FieldOfView;
+    private double _activeNearClip = WorldCameraPresets.DefaultNearClip;
+    private double _activeFarClip = WorldCameraPresets.DefaultFarClip;
     /// <summary>How long the camera glides over a step or turn that has no timed motion of its own (a turn-based area's).</summary>
     private const double CameraGlideSeconds = 0.165;
     private static readonly IReadOnlyDictionary<string, int> NoWardrobe = new Dictionary<string, int>();
@@ -352,6 +354,8 @@ internal sealed class SceneView : IDisposable
                 _showingOverhead = isOverhead;
                 _isClassicOverhead = isClassicOverhead;
                 _worldCameraSpec = cameraSpec;
+                _activeNearClip = cameraSpec.NearClip;
+                _activeFarClip = cameraSpec.FarClip;
                 IReadOnlyList<AreaPointLight> stationaryLights = CollectStationaryLights(session.Set, runner, state.Area);
                 _lights.ShowArea(rules, session.Set, state.Area, dark, isClassicOverhead, lighting, sky, stationaryLights);
                 // Seed the shared eye position before opening a new area so retained terrain streamers focus on the party cell on frame 0.
@@ -444,7 +448,7 @@ internal sealed class SceneView : IDisposable
 
                 if (!paperdoll)
                 {
-                    _fx.Show(rules, session.Set, runner, state.Area, _areaKey ?? state.Area.QualifiedId, _art.TextureFor, dark, lighting, facts, _showingOverhead ? null : Floor, suppressFog: _showingOverhead);
+                    _fx.Show(rules, session.Set, runner, state.Area, _areaKey ?? state.Area.QualifiedId, _art.TextureFor, dark, lighting, facts, _showingOverhead ? null : Floor, suppressFog: _showingOverhead, sky: sky);
                 }
                 else
                 {
@@ -837,7 +841,10 @@ internal sealed class SceneView : IDisposable
                 PanX: spec.PanX,
                 PanZ: spec.PanZ,
                 TargetOverride: targetOverride,
-                IsClassicOverhead: spec.IsClassicOverhead);
+                IsClassicOverhead: spec.IsClassicOverhead,
+                NearClip: spec.NearClip,
+                FarClip: spec.FarClip,
+                HasExplicitFarClip: spec.HasExplicitFarClip);
             OrthographicCameraFrame frame = WorldCamera.BuildOrthographicFrame(
                 layout,
                 eye,
@@ -853,7 +860,7 @@ internal sealed class SceneView : IDisposable
         }
         else
         {
-            descriptor = Camera(new CameraPose(eye, pitch, yaw), _activeFieldOfView);
+            descriptor = Camera(new CameraPose(eye, pitch, yaw), _activeFieldOfView, _activeNearClip, _activeFarClip);
             _sceneEye.Position = eye;
             _lastPublishedCamera = descriptor;
             _lastPublishedAspect = aspect;
@@ -1734,25 +1741,25 @@ internal sealed class SceneView : IDisposable
     }
 
     /// <summary>A camera drawing into the view panel; its vertical field of view holds, so a wider panel sees more to the sides.</summary>
-    private CameraDescriptor Camera(CameraPose pose, double fieldOfView = FieldOfView)
+    private CameraDescriptor Camera(CameraPose pose, double fieldOfView = FieldOfView, double nearClip = WorldCameraPresets.DefaultNearClip, double farClip = WorldCameraPresets.DefaultFarClip)
     {
         return new CameraDescriptor(
             pose,
             CameraBasisMode.Derived,
             default,
-            new CameraProjection(CameraProjectionKind.Perspective, fieldOfView, 0, 0.05, 64),
+            new CameraProjection(CameraProjectionKind.Perspective, fieldOfView, 0, nearClip, farClip),
             // The view anchor places it; this is where it draws when no page has anchored it.
             CameraViewports.Full);
     }
 
     /// <summary>An orthographic top-down camera drawing into the view panel for Gold Box / SKALD-style tactical fights.</summary>
-    private CameraDescriptor OrthographicCamera(CameraPose pose, double verticalSize)
+    private CameraDescriptor OrthographicCamera(CameraPose pose, double verticalSize, double nearClip = WorldCameraPresets.DefaultNearClip, double farClip = WorldCameraPresets.DefaultFarClip)
     {
         return new CameraDescriptor(
             pose,
             CameraBasisMode.Derived,
             default,
-            new CameraProjection(CameraProjectionKind.Orthographic, 0, verticalSize, 0.05, 64),
+            new CameraProjection(CameraProjectionKind.Orthographic, 0, verticalSize, nearClip, farClip),
             CameraViewports.Full);
     }
 

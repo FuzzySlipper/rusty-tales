@@ -145,12 +145,20 @@ public sealed class TerrainAreaRenderer : IAreaRenderer
 
         float scale = (float)(1 / terrain.CellSize);
         double finest = Math.Max(0.25, Math.Min(terrain.SpacingX, terrain.SpacingZ));
-        HeightfieldRing[] rings =
+        double farClipMetres = WorldCameraDomain.ResolveFor(ctx.Runner).FarClip * terrain.CellSize;
+        double outerDefault = finest * TileCells * 48;
+        List<HeightfieldRing> ringList =
         [
             new(finest, finest * TileCells * 3),
             new(finest * 4, finest * TileCells * 12),
-            new(finest * 16, finest * TileCells * 48),
+            new(finest * 16, outerDefault),
         ];
+        if (farClipMetres * 1.25 > outerDefault)
+        {
+            ringList.Add(new(finest * 64, Math.Max(finest * TileCells * 192, farClipMetres * 1.25)));
+        }
+
+        HeightfieldRing[] rings = [.. ringList];
         _heightfield = _engine.Heightfield.Create(new HeightfieldCreateRequest(
             TileCells,
             rings,
@@ -289,11 +297,29 @@ public sealed class TerrainAreaRenderer : IAreaRenderer
                 return;
             }
 
+            if (!terrain.BilinearGroundBlend)
+            {
+                for (int j = 0; j <= cells; j++)
+                {
+                    for (int i = 0; i <= cells; i++)
+                    {
+                        samples.SetLayerWeight(i, j, terrain.GroundIndexAt(tile.SampleX(i), tile.SampleZ(j)), 1f);
+                    }
+                }
+
+                return;
+            }
+
+            Span<(int Index, float Weight)> weights = stackalloc (int, float)[4];
             for (int j = 0; j <= cells; j++)
             {
                 for (int i = 0; i <= cells; i++)
                 {
-                    samples.SetLayerWeight(i, j, terrain.GroundIndexAt(tile.SampleX(i), tile.SampleZ(j)), 1f);
+                    terrain.SampleGroundWeights(tile.SampleX(i), tile.SampleZ(j), weights, out int count);
+                    for (int k = 0; k < count; k++)
+                    {
+                        samples.SetLayerWeight(i, j, weights[k].Index, weights[k].Weight);
+                    }
                 }
             }
         }

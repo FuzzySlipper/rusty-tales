@@ -319,9 +319,11 @@ public sealed partial class RuleSetBuilder
         }
     }
 
-    private void CheckAreaAtmosphere(Definition area)
+    private void CheckAreaAtmosphere(Definition area) => CheckAtmosphere(area, "area.atmosphere");
+
+    private void CheckAtmosphere(Definition owner, string rule)
     {
-        if (!area.Json.TryGetProperty("atmosphere", out JsonElement atmo))
+        if (!owner.Json.TryGetProperty("atmosphere", out JsonElement atmo))
         {
             return;
         }
@@ -330,24 +332,28 @@ public sealed partial class RuleSetBuilder
         {
             if (fog.TryGetProperty("color", out JsonElement color))
             {
-                CheckFxHexColor(area, "area.atmosphere", "$.atmosphere.fog.color", color.GetString()!);
+                string raw = color.GetString()!;
+                if (!string.Equals(raw.Trim(), "horizon", StringComparison.OrdinalIgnoreCase))
+                {
+                    CheckFxHexColor(owner, rule, "$.atmosphere.fog.color", raw);
+                }
             }
 
             double start = fog.TryGetProperty("start", out JsonElement s) ? s.GetDouble() : 2.0;
             double end = fog.TryGetProperty("end", out JsonElement e) ? e.GetDouble() : 10.0;
             if (start < 0)
             {
-                Error(area, "area.atmosphere", "$.atmosphere.fog.start", "fog start must be 0 or greater.");
+                Error(owner, rule, "$.atmosphere.fog.start", "fog start must be 0 or greater.");
             }
 
             if (fog.GetProperty("mode").GetString() == "linear" && end <= start)
             {
-                Error(area, "area.atmosphere", "$.atmosphere.fog.end", $"linear fog end ({end}) must be greater than start ({start}).");
+                Error(owner, rule, "$.atmosphere.fog.end", $"linear fog end ({end}) must be greater than start ({start}).");
             }
 
             if (fog.TryGetProperty("density", out JsonElement d) && d.GetDouble() < 0)
             {
-                Error(area, "area.atmosphere", "$.atmosphere.fog.density", "fog density must be 0 or greater.");
+                Error(owner, rule, "$.atmosphere.fog.density", "fog density must be 0 or greater.");
             }
         }
 
@@ -355,12 +361,12 @@ public sealed partial class RuleSetBuilder
         {
             if (bloom.TryGetProperty("threshold", out JsonElement t) && t.GetDouble() < 0)
             {
-                Error(area, "area.atmosphere", "$.atmosphere.bloom.threshold", "bloom threshold must be 0 or greater.");
+                Error(owner, rule, "$.atmosphere.bloom.threshold", "bloom threshold must be 0 or greater.");
             }
 
             if (bloom.TryGetProperty("intensity", out JsonElement i) && i.GetDouble() < 0)
             {
-                Error(area, "area.atmosphere", "$.atmosphere.bloom.intensity", "bloom intensity must be 0 or greater.");
+                Error(owner, rule, "$.atmosphere.bloom.intensity", "bloom intensity must be 0 or greater.");
             }
         }
 
@@ -370,17 +376,17 @@ public sealed partial class RuleSetBuilder
                 && dir[0].GetDouble() == 0
                 && dir[1].GetDouble() == 0)
             {
-                Error(area, "area.atmosphere", "$.atmosphere.wind.direction", "wind direction must have non-zero length.");
+                Error(owner, rule, "$.atmosphere.wind.direction", "wind direction must have non-zero length.");
             }
 
             if (wind.TryGetProperty("strength", out JsonElement s) && s.GetDouble() < 0)
             {
-                Error(area, "area.atmosphere", "$.atmosphere.wind.strength", "wind strength must be 0 or greater.");
+                Error(owner, rule, "$.atmosphere.wind.strength", "wind strength must be 0 or greater.");
             }
 
             if (wind.TryGetProperty("gust", out JsonElement g) && g.GetDouble() < 0)
             {
-                Error(area, "area.atmosphere", "$.atmosphere.wind.gust", "wind gust must be 0 or greater.");
+                Error(owner, rule, "$.atmosphere.wind.gust", "wind gust must be 0 or greater.");
             }
         }
 
@@ -388,37 +394,37 @@ public sealed partial class RuleSetBuilder
         {
             if (precip.GetProperty("drops").GetInt32() < 0)
             {
-                Error(area, "area.atmosphere", "$.atmosphere.precipitation.drops", "precipitation drops must be 0 or greater.");
+                Error(owner, rule, "$.atmosphere.precipitation.drops", "precipitation drops must be 0 or greater.");
             }
 
             if (precip.TryGetProperty("size", out JsonElement sz) && sz.GetDouble() <= 0)
             {
-                Error(area, "area.atmosphere", "$.atmosphere.precipitation.size", "precipitation size must be greater than 0.");
+                Error(owner, rule, "$.atmosphere.precipitation.size", "precipitation size must be greater than 0.");
             }
 
             if (precip.TryGetProperty("streak_seconds", out JsonElement st) && st.GetDouble() < 0)
             {
-                Error(area, "area.atmosphere", "$.atmosphere.precipitation.streak_seconds", "streak_seconds must be 0 or greater.");
+                Error(owner, rule, "$.atmosphere.precipitation.streak_seconds", "streak_seconds must be 0 or greater.");
             }
 
             if (precip.TryGetProperty("radius", out JsonElement rad) && rad.GetDouble() <= 0)
             {
-                Error(area, "area.atmosphere", "$.atmosphere.precipitation.radius", "precipitation radius must be greater than 0.");
+                Error(owner, rule, "$.atmosphere.precipitation.radius", "precipitation radius must be greater than 0.");
             }
 
             if (precip.TryGetProperty("height", out JsonElement h) && h.GetDouble() <= 0)
             {
-                Error(area, "area.atmosphere", "$.atmosphere.precipitation.height", "precipitation height must be greater than 0.");
+                Error(owner, rule, "$.atmosphere.precipitation.height", "precipitation height must be greater than 0.");
             }
 
             if (precip.TryGetProperty("pixel_size", out JsonElement px) && px.GetDouble() < 0)
             {
-                Error(area, "area.atmosphere", "$.atmosphere.precipitation.pixel_size", "pixel_size must be 0 or greater.");
+                Error(owner, rule, "$.atmosphere.precipitation.pixel_size", "pixel_size must be 0 or greater.");
             }
 
             if (precip.TryGetProperty("color", out JsonElement c))
             {
-                CheckFxHexColor(area, "area.atmosphere", "$.atmosphere.precipitation.color", c.GetString()!);
+                CheckFxHexColor(owner, rule, "$.atmosphere.precipitation.color", c.GetString()!);
             }
         }
     }

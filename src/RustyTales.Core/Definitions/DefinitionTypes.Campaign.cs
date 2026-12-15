@@ -514,6 +514,7 @@ public static partial class DefinitionTypes
         ])), true, "The grounds covering the terrain, at most 32. Without a ground_map the first covers it all."),
         new("ground_map", new ReferenceKind("asset", "map"), false, "Which ground lies where: an image stretched over the map as the height map is, coloured with the grounds' keys. Grounds blend where they meet."),
         new("sharpness", new NumberKind(), false, "How sharply grounds meet, 1 or more: 1 blends them across a whole sample, higher narrows each edge. Defaults to 4."),
+        new("blend", new EnumKind(["nearest", "bilinear"]), false, "How ground_map pixels convert into terrain layer weights: \"nearest\" (default) picks the closest pixel per sample, while \"bilinear\" samples the 4 surrounding ground_map pixels with bilinear weights for smooth, organic ground transitions on large outdoor heightfields."),
         new("vegetation", new ListKind(new ObjectKind(
         [
             new("id", new TextKind(), true, "The layer's name."),
@@ -1057,6 +1058,7 @@ public static partial class DefinitionTypes
                 new("text", new TextKind(), false, "Optional narration shown when the fallen party is left in the dungeon."),
             ]), false, "Optional non-fatal party wipe policy: when the party loses a combat without an authored on_lose chain, defeated party members remain stranded at their dungeon cell and control returns to the town hub so a rescue party can recover them."),
             new("rendering", CampaignRenderingFieldKind, false, "Optional renderer features this campaign asks for (shadows, ambient occlusion), applied as the game's defaults when it starts; a player's own video options win."),
+            new("atmosphere", AreaAtmosphereFieldKind, false, "Optional default environmental FX atmosphere (distance fog, bloom, wind, precipitation, ambient fx, ambient audio) inherited by areas that do not override each sub-block. Areas with continuous.indoor: true skip inherited fog/wind/precipitation unless they author their own; fog.mode: \"off\" disables inherited fog on any area."),
             new("camera", new ObjectKind(
             [
                 .. Domains.WorldCameraConfig.FieldKind.Fields,

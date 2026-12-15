@@ -1,0 +1,126 @@
+using System.Text.Json;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
+
+namespace RustyTales.Core.Campaigns;
+
+/// <summary>Resolved atmosphere sub-blocks for one area after layering <c>campaign.atmosphere</c> defaults underneath <c>area.atmosphere</c> (#11762).</summary>
+public readonly record struct ResolvedAreaAtmosphere(
+    bool HasAny,
+    JsonElement? Fog,
+    string? ResolvedFogColor,
+    JsonElement? Bloom,
+    JsonElement? Wind,
+    JsonElement? Precipitation,
+    Definition? FxOwner,
+    JsonElement? Fx,
+    Definition? AmbientOwner,
+    JsonElement? Ambient);
+
+/// <summary>
+/// Pure-Core resolver for effective area atmosphere: inherits <c>campaign.atmosphere</c> defaults
+/// when an area does not declare an explicit sub-block, skips inherited outdoor <c>fog</c>/<c>wind</c>/<c>precipitation</c>
+/// for areas marked <c>continuous.indoor: true</c> (unless the area declares its own), and resolves
+/// <c>fog.color: "horizon"</c> against the area's live evaluated <see cref="AreaSky"/>.
+/// </summary>
+public static class AreaAtmosphereResolver
+{
+    public const string DefaultFogHex = "#14141c";
+
+    /// <summary>True when <paramref name="area"/> explicitly marks <c>continuous.indoor: true</c>.</summary>
+    public static bool IsExplicitlyIndoor(Definition area) =>
+        area.Json.TryGetProperty("continuous", out JsonElement cont)
+        && cont.ValueKind == JsonValueKind.Object
+        && cont.TryGetProperty("indoor", out JsonElement indoorEl)
+        && indoorEl.ValueKind == JsonValueKind.True;
+
+    /// <summary>Resolves the effective atmosphere for <paramref name="area"/> under <paramref name="campaign"/> and live <paramref name="sky"/>.</summary>
+    public static ResolvedAreaAtmosphere Resolve(Definition area, Definition? campaign, AreaSky? sky = null)
+    {
+        bool hasArea = area.Json.TryGetProperty("atmosphere", out JsonElement areaAtmo) && areaAtmo.ValueKind == JsonValueKind.Object;
+        bool hasCampaign = campaign is not null
+            && campaign.Json.TryGetProperty("atmosphere", out JsonElement campAtmo)
+            && campAtmo.ValueKind == JsonValueKind.Object;
+        if (!hasArea && !hasCampaign)
+        {
+            return default;
+        }
+
+        JsonElement campObj = hasCampaign ? campaign!.Json.GetProperty("atmosphere") : default;
+        bool inheritOutdoor = !IsExplicitlyIndoor(area);
+
+        JsonElement? fog = PickSubBlock(hasArea, areaAtmo, hasCampaign && inheritOutdoor, campObj, "fog");
+        JsonElement? bloom = PickSubBlock(hasArea, areaAtmo, hasCampaign, campObj, "bloom");
+        JsonElement? wind = PickSubBlock(hasArea, areaAtmo, hasCampaign && inheritOutdoor, campObj, "wind");
+        JsonElement? precipitation = PickSubBlock(hasArea, areaAtmo, hasCampaign && inheritOutdoor, campObj, "precipitation");
+
+        Definition? fxOwner = null;
+        JsonElement? fx = null;
+        if (hasArea && areaAtmo.TryGetProperty("fx", out JsonElement areaFx))
+        {
+            fxOwner = area;
+            fx = areaFx;
+        }
+        else if (hasCampaign && campObj.TryGetProperty("fx", out JsonElement campFx))
+        {
+            fxOwner = campaign;
+            fx = campFx;
+        }
+
+        Definition? ambientOwner = null;
+        JsonElement? ambient = null;
+        if (hasArea && areaAtmo.TryGetProperty("ambient", out JsonElement areaAmb))
+        {
+            ambientOwner = area;
+            ambient = areaAmb;
+        }
+        else if (hasCampaign && campObj.TryGetProperty("ambient", out JsonElement campAmb))
+        {
+            ambientOwner = campaign;
+            ambient = campAmb;
+        }
+
+        string? resolvedFogColor = fog is JsonElement fogEl ? ResolveFogColorHex(fogEl, sky) : null;
+        bool hasAny = fog.HasValue || bloom.HasValue || wind.HasValue || precipitation.HasValue || fx.HasValue || ambient.HasValue;
+        return new ResolvedAreaAtmosphere(hasAny, fog, resolvedFogColor, bloom, wind, precipitation, fxOwner, fx, ambientOwner, ambient);
+    }
+
+    /// <summary>
+    /// Resolves <c>fog.color</c>: when <c>"horizon"</c>, matches <paramref name="sky"/>'s live
+    /// <see cref="AreaSky.Horizon"/> (falling back to <see cref="AreaSky.Color"/>, then <see cref="DefaultFogHex"/>).
+    /// </summary>
+    public static string ResolveFogColorHex(JsonElement fog, AreaSky? sky)
+    {
+        if (fog.TryGetProperty("color", out JsonElement colorEl) && colorEl.ValueKind == JsonValueKind.String)
+        {
+            string raw = colorEl.GetString()!.Trim();
+            if (string.Equals(raw, "horizon", StringComparison.OrdinalIgnoreCase))
+            {
+                return !string.IsNullOrWhiteSpace(sky?.Horizon)
+                    ? sky.Horizon!
+                    : !string.IsNullOrWhiteSpace(sky?.Color)
+                        ? sky.Color!
+                        : DefaultFogHex;
+            }
+
+            return raw;
+        }
+
+        return DefaultFogHex;
+    }
+
+    private static JsonElement? PickSubBlock(bool hasArea, JsonElement areaAtmo, bool allowCampaign, JsonElement campAtmo, string name)
+    {
+        if (hasArea && areaAtmo.TryGetProperty(name, out JsonElement a))
+        {
+            return a;
+        }
+
+        if (allowCampaign && campAtmo.TryGetProperty(name, out JsonElement c))
+        {
+            return c;
+        }
+
+        return null;
+    }
+}

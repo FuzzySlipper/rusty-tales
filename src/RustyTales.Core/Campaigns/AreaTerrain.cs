@@ -60,6 +60,7 @@ public sealed class AreaTerrain
         int groundsZ,
         int[] grounds,
         double sharpness,
+        bool bilinearGroundBlend,
         IReadOnlyList<TerrainGround> groundList,
         IReadOnlyList<TerrainGrowth> vegetation)
     {
@@ -75,6 +76,7 @@ public sealed class AreaTerrain
         GroundsZ = groundsZ;
         _grounds = grounds;
         Sharpness = sharpness;
+        BilinearGroundBlend = bilinearGroundBlend;
         Grounds = groundList;
         Vegetation = vegetation;
     }
@@ -109,6 +111,9 @@ public sealed class AreaTerrain
 
     /// <summary>How sharply grounds meet: 1 blends them over a whole sample, higher narrows each edge.</summary>
     public double Sharpness { get; }
+
+    /// <summary>When true (<c>terrain.blend: "bilinear"</c>), ground_map weights interpolate smoothly across the 4 nearest pixels instead of picking a single binary ground index.</summary>
+    public bool BilinearGroundBlend { get; }
 
     public IReadOnlyList<TerrainGround> Grounds { get; }
 
@@ -151,6 +156,67 @@ public sealed class AreaTerrain
         int gx = Math.Clamp((int)Math.Round(x / (Width * CellSize) * (GroundsX - 1)), 0, GroundsX - 1);
         int gz = Math.Clamp((int)Math.Round(z / (Height * CellSize) * (GroundsZ - 1)), 0, GroundsZ - 1);
         return _grounds[(gz * GroundsX) + gx];
+    }
+
+    /// <summary>
+    /// Samples blended ground layer weights at (<paramref name="x"/>, <paramref name="z"/>) in metres into
+    /// <paramref name="weights"/> (capacity at least 4). Uses nearest pixel when <see cref="BilinearGroundBlend"/>
+    /// is false, or bilinearly merges the 4 surrounding <c>ground_map</c> pixels (summing to 1.0) when true.
+    /// </summary>
+    public void SampleGroundWeights(double x, double z, Span<(int Index, float Weight)> weights, out int count)
+    {
+        if (_grounds.Length == 0)
+        {
+            weights[0] = (0, 1f);
+            count = 1;
+            return;
+        }
+
+        if (!BilinearGroundBlend || (GroundsX <= 1 && GroundsZ <= 1))
+        {
+            weights[0] = (GroundIndexAt(x, z), 1f);
+            count = 1;
+            return;
+        }
+
+        double fx = Math.Clamp(x / (Width * CellSize) * (GroundsX - 1), 0.0, GroundsX - 1);
+        double fz = Math.Clamp(z / (Height * CellSize) * (GroundsZ - 1), 0.0, GroundsZ - 1);
+        int x0 = Math.Min((int)fx, GroundsX - 1);
+        int z0 = Math.Min((int)fz, GroundsZ - 1);
+        int x1 = Math.Min(x0 + 1, GroundsX - 1);
+        int z1 = Math.Min(z0 + 1, GroundsZ - 1);
+        float u = (float)(fx - x0);
+        float v = (float)(fz - z0);
+
+        count = 0;
+        AccumulateWeight(weights, ref count, _grounds[(z0 * GroundsX) + x0], (1f - u) * (1f - v));
+        AccumulateWeight(weights, ref count, _grounds[(z0 * GroundsX) + x1], u * (1f - v));
+        AccumulateWeight(weights, ref count, _grounds[(z1 * GroundsX) + x0], (1f - u) * v);
+        AccumulateWeight(weights, ref count, _grounds[(z1 * GroundsX) + x1], u * v);
+        if (count == 0)
+        {
+            weights[0] = (_grounds[(z0 * GroundsX) + x0], 1f);
+            count = 1;
+        }
+    }
+
+    private static void AccumulateWeight(Span<(int Index, float Weight)> weights, ref int count, int groundIndex, float weight)
+    {
+        if (weight <= 1e-5f)
+        {
+            return;
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            if (weights[i].Index == groundIndex)
+            {
+                weights[i] = (groundIndex, weights[i].Weight + weight);
+                return;
+            }
+        }
+
+        weights[count++] = (groundIndex, weight);
     }
 
     private double Sample(int x, int z) => _heights[(z * SamplesX) + x];
@@ -234,6 +300,10 @@ public sealed class AreaTerrain
             }
         }
 
+        bool bilinearBlend = terrain.TryGetProperty("blend", out JsonElement blendEl)
+            && blendEl.ValueKind == JsonValueKind.String
+            && string.Equals(blendEl.GetString(), "bilinear", StringComparison.OrdinalIgnoreCase);
+
         return new AreaTerrain(
             rules.Reference(area, "$.terrain.surfaces").QualifiedId,
             cellSize,
@@ -247,6 +317,7 @@ public sealed class AreaTerrain
             groundsZ,
             groundIndices,
             Number(terrain, "sharpness", 4),
+            bilinearBlend,
             grounds,
             vegetation);
     }

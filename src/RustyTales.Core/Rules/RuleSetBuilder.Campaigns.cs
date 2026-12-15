@@ -300,6 +300,13 @@ public sealed partial class RuleSetBuilder
             {
                 Error(campaign, "campaign.rendering", "$.rendering.shadow_budget", "A shadow budget counts shadow layers and can't be negative; 0 means no limit.");
             }
+
+            CheckAtmosphere(campaign, "campaign.atmosphere");
+            if (campaign.Json.TryGetProperty("atmosphere", out JsonElement campAtmo)
+                && campAtmo.TryGetProperty("ambient", out JsonElement campAmbient))
+            {
+                CheckAudioGainAndPitch(campaign, "campaign.audio", "$.atmosphere.ambient", campAmbient);
+            }
         }
 
         foreach (ModuleManifest module in _manifests.Values)

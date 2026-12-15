@@ -137,7 +137,7 @@ public static partial class DefinitionTypes
             new("fog", new ObjectKind(
             [
                 new("mode", new EnumKind(["off", "linear", "exponential", "exponential_squared"]), true, "Distance fog falloff mode."),
-                new("color", new TextKind(), false, "Hex fog color (#rgb or #rrggbb; defaults to #14141c)."),
+                new("color", new TextKind(), false, "Hex fog color (#rgb or #rrggbb; defaults to #14141c), or \"horizon\" to match the area's live sky.horizon (falling back to sky.color)."),
                 new("start", new NumberKind(), false, "Linear fog start distance in cells (>= 0; defaults to 2.0)."),
                 new("end", new NumberKind(), false, "Linear fog end distance in cells (> start; defaults to 10.0)."),
                 new("density", new NumberKind(), false, "Exponential fog density (>= 0; defaults to 0.12)."),

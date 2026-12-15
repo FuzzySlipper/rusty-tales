@@ -65,16 +65,18 @@ public sealed class EnvironmentalFx : IDisposable
         AreaLighting lighting,
         List<AppearanceFact> facts,
         Func<int, int, float>? floor = null,
-        bool suppressFog = false)
+        bool suppressFog = false,
+        AreaSky? sky = null)
     {
         _floor = floor;
-        ApplyAtmosphere(area, areaKey, suppressFog);
+        ResolvedAreaAtmosphere resolved = AreaAtmosphereResolver.Resolve(area, runner.State.Campaign, sky);
+        ApplyAtmosphere(resolved, areaKey, suppressFog);
 
         if (_areaKey != areaKey)
         {
             ClearInstances();
             _areaKey = areaKey;
-            BuildInstances(rules, set, area, textureFor);
+            BuildInstances(rules, set, area, resolved, textureFor);
         }
 
         Vector3 partyAnchor = new(runner.State.X + 0.5f, _floor?.Invoke(runner.State.X, runner.State.Y) ?? 0f, runner.State.Y + 0.5f);
@@ -145,17 +147,16 @@ public sealed class EnvironmentalFx : IDisposable
         _pixelSquareTexture = null;
     }
 
-    private void ApplyAtmosphere(Definition area, string areaKey, bool suppressFog)
+    private void ApplyAtmosphere(ResolvedAreaAtmosphere resolved, string areaKey, bool suppressFog)
     {
-        bool hasAtmosphere = area.Json.TryGetProperty("atmosphere", out JsonElement atmo);
-        string key = hasAtmosphere ? $"{areaKey}|{suppressFog}" : string.Empty;
+        string key = resolved.HasAny ? $"{areaKey}|{suppressFog}|{resolved.ResolvedFogColor ?? ""}" : string.Empty;
         if (key == _atmosphereKey)
         {
             return;
         }
 
         _atmosphereKey = key;
-        if (!hasAtmosphere)
+        if (!resolved.HasAny)
         {
             if (_atmosphereApplied)
             {
@@ -167,7 +168,7 @@ public sealed class EnvironmentalFx : IDisposable
 
         _atmosphereApplied = true;
 
-        if (!suppressFog && atmo.TryGetProperty("fog", out JsonElement fog))
+        if (!suppressFog && resolved.Fog is JsonElement fog)
         {
             FogMode mode = fog.GetProperty("mode").GetString() switch
             {
@@ -176,7 +177,9 @@ public sealed class EnvironmentalFx : IDisposable
                 "exponential_squared" => FogMode.ExponentialSquared,
                 _ => FogMode.Off,
             };
-            Color color = ParseColor(fog, "color", new Color(0.08f, 0.08f, 0.11f, 1f));
+            Color color = !string.IsNullOrWhiteSpace(resolved.ResolvedFogColor)
+                ? ParseHexColor(resolved.ResolvedFogColor)
+                : new Color(0.08f, 0.08f, 0.11f, 1f);
             float start = OptionalFloat(fog, "start", 2f);
             float end = OptionalFloat(fog, "end", 10f);
             float density = OptionalFloat(fog, "density", 0.12f);
@@ -187,7 +190,7 @@ public sealed class EnvironmentalFx : IDisposable
             _engine.CameraView.SetFog(new FogRequest(FogMode.Off, new Color(0, 0, 0, 1), 0, 0, 0));
         }
 
-        if (atmo.TryGetProperty("bloom", out JsonElement bloom))
+        if (resolved.Bloom is JsonElement bloom)
         {
             float threshold = OptionalFloat(bloom, "threshold", 1.05f);
             float intensity = OptionalFloat(bloom, "intensity", 0.35f);
@@ -198,7 +201,7 @@ public sealed class EnvironmentalFx : IDisposable
             _engine.CameraView.SetBloom(new BloomRequest(1f, 0f));
         }
 
-        if (atmo.TryGetProperty("wind", out JsonElement wind))
+        if (resolved.Wind is JsonElement wind)
         {
             Vector2 dir = wind.TryGetProperty("direction", out JsonElement d)
                 ? new Vector2((float)d[0].GetDouble(), (float)d[1].GetDouble())
@@ -217,7 +220,7 @@ public sealed class EnvironmentalFx : IDisposable
             _engine.CameraView.SetWind(new WindRequest(Vector2.UnitX, 0f, 0f));
         }
 
-        if (atmo.TryGetProperty("precipitation", out JsonElement precip))
+        if (resolved.Precipitation is JsonElement precip)
         {
             uint drops = (uint)Math.Max(0, precip.GetProperty("drops").GetInt32());
             PrecipitationShape shape = precip.TryGetProperty("shape", out JsonElement sh) && sh.GetString() == "streak"
@@ -249,20 +252,19 @@ public sealed class EnvironmentalFx : IDisposable
         _engine.CameraView.SetPrecipitation(new PrecipitationRequest(0, PrecipitationShape.Flake, Vector3.Zero, 0.01f, 0f, new Color(1, 1, 1, 0), false, 1f, 1f, 0f));
     }
 
-    private void BuildInstances(RuleSet rules, ModuleSet set, Definition area, Func<ModuleSet, Definition, RenderResource?> textureFor)
+    private void BuildInstances(RuleSet rules, ModuleSet set, Definition area, ResolvedAreaAtmosphere resolved, Func<ModuleSet, Definition, RenderResource?> textureFor)
     {
         ulong nextEmitterId = _emitterIds.First;
         ulong nextLightId = _lightIds.First;
         ulong nextDecalId = _decalIds.First;
         RenderResource? decalAtlasTexture = null;
 
-        if (area.Json.TryGetProperty("atmosphere", out JsonElement atmo)
-            && atmo.TryGetProperty("fx", out JsonElement areaFxList))
+        if (resolved.FxOwner is Definition fxOwner && resolved.Fx is JsonElement areaFxList)
         {
             int fxIdx = 0;
             foreach (JsonElement _ in areaFxList.EnumerateArray())
             {
-                Definition fxDef = rules.Reference(area, $"$.atmosphere.fx[{fxIdx}]");
+                Definition fxDef = rules.Reference(fxOwner, $"$.atmosphere.fx[{fxIdx}]");
                 _instances.Add(BuildInstance(
                     rules,
                     set,
