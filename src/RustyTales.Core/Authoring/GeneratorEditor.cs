@@ -162,7 +162,7 @@ public static class GeneratorEditor
     public static string Format(JsonNode value) => value switch
     {
         JsonArray array => $"[{string.Join(", ", array.Select(item => item is null ? "null" : Format(item)))}]",
-        JsonObject obj => obj.Count == 0 ? "{}" : $"{{ {string.Join(", ", obj.Select(entry => $"{JsonSerializer.Serialize(entry.Key, ValueOptions)}: {(entry.Value is null ? "null" : Format(entry.Value))}"))} }}",
+        JsonObject obj => obj.Count == 0 ? "{}" : $"{{ {string.Join(", ", obj.Select(entry => $"{JsonValue.Create(entry.Key).ToJsonString(ValueOptions)}: {(entry.Value is null ? "null" : Format(entry.Value))}"))} }}",
         _ => value.ToJsonString(ValueOptions),
     };
 
@@ -327,7 +327,7 @@ public static class GeneratorEditor
             last--;
         }
 
-        byte[] field = [.. Encoding.UTF8.GetBytes($"{JsonSerializer.Serialize(name, ValueOptions)}: "), .. value];
+        byte[] field = [.. Encoding.UTF8.GetBytes($"{JsonValue.Create(name).ToJsonString(ValueOptions)}: "), .. value];
         if (last == start)
         {
             return [.. bytes[..(start + 1)], .. Encoding.UTF8.GetBytes(" "), .. field, .. Encoding.UTF8.GetBytes(" "), .. bytes[(end - 1)..]];

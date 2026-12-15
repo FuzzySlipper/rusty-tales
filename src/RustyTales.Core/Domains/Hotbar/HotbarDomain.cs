@@ -209,7 +209,7 @@ public sealed class HotbarDomain : ITalesDomain
         foreach ((int slot, HotbarSlot binding) in hotbar.Shared.OrderBy(e => e.Key))
         {
             Character? actor = partyCount > 0 ? runner.State.Party[activeMember - 1] : null;
-            sharedArr.Add(ProjectSlot(runner, activeMember, actor, slot, binding));
+            sharedArr.Add((JsonNode?)ProjectSlot(runner, activeMember, actor, slot, binding));
         }
 
         JsonArray membersArr = [];
@@ -222,11 +222,11 @@ public sealed class HotbarDomain : ITalesDomain
             {
                 foreach ((int slot, HotbarSlot binding) in bindings.OrderBy(e => e.Key))
                 {
-                    slotsArr.Add(ProjectSlot(runner, memberNum, member, slot, binding));
+                    slotsArr.Add((JsonNode?)ProjectSlot(runner, memberNum, member, slot, binding));
                 }
             }
 
-            membersArr.Add(new JsonObject
+            membersArr.Add((JsonNode?)new JsonObject
             {
                 ["member"] = memberNum,
                 ["name"] = member.Name,

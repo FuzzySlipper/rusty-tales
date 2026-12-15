@@ -434,7 +434,7 @@ internal static class SceneLowerer
                 string nextId = b.TryGetProperty("goto", out JsonElement g)
                     ? EntryId(scene.Id, startNode, g.GetString()!)
                     : b.GetProperty("event").GetString()!;
-                branchesArray.Add(new JsonObject
+                branchesArray.Add((JsonNode?)new JsonObject
                 {
                     ["when"] = b.GetProperty("when").GetString()!,
                     ["next"] = nextId,
@@ -725,7 +725,7 @@ internal static class SceneLowerer
                     menuOrigins[$"$.options[{ci}].next"] = Origin(scene, choiceContPath!);
                 }
 
-                options.Add(opt);
+                options.Add((JsonNode?)opt);
             }
 
             menuObj["options"] = options;
@@ -765,7 +765,7 @@ internal static class SceneLowerer
                 JsonArray ttArr = new();
                 for (int tti = 0; tti < topicTablesEl.GetArrayLength(); tti++)
                 {
-                    ttArr.Add(topicTablesEl[tti].GetString()!);
+                    ttArr.Add((JsonNode?)topicTablesEl[tti].GetString()!);
                     askOrigins[$"$.topic_tables[{tti}]"] = Origin(scene, $"{askPath}.topic_tables[{tti}]");
                 }
 
@@ -778,7 +778,7 @@ internal static class SceneLowerer
                 JsonArray suggestedArr = new();
                 foreach (JsonElement item in suggestedEl.EnumerateArray())
                 {
-                    suggestedArr.Add(item.GetString()!);
+                    suggestedArr.Add((JsonNode?)item.GetString()!);
                 }
 
                 askObj["suggested"] = suggestedArr;
@@ -808,12 +808,12 @@ internal static class SceneLowerer
 
                 JsonElement entry = kwProp.Value;
                 JsonObject topicObj = new();
-                JsonArray kws = new() { kwProp.Name };
+                JsonArray kws = new() { (JsonNode?)kwProp.Name };
                 if (entry.TryGetProperty("aliases", out JsonElement aliasesEl))
                 {
                     foreach (JsonElement alias in aliasesEl.EnumerateArray())
                     {
-                        kws.Add(alias.GetString()!);
+                        kws.Add((JsonNode?)alias.GetString()!);
                     }
                 }
 
@@ -847,7 +847,7 @@ internal static class SceneLowerer
                     JsonArray unlocksArr = new();
                     foreach (JsonElement item in unlocksEl.EnumerateArray())
                     {
-                        unlocksArr.Add(item.GetString()!);
+                        unlocksArr.Add((JsonNode?)item.GetString()!);
                     }
 
                     topicObj["unlocks"] = unlocksArr;
@@ -872,7 +872,7 @@ internal static class SceneLowerer
                     askOrigins[$"$.topics[{ti}].next"] = Origin(scene, nextPath);
                 }
 
-                topics.Add(topicObj);
+                topics.Add((JsonNode?)topicObj);
                 ti++;
             }
 
@@ -928,7 +928,7 @@ internal static class SceneLowerer
             JsonArray answersArray = new();
             foreach (JsonElement item in answerElement.GetProperty("answers").EnumerateArray())
             {
-                answersArray.Add(item.GetString()!);
+                answersArray.Add((JsonNode?)item.GetString()!);
             }
 
             JsonObject promptObj = new()

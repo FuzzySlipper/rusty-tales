@@ -413,7 +413,7 @@ public sealed class SystemicDomain : ITalesDomain
                 continue;
             }
 
-            tiles.Add(new JsonObject
+            tiles.Add((JsonNode?)new JsonObject
             {
                 ["x"] = x,
                 ["y"] = y,
@@ -436,7 +436,7 @@ public sealed class SystemicDomain : ITalesDomain
 
                 int ox = os.X ?? objDef.GetProperty("at")[0].GetInt32();
                 int oy = os.Y ?? objDef.GetProperty("at")[1].GetInt32();
-                objects.Add(new JsonObject
+                objects.Add((JsonNode?)new JsonObject
                 {
                     ["id"] = objId,
                     ["x"] = ox,
@@ -452,7 +452,7 @@ public sealed class SystemicDomain : ITalesDomain
         for (int i = 0; i < runner.State.Party.Count; i++)
         {
             Character member = runner.State.Party[i];
-            party.Add(new JsonObject
+            party.Add((JsonNode?)new JsonObject
             {
                 ["member"] = i + 1,
                 ["name"] = member.Name,
@@ -480,7 +480,7 @@ public sealed class SystemicDomain : ITalesDomain
                 vals[k] = v;
             }
 
-            arr.Add(new JsonObject
+            arr.Add((JsonNode?)new JsonObject
             {
                 ["id"] = ac.Condition.QualifiedId,
                 ["slot"] = ac.Slot,

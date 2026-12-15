@@ -296,7 +296,7 @@ public sealed class ClockDomain : ITalesDomain
                 item["title"] = entry.Title;
             }
 
-            history.Add(item);
+            history.Add((JsonNode?)item);
         }
 
         return new JsonObject

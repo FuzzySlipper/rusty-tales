@@ -75,7 +75,7 @@ internal sealed class FightSave(StateReadContext context)
             writer.WriteEndObject();
         }
         writer.WritePropertyName("continuation");
-        JsonSerializer.Serialize(writer, pending.Continuation);
+        JsonSerializer.Serialize(writer, pending.Continuation, CoreJsonContext.Default.CombatContinuationState);
         writer.WriteStartArray("participants");
         foreach (PendingCombatantSource participant in pending.Participants)
         {
@@ -171,7 +171,7 @@ internal sealed class FightSave(StateReadContext context)
         CombatContinuationState? continuation = null;
         try
         {
-            continuation = JsonSerializer.Deserialize<CombatContinuationState>(continuationData.GetRawText());
+            continuation = JsonSerializer.Deserialize(continuationData.GetRawText(), CoreJsonContext.Default.CombatContinuationState);
         }
         catch (JsonException exception)
         {

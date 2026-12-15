@@ -849,7 +849,7 @@ internal static partial class SessionProjection
                 && atEl[0].TryGetInt32(out int tx)
                 && atEl[1].TryGetInt32(out int ty))
             {
-                list.Add(new JsonObject
+                list.Add((JsonNode)new JsonObject
                 {
                     ["id"] = trigger.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String
                         ? idEl.GetString()
@@ -1776,7 +1776,7 @@ internal static partial class SessionProjection
             {
                 icon = Picture(rules, iAsset, imageUrl);
             }
-            result.Add(new JsonObject
+            result.Add((JsonNode)new JsonObject
             {
                 ["slot"] = i + 1,
                 ["token"] = token,
@@ -2461,7 +2461,7 @@ internal static partial class SessionProjection
                         : visibility.IsExplored(x, y) ? 'e' : 'u';
                 }
 
-                rows.Add(new string(row));
+                rows.Add((JsonNode)new string(row));
             }
         }
 

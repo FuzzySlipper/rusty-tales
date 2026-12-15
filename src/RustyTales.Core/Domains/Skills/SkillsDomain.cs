@@ -947,7 +947,7 @@ public sealed class SkillsDomain : ITalesDomain
                 string tierName = tiers.FirstOrDefault(t => t.Rank == entry.Tier)?.Name ?? $"Tier {entry.Tier}";
                 int nextCost = skillDef is not null ? RaiseCostFor(rules, c, skillDef, entry) : entry.Level + 1;
                 ClassSkillCap cap = skillDef is not null ? CeilingFor(rules, c, skillDef) : new ClassSkillCap(4, null);
-                skillsArr.Add(new JsonObject
+                skillsArr.Add((JsonNode?)new JsonObject
                 {
                     ["id"] = skillId,
                     ["name"] = skillDef?.Name ?? skillId,
@@ -963,10 +963,10 @@ public sealed class SkillsDomain : ITalesDomain
             JsonArray promosArr = [];
             foreach (string p in c.PromotionHistory)
             {
-                promosArr.Add(p);
+                promosArr.Add((JsonNode?)p);
             }
 
-            members.Add(new JsonObject
+            members.Add((JsonNode?)new JsonObject
             {
                 ["member"] = i + 1,
                 ["name"] = c.Name,

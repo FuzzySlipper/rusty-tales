@@ -241,7 +241,7 @@ public static class FruaImporter
 
         File.WriteAllText(
             Path.Combine(outputDir, "conversion-report.json"),
-            JsonSerializer.Serialize(report, ReportJsonOptions),
+            JsonSerializer.Serialize(report, CoreCamelIndentedJsonContext.Default.FruaConversionReport),
             new UTF8Encoding(false));
 
         return report;
@@ -409,7 +409,7 @@ public static class FruaImporter
         JsonArray requires = [];
         if (!string.IsNullOrWhiteSpace(baseRulesetId))
         {
-            requires.Add(new JsonObject { ["id"] = baseRulesetId, ["version"] = "^0.1.0" });
+            requires.Add((JsonNode?)new JsonObject { ["id"] = baseRulesetId, ["version"] = "^0.1.0" });
         }
 
         WriteJson(rulesDir, ManifestReader.FileName, new JsonObject
@@ -435,11 +435,11 @@ public static class FruaImporter
             WriteJson(rulesDir, "stats.json", UafDatabaseConverter.BuildStandaloneCoreDefinitions(["fighter"]));
             WriteJson(rulesDir, "races.json", new JsonArray
             {
-                new JsonObject { ["type"] = "race", ["id"] = "human", ["name"] = "Human" },
+                (JsonNode?)new JsonObject { ["type"] = "race", ["id"] = "human", ["name"] = "Human" },
             });
             WriteJson(rulesDir, "classes.json", new JsonArray
             {
-                UafDatabaseConverter.BuildFallbackFighterClass(profile),
+                (JsonNode?)UafDatabaseConverter.BuildFallbackFighterClass(profile),
             });
             profile.KnownRacesByKey["human"] = $"{rulesModuleId}:human";
             profile.KnownClassesByKey["fighter"] = $"{rulesModuleId}:fighter";
@@ -463,7 +463,7 @@ public static class FruaImporter
             {
                 string patchId = EnsureUnique($"patch_item_{UafTextParser.ToDefinitionId(rec.Name, "item")}", usedPatchIds);
                 JsonObject setFields = BuildItemFields(rec, profile, forPatch: true);
-                patchesJson.Add(new JsonObject
+                patchesJson.Add((JsonNode?)new JsonObject
                 {
                     ["type"] = "patch",
                     ["id"] = patchId,
@@ -488,7 +488,7 @@ public static class FruaImporter
                 itemOverrides++;
             }
 
-            itemsJson.Add(itemObj);
+            itemsJson.Add((JsonNode?)itemObj);
             string qualified = profile.QualifyInContent(localId);
             itemRefByIndex[rec.Index] = qualified;
             profile.KnownItemsByKey.TryAdd(localId, qualified);
@@ -510,7 +510,7 @@ public static class FruaImporter
             {
                 string patchId = EnsureUnique($"patch_monster_{UafTextParser.ToDefinitionId(rec.Name, "monster")}", usedPatchIds);
                 JsonObject setFields = BuildMonsterFields(rec, profile, forPatch: true);
-                patchesJson.Add(new JsonObject
+                patchesJson.Add((JsonNode?)new JsonObject
                 {
                     ["type"] = "patch",
                     ["id"] = patchId,
@@ -540,7 +540,7 @@ public static class FruaImporter
                 monsterOverrides++;
             }
 
-            monstersJson.Add(monObj);
+            monstersJson.Add((JsonNode?)monObj);
             string qualified = profile.QualifyInContent(localId);
             monsterRefByIndex[rec.Index] = qualified;
             profile.KnownMonstersByKey.TryAdd(localId, qualified);
@@ -555,7 +555,7 @@ public static class FruaImporter
 
         if (!profile.UsesBaseRuleset && monstersJson.Count == 0)
         {
-            monstersJson.Add(new JsonObject
+            monstersJson.Add((JsonNode?)new JsonObject
             {
                 ["type"] = "monster",
                 ["id"] = "dungeon_foe",
@@ -566,8 +566,8 @@ public static class FruaImporter
                 ["stats"] = new JsonObject { ["ac"] = "7", ["thac0"] = "19", ["movement"] = "120" },
                 ["actions"] = new JsonArray
                 {
-                    new JsonObject { ["action"] = "monster_attack", ["name"] = "attack", ["damage"] = "1d6" },
-                    new JsonObject { ["action"] = "close" },
+                    (JsonNode?)new JsonObject { ["action"] = "monster_attack", ["name"] = "attack", ["damage"] = "1d6" },
+                    (JsonNode?)new JsonObject { ["action"] = "close" },
                 },
                 ["xp"] = 25,
             });
@@ -659,7 +659,7 @@ public static class FruaImporter
         JsonArray modifiers = [];
         if (rec.AttackBonus != 0)
         {
-            modifiers.Add(new JsonObject
+            modifiers.Add((JsonNode?)new JsonObject
             {
                 ["check"] = FormatRulesetRef(profile.AttackCheck, profile),
                 ["value"] = rec.AttackBonus.ToString(CultureInfo.InvariantCulture),
@@ -680,7 +680,7 @@ public static class FruaImporter
 
         if (acDelta != 0 && profile.DerivedStats.Contains("ac"))
         {
-            modifiers.Add(new JsonObject
+            modifiers.Add((JsonNode?)new JsonObject
             {
                 ["stat"] = "ac",
                 ["value"] = acDelta.ToString(CultureInfo.InvariantCulture),
@@ -700,7 +700,7 @@ public static class FruaImporter
             {
                 ["operations"] = new JsonArray
                 {
-                    new JsonObject
+                    (JsonNode?)new JsonObject
                     {
                         ["op"] = "heal",
                         ["track"] = FormatRulesetRef(profile.HitPointsTrack, profile),
@@ -795,7 +795,7 @@ public static class FruaImporter
         string atkRef = FormatRulesetRef(profile.MonsterAttackAction, profile);
         foreach (FruaMonsterAttack atk in rec.Attacks)
         {
-            actions.Add(new JsonObject
+            actions.Add((JsonNode?)new JsonObject
             {
                 ["action"] = atkRef,
                 ["name"] = atk.Verb,
@@ -805,7 +805,7 @@ public static class FruaImporter
 
         if (actions.Count == 0)
         {
-            actions.Add(new JsonObject
+            actions.Add((JsonNode?)new JsonObject
             {
                 ["action"] = atkRef,
                 ["name"] = "attack",
@@ -815,7 +815,7 @@ public static class FruaImporter
 
         if (profile.MonsterCloseAction is not null)
         {
-            actions.Add(new JsonObject { ["action"] = FormatRulesetRef(profile.MonsterCloseAction, profile) });
+            actions.Add((JsonNode?)new JsonObject { ["action"] = FormatRulesetRef(profile.MonsterCloseAction, profile) });
         }
 
         JsonObject obj = new()
@@ -847,7 +847,7 @@ public static class FruaImporter
             JsonArray mods = [];
             foreach (string dmgType in immunities)
             {
-                mods.Add(new JsonObject
+                mods.Add((JsonNode?)new JsonObject
                 {
                     ["damage_type"] = dmgType,
                     ["multiplier"] = "0",
@@ -1022,7 +1022,7 @@ public static class FruaImporter
                             ["file"] = relPath,
                         };
 
-                    assets.Add(def);
+                    assets.Add((JsonNode?)def);
                     string qualified = $"{artModuleId}:{assetId}";
                     if (asFigure)
                     {
@@ -1046,7 +1046,7 @@ public static class FruaImporter
                 bool asFigure = stem.StartsWith("cpic", StringComparison.OrdinalIgnoreCase)
                     || stem.StartsWith("icon", StringComparison.OrdinalIgnoreCase);
 
-                assets.Add(asFigure
+                assets.Add((JsonNode?)(asFigure
                     ? new JsonObject
                     {
                         ["type"] = "asset",
@@ -1063,7 +1063,7 @@ public static class FruaImporter
                         ["id"] = assetId,
                         ["media"] = "image",
                         ["file"] = relPath,
-                    });
+                    }));
 
                 int num = FruaGeoParser.ExtractTrailingNumber(stem, 0);
                 string qualified = $"{artModuleId}:{assetId}";
@@ -1081,7 +1081,7 @@ public static class FruaImporter
             string assetId = EnsureUnique($"backdrop_{artId}", usedAssetIds);
             string relPath = $"backdrops/{assetId}.png";
             WriteBytes(artDir, relPath, BuildBackdropPlaceholderPng(artId));
-            assets.Add(new JsonObject
+            assets.Add((JsonNode?)new JsonObject
             {
                 ["type"] = "asset",
                 ["id"] = assetId,
@@ -1130,15 +1130,15 @@ public static class FruaImporter
         JsonArray requires = [];
         if (!string.IsNullOrWhiteSpace(baseRulesetId))
         {
-            requires.Add(new JsonObject { ["id"] = baseRulesetId, ["version"] = "^0.1.0" });
-            requires.Add(new JsonObject { ["id"] = rulesModuleId, ["version"] = "^0.1.0" });
+            requires.Add((JsonNode?)new JsonObject { ["id"] = baseRulesetId, ["version"] = "^0.1.0" });
+            requires.Add((JsonNode?)new JsonObject { ["id"] = rulesModuleId, ["version"] = "^0.1.0" });
         }
         else
         {
-            requires.Add(new JsonObject { ["id"] = rulesModuleId, ["version"] = "^0.1.0" });
+            requires.Add((JsonNode?)new JsonObject { ["id"] = rulesModuleId, ["version"] = "^0.1.0" });
         }
 
-        requires.Add(new JsonObject { ["id"] = artModuleId, ["version"] = "^0.1.0" });
+        requires.Add((JsonNode?)new JsonObject { ["id"] = artModuleId, ["version"] = "^0.1.0" });
 
         WriteJson(campaignDir, ManifestReader.FileName, new JsonObject
         {
@@ -1191,7 +1191,7 @@ public static class FruaImporter
         HashSet<string> usedNpcIds = new(StringComparer.Ordinal);
         Dictionary<int, string> npcIdByIndex = [];
         string heroId = EnsureUnique("adventurer", usedNpcIds);
-        npcs.Add(BuildNpcDefinition(heroId, "Adventurer", hp: 18, gold: 100, profile));
+        npcs.Add((JsonNode?)BuildNpcDefinition(heroId, "Adventurer", hp: 18, gold: 100, profile));
 
         // Extra named entries generated by direct-coordinate teleporters/stairs.
         Dictionary<int, Dictionary<string, (int X, int Y, string Facing)>> extraEntriesByLevel = [];
@@ -1258,12 +1258,12 @@ public static class FruaImporter
                 needsOverlandTileset = true;
             }
 
-            areasJson.Add(area);
+            areasJson.Add((JsonNode?)area);
         }
 
         if (areasJson.Count == 0)
         {
-            areasJson.Add(new JsonObject
+            areasJson.Add((JsonNode?)new JsonObject
             {
                 ["type"] = "area",
                 ["id"] = "level_1",
@@ -1308,7 +1308,7 @@ public static class FruaImporter
                 ? mapped
                 : $"{artModuleId}:foe";
             string figId = EnsureUnique($"fig_{UafTextParser.ToDefinitionId(qualifiedMonster.Split(':')[^1], "monster")}", usedFigureIds);
-            figures.Add(new JsonObject
+            figures.Add((JsonNode?)new JsonObject
             {
                 ["type"] = "figure",
                 ["id"] = figId,
@@ -1318,7 +1318,7 @@ public static class FruaImporter
             });
         }
 
-        figures.Add(new JsonObject
+        figures.Add((JsonNode?)new JsonObject
         {
             ["type"] = "figure",
             ["id"] = EnsureUnique("hero_figure", usedFigureIds),
@@ -1351,7 +1351,7 @@ public static class FruaImporter
 
         if (needsOverlandTileset)
         {
-            campaignDefs.Add(new JsonObject
+            campaignDefs.Add((JsonNode?)new JsonObject
             {
                 ["type"] = "tileset",
                 ["id"] = "overland",
@@ -1375,7 +1375,7 @@ public static class FruaImporter
         if (variablesById.Count > 0)
         {
             JsonArray vArr = [];
-            foreach (JsonObject v in variablesById.Values) vArr.Add(v);
+            foreach (JsonObject v in variablesById.Values) vArr.Add((JsonNode?)v);
             WriteJson(campaignDir, "variables.json", vArr);
         }
 
@@ -1440,13 +1440,13 @@ public static class FruaImporter
                     });
                 }
 
-                layer.Add(row.ToString());
+                layer.Add((JsonNode?)row.ToString());
             }
 
             area["tilemap"] = new JsonObject
             {
                 ["tileset"] = "overland",
-                ["layers"] = new JsonArray { layer },
+                ["layers"] = new JsonArray { (JsonNode?)layer },
             };
         }
         else
@@ -1536,7 +1536,7 @@ public static class FruaImporter
                     hLine.Append('+');
                 }
 
-                rows.Add(hLine.ToString());
+                rows.Add((JsonNode?)hLine.ToString());
 
                 if (y < level.Height)
                 {
@@ -1558,7 +1558,7 @@ public static class FruaImporter
                         }
                     }
 
-                    rows.Add(vLine.ToString());
+                    rows.Add((JsonNode?)vLine.ToString());
                 }
             }
 
@@ -1609,7 +1609,7 @@ public static class FruaImporter
 
             if (hasAny)
             {
-                cellsJson.Add(cellObj);
+                cellsJson.Add((JsonNode?)cellObj);
             }
         }
 
@@ -1764,7 +1764,7 @@ public static class FruaImporter
         };
         if (lockedKeys.Add(canonical))
         {
-            lockedDoors.Add(new JsonObject
+            lockedDoors.Add((JsonNode?)new JsonObject
             {
                 ["id"] = $"door_{cellX}_{cellY}_{facing}",
                 ["at"] = new JsonArray(cellX, cellY),
@@ -1827,7 +1827,7 @@ public static class FruaImporter
                     : $"(not campaign.var.{doneVar}) and ({conditionExpr})";
                 happenTarget = markDoneId;
 
-                eventsJson.Add(new JsonObject
+                eventsJson.Add((JsonNode?)new JsonObject
                 {
                     ["type"] = "event",
                     ["id"] = markDoneId,
@@ -1850,7 +1850,7 @@ public static class FruaImporter
                 ["kind"] = "branch",
                 ["branches"] = new JsonArray
                 {
-                    new JsonObject
+                    (JsonNode?)new JsonObject
                     {
                         ["when"] = whenExpr,
                         ["next"] = happenTarget,
@@ -1862,7 +1862,7 @@ public static class FruaImporter
                 branch["otherwise"] = skipNext;
             }
 
-            eventsJson.Add(branch);
+            eventsJson.Add((JsonNode?)branch);
 
             JsonObject body = ConvertEventBody(
                 bodyId,
@@ -1889,7 +1889,7 @@ public static class FruaImporter
                 usedLootIds,
                 warnings,
                 todos);
-            eventsJson.Add(body);
+            eventsJson.Add((JsonNode?)body);
             return;
         }
 
@@ -1918,7 +1918,7 @@ public static class FruaImporter
             usedLootIds,
             warnings,
             todos);
-        eventsJson.Add(converted);
+        eventsJson.Add((JsonNode?)converted);
     }
 
     private static string? BuildConditionExpression(FruaEventRecord rec, Dictionary<string, JsonObject> variablesById)
@@ -2152,7 +2152,7 @@ public static class FruaImporter
 
             string monRef = monsterRefByIndex.GetValueOrDefault(group.MonsterId)
                 ?? profile.KnownMonstersByKey.Values.First();
-            monsters.Add(new JsonObject
+            monsters.Add((JsonNode?)new JsonObject
             {
                 ["monster"] = monRef,
                 ["count"] = Math.Max((byte)1, group.Count).ToString(CultureInfo.InvariantCulture),
@@ -2166,7 +2166,7 @@ public static class FruaImporter
 
         if (monsters.Count == 0)
         {
-            monsters.Add(new JsonObject
+            monsters.Add((JsonNode?)new JsonObject
             {
                 ["monster"] = profile.KnownMonstersByKey.Values.First(),
                 ["count"] = "1",
@@ -2174,7 +2174,7 @@ public static class FruaImporter
         }
 
         string encId = EnsureUnique($"enc_{eventId}", usedEncounterIds);
-        encounters.Add(new JsonObject
+        encounters.Add((JsonNode?)new JsonObject
         {
             ["type"] = "encounter",
             ["id"] = encId,
@@ -2198,7 +2198,7 @@ public static class FruaImporter
         JsonArray tracks = [profile.HitPointsTrack];
         foreach (string t in profile.SpellTracksByLevel.OrderBy(kv => kv.Key).Select(kv => kv.Value))
         {
-            tracks.Add(t);
+            tracks.Add((JsonNode?)t);
         }
 
         JsonObject ev = new()
@@ -2249,7 +2249,7 @@ public static class FruaImporter
         {
             if (itemRefByIndex.TryGetValue(itemId, out string? itemRef))
             {
-                items.Add(itemRef);
+                items.Add((JsonNode?)itemRef);
             }
         }
 
@@ -2291,7 +2291,7 @@ public static class FruaImporter
             ["kind"] = "effect",
             ["operations"] = new JsonArray
             {
-                new JsonObject
+                (JsonNode?)new JsonObject
                 {
                     ["op"] = "damage",
                     ["track"] = profile.HitPointsTrack,
@@ -2324,14 +2324,14 @@ public static class FruaImporter
             ["text"] = text,
             ["services"] = new JsonArray
             {
-                new JsonObject
+                (JsonNode?)new JsonObject
                 {
                     ["label"] = "Cure Light Wounds",
                     ["cost"] = "10",
                     ["currency"] = profile.Currency,
                     ["operations"] = new JsonArray
                     {
-                        new JsonObject { ["op"] = "heal", ["track"] = profile.HitPointsTrack, ["amount"] = "1d8" },
+                        (JsonNode?)new JsonObject { ["op"] = "heal", ["track"] = profile.HitPointsTrack, ["amount"] = "1d8" },
                     },
                 },
             },
@@ -2353,7 +2353,7 @@ public static class FruaImporter
         {
             if (added.Add(itemRef))
             {
-                items.Add(new JsonObject { ["item"] = itemRef });
+                items.Add((JsonNode?)new JsonObject { ["item"] = itemRef });
                 if (items.Count >= 8) break;
             }
         }
@@ -2390,14 +2390,14 @@ public static class FruaImporter
         if (rec.YesTextId > 0 && strings.TryGetValue(rec.YesTextId, out string? yesSay) && yesSay.Length > 0)
         {
             string yesTextEvId = EnsureUnique($"{eventId}_yes_text", usedEventIds);
-            eventsJson.Add(BuildTextEvent(yesTextEvId, yesSay, yesTarget));
+            eventsJson.Add((JsonNode?)BuildTextEvent(yesTextEvId, yesSay, yesTarget));
             yesTarget = yesTextEvId;
         }
 
         if (rec.NoTextId > 0 && strings.TryGetValue(rec.NoTextId, out string? noSay) && noSay.Length > 0)
         {
             string noTextEvId = EnsureUnique($"{eventId}_no_text", usedEventIds);
-            eventsJson.Add(BuildTextEvent(noTextEvId, noSay, noTarget));
+            eventsJson.Add((JsonNode?)BuildTextEvent(noTextEvId, noSay, noTarget));
             noTarget = noTextEvId;
         }
 
@@ -2412,7 +2412,7 @@ public static class FruaImporter
             ["id"] = eventId,
             ["kind"] = "menu",
             ["text"] = text,
-            ["options"] = new JsonArray { yesOpt, noOpt },
+            ["options"] = new JsonArray { (JsonNode?)yesOpt, (JsonNode?)noOpt },
         };
     }
 
@@ -2454,14 +2454,14 @@ public static class FruaImporter
                 opt["next"] = target;
             }
 
-            options.Add(opt);
+            options.Add((JsonNode?)opt);
         }
 
         if (options.Count == 0)
         {
             JsonObject cont = new() { ["label"] = "Continue" };
             if (chainRef is not null) cont["next"] = chainRef;
-            options.Add(cont);
+            options.Add((JsonNode?)cont);
         }
 
         return new JsonObject
@@ -2695,7 +2695,7 @@ public static class FruaImporter
         if (!npcIdByIndex.TryGetValue(npcIndex, out string? npcId))
         {
             npcId = EnsureUnique($"npc_{npcIndex}", usedNpcIds);
-            npcs.Add(BuildNpcDefinition(npcId, $"Companion {npcIndex}", hp: 14, gold: 25, profile));
+            npcs.Add((JsonNode?)BuildNpcDefinition(npcId, $"Companion {npcIndex}", hp: 14, gold: 25, profile));
             npcIdByIndex[npcIndex] = npcId;
         }
 
@@ -2821,7 +2821,7 @@ public static class FruaImporter
                 ["creation"] = profile.Creation,
                 ["levels"] = new JsonArray
                 {
-                    new JsonObject { ["class"] = profile.DefaultClass, ["gain"] = hp },
+                    (JsonNode?)new JsonObject { ["class"] = profile.DefaultClass, ["gain"] = hp },
                 },
                 ["experience"] = 0,
                 ["attributes"] = attrs,

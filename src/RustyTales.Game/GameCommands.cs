@@ -423,7 +423,7 @@ internal static class GameCommands
 
             session.Log.Add(table.Tally(choice));
             table.VoteClosed();
-            using JsonDocument chosen = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "play", command = $"choose {choice}" }));
+            using JsonDocument chosen = JsonDocument.Parse(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{{\"action\":\"play\",\"command\":\"choose {choice}\"}}"));
             Dispatch(session, engine, chosen.RootElement, "play");
             scriptLinesOverride = [$"choose {choice}"];
             return null;

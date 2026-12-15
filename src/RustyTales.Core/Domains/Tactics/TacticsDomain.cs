@@ -384,7 +384,7 @@ public sealed class TacticsDomain : ITalesDomain
                     actorEntry["ready_ms"] = actor.ReadyMs;
                 }
 
-                actors.Add(actorEntry);
+                actors.Add((JsonNode?)actorEntry);
             }
 
             if (actors.Count > 0)
@@ -406,7 +406,7 @@ public sealed class TacticsDomain : ITalesDomain
                 };
             }
 
-            list.Add(entry);
+            list.Add((JsonNode?)entry);
         }
 
         SlotLayout layout = SlotLayout.For(context.Definitions, setup.Area, context.Campaign.Campaign);
@@ -459,7 +459,7 @@ public sealed class TacticsDomain : ITalesDomain
                     actionJson["reason"] = firstReason;
                 }
 
-                partyActions.Add(actionJson);
+                partyActions.Add((JsonNode?)actionJson);
             }
         }
 

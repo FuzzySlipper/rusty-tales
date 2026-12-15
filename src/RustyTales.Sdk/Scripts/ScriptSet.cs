@@ -173,7 +173,7 @@ public sealed class ScriptSet
         object? answer = null;
         Call(context, module, $"hook {point.Name}", handlers => handlers.Hooks[point.Name], (engine, handler, state) =>
         {
-            JsValue result = engine.Invoke(handler, JsValue.Undefined, [Fields(engine, point.QueryForScript(query)), state]);
+            JsValue result = engine.Call(handler, JsValue.Undefined, [Fields(engine, point.QueryForScript(query)), state]);
             if (result.IsUndefined())
             {
                 return;
@@ -205,7 +205,7 @@ public sealed class ScriptSet
         {
             JsArray said = new(engine, words.Select(word => (JsValue)new JsString(word)).ToArray());
             Freeze(engine, said);
-            JsValue result = engine.Invoke(handler, JsValue.Undefined, [said, state]);
+            JsValue result = engine.Call(handler, JsValue.Undefined, [said, state]);
             if (!result.IsUndefined() && !result.IsNull())
             {
                 refusal = result.IsString() ? result.AsString() : throw new ScriptValueException($"command {verb}'s handler returns nothing, or a text refusing it, but gave {result}");
@@ -232,7 +232,7 @@ public sealed class ScriptSet
         foreach (ModuleScriptsLoaded module in _modules.Where(candidate => candidate.Events.Contains(point.Name)))
         {
             Call(context, module, $"on {point.Name}", handlers => handlers.Events[point.Name], (engine, handler, state) =>
-                engine.Invoke(handler, JsValue.Undefined, [Fields(engine, fields), state]));
+                engine.Call(handler, JsValue.Undefined, [Fields(engine, fields), state]));
         }
     }
 
@@ -255,7 +255,7 @@ public sealed class ScriptSet
                 {
                     context.Emit(new ScriptTimerFact(module.Id, timer.Name, timer.AtMs));
                     Call(context, module, $"timer {timer.Name}", handlers => handlers.Timers[timer.Name], (engine, handler, scriptState) =>
-                        engine.Invoke(handler, JsValue.Undefined, [scriptState]));
+                        engine.Call(handler, JsValue.Undefined, [scriptState]));
                 }
             }
         }
@@ -730,12 +730,12 @@ public sealed class ScriptSet
 
     private static void Freeze(Engine engine, ObjectInstance value)
     {
-        engine.Invoke(engine.Global.Get("Object").AsObject().Get("freeze"), JsValue.Undefined, [value]);
+        engine.Call(engine.Global.Get("Object").AsObject().Get("freeze"), JsValue.Undefined, [value]);
     }
 
     private static void Function(Engine engine, string name, int length, Func<JsValue[], JsValue> body)
     {
-        engine.SetValue(name, new ClrFunction(engine, name, (_, args) => body(args), length));
+        engine.SetValue(name, (JsValue)new ClrFunction(engine, name, (_, args) => body(args), length));
     }
 
     private static JsValue Arg(JsValue[] args, int index) => index < args.Length ? args[index] : JsValue.Undefined;

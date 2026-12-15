@@ -1397,7 +1397,7 @@ public static class FxWorkspace
                 o["resolution"] = flag.Resolution;
             }
 
-            arr.Add(o);
+            arr.Add((JsonNode?)o);
         }
 
         JsonObject root = new()
@@ -1473,7 +1473,7 @@ public static class FxWorkspace
             if (d.Fps is double fps) o["fps"] = fps;
             if (!string.IsNullOrEmpty(d.Note)) o["note"] = d.Note;
             if (!string.IsNullOrEmpty(d.CreatedAt)) o["created_at"] = d.CreatedAt;
-            arr.Add(o);
+            arr.Add((JsonNode?)o);
         }
 
         JsonObject root = new()

@@ -1,0 +1,17 @@
+<!-- Rusty Tales runs Jint strictly as a sandboxed pure-JS interpreter (no AllowClr,
+     no CLR namespace exposure, and host callbacks are explicit ClrFunction delegates).
+     Jint 4.18.2 declares IsTrimmable/IsAotCompatible, but three unreachable CLR-interop
+     branches inside Jint.dll (Options.Apply -> NamespaceReference and
+     DefaultTypeConverter.BuildDelegate -> Expression.Property) still emit IL2026 under
+     TreatWarningsAsErrors. Stubbing those two unused interop entry points lets ILC
+     dead-code-eliminate CLR interop without suppressing any trim/AOT warnings. -->
+<linker>
+  <assembly fullname="Jint">
+    <type fullname="Jint.Options/InteropOptions">
+      <method signature="System.Boolean get_Enabled()" body="stub" value="false" />
+    </type>
+    <type fullname="Jint.Runtime.Interop.DefaultTypeConverter">
+      <method signature="System.Linq.Expressions.LambdaExpression BuildDelegate(System.Type,System.Func`3&lt;Jint.Native.JsValue,Jint.Native.JsValue[],Jint.Native.JsValue&gt;,System.Linq.Expressions.Expression)" body="remove" />
+    </type>
+  </assembly>
+</linker>

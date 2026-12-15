@@ -341,7 +341,7 @@ public sealed class ReviewStore
             return new ReviewDocument(CurrentFormat, ModuleId, 1, []);
         }
 
-        ReviewDocument? doc = JsonSerializer.Deserialize<ReviewDocument>(text, JsonOptions);
+        ReviewDocument? doc = JsonSerializer.Deserialize(text, CoreCamelIndentedJsonContext.Default.ReviewDocument);
         return doc is null
             ? new ReviewDocument(CurrentFormat, ModuleId, 1, [])
             : doc with { Pins = doc.Pins ?? [] };
@@ -355,7 +355,7 @@ public sealed class ReviewStore
             Directory.CreateDirectory(dir);
         }
 
-        string json = JsonSerializer.Serialize(doc, JsonOptions);
+        string json = JsonSerializer.Serialize(doc, CoreCamelIndentedJsonContext.Default.ReviewDocument);
         string temp = $"{FilePath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
         File.WriteAllText(temp, json, Encoding.UTF8);
         File.Move(temp, FilePath, overwrite: true);

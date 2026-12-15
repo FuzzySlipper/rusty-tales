@@ -118,7 +118,7 @@ public static class ModuleScaffold
             {
               "type": "campaign",
               "id": "campaign",
-              "name": {{JsonSerializer.Serialize(title)}},
+              "name": {{JsonSerializer.Serialize(title, CoreJsonContext.Default.String)}},
               "start": { "area": "start", "entry": "start" },
               "party": { "min": 1, "max": 6 }
             }

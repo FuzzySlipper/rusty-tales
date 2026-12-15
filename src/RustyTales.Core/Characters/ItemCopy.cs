@@ -388,9 +388,9 @@ public static class ItemStates
                 changed ??= new Dictionary<string, JsonElement>(StringComparer.Ordinal);
                 changed[key] = value.Type switch
                 {
-                    ExprType.Number => JsonSerializer.SerializeToElement(value.Number),
-                    ExprType.Boolean => JsonSerializer.SerializeToElement(value.Boolean),
-                    _ => JsonSerializer.SerializeToElement(value.Text),
+                    ExprType.Number => JsonSerializer.SerializeToElement(value.Number, CoreJsonContext.Default.Decimal),
+                    ExprType.Boolean => JsonSerializer.SerializeToElement(value.Boolean, CoreJsonContext.Default.Boolean),
+                    _ => JsonSerializer.SerializeToElement(value.Text, CoreJsonContext.Default.String),
                 };
             }
         }

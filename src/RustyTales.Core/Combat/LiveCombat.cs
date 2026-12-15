@@ -595,12 +595,12 @@ public sealed class CombatContinuationState
 
     public static string ToJson(CombatContinuationState state)
     {
-        return JsonSerializer.Serialize(state, new JsonSerializerOptions { WriteIndented = true });
+        return JsonSerializer.Serialize(state, CoreIndentedJsonContext.Default.CombatContinuationState);
     }
 
     public static CombatContinuationState FromJson(string json)
     {
-        return JsonSerializer.Deserialize<CombatContinuationState>(json)
+        return JsonSerializer.Deserialize(json, CoreJsonContext.Default.CombatContinuationState)
             ?? throw new JsonException("A combat continuation must be a JSON object.");
     }
 }

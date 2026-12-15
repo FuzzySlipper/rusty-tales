@@ -209,7 +209,7 @@ internal static class RpgScriptReads
             JsonArray classes = [];
             foreach ((Definition cls, int clsLevel) in m.ClassLevels())
             {
-                classes.Add(new JsonObject
+                classes.Add((JsonNode?)new JsonObject
                 {
                     ["id"] = cls.QualifiedId,
                     ["local_id"] = cls.Id,
@@ -224,7 +224,7 @@ internal static class RpgScriptReads
                 bals[b.Key] = b.Value;
             }
 
-            members.Add(new JsonObject
+            members.Add((JsonNode?)new JsonObject
             {
                 ["index"] = index + 1,
                 ["name"] = m.Name,

@@ -520,7 +520,7 @@ internal static class UafDatabaseConverter
 
         for (int lvl = 1; lvl <= 7; lvl++)
         {
-            defs.Add(new JsonObject
+            defs.Add((JsonNode?)new JsonObject
             {
                 ["type"] = "track",
                 ["id"] = $"spells_{lvl}",
@@ -529,13 +529,13 @@ internal static class UafDatabaseConverter
             });
         }
 
-        defs.Add(new JsonObject { ["type"] = "currency", ["id"] = "cp", ["name"] = "Copper" });
-        defs.Add(new JsonObject { ["type"] = "currency", ["id"] = "sp", ["name"] = "Silver" });
-        defs.Add(new JsonObject { ["type"] = "currency", ["id"] = "ep", ["name"] = "Electrum" });
-        defs.Add(new JsonObject { ["type"] = "currency", ["id"] = "gp", ["name"] = "Gold" });
-        defs.Add(new JsonObject { ["type"] = "currency", ["id"] = "pp", ["name"] = "Platinum" });
+        defs.Add((JsonNode?)new JsonObject { ["type"] = "currency", ["id"] = "cp", ["name"] = "Copper" });
+        defs.Add((JsonNode?)new JsonObject { ["type"] = "currency", ["id"] = "sp", ["name"] = "Silver" });
+        defs.Add((JsonNode?)new JsonObject { ["type"] = "currency", ["id"] = "ep", ["name"] = "Electrum" });
+        defs.Add((JsonNode?)new JsonObject { ["type"] = "currency", ["id"] = "gp", ["name"] = "Gold" });
+        defs.Add((JsonNode?)new JsonObject { ["type"] = "currency", ["id"] = "pp", ["name"] = "Platinum" });
 
-        defs.Add(new JsonObject
+        defs.Add((JsonNode?)new JsonObject
         {
             ["type"] = "economy",
             ["id"] = "standard",
@@ -550,18 +550,18 @@ internal static class UafDatabaseConverter
             },
         });
 
-        defs.Add(new JsonObject
+        defs.Add((JsonNode?)new JsonObject
         {
             ["type"] = "resting",
             ["id"] = "camp",
             ["unit"] = "hours",
             ["restore"] = new JsonArray
             {
-                new JsonObject { ["track"] = "hit_points", ["amount"] = "1" },
+                (JsonNode?)new JsonObject { ["track"] = "hit_points", ["amount"] = "1" },
             },
         });
 
-        defs.Add(new JsonObject
+        defs.Add((JsonNode?)new JsonObject
         {
             ["type"] = "advancement",
             ["id"] = "standard",
@@ -581,7 +581,7 @@ internal static class UafDatabaseConverter
             startingBalances[classId] = new JsonObject { ["gp"] = "(3d6 + 2) * 10" };
         }
 
-        defs.Add(new JsonObject
+        defs.Add((JsonNode?)new JsonObject
         {
             ["type"] = "character-creation",
             ["id"] = "standard",
@@ -594,13 +594,13 @@ internal static class UafDatabaseConverter
             ["starting"] = startingBalances,
         });
 
-        defs.Add(new JsonObject { ["type"] = "slot", ["id"] = "weapon", ["name"] = "Weapon", ["kinds"] = new JsonArray("weapon") });
-        defs.Add(new JsonObject { ["type"] = "slot", ["id"] = "armour", ["name"] = "Armour", ["kinds"] = new JsonArray("armour") });
-        defs.Add(new JsonObject { ["type"] = "slot", ["id"] = "shield", ["name"] = "Shield", ["kinds"] = new JsonArray("shield") });
-        defs.Add(new JsonObject { ["type"] = "slot", ["id"] = "helm", ["name"] = "Helm", ["kinds"] = new JsonArray("helm") });
-        defs.Add(new JsonObject { ["type"] = "slot", ["id"] = "accessory", ["name"] = "Accessory", ["kinds"] = new JsonArray("ring", "amulet", "boots", "cloak", "gloves", "belt"), ["count"] = 2 });
+        defs.Add((JsonNode?)new JsonObject { ["type"] = "slot", ["id"] = "weapon", ["name"] = "Weapon", ["kinds"] = new JsonArray("weapon") });
+        defs.Add((JsonNode?)new JsonObject { ["type"] = "slot", ["id"] = "armour", ["name"] = "Armour", ["kinds"] = new JsonArray("armour") });
+        defs.Add((JsonNode?)new JsonObject { ["type"] = "slot", ["id"] = "shield", ["name"] = "Shield", ["kinds"] = new JsonArray("shield") });
+        defs.Add((JsonNode?)new JsonObject { ["type"] = "slot", ["id"] = "helm", ["name"] = "Helm", ["kinds"] = new JsonArray("helm") });
+        defs.Add((JsonNode?)new JsonObject { ["type"] = "slot", ["id"] = "accessory", ["name"] = "Accessory", ["kinds"] = new JsonArray("ring", "amulet", "boots", "cloak", "gloves", "belt"), ["count"] = 2 });
 
-        defs.Add(new JsonObject
+        defs.Add((JsonNode?)new JsonObject
         {
             ["type"] = "check",
             ["id"] = "attack",
@@ -611,11 +611,11 @@ internal static class UafDatabaseConverter
             ["succeeds"] = "at-least",
             ["tiers"] = new JsonArray
             {
-                new JsonObject { ["name"] = "critical", ["when"] = "check.roll == 20" },
+                (JsonNode?)new JsonObject { ["name"] = "critical", ["when"] = "check.roll == 20" },
             },
         });
 
-        defs.Add(new JsonObject
+        defs.Add((JsonNode?)new JsonObject
         {
             ["type"] = "check",
             ["id"] = "save_spell",
@@ -626,7 +626,7 @@ internal static class UafDatabaseConverter
             ["succeeds"] = "at-least",
         });
 
-        defs.Add(new JsonObject
+        defs.Add((JsonNode?)new JsonObject
         {
             ["type"] = "check",
             ["id"] = "try_check",
@@ -637,7 +637,7 @@ internal static class UafDatabaseConverter
             ["succeeds"] = "at-least",
         });
 
-        defs.Add(new JsonObject
+        defs.Add((JsonNode?)new JsonObject
         {
             ["type"] = "check",
             ["id"] = "search",
@@ -647,7 +647,7 @@ internal static class UafDatabaseConverter
             ["succeeds"] = "at-most",
         });
 
-        defs.Add(new JsonObject
+        defs.Add((JsonNode?)new JsonObject
         {
             ["type"] = "condition",
             ["id"] = "poisoned",
@@ -655,22 +655,22 @@ internal static class UafDatabaseConverter
             ["modifiers"] = new JsonArray(),
             ["each_step"] = new JsonArray
             {
-                new JsonObject { ["op"] = "damage", ["track"] = "hit_points", ["amount"] = "1" },
+                (JsonNode?)new JsonObject { ["op"] = "damage", ["track"] = "hit_points", ["amount"] = "1" },
             },
         });
 
-        defs.Add(new JsonObject
+        defs.Add((JsonNode?)new JsonObject
         {
             ["type"] = "condition",
             ["id"] = "blessed",
             ["name"] = "Blessed",
             ["modifiers"] = new JsonArray
             {
-                new JsonObject { ["check"] = "attack", ["value"] = "1" },
+                (JsonNode?)new JsonObject { ["check"] = "attack", ["value"] = "1" },
             },
         });
 
-        defs.Add(new JsonObject
+        defs.Add((JsonNode?)new JsonObject
         {
             ["type"] = "condition",
             ["id"] = "asleep",
@@ -679,7 +679,7 @@ internal static class UafDatabaseConverter
             ["prevents_actions"] = true,
         });
 
-        defs.Add(new JsonObject
+        defs.Add((JsonNode?)new JsonObject
         {
             ["type"] = "combat",
             ["id"] = "standard",
@@ -697,14 +697,14 @@ internal static class UafDatabaseConverter
             },
             ["budget"] = new JsonArray
             {
-                new JsonObject { ["id"] = "action", ["per_turn"] = 1 },
+                (JsonNode?)new JsonObject { ["id"] = "action", ["per_turn"] = 1 },
             },
             ["track"] = "hit_points",
             ["defeated"] = "self.hit_points <= 0",
             ["presentation"] = "tactical",
         });
 
-        defs.Add(new JsonObject
+        defs.Add((JsonNode?)new JsonObject
         {
             ["type"] = "action",
             ["id"] = "melee_attack",
@@ -718,16 +718,16 @@ internal static class UafDatabaseConverter
             {
                 ["critical"] = new JsonArray
                 {
-                    new JsonObject { ["op"] = "damage", ["amount"] = "use.damage + use.damage + self.str_damage" },
+                    (JsonNode?)new JsonObject { ["op"] = "damage", ["amount"] = "use.damage + use.damage + self.str_damage" },
                 },
                 ["success"] = new JsonArray
                 {
-                    new JsonObject { ["op"] = "damage", ["amount"] = "use.damage + self.str_damage" },
+                    (JsonNode?)new JsonObject { ["op"] = "damage", ["amount"] = "use.damage + self.str_damage" },
                 },
             },
         });
 
-        defs.Add(new JsonObject
+        defs.Add((JsonNode?)new JsonObject
         {
             ["type"] = "action",
             ["id"] = "monster_attack",
@@ -741,16 +741,16 @@ internal static class UafDatabaseConverter
             {
                 ["critical"] = new JsonArray
                 {
-                    new JsonObject { ["op"] = "damage", ["amount"] = "use.damage + use.damage" },
+                    (JsonNode?)new JsonObject { ["op"] = "damage", ["amount"] = "use.damage + use.damage" },
                 },
                 ["success"] = new JsonArray
                 {
-                    new JsonObject { ["op"] = "damage", ["amount"] = "use.damage" },
+                    (JsonNode?)new JsonObject { ["op"] = "damage", ["amount"] = "use.damage" },
                 },
             },
         });
 
-        defs.Add(new JsonObject
+        defs.Add((JsonNode?)new JsonObject
         {
             ["type"] = "action",
             ["id"] = "close",
@@ -761,11 +761,11 @@ internal static class UafDatabaseConverter
             ["prefer"] = "0 - combat.distance",
             ["always"] = new JsonArray
             {
-                new JsonObject { ["op"] = "move", ["distance"] = "floor(self.movement / 10)" },
+                (JsonNode?)new JsonObject { ["op"] = "move", ["distance"] = "floor(self.movement / 10)" },
             },
         });
 
-        defs.Add(new JsonObject
+        defs.Add((JsonNode?)new JsonObject
         {
             ["type"] = "action",
             ["id"] = "spell_damage",
@@ -776,11 +776,11 @@ internal static class UafDatabaseConverter
             ["parameters"] = new JsonArray("damage"),
             ["always"] = new JsonArray
             {
-                new JsonObject { ["op"] = "damage", ["amount"] = "use.damage" },
+                (JsonNode?)new JsonObject { ["op"] = "damage", ["amount"] = "use.damage" },
             },
         });
 
-        defs.Add(new JsonObject
+        defs.Add((JsonNode?)new JsonObject
         {
             ["type"] = "action",
             ["id"] = "spell_heal",
@@ -791,7 +791,7 @@ internal static class UafDatabaseConverter
             ["parameters"] = new JsonArray("amount"),
             ["always"] = new JsonArray
             {
-                new JsonObject { ["op"] = "heal", ["amount"] = "use.amount" },
+                (JsonNode?)new JsonObject { ["op"] = "heal", ["amount"] = "use.amount" },
             },
         });
 
@@ -873,7 +873,7 @@ internal static class UafDatabaseConverter
 
             localId = EnsureUnique(localId, usedLocalIds);
             JsonObject def = BuildClassObject(localId, displayName, classRec, baseRec, profile);
-            result.Add(def);
+            result.Add((JsonNode?)def);
             newClassLocalIds.Add(localId);
 
             string qualified = profile.QualifyInContent(localId);
@@ -888,7 +888,7 @@ internal static class UafDatabaseConverter
         {
             warnings.Add("No classes found in classes.txt or baseclass.txt; generated fallback 'fighter' class.");
             JsonObject fighter = BuildFallbackFighterClass(profile);
-            result.Add(fighter);
+            result.Add((JsonNode?)fighter);
             newClassLocalIds.Add("fighter");
             RegisterLookup(profile.KnownClassesByKey, "fighter", "Fighter", profile.QualifyInContent("fighter"));
         }
@@ -996,7 +996,7 @@ internal static class UafDatabaseConverter
 
             lastXp = xp;
             string hp = i < hpByLevel.Count ? hpByLevel[i] : (i == 0 ? defaultHd : defaultHd);
-            levels.Add(new JsonObject
+            levels.Add((JsonNode?)new JsonObject
             {
                 ["xp"] = xp,
                 ["hp"] = hp,
@@ -1011,7 +1011,7 @@ internal static class UafDatabaseConverter
             ["levels"] = levels,
             ["actions"] = new JsonArray
             {
-                new JsonObject
+                (JsonNode?)new JsonObject
                 {
                     ["action"] = profile.UsesBaseRuleset ? profile.MeleeAction : "melee_attack",
                     ["from_item"] = "weapon",
@@ -1029,11 +1029,11 @@ internal static class UafDatabaseConverter
                 {
                     foreach (int s in spellSlotsByLevel[i])
                     {
-                        row.Add(s);
+                        row.Add((JsonNode?)s);
                     }
                 }
 
-                slotsArray.Add(row);
+                slotsArray.Add((JsonNode?)row);
             }
 
             def["spell_slots"] = slotsArray;
@@ -1073,15 +1073,15 @@ internal static class UafDatabaseConverter
             ["prime_requisites"] = new JsonArray("str"),
             ["levels"] = new JsonArray
             {
-                new JsonObject { ["xp"] = 0, ["hp"] = "1d10" },
-                new JsonObject { ["xp"] = 2000, ["hp"] = "1d10" },
-                new JsonObject { ["xp"] = 4000, ["hp"] = "1d10" },
-                new JsonObject { ["xp"] = 8000, ["hp"] = "1d10" },
-                new JsonObject { ["xp"] = 16000, ["hp"] = "1d10" },
+                (JsonNode?)new JsonObject { ["xp"] = 0, ["hp"] = "1d10" },
+                (JsonNode?)new JsonObject { ["xp"] = 2000, ["hp"] = "1d10" },
+                (JsonNode?)new JsonObject { ["xp"] = 4000, ["hp"] = "1d10" },
+                (JsonNode?)new JsonObject { ["xp"] = 8000, ["hp"] = "1d10" },
+                (JsonNode?)new JsonObject { ["xp"] = 16000, ["hp"] = "1d10" },
             },
             ["actions"] = new JsonArray
             {
-                new JsonObject
+                (JsonNode?)new JsonObject
                 {
                     ["action"] = profile.UsesBaseRuleset ? profile.MeleeAction : "melee_attack",
                     ["from_item"] = "weapon",
@@ -1138,7 +1138,7 @@ internal static class UafDatabaseConverter
                 def["ability_limits"] = limits;
             }
 
-            result.Add(def);
+            result.Add((JsonNode?)def);
             string qualified = profile.QualifyInContent(localId);
             RegisterLookup(profile.KnownRacesByKey, localId, displayName, qualified);
             RecordScriptTodos(rec, $"{profile.ContentModuleId}/races.json#{localId}", todos);
@@ -1146,7 +1146,7 @@ internal static class UafDatabaseConverter
 
         if (!profile.UsesBaseRuleset && result.Count == 0)
         {
-            result.Add(new JsonObject
+            result.Add((JsonNode?)new JsonObject
             {
                 ["type"] = "race",
                 ["id"] = "human",
@@ -1265,7 +1265,7 @@ internal static class UafDatabaseConverter
                         ["target"] = "ally",
                         ["operations"] = new JsonArray
                         {
-                            new JsonObject
+                            (JsonNode?)new JsonObject
                             {
                                 ["op"] = "heal",
                                 ["track"] = FormatRulesetRef(profile.HitPointsTrack, profile),
@@ -1291,7 +1291,7 @@ internal static class UafDatabaseConverter
                 def["effect"] = effect;
             }
 
-            result.Add(def);
+            result.Add((JsonNode?)def);
             string qualified = profile.QualifyInContent(localId);
             RegisterLookup(profile.KnownSpellsByKey, localId, displayName, qualified);
             RegisterLookup(profile.KnownSpellsByKey, UafTextParser.ToDefinitionId(rawName, "spell"), rawName, qualified);
@@ -1394,7 +1394,7 @@ internal static class UafDatabaseConverter
             int attackBonus = rec.Int("attack bonus", 0);
             if (attackBonus != 0)
             {
-                modifiers.Add(new JsonObject
+                modifiers.Add((JsonNode?)new JsonObject
                 {
                     ["check"] = FormatRulesetRef(profile.AttackCheck, profile),
                     ["value"] = attackBonus.ToString(CultureInfo.InvariantCulture),
@@ -1422,7 +1422,7 @@ internal static class UafDatabaseConverter
 
             if (acDelta != 0 && profile.DerivedStats.Contains("ac"))
             {
-                modifiers.Add(new JsonObject
+                modifiers.Add((JsonNode?)new JsonObject
                 {
                     ["stat"] = "ac",
                     ["value"] = acDelta.ToString(CultureInfo.InvariantCulture),
@@ -1454,7 +1454,7 @@ internal static class UafDatabaseConverter
                 JsonArray tagArray = [];
                 foreach (string t in tags)
                 {
-                    tagArray.Add(t);
+                    tagArray.Add((JsonNode?)t);
                 }
 
                 def["tags"] = tagArray;
@@ -1486,7 +1486,7 @@ internal static class UafDatabaseConverter
                         {
                             ["operations"] = new JsonArray
                             {
-                                new JsonObject
+                                (JsonNode?)new JsonObject
                                 {
                                     ["op"] = "heal",
                                     ["track"] = FormatRulesetRef(spellInfo.HealTrack ?? profile.HitPointsTrack, profile),
@@ -1533,7 +1533,7 @@ internal static class UafDatabaseConverter
                 def["charges"] = charges;
             }
 
-            result.Add(def);
+            result.Add((JsonNode?)def);
             string qualified = profile.QualifyInContent(localId);
             RegisterLookup(profile.KnownItemsByKey, localId, displayName, qualified);
             RegisterLookup(profile.KnownItemsByKey, UafTextParser.ToDefinitionId(rawName, "item"), rawName, qualified);
@@ -1650,7 +1650,7 @@ internal static class UafDatabaseConverter
                         : bonus < 0
                             ? $"max(1, {count}d{sides} - {Math.Abs(bonus)})"
                             : $"{count}d{sides}";
-                    actions.Add(new JsonObject
+                    actions.Add((JsonNode?)new JsonObject
                     {
                         ["action"] = attackActionRef,
                         ["name"] = atkName,
@@ -1661,7 +1661,7 @@ internal static class UafDatabaseConverter
 
             if (actions.Count == 0)
             {
-                actions.Add(new JsonObject
+                actions.Add((JsonNode?)new JsonObject
                 {
                     ["action"] = attackActionRef,
                     ["name"] = "attack",
@@ -1671,7 +1671,7 @@ internal static class UafDatabaseConverter
 
             if (profile.MonsterCloseAction is not null)
             {
-                actions.Add(new JsonObject
+                actions.Add((JsonNode?)new JsonObject
                 {
                     ["action"] = FormatRulesetRef(profile.MonsterCloseAction, profile),
                 });
@@ -1720,7 +1720,7 @@ internal static class UafDatabaseConverter
                 JsonArray tagArray = [];
                 foreach (string t in tags)
                 {
-                    tagArray.Add(t);
+                    tagArray.Add((JsonNode?)t);
                 }
 
                 def["tags"] = tagArray;
@@ -1735,7 +1735,7 @@ internal static class UafDatabaseConverter
                     string dmgTag = UafTextParser.ToDefinitionId(token, "immune");
                     if (dmgTag.Length > 0 && dmgTag != "none")
                     {
-                        modifiers.Add(new JsonObject
+                        modifiers.Add((JsonNode?)new JsonObject
                         {
                             ["damage_type"] = dmgTag,
                             ["multiplier"] = "0",
@@ -1755,7 +1755,7 @@ internal static class UafDatabaseConverter
                 monsterIcons[qualified] = iconSpec;
             }
 
-            result.Add(def);
+            result.Add((JsonNode?)def);
             RegisterLookup(profile.KnownMonstersByKey, localId, displayName, qualified);
             RegisterLookup(profile.KnownMonstersByKey, UafTextParser.ToDefinitionId(rawName, "monster"), rawName, qualified);
 

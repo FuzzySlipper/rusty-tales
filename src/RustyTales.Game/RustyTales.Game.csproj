@@ -26,6 +26,11 @@
          the Engine's default rig stays off. Shadows start off: a campaign asks for them with its "rendering". -->
     <RustyEngineProductDefaultWorldLights>disabled</RustyEngineProductDefaultWorldLights>
     <RustyEngineProductSceneShadows>disabled</RustyEngineProductSceneShadows>
+    <!-- Third-party Jint 4.18.2 emits assembly-level IL2104/IL3053 summaries for its internal
+         CLR-interop paths even though Tales runs Jint strictly sandboxed on pure JsValue.
+         All RustyTales.* assemblies use nosinglewarnassembly, so every IL2026/IL3050/trim
+         diagnostic in Tales code remains a hard error. -->
+    <WarningsNotAsErrors Condition="'$(PublishAot)' == 'true'">$(WarningsNotAsErrors);IL2104;IL3053</WarningsNotAsErrors>
   </PropertyGroup>
 
   <ItemGroup>
@@ -36,6 +41,7 @@
          (none unless TalesWorkspaces, or TALES_WORKSPACES, names workspaces). -->
     <ProjectReference Include="../RustyTales.Baked.Game/RustyTales.Baked.Game.csproj" />
     <InternalsVisibleTo Include="RustyTales.Tests" />
+    <IlcArg Include="--substitution:$(MSBuildProjectDirectory)/Jint.AotSubstitutions.xml" Condition="'$(PublishAot)' == 'true'" />
   </ItemGroup>
 
   <!-- rusty dev rebuilds when a baked module's native/ sources change, as it

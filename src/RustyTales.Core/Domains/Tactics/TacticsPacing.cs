@@ -259,7 +259,7 @@ internal static class TacticsPacing
         JsonArray order = [];
         foreach (OrderEntry entry in ComputeOrder(world, state, nowMs))
         {
-            order.Add(new JsonObject
+            order.Add((JsonNode?)new JsonObject
             {
                 ["actor"] = entry.Name,
                 ["body"] = entry.BodyId,

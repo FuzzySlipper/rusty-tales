@@ -724,7 +724,7 @@ public sealed class AutomapDomain : ITalesDomain
                 row[x] = bits.IsExplored(x, y) ? config.GlyphAt(x, y) : ' ';
             }
 
-            rowsJson.Add(new string(row));
+            rowsJson.Add((JsonNode?)new string(row));
         }
 
         JsonObject legendJson = [];

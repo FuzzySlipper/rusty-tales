@@ -412,7 +412,7 @@ public sealed partial class AreaActors
 
             string monstersJson = string.Join(",", monsterIds.GroupBy(id => id).Select(g => $"{{\"monster\":\"{g.Key}\",\"count\":{g.Count()}}}"));
             string name = party.GetProperty("name").GetString()!;
-            string encJson = $"{{\"type\":\"encounter\",\"id\":\"roaming_{partyId}\",\"name\":{JsonSerializer.Serialize(name)},\"monsters\":[{monstersJson}]}}";
+            string encJson = $"{{\"type\":\"encounter\",\"id\":\"roaming_{partyId}\",\"name\":{JsonSerializer.Serialize(name, CoreJsonContext.Default.String)},\"monsters\":[{monstersJson}]}}";
             encounter = runner.Rules.CompileInlineDefinition("encounter", encJson, out string? error);
             if (error is not null || encounter is null)
             {
@@ -512,11 +512,11 @@ public sealed partial class AreaActors
             {
                 for (int m = 0; m < mEl.GetArrayLength(); m++)
                 {
-                    members.Add(runner.Rules.Reference(campaign, $"{partyPath}.members[{m}]").QualifiedId);
+                    members.Add((JsonNode?)runner.Rules.Reference(campaign, $"{partyPath}.members[{m}]").QualifiedId);
                 }
             }
 
-            list.Add(new JsonObject
+            list.Add((JsonNode?)new JsonObject
             {
                 ["id"] = id,
                 ["name"] = party.GetProperty("name").GetString()!,

@@ -167,7 +167,7 @@ public static class UafImporter
             GraphDiagnostics: graphDiagnostics);
 
         string reportPath = Path.Combine(outputDir, "conversion-report.json");
-        File.WriteAllText(reportPath, JsonSerializer.Serialize(report, ReportJsonOptions), new UTF8Encoding(false));
+        File.WriteAllText(reportPath, JsonSerializer.Serialize(report, CoreCamelIndentedJsonContext.Default.UafConversionReport), new UTF8Encoding(false));
 
         return report;
     }
@@ -244,7 +244,7 @@ public static class UafImporter
         JsonArray requires = [];
         if (!string.IsNullOrWhiteSpace(baseRulesetId))
         {
-            requires.Add(new JsonObject
+            requires.Add((JsonNode?)new JsonObject
             {
                 ["id"] = baseRulesetId,
                 ["version"] = "^0.1.0",
@@ -508,7 +508,7 @@ public static class UafImporter
                 };
             }
 
-            assets.Add(assetDef);
+            assets.Add((JsonNode?)assetDef);
             string qualifiedAsset = $"{artModuleId}:{assetId}";
             convertedByFileName.TryAdd(fileName, qualifiedAsset);
             convertedByFileName.TryAdd(stem, qualifiedAsset);
@@ -621,15 +621,15 @@ public static class UafImporter
         JsonArray requires = [];
         if (!string.IsNullOrWhiteSpace(baseRulesetId))
         {
-            requires.Add(new JsonObject { ["id"] = baseRulesetId, ["version"] = "^0.1.0" });
-            requires.Add(new JsonObject { ["id"] = rulesModuleId, ["version"] = "^0.1.0" });
+            requires.Add((JsonNode?)new JsonObject { ["id"] = baseRulesetId, ["version"] = "^0.1.0" });
+            requires.Add((JsonNode?)new JsonObject { ["id"] = rulesModuleId, ["version"] = "^0.1.0" });
         }
         else
         {
-            requires.Add(new JsonObject { ["id"] = rulesModuleId, ["version"] = "^0.1.0" });
+            requires.Add((JsonNode?)new JsonObject { ["id"] = rulesModuleId, ["version"] = "^0.1.0" });
         }
 
-        requires.Add(new JsonObject { ["id"] = artModuleId, ["version"] = "^0.1.0" });
+        requires.Add((JsonNode?)new JsonObject { ["id"] = artModuleId, ["version"] = "^0.1.0" });
 
         JsonObject manifest = new()
         {
@@ -692,7 +692,7 @@ public static class UafImporter
         {
             string rawName = rec.First("name", "id") ?? $"npc_{usedNpcIds.Count + 1}";
             string npcId = EnsureUnique(UafTextParser.ToDefinitionId(rawName, "npc"), usedNpcIds);
-            npcs.Add(BuildNpcDefinition(npcId, UafTextParser.DisplayName(rawName), rec, profile));
+            npcs.Add((JsonNode?)BuildNpcDefinition(npcId, UafTextParser.DisplayName(rawName), rec, profile));
             npcIdsByKey.TryAdd(npcId, npcId);
             npcIdsByKey.TryAdd(UafTextParser.DisplayName(rawName), npcId);
         }
@@ -713,7 +713,7 @@ public static class UafImporter
         if (startingPartyIds.Count == 0)
         {
             string defaultHeroId = EnsureUnique("adventurer", usedNpcIds);
-            npcs.Add(BuildNpcDefinition(defaultHeroId, "Adventurer", null, profile));
+            npcs.Add((JsonNode?)BuildNpcDefinition(defaultHeroId, "Adventurer", null, profile));
             npcIdsByKey.TryAdd(defaultHeroId, defaultHeroId);
             npcIdsByKey.TryAdd("Adventurer", defaultHeroId);
             startingPartyIds.Add(defaultHeroId);
@@ -785,7 +785,7 @@ public static class UafImporter
                 usedNpcIds,
                 warnings,
                 todos);
-            events.Add(ev);
+            events.Add((JsonNode?)ev);
         }
 
         // Convert levels -> areas (+ optional overland tileset).
@@ -802,7 +802,7 @@ public static class UafImporter
                 needsOverlandTileset = true;
             }
 
-            areas.Add(area);
+            areas.Add((JsonNode?)area);
             if (startAreaId is null)
             {
                 startAreaId = areaId;
@@ -814,7 +814,7 @@ public static class UafImporter
         {
             startAreaId = "start";
             startEntry = "start";
-            areas.Add(BuildFallbackArea(artModuleId, indexedEvents.FirstOrDefault().EventId));
+            areas.Add((JsonNode?)BuildFallbackArea(artModuleId, indexedEvents.FirstOrDefault().EventId));
         }
 
         // Override start area/entry if design.txt specifies one that exists.
@@ -850,7 +850,7 @@ public static class UafImporter
                 ? mapped
                 : $"{artModuleId}:foe";
             string figId = EnsureUnique($"fig_{UafTextParser.ToDefinitionId(qualifiedMonster.Split(':')[^1], "monster")}", usedFigureIds);
-            figures.Add(new JsonObject
+            figures.Add((JsonNode?)new JsonObject
             {
                 ["type"] = "figure",
                 ["id"] = figId,
@@ -861,7 +861,7 @@ public static class UafImporter
         }
 
         // Give the default class a hero figure so combat views render cleanly.
-        figures.Add(new JsonObject
+        figures.Add((JsonNode?)new JsonObject
         {
             ["type"] = "figure",
             ["id"] = EnsureUnique("hero_figure", usedFigureIds),
@@ -897,11 +897,11 @@ public static class UafImporter
             campaignDef["intro"] = resolvedIntro;
         }
 
-        campaignDefs.Add(campaignDef);
+        campaignDefs.Add((JsonNode?)campaignDef);
 
         if (needsOverlandTileset)
         {
-            campaignDefs.Add(new JsonObject
+            campaignDefs.Add((JsonNode?)new JsonObject
             {
                 ["type"] = "tileset",
                 ["id"] = "overland",
@@ -940,7 +940,7 @@ public static class UafImporter
             JsonArray varArray = [];
             foreach (JsonObject v in variablesById.Values)
             {
-                varArray.Add(v);
+                varArray.Add((JsonNode?)v);
             }
 
             WriteJson(campaignDir, "variables.json", varArray);
@@ -1112,13 +1112,13 @@ public static class UafImporter
             JsonArray layer = [];
             foreach (string row in rows)
             {
-                layer.Add(row);
+                layer.Add((JsonNode?)row);
             }
 
             area["tilemap"] = new JsonObject
             {
                 ["tileset"] = "overland",
-                ["layers"] = new JsonArray { layer },
+                ["layers"] = new JsonArray { (JsonNode?)layer },
             };
         }
         else
@@ -1213,7 +1213,7 @@ public static class UafImporter
             {
                 if (cell.Count > 1)
                 {
-                    cellsArray.Add(cell);
+                    cellsArray.Add((JsonNode?)cell);
                 }
             }
 
@@ -1323,7 +1323,7 @@ public static class UafImporter
             JsonArray direct = [];
             foreach (string r in rawRows)
             {
-                direct.Add(r);
+                direct.Add((JsonNode?)r);
             }
 
             return direct;
@@ -1366,7 +1366,7 @@ public static class UafImporter
                 hLine.Append('+');
             }
 
-            rows.Add(hLine.ToString());
+            rows.Add((JsonNode?)hLine.ToString());
 
             if (y < height)
             {
@@ -1386,7 +1386,7 @@ public static class UafImporter
                     }
                 }
 
-                rows.Add(vLine.ToString());
+                rows.Add((JsonNode?)vLine.ToString());
             }
         }
 
@@ -1428,7 +1428,7 @@ public static class UafImporter
         {
             area["cells"] = new JsonArray
             {
-                new JsonObject
+                (JsonNode?)new JsonObject
                 {
                     ["at"] = new JsonArray(1, 0),
                     ["event"] = firstEventId,
@@ -1591,7 +1591,7 @@ public static class UafImporter
             ["id"] = eventId,
             ["kind"] = "menu",
             ["text"] = text ?? "What do you choose?",
-            ["options"] = new JsonArray { yesOpt, noOpt },
+            ["options"] = new JsonArray { (JsonNode?)yesOpt, (JsonNode?)noOpt },
         };
     }
 
@@ -1609,12 +1609,12 @@ public static class UafImporter
                 opt["next"] = optNext;
             }
 
-            options.Add(opt);
+            options.Add((JsonNode?)opt);
         }
 
         if (options.Count == 0)
         {
-            options.Add(new JsonObject { ["label"] = "Continue" });
+            options.Add((JsonNode?)new JsonObject { ["label"] = "Continue" });
         }
 
         return new JsonObject
@@ -1691,7 +1691,7 @@ public static class UafImporter
             string? resolved = ResolveMonster(monsterKey, profile);
             if (resolved is not null)
             {
-                monstersArray.Add(new JsonObject
+                monstersArray.Add((JsonNode?)new JsonObject
                 {
                     ["monster"] = resolved,
                     ["count"] = countExpr,
@@ -1708,7 +1708,7 @@ public static class UafImporter
             string? anyMonster = profile.KnownMonstersByKey.Values.FirstOrDefault();
             if (anyMonster is not null)
             {
-                monstersArray.Add(new JsonObject
+                monstersArray.Add((JsonNode?)new JsonObject
                 {
                     ["monster"] = anyMonster,
                     ["count"] = "1",
@@ -1716,7 +1716,7 @@ public static class UafImporter
             }
         }
 
-        encounters.Add(new JsonObject
+        encounters.Add((JsonNode?)new JsonObject
         {
             ["type"] = "encounter",
             ["id"] = encounterId,
@@ -1756,11 +1756,11 @@ public static class UafImporter
                 int weight = parts.Length >= 2 && int.TryParse(parts[1], out int w) && w > 0 ? w : 10;
                 if (parts[0].Equals("nothing", StringComparison.OrdinalIgnoreCase))
                 {
-                    entries.Add(new JsonObject { ["nothing"] = true, ["weight"] = weight });
+                    entries.Add((JsonNode?)new JsonObject { ["nothing"] = true, ["weight"] = weight });
                 }
                 else if (ResolveItem(parts[0], profile) is string itemRef)
                 {
-                    entries.Add(new JsonObject { ["item"] = itemRef, ["weight"] = weight });
+                    entries.Add((JsonNode?)new JsonObject { ["item"] = itemRef, ["weight"] = weight });
                 }
             }
 
@@ -1782,7 +1782,7 @@ public static class UafImporter
                 table["entries"] = entries;
             }
 
-            lootTables.Add(table);
+            lootTables.Add((JsonNode?)table);
             ev["loot_table"] = tableId;
         }
         else
@@ -1798,7 +1798,7 @@ public static class UafImporter
             {
                 if (ResolveItem(itemKey, profile) is string itemRef)
                 {
-                    itemsArray.Add(itemRef);
+                    itemsArray.Add((JsonNode?)itemRef);
                 }
             }
 
@@ -1840,7 +1840,7 @@ public static class UafImporter
         {
             if (ResolveItem(itemKey, profile) is string itemRef && added.Add(itemRef))
             {
-                items.Add(new JsonObject { ["item"] = itemRef });
+                items.Add((JsonNode?)new JsonObject { ["item"] = itemRef });
             }
         }
 
@@ -1848,7 +1848,7 @@ public static class UafImporter
         {
             foreach (string itemRef in profile.KnownItemsByKey.Values.Distinct(StringComparer.Ordinal).Take(8))
             {
-                items.Add(new JsonObject { ["item"] = itemRef });
+                items.Add((JsonNode?)new JsonObject { ["item"] = itemRef });
             }
         }
 
@@ -1884,14 +1884,14 @@ public static class UafImporter
             string label = parts.Length >= 1 && parts[0].Length > 0 ? parts[0] : "Healing";
             string cost = parts.Length >= 2 && parts[1].Length > 0 ? parts[1] : "10";
             string heal = parts.Length >= 3 && parts[2].Length > 0 ? UafTextParser.NormalizeDice(parts[2], "1d8") : "1d8";
-            services.Add(new JsonObject
+            services.Add((JsonNode?)new JsonObject
             {
                 ["label"] = label,
                 ["cost"] = cost,
                 ["currency"] = profile.Currency,
                 ["operations"] = new JsonArray
                 {
-                    new JsonObject
+                    (JsonNode?)new JsonObject
                     {
                         ["op"] = "heal",
                         ["track"] = profile.HitPointsTrack,
@@ -1903,14 +1903,14 @@ public static class UafImporter
 
         if (services.Count == 0)
         {
-            services.Add(new JsonObject
+            services.Add((JsonNode?)new JsonObject
             {
                 ["label"] = "Cure Light Wounds",
                 ["cost"] = "10",
                 ["currency"] = profile.Currency,
                 ["operations"] = new JsonArray
                 {
-                    new JsonObject
+                    (JsonNode?)new JsonObject
                     {
                         ["op"] = "heal",
                         ["track"] = profile.HitPointsTrack,
@@ -2002,7 +2002,7 @@ public static class UafImporter
         JsonArray tracks = [profile.HitPointsTrack];
         foreach (string spellTrack in profile.SpellTracksByLevel.OrderBy(kv => kv.Key).Select(kv => kv.Value))
         {
-            tracks.Add(spellTrack);
+            tracks.Add((JsonNode?)spellTrack);
         }
 
         JsonObject ev = new()
@@ -2217,7 +2217,7 @@ public static class UafImporter
             ["kind"] = "branch",
             ["branches"] = new JsonArray
             {
-                new JsonObject
+                (JsonNode?)new JsonObject
                 {
                     ["when"] = whenExpr,
                     ["next"] = onTrue,
@@ -2282,7 +2282,7 @@ public static class UafImporter
             ["kind"] = "effect",
             ["operations"] = new JsonArray
             {
-                new JsonObject
+                (JsonNode?)new JsonObject
                 {
                     ["op"] = op,
                     ["track"] = profile.HitPointsTrack,
@@ -2376,7 +2376,7 @@ public static class UafImporter
             && !npcIdsByKey.TryGetValue(UafTextParser.ToDefinitionId(rawNpc, "npc"), out npcId))
         {
             npcId = EnsureUnique(UafTextParser.ToDefinitionId(rawNpc, "npc"), usedNpcIds);
-            npcs.Add(BuildNpcDefinition(npcId, UafTextParser.DisplayName(rawNpc), null, profile));
+            npcs.Add((JsonNode?)BuildNpcDefinition(npcId, UafTextParser.DisplayName(rawNpc), null, profile));
             npcIdsByKey[rawNpc] = npcId;
             npcIdsByKey[npcId] = npcId;
         }
@@ -2518,7 +2518,7 @@ public static class UafImporter
             {
                 if (ResolveItem(eq, profile) is string itemRef)
                 {
-                    equipment.Add(itemRef);
+                    equipment.Add((JsonNode?)itemRef);
                 }
             }
         }
@@ -2560,7 +2560,7 @@ public static class UafImporter
                 ["creation"] = profile.Creation,
                 ["levels"] = new JsonArray
                 {
-                    new JsonObject { ["class"] = classRef, ["gain"] = hp },
+                    (JsonNode?)new JsonObject { ["class"] = classRef, ["gain"] = hp },
                 },
                 ["experience"] = 0,
                 ["attributes"] = attrs,

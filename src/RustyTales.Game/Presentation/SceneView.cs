@@ -932,7 +932,7 @@ internal sealed class SceneView : IDisposable
                 foreach (Vector2 c in corners)
                 {
                     // Convert Engine bottom-left normalized [0..1] to DOM top-left [0..1] for SVG overlay.
-                    screenCorners.Add(new JsonArray(Math.Round(c.X, 5), Math.Round(1.0 - c.Y, 5)));
+                    screenCorners.Add((JsonNode)new JsonArray(Math.Round(c.X, 5), Math.Round(1.0 - c.Y, 5)));
                 }
 
                 obj["selectedCellScreen"] = screenCorners;
@@ -980,7 +980,7 @@ internal sealed class SceneView : IDisposable
         JsonArray screenCorners = new();
         foreach (Vector2 c in corners)
         {
-            screenCorners.Add(new JsonArray(Math.Round(c.X, 5), Math.Round(1.0 - c.Y, 5)));
+            screenCorners.Add((JsonNode)new JsonArray(Math.Round(c.X, 5), Math.Round(1.0 - c.Y, 5)));
         }
 
         return !string.Equals(screenCorners.ToJsonString(), _lastPublishedQuadKey, StringComparison.Ordinal);

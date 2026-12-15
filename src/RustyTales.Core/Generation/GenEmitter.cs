@@ -196,7 +196,7 @@ public static class GenEmitter
             }
 
             entry["party"] = true;
-            bodies.Add(entry);
+            bodies.Add((JsonNode?)entry);
         }
 
         if (tactics.TryGetProperty("bodies", out JsonElement byFeature))
@@ -250,7 +250,7 @@ public static class GenEmitter
                                 copy["monster"] = Qualify(monster, generator.Module);
                             }
 
-                            members.Add(copy);
+                            members.Add((JsonNode?)copy);
                         }
 
                         entry["members"] = members;
@@ -276,7 +276,7 @@ public static class GenEmitter
                     }
                 }
 
-                bodies.Add(entry);
+                bodies.Add((JsonNode?)entry);
             }
         }
 
@@ -427,12 +427,12 @@ public static class GenEmitter
         if (emit.TryGetProperty("ground", out JsonElement groundGlyph))
         {
             char ground = groundGlyph.GetString()![0];
-            layers.Add(new JsonArray(grid.Select(row => (JsonNode)new string(ground, row.Length)).ToArray()));
-            layers.Add(new JsonArray(grid.Select(row => (JsonNode)new string(row.Select(glyph => glyph == ground ? ' ' : glyph).ToArray())).ToArray()));
+            layers.Add((JsonNode?)new JsonArray(grid.Select(row => (JsonNode)new string(ground, row.Length)).ToArray()));
+            layers.Add((JsonNode?)new JsonArray(grid.Select(row => (JsonNode)new string(row.Select(glyph => glyph == ground ? ' ' : glyph).ToArray())).ToArray()));
         }
         else
         {
-            layers.Add(new JsonArray(grid.Select(row => (JsonNode)new string(row)).ToArray()));
+            layers.Add((JsonNode?)new JsonArray(grid.Select(row => (JsonNode)new string(row)).ToArray()));
         }
 
         JsonObject tilemap = new()
@@ -557,7 +557,7 @@ public static class GenEmitter
             door["id"] = id;
             door["at"] = new JsonArray(a.X, a.Y);
             door["facing"] = b.X > a.X ? "east" : "south";
-            doors.Add(door);
+            doors.Add((JsonNode?)door);
         }
 
         return doors;
@@ -638,12 +638,12 @@ public static class GenEmitter
         JsonArray route = [];
         foreach ((int x, int y) in leg)
         {
-            route.Add(new JsonArray(x, y));
+            route.Add((JsonNode?)new JsonArray(x, y));
         }
 
         for (int index = leg.Count - 2; index >= 1; index--)
         {
-            route.Add(new JsonArray(leg[index].X, leg[index].Y));
+            route.Add((JsonNode?)new JsonArray(leg[index].X, leg[index].Y));
         }
 
         return route;

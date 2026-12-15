@@ -95,7 +95,7 @@ public sealed class VolleyDomain : ITalesDomain
             foreach ((string firearm, int steps) in state.Steps.OrderBy(entry => entry.Key, StringComparer.Ordinal))
             {
                 loaded[firearm] = steps;
-                drill.Add(new JsonObject { ["firearm"] = firearm, ["steps"] = steps });
+                drill.Add((JsonNode)new JsonObject { ["firearm"] = firearm, ["steps"] = steps });
             }
 
             return new JsonObject { ["loaded"] = loaded, ["drill"] = drill, ["shots"] = state.Shots };
