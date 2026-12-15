@@ -33,6 +33,8 @@ const ICONS = {
   codex: () => svgIcon(['M2.2 3.4h4.3A1.5 1.5 0 0 1 8 4.9v8.4a1.4 1.4 0 0 0-1.4-1.2H2.2z', 'M13.8 3.4H9.5A1.5 1.5 0 0 0 8 4.9v8.4a1.4 1.4 0 0 1 1.4-1.2h4.4z']),
   // Party / shield-person
   party: () => svgIcon(['M8 6.5a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6z', 'M3.2 13.5c.4-2.6 2.2-4 4.8-4s4.4 1.4 4.8 4']),
+  // Spellbook / magic star book
+  spellbook: () => svgIcon(['M3 2.5h8.5A1.5 1.5 0 0 1 13 4v9.5H4.5A1.5 1.5 0 0 1 3 12z', 'M8 5.4v4.2', 'M5.9 7.5h4.2']),
   // Backpack / inventory
   inventory: () => svgIcon(['M5.5 5V3.8A1.8 1.8 0 0 1 7.3 2h1.4a1.8 1.8 0 0 1 1.8 1.8V5', 'M3.5 5h9a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 12.5 14h-9A1.5 1.5 0 0 1 2 12.5v-6A1.5 1.5 0 0 1 3.5 5z', 'M5.5 9h5']),
 };
@@ -69,15 +71,28 @@ export function createLog(send, ui) {
   const searchBtn = iconButton('search', 'Search', 'Search nearby', play('search'));
   const codexBtn = iconButton('codex', 'Codex', 'Codex & quest notes', () => ui?.toggle({ kind: 'codex' }));
   const craftBtn = iconButton('craft', 'Craft', 'Mix and craft recipes', () => ui?.toggle({ kind: 'craft' }));
-  const partyBtn = iconButton('party', 'Party', 'Party and character sheets', () => ui?.toggle({ kind: 'member', index: 0 }));
+  const partyBtn = iconButton('party', 'Party', 'Party and character sheets (C)', () => {
+    const idx = Math.max(0, Number(lastView?.hotbar?.active_member ?? 1) - 1);
+    ui?.toggle({ kind: 'member', index: idx });
+  });
+  const spellbookBtn = iconButton('spellbook', 'Spellbook', 'Spellbook (B)', () => ui?.toggle({ kind: 'spellbook' }));
   const inventoryBtn = iconButton('inventory', 'Inventory', 'Gear and pack (I)', () => {
-    const openMember = typeof lastView?.packs?.open === 'number' ? null : 0;
+    const activeIdx = Math.max(0, Number(lastView?.hotbar?.active_member ?? 1) - 1);
+    const openMember = typeof lastView?.packs?.open === 'number' ? null : activeIdx;
     send({ action: 'inventory', member: openMember });
   });
   const passLeadSlot = element('span', { class: 'gb-toolbar-slot', hidden: '' });
   const toolbar = element('div', { class: 'gb-journal-tools', role: 'toolbar', 'aria-label': 'Exploration tools' },
-    passLeadSlot, statusBtn, searchBtn, codexBtn, craftBtn, partyBtn, inventoryBtn);
+    passLeadSlot, statusBtn, searchBtn, codexBtn, craftBtn, spellbookBtn, partyBtn, inventoryBtn);
 
+  let logCollapsed = false;
+  const collapseBtn = element('button', {
+    type: 'button',
+    class: 'gb-tab gb-log-collapse-btn',
+    title: 'Collapse or expand journal height',
+    'aria-label': 'Collapse or expand journal',
+    'aria-pressed': 'false',
+  }, '▾');
   const cmdToggle = element('button', {
     type: 'button',
     class: 'gb-tab gb-cmd-toggle',
@@ -85,7 +100,7 @@ export function createLog(send, ui) {
     'aria-label': 'Toggle command line',
     'aria-pressed': 'false',
   }, '>_');
-  const tabs = element('div', { class: 'gb-tabs' }, tab, chatTab, element('span', { class: 'gb-spacer' }), toolbar, cmdToggle);
+  const tabs = element('div', { class: 'gb-tabs' }, tab, chatTab, element('span', { class: 'gb-spacer' }), toolbar, collapseBtn, cmdToggle);
 
   const switchTo = (which) => {
     showing = which;
@@ -189,6 +204,12 @@ export function createLog(send, ui) {
   });
   const sayPrompt = element('label', { class: 'gb-prompt', hidden: '' }, element('span', {}, 'Chat:'), say);
   const node = element('section', { class: 'gb-panel gb-log', 'aria-label': 'Log', 'data-rusty-ui-interactive': '' }, tabs, page, prompt, sayPrompt);
+  collapseBtn.addEventListener('click', () => {
+    logCollapsed = !logCollapsed;
+    node.dataset.logCollapsed = logCollapsed ? 'true' : 'false';
+    collapseBtn.textContent = logCollapsed ? '▴' : '▾';
+    collapseBtn.setAttribute('aria-pressed', String(logCollapsed));
+  });
   let shown = '';
   let shownPassLead = '';
   // The newest line stays in sight when the page changes size, unless the player scrolled back to read.
@@ -216,10 +237,12 @@ export function createLog(send, ui) {
     const hasRecipes = (view.recipes ?? []).some((recipe) => recipe.available);
     const hasCodex = Boolean(view.codex?.length);
     const hasParty = Boolean(view.party?.length);
+    const hasSpells = (view.party ?? []).some((m) => (m.spells?.length ?? 0) > 0 || (m.castable?.length ?? 0) > 0);
 
     searchBtn.hidden = busy || choosing;
     codexBtn.hidden = !hasCodex;
     craftBtn.hidden = busy || choosing || Boolean(view.ended) || !hasRecipes;
+    spellbookBtn.hidden = !hasParty || !hasSpells;
     partyBtn.hidden = !hasParty;
     inventoryBtn.hidden = !hasParty;
     inventoryBtn.setAttribute('aria-pressed', String(typeof view.packs?.open === 'number'));

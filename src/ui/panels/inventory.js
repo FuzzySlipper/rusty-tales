@@ -15,7 +15,7 @@ import { element, button, picture, trackText, formatBalances } from '../dom.js';
  * item to that member. It owns no game state: only the drag in progress and
  * the item picked up by a click.
  */
-export function createInventory(send, viewport, dragDrop = null) {
+export function createInventory(send, viewport, dragDrop = null, root = null) {
   const play = (command) => send({ action: 'play', command });
   const show = (member) => send({ action: 'inventory', member });
 
@@ -68,27 +68,33 @@ export function createInventory(send, viewport, dragDrop = null) {
     if (!drag.started && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 5) {
       drag.started = true;
       picked = null;
-      drag.ghost = element('div', { class: 'gb-drag-ghost' }, tileFace(drag.item));
-      node.append(drag.ghost);
+      drag.ghost = element('div', { class: 'gb-drag-ghost', 'aria-hidden': 'true' }, tileFace(drag.item));
+      (root ?? document.body ?? node).append(drag.ghost);
       node.dataset.dragging = drag.item.kind ?? '';
       markTargets(drag.item);
-      dragDrop?.setExternalDrag({
+      drag.externalPayload = {
         kind: 'item',
         id: drag.item.id,
         label: drag.item.name,
+        iconPicture: drag.item.icon ?? null,
         member: (shownMember ?? 0) + 1,
         slot: drag.from,
-      });
+      };
+      dragDrop?.setExternalDrag(drag.externalPayload);
     }
 
     if (drag.started) {
-      const box = node.getBoundingClientRect();
-      drag.ghost.style.left = `${event.clientX - box.left}px`;
-      drag.ghost.style.top = `${event.clientY - box.top}px`;
+      drag.ghost.style.left = `${event.clientX}px`;
+      drag.ghost.style.top = `${event.clientY}px`;
       for (const hovered of document.querySelectorAll('.gb-drop-hover')) {
         hovered.classList.remove('gb-drop-hover');
       }
-      targetAt(event.clientX, event.clientY)?.classList.add('gb-drop-hover');
+      const internalTarget = targetAt(event.clientX, event.clientY);
+      if (internalTarget) {
+        internalTarget.classList.add('gb-drop-hover');
+      } else if (dragDrop && drag.externalPayload) {
+        dragDrop.updateExternalHover(event.clientX, event.clientY, drag.externalPayload);
+      }
     }
   };
   const onUp = (event) => {
@@ -163,8 +169,11 @@ export function createInventory(send, viewport, dragDrop = null) {
     item.cursed ? 'cursed' : null,
     item.charges !== null && item.charges !== undefined ? `${item.charges} charges` : null,
     item.kind,
+    item.value ? `value ${item.value}` : null,
     `weight ${item.weight}`,
     ...(item.effects ?? []),
+    item.description ?? null,
+    'Drag to equip/reorder/hotbar/portrait/world · Right-click or double-click to quick-use/equip',
   ].filter(Boolean).join(' · ');
 
   const cellCoord = (index, columns) => {
@@ -205,6 +214,11 @@ export function createInventory(send, viewport, dragDrop = null) {
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onUp);
+    });
+    node.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      picked = null;
+      quick();
     });
     node.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {

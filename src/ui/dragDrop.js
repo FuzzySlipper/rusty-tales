@@ -1,4 +1,4 @@
-import { element } from './dom.js';
+import { element, picture } from './dom.js';
 
 /**
  * Generalized UI drag-and-drop substrate shared across Inventory, Portraits,
@@ -142,9 +142,14 @@ export function createDragDrop({ root, viewSurface, send, getView, syncInteracti
     }
     if (!active.started && Math.hypot(event.clientX - active.startX, event.clientY - active.startY) > 5) {
       active.started = true;
-      active.ghost = element('div', { class: 'gb-dd-ghost', 'aria-hidden': 'true' },
-        element('span', { class: 'gb-dd-ghost-kind' }, active.payload.kind),
-        element('strong', {}, active.payload.label ?? active.payload.id));
+      const iconNodes = active.payload.iconPicture?.url
+        ? picture(active.payload.iconPicture, active.payload.label ?? active.payload.id, 28)
+        : [];
+      active.ghost = element('div', { class: `gb-dd-ghost${iconNodes.length ? ' has-icon' : ''}`, 'aria-hidden': 'true' },
+        ...(iconNodes.length ? [element('span', { class: 'gb-dd-ghost-icon' }, ...iconNodes)] : []),
+        element('span', { class: 'gb-dd-ghost-text' },
+          element('span', { class: 'gb-dd-ghost-kind' }, active.payload.kind),
+          element('strong', {}, active.payload.label ?? active.payload.id)));
       root.append(active.ghost);
       setViewDragInteractive(true);
       highlightTargets(active.payload);
@@ -216,6 +221,16 @@ export function createDragDrop({ root, viewSurface, send, getView, syncInteracti
     highlightTargets(payloadOrNull);
   };
 
+  /** Updates `.gb-drop-hover` on external `[data-drop-target]` elements during an Inventory drag. */
+  const updateExternalHover = (x, y, payload) => {
+    const found = findDropTarget(x, y, payload);
+    if (found?.target) {
+      found.target.classList.add('gb-drop-hover');
+      return found.target;
+    }
+    return null;
+  };
+
   const isDragging = () => Boolean(active?.started) || externalDragging;
 
   const dispose = () => {
@@ -223,5 +238,5 @@ export function createDragDrop({ root, viewSurface, send, getView, syncInteracti
     externalDragging = false;
   };
 
-  return { begin, resolveDrop, setExternalDrag, isDragging, dispose };
+  return { begin, resolveDrop, setExternalDrag, updateExternalHover, isDragging, dispose };
 }

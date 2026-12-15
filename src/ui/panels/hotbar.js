@@ -16,7 +16,7 @@ export function createHotbar(send, dragDrop) {
   const hotkeyLabel = (slot) => (slot === 10 ? '0' : String(slot));
 
   const renderSlot = (slotNum, binding, activeMember, shared, view) => {
-    const dropId = shared ? `shared:${slotNum}` : String(slotNum);
+    const dropId = shared ? `shared:${slotNum}` : `${activeMember}:${slotNum}`;
     const keyBadge = element('kbd', { class: 'gb-hotbar-key' }, shared ? `S${slotNum}` : hotkeyLabel(slotNum));
 
     if (!binding) {
@@ -25,6 +25,7 @@ export function createHotbar(send, dragDrop) {
         class: 'gb-hotbar-slot is-empty',
         'data-drop-target': 'hotbar',
         'data-drop-id': dropId,
+        'data-drop-member': shared ? '' : String(activeMember),
         'data-drop-accepts': 'item,spell,action,skill,panel_item',
         title: `Slot ${hotkeyLabel(slotNum)} (empty) — Drag a spell, item, or action here`,
       }, keyBadge, element('span', { class: 'gb-hotbar-empty' }, '·'));
@@ -45,11 +46,12 @@ export function createHotbar(send, dragDrop) {
       class: `gb-hotbar-slot is-bound${binding.equipped ? ' is-equipped' : ''}${binding.available === false ? ' is-unavailable' : ''}`,
       'data-drop-target': 'hotbar',
       'data-drop-id': dropId,
+      'data-drop-member': shared ? '' : String(activeMember),
       'data-drop-accepts': 'item,spell,action,skill,panel_item',
       'data-hotbar-slot': String(slotNum),
       'data-hotbar-kind': binding.kind,
       ...(binding.available === false ? { disabled: '' } : {}),
-      title: `${hotkeyLabel(slotNum)}: ${binding.label}${binding.reason ? ` — ${binding.reason}` : ''} (Click to use · Right-click or drag off to clear)`,
+      title: `${hotkeyLabel(slotNum)}: ${binding.label}${binding.reason ? ` — ${binding.reason}` : ''} (Click or press ${hotkeyLabel(slotNum)} to use · Right-click or drag off to clear)`,
     },
       keyBadge,
       iconPic
@@ -80,6 +82,7 @@ export function createHotbar(send, dragDrop) {
         kind: binding.kind,
         id: binding.id,
         label: binding.label,
+        iconPicture: iconPic,
         member: activeMember,
         slot: `hotbar:${slotNum}`,
       }, ev);

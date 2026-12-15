@@ -1646,6 +1646,32 @@ internal static partial class SessionProjection
             ["mono"] = FontSlot("mono_font"),
         };
 
+        JsonArray? spellSchools = null;
+        if (skin.Json.TryGetProperty("spell_schools", out JsonElement schoolsEl) && schoolsEl.ValueKind == JsonValueKind.Array)
+        {
+            spellSchools = [];
+            int idx = 0;
+            foreach (JsonElement schoolEl in schoolsEl.EnumerateArray())
+            {
+                Definition? schoolIcon = rules.TryReference(skin, $"$.spell_schools[{idx}].icon");
+                spellSchools.Add((JsonNode)new JsonObject
+                {
+                    ["id"] = schoolEl.GetProperty("id").GetString(),
+                    ["name"] = schoolEl.GetProperty("name").GetString(),
+                    ["color"] = schoolEl.TryGetProperty("color", out JsonElement colEl) && colEl.ValueKind == JsonValueKind.String ? colEl.GetString() : null,
+                    ["iconPicture"] = schoolIcon is not null ? Picture(rules, schoolIcon, imageUrl) : null,
+                });
+                idx++;
+            }
+        }
+
+        string minimapShape = skin.Json.TryGetProperty("minimap_shape", out JsonElement msEl) && msEl.ValueKind == JsonValueKind.String
+            ? msEl.GetString()!
+            : "square";
+        double? hudBackdropOpacity = skin.Json.TryGetProperty("hud_backdrop_opacity", out JsonElement opEl) && opEl.ValueKind == JsonValueKind.Number
+            ? Math.Clamp(opEl.GetDouble(), 0.0, 1.0)
+            : null;
+
         return new JsonObject
         {
             ["id"] = skin.QualifiedId,
@@ -1655,6 +1681,10 @@ internal static partial class SessionProjection
             ["panel"] = Whole("panel"),
             ["frame"] = Nine("frame"),
             ["button"] = Nine("button"),
+            ["hudChrome"] = Nine("hud_chrome"),
+            ["hudBackdropOpacity"] = hudBackdropOpacity,
+            ["minimapShape"] = minimapShape,
+            ["spellSchools"] = spellSchools,
             ["title"] = Whole("title"),
             ["reticle"] = Whole("reticle"),
             ["cursor"] = Whole("cursor"),
@@ -2167,6 +2197,21 @@ internal static partial class SessionProjection
         HashSet<Definition> fought = rules.OfType(DefinitionTypes.Combat)
             .Select(combat => rules.Reference(combat, "$.track"))
             .ToHashSet();
+        HashSet<Definition> spellCostTracks = [];
+        foreach (Definition spell in rules.OfType(DefinitionTypes.Spell))
+        {
+            if (spell.Json.TryGetProperty("cost", out JsonElement costEl) && costEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty costProp in costEl.EnumerateObject())
+                {
+                    if (rules.TryReference(spell, $"$.cost.{costProp.Name}") is Definition costTrack)
+                    {
+                        spellCostTracks.Add(costTrack);
+                    }
+                }
+            }
+        }
+
         return new JsonArray(CharacterSheet.Tracks(rules, character).Select(track => (JsonNode)new JsonObject
         {
             ["id"] = track.Track.QualifiedId,
@@ -2174,17 +2219,113 @@ internal static partial class SessionProjection
             ["current"] = track.Current is decimal current ? (double)current : null,
             ["max"] = track.Max is decimal max ? (double)max : null,
             ["vital"] = fought.Contains(track.Track),
+            ["spellResource"] = !fought.Contains(track.Track) && spellCostTracks.Contains(track.Track),
             ["iconPicture"] = rules.TrackIcons.TryGetValue(track.Track, out Definition? icon) ? Picture(rules, icon, imageUrl) : null,
         }).ToArray());
     }
 
-    private static JsonArray Spells(RuleSet rules, IEnumerable<Definition> spells, Func<Definition, string?> imageUrl)
+    private static JsonArray Spells(
+        RuleSet rules,
+        IEnumerable<Definition> spells,
+        Func<Definition, string?> imageUrl,
+        Character? character = null,
+        IReadOnlyDictionary<string, FieldSpellOffer>? fieldOffers = null)
     {
-        return new JsonArray(spells.Select(spell => (JsonNode)new JsonObject
+        Evaluator? evaluator = character is not null ? new Evaluator(rules, null) : null;
+        Creature? creature = character?.ToCreature();
+
+        return new JsonArray(spells.Select(spell =>
         {
-            ["id"] = spell.QualifiedId,
-            ["name"] = spell.Name,
-            ["iconPicture"] = rules.SpellIcons.TryGetValue(spell, out Definition? icon) ? Picture(rules, icon, imageUrl) : null,
+            string? school = spell.Json.TryGetProperty("school", out JsonElement schoolEl) && schoolEl.ValueKind == JsonValueKind.String
+                ? schoolEl.GetString()
+                : null;
+            int? tier = spell.Json.TryGetProperty("tier", out JsonElement tierEl) && tierEl.TryGetInt32(out int tVal)
+                ? tVal
+                : null;
+            string? description = spell.Json.TryGetProperty("description", out JsonElement descEl) && descEl.ValueKind == JsonValueKind.String
+                ? descEl.GetString()
+                : null;
+            bool hasField = spell.Json.TryGetProperty("field", out JsonElement fieldEl) && fieldEl.ValueKind == JsonValueKind.Object;
+            bool hasCombat = spell.Json.TryGetProperty("effect", out JsonElement effectEl) && effectEl.ValueKind == JsonValueKind.Object;
+            string? target = hasField && fieldEl.TryGetProperty("target", out JsonElement targetEl) && targetEl.ValueKind == JsonValueKind.String
+                ? targetEl.GetString()
+                : null;
+
+            double? primaryCost = null;
+            List<string> costParts = [];
+            bool canAfford = true;
+            string? affordReason = null;
+
+            if (spell.Json.TryGetProperty("cost", out JsonElement costEl) && costEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty cp in costEl.EnumerateObject())
+                {
+                    Definition? trackDef = rules.TryReference(spell, $"$.cost.{cp.Name}");
+                    string trackLabel = trackDef?.Name ?? cp.Name;
+                    decimal? amount = null;
+                    if (cp.Value.ValueKind == JsonValueKind.Number && cp.Value.TryGetDecimal(out decimal n))
+                    {
+                        amount = n;
+                    }
+                    else if (cp.Value.ValueKind == JsonValueKind.String)
+                    {
+                        string raw = cp.Value.GetString()!;
+                        if (decimal.TryParse(raw, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out decimal parsed))
+                        {
+                            amount = parsed;
+                        }
+                        else if (evaluator is not null && creature is not null)
+                        {
+                            try
+                            {
+                                amount = Math.Max(0m, evaluator.Evaluate(rules.Expression(spell, $"$.cost.{cp.Name}"), new Scope(creature, null)).Number);
+                            }
+                            catch
+                            {
+                                // Leave dynamic cost unevaluated when context-dependent.
+                            }
+                        }
+                    }
+
+                    if (amount is decimal val)
+                    {
+                        primaryCost ??= (double)val;
+                        costParts.Add($"{Number(val)} {trackLabel}");
+                        if (character is not null && trackDef is not null && canAfford)
+                        {
+                            decimal current = character.Tracks.TryGetValue(trackDef.Id, out TrackValue? tv) && tv?.Current is decimal cur ? cur : 0m;
+                            if (current < val)
+                            {
+                                canAfford = false;
+                                affordReason = $"Needs {Number(val)} {trackLabel} (has {Number(current)}).";
+                            }
+                        }
+                    }
+                }
+            }
+
+            FieldSpellOffer? fieldOffer = fieldOffers is not null && fieldOffers.TryGetValue(spell.QualifiedId, out FieldSpellOffer? found)
+                ? found
+                : null;
+            bool canCast = fieldOffer is not null ? fieldOffer.CanCast : canAfford;
+            string? reason = fieldOffer is not null ? fieldOffer.Reason : affordReason;
+
+            return (JsonNode)new JsonObject
+            {
+                ["id"] = spell.QualifiedId,
+                ["name"] = spell.Name,
+                ["school"] = school,
+                ["tier"] = tier,
+                ["cost"] = primaryCost,
+                ["costLabel"] = costParts.Count > 0 ? string.Join(", ", costParts) : null,
+                ["target"] = target,
+                ["description"] = description,
+                ["hasField"] = hasField,
+                ["hasCombat"] = hasCombat,
+                ["canCast"] = canCast,
+                ["reason"] = reason,
+                ["iconPicture"] = rules.SpellIcons.TryGetValue(spell, out Definition? icon) ? Picture(rules, icon, imageUrl) : null,
+            };
         }).ToArray());
     }
 
@@ -2198,6 +2339,8 @@ internal static partial class SessionProjection
         ResolvedPortrait? resolvedPortrait = PortraitResolver.Resolve(rules, character, speaking: speaking);
         Definition? activePortrait = resolvedPortrait?.Asset ?? character.Portrait;
         string activePortraitState = resolvedPortrait?.State ?? "normal";
+        IReadOnlyList<FieldSpellOffer>? fieldSpellList = runner?.Spells.FieldSpellsOf(character);
+        Dictionary<string, FieldSpellOffer>? fieldOffersById = fieldSpellList?.ToDictionary(o => o.Spell.QualifiedId, StringComparer.Ordinal);
         JsonObject member = new()
         {
             ["name"] = character.Name,
@@ -2244,14 +2387,14 @@ internal static partial class SessionProjection
                     .Select(item => (JsonNode)item.QualifiedId)
                     .ToArray())
                 : null,
-            ["spells"] = Spells(rules, character.Spells, imageUrl),
-            ["memorisable"] = Spells(rules, character.Spells.Where(spell => CharacterRules.NeedsPreparing(rules, character, spell)), imageUrl),
-            ["memorised"] = Spells(rules, CharacterRules.MemorisedPlan(rules, character), imageUrl),
+            ["spells"] = Spells(rules, character.Spells, imageUrl, character, fieldOffersById),
+            ["memorisable"] = Spells(rules, character.Spells.Where(spell => CharacterRules.NeedsPreparing(rules, character, spell)), imageUrl, character, fieldOffersById),
+            ["memorised"] = Spells(rules, CharacterRules.MemorisedPlan(rules, character), imageUrl, character, fieldOffersById),
             ["memorisedChosen"] = character.Memorised.Count > 0,
-            ["prepared"] = Spells(rules, CharacterRules.PreparedLeft(rules, character), imageUrl),
-            ["fieldSpells"] = runner is null
+            ["prepared"] = Spells(rules, CharacterRules.PreparedLeft(rules, character), imageUrl, character, fieldOffersById),
+            ["fieldSpells"] = fieldSpellList is null
                 ? null
-                : new JsonArray(runner.Spells.FieldSpellsOf(character).Select(offer => (JsonNode)new JsonObject
+                : new JsonArray(fieldSpellList.Select(offer => (JsonNode)new JsonObject
                 {
                     ["id"] = offer.Spell.QualifiedId,
                     ["name"] = offer.Spell.Name,
@@ -2260,7 +2403,7 @@ internal static partial class SessionProjection
                     ["canCast"] = offer.CanCast,
                     ["reason"] = offer.Reason,
                 }).ToArray()),
-            ["castable"] = Spells(rules, CharacterRules.CastableSpells(rules, character), imageUrl),
+            ["castable"] = Spells(rules, CharacterRules.CastableSpells(rules, character), imageUrl, character, fieldOffersById),
             ["balances"] = Balances(character.Balances, rules),
             ["experience"] = (double)character.Experience,
             ["levelReady"] = CharacterRules.ReadyToLevel(rules, character),
@@ -2384,12 +2527,36 @@ internal static partial class SessionProjection
             }
         }
 
+        string? valueText = null;
+        if (copy.Identified && item.Json.TryGetProperty("cost", out JsonElement itemCostEl) && itemCostEl.ValueKind == JsonValueKind.Object)
+        {
+            List<string> costParts = [];
+            foreach (JsonProperty cp in itemCostEl.EnumerateObject())
+            {
+                if (cp.Value.ValueKind == JsonValueKind.Number && cp.Value.TryGetDecimal(out decimal amt))
+                {
+                    costParts.Add($"{Number(amt)} {cp.Name}");
+                }
+            }
+
+            if (costParts.Count > 0)
+            {
+                valueText = string.Join(", ", costParts);
+            }
+        }
+
+        string? description = copy.Identified && item.Json.TryGetProperty("description", out JsonElement descEl) && descEl.ValueKind == JsonValueKind.String
+            ? descEl.GetString()
+            : null;
+
         return new JsonObject
         {
             ["id"] = item.QualifiedId,
             ["name"] = copy.DisplayName,
             ["kind"] = item.Json.GetProperty("kind").GetString(),
             ["weight"] = item.Json.GetProperty("weight").GetDecimal(),
+            ["value"] = valueText,
+            ["description"] = description,
             ["usable"] = copy.Identified && item.Json.TryGetProperty("use", out _),
             ["useTarget"] = copy.Identified && item.Json.TryGetProperty("use", out JsonElement useTargetEl)
                 ? (useTargetEl.TryGetProperty("target", out JsonElement targetEl) ? targetEl.GetString() : "ally")

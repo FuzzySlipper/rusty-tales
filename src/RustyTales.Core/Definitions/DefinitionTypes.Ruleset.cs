@@ -483,6 +483,8 @@ public static partial class DefinitionTypes
         "A spell: which class lists it is on and at what level, what casting it spends, the combat action it uses, and any out-of-combat field effect. A character casts the spells it knows (its spells list) while it can pay their cost.",
         [
             new("name", new TextKind(), true, "Display name."),
+            new("school", new TextKind(), false, "Optional spell school or discipline ID used to group spells in the Spellbook UI (for example \"fire\", \"water\", \"body\", \"divine\", \"arcane\")."),
+            new("tier", new IntegerKind(), false, "Optional integer ordering tier within the spell's school (1..N, ascending)."),
             new("lists", new MapKind(new ReferenceKind("class"), new IntegerKind()), true, "Spell level on each class's list."),
             new("range", new TextKind(), true, "Range, as text."),
             new("duration", new TextKind(), true, "Duration, as text."),

@@ -424,15 +424,20 @@ internal sealed class SceneView : IDisposable
                     _formationView.Clear();
                 }
 
-                // The inventory covers the view with the member's paperdoll; the picture would draw over it.
+                // The inventory shows a 3D paperdoll only when the member has a figure; for 2D-portrait
+                // characters, keep the world camera active so the live 3D scene stays visible behind compact
+                // inventory drawers and accepts item drag-and-drop.
                 if (session.InventoryMember is int member)
                 {
-                    paperdoll = true;
                     Character character = state.Party[member];
                     CombatLook? look = CharacterFigure.Dress(rules, character) is FigureDress dress
                         ? new CombatLook(rules, session.Set, dress.Sheet, dress.Params, dress.MountedAttachments)
                         : null;
-                    _paperdoll.Show(look, facts, jointAttachments);
+                    if (look is not null)
+                    {
+                        paperdoll = true;
+                        _paperdoll.Show(look, facts, jointAttachments);
+                    }
                 }
 
                 if (!paperdoll)

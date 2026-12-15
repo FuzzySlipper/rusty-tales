@@ -235,13 +235,26 @@ export function createOverlay(send, ui, dragDrop = null) {
         element('div', {},
           element('h3', {}, 'Equipment'),
           element('div', {}, (who.equipment ?? []).map((item) => item.name).join(', ') || 'Nothing worn'),
-          row(button('Inventory', () => {
-            ui.close();
-            send({ action: 'inventory', member: index });
-          }, { 'data-focus-key': `member:${index}:inventory` })),
+          row(
+            button('Inventory', () => {
+              ui.close();
+              send({ action: 'inventory', member: index });
+            }, { 'data-focus-key': `member:${index}:inventory` }),
+            ...((who.spells?.length || who.castable?.length) ? [button('Spellbook (B)', () => {
+              ui.open({ kind: 'spellbook', member: index });
+            }, { 'data-focus-key': `member:${index}:spellbook` })] : [])),
           ...((who.castable?.length || who.memorisable?.length || who.fieldSpells?.length) ? [element('h3', {}, 'Spells')] : []),
-          ...renderFieldSpells(play, who, index, party, !(view.menu?.length || view.ask || view.prompt || view.shop || view.temple || view.training || view.tavern || view.vault || view.ended)),
-          ...renderSpells(send, who, index, dragDrop),
+          ...((who.spells?.length > 8 || (who.spells ?? []).some((s) => Boolean(s.school)))
+            ? [element('p', { class: 'gb-muted' }, `${who.spells?.length ?? 0} spells known — use Spellbook (B) for school tabs and hotbar drag-and-drop.`),
+              ...(who.castable?.length
+                ? [element('details', { class: 'gb-sheet-spells-details' },
+                  element('summary', {}, `Manage known spells (${who.castable.length})`),
+                  ...renderSpells(send, who, index, dragDrop))]
+                : [])]
+            : [
+              ...renderFieldSpells(play, who, index, party, !(view.menu?.length || view.ask || view.prompt || view.shop || view.temple || view.training || view.tavern || view.vault || view.ended)),
+              ...renderSpells(send, who, index, dragDrop),
+            ]),
           ...renderMemorised(send, who, index))));
   };
 

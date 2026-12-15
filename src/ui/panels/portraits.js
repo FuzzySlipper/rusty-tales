@@ -1,5 +1,5 @@
 import { element, button, picture } from '../dom.js';
-import { bar, vitalTrack } from './members.js';
+import { bar, vitalTrack, secondaryTrack, secondaryBar } from './members.js';
 import { ownerMark, plays } from '../table.js';
 
 /**
@@ -84,7 +84,10 @@ export function createPortraits(send, ui) {
 
   const card = (name, face, current, max, flags, onClick, index, id = null) => {
     const amount = flags.track && current !== undefined && current !== null ? `${flags.track} ${current}${max === null || max === undefined ? '' : `/${max}`}` : '';
-    const label = [name, amount, flags.ready ? 'level ready' : ''].filter(Boolean).join(', ');
+    const spAmount = flags.secondary && flags.secondary.current !== undefined && flags.secondary.current !== null
+      ? `${flags.secondary.name} ${flags.secondary.current}/${flags.secondary.max}`
+      : '';
+    const label = [name, amount, spAmount, flags.ready ? 'level ready' : ''].filter(Boolean).join(', ');
     const controllerBadge = flags.controller === 'manual'
       ? 'Manual'
       : flags.controller === 'automatic' ? 'Auto' : '';
@@ -92,7 +95,7 @@ export function createPortraits(send, ui) {
       ? 'Manual · Let AI control'
       : flags.controller === 'automatic' ? 'Auto · Take control' : '';
     const fullLabel = [label, controllerText].filter(Boolean).join(', ');
-    // Play cards open a sheet. Combat party cards are controller toggles;
+    // Play cards select member (or open sheet in classic mode). Combat party cards are controller toggles;
     // enemy cards are never rendered in this party roster.
     const rowBadge = flags.row === 'front' ? 'F' : flags.row === 'back' ? 'B' : '';
     const portraitState = typeof flags.portraitState === 'string' && flags.portraitState !== 'normal'
@@ -117,6 +120,33 @@ export function createPortraits(send, ui) {
           return imgs;
         }))]
       : [];
+    const sheetBtn = flags.onOpenSheet
+      ? element('span', {
+        class: 'gb-card-sheet-btn',
+        role: 'button',
+        tabindex: '0',
+        title: `Open ${name}'s Character Sheet (double-click or C)`,
+        'aria-label': `Open ${name}'s Character Sheet`,
+        'data-sheet-trigger': String(index),
+      }, 'i')
+      : null;
+    if (sheetBtn && flags.onOpenSheet) {
+      sheetBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        flags.onOpenSheet();
+      });
+      sheetBtn.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          flags.onOpenSheet();
+        }
+      });
+    }
+    const spBar = flags.secondary ? secondaryBar(flags.secondary.current, flags.secondary.max, flags.secondary.name) : null;
+    const barsWrap = element('span', { class: 'gb-card-bars' },
+      bar(current, max),
+      ...(spBar ? [spBar] : []));
     const item = element(onClick ? 'button' : 'div', {
       ...(onClick ? { type: 'button' } : {}),
       ...(flags.drop ? { 'data-drop': flags.drop } : {}),
@@ -135,15 +165,22 @@ export function createPortraits(send, ui) {
       element('span', { class: 'gb-face' },
         ...(face.length ? face : [name[0] ?? '?']),
         ...(rowBadge ? [element('span', { class: `gb-card-row-badge gb-card-row-${flags.row}`, title: flags.row === 'front' ? 'Front row (melee & ranged)' : 'Back row (ranged & spells)' }, rowBadge)] : []),
+        ...(sheetBtn ? [sheetBtn] : []),
         ...condStrip,
         ...(stateLabel ? [element('span', { class: `gb-card-state-badge gb-state-${portraitState}`, title: `State: ${portraitState}` }, stateLabel)] : [])),
       element('span', { class: 'gb-name' }, name, ...(flags.ready ? [element('span', { class: 'gb-flag' }, ' ▲')] : [])),
       ...(flags.mark ?? []),
       ...(controllerBadge ? [element('span', { class: 'gb-amount' }, controllerBadge)] : []),
       ...(flags.showAmount && amount ? [element('span', { class: 'gb-amount' }, `${current}${max === null || max === undefined ? '' : `/${max}`}`)] : []),
-      bar(current, max));
+      barsWrap);
     if (onClick) {
       item.addEventListener('click', onClick);
+    }
+    if (flags.onDoubleClick) {
+      item.addEventListener('dblclick', (ev) => {
+        ev.preventDefault();
+        flags.onDoubleClick();
+      });
     }
 
     return element('li', {}, item);
@@ -174,31 +211,37 @@ export function createPortraits(send, ui) {
       const members = (view.fight?.members ?? []).filter((member) => member.side === 0);
       showPage(members.length);
       title.replaceChildren('Party ', element('small', {}, String(members.length)));
-      list.replaceChildren(...members.slice(page * pageSize, (page + 1) * pageSize).map((member, index) => card(
-        member.name,
-        picture(member.portraitPicture ?? member.iconPicture ?? member.figurePicture, `${member.name}'s portrait`, 'fill'),
-        member.value,
-        member.max,
-        {
-          acting: member.acting,
-          controller: member.controller,
-          down: member.defeated,
-          portraitState: member.portraitState,
-          conditionIcons: member.conditionIcons,
-          track: view.fight?.track,
-          showAmount: true,
-          mark: member.partyIndex === null || member.partyIndex === undefined ? [] : ownerMark(view, member.partyIndex),
-        },
-        // At a hosted table a player switches only their own fighters.
-        member.id && member.controller && plays(view, member.partyIndex)
-          ? () => send({
-            action: 'combat-control',
-            actor: member.id,
-            mode: member.controller === 'manual' ? 'auto' : 'manual',
-          })
-          : null,
-        page * pageSize + index,
-        member.id ?? null)));
+      list.replaceChildren(...members.slice(page * pageSize, (page + 1) * pageSize).map((member, index) => {
+        const partyMember = typeof member.partyIndex === 'number' ? view.party?.[member.partyIndex] : null;
+        const sp = partyMember ? secondaryTrack(partyMember) : null;
+        return card(
+          member.name,
+          picture(member.portraitPicture ?? member.iconPicture ?? member.figurePicture, `${member.name}'s portrait`, 'fill'),
+          member.value,
+          member.max,
+          {
+            acting: member.acting,
+            controller: member.controller,
+            down: member.defeated,
+            portraitState: member.portraitState,
+            conditionIcons: member.conditionIcons,
+            track: view.fight?.track,
+            secondary: sp,
+            showAmount: true,
+            current: typeof member.partyIndex === 'number' && view.hotbar?.active_member === member.partyIndex + 1 && (view.skin?.layoutPreset === 'widescreen_bar' || Boolean(view.hotbar?.has_bindings)),
+            mark: member.partyIndex === null || member.partyIndex === undefined ? [] : ownerMark(view, member.partyIndex),
+          },
+          // At a hosted table a player switches only their own fighters.
+          member.id && member.controller && plays(view, member.partyIndex)
+            ? () => send({
+              action: 'combat-control',
+              actor: member.id,
+              mode: member.controller === 'manual' ? 'auto' : 'manual',
+            })
+            : null,
+          page * pageSize + index,
+          member.id ?? null);
+      }));
       restoreRoster(scrollTop, focused);
       return;
     }
@@ -207,11 +250,14 @@ export function createPortraits(send, ui) {
     // With the inventory open a card switches whose gear it shows, and, when each member has a pack, takes items dropped on it.
     const shown = view.packs?.open;
     const inventory = typeof shown === 'number';
+    const hotbarSwitchMode = Boolean(view.hotbar) && (view.skin?.layoutPreset === 'widescreen_bar' || Boolean(view.hotbar?.has_bindings));
     showPage(party.length);
     title.replaceChildren('Party ', element('small', {}, String(party.length)));
     list.replaceChildren(...party.slice(page * pageSize, (page + 1) * pageSize).map((member, index) => {
       const rosterIndex = page * pageSize + index;
       const vital = vitalTrack(member);
+      const sp = secondaryTrack(member);
+      const openSheet = () => ui.toggle({ kind: 'member', index: rosterIndex });
       return card(
         member.name,
         picture(member.portraitPicture ?? member.figurePicture, `${member.name}'s portrait`, 'fill'),
@@ -223,20 +269,30 @@ export function createPortraits(send, ui) {
           portraitState: member.portraitState,
           conditionIcons: member.conditionIcons,
           track: vital?.name,
+          secondary: sp,
           mark: ownerMark(view, rosterIndex),
-          current: (inventory && shown === rosterIndex) || (view.hotbar?.active_member === rosterIndex + 1 && Boolean(view.hotbar?.has_bindings)),
+          current: (inventory && shown === rosterIndex) || (hotbarSwitchMode && view.hotbar?.active_member === rosterIndex + 1),
           row: member.row ?? null,
           drop: inventory && view.packs.shared === false ? `${rosterIndex + 1}/pack` : null,
           portraitDropId: String(rosterIndex + 1),
+          onOpenSheet: !inventory && hotbarSwitchMode ? openSheet : null,
+          onDoubleClick: !inventory && hotbarSwitchMode ? () => ui.open({ kind: 'member', index: rosterIndex }) : null,
         },
         inventory
-          ? () => send({ action: 'inventory', member: rosterIndex })
-          : () => {
-            if (view.hotbar && (view.skin?.layoutPreset === 'widescreen_bar' || view.hotbar.has_bindings) && view.hotbar.active_member !== rosterIndex + 1) {
+          ? () => {
+            if (hotbarSwitchMode && view.hotbar?.active_member !== rosterIndex + 1) {
               send({ action: 'play', command: `hotbar select ${rosterIndex + 1}` });
             }
-            ui.toggle({ kind: 'member', index: rosterIndex });
-          },
+            send({ action: 'inventory', member: rosterIndex });
+          }
+          : hotbarSwitchMode
+            ? () => {
+              if (view.hotbar?.active_member !== rosterIndex + 1) {
+                send({ action: 'play', command: `hotbar select ${rosterIndex + 1}` });
+              }
+              ui.onSelectMember?.(rosterIndex);
+            }
+            : () => ui.toggle({ kind: 'member', index: rosterIndex }),
         rosterIndex);
     }));
     restoreRoster(scrollTop, focused);

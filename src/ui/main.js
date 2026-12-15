@@ -24,6 +24,7 @@ import { createControls } from './panels/controls.js';
 import { createCombatOverlay } from './panels/combatOverlay.js';
 import { createViewmodel } from './panels/viewmodel.js';
 import { createOverlay } from './panels/overlays.js';
+import { createSpellbook } from './panels/spellbook.js';
 import { createInventory } from './panels/inventory.js';
 import { createWorkbench } from './panels/workbench.js';
 import { createTitle } from './screens/title.js';
@@ -77,7 +78,8 @@ export function mountProductUi(root, context) {
       rerender();
     },
     toggle: (what) => {
-      const closing = JSON.stringify(open) === JSON.stringify(what);
+      const closing = (what?.kind === 'spellbook' && open?.kind === 'spellbook')
+        || JSON.stringify(open) === JSON.stringify(what);
       const switched = !closing && open !== null;
       open = closing ? null : what;
       if (switched) {
@@ -85,6 +87,12 @@ export function mountProductUi(root, context) {
       }
       syncOverlayPause();
       rerender();
+    },
+    onSelectMember: (memberIdx) => {
+      if (open?.kind === 'spellbook') {
+        open = { kind: 'spellbook', member: memberIdx };
+        spellbook?.selectMember?.(memberIdx);
+      }
     },
     close: () => {
       open = null;
@@ -139,7 +147,8 @@ export function mountProductUi(root, context) {
   const controls = createControls(send, ui);
   const map = createMap((targetId) => controls.pickTarget(targetId));
   overlay = createOverlay(send, ui, dragDrop);
-  const inventory = createInventory(send, context?.viewport, dragDrop);
+  const spellbook = createSpellbook(send, ui, dragDrop);
+  const inventory = createInventory(send, context?.viewport, dragDrop, root);
   // The view panel is left clear: the Engine draws the world inside it.
   // In combat, combatOverlay projects an interactive tactical grid, unit hitboxes, and floating text over it.
   const fpsLockHint = element('div', { class: 'gb-fps-lock-hint', hidden: true }, 'Click viewport for mouselook · Esc to unlock');
@@ -181,7 +190,7 @@ export function mountProductUi(root, context) {
   bottomHotbarDock.append(hotbarPanelSlot);
   const logRow = element('div', { class: 'gb-log-row', 'data-has-dock': 'false' }, log.node, besideLogDock);
   const side = element('div', { class: 'gb-side' }, portraits.node, map.node, controls.node);
-  const playPanels = [status.node, view, logRow, side, bottomHotbarDock, fpsBar.node, overlay.node, inventory.node];
+  const playPanels = [status.node, view, logRow, side, bottomHotbarDock, fpsBar.node, overlay.node, spellbook.node, inventory.node];
 
   // Title and party screens: one sheet, its notes, and a collapsible settings drawer (made once, never moved).
   // Notes (a campaign's load errors can run to dozens) scroll inside their own box, so the sheet below stays put.
@@ -320,11 +329,13 @@ export function mountProductUi(root, context) {
       const showBottomHotbar = preset === 'widescreen_bar' && (hasInteractiveHotbar || Boolean(hudState?.bottom_hotbar));
       bottomHotbarDock.hidden = !showBottomHotbar;
       frame.dataset.hasHotbar = showBottomHotbar ? 'true' : 'false';
+      frame.dataset.minimapShape = projection.skin?.minimapShape ?? 'square';
       logRow.dataset.hasDock = hudState?.beside_log ? 'true' : 'false';
       controls.render(projection);
       combatOverlay.render(projection);
       viewmodel.render(projection);
-      overlay.render(projection, open);
+      overlay.render(projection, open?.kind === 'spellbook' ? null : open);
+      spellbook.render(projection, open);
       syncOverlayPause();
       if (open !== null || overlay.hasModulePanel() || projection.inventory?.open) {
         releasePointerLock();
@@ -605,6 +616,65 @@ export function mountProductUi(root, context) {
           heldContinuousKeys.add(ev.code);
           send({ action: 'play', command: `hold ${input}` });
         }
+        return;
+      }
+    }
+    if (ev.code === 'Escape' && open !== null) {
+      ev.preventDefault();
+      ui.close();
+      return;
+    }
+    const isHotbarMode = () => Boolean(lastView?.hotbar)
+      && (lastView?.skin?.layoutPreset === 'widescreen_bar' || Boolean(lastView?.hotbar?.has_bindings));
+    const playingScreen = lastView?.screen === 'play' || lastView?.screen === 'combat';
+    const busyInteraction = Boolean(lastView?.menu?.length || lastView?.ask || lastView?.prompt || lastView?.shop || lastView?.temple || lastView?.training || lastView?.tavern || lastView?.vault);
+    if (!ev.ctrlKey && playingScreen && !busyInteraction && !isFpsControls()) {
+      if (ev.code === 'KeyB' && !overlay.hasModulePanel()) {
+        ev.preventDefault();
+        const activeIdx = Math.max(0, Number(lastView?.hotbar?.active_member ?? 1) - 1);
+        ui.toggle({ kind: 'spellbook', member: activeIdx });
+        return;
+      }
+      if (ev.code === 'KeyC' && !overlay.hasModulePanel() && (lastView?.party?.length ?? 0) > 0) {
+        ev.preventDefault();
+        const activeIdx = Math.max(0, Number(lastView?.hotbar?.active_member ?? 1) - 1);
+        ui.toggle({ kind: 'member', index: activeIdx });
+        return;
+      }
+      const fMatch = /^F([1-6])$/.exec(ev.code);
+      if (fMatch && isHotbarMode()) {
+        const targetMember = Number(fMatch[1]);
+        const partyLen = lastView?.party?.length ?? 0;
+        if (targetMember >= 1 && targetMember <= partyLen) {
+          ev.preventDefault();
+          send({ action: 'play', command: `hotbar select ${targetMember}` });
+          if (typeof lastView?.packs?.open === 'number') {
+            send({ action: 'inventory', member: targetMember - 1 });
+          }
+          ui.onSelectMember(targetMember - 1);
+          return;
+        }
+      }
+      if (ev.code === 'Tab' && isHotbarMode() && open === null && !overlay.hasModulePanel()) {
+        const partyLen = lastView?.party?.length ?? 0;
+        if (partyLen > 1) {
+          ev.preventDefault();
+          const cur = Math.max(1, Math.min(partyLen, Number(lastView?.hotbar?.active_member ?? 1)));
+          const next = ev.shiftKey ? ((cur - 2 + partyLen) % partyLen) + 1 : (cur % partyLen) + 1;
+          send({ action: 'play', command: `hotbar select ${next}` });
+          if (typeof lastView?.packs?.open === 'number') {
+            send({ action: 'inventory', member: next - 1 });
+          }
+          ui.onSelectMember(next - 1);
+          return;
+        }
+      }
+      if (/^Digit[0-9]$/.test(ev.code) && isHotbarMode() && open === null && !overlay.hasModulePanel() && typeof lastView?.packs?.open !== 'number') {
+        ev.preventDefault();
+        const digit = Number(ev.code.slice(5));
+        const slot = digit === 0 ? 10 : digit;
+        const activeMember = Math.max(1, Number(lastView?.hotbar?.active_member ?? 1));
+        send({ action: 'play', command: `hotbar use ${slot} ${activeMember}` });
         return;
       }
     }

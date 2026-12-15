@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
@@ -243,5 +244,111 @@ public sealed class HotbarAndDragDropTests
         // 5. Panel drop invokes TS `hook("ui.drop", ...)` and returns "handled"!
         List<PlayFact> panelFacts = runner.Execute("ui-drop item rules:flint panel alchemy_pot 2 -", random);
         Assert.Contains(panelFacts, f => f.Describe().Contains("Brewed rules:flint in alchemy_pot!", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Hotbar_active_member_replace_on_drop_item_toggle_and_spell_skin_metadata()
+    {
+        using TempModules modules = new();
+        string campaign = WriteHotbarCampaign(modules);
+
+        // Add a second spell with school + tier, an equippable blade, and a skin with HUD chrome + spell_schools.
+        modules.Write("rules/extra_spell.json", """
+            {
+              "type": "spell",
+              "id": "firebolt",
+              "name": "Firebolt",
+              "school": "fire",
+              "tier": 1,
+              "lists": { "warrior": 1 },
+              "range": "60 ft",
+              "duration": "Instant",
+              "area": "1 creature",
+              "casting_time": "1 action",
+              "cost": { "hit_points": "2" },
+              "field": { "target": "self", "text": "Sparks crackle harmlessly." },
+              "description": "Launches a bolt of flame."
+            }
+            """);
+        modules.Write("rules/blade.json", """
+            { "type": "item", "id": "blade", "name": "Iron Blade", "kind": "weapon", "cost": 5, "currency": "gold", "weight": 2 }
+            """);
+        modules.Write("tale/hud_skin.json", """
+            {
+              "type": "skin",
+              "id": "mmx_hud",
+              "name": "MMX Cutout",
+              "minimap_shape": "circle",
+              "hud_backdrop_opacity": 0.85,
+              "layout": { "preset": "widescreen_bar" },
+              "spell_schools": [
+                { "id": "fire", "name": "Fire Magic", "color": "#e06040" },
+                { "id": "body", "name": "Body Magic", "color": "#60c070" }
+              ]
+            }
+            """);
+
+        ModuleSet set = ModuleLoader.Load(campaign, []);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campDef = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState state = CampaignRunner.NewState(rules, campDef, CampaignRunner.StartingParty(rules, campDef)!, seed: 11);
+        Definition bladeDef = rules.Find(DefinitionTypes.Item, "rules:blade", out _)!;
+        Definition fireboltDef = rules.Find(DefinitionTypes.Spell, "rules:firebolt", out _)!;
+        CampaignRunner runner = new(rules, state);
+        runner.Packs.PackOf(state, state.Party[1]).Add(ItemCopy.Default(bladeDef));
+        state.Party[1].Spells.Add(fireboltDef);
+        ITalesRandom random = DeterministicRandom.Shared;
+        runner.Begin(random);
+
+        // Switch active hotbar to Member 2 (Brom).
+        runner.Execute("hotbar select 2", random);
+        HotbarState hb = HotbarDomain.StateOf(runner.State.Domains);
+        Assert.Equal(2, hb.ActiveMember);
+
+        // Dragging an item from Member 1's pack onto slot 1 (without member prefix) binds to ACTIVE member (2), not SourceMember (1)!
+        runner.Execute("ui-drop item rules:tonic hotbar 1 1 -", random);
+        Assert.Equal("rules:tonic", hb.SlotsForMember(2)[1].Id);
+        Assert.False(hb.SlotsForMember(1).ContainsKey(1) && hb.SlotsForMember(1)[1].Id == "rules:tonic");
+
+        // Dropping onto an ALREADY OCCUPIED slot 1 replaces it on Member 2's hotbar!
+        runner.Execute("ui-drop item rules:blade hotbar 2:1 1 -", random);
+        Assert.Equal("rules:blade", hb.SlotsForMember(2)[1].Id);
+
+        // Dropping spell onto slot 2 and dragging hotbar:1 -> hotbar 2 swaps them!
+        runner.Execute("ui-drop spell rules:firebolt hotbar 2:2 2 -", random);
+        Assert.Equal("rules:firebolt", hb.SlotsForMember(2)[2].Id);
+        runner.Execute("ui-drop item rules:blade hotbar 2:2 2 hotbar:1", random);
+        Assert.Equal("rules:firebolt", hb.SlotsForMember(2)[1].Id);
+        Assert.Equal("rules:blade", hb.SlotsForMember(2)[2].Id);
+
+        // Verify hotbar projection reports real SP cost (2) for rules:firebolt!
+        JsonObject? slice = rules.Domains.Slices.Single(s => s.Key == "hotbar").Project(new CampaignContext(runner, null, []))?.AsObject();
+        Assert.NotNull(slice);
+        JsonObject member2Slice = slice!["members"]!.AsArray().Select(n => n!.AsObject()).First(m => m["member"]!.GetValue<int>() == 2);
+        JsonObject slot1Slice = member2Slice["slots"]!.AsArray().Select(n => n!.AsObject()).First(s => s["slot"]!.GetValue<int>() == 1);
+        Assert.Equal(2.0, slot1Slice["cost"]!.GetValue<double>());
+
+        // Verify `hotbar use 2 2` equips Iron Blade, and calling it again unequips (toggles) it!
+        Assert.Empty(state.Party[1].Equipment.Copies);
+        runner.Execute("hotbar use 2 2", random);
+        Assert.Contains(state.Party[1].Equipment.Copies, c => c.Item == bladeDef);
+        runner.Execute("hotbar use 2 2", random);
+        Assert.DoesNotContain(state.Party[1].Equipment.Copies, c => c.Item == bladeDef);
+
+        // Verify consumable `hotbar use` drinks tonic for Member 1!
+        runner.Execute("hotbar select 1", random);
+        runner.Execute("hotbar bind 4 item rules:tonic 1", random);
+        decimal adaHpBefore = state.Party[0].Tracks["hit_points"].Current!.Value;
+        runner.Execute("hotbar use 4 1", random);
+        Assert.True(state.Party[0].Tracks["hit_points"].Current!.Value > adaHpBefore);
+
+        // Verify skin validation rejects invalid hud_backdrop_opacity > 1.
+        modules.Write("tale/bad_skin.json", """
+            { "type": "skin", "id": "bad_hud", "name": "Bad", "hud_backdrop_opacity": 1.5 }
+            """);
+        ModuleSet bad = ModuleLoader.Load(campaign, []);
+        Assert.False(bad.IsValid);
+        Assert.Contains(bad.Diagnostics, d => d.Rule == "skin.hud-backdrop-opacity");
     }
 }

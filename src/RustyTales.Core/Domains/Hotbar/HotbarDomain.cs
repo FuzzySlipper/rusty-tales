@@ -329,31 +329,57 @@ public sealed class HotbarDomain : ITalesDomain
                         iconId = spellIcon.QualifiedId;
                     }
 
-                    if (spellDef.Json.TryGetProperty("cost", out JsonElement costEl) && costEl.ValueKind == JsonValueKind.Object
-                        && costEl.TryGetProperty("amount", out JsonElement amtEl) && amtEl.ValueKind == JsonValueKind.Number)
+                    if (spellDef.Json.TryGetProperty("cost", out JsonElement costEl) && costEl.ValueKind == JsonValueKind.Object)
                     {
-                        cost = amtEl.GetDecimal();
-                    }
-
-                    if (actor is not null)
-                    {
-                        bool known = actor.Spells.Contains(spellDef);
-                        if (!known)
+                        Evaluator? evaluator = actor is not null ? new Evaluator(rules, null) : null;
+                        Creature? creature = actor?.ToCreature();
+                        foreach (JsonProperty cp in costEl.EnumerateObject())
                         {
-                            available = false;
-                            reason = $"{actor.Name} does not know {label}.";
-                        }
-                        else if (spellDef.Json.TryGetProperty("cost", out JsonElement cObj) && cObj.ValueKind == JsonValueKind.Object
-                            && cObj.TryGetProperty("track", out JsonElement trEl) && trEl.ValueKind == JsonValueKind.String
-                            && cObj.TryGetProperty("amount", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.Number)
-                        {
-                            string trId = trEl.GetString()!;
-                            if (actor.Tracks.TryGetValue(trId, out TrackValue? ts) && (ts?.Current ?? 0m) < aEl.GetDecimal())
+                            decimal? amount = null;
+                            if (cp.Value.ValueKind == JsonValueKind.Number && cp.Value.TryGetDecimal(out decimal num))
                             {
-                                available = false;
-                                reason = $"Not enough {trId} ({ts?.Current ?? 0m}/{aEl.GetDecimal()}).";
+                                amount = num;
+                            }
+                            else if (cp.Value.ValueKind == JsonValueKind.String
+                                && decimal.TryParse(cp.Value.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out decimal parsed))
+                            {
+                                amount = parsed;
+                            }
+                            else if (evaluator is not null && creature is not null)
+                            {
+                                try
+                                {
+                                    amount = Math.Max(0m, evaluator.Evaluate(rules.Expression(spellDef, $"$.cost.{cp.Name}"), new Scope(creature, null)).Number);
+                                }
+                                catch
+                                {
+                                    // Leave context-dependent cost unevaluated.
+                                }
+                            }
+
+                            if (amount is decimal val)
+                            {
+                                cost ??= val;
+                                if (actor is not null && available)
+                                {
+                                    Definition? trackDef = rules.TryReference(spellDef, $"$.cost.{cp.Name}");
+                                    string trackKey = trackDef?.Id ?? cp.Name;
+                                    string trackLabel = trackDef?.Name ?? cp.Name;
+                                    decimal current = actor.Tracks.TryGetValue(trackKey, out TrackValue? ts) && ts?.Current is decimal cur ? cur : 0m;
+                                    if (current < val)
+                                    {
+                                        available = false;
+                                        reason = $"Not enough {trackLabel} ({current}/{val}).";
+                                    }
+                                }
                             }
                         }
+                    }
+
+                    if (actor is not null && !actor.Spells.Contains(spellDef))
+                    {
+                        available = false;
+                        reason = $"{actor.Name} does not know {label}.";
                     }
                 }
 
@@ -453,7 +479,16 @@ public sealed class HotbarDomain : ITalesDomain
                 }
                 else
                 {
-                    runner.Equipment.Equip(member, binding.Id, facts);
+                    Character actor = runner.State.Party[member - 1];
+                    bool alreadyEquipped = itemDef is not null && actor.Equipment.Copies.Any(c => c.Item == itemDef);
+                    if (alreadyEquipped)
+                    {
+                        runner.Equipment.Unequip(member, binding.Id, facts);
+                    }
+                    else
+                    {
+                        runner.Equipment.Equip(member, binding.Id, facts);
+                    }
                 }
 
                 return;
@@ -772,21 +807,39 @@ public sealed class HotbarDomain : ITalesDomain
         {
             HotbarState hotbar = StateOf(runner.State.Domains);
             bool shared = p.TargetId.StartsWith("shared:", StringComparison.OrdinalIgnoreCase);
-            string slotText = shared ? p.TargetId[7..] : p.TargetId;
-            if (!int.TryParse(slotText, out int targetSlot) || targetSlot is < 1 or > HotbarState.MaxSlot)
+            int targetMember = hotbar.ActiveMember;
+            string slotText;
+            if (shared)
+            {
+                slotText = p.TargetId[7..];
+            }
+            else if (p.TargetId.IndexOf(':') is int colon && colon > 0
+                && int.TryParse(p.TargetId[..colon], NumberStyles.Integer, CultureInfo.InvariantCulture, out int explicitMember)
+                && explicitMember >= 1)
+            {
+                targetMember = Math.Clamp(explicitMember, 1, Math.Max(1, runner.State.Party.Count));
+                slotText = p.TargetId[(colon + 1)..];
+            }
+            else
+            {
+                slotText = p.TargetId;
+            }
+
+            if (!int.TryParse(slotText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int targetSlot) || targetSlot is < 1 or > HotbarState.MaxSlot)
             {
                 return Refuse(facts, $"Invalid hotbar slot '{p.TargetId}'.");
             }
 
-            int member = p.SourceMember >= 1 ? p.SourceMember : hotbar.ActiveMember;
             if (p.SourceSlot is string srcSlot && srcSlot.StartsWith("hotbar:", StringComparison.OrdinalIgnoreCase)
-                && int.TryParse(srcSlot[7..], out int fromSlot) && fromSlot is >= 1 and <= HotbarState.MaxSlot)
+                && int.TryParse(srcSlot[7..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int fromSlot) && fromSlot is >= 1 and <= HotbarState.MaxSlot)
             {
-                Dictionary<int, HotbarSlot> slots = hotbar.SlotsForMember(member);
-                slots.TryGetValue(fromSlot, out HotbarSlot? a);
-                slots.TryGetValue(targetSlot, out HotbarSlot? b);
-                if (b is not null) slots[fromSlot] = b; else slots.Remove(fromSlot);
-                if (a is not null) slots[targetSlot] = a; else slots.Remove(targetSlot);
+                int fromMember = p.SourceMember >= 1 ? Math.Clamp(p.SourceMember, 1, Math.Max(1, runner.State.Party.Count)) : targetMember;
+                Dictionary<int, HotbarSlot> fromSlots = hotbar.SlotsForMember(fromMember);
+                Dictionary<int, HotbarSlot> toSlots = shared ? hotbar.Shared : hotbar.SlotsForMember(targetMember);
+                fromSlots.TryGetValue(fromSlot, out HotbarSlot? a);
+                toSlots.TryGetValue(targetSlot, out HotbarSlot? b);
+                if (b is not null) fromSlots[fromSlot] = b; else fromSlots.Remove(fromSlot);
+                if (a is not null) toSlots[targetSlot] = a; else toSlots.Remove(targetSlot);
                 facts.Add(new TextFact($"Swapped hotbar slots {fromSlot} and {targetSlot}."));
                 return "hotbar";
             }
@@ -796,13 +849,14 @@ public sealed class HotbarDomain : ITalesDomain
             if (shared)
             {
                 hotbar.Shared[targetSlot] = entry;
+                facts.Add(new TextFact($"Bound shared hotbar slot {targetSlot} to {bindKind} {p.SourceId}."));
             }
             else
             {
-                hotbar.SlotsForMember(member)[targetSlot] = entry;
+                hotbar.SlotsForMember(targetMember)[targetSlot] = entry;
+                facts.Add(new TextFact($"Bound member {targetMember} hotbar slot {targetSlot} to {bindKind} {p.SourceId}."));
             }
 
-            facts.Add(new TextFact($"Bound hotbar slot {targetSlot} to {bindKind} {p.SourceId}."));
             return "hotbar";
         }
 

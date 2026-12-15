@@ -6,6 +6,17 @@ export function vitalTrack(member) {
   return tracks.find((track) => track.vital) ?? tracks.find((track) => track.max !== null && track.max !== undefined) ?? null;
 }
 
+/** Secondary resource track (SP/MP/mana/stamina) shown under HP on portrait cards. */
+export function secondaryTrack(member) {
+  const tracks = member?.tracks ?? [];
+  const vital = vitalTrack(member);
+  const bySpell = tracks.find((track) => track !== vital && track.spellResource && track.max !== null && track.max !== undefined && track.max > 0);
+  if (bySpell) {
+    return bySpell;
+  }
+  return tracks.find((track) => track !== vital && track.max !== null && track.max !== undefined && track.max > 0) ?? null;
+}
+
 /** A bar for current/max, coloured by how full it is. */
 export function bar(current, max) {
   if (max === null || max === undefined || max <= 0) {
@@ -15,6 +26,21 @@ export function bar(current, max) {
   const share = Math.max(0, Math.min(1, (current ?? 0) / max));
   const color = current <= 0 ? 'var(--gb-muted)' : share > .6 ? 'var(--gb-good)' : share > .3 ? 'var(--gb-warn)' : 'var(--gb-bad)';
   return element('span', { class: 'gb-bar' }, element('i', { style: `width:${Math.round(share * 100)}%;background:${color}` }));
+}
+
+/** A compact secondary resource bar (SP/MP) coloured in cool mana blue. */
+export function secondaryBar(current, max, label = 'SP') {
+  if (max === null || max === undefined || max <= 0) {
+    return null;
+  }
+
+  const share = Math.max(0, Math.min(1, (current ?? 0) / max));
+  const color = (current ?? 0) <= 0 ? 'var(--gb-muted)' : 'var(--gb-mana, #4b8fe2)';
+  return element('span', {
+    class: 'gb-bar gb-bar-sp',
+    title: `${label} ${current ?? 0}/${max}`,
+    'aria-label': `${label} ${current ?? 0} of ${max}`,
+  }, element('i', { style: `width:${Math.round(share * 100)}%;background:${color}` }));
 }
 
 /** A checkbox per spell the member could know, checked for those it knows; a change sets the whole list. */

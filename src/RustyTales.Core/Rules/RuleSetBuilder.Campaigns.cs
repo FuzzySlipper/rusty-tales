@@ -353,7 +353,7 @@ public sealed partial class RuleSetBuilder
             }
         }
 
-        foreach (string part in new[] { "frame", "button" })
+        foreach (string part in new[] { "frame", "button", "hud_chrome" })
         {
             string path = $"$.{part}.picture";
             if (!skin.Json.TryGetProperty(part, out JsonElement nine)
@@ -367,6 +367,30 @@ public sealed partial class RuleSetBuilder
             if (slice < 1 || slice * 2 >= size.Width || slice * 2 >= size.Height)
             {
                 Error(skin, "skin.slice", $"$.{part}.slice", $"A slice of {slice} doesn't cut the {size.Width} x {size.Height} image into nine; it must be at least 1 and under half of each side.");
+            }
+        }
+
+        if (skin.Json.TryGetProperty("hud_backdrop_opacity", out JsonElement opacityEl) && opacityEl.ValueKind == JsonValueKind.Number)
+        {
+            double op = opacityEl.GetDouble();
+            if (op < 0.0 || op > 1.0)
+            {
+                Error(skin, "skin.hud-backdrop-opacity", "$.hud_backdrop_opacity", $"hud_backdrop_opacity must be between 0 and 1 (got {op}).");
+            }
+        }
+
+        if (skin.Json.TryGetProperty("spell_schools", out JsonElement schoolsEl) && schoolsEl.ValueKind == JsonValueKind.Array)
+        {
+            int idx = 0;
+            foreach (JsonElement schoolEl in schoolsEl.EnumerateArray())
+            {
+                if (schoolEl.TryGetProperty("color", out JsonElement colEl) && colEl.ValueKind == JsonValueKind.String
+                    && !IsColor(colEl.GetString()!))
+                {
+                    Error(skin, "skin.color", $"$.spell_schools[{idx}].color", $"'{colEl.GetString()}' is not a colour; write #rgb, #rrggbb or #rrggbbaa.");
+                }
+
+                idx++;
             }
         }
 

@@ -1240,6 +1240,16 @@ public static partial class DefinitionTypes
             new("reticle", new ReferenceKind("asset", "picture"), false, "Optional themeable targeting reticle graphic overlaid on combat targets."),
             new("cursor", new ReferenceKind("asset", "picture"), false, "Optional themeable tactical tile cursor / AoE highlight graphic."),
             new("marker", new ReferenceKind("asset", "picture"), false, "Optional themeable minimap / compass marker graphic."),
+            new("minimap_shape", new EnumKind(["square", "circle"]), false, "Optional minimap frame shape for HUD layouts: \"square\" (default) or \"circle\" (circular bezel)."),
+            new("hud_chrome", NineSlice, false, "Optional nine-slice ornamental chrome border applied to bottom cutout HUD clusters."),
+            new("hud_backdrop_opacity", new NumberKind(), false, "Optional translucent backdrop opacity (0.0 to 1.0) for cutout HUD clusters over the 3D/2D viewport."),
+            new("spell_schools", new ListKind(new ObjectKind(
+            [
+                new("id", new TextKind(), true, "School ID matching spell.school."),
+                new("name", new TextKind(), true, "Display label for the Spellbook school tab."),
+                new("color", new TextKind(), false, "Optional accent color (#rgb or #rrggbb) for the school tab and badges."),
+                new("icon", new ReferenceKind("asset", "picture"), false, "Optional school icon asset."),
+            ])), false, "Optional ordered spell school metadata (tab order, display names, accent colors, and icons) for the Spellbook UI."),
             new("layout", new SkinLayoutFieldKind(new ObjectKind(SkinLayout.Parts.Select(part => new Field(
                 part.Name, new NumberKind(), false, $"{part.Description}; {part.Minimum} to {part.Maximum}, {part.Default} when left out."))
                 .Append(new Field("preset", new EnumKind(SkinLayout.Presets), false, "UI layout preset: \"classic\" (default Gold Box framed panels), \"full_viewport\" (full-screen 3D viewport with compact bottom FPS status bar and modal overlays), \"fps_bar\" (full-screen 3D viewport over a retro FPS bottom bar with live reactive leader portrait, big vital/track counters, and arms strip), or \"widescreen_bar\" (full-width upper viewport with a 3-zone bottom bar: left log/console, center horizontal party portraits over bottom_hotbar dock, right minimap/clock/controls)."))

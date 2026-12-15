@@ -190,13 +190,14 @@ public sealed class FxPhase1Tests
             Assert.Equal(1u, engine.CameraView.ReadDecals().Decals);
             Assert.Equal(1u, engine.CameraView.ReadDecals().Emissive);
 
-            // Opening inventory switches to the paperdoll camera and clears area FX cleanly.
+            // Opening inventory for a character without a 3D paperdoll figure keeps the world camera
+            // and area FX live behind compact inventory drawers.
             session.ShowInventory(0);
             view.Show(session);
-            Assert.Equal(0u, engine.Presentation.Read().ActiveEmitters);
-            Assert.Equal(0u, engine.CameraView.ReadDecals().Decals);
+            Assert.Equal(2u, engine.Presentation.Read().ActiveEmitters);
+            Assert.Equal(1u, engine.CameraView.ReadDecals().Decals);
 
-            // Closing inventory restores area FX cleanly.
+            // Closing inventory leaves area FX intact.
             session.ShowInventory(null);
             view.Show(session);
             Assert.Equal(2u, engine.Presentation.Read().ActiveEmitters);

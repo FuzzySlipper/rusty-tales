@@ -1,0 +1,314 @@
+import { element, button, picture } from '../dom.js';
+
+/**
+ * Dedicated school-grouped, tier-ordered Spellbook drawer (#11748).
+ * Positioned in the upper viewport so the bottom portraits and hotbar remain
+ * 100% visible and droppable while open.
+ *
+ * Interactions (all CLI-backed):
+ * - Click spell: casts immediately (or shows inline ally target picker when target === 'ally')
+ * - Drag onto hotbar slot: binds/replaces that slot on the active member's hotbar
+ * - Drag onto party portrait: casts spell on that party member (`ui-drop spell <id> portrait <member>`)
+ * - Right-click spell: quick-binds to first open hotbar slot (or slot 1) via `hotbar bind`
+ */
+export function createSpellbook(send, ui, dragDrop = null) {
+  const heading = element('h2', { class: 'gb-sb-head' });
+  const schoolTabs = element('div', { class: 'gb-sb-schools', role: 'tablist', 'aria-label': 'Spell schools' });
+  const body = element('div', { class: 'gb-sb-body' });
+  const node = element('section', {
+    class: 'gb-panel gb-spellbook',
+    role: 'dialog',
+    'aria-label': 'Spellbook',
+    'aria-modal': 'false',
+    'data-rusty-ui-interactive': '',
+  }, heading, schoolTabs, body);
+  node.hidden = true;
+
+  let selectedSchool = null;
+  let memberIndex = 0;
+  let targetingSpellId = null;
+  let lastView = null;
+  let isOpen = false;
+  let shownKey = '';
+
+  const play = (command) => send({ action: 'play', command });
+
+  const formatSchoolName = (id) => {
+    if (!id) {
+      return 'Spells';
+    }
+    return id.replace(/[_-]+/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
+  };
+
+  const nextBindSlot = (view, memberNum) => {
+    const hb = view?.hotbar;
+    const slotCount = Number(hb?.slot_count ?? 10);
+    const memberEntry = (hb?.members ?? []).find((m) => m.member === memberNum);
+    const used = new Set((memberEntry?.slots ?? []).map((s) => Number(s.slot)));
+    for (let i = 1; i <= slotCount; i++) {
+      if (!used.has(i)) {
+        return i;
+      }
+    }
+    return 1;
+  };
+
+  const resolveSchools = (view, spells) => {
+    const skinSchools = Array.isArray(view?.skin?.spellSchools) ? view.skin.spellSchools : [];
+    const byId = new Map();
+    const ordered = [];
+
+    for (const entry of skinSchools) {
+      if (!entry?.id || byId.has(entry.id)) {
+        continue;
+      }
+      const bucket = {
+        id: entry.id,
+        name: entry.name ?? formatSchoolName(entry.id),
+        color: entry.color ?? null,
+        iconPicture: entry.iconPicture ?? null,
+        spells: [],
+      };
+      byId.set(entry.id, bucket);
+      ordered.push(bucket);
+    }
+
+    const hasAnySchool = spells.some((s) => Boolean(s.school));
+    if (!hasAnySchool && ordered.length === 0) {
+      return [{ id: '__all__', name: 'All Spells', color: null, iconPicture: null, spells: [...spells] }];
+    }
+
+    const extras = new Map();
+    for (const spell of spells) {
+      const sid = spell.school || '__general__';
+      if (byId.has(sid)) {
+        byId.get(sid).spells.push(spell);
+      } else {
+        if (!extras.has(sid)) {
+          extras.set(sid, {
+            id: sid,
+            name: sid === '__general__' ? 'General' : formatSchoolName(sid),
+            color: null,
+            iconPicture: null,
+            spells: [],
+          });
+        }
+        extras.get(sid).spells.push(spell);
+      }
+    }
+
+    const extraList = [...extras.values()].sort((a, b) => a.name.localeCompare(b.name));
+    const all = [...ordered, ...extraList];
+    for (const bucket of all) {
+      bucket.spells.sort((a, b) => {
+        const ta = typeof a.tier === 'number' ? a.tier : 999;
+        const tb = typeof b.tier === 'number' ? b.tier : 999;
+        if (ta !== tb) return ta - tb;
+        const ca = typeof a.cost === 'number' ? a.cost : 999;
+        const cb = typeof b.cost === 'number' ? b.cost : 999;
+        if (ca !== cb) return ca - cb;
+        return String(a.name ?? a.id).localeCompare(String(b.name ?? b.id));
+      });
+    }
+    return all;
+  };
+
+  const selectMember = (idx) => {
+    memberIndex = Math.max(0, idx);
+    targetingSpellId = null;
+    shownKey = '';
+    if (isOpen && lastView) {
+      render(lastView, { kind: 'spellbook', member: memberIndex });
+    }
+  };
+
+  const render = (view, openState) => {
+    lastView = view;
+    isOpen = Boolean(openState && openState.kind === 'spellbook' && (view?.screen === 'play' || view?.screen === 'combat'));
+    node.hidden = !isOpen;
+    if (!isOpen) {
+      targetingSpellId = null;
+      return;
+    }
+
+    const party = view.party ?? [];
+    if (party.length === 0) {
+      node.hidden = true;
+      return;
+    }
+
+    if (typeof openState.member === 'number') {
+      memberIndex = openState.member;
+    } else if (typeof view.hotbar?.active_member === 'number') {
+      memberIndex = view.hotbar.active_member - 1;
+    }
+    memberIndex = Math.max(0, Math.min(party.length - 1, memberIndex));
+    const who = party[memberIndex];
+    const memberNum = memberIndex + 1;
+    const spells = who.spells ?? [];
+    const schools = resolveSchools(view, spells);
+
+    const activeBucket = schools.find((s) => s.id === selectedSchool)
+      ?? schools.find((s) => s.spells.length > 0)
+      ?? schools[0];
+    selectedSchool = activeBucket?.id ?? null;
+
+    const busy = Boolean(view.menu?.length || view.ask || view.prompt || view.shop || view.temple || view.training || view.tavern || view.vault || view.ended);
+    const key = JSON.stringify([memberIndex, selectedSchool, targetingSpellId, busy, spells, view.skin?.spellSchools, view.hotbar?.active_member]);
+    if (key === shownKey) {
+      return;
+    }
+    shownKey = key;
+
+    const memberSwitcher = element('div', { class: 'gb-sb-members', role: 'group', 'aria-label': 'Caster' },
+      ...party.map((m, idx) => {
+        const btn = element('button', {
+          type: 'button',
+          class: `gb-sb-member-btn${idx === memberIndex ? ' is-active' : ''}`,
+          'data-sb-member': String(idx),
+        }, `${idx + 1}. ${m.name}`);
+        btn.addEventListener('click', () => {
+          memberIndex = idx;
+          targetingSpellId = null;
+          if (view.hotbar && view.hotbar.active_member !== idx + 1) {
+            play(`hotbar select ${idx + 1}`);
+          }
+          shownKey = '';
+          render(view, { kind: 'spellbook', member: idx });
+        });
+        return btn;
+      }));
+
+    heading.replaceChildren(
+      element('span', { class: 'gb-sb-title' }, 'Spellbook', element('small', {}, ` ${spells.length} known`)),
+      memberSwitcher,
+      button('×', () => ui.close(), { class: 'gb-sb-close', 'aria-label': 'Close Spellbook (Esc)', title: 'Close Spellbook (Esc)' }),
+    );
+
+    schoolTabs.hidden = schools.length <= 1;
+    schoolTabs.replaceChildren(...schools.map((school) => {
+      const isSelected = school.id === selectedSchool;
+      const isEmpty = school.spells.length === 0;
+      const tab = element('button', {
+        type: 'button',
+        role: 'tab',
+        'aria-selected': String(isSelected),
+        class: `gb-sb-school-tab${isSelected ? ' is-active' : ''}${isEmpty ? ' is-empty' : ''}`,
+        'data-school-id': school.id,
+        style: school.color ? `--gb-school-color:${school.color}` : '',
+        title: `${school.name} (${school.spells.length} known)`,
+      },
+        ...(school.iconPicture?.url ? picture(school.iconPicture, '', 16).map((n) => { n.classList.add('gb-sb-school-icon'); return n; }) : []),
+        element('span', {}, school.name),
+        element('small', { class: 'gb-sb-school-count' }, String(school.spells.length)));
+      tab.addEventListener('click', () => {
+        selectedSchool = school.id;
+        targetingSpellId = null;
+        shownKey = '';
+        render(view, openState);
+      });
+      return tab;
+    }));
+
+    const shownSpells = activeBucket?.spells ?? [];
+    if (shownSpells.length === 0) {
+      body.replaceChildren(element('p', { class: 'gb-sb-empty' }, `${who.name} knows no spells in ${activeBucket?.name ?? 'this school'} yet.`));
+      return;
+    }
+
+    const grid = element('div', { class: 'gb-sb-grid' }, ...shownSpells.map((spell) => {
+      const canCast = !busy && spell.canCast !== false;
+      const costText = spell.costLabel ?? (typeof spell.cost === 'number' ? `${spell.cost} SP` : '');
+      const tierText = typeof spell.tier === 'number' ? `T${spell.tier}` : '';
+      const tipParts = [
+        spell.name,
+        spell.school ? formatSchoolName(spell.school) : null,
+        tierText ? `Tier ${spell.tier}` : null,
+        costText || null,
+        spell.description || null,
+        spell.reason || null,
+        'Click to cast · Drag to hotbar or portrait · Right-click to quick-bind',
+      ].filter(Boolean);
+
+      const iconNode = spell.iconPicture?.url
+        ? element('span', { class: 'gb-sb-icon' }, ...picture(spell.iconPicture, spell.name, 32))
+        : element('span', { class: 'gb-sb-icon gb-sb-icon-abbr' }, (spell.name ?? spell.id).slice(0, 2).toUpperCase());
+
+      const card = element('div', {
+        class: `gb-sb-card${canCast ? '' : ' is-unavailable'}${targetingSpellId === spell.id ? ' is-targeting' : ''}`,
+        role: 'button',
+        tabindex: '0',
+        'data-spell-id': spell.id,
+        'data-spell-school': spell.school ?? '',
+        'data-spell-tier': typeof spell.tier === 'number' ? String(spell.tier) : '',
+        title: tipParts.join(' · '),
+        'aria-label': `${spell.name}${costText ? `, ${costText}` : ''}`,
+      },
+        iconNode,
+        element('div', { class: 'gb-sb-info' },
+          element('div', { class: 'gb-sb-name-row' },
+            ...(tierText ? [element('span', { class: 'gb-sb-tier' }, tierText)] : []),
+            element('strong', { class: 'gb-sb-name' }, spell.name),
+            ...(costText ? [element('span', { class: 'gb-sb-cost' }, costText)] : [])),
+          ...(spell.description ? [element('div', { class: 'gb-sb-desc' }, spell.description)] : []),
+          ...(spell.reason ? [element('div', { class: 'gb-sb-reason' }, spell.reason)] : [])));
+
+      const triggerCast = () => {
+        if (!canCast) {
+          return;
+        }
+        if (spell.target === 'ally' && party.length > 1) {
+          targetingSpellId = targetingSpellId === spell.id ? null : spell.id;
+          shownKey = '';
+          render(view, openState);
+          return;
+        }
+        play(`cast ${memberNum} ${spell.id}`);
+      };
+
+      card.addEventListener('click', triggerCast);
+      card.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          triggerCast();
+        }
+      });
+      card.addEventListener('contextmenu', (ev) => {
+        ev.preventDefault();
+        const slot = nextBindSlot(view, memberNum);
+        play(`hotbar bind ${slot} spell ${spell.id} ${memberNum}`);
+      });
+      card.addEventListener('pointerdown', (ev) => {
+        if (ev.button !== 0 || !dragDrop) {
+          return;
+        }
+        dragDrop.begin({
+          kind: 'spell',
+          id: spell.id,
+          label: spell.name,
+          iconPicture: spell.iconPicture ?? null,
+          member: memberNum,
+        }, ev);
+      });
+
+      if (targetingSpellId === spell.id && spell.target === 'ally') {
+        const allyRow = element('div', { class: 'gb-sb-ally-row' },
+          element('span', {}, 'Cast on:'),
+          ...party.map((recipient, targetIdx) => {
+            const targetBtn = button(recipient.name, () => {
+              targetingSpellId = null;
+              play(`cast ${memberNum} ${spell.id} ${targetIdx + 1}`);
+            }, { class: 'gb-sb-ally-btn' });
+            return targetBtn;
+          }));
+        return element('div', { class: 'gb-sb-entry' }, card, allyRow);
+      }
+
+      return card;
+    }));
+
+    body.replaceChildren(grid);
+  };
+
+  return { node, render, selectMember };
+}

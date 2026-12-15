@@ -205,11 +205,19 @@ function createDomShim() {
   return { root, doc, win, setHit: (el) => { hitElement = el; } };
 }
 
-test('#11735 widescreen_bar CSS gives .gb-inventory explicit width and shrink-wraps .gb-overlay', async () => {
-  const { BASE_LOOK } = await import('../../src/ui/look.js');
-  assert.match(BASE_LOOK, /\.gb-frame\[data-layout-preset="widescreen_bar"\] \.gb-inventory\s*\{[^}]*width:\s*min\(92%,\s*68em\)/);
+test('#11735 / #11746 widescreen_bar CSS gives full-bleed viewport, compact .gb-inventory, and shrink-wraps .gb-overlay', async () => {
+  const { BASE_LOOK, skinLook } = await import('../../src/ui/look.js');
+  assert.match(BASE_LOOK, /\.gb-frame\[data-layout-preset="widescreen_bar"\] \.gb-view\s*\{[^}]*grid-area:\s*1 \/ 1 \/ -1 \/ -1/);
+  assert.match(BASE_LOOK, /\.gb-frame\[data-layout-preset="widescreen_bar"\] \.gb-inventory\s*\{[^}]*width:\s*min\(76%,\s*58em\)/);
   assert.match(BASE_LOOK, /\.gb-frame\[data-layout-preset="widescreen_bar"\] \.gb-overlay\s*\{[^}]*height:\s*fit-content/);
-  assert.match(BASE_LOOK, /\.gb-frame\[data-screen="play"\]\[data-layout-preset="fps_bar"\]/);
+  assert.match(BASE_LOOK, /\.gb-frame\[data-layout-preset="widescreen_bar"\]\[data-minimap-shape="circle"\] \.gb-map\s*\{[^}]*border-radius:\s*50%/);
+  assert.match(BASE_LOOK, /\.gb-drag-ghost\s*\{\s*position:\s*fixed;\s*z-index:\s*9999/);
+  const skinCss = skinLook({
+    hudBackdropOpacity: 0.8,
+    hudChrome: { picture: { url: '/img/chrome.png', sampling: 'nearest' }, slice: 6 },
+  });
+  assert.match(skinCss, /--gb-hud-backdrop-alpha:0\.800/);
+  assert.match(skinCss, /border-image:url\("\/img\/chrome\.png"\)/);
 });
 
 test('#11732 FPS pointer lock sets data-rusty-ui-interactive and coalesces mousemove per rAF', async () => {
@@ -346,11 +354,11 @@ test('#11736 Generalized dragDrop + persistent Hotbar dispatches world, portrait
     },
   });
 
-  // 1. Drop spell onto hotbar slot 2 -> ui-drop spell ... hotbar 2
+  // 1. Drop spell onto hotbar slot 2 -> ui-drop spell ... hotbar 1:2 (targets displayed active member!)
   const slot2 = root.querySelectorAll('.gb-hotbar-slot')[1];
   setHit(slot2);
   assert.equal(dragDrop.resolveDrop({ kind: 'spell', id: 'rules:fireball', member: 1 }, 50, 50), true);
-  assert.equal(commands.at(-1), 'ui-drop spell rules:fireball hotbar 2 1 -');
+  assert.equal(commands.at(-1), 'ui-drop spell rules:fireball hotbar 1:2 1 -');
 
   // 2. Drop item onto world ground -> ui-drop item ... world_ground ground 1 - 4 7
   setHit(viewSurface);
@@ -440,6 +448,167 @@ test('#11745 Isometric orthographic view dispatches pick-viewport, wheel zoom, a
   const poly = root.querySelector('.gb-iso-pick-cell');
   assert.ok(poly);
   assert.equal(poly.getAttribute('points'), '500.0,450.0 550.0,500.0 500.0,550.0 450.0,500.0');
+
+  ui.dispose();
+});
+
+test('#11746-#11749 Cutout HUD, dual HP/SP bars, portrait hotbar switching, Spellbook drawer, and unclipped inventory drag', async () => {
+  const { root, win, setHit } = createDomShim();
+  const { mountProductUi } = await import('../../src/ui/main.js');
+  const payloads = [];
+  let publish = null;
+
+  const ui = mountProductUi(root, {
+    projection: { subscribe: (fn) => { publish = fn; return () => {}; } },
+    intents: { claim: (_intent, payload) => payloads.push(payload.data) },
+    viewport: { anchor: () => () => {} },
+    ui: { setScale: () => {} },
+  });
+
+  const makeView = (overrides = {}) => ({
+    screen: 'play',
+    skin: {
+      layoutPreset: 'widescreen_bar',
+      minimapShape: 'circle',
+      hudBackdropOpacity: 0.85,
+      spellSchools: [
+        { id: 'fire', name: 'Fire Magic', color: '#e06040' },
+        { id: 'body', name: 'Body Magic', color: '#60c070' },
+      ],
+    },
+    position: { name: 'Harmondale', x: 2, y: 3, facing: 'north' },
+    hotbar: {
+      active_member: 1,
+      slot_count: 10,
+      has_bindings: true,
+      shared: [],
+      members: [
+        { member: 1, name: 'Aldric', slots: [{ slot: 1, kind: 'spell', id: 'enroth:torch_light', label: 'Torch Light', cost: 1, available: true }] },
+        { member: 2, name: 'Lyra', slots: [{ slot: 1, kind: 'spell', id: 'enroth:first_aid', label: 'First Aid', cost: 1, available: true }] },
+      ],
+    },
+    party: [
+      {
+        name: 'Aldric',
+        tracks: [
+          { id: 'hp', name: 'HP', current: 32, max: 40, vital: true },
+          { id: 'sp', name: 'SP', current: 14, max: 20, vital: false, spellResource: true },
+        ],
+        spells: [
+          { id: 'enroth:fireball', name: 'Fireball', school: 'fire', tier: 4, cost: 8, costLabel: '8 SP', description: 'Explodes in flame.', canCast: true, iconPicture: { url: '/img/fireball.png', width: 32, height: 32 } },
+          { id: 'enroth:torch_light', name: 'Torch Light', school: 'fire', tier: 1, cost: 1, costLabel: '1 SP', description: 'Illuminates the dark.', canCast: true, iconPicture: { url: '/img/torch.png', width: 32, height: 32 } },
+          { id: 'enroth:first_aid', name: 'First Aid', school: 'body', tier: 1, cost: 1, costLabel: '1 SP', target: 'ally', description: 'Heals minor wounds.', canCast: true },
+        ],
+        slots: [],
+        worn: [],
+        pack: [],
+      },
+      {
+        name: 'Lyra',
+        tracks: [
+          { id: 'hp', name: 'HP', current: 26, max: 26, vital: true },
+          { id: 'sp', name: 'SP', current: 24, max: 24, vital: false, spellResource: true },
+        ],
+        spells: [
+          { id: 'enroth:first_aid', name: 'First Aid', school: 'body', tier: 1, cost: 1, costLabel: '1 SP', target: 'ally', description: 'Heals minor wounds.', canCast: true },
+        ],
+        slots: [],
+        worn: [],
+        pack: [],
+      },
+    ],
+    packs: {
+      open: null,
+      shared: true,
+      columns: 4,
+      spaces: 8,
+      cells: [
+        { id: 'enroth:red_potion', name: 'Red Potion', kind: 'consumable', usable: true, weight: 1, value: '25 gold', icon: { url: '/img/potion.png', width: 32, height: 32 } },
+      ],
+    },
+    ...overrides,
+  });
+
+  publish({ value: makeView() });
+
+  // #11746: Circular minimap attribute & dual HP + SP bars on portrait cards + collapsible log toggle.
+  const frame = root.querySelector('.gb-frame');
+  assert.equal(frame.dataset.minimapShape, 'circle');
+  const spBars = root.querySelectorAll('.gb-bar-sp');
+  assert.equal(spBars.length, 2, 'each party member with SP renders a secondary SP bar');
+  const collapseBtn = root.querySelector('.gb-log-collapse-btn');
+  const logSection = root.querySelector('.gb-log');
+  collapseBtn.dispatchEvent({ type: 'click' });
+  assert.equal(logSection.dataset.logCollapsed, 'true');
+
+  // #11747: Single-clicking portrait 2 selects member 2 hotbar WITHOUT popping open Character Sheet!
+  const cards = root.querySelectorAll('.gb-card');
+  const overlayEl = root.querySelector('.gb-overlay');
+  assert.equal(overlayEl.hidden, true);
+  cards[1].dispatchEvent({ type: 'click' });
+  assert.ok(payloads.some((p) => p.action === 'play' && p.command === 'hotbar select 2'));
+  assert.equal(overlayEl.hidden, true, 'single-click must not open Character Sheet in hotbar mode');
+
+  // Double-clicking portrait 2 (or clicking sheet icon) opens Character Sheet!
+  cards[1].dispatchEvent({ type: 'dblclick', preventDefault() {} });
+  assert.equal(overlayEl.hidden, false, 'double-click opens Character Sheet');
+  win.dispatch('keydown', { code: 'Escape', preventDefault() {} });
+  assert.equal(overlayEl.hidden, true);
+
+  // Keyboard ergonomics: Digit1, Digit0, F2, Tab, C!
+  payloads.length = 0;
+  win.dispatch('keydown', { code: 'Digit1', preventDefault() {} });
+  win.dispatch('keydown', { code: 'Digit0', preventDefault() {} });
+  win.dispatch('keydown', { code: 'F2', preventDefault() {} });
+  win.dispatch('keydown', { code: 'Tab', shiftKey: false, preventDefault() {} });
+  assert.deepEqual(
+    payloads.filter((p) => p.action === 'play').map((p) => p.command),
+    ['hotbar use 1 1', 'hotbar use 10 1', 'hotbar select 2', 'hotbar select 2'],
+  );
+
+  // #11748: Pressing B opens the school-grouped, tier-ordered Spellbook drawer!
+  win.dispatch('keydown', { code: 'KeyB', preventDefault() {} });
+  const sb = root.querySelector('.gb-spellbook');
+  assert.equal(sb.hidden, false);
+  const schoolTabs = sb.querySelectorAll('.gb-sb-school-tab');
+  assert.deepEqual(schoolTabs.map((t) => t.getAttribute('data-school-id')), ['fire', 'body']);
+  const fireCards = sb.querySelectorAll('.gb-sb-card');
+  assert.deepEqual(fireCards.map((c) => c.getAttribute('data-spell-id')), ['enroth:torch_light', 'enroth:fireball'], 'spells sorted by tier ascending');
+
+  // Clicking Torch Light casts it; right-clicking Fireball quick-binds it to first empty slot (2)!
+  payloads.length = 0;
+  fireCards[0].dispatchEvent({ type: 'click' });
+  fireCards[1].dispatchEvent({ type: 'contextmenu', preventDefault() {} });
+  assert.ok(payloads.some((p) => p.action === 'play' && p.command === 'cast 1 enroth:torch_light'));
+  assert.ok(payloads.some((p) => p.action === 'play' && p.command === 'hotbar bind 2 spell enroth:fireball 1'));
+  win.dispatch('keydown', { code: 'Escape', preventDefault() {} });
+  assert.equal(sb.hidden, true);
+
+  // #11749: Open Inventory -> dragging item mounts ghost on root (NOT clipped inside .gb-inventory) and highlights external hotbar/world targets!
+  publish({ value: makeView({ packs: { ...makeView().packs, open: 0 } }) });
+  const inv = root.querySelector('.gb-inventory');
+  assert.equal(inv.hidden, false);
+  const tile = inv.querySelector('.gb-tile');
+  assert.ok(tile);
+
+  // Right-click on consumable quick-uses it!
+  payloads.length = 0;
+  tile.dispatchEvent({ type: 'contextmenu', preventDefault() {} });
+  assert.ok(payloads.some((p) => p.action === 'play' && p.command === 'use 1 enroth:red_potion'));
+
+  // Pointer drag out of inventory mounts ghost directly under `root` and hover-highlights hotbar slot!
+  const hotbarSlot2 = root.querySelectorAll('.gb-hotbar-slot')[1];
+  setHit(hotbarSlot2);
+  tile.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 100, clientY: 100, preventDefault() {} });
+  win.dispatch('pointermove', { clientX: 220, clientY: 420 });
+  const ghost = root.children.find((el) => el.classList?.contains('gb-drag-ghost'));
+  assert.ok(ghost, 'drag ghost must mount on root, outside overflow-hidden .gb-inventory');
+  assert.equal(inv.querySelector('.gb-drag-ghost'), null);
+  assert.equal(hotbarSlot2.classList.contains('gb-drop-hover'), true, 'external hotbar drop target highlights during inventory drag');
+
+  payloads.length = 0;
+  win.dispatch('pointerup', { clientX: 220, clientY: 420 });
+  assert.ok(payloads.some((p) => p.action === 'play' && p.command === 'ui-drop item enroth:red_potion hotbar 1:2 1 pack/1'));
 
   ui.dispose();
 });
