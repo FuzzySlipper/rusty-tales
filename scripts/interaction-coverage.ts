@@ -269,9 +269,31 @@ function extractJsonArray(raw: string): any[] {
     .replace(/```(?:json)?/gi, "")
     .trim();
   const s = cleaned.indexOf("[");
-  const e = cleaned.lastIndexOf("]");
-  if (s < 0 || e <= s) throw new Error(`No JSON array in response: ${cleaned.slice(0, 220)}`);
-  const parsed = JSON.parse(cleaned.slice(s, e + 1));
+  if (s < 0) throw new Error(`No JSON array in response: ${cleaned.slice(0, 220)}`);
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  let end = -1;
+  for (let i = s; i < cleaned.length; i++) {
+    const ch = cleaned[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === "\\") esc = true;
+      else if (ch === '"') inStr = false;
+    } else {
+      if (ch === '"') inStr = true;
+      else if (ch === "[") depth++;
+      else if (ch === "]") {
+        depth--;
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
+    }
+  }
+  if (end <= s) throw new Error(`Unclosed JSON array in response: ${cleaned.slice(0, 220)}`);
+  const parsed = JSON.parse(cleaned.slice(s, end + 1));
   if (!Array.isArray(parsed)) throw new Error("Not a JSON array");
   return parsed;
 }
@@ -301,7 +323,7 @@ function scoreTuplePriority(vocab: ModuleVocabulary, t: InteractionTuple): numbe
   if (sTags.has("igniter") || sTags.has("fuel") || tTags.has("flammable") || tTags.has("fuel") || tTags.has("forge") || tTags.has("oven")) {
     score += 20;
   }
-  if (/forge|oven|well|sink|mill|hive|anvil|door|window|crate|wardrobe|curtain|wheat|flour|dough|charcoal|ingot/.test(tId)) {
+  if (/forge|oven|well|sink|mill|hive|anvil|door|window|crate|wardrobe|curtain|wheat|flour|dough|charcoal|ingot|kindling|letter/.test(tId)) {
     score += 12;
   }
   if (t.verb !== "use") score += 18;
@@ -340,11 +362,11 @@ function cmdScan(db: DatabaseSync, flags: Map<string, string>) {
   const allTargets = [...vocab.objects, ...vocab.actors, ...vocab.items];
   const keyTargetConds: Array<string | null> = [null];
   for (const c of vocab.conditions) {
-    if (["hot", "burning", "soaked", "oiled", "frozen"].includes(c.id)) {
+    if (["hot", "overheated", "burning", "soaked", "oiled", "frozen"].includes(c.id)) {
       keyTargetConds.push(c.id);
     }
   }
-  const limitedTargetConds = keyTargetConds.slice(0, 3); // base + up to 2 salient active conditions
+  const limitedTargetConds = keyTargetConds.slice(0, 4); // base + up to 3 salient active conditions
 
   let totalInserted = 0;
   let authoredCount = 0;

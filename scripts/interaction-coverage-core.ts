@@ -59,6 +59,7 @@ export type AuthoredInteraction = {
     tags?: string[];
     condition?: string;
     not_condition?: string;
+    reach?: number;
   };
   consume_subject?: boolean;
   text?: string;
@@ -264,6 +265,7 @@ export function scanModuleVocabulary(moduleId: string, dirs: string[]): ModuleVo
               tags: Array.isArray(d.target?.tags) ? d.target.tags.map(String) : undefined,
               condition: d.target?.condition ? stripModulePrefix(d.target.condition) : undefined,
               not_condition: d.target?.not_condition ? stripModulePrefix(d.target.not_condition) : undefined,
+              reach: typeof d.target?.reach === "number" ? d.target.reach : undefined,
             },
             consume_subject: Boolean(d.consume_subject),
             text: d.text,
@@ -624,8 +626,38 @@ export function buildCrystallizedRule(
     targMatcher.id = tuple.targetId;
   }
   if (tuple.targetCond) targMatcher.condition = tuple.targetCond;
-  targMatcher.reach = tuple.targetKind === "item" ? 0 : 1;
+  // Inherit the module's typical object reach (e.g. 2 in Silent Mill, 1 in fire-house)
+  let defaultObjReach = 1;
+  if (tuple.targetKind !== "item") {
+    const reaches = vocab.interactions
+      .map((r) => (r.target as any)?.reach)
+      .filter((x): x is number => typeof x === "number" && x > 0);
+    if (reaches.length > 0) {
+      reaches.sort((a, b) => a - b);
+      defaultObjReach = reaches[Math.floor(reaches.length / 2)];
+    }
+  }
+  targMatcher.reach = tuple.targetKind === "item" ? 0 : defaultObjReach;
   rule.target = targMatcher;
+
+  // Auto-emit Catala `overrides` when this crystallized rule specializes an existing authored rule
+  const verbLower = tuple.verb.toLowerCase();
+  const overrides: string[] = [];
+  for (const existing of vocab.interactions) {
+    if (!existing.verbs.includes(verbLower)) continue;
+    if (Boolean(existing.subject) !== Boolean(subj)) continue;
+    if (existing.target.kind && existing.target.kind !== tuple.targetKind) continue;
+    const exSubjTags = existing.subject?.tags || [];
+    const exTargTags = existing.target.tags || [];
+    const subjOverlap =
+      !subj || exSubjTags.length === 0 || exSubjTags.every((t) => subj.tags.includes(t));
+    const targOverlap =
+      !targ || exTargTags.length === 0 || exTargTags.every((t) => targ.tags.includes(t));
+    if (subjOverlap && targOverlap) {
+      overrides.push(existing.id);
+    }
+  }
+  if (overrides.length > 0) rule.overrides = overrides;
 
   if (proposal.consume_subject) rule.consume_subject = true;
   rule.text = proposal.text;
