@@ -1,4 +1,5 @@
 using System.Text.Json;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Core.Definitions;
 
@@ -68,12 +69,23 @@ public static class Media
             ? "vignette"
             : asset.Json.GetProperty("media").GetString()!;
 
-    /// <summary>The authored sampling mode, defaulting to nearest for existing assets.</summary>
+    /// <summary>Returns <see langword="true"/> when <paramref name="asset"/> is a vector SVG image (<c>media: "image"</c> with a <c>.svg</c> file).</summary>
+    public static bool IsSvg(Definition asset) =>
+        asset.Type == DefinitionTypes.Asset
+        && MediaOf(asset) == "image"
+        && asset.Json.TryGetProperty("file", out JsonElement file)
+        && file.ValueKind == JsonValueKind.String
+        && SvgImage.IsSvgPath(file.GetString());
+
+    /// <summary>The authored sampling mode, defaulting to linear for SVG images and nearest for raster assets.</summary>
     public static string SamplingOf(Definition asset)
     {
-        return asset.Json.TryGetProperty("sampling", out JsonElement sampling)
-            ? sampling.GetString()!
-            : SamplingModes[0];
+        if (asset.Json.TryGetProperty("sampling", out JsonElement sampling))
+        {
+            return sampling.GetString()!;
+        }
+
+        return IsSvg(asset) ? "linear" : SamplingModes[0];
     }
 
     /// <summary>Why <paramref name="asset"/> can't fill <paramref name="slot"/>, or null when it can.</summary>
@@ -120,6 +132,11 @@ public static class Media
         if (media == "audio")
         {
             return $"{asset.QualifiedId} is audio, but {(slot == "wall_set" ? "a wall set" : $"a {slot}")} is something seen.";
+        }
+
+        if (IsSvg(asset) && slot is not ("picture" or "border"))
+        {
+            return $"{asset.QualifiedId} is an SVG image, which is only supported on DOM-rendered skin UI slots; {(slot == "wall_set" ? "a wall set" : $"a {slot}")} needs an 8-bit RGBA PNG.";
         }
 
         switch (slot)

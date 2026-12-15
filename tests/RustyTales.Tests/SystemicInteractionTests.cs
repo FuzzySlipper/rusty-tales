@@ -531,7 +531,7 @@ public sealed class SystemicInteractionTests
         // 7. Threshold bands test: blasting fresh raw_dough with fire = 6 hits the higher band (at_least: 6)
         // and immediately transforms it to burnt_dough instead of accumulating baking!
         loadedRunner.State.Inventory.Add(loadedRunner.Rules.Find(DefinitionTypes.Item, "rules:raw_dough", out _)!);
-        List<PlayFact> blastFacts = loadedRunner.Execute("deliver fire 6 raw_dough", random);
+        List<PlayFact> blastFacts = SystemicDomain.DeliverStimulusDebug(loadedRunner, "fire", 6m, "raw_dough", random);
         Assert.DoesNotContain(blastFacts, f => f is RefusedFact);
         Assert.Contains(loadedRunner.State.Inventory.Copies, c => c.Item == burntDough);
     }
@@ -739,7 +739,7 @@ public sealed class SystemicInteractionTests
         Definition burning = runner.Rules.Find(DefinitionTypes.Condition, "rules:burning", out _)!;
 
         // Ignite tile 1,1 (burning emits every 10s, expires at 35s).
-        runner.Execute("deliver fire 2 tile:1,1", random);
+        SystemicDomain.DeliverStimulusDebug(runner, "fire", 2m, "tile:1,1", random);
         Assert.Equal(0L, runner.State.Time.GameMs);
 
         // Step east in real_time mode: GameMs must NOT jump by 60_000 ms and burning must NOT expire/spread.
@@ -814,7 +814,7 @@ public sealed class SystemicInteractionTests
         Assert.Contains("inert", resolved.Tags);
         Assert.DoesNotContain("wood", resolved.Tags);
 
-        runner.Execute("deliver fire 5 haystack", random);
+        SystemicDomain.DeliverStimulusDebug(runner, "fire", 5m, "haystack", random);
         Assert.False(runner.State.Features.ObjectStates[$"{runner.State.Area.QualifiedId}@haystack"].ActiveConditions.Contains(burning));
 
         // Now sweep matches tag "inert" and remove_object removes haystack completely.
@@ -930,7 +930,7 @@ public sealed class SystemicInteractionTests
         Assert.False(runner.State.Ended);
 
         // Deliver fatal fire stimulus directly to the solo hero outside combat.
-        List<PlayFact> facts = runner.Execute("deliver fire 50 self", random);
+        List<PlayFact> facts = SystemicDomain.DeliverStimulusDebug(runner, "fire", 50m, "self", random);
         Assert.True(runner.State.Ended);
         Assert.Contains(facts.OfType<EndedFact>(), _ => true);
     }
@@ -1316,5 +1316,83 @@ public sealed class SystemicInteractionTests
         Assert.NotNull(reloaded);
         Assert.True(reloaded!.Ended);
         Assert.Equal("The fire is out; the house is saved!", reloaded.EndedText);
+    }
+
+    [Fact]
+    public void DeliverIsNotOnPlayerCommandSurfaceAndAuthoredVerbMismatchesEmitActionableRefusals()
+    {
+        using TempModules modules = new();
+        string campaign = WriteChemistryCampaign(modules);
+
+        modules.Write("rules/sink_items.json", """
+            [
+              { "type": "item", "id": "water_flask", "name": "Water Flask", "kind": "gear", "cost": 1, "currency": "gold", "weight": 1, "tags": ["water_source"] },
+              { "type": "item", "id": "water_bucket_empty", "name": "Empty Water Bucket", "kind": "gear", "cost": 1, "currency": "gold", "weight": 1, "tags": ["empty_bucket"] },
+              { "type": "item", "id": "water_bucket_full", "name": "Full Water Bucket", "kind": "gear", "cost": 1, "currency": "gold", "weight": 2, "tags": ["water_source"] }
+            ]
+            """);
+        modules.Write("tale/sink_rules.json", """
+            [
+              {
+                "type": "interaction",
+                "id": "fill_bucket",
+                "verbs": ["fill"],
+                "subject": { "kind": "item", "id": "rules:water_bucket_empty" },
+                "target": { "kind": "object", "tags": ["wood"] },
+                "operations": [
+                  { "op": "transform_item", "to": "subject", "item": "rules:water_bucket_full" }
+                ],
+                "text": "You fill the bucket."
+              },
+              {
+                "type": "interaction",
+                "id": "quench_burning_wood",
+                "verbs": ["quench"],
+                "subject": { "kind": "item", "tags": ["water_source"] },
+                "target": { "kind": "object", "tags": ["wood"], "condition": "rules:burning" },
+                "operations": [
+                  { "op": "deliver_stimulus", "stimulus": "rules:water", "amount": 4, "to": "target" }
+                ],
+                "text": "Steam hisses."
+              }
+            ]
+            """);
+
+        (_, CampaignRunner runner) = Start(campaign);
+        ITalesRandom random = DeterministicRandom.Shared;
+        runner.Begin(random);
+        Definition burning = runner.Rules.Find(DefinitionTypes.Condition, "rules:burning", out _)!;
+        Definition flask = runner.Rules.Find(DefinitionTypes.Item, "rules:water_flask", out _)!;
+        runner.State.Inventory.Add(flask);
+
+        // 1. Player cannot execute `deliver` and the `Commands:` refusal list must not advertise `deliver` (Aquaman exploit fix).
+        List<PlayFact> deliverAttempt = runner.Execute("deliver fire 5 haystack", random);
+        RefusedFact deliverRefused = Assert.Single(deliverAttempt.OfType<RefusedFact>());
+        Assert.Contains("is not a command", deliverRefused.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(", deliver", deliverRefused.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("deliver,", deliverRefused.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.False(runner.State.Features.ObjectStates.TryGetValue($"{runner.State.Area.QualifiedId}@haystack", out WorldObjectState? hs)
+            && hs.ActiveConditions.Contains(burning));
+
+        // 2. Authored binary verb with wrong carried item (`fill water_flask on haystack`) gives an actionable refusal, NOT "is not a command"!
+        List<PlayFact> wrongItem = runner.Execute("fill water_flask on haystack", random);
+        RefusedFact wrongItemRefused = Assert.Single(wrongItem.OfType<RefusedFact>());
+        Assert.DoesNotContain("is not a command", wrongItemRefused.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Water Flask", wrongItemRefused.Reason, StringComparison.Ordinal);
+        Assert.Contains("Haystack", wrongItemRefused.Reason, StringComparison.Ordinal);
+        Assert.Contains("Empty Water Bucket", wrongItemRefused.Reason, StringComparison.Ordinal);
+
+        // 3. Authored binary verb with missing item (`fill ghost_bucket on haystack`) explains item is not carried.
+        List<PlayFact> missingItem = runner.Execute("fill ghost_bucket on haystack", random);
+        RefusedFact missingRefused = Assert.Single(missingItem.OfType<RefusedFact>());
+        Assert.DoesNotContain("is not a command", missingRefused.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("ghost_bucket", missingRefused.Reason, StringComparison.Ordinal);
+        Assert.Contains("Empty Water Bucket", missingRefused.Reason, StringComparison.Ordinal);
+
+        // 4. Authored binary verb whose target lacks a required condition (`quench water_flask on haystack` while not burning) explains why.
+        List<PlayFact> unlitTarget = runner.Execute("quench water_flask on haystack", random);
+        RefusedFact unlitRefused = Assert.Single(unlitTarget.OfType<RefusedFact>());
+        Assert.DoesNotContain("is not a command", unlitRefused.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Burning", unlitRefused.Reason, StringComparison.Ordinal);
     }
 }

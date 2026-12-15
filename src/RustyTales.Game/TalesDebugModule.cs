@@ -12,6 +12,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Rules;
 using RustyTales.Game.Presentation;
+using RustyTales.Kernel.Facts;
 using RustyTales.Presentation.Scene;
 using RustyTales.Sdk;
 
@@ -71,6 +72,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             "tales.seat-act <name> <json>           Run a tales.command.v1 payload as a seated external agent (via PartyTable)",
             "tales.seat-play <name> <command>       Run a console/play/combat command as a seated external agent",
             "tales.heal                             Restore every party member's tracks and clear conditions",
+            "tales.deliver <stim> <amount> <target> Dev/debug: deliver a systemic stimulus directly to an entity or tile (`tile:x,y`)",
             "tales.fx.preview <b64|json> [stage] [bloom] [threshold]  Preview a live FX recipe on the Engine FX Preview Stage",
             "tales.fx.stage <dungeon_cell|first_person|side_view|tactical>  Switch the FX Preview Stage backdrop and camera",
             "tales.fx.timescale <scale>             Set FX Preview timescale (1.0 normal, 0.25 slow-mo, 0 pause)",
@@ -1672,6 +1674,29 @@ public sealed class TalesDebugModule : IDebugCommandModule
             ["rayOrigin"] = new JsonArray(Math.Round(pick.Ray.Origin.X, 4), Math.Round(pick.Ray.Origin.Y, 4), Math.Round(pick.Ray.Origin.Z, 4)),
             ["rayDirection"] = new JsonArray(Math.Round(pick.Ray.Direction.X, 4), Math.Round(pick.Ray.Direction.Y, 4), Math.Round(pick.Ray.Direction.Z, 4)),
         }.ToJsonString());
+    }
+
+    [DebugCommand("tales.deliver", Description = "Dev/debug: deliver a systemic stimulus directly to an entity or tile (`tile:x,y`).")]
+    public DebugCommandResult Deliver(string stimulus, double amount, string target)
+    {
+        if (_session.Runner is not CampaignRunner runner)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, "No active campaign session.");
+        }
+
+        List<PlayFact> facts = RustyTales.Core.Domains.Systemic.SystemicDomain.DeliverStimulusDebug(
+            runner,
+            stimulus,
+            (decimal)amount,
+            target,
+            RustyTales.Kernel.Random.DeterministicRandom.Shared);
+        _publish();
+        if (facts.OfType<RefusedFact>().FirstOrDefault() is RefusedFact refused)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, refused.Reason);
+        }
+
+        return DebugCommandResult.Success($"Delivered {amount} {stimulus} to {target} ({facts.Count} fact(s)).");
     }
 
     [DebugCommand("tales.quit", Description = "Return to the title screen.")]

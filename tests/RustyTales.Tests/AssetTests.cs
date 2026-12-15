@@ -285,15 +285,18 @@ public sealed class AssetTests
         using TempModules modules = new();
         string art = modules.Module("art", "assets");
         File.Copy(Image("rgb.png"), Path.Combine(art, "rgb.png"));
+        modules.Write("art/notes.bmp", "not-a-png");
         modules.Write("art/notes.svg", "<svg/>");
         modules.Write("art/rgb.json", """{ "type": "asset", "id": "rgb", "media": "image", "file": "rgb.png" }""");
+        modules.Write("art/bmp.json", """{ "type": "asset", "id": "bmp", "media": "image", "file": "notes.bmp" }""");
         modules.Write("art/svg.json", """{ "type": "asset", "id": "svg", "media": "image", "file": "notes.svg" }""");
 
         List<ModuleDiagnostic> diagnostics = ModuleLoader.Load(art, []).Diagnostics.OrderBy(diagnostic => diagnostic.File, StringComparer.Ordinal).ToList();
 
-        Assert.Equal(["asset.image", "asset.image"], diagnostics.Select(diagnostic => diagnostic.Rule));
-        Assert.Contains("8-bit RGB PNG", diagnostics[0].Message, StringComparison.Ordinal);
-        Assert.Contains("is not a PNG file", diagnostics[1].Message, StringComparison.Ordinal);
+        Assert.Equal(["asset.image", "asset.image", "asset.image"], diagnostics.Select(diagnostic => diagnostic.Rule));
+        Assert.Contains("is not a PNG file", diagnostics[0].Message, StringComparison.Ordinal);
+        Assert.Contains("8-bit RGB PNG", diagnostics[1].Message, StringComparison.Ordinal);
+        Assert.Contains("must declare positive dimensions", diagnostics[2].Message, StringComparison.Ordinal);
     }
 
     [Fact]

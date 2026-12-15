@@ -259,6 +259,11 @@ public sealed partial class RuleSetBuilder
                             {
                                 Error(definition, "reference.media", site.JsonPath, unfit);
                             }
+                            else if (target.Type == DefinitionTypes.Asset && Media.IsSvg(target) && definition.Type != DefinitionTypes.Skin)
+                            {
+                                Error(definition, "reference.media", site.JsonPath,
+                                    $"{target.QualifiedId} is an SVG image, which is only supported on DOM-rendered skin UI slots (not {definition.Type.Name} '{definition.QualifiedId}'). Use an 8-bit RGBA PNG for world, sprite, and non-skin picture assets.");
+                            }
                         }
 
                         break;

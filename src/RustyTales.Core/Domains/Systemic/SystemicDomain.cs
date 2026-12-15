@@ -48,8 +48,8 @@ public sealed class SystemicRuntimeSection : StateSection<SystemicRuntimeState>
 /// <c>overrides</c>, material threshold bands, and non-creature condition modifiers; drains
 /// the cross-area <see cref="ConditionClockIndex"/> on <see cref="ClockPhase.Events"/> and
 /// clock jumps; exposes the <c>systemic</c> projection slice (tile/object/item conditions)
-/// and uniform CLI/UI verb commands (<c>verbs</c>, <c>put</c>, <c>pour</c>, <c>light</c>,
-/// <c>douse</c>, <c>combine</c>, <c>deliver</c>, <c>interact</c>).
+/// and uniform CLI/UI verb commands (<c>verbs</c>, authored interaction verbs).
+/// Direct stimulus delivery lives strictly on the dev/debug surface (<c>tales.deliver</c> / <see cref="DeliverStimulusDebug"/>).
 /// </summary>
 public sealed class SystemicDomain : ITalesDomain
 {
@@ -124,7 +124,6 @@ public sealed class SystemicDomain : ITalesDomain
         domain.ClockJump(new ClockJumpHandler("systemic.clock", RunClockJump));
 
         domain.Command(new VerbsQueryCommand());
-        domain.Command(new DeliverStimulusCommand());
 
         domain.HookPoint(SystemicHooks.InteractionHandle);
         domain.EventPoint(SystemicHooks.StimulusDelivered);
@@ -364,6 +363,65 @@ public sealed class SystemicDomain : ITalesDomain
         return InteractionEngine.TryExecuteVerb(runner, verb, subjectToken, targetToken, dice, runtime.ClockIndex, runtime.Handlers);
     }
 
+    /// <summary>
+    /// Explains why an authored systemic interaction verb refused (e.g. wrong item on a matching target,
+    /// missing carried item, unmet target condition, or bare <c>verb item</c> without target) so players
+    /// receive an actionable interaction refusal instead of a misleading <c>"not a command"</c> fallback.
+    /// </summary>
+    public static string? ExplainRefusal(CampaignRunner runner, string verb, string rawArgs)
+    {
+        if (Find(runner.State.Domains) is not SystemicRuntimeState runtime)
+        {
+            return null;
+        }
+
+        StimulusEngine.InitializeAreaConditions(runner, runner.State.Area, runtime.ClockIndex);
+        (string? subjectToken, string targetToken) = ParseSubjectAndTarget(rawArgs);
+        if (string.IsNullOrWhiteSpace(targetToken))
+        {
+            return null;
+        }
+
+        return InteractionEngine.ExplainRefusal(runner, verb, subjectToken, targetToken);
+    }
+
+    /// <summary>
+    /// Dev/debug helper that delivers a declared systemic stimulus directly to an entity or tile (<c>tile:x,y</c>).
+    /// Intentionally kept off the normal player command surface (<c>tales play</c> / <c>Commands:</c> help list)
+    /// so players and blind playtest agents cannot invoke zero-cost infinite range stimulus delivery.
+    /// </summary>
+    public static List<PlayFact> DeliverStimulusDebug(CampaignRunner runner, string stimulusToken, decimal amount, string targetToken, ITalesRandom random)
+    {
+        List<PlayFact> facts = [];
+        if (amount <= 0m)
+        {
+            facts.Add(new RefusedFact("Stimulus amount must be positive."));
+            return facts;
+        }
+
+        if (runner.Rules.Find(SystemicDefinitions.Stimulus, stimulusToken, out string? problem) is not Definition stim)
+        {
+            facts.Add(new RefusedFact(problem ?? $"Unknown stimulus '{stimulusToken}'."));
+            return facts;
+        }
+
+        ResolvedEntity? target = InteractionEngine.ResolveEntityToken(runner, targetToken, preferInventory: false);
+        if (target is null)
+        {
+            facts.Add(new RefusedFact($"Could not find target '{targetToken}'."));
+            return facts;
+        }
+
+        SystemicRuntimeState runtime = StateOf(runner.State.Domains);
+        StimulusEngine.InitializeAreaConditions(runner, runner.State.Area, runtime.ClockIndex);
+        long nowMs = StimulusEngine.CurrentGameMs(runner);
+        using ITalesRandomStream stream = random.CreateScoped(runner.State.Seed, $"tales.deliver.{runner.State.Commands}");
+        DiceRoller dice = new(random, stream);
+        StimulusEngine.DeliverStimulus(runner, stim, amount, target.Place, null, nowMs, dice, runtime.ClockIndex, facts);
+        runner.PartyStatus.EnsureEmptyPartyWipeFallback(runner.State.Area, dice, facts);
+        return facts;
+    }
+
     /// <summary>Parses binary (<c>dough in oven</c>, <c>flint on wood</c>, <c>torch with water</c>) vs unary (<c>oven</c>) arguments.</summary>
     internal static (string? Subject, string Target) ParseSubjectAndTarget(string rawArgs)
     {
@@ -526,49 +584,6 @@ public sealed class SystemicDomain : ITalesDomain
 
             string summary = string.Join(", ", matches.Select(m => $"{m.Verb} ({m.Label}) [{m.RuleId}]"));
             campaign.FactSink.Add(new TextFact($"Verbs for {targ}: {summary}"));
-        }
-    }
-
-    private sealed class DeliverStimulusCommand : Command<(string Stimulus, decimal Amount, string Target)>
-    {
-        public override string Verb => "deliver";
-
-        public override IReadOnlyList<string> Syntax => ["deliver <stimulus> <amount> <target>"];
-
-        public override string Description => "Delivers a declared systemic stimulus directly to an entity or tile (`tile:x,y`).";
-
-        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string Stimulus, decimal Amount, string Target) payload)
-        {
-            if (words.Count < 4 || !decimal.TryParse(words[2], out decimal amount) || amount <= 0m)
-            {
-                payload = default;
-                return false;
-            }
-
-            payload = (words[1], amount, string.Join(" ", words.Skip(3)).Trim());
-            return true;
-        }
-
-        public override void Run(DomainContext context, (string Stimulus, decimal Amount, string Target) payload)
-        {
-            CampaignContext campaign = CampaignContext.Of(context);
-            if (campaign.Runner.Rules.Find(SystemicDefinitions.Stimulus, payload.Stimulus, out string? problem) is not Definition stim)
-            {
-                campaign.FactSink.Add(new RefusedFact(problem ?? $"Unknown stimulus '{payload.Stimulus}'."));
-                return;
-            }
-
-            ResolvedEntity? target = InteractionEngine.ResolveEntityToken(campaign.Runner, payload.Target, preferInventory: false);
-            if (target is null)
-            {
-                campaign.FactSink.Add(new RefusedFact($"Could not find target '{payload.Target}'."));
-                return;
-            }
-
-            SystemicRuntimeState runtime = StateOf(campaign.Runner.State.Domains);
-            StimulusEngine.InitializeAreaConditions(campaign.Runner, campaign.Runner.State.Area, runtime.ClockIndex);
-            long nowMs = StimulusEngine.CurrentGameMs(campaign.Runner);
-            StimulusEngine.DeliverStimulus(campaign.Runner, stim, payload.Amount, target.Place, null, nowMs, context.Dice, runtime.ClockIndex, campaign.FactSink);
         }
     }
 }

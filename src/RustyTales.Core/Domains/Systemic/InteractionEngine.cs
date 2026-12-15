@@ -687,7 +687,7 @@ public static class InteractionEngine
                 }
                 else
                 {
-                    string req = DescribeSubjectRequirement(rule.Subject);
+                    string req = DescribeSubjectRequirement(runner.Rules, rule.Subject);
                     string command = $"{verb} <item> on {objectId}";
                     if (!seenCommands.Add(command))
                     {
@@ -810,11 +810,140 @@ public static class InteractionEngine
         return null;
     }
 
-    private static string DescribeSubjectRequirement(EntityPattern subject)
+    /// <summary>
+    /// Explains why an authored systemic interaction command failed to match any rule
+    /// (for example <c>fill water_flask on sink</c> when <c>fill</c> on <c>sink</c> requires
+    /// <c>water_bucket_empty</c>, or a missing carried item, or an unmet target condition)
+    /// so the runner emits an actionable interaction refusal instead of <c>"not a command"</c>.
+    /// </summary>
+    public static string? ExplainRefusal(CampaignRunner runner, string verb, string? subjectToken, string targetToken)
+    {
+        string normVerb = verb.Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(normVerb))
+        {
+            return null;
+        }
+
+        List<CompiledInteractionRule> verbRules = CompileRules(runner.Rules)
+            .Where(r => !r.IsLoweredInline && MatchesVerb(r, normVerb))
+            .ToList();
+        if (verbRules.Count == 0)
+        {
+            return string.IsNullOrWhiteSpace(subjectToken)
+                ? HintForBareItemCommand(runner, normVerb, targetToken)
+                : null;
+        }
+
+        ResolvedEntity? target = ResolveEntityToken(runner, targetToken, preferInventory: false);
+        ResolvedEntity? subject = string.IsNullOrWhiteSpace(subjectToken)
+            ? null
+            : ResolveEntityToken(runner, subjectToken, preferInventory: true);
+
+        if (!string.IsNullOrWhiteSpace(subjectToken))
+        {
+            if (target is null)
+            {
+                return $"Could not find '{targetToken}' to {normVerb} on.";
+            }
+
+            List<CompiledInteractionRule> targetBinaryRules = verbRules
+                .Where(r => r.Subject is not null && MatchesPattern(runner.Rules, r.Target, target))
+                .ToList();
+            if (targetBinaryRules.Count > 0)
+            {
+                string reqs = string.Join(" or ", targetBinaryRules
+                    .Select(r => DescribeSubjectRequirement(runner.Rules, r.Subject!))
+                    .Distinct(StringComparer.OrdinalIgnoreCase));
+                return subject is null
+                    ? $"You aren't carrying '{subjectToken}' to {normVerb} on {target.Name} ({reqs})."
+                    : $"{subject.Name} can't be used to {normVerb} {target.Name} ({reqs}).";
+            }
+
+            if (subject is not null)
+            {
+                List<CompiledInteractionRule> subjectMatchedRules = verbRules
+                    .Where(r => r.Subject is not null && MatchesPattern(runner.Rules, r.Subject, subject))
+                    .ToList();
+                string? condReason = DescribeTargetConditionMismatch(runner.Rules, subjectMatchedRules, target);
+                if (condReason is not null)
+                {
+                    return $"{subject.Name} can't {normVerb} {target.Name}: {condReason}.";
+                }
+
+                return $"You can't {normVerb} {subject.Name} on {target.Name}.";
+            }
+
+            return $"You aren't carrying '{subjectToken}' to {normVerb} on {target.Name}.";
+        }
+
+        // Unary `<verb> <token>`: check bare item hint first if token is a carried item used as a subject.
+        if (HintForBareItemCommand(runner, normVerb, targetToken) is string bareItemHint)
+        {
+            return bareItemHint;
+        }
+
+        if (target is not null)
+        {
+            List<CompiledInteractionRule> targetBinaryRules = verbRules
+                .Where(r => r.Subject is not null && MatchesPattern(runner.Rules, r.Target, target))
+                .ToList();
+            if (targetBinaryRules.Count > 0)
+            {
+                string reqs = string.Join(" or ", targetBinaryRules
+                    .Select(r => DescribeSubjectRequirement(runner.Rules, r.Subject!))
+                    .Distinct(StringComparer.OrdinalIgnoreCase));
+                string targetId = target.LocalId ?? targetToken;
+                return $"You need an item to {normVerb} {target.Name} ({reqs}). Try: {normVerb} <item> on {targetId}.";
+            }
+
+            List<CompiledInteractionRule> unaryRules = verbRules.Where(r => r.Subject is null).ToList();
+            string? condReason = DescribeTargetConditionMismatch(runner.Rules, unaryRules, target);
+            if (condReason is not null)
+            {
+                return $"You can't {normVerb} {target.Name}: {condReason}.";
+            }
+
+            return $"You can't {normVerb} {target.Name}.";
+        }
+
+        return null;
+    }
+
+    private static string? DescribeTargetConditionMismatch(RuleSet rules, IReadOnlyList<CompiledInteractionRule> candidates, ResolvedEntity target)
+    {
+        foreach (CompiledInteractionRule rule in candidates)
+        {
+            if (rule.Target.ConditionId is string reqCond)
+            {
+                Definition? cond = rules.Find(DefinitionTypes.Condition, reqCond, out _);
+                if (cond is not null && !target.Conditions.Contains(cond))
+                {
+                    return $"{target.Name} is not {cond.Name}";
+                }
+            }
+
+            if (rule.Target.NotConditionId is string forbidCond)
+            {
+                Definition? cond = rules.Find(DefinitionTypes.Condition, forbidCond, out _);
+                if (cond is not null && target.Conditions.Contains(cond))
+                {
+                    return $"{target.Name} is already {cond.Name}";
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static string DescribeSubjectRequirement(RuleSet rules, EntityPattern subject)
     {
         if (!string.IsNullOrWhiteSpace(subject.Id))
         {
-            return $"Requires {subject.Id}";
+            Definition? item = rules.Find(DefinitionTypes.Item, subject.Id, out _)
+                ?? rules.OfType(DefinitionTypes.Item).FirstOrDefault(d => string.Equals(d.Id, subject.Id, StringComparison.OrdinalIgnoreCase));
+            return item is not null
+                ? $"Requires {item.Name} ({item.Id})"
+                : $"Requires {subject.Id}";
         }
 
         if (subject.Tags.Count > 0)

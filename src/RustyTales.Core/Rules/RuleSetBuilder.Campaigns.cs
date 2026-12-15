@@ -1158,7 +1158,7 @@ public sealed partial class RuleSetBuilder
         return bytes.Length >= magic.Length && System.Text.Encoding.ASCII.GetString(bytes, 0, magic.Length) == magic;
     }
 
-    /// <summary>The asset's file is a PNG the renderer admits, and a wall set's frames lie inside it.</summary>
+    /// <summary>The asset's file is an admissible PNG (or SVG for DOM-rendered skin UI images), and a wall set's frames lie inside it.</summary>
     private void CheckImage(Definition asset, ModuleSource source, string file)
     {
         byte[] bytes;
@@ -1172,7 +1172,46 @@ public sealed partial class RuleSetBuilder
             return;
         }
 
-        if (PngImage.Read(bytes, out int width, out int height) is string problem)
+        bool sheet = Media.MediaOf(asset) == "sheet";
+        bool svg = SvgImage.IsSvgPath(file);
+        int width;
+        int height;
+        if (svg)
+        {
+            if (sheet)
+            {
+                Error(asset, "asset.image", "$.file", $"'{file}' is an SVG, which can't be used as a sprite sheet. Save sheets as an 8-bit RGBA PNG.");
+                return;
+            }
+
+            if (SvgImage.Read(bytes, out width, out height) is string svgProblem)
+            {
+                Error(asset, "asset.image", "$.file", $"'{file}' {svgProblem} Save it as a valid SVG with a viewBox or positive width/height, or as an 8-bit RGBA PNG.");
+                return;
+            }
+
+            _rules.ImageSizes[asset] = (width, height);
+            if (_rules.References.Any(reference => reference.Value == asset && AreaTerrain.ReadsMap(reference.Key.Path)))
+            {
+                Error(asset, "asset.image", "$.file", $"'{file}' is an SVG and can't be read as a terrain map. Save terrain maps as an 8-bit RGBA PNG.");
+            }
+            if (asset.Json.TryGetProperty("fallback", out _))
+            {
+                Error(asset, "asset.video", "$.fallback", "\"fallback\" is only for video assets.");
+            }
+            if (asset.Json.TryGetProperty("regions", out _))
+            {
+                Error(asset, "asset.regions", "$.regions", "SVG UI images can't define pixel \"regions\"; use an 8-bit RGBA PNG for regional images or wall sets.");
+            }
+            foreach (string field in Media.SheetFields.Where(field => asset.Json.TryGetProperty(field, out _)))
+            {
+                Error(asset, "asset.sheet", $"$.{field}", $"\"{field}\" is a sheet field; this asset is an SVG UI image.");
+            }
+
+            return;
+        }
+
+        if (PngImage.Read(bytes, out width, out height) is string problem)
         {
             Error(asset, "asset.image", "$.file", $"'{file}' {problem} Save it as an 8-bit RGBA PNG.");
             return;
@@ -1195,7 +1234,6 @@ public sealed partial class RuleSetBuilder
             Error(asset, "asset.video", "$.fallback", "\"fallback\" is only for video assets.");
         }
 
-        bool sheet = Media.MediaOf(asset) == "sheet";
         if (asset.Json.TryGetProperty("regions", out JsonElement regions))
         {
             if (sheet)

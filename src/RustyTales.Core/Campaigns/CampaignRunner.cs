@@ -596,9 +596,9 @@ public sealed partial class CampaignRunner
                         break;
                     }
 
-                    if (words.Length == 2 && Domains.Systemic.InteractionEngine.HintForBareItemCommand(this, verb, words[1]) is string itemHint)
+                    if (words.Length >= 2 && Domains.Systemic.SystemicDomain.ExplainRefusal(this, verb, string.Join(" ", words[1..])) is string systemicRefusal)
                     {
-                        facts.Add(new RefusedFact(itemHint));
+                        facts.Add(new RefusedFact(systemicRefusal));
                         break;
                     }
 

@@ -435,4 +435,105 @@ public sealed class HotbarAndDragDropTests
         Assert.False(badSlice.IsValid);
         Assert.Contains(badSlice.Diagnostics, d => d.Rule == "skin.slice");
     }
+
+    [Fact]
+    public void SvgImageAssetsAreAdmittedForSkinChromeSlotsAndRejectedForWorldOrSheetSlots()
+    {
+        // Den #11755: .svg assets validate cleanly for DOM-rendered skin UI slots (with viewBox/width/height sizing
+        // and linear default sampling) while staying rejected on sprite sheets, malformed XML, and non-skin world slots.
+        using TempModules modules = new();
+        modules.Module("rules", "ruleset");
+        modules.Write("rules/core.json", """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 },
+              { "type": "track", "id": "hp", "name": "HP", "max": "10" },
+              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "array", "array": [10], "default": true }
+            ]
+            """);
+        modules.Module("art", "assets");
+        const string validSvg = """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+              <rect x="2" y="2" width="60" height="60" fill="#1a1614" stroke="#c89a4a" stroke-width="4" />
+            </svg>
+            """;
+        const string validDividerSvg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="256px" height="12px">
+              <rect x="0" y="4" width="256" height="4" fill="#c89a4a" />
+            </svg>
+            """;
+        modules.Write("art/ui/chrome.svg", validSvg);
+        modules.Write("art/ui/slot.svg", validSvg);
+        modules.Write("art/ui/bezel.svg", validSvg);
+        modules.Write("art/ui/divider.svg", validDividerSvg);
+        modules.Write("art/skin.json", """
+            [
+              { "type": "asset", "id": "svg_chrome", "media": "image", "file": "ui/chrome.svg" },
+              { "type": "asset", "id": "svg_slot", "media": "image", "file": "ui/slot.svg" },
+              { "type": "asset", "id": "svg_bezel", "media": "image", "file": "ui/bezel.svg" },
+              { "type": "asset", "id": "svg_divider", "media": "image", "file": "ui/divider.svg" },
+              {
+                "type": "skin",
+                "id": "svg_skin",
+                "name": "Vector Basalt HUD",
+                "minimap_shape": "circle",
+                "layout": { "preset": "widescreen_bar", "right_stack": "status_bottom" },
+                "frame": { "picture": "svg_chrome", "slice": 8 },
+                "hud_chrome": { "picture": "svg_chrome", "slice": 8 },
+                "hotbar_slot": { "picture": "svg_slot", "slice": 10 },
+                "hotbar_slot_active": { "picture": "svg_slot", "slice": 10 },
+                "portrait_frame": "svg_chrome",
+                "portrait_active_frame": "svg_slot",
+                "minimap_bezel": "svg_bezel",
+                "hud_divider": "svg_divider"
+              }
+            ]
+            """);
+        string campDir = modules.Module("camp", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}");
+        modules.Write("camp/world.json", """
+            [
+              { "type": "area", "id": "town", "name": "Town", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "north" } } },
+              { "type": "campaign", "id": "main", "name": "Main", "skin": "art:svg_skin", "party": { "min": 1, "max": 4 }, "start": { "area": "town", "entry": "in" } }
+            ]
+            """);
+
+        ModuleSet valid = ModuleLoader.Load(campDir, [modules.Root]);
+        Assert.True(valid.IsValid, string.Join('\n', valid.Diagnostics.Select(d => d.ToString())));
+        Definition svgChrome = valid.Rules!.Find(DefinitionTypes.Asset, "art:svg_chrome", out _)!;
+        Definition svgDivider = valid.Rules.Find(DefinitionTypes.Asset, "art:svg_divider", out _)!;
+        Assert.True(Media.IsSvg(svgChrome));
+        Assert.Equal("linear", Media.SamplingOf(svgChrome));
+        Assert.Equal((64, 64), valid.Rules.ImageSizes[svgChrome]);
+        Assert.Equal((256, 12), valid.Rules.ImageSizes[svgDivider]);
+
+        // SVG slice out of viewBox bounds is caught by skin.slice!
+        modules.Write("art/bad_svg_slice.json", """
+            { "type": "skin", "id": "bad_svg_slice", "name": "Bad", "hotbar_slot": { "picture": "svg_slot", "slice": 32 } }
+            """);
+        ModuleSet badSlice = ModuleLoader.Load(campDir, [modules.Root]);
+        Assert.False(badSlice.IsValid);
+        Assert.Contains(badSlice.Diagnostics, d => d.Rule == "skin.slice");
+        File.Delete(Path.Combine(modules.Root, "art", "bad_svg_slice.json"));
+
+        // SVG referenced on a non-skin slot (e.g. event picture) is rejected!
+        modules.Write("camp/bad_event.json", """
+            { "type": "event", "id": "svg_ev", "kind": "text", "text": "Hi", "picture": "art:svg_chrome" }
+            """);
+        ModuleSet badRef = ModuleLoader.Load(campDir, [modules.Root]);
+        Assert.False(badRef.IsValid);
+        Assert.Contains(badRef.Diagnostics, d => d.Rule == "reference.media" && d.Message.Contains("SVG", StringComparison.Ordinal));
+        File.Delete(Path.Combine(modules.Root, "camp", "bad_event.json"));
+
+        // SVG on media: "sheet" or malformed SVG XML is rejected cleanly!
+        modules.Write("art/ui/broken.svg", "<svg><rect></svg>");
+        modules.Write("art/bad_svg_assets.json", """
+            [
+              { "type": "asset", "id": "svg_sheet", "media": "sheet", "file": "ui/chrome.svg", "frame_size": [32, 32] },
+              { "type": "asset", "id": "svg_broken", "media": "image", "file": "ui/broken.svg" }
+            ]
+            """);
+        ModuleSet badAssets = ModuleLoader.Load(campDir, [modules.Root]);
+        Assert.False(badAssets.IsValid);
+        Assert.Contains(badAssets.Diagnostics, d => d.Rule == "asset.image" && d.Message.Contains("sprite sheet", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(badAssets.Diagnostics, d => d.Rule == "asset.image" && d.Message.Contains("well-formed SVG", StringComparison.OrdinalIgnoreCase));
+    }
 }

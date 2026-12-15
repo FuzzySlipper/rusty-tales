@@ -197,11 +197,31 @@ export function mountProductUi(root, context) {
     'aria-label': 'Hotbar',
     'data-rusty-ui-interactive': '',
     hidden: true,
-  }, hudFlankLeft, hudFlankRight, hudDivider, hotbarScroll);
-  portraits.node.append(hudCenterCap);
-  const applyHudOrnaments = (skin) => {
-    const syncImg = (img, pic) => {
-      const url = pic?.url ?? '';
+  }, hotbarScroll);
+  const centerHud = element('div', {
+    class: 'gb-panel gb-center-hud',
+    hidden: true,
+  }, hudFlankLeft, hudFlankRight, hudCenterCap, hudDivider, bottomHotbarDock);
+  let mountedCenterHud = null;
+  const syncCenterHudPlacement = (preset) => {
+    const isWidescreen = preset === 'widescreen_bar';
+    if (mountedCenterHud === isWidescreen) {
+      return;
+    }
+    mountedCenterHud = isWidescreen;
+    if (isWidescreen) {
+      centerHud.replaceChildren(hudFlankLeft, hudFlankRight, hudCenterCap, portraits.node, hudDivider, bottomHotbarDock);
+      side.replaceChildren(map.node, controls.node);
+      centerHud.hidden = false;
+    } else {
+      side.replaceChildren(portraits.node, map.node, controls.node);
+      centerHud.replaceChildren(hudFlankLeft, hudFlankRight, hudCenterCap, hudDivider, bottomHotbarDock);
+      centerHud.hidden = true;
+    }
+  };
+  const applyHudOrnaments = (skin, showDivider) => {
+    const syncImg = (img, pic, visible = true) => {
+      const url = visible ? (pic?.url ?? '') : '';
       if (!url) {
         img.hidden = true;
         img.removeAttribute('src');
@@ -215,12 +235,12 @@ export function mountProductUi(root, context) {
     };
     syncImg(hudFlankLeft, skin?.hudFlankLeft);
     syncImg(hudFlankRight, skin?.hudFlankRight);
-    syncImg(hudDivider, skin?.hudDivider);
+    syncImg(hudDivider, skin?.hudDivider, showDivider);
     syncImg(hudCenterCap, skin?.hudCenterCap);
   };
   const logRow = element('div', { class: 'gb-log-row', 'data-has-dock': 'false' }, log.node, besideLogDock);
   const side = element('div', { class: 'gb-side' }, portraits.node, map.node, controls.node);
-  const playPanels = [status.node, view, logRow, side, bottomHotbarDock, fpsBar.node, overlay.node, spellbook.node, inventory.node];
+  const playPanels = [status.node, view, logRow, side, centerHud, fpsBar.node, overlay.node, spellbook.node, inventory.node];
 
   // Title and party screens: one sheet, its notes, and a collapsible settings drawer (made once, never moved).
   // Notes (a campaign's load errors can run to dozens) scroll inside their own box, so the sheet below stays put.
@@ -350,6 +370,7 @@ export function mountProductUi(root, context) {
       portraits.render(projection);
       map.render(projection);
       const preset = projection.skin?.layoutPreset ?? 'classic';
+      syncCenterHudPlacement(preset);
       const hudState = overlay.renderHud(projection, {
         controls: controls.hudDock,
         beside_log: besideLogDock,
@@ -362,7 +383,7 @@ export function mountProductUi(root, context) {
       frame.dataset.minimapShape = projection.skin?.minimapShape ?? 'square';
       frame.dataset.rightStack = projection.skin?.rightStack ?? 'status_top';
       frame.dataset.hasMinimapBezel = projection.skin?.minimapBezel?.url ? 'true' : 'false';
-      applyHudOrnaments(projection.skin);
+      applyHudOrnaments(projection.skin, showBottomHotbar);
       logRow.dataset.hasDock = hudState?.beside_log ? 'true' : 'false';
       controls.render(projection);
       combatOverlay.render(projection);

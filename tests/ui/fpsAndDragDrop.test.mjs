@@ -636,7 +636,7 @@ test('#11746-#11749 Cutout HUD, dual HP/SP bars, portrait hotbar switching, Spel
   ui.dispose();
 });
 
-test('#11752-#11753 right_stack status_bottom, borderless circle minimap, sculpted HUD ornaments, and per-school spellbook pages', async () => {
+test('#11752-#11755 right_stack status_bottom, unified center HUD bar with full-height flanks, borderless circle minimap, SVG skin chrome, and per-school spellbook pages', async () => {
   const { root, win } = createDomShim();
   const { mountProductUi } = await import('../../src/ui/main.js');
   const { BASE_LOOK, skinLook } = await import('../../src/ui/look.js');
@@ -653,17 +653,17 @@ test('#11752-#11753 right_stack status_bottom, borderless circle minimap, sculpt
     layoutPreset: 'widescreen_bar',
     rightStack: 'status_bottom',
     minimapShape: 'circle',
-    hudChrome: { picture: { url: '/img/chrome.png', width: 32, height: 32 }, slice: 6 },
-    frame: { picture: { url: '/img/frame.png', width: 32, height: 32 }, slice: 6 },
-    minimapBezel: { url: '/img/bezel.png', width: 128, height: 128, sampling: 'linear' },
+    hudChrome: { picture: { url: '/img/chrome.svg', width: 64, height: 64, sampling: 'linear' }, slice: 8 },
+    frame: { picture: { url: '/img/frame.svg', width: 64, height: 64, sampling: 'linear' }, slice: 8 },
+    minimapBezel: { url: '/img/bezel.svg', width: 128, height: 128, sampling: 'linear' },
     hudFlankLeft: { url: '/img/flank-l.png', width: 120, height: 180, sampling: 'linear' },
     hudFlankRight: { url: '/img/flank-r.png', width: 120, height: 180, sampling: 'linear' },
     hudCenterCap: { url: '/img/cap.png', width: 240, height: 40 },
-    hudDivider: { url: '/img/div.png', width: 240, height: 10 },
-    portraitFrame: { url: '/img/p-frame.png', width: 64, height: 64 },
-    portraitActiveFrame: { url: '/img/p-active.png', width: 64, height: 64 },
-    hotbarSlot: { picture: { url: '/img/slot.png', width: 32, height: 32 }, slice: 4 },
-    hotbarSlotActive: { picture: { url: '/img/slot-act.png', width: 32, height: 32 }, slice: 4 },
+    hudDivider: { url: '/img/div.svg', width: 240, height: 10, sampling: 'linear' },
+    portraitFrame: { url: '/img/p-frame.svg', width: 64, height: 64, sampling: 'linear' },
+    portraitActiveFrame: { url: '/img/p-active.svg', width: 64, height: 64, sampling: 'linear' },
+    hotbarSlot: { picture: { url: '/img/slot.svg', width: 64, height: 64, sampling: 'linear' }, slice: 10 },
+    hotbarSlotActive: { picture: { url: '/img/slot-act.svg', width: 64, height: 64, sampling: 'linear' }, slice: 10 },
     spellbookBackground: { url: '/img/sb-bg.png', width: 512, height: 384 },
     inventoryBackground: { url: '/img/inv-bg.png', width: 512, height: 384 },
     journalBackground: { url: '/img/log-bg.png', width: 512, height: 256 },
@@ -673,55 +673,70 @@ test('#11752-#11753 right_stack status_bottom, borderless circle minimap, sculpt
     ],
   };
 
-  publish({
-    value: {
-      screen: 'play',
-      skin: sculptedSkin,
-      position: { name: 'Emerald Isle', x: 1, y: 1, facing: 'north' },
-      hotbar: { active_member: 1, slot_count: 10, has_bindings: true, shared: [], members: [{ member: 1, name: 'Aldric', slots: [] }] },
-      party: [{
-        name: 'Aldric',
-        tracks: [{ id: 'hp', name: 'HP', current: 20, max: 20, vital: true }],
-        spells: [
-          { id: 'enroth:fireball', name: 'Fireball', school: 'fire', tier: 1, cost: 2, canCast: true },
-          { id: 'enroth:heal', name: 'Heal', school: 'body', tier: 1, cost: 2, canCast: true },
-        ],
-      }],
-    },
+  const playProjection = (skin) => ({
+    screen: 'play',
+    skin,
+    position: { name: 'Emerald Isle', x: 1, y: 1, facing: 'north' },
+    hotbar: { active_member: 1, slot_count: 10, has_bindings: true, shared: [], members: [{ member: 1, name: 'Aldric', slots: [] }] },
+    party: [{
+      name: 'Aldric',
+      tracks: [{ id: 'hp', name: 'HP', current: 20, max: 20, vital: true }],
+      spells: [
+        { id: 'enroth:fireball', name: 'Fireball', school: 'fire', tier: 1, cost: 2, canCast: true },
+        { id: 'enroth:heal', name: 'Heal', school: 'body', tier: 1, cost: 2, canCast: true },
+      ],
+    }],
   });
 
-  // #11752: right_stack & minimap bezel data attributes + CSS rules
+  publish({ value: playProjection(sculptedSkin) });
+
+  // #11752 + #11755: unified center area, right_stack & minimap bezel data attributes + CSS rules
   const frame = root.querySelector('.gb-frame');
   assert.equal(frame.dataset.rightStack, 'status_bottom');
   assert.equal(frame.dataset.minimapShape, 'circle');
   assert.equal(frame.dataset.hasMinimapBezel, 'true');
   assert.match(BASE_LOOK, /\[data-right-stack="status_bottom"\]/);
-  assert.match(BASE_LOOK, /"log hotbar status status"/);
+  assert.match(BASE_LOOK, /"log center status status"/);
+  assert.match(BASE_LOOK, /\.gb-hud-flank-left\s*\{[^}]*height:\s*calc\(100%/);
+  assert.match(BASE_LOOK, /\.gb-hud-flank-right\s*\{[^}]*height:\s*calc\(100%/);
 
-  // #11752 + #11753: skinLook CSS excludes circle minimap from rectangular border-image and wires all chrome slots!
-  const css = skinLook(sculptedSkin);
-  assert.match(css, /:not\(\[data-minimap-shape="circle"\]\)\s+\.gb-map/);
-  assert.match(css, /\[data-minimap-shape="circle"\]\s+\.gb-map\{border-image:none/);
-  assert.match(css, /\.gb-map-bezel\{display:block;background-image:url\("\/img\/bezel\.png"\)/);
-  assert.match(css, /\.gb-card::after\{[^}]*pointer-events:none[^}]*\/img\/p-frame\.png/);
-  assert.match(css, /\.gb-card\.gb-current::after\{[^}]*\/img\/p-active\.png/);
-  assert.match(css, /\.gb-hotbar-slot\{[^}]*\/img\/slot\.png/);
-  assert.match(css, /\.gb-hotbar-slot:hover[^}]*\/img\/slot-act\.png/);
-  assert.match(css, /\.gb-spellbook\{[^}]*\/img\/sb-bg\.png/);
-  assert.match(css, /\.gb-inventory:not\(:has\(\.gb-doll-drawn\)\)\{[^}]*\/img\/inv-bg\.png/);
-  assert.match(css, /\.gb-log\{[^}]*\/img\/log-bg\.png/);
-
-  // #11753: Sculpted HUD ornament images mounted with pointer-events:none CSS class and exact src URLs
+  // #11755: .gb-center-hud unifies portraits + divider + hotbar + full-height flanks & center cap!
+  const centerHud = root.querySelector('.gb-center-hud');
+  const portraitsEl = root.querySelector('.gb-portraits');
+  const hotbarDock = root.querySelector('.gb-bottom-hotbar-dock');
   const flankL = root.querySelector('.gb-hud-flank-left');
   const flankR = root.querySelector('.gb-hud-flank-right');
   const cap = root.querySelector('.gb-hud-center-cap');
   const div = root.querySelector('.gb-hud-divider');
+  assert.equal(centerHud.hidden, false);
+  assert.equal(portraitsEl.parentNode, centerHud, 'portraits live inside unified .gb-center-hud in widescreen_bar');
+  assert.equal(hotbarDock.parentNode, centerHud, 'hotbar dock lives inside unified .gb-center-hud in widescreen_bar');
+  assert.equal(flankL.parentNode, centerHud, 'left flank attaches to unified .gb-center-hud for full height');
+  assert.equal(flankR.parentNode, centerHud, 'right flank attaches to unified .gb-center-hud for full height');
+  assert.equal(cap.parentNode, centerHud, 'center cap attaches to unified .gb-center-hud');
+  assert.equal(div.parentNode, centerHud, 'divider sits flush between portraits and hotbar inside .gb-center-hud');
   assert.equal(flankL.hidden, false);
   assert.equal(flankL.src, '/img/flank-l.png');
   assert.equal(flankR.hidden, false);
   assert.equal(flankR.src, '/img/flank-r.png');
   assert.equal(cap.hidden, false);
   assert.equal(div.hidden, false);
+  assert.equal(div.dataset.gbSampling, 'linear');
+
+  // #11752 + #11753 + #11755: skinLook CSS targets unified .gb-center-hud, strips inner borders, and wires SVG chrome with linear rendering!
+  const css = skinLook(sculptedSkin);
+  assert.match(css, /\.gb-frame\[data-layout-preset="widescreen_bar"\] \.gb-center-hud/);
+  assert.match(css, /\.gb-center-hud > \.gb-portraits/);
+  assert.match(css, /:not\(\[data-minimap-shape="circle"\]\)\s+\.gb-map/);
+  assert.match(css, /\[data-minimap-shape="circle"\]\s+\.gb-map\{border-image:none/);
+  assert.match(css, /\.gb-map-bezel\{display:block;background-image:url\("\/img\/bezel\.svg"\);image-rendering:auto\}/);
+  assert.match(css, /\.gb-card::after\{[^}]*pointer-events:none[^}]*\/img\/p-frame\.svg/);
+  assert.match(css, /\.gb-card\.gb-current::after\{[^}]*\/img\/p-active\.svg/);
+  assert.match(css, /\.gb-hotbar-slot\{[^}]*\/img\/slot\.svg[^}]*image-rendering:auto/);
+  assert.match(css, /\.gb-hotbar-slot:hover[^}]*\/img\/slot-act\.svg/);
+  assert.match(css, /\.gb-spellbook\{[^}]*\/img\/sb-bg\.png/);
+  assert.match(css, /\.gb-inventory:not\(:has\(\.gb-doll-drawn\)\)\{[^}]*\/img\/inv-bg\.png/);
+  assert.match(css, /\.gb-log\{[^}]*\/img\/log-bg\.png/);
 
   // Per-school Spellbook page backdrop swaps cleanly between Fire (has page) and Body (no page)!
   win.dispatch('keydown', { code: 'KeyB', preventDefault() {} });
@@ -732,6 +747,12 @@ test('#11752-#11753 right_stack status_bottom, borderless circle minimap, sculpt
   const bodyTab = sb.querySelectorAll('.gb-sb-school-tab')[1];
   bodyTab.dispatchEvent({ type: 'click' });
   assert.equal(sb.dataset.hasSchoolPage, undefined);
+
+  // Switching back to classic preset returns portraits cleanly to .gb-side and hides .gb-center-hud!
+  publish({ value: playProjection({ layoutPreset: 'classic' }) });
+  const sideEl = root.querySelector('.gb-side');
+  assert.equal(centerHud.hidden, true);
+  assert.equal(portraitsEl.parentNode, sideEl, 'portraits return to .gb-side in classic layout');
 
   ui.dispose();
 });
