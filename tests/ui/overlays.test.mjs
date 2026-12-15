@@ -406,4 +406,33 @@ test('#11772 Spellbook drawer assigns, highlights, casts, and clears per-charact
     fn({ stopPropagation() {} });
   }
   assert.deepEqual(sent, [{ action: 'play', command: 'quickspell clear 1' }]);
+
+  // Clicking another caster in the Spellbook header updates openState + ui.open so a subsequent hotbar projection refresh stays on that caster.
+  let openedState = { kind: 'spellbook', member: 0 };
+  const sentSwitch = [];
+  const multiSb = createSpellbook((payload) => sentSwitch.push(payload), {
+    close: () => {},
+    open: (next) => {
+      openedState = next;
+      multiSb.render(twoCasterView, openedState);
+    },
+  });
+  const twoCasterView = {
+    screen: 'play',
+    hotbar: { active_member: 1, members: [] },
+    party: [
+      { name: 'Roderick', spells: [] },
+      { name: 'Zoltan', spells: [{ id: 'rules:spark', name: 'Spark', school: 'air', tier: 1, cost: 2, target: 'none', canCast: true }] },
+    ],
+  };
+  multiSb.render(twoCasterView, openedState);
+  const zoltanBtn = multiSb.node.findAll((n) => n.getAttribute('data-sb-member') === '1')[0];
+  for (const fn of zoltanBtn.listeners.get('click') ?? []) {
+    fn();
+  }
+  assert.equal(openedState.member, 1);
+  assert.deepEqual(sentSwitch, [{ action: 'play', command: 'hotbar select 2' }]);
+  // Simulate server projection refresh arriving after hotbar select 2.
+  multiSb.render({ ...twoCasterView, hotbar: { active_member: 2, members: [] } }, openedState);
+  assert.ok(multiSb.node.findAll((n) => n.getAttribute('data-sb-member') === '1')[0].classList.contains('is-active'));
 });

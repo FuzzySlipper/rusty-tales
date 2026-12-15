@@ -120,7 +120,11 @@ export function createSpellbook(send, ui, dragDrop = null) {
     targetingSpellId = null;
     shownKey = '';
     if (isOpen && lastView) {
-      render(lastView, { kind: 'spellbook', member: memberIndex });
+      if (ui?.open) {
+        ui.open({ kind: 'spellbook', member: memberIndex });
+      } else {
+        render(lastView, { kind: 'spellbook', member: memberIndex });
+      }
     }
   };
 
@@ -187,11 +191,18 @@ export function createSpellbook(send, ui, dragDrop = null) {
         btn.addEventListener('click', () => {
           memberIndex = idx;
           targetingSpellId = null;
+          if (openState && typeof openState === 'object') {
+            openState.member = idx;
+          }
           if (view.hotbar && view.hotbar.active_member !== idx + 1) {
             play(`hotbar select ${idx + 1}`);
           }
           shownKey = '';
-          render(view, { kind: 'spellbook', member: idx });
+          if (ui?.open) {
+            ui.open({ kind: 'spellbook', member: idx });
+          } else {
+            render(view, { kind: 'spellbook', member: idx });
+          }
         });
         return btn;
       }));
