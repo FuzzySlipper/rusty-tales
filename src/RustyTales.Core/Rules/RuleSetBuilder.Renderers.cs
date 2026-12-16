@@ -359,13 +359,32 @@ public sealed partial class RuleSetBuilder
 
     private void CheckParahumanRelativePath(Definition owner, string path, string jsonPath, string requiredExtension, string rule)
     {
-        if (path.Split('/').Any(part => part is "" or "." or "..") || path.Contains('\\', StringComparison.Ordinal) || path.Contains(':', StringComparison.Ordinal))
+        string relative = path;
+        int colon = path.IndexOf(':', StringComparison.Ordinal);
+        if (colon >= 0)
         {
-            Error(owner, rule, jsonPath, $"'{path}' must be a clean relative path with forward slashes.");
+            string moduleId = path[..colon];
+            relative = path[(colon + 1)..];
+            if (string.IsNullOrEmpty(moduleId) || string.IsNullOrEmpty(relative) || relative.Contains(':', StringComparison.Ordinal))
+            {
+                Error(owner, rule, jsonPath, $"'{path}' must be a clean relative path or 'module:relative/path' with forward slashes.");
+                return;
+            }
+
+            if (!_rules.VisibleModules.TryGetValue(owner.Module, out HashSet<string>? visible) || !visible.Contains(moduleId))
+            {
+                Error(owner, rule, jsonPath, $"Module '{moduleId}' in '{path}' is not declared in '{owner.Module}' requires.");
+                return;
+            }
+        }
+
+        if (relative.Split('/').Any(part => part is "" or "." or "..") || relative.Contains('\\', StringComparison.Ordinal))
+        {
+            Error(owner, rule, jsonPath, $"'{path}' must be a clean relative path or 'module:relative/path' with forward slashes.");
             return;
         }
 
-        if (!path.EndsWith(requiredExtension, StringComparison.OrdinalIgnoreCase))
+        if (!relative.EndsWith(requiredExtension, StringComparison.OrdinalIgnoreCase))
         {
             Error(owner, rule, jsonPath, $"'{path}' must end with '{requiredExtension}'.");
         }

@@ -52,7 +52,14 @@ public static class WorkspaceBuilder
     /// dependencies while the CLI runs inside its tool host.
     /// </summary>
     /// <param name="domains">The registered domains authored modules load under (their baked native domains included); the built-in ones when null.</param>
-    public static WorkspaceBuildResult Build(Workspace workspace, IModuleContainerOpener? containers = null, DomainRegistry? domains = null)
+    /// <param name="unchangedModuleDirs">Optional full paths of authored modules whose own and transitive dependency stamps are unchanged and already staged; skipped during validation and staging.</param>
+    /// <param name="isolateFailures">When true, valid modules are still staged even if another module in the workspace fails validation (its diagnostics are still reported).</param>
+    public static WorkspaceBuildResult Build(
+        Workspace workspace,
+        IModuleContainerOpener? containers = null,
+        DomainRegistry? domains = null,
+        IReadOnlySet<string>? unchangedModuleDirs = null,
+        bool isolateFailures = false)
     {
         List<ModuleDiagnostic> diagnostics = [];
         List<WorkspaceDependency> unresolved = [];
@@ -109,10 +116,21 @@ public static class WorkspaceBuilder
         // explicit authoring paths are the additional catalog needed when one
         // authored module requires another authored module.
         IReadOnlyList<string> authoredDirectories = authoring.ModuleDirectories;
-        List<(WorkspaceModule Module, ModuleSet Set)> validated = [];
+        bool incremental = unchangedModuleDirs is { Count: > 0 };
+        List<(WorkspaceModule Module, ModuleSet? Set, bool Reused)> validated = [];
         foreach (WorkspaceModule authored in inspection.AuthoredModules)
         {
             ModuleManifest manifest = authored.Manifest!;
+            string fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(authored.Path));
+            string stagedPath = Path.Combine(authoring.StagingDirectory, manifest.Id);
+            if (unchangedModuleDirs is not null
+                && unchangedModuleDirs.Contains(fullPath)
+                && Directory.Exists(stagedPath))
+            {
+                validated.Add((authored, null, Reused: true));
+                continue;
+            }
+
             ModuleSet set = ModuleLoader.Load(authored.Path, authoredDirectories, containers, domains: domains);
             if (!set.IsValid)
             {
@@ -121,32 +139,68 @@ public static class WorkspaceBuilder
                 continue;
             }
 
-            validated.Add((authored, set));
+            validated.Add((authored, set, Reused: false));
         }
 
-        if (diagnostics.Count > 0)
+        if (diagnostics.Count > 0 && !isolateFailures)
         {
             return new WorkspaceBuildResult(workspace, modules, unresolved, diagnostics);
         }
 
-        if (!PrepareStagingRoot(authoring.StagingDirectory, workspace.ManifestPath, diagnostics))
+        if (validated.Count == 0)
+        {
+            return new WorkspaceBuildResult(workspace, modules, unresolved, diagnostics);
+        }
+
+        if (!PrepareStagingRoot(authoring.StagingDirectory, workspace.ManifestPath, diagnostics, cleanAll: !incremental))
         {
             return new WorkspaceBuildResult(workspace, modules, unresolved, diagnostics);
         }
 
         try
         {
-            foreach ((WorkspaceModule authored, ModuleSet set) in validated)
+            if (incremental)
+            {
+                HashSet<string> authoredIds = inspection.AuthoredModules
+                    .Select(m => m.Manifest?.Id)
+                    .OfType<string>()
+                    .ToHashSet(StringComparer.Ordinal);
+                foreach (string existingDir in Directory.EnumerateDirectories(authoring.StagingDirectory))
+                {
+                    if (!authoredIds.Contains(Path.GetFileName(existingDir)))
+                    {
+                        Directory.Delete(existingDir, recursive: true);
+                    }
+                }
+            }
+
+            foreach ((WorkspaceModule authored, ModuleSet? set, bool reused) in validated)
             {
                 ModuleManifest manifest = authored.Manifest!;
                 string staged = Path.Combine(authoring.StagingDirectory, manifest.Id);
+                if (reused)
+                {
+                    modules.Add(new WorkspaceBuiltModule(
+                        manifest,
+                        authored.Path,
+                        staged,
+                        [],
+                        []));
+                    continue;
+                }
+
+                if (incremental && Directory.Exists(staged))
+                {
+                    Directory.Delete(staged, recursive: true);
+                }
+
                 IReadOnlyList<string> included = CopyModule(authored.Path, staged);
                 modules.Add(new WorkspaceBuiltModule(
                     manifest,
                     authored.Path,
                     staged,
                     included,
-                    ResolvedDependencies(manifest, set)));
+                    ResolvedDependencies(manifest, set!)));
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -226,7 +280,7 @@ public static class WorkspaceBuilder
         return candidate.StartsWith(prefix, comparison);
     }
 
-    private static bool PrepareStagingRoot(string staging, string manifestPath, List<ModuleDiagnostic> diagnostics)
+    private static bool PrepareStagingRoot(string staging, string manifestPath, List<ModuleDiagnostic> diagnostics, bool cleanAll = true)
     {
         try
         {
@@ -240,7 +294,7 @@ public static class WorkspaceBuilder
                 return false;
             }
 
-            if (Directory.Exists(staging))
+            if (cleanAll && Directory.Exists(staging))
             {
                 Directory.Delete(staging, recursive: true);
             }

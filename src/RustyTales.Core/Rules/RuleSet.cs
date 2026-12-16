@@ -240,6 +240,12 @@ public sealed class RuleSet : IDefinitionLookup
     public Dictionary<(Definition Area, string Path), Domains.PlaceMeshBinary> PlaceMeshes { get; } = [];
 
     /// <summary>
+    /// Decoded file-backed tilemap layer grids (<c>tilemap.layers_file</c>) loaded alongside module files,
+    /// keyed by <c>(owner, jsonPath)</c> so <see cref="With"/> preserves them without re-reading disk.
+    /// </summary>
+    public Dictionary<(Definition Owner, string Path), List<IReadOnlyList<string>>> TilemapLayerFiles { get; } = [];
+
+    /// <summary>
     /// The still image or sheet that represents a picture-slot <paramref name="asset"/>
     /// where video or animated vignettes cannot play (portraits, icons, backdrops, skins, or after a cutscene).
     /// Returns <paramref name="asset"/> itself for images and sheets, the vignette's <c>fallback</c>

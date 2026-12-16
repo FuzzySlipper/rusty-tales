@@ -318,3 +318,41 @@ Baked code compiles against `RustyTales.Sdk` and `RustyTales.Kernel` only, is
 linted for determinism (`RS0030` — no `System.Random`, wall clock, threads, or
 `System.IO`), and is included in the module's staged bundle and content
 identity.
+
+---
+
+## 7. Scaling large modules & multi-campaign workspaces
+
+When a workspace grows to dozens of areas, thousands of events, or multi-game
+campaigns sharing art/rules:
+
+- **Profile first with `tales module stats <path> [--json]`:** reports disk
+  footprint, JSON line counts, `.rusty-exclude` hygiene, definition counts,
+  largest areas, and load/validation timing, plus actionable optimization hints.
+- **Shard large JSON files into directories:** any `"files"` entry in
+  `module.json` may name a directory (for example `"areas"`, `"events"`,
+  `"scenes"`); the loader reads every `*.json` file recursively. Prefer one
+  file per area or topic instead of multi-megabyte monoliths.
+- **Pack large tilemaps to `tilemap.layers_file`:** run
+  `tales tilemap pack <module> --write` to emit gzipped `RTMAP01` `.rtmap`
+  files (or `--text` for plain UTF-8 layer files) and replace inline
+  `tilemap.layers` with `"layers_file": "tilemaps/<area>.rtmap"` and
+  `"size": [w, h]`. On 1024×1024 overworlds this shrinks tilemap payload by
+  ~90–95% and eliminates tens of thousands of JSON string allocations.
+- **Compile heavy inline 3D `place_mesh.parts` to `PRMESH02`:** run
+  `tales place-mesh compile <module> --write` to pack inline parts (including
+  non-solid parts and per-building roof/upper-story/front-wall `cutaway`
+  bindings via `place_mesh.cutaways[]`) into compact `.prmesh` binaries.
+- **Share Parahuman bases/clips across art modules:** `parahuman_bundle`
+  `base`, `overlay`/`overlays`, and `clips` paths accept
+  `module:relative/path` (for any module in `requires`), so campaign-specific
+  art modules only ship lightweight wardrobe overlays while inheriting shared
+  rig bases and motion clips from a common base art module.
+- **Keep `.rusty-exclude` on every module:** include `source/**` and
+  `**/Thumbs.db` so source blends, raw exports, and scripts never bloat
+  staged bundles or `.rpak` containers.
+- **Incremental & fault-isolated workspace reloads:** `WorkspaceModules`
+  skips re-validating and re-staging modules whose own and transitive
+  in-workspace dependency stamps are unchanged, and isolates per-module
+  validation errors so a broken spike doesn't prevent unrelated campaigns in
+  the same workspace from launching.

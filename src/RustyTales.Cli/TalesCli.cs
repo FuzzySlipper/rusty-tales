@@ -28,6 +28,15 @@ internal static class TalesCli
           tales module graph <path> [--modules <dir>]... [--extension <id>]...
               Builds the campaign navigation graph, 2D area topology, event/scene flow, asset
               usage, and reachability/dead-end diagnostics (identical JSON to the Workbench API).
+          tales module stats <path> [--top <n>] [--modules <dir>]... [--extension <id>]... [--json]
+              Reports module disk footprint, JSON line counts, .rusty-exclude hygiene, definition
+              counts, largest files/areas, load+validate timing, and mega-module optimization hints.
+          tales place-mesh compile <module-path> [--area <id>] [--out-dir <rel>] [--write] [--modules <dir>]... [--json]
+              Compiles inline place_mesh.parts into compact binary PRMESH02 files (.prmesh) and
+              prints the replacement mesh/door/switch/cutaway binding JSON.
+          tales tilemap pack <module-path> [--area <id>] [--out-dir <rel>] [--uncompressed | --text] [--write] [--modules <dir>]... [--json]
+              Packs inline tilemap.layers into compact RTMAP01 binary (.rtmap) or plain UTF-8 text
+              files for tilemap.layers_file and prints byte savings.
           tales interact explain <path> --verb <v> --target <id> [--subject <id>] [--target-tags a,b] [--target-conditions c1] [--json]
           tales interact matrix <path> [--modules <dir>]... [--extension <id>]... [--json]
               Explains authored interaction rule dispatch (including Catala overrides and lowered
@@ -319,6 +328,10 @@ internal static class TalesCli
                 return IconCommand.Run(args.Skip(1), printer, workingDirectory);
             case "fx":
                 return FxCommand.Run(args.Skip(1), printer, workingDirectory);
+            case "place-mesh":
+                return PackAssetsCommand.RunPlaceMesh(args.Skip(1), printer, workingDirectory, domains);
+            case "tilemap":
+                return PackAssetsCommand.RunTilemap(args.Skip(1), printer, workingDirectory, domains);
             case "module" when args.Count >= 2:
                 break;
             default:
@@ -339,13 +352,14 @@ internal static class TalesCli
             "deps" => ModuleDeps(rest, printer, workingDirectory, domains),
             "inspect" => InspectCommand.Run(rest, printer, workingDirectory, domains),
             "graph" => GraphCommand.Run(rest, printer, workingDirectory, domains),
+            "stats" => ModuleStatsCommand.Run(rest, printer, workingDirectory, domains),
             "pack" => PackCommand.Run(rest, printer, workingDirectory, domains),
             "release" => DistributionCommand.Release(rest, printer, workingDirectory, domains),
             "get" => DistributionCommand.Get(rest, printer, workingDirectory),
             "updates" => DistributionCommand.Updates(rest, printer, workingDirectory),
             "remove" => DistributionCommand.Remove(rest, printer, workingDirectory),
             "--help" or "-h" => Print(output, Help),
-            _ => printer.UsageError($"Unknown command 'module {args[1]}'. Module commands are new, validate, deps, inspect, graph, pack, release, get, updates and remove."),
+            _ => printer.UsageError($"Unknown command 'module {args[1]}'. Module commands are new, validate, deps, inspect, graph, stats, pack, release, get, updates and remove."),
         };
     }
 

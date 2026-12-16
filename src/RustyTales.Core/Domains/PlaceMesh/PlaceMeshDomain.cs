@@ -124,6 +124,17 @@ public sealed class PlaceMeshDomain : ITalesDomain
         new("facing", new EnumKind(Facings.Names), false, "Optional outward wall normal (\"north\"|\"east\"|\"south\"|\"west\") for camera-facing front_wall / front_wall_stub cutaway."),
     ]);
 
+    private static readonly ObjectKind BinaryCutawayFieldKind = new(
+    [
+        new("part_index", new IntegerKind(), true, "0-based part index inside the binary PRMESH02 mesh."),
+        new("roof", new TextKind(), true, "Roof footprint ID matching an entry in area.roofs[].id."),
+        new("role", new EnumKind(["roof", "upper_story", "front_wall", "front_wall_stub"]), true,
+            "Cutaway role: \"roof\" (hidden when party enters roof footprint), \"upper_story\" (hidden when party_story < story), \"front_wall\" (hidden when inside roof and facing toward camera), or \"front_wall_stub\" (shown only when its matching camera-facing front_wall is cut away)."),
+        new("story", new IntegerKind(), false, "Optional 0-based floor index for upper_story cutaway (default 1 when role is upper_story, else 0)."),
+        new("facing", new EnumKind(Facings.Names), false, "Optional outward wall normal (\"north\"|\"east\"|\"south\"|\"west\") for camera-facing front_wall / front_wall_stub cutaway."),
+        new("solid", new BooleanKind(), false, "Optional collision solidity override for this binary part (defaults to the binary part's solid flag)."),
+    ]);
+
     private static readonly ObjectKind PartFieldKind = new(
     [
         new("id", new TextKind(), false, "Optional part identifier."),
@@ -156,6 +167,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
         new("id", new TextKind(), false, "Optional placed object ID (building, bridge, dock, prop)."),
         new("mesh", new TextKind(), false, "Optional module-relative PRMESH02 binary mesh file outside source/."),
         new("axes", new EnumKind(["engine", "tales"]), false, "Coordinate axes of binary mesh (default engine: X east, Y up, Z south)."),
+        new("cutaways", new ListKind(BinaryCutawayFieldKind), false, "Optional per-part roof/upper-story/front-wall cutaway bindings for the binary PRMESH02 mesh."),
         new("parts", new ListKind(PartFieldKind), false, "Optional inline geometry parts in local space."),
         new("pos", new ListKind(new NumberKind(), 3), false, "World placement [x, y, z] in Tales coordinates (default [0, 0, 0])."),
         new("yaw", new NumberKind(), false, "Clockwise yaw around vertical axis in degrees (default 0)."),
@@ -230,6 +242,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
         new("materials", new ListKind(MaterialFieldKind), false, "Material definitions supporting repeat UVs, alpha cutout/blend, emissive, and double-sided rendering."),
         new("mesh", new TextKind(), false, "Optional module-relative PRMESH02 binary place mesh file outside source/."),
         new("axes", new EnumKind(["engine", "tales"]), false, "Coordinate axes of binary mesh (default engine: X east, Y up, Z south)."),
+        new("cutaways", new ListKind(BinaryCutawayFieldKind), false, "Optional per-part roof/upper-story/front-wall cutaway bindings for the binary PRMESH02 mesh."),
         new("parts", new ListKind(PartFieldKind), false, "Optional inline multi-part 3D geometry (static, doors, switches)."),
         new("objects", new ListKind(PlacedObjectFieldKind), false, "Optional placed 3D objects (buildings, bridges, docks, props) composable over terrain heightfields."),
         new("doors", new ListKind(DoorFieldKind), false, "Movable/sliding door parts synced across rendered mesh and Engine CharacterMeshInstance collision."),
@@ -1339,9 +1352,52 @@ public sealed class PlaceMeshDomain : ITalesDomain
                 }
             }
 
+            void CheckBinaryCutaways(JsonElement cutawaysArray, string basePath, string meshKeyPath)
+            {
+                PlaceMeshBinary? bin = null;
+                if (rules is not null)
+                {
+                    rules.ModuleRules.PlaceMeshes.TryGetValue((area, meshKeyPath), out bin);
+                }
+
+                HashSet<int> seenParts = [];
+                int cIdx = 0;
+                foreach (JsonElement cutEl in cutawaysArray.EnumerateArray())
+                {
+                    int partIndex = cutEl.GetProperty("part_index").GetInt32();
+                    if (partIndex < 0)
+                    {
+                        Problem($"{basePath}[{cIdx}].part_index", $"Binary cutaway part_index {partIndex} must be >= 0.");
+                    }
+                    else if (!seenParts.Add(partIndex))
+                    {
+                        Problem($"{basePath}[{cIdx}].part_index", $"Duplicate cutaway binding for binary part_index {partIndex}.");
+                    }
+                    else if (bin is not null && partIndex >= bin.Parts.Count)
+                    {
+                        Problem($"{basePath}[{cIdx}].part_index",
+                            $"Binary cutaway part_index {partIndex} is out of range for '{meshKeyPath}' ({bin.Parts.Count} part(s)).");
+                    }
+
+                    string roofId = cutEl.GetProperty("roof").GetString()!;
+                    if (string.IsNullOrWhiteSpace(roofId) || !declaredRoofs.Contains(roofId))
+                    {
+                        Problem($"{basePath}[{cIdx}].roof",
+                            $"Cutaway roof '{roofId}' does not match any entry in area.roofs[] (declared: {(declaredRoofs.Count == 0 ? "none" : string.Join(", ", declaredRoofs.OrderBy(x => x, StringComparer.Ordinal)))}).");
+                    }
+
+                    cIdx++;
+                }
+            }
+
             if (pm.TryGetProperty("parts", out JsonElement rootPartsEl) && rootPartsEl.ValueKind == JsonValueKind.Array)
             {
                 CheckCutawayParts(rootPartsEl, "$.place_mesh.parts");
+            }
+
+            if (pm.TryGetProperty("cutaways", out JsonElement rootCutawaysEl) && rootCutawaysEl.ValueKind == JsonValueKind.Array)
+            {
+                CheckBinaryCutaways(rootCutawaysEl, "$.place_mesh.cutaways", "$.place_mesh.mesh");
             }
 
             if (pm.TryGetProperty("objects", out JsonElement objectsForCutaway) && objectsForCutaway.ValueKind == JsonValueKind.Array)
@@ -1352,6 +1408,11 @@ public sealed class PlaceMeshDomain : ITalesDomain
                     if (objEl.TryGetProperty("parts", out JsonElement objPartsEl) && objPartsEl.ValueKind == JsonValueKind.Array)
                     {
                         CheckCutawayParts(objPartsEl, $"$.place_mesh.objects[{oIdx}].parts");
+                    }
+
+                    if (objEl.TryGetProperty("cutaways", out JsonElement objCutawaysEl) && objCutawaysEl.ValueKind == JsonValueKind.Array)
+                    {
+                        CheckBinaryCutaways(objCutawaysEl, $"$.place_mesh.objects[{oIdx}].cutaways", $"$.place_mesh.objects[{oIdx}].mesh");
                     }
 
                     oIdx++;

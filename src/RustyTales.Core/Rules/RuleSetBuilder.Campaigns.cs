@@ -890,74 +890,172 @@ public sealed partial class RuleSetBuilder
             return null;
         }
 
-        JsonElement layersEl = tilemapEl.GetProperty("layers");
-        if (layersEl.GetArrayLength() == 0)
-        {
-            Error(owner, "tilemap.layers", $"{path}.layers", "A tilemap needs at least one layer.");
-            return null;
-        }
-
         List<IReadOnlyList<string>> layers = [];
         int height = -1;
         int width = -1;
         bool valid = true;
 
-        for (int li = 0; li < layersEl.GetArrayLength(); li++)
+        if (tilemapEl.TryGetProperty("layers_file", out JsonElement layersFileEl))
         {
-            List<string> rows = layersEl[li].EnumerateArray().Select(r => r.GetString()!).ToList();
-            if (rows.Count == 0 || rows[0].Length == 0)
+            string relPath = layersFileEl.GetString()!;
+            List<IReadOnlyList<string>>? loadedLayers = null;
+            if (_readFiles)
             {
-                Error(owner, "tilemap.layers", $"{path}.layers[{li}]", "Tilemap layers must be non-empty.");
-                valid = false;
-                continue;
-            }
-
-            if (height < 0)
-            {
-                height = rows.Count;
-                width = rows[0].Length;
-            }
-            else if (rows.Count != height)
-            {
-                Error(owner, "tilemap.layers", $"{path}.layers[{li}]", $"Layer {li} has {rows.Count} rows, expected {height}.");
-                valid = false;
-                continue;
-            }
-
-            for (int y = 0; y < rows.Count; y++)
-            {
-                string row = rows[y];
-                if (row.Length != width)
+                ModuleSource source = _manifests[owner.Module].Source;
+                byte[] bytes;
+                try
                 {
-                    Error(owner, "tilemap.layers", $"{path}.layers[{li}][{y}]", $"Row {y} has length {row.Length}, expected {width}.");
+                    bytes = source.Read(relPath);
+                }
+                catch (Exception ex) when (ex is IOException or FileNotFoundException)
+                {
+                    Error(owner, "tilemap.layers_file", $"{path}.layers_file", $"Could not read tilemap file '{relPath}': {ex.Message}");
+                    return null;
+                }
+
+                if (!Campaigns.TilemapBinary.TryRead(bytes, out List<IReadOnlyList<string>> decoded, out int fw, out int fh, out string? decodeError))
+                {
+                    Error(owner, "tilemap.layers_file", $"{path}.layers_file", $"Invalid tilemap file '{relPath}': {decodeError}");
+                    return null;
+                }
+
+                loadedLayers = decoded;
+                width = fw;
+                height = fh;
+                _rules.TilemapLayerFiles[(owner, path)] = decoded;
+            }
+            else if (_rules.TilemapLayerFiles.TryGetValue((owner, path), out List<IReadOnlyList<string>>? seeded))
+            {
+                loadedLayers = seeded;
+                height = seeded[0].Count;
+                width = seeded[0][0].Length;
+            }
+            else
+            {
+                Error(owner, "tilemap.layers_file", $"{path}.layers_file", $"Missing preloaded tilemap file '{relPath}'.");
+                return null;
+            }
+
+            if (tilemapEl.TryGetProperty("size", out JsonElement sizeEl))
+            {
+                int sw = sizeEl[0].GetInt32();
+                int sh = sizeEl[1].GetInt32();
+                if (sw != width || sh != height)
+                {
+                    Error(owner, "tilemap.size", $"{path}.size", $"Tilemap file '{relPath}' is {width} by {height}, but size says {sw} by {sh}.");
+                    valid = false;
+                }
+            }
+
+            for (int li = 0; li < loadedLayers.Count; li++)
+            {
+                IReadOnlyList<string> rows = loadedLayers[li];
+                for (int y = 0; y < rows.Count; y++)
+                {
+                    string row = rows[y];
+                    for (int x = 0; x < row.Length; x++)
+                    {
+                        char glyph = row[x];
+                        if (glyph == ' ')
+                        {
+                            if (li == 0)
+                            {
+                                Error(owner, "tilemap.glyph", $"{path}.layers_file", $"Base layer cannot use empty space ' ' at [{x}, {y}] in '{relPath}'. Use a ground glyph from tileset '{tilesetDef.QualifiedId}'.");
+                                valid = false;
+                                break;
+                            }
+
+                            continue;
+                        }
+
+                        if (!tileset.Tiles.ContainsKey(glyph))
+                        {
+                            Error(owner, "tilemap.glyph", $"{path}.layers_file",
+                                $"Unknown tile glyph '{glyph}' at [{x}, {y}] in layer {li} of '{relPath}'. Tileset '{tilesetDef.QualifiedId}' declares: {string.Join(", ", tileset.Tiles.Keys.Order().Select(k => $"'{k}'"))}.");
+                            valid = false;
+                            break;
+                        }
+                    }
+
+                    if (!valid)
+                    {
+                        break;
+                    }
+                }
+
+                layers.Add(rows);
+            }
+        }
+        else if (tilemapEl.TryGetProperty("layers", out JsonElement layersEl))
+        {
+            if (layersEl.GetArrayLength() == 0)
+            {
+                Error(owner, "tilemap.layers", $"{path}.layers", "A tilemap needs at least one layer.");
+                return null;
+            }
+
+            for (int li = 0; li < layersEl.GetArrayLength(); li++)
+            {
+                List<string> rows = layersEl[li].EnumerateArray().Select(r => r.GetString()!).ToList();
+                if (rows.Count == 0 || rows[0].Length == 0)
+                {
+                    Error(owner, "tilemap.layers", $"{path}.layers[{li}]", "Tilemap layers must be non-empty.");
                     valid = false;
                     continue;
                 }
 
-                for (int x = 0; x < row.Length; x++)
+                if (height < 0)
                 {
-                    char glyph = row[x];
-                    if (glyph == ' ')
-                    {
-                        if (li == 0)
-                        {
-                            Error(owner, "tilemap.glyph", $"{path}.layers[0][{y}]", $"Base layer cannot use empty space ' ' at [{x}, {y}]. Use a ground glyph from tileset '{tilesetDef.QualifiedId}'.");
-                            valid = false;
-                        }
+                    height = rows.Count;
+                    width = rows[0].Length;
+                }
+                else if (rows.Count != height)
+                {
+                    Error(owner, "tilemap.layers", $"{path}.layers[{li}]", $"Layer {li} has {rows.Count} rows, expected {height}.");
+                    valid = false;
+                    continue;
+                }
 
+                for (int y = 0; y < rows.Count; y++)
+                {
+                    string row = rows[y];
+                    if (row.Length != width)
+                    {
+                        Error(owner, "tilemap.layers", $"{path}.layers[{li}][{y}]", $"Row {y} has length {row.Length}, expected {width}.");
+                        valid = false;
                         continue;
                     }
 
-                    if (!tileset.Tiles.ContainsKey(glyph))
+                    for (int x = 0; x < row.Length; x++)
                     {
-                        Error(owner, "tilemap.glyph", $"{path}.layers[{li}][{y}]",
-                            $"Unknown tile glyph '{glyph}' at [{x}, {y}]. Tileset '{tilesetDef.QualifiedId}' declares: {string.Join(", ", tileset.Tiles.Keys.Order().Select(k => $"'{k}'"))}.");
-                        valid = false;
+                        char glyph = row[x];
+                        if (glyph == ' ')
+                        {
+                            if (li == 0)
+                            {
+                                Error(owner, "tilemap.glyph", $"{path}.layers[0][{y}]", $"Base layer cannot use empty space ' ' at [{x}, {y}]. Use a ground glyph from tileset '{tilesetDef.QualifiedId}'.");
+                                valid = false;
+                            }
+
+                            continue;
+                        }
+
+                        if (!tileset.Tiles.ContainsKey(glyph))
+                        {
+                            Error(owner, "tilemap.glyph", $"{path}.layers[{li}][{y}]",
+                                $"Unknown tile glyph '{glyph}' at [{x}, {y}]. Tileset '{tilesetDef.QualifiedId}' declares: {string.Join(", ", tileset.Tiles.Keys.Order().Select(k => $"'{k}'"))}.");
+                            valid = false;
+                        }
                     }
                 }
-            }
 
-            layers.Add(rows);
+                layers.Add(rows);
+            }
+        }
+        else
+        {
+            Error(owner, "tilemap.layers", path, "A tilemap needs either \"layers\" or \"layers_file\".");
+            return null;
         }
 
         if (valid && expectedWidth is int ew && expectedHeight is int eh && (width != ew || height != eh))

@@ -60,6 +60,87 @@ public sealed class WorkspaceModulesTests
         });
     }
 
+    [Fact]
+    public void MultiCampaignWorkspaceSkipsUnchangedModulesAndIsolatesValidationFailures()
+    {
+        using TempModules scratch = new();
+        string repository = Path.Combine(Rules.RepositoryRoot, "modules");
+        List<string> installed = new[] { "classic", "placeholder-art" }
+            .Select(id => EngineContentTests.Pack(Path.Combine(repository, id), scratch))
+            .ToList();
+
+        string workspace = Path.Combine(scratch.Root, "workspace");
+        string campA = Path.Combine(workspace, "modules", "camp-a");
+        string campB = Path.Combine(workspace, "modules", "camp-b");
+        CopyDirectory(Path.Combine(repository, "sample-crypt"), campA);
+        CopyDirectory(Path.Combine(repository, "sample-crypt"), campB);
+        ReIdAndTitle(campA, "camp-a", "Campaign Alpha");
+        ReIdAndTitle(campB, "camp-b", "Campaign Beta");
+        File.WriteAllText(Path.Combine(workspace, "tales.json"), $$"""
+            {
+              "modules": [{{System.Text.Json.JsonSerializer.Serialize(repository)}}],
+              "authoring": {
+                "modules": ["modules/camp-a", "modules/camp-b"],
+                "staging": ".tales/staged",
+                "exports": "exports"
+              }
+            }
+            """);
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            WorkspaceModules workspaces = new([workspace]);
+            ModuleLibrary library = new(
+                problems =>
+                {
+                    List<ProductContentBundle> modules = installed.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList();
+                    workspaces.Open(engine.Content, modules, problems);
+                    return modules;
+                },
+                problems => workspaces.Prepare(engine.Content, problems));
+
+            List<string> problems = [];
+            IReadOnlyList<CampaignChoice> first = library.Campaigns(problems);
+            Assert.Empty(problems);
+            Assert.Equal(2, first.Count);
+
+            string packA = Path.Combine(workspace, ".tales", "game", "camp-a-0.1.0.rpak");
+            string packB = Path.Combine(workspace, ".tales", "game", "camp-b-0.1.0.rpak");
+            string stagedBManifest = Path.Combine(workspace, ".tales", "staged", "camp-b", "module.json");
+            DateTime packBTime = File.GetLastWriteTimeUtc(packB);
+            DateTime stagedBTime = File.GetLastWriteTimeUtc(stagedBManifest);
+
+            // Edit only camp-a: camp-a repacks, camp-b's staged dir and .rpak are untouched.
+            Retitle(campA, "Campaign Alpha v2");
+            problems.Clear();
+            IReadOnlyList<CampaignChoice> second = library.Campaigns(problems);
+            Assert.Empty(problems);
+            Assert.Contains(second, c => c.Title == "Campaign Alpha v2");
+            Assert.Contains(second, c => c.Title == "Campaign Beta");
+            Assert.Equal(packBTime, File.GetLastWriteTimeUtc(packB));
+            Assert.Equal(stagedBTime, File.GetLastWriteTimeUtc(stagedBManifest));
+
+            // Break camp-b while editing camp-a: camp-a still updates, camp-b reports a diagnostic and keeps its last-known-good .rpak.
+            Retitle(campA, "Campaign Alpha v3");
+            File.WriteAllText(Path.Combine(campB, "campaign.json"), "{ invalid json");
+            problems.Clear();
+            IReadOnlyList<CampaignChoice> third = library.Campaigns(problems);
+            Assert.NotEmpty(problems);
+            Assert.Contains(third, c => c.Title == "Campaign Alpha v3");
+            Assert.True(File.Exists(packB));
+        });
+    }
+
+    private static void ReIdAndTitle(string module, string id, string title)
+    {
+        string manifest = Path.Combine(module, "module.json");
+        JsonNode node = JsonNode.Parse(File.ReadAllText(manifest))!;
+        node["id"] = id;
+        node["title"] = title;
+        File.WriteAllText(manifest, node.ToJsonString());
+    }
+
     private static void Retitle(string module, string title)
     {
         string manifest = Path.Combine(module, "module.json");

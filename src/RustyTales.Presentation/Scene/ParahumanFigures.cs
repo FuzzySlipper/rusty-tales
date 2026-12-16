@@ -111,7 +111,7 @@ public sealed class ParahumanFigureRenderer(SceneServices services) : IFigureRen
         }
 
         string bundleLabel = bundleDef?.QualifiedId ?? $"{asset.QualifiedId} (inline bundle)";
-        ParahumanBundleRuntime? runtime = GetOrOpenBundle(bundleLabel, bundleSource, bundleConfig);
+        ParahumanBundleRuntime? runtime = GetOrOpenBundle(resources, bundleLabel, bundleSource, bundleConfig);
         if (runtime is null)
         {
             return null;
@@ -128,7 +128,7 @@ public sealed class ParahumanFigureRenderer(SceneServices services) : IFigureRen
         return ParahumanArt.Load(services.Engine, runtime, asset, bundleConfig, recipeBytes);
     }
 
-    private ParahumanBundleRuntime? GetOrOpenBundle(string bundleLabel, ModuleSource bundleSource, JsonElement config)
+    private ParahumanBundleRuntime? GetOrOpenBundle(ISceneResources resources, string bundleLabel, ModuleSource bundleSource, JsonElement config)
     {
         string basePath = config.GetProperty("base").GetString()!;
         string clipsPath = config.GetProperty("clips").GetString()!;
@@ -149,7 +149,14 @@ public sealed class ParahumanFigureRenderer(SceneServices services) : IFigureRen
             }
         }
 
-        string cacheKey = $"{bundleSource.CacheKey}|{basePath}|{string.Join(",", overlays)}|{clipsPath}";
+        (ModuleSource baseSource, string baseRel) = ParahumanBundleRuntime.ResolveModulePath(resources, bundleSource, basePath);
+        (ModuleSource clipsSource, string clipsRel) = ParahumanBundleRuntime.ResolveModulePath(resources, bundleSource, clipsPath);
+        List<(ModuleSource Source, string Path)> resolvedOverlays = overlays
+            .Select(ov => ParahumanBundleRuntime.ResolveModulePath(resources, bundleSource, ov))
+            .ToList();
+
+        string overlayKey = string.Join(",", resolvedOverlays.Select(ov => $"{ov.Source.CacheKey}:{ov.Path}"));
+        string cacheKey = $"{baseSource.CacheKey}:{baseRel}|{overlayKey}|{clipsSource.CacheKey}:{clipsRel}";
         if (_bundles.TryGetValue(cacheKey, out ParahumanBundleRuntime? cached))
         {
             return cached;
@@ -159,10 +166,11 @@ public sealed class ParahumanFigureRenderer(SceneServices services) : IFigureRen
             services.Engine,
             services.Art.Library,
             bundleLabel,
-            bundleSource,
-            basePath,
-            overlays,
-            clipsPath);
+            baseSource,
+            baseRel,
+            resolvedOverlays,
+            clipsSource,
+            clipsRel);
         _bundles[cacheKey] = opened;
         return opened;
     }
@@ -203,6 +211,25 @@ internal sealed class ParahumanBundleRuntime : IDisposable
         Console.Error.WriteLine(message);
     }
 
+    internal static (ModuleSource Source, string RelativePath) ResolveModulePath(
+        ISceneResources resources,
+        ModuleSource defaultSource,
+        string path)
+    {
+        int colon = path.IndexOf(':', StringComparison.Ordinal);
+        if (colon > 0)
+        {
+            string moduleId = path[..colon];
+            string relative = path[(colon + 1)..];
+            if (resources.TrySourceOfModule(moduleId) is ModuleSource target)
+            {
+                return (target, relative);
+            }
+        }
+
+        return (defaultSource, path);
+    }
+
     public static ParahumanBundleRuntime? TryOpen(
         IEngineContext engine,
         IModuleReader library,
@@ -210,24 +237,43 @@ internal sealed class ParahumanBundleRuntime : IDisposable
         ModuleSource bundleSource,
         string basePath,
         IReadOnlyList<string> overlays,
+        string clipsPath) =>
+        TryOpen(
+            engine,
+            library,
+            bundleLabel,
+            bundleSource,
+            basePath,
+            overlays.Select(ov => (bundleSource, ov)).ToList(),
+            bundleSource,
+            clipsPath);
+
+    public static ParahumanBundleRuntime? TryOpen(
+        IEngineContext engine,
+        IModuleReader library,
+        string bundleLabel,
+        ModuleSource baseSource,
+        string basePath,
+        IReadOnlyList<(ModuleSource Source, string Path)> overlays,
+        ModuleSource clipsSource,
         string clipsPath)
     {
-        RenderResource? clipPack = TryOpenClipPack(engine, library, bundleLabel, bundleSource, clipsPath);
+        RenderResource? clipPack = TryOpenClipPack(engine, library, bundleLabel, clipsSource, clipsPath);
         if (clipPack is null)
         {
             return null;
         }
 
-        CharacterBundleHandle? opened = TryOpenCharacterBundle(engine, library, bundleLabel, bundleSource, basePath);
+        CharacterBundleHandle? opened = TryOpenCharacterBundle(engine, library, bundleLabel, baseSource, basePath);
         if (opened is not CharacterBundleHandle handle)
         {
             clipPack.Dispose();
             return null;
         }
 
-        foreach (string overlay in overlays)
+        foreach ((ModuleSource overlaySource, string overlayPath) in overlays)
         {
-            TryExtendCharacterBundle(engine, library, handle, bundleLabel, bundleSource, overlay);
+            TryExtendCharacterBundle(engine, library, handle, bundleLabel, overlaySource, overlayPath);
         }
 
         return new ParahumanBundleRuntime(engine, handle, clipPack);

@@ -93,27 +93,41 @@ internal sealed class WorkspaceModules
             bool hasDuplicateModule = false;
             foreach (string directory in authoring.ModuleDirectories)
             {
-                if (!stamps.TryAdd(directory, Stamp(directory)))
+                string fullDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+                if (!stamps.TryAdd(fullDir, Stamp(fullDir)))
                 {
                     hasDuplicateModule = true;
                 }
             }
 
             Dictionary<string, (string Container, string Stamp)> recorded = ReadStamp(stampPath);
-            bool unchanged = !hasDuplicateModule
+            bool allUnchanged = !hasDuplicateModule
                 && stamps.Count == recorded.Count
                 && stamps.All(entry => recorded.TryGetValue(entry.Key, out (string Container, string Stamp) was)
                     && was.Stamp == entry.Value
                     && File.Exists(Path.Combine(packed, was.Container)));
-            if (unchanged)
+            if (allUnchanged)
             {
                 continue;
             }
 
-            WorkspaceBuildResult result = WorkspaceBuilder.Build(workspace, new EngineContainerOpener(content), GameComposition.Domains);
+            HashSet<string> unchangedModuleDirs = hasDuplicateModule
+                ? []
+                : UnchangedModuleDirs(authoring, stamps, recorded, packed);
+
+            WorkspaceBuildResult result = WorkspaceBuilder.Build(
+                workspace,
+                new EngineContainerOpener(content),
+                GameComposition.Domains,
+                unchangedModuleDirs: unchangedModuleDirs,
+                isolateFailures: true);
             if (!result.IsValid)
             {
-                problems.Add($"Workspace {root} doesn't build, so its last packed modules are used: {Describe(result.Diagnostics)} Run `tales workspace build {root}` for every error.");
+                problems.Add($"Workspace {root} has module errors (valid modules were still updated): {Describe(result.Diagnostics)} Run `tales workspace build {root}` for every error.");
+            }
+
+            if (result.Modules.Count == 0)
+            {
                 continue;
             }
 
@@ -139,7 +153,23 @@ internal sealed class WorkspaceModules
                 written[source] = (file, stamp);
             }
 
-            // A module the workspace no longer authors stops being offered.
+            // Preserve last-known-good containers for authored modules that failed validation this pass,
+            // while removing containers for modules the workspace no longer authors.
+            foreach ((string sourceDir, (string Container, string Stamp) prev) in recorded)
+            {
+                if (written.ContainsKey(sourceDir) || !stamps.ContainsKey(sourceDir))
+                {
+                    continue;
+                }
+
+                string prevPath = Path.Combine(packed, prev.Container);
+                if (File.Exists(prevPath))
+                {
+                    current.Add(prevPath);
+                    written[sourceDir] = prev;
+                }
+            }
+
             foreach (string stale in InstalledModules.In(packed, []).Where(path => !current.Contains(path)))
             {
                 File.Delete(stale);
@@ -180,6 +210,83 @@ internal sealed class WorkspaceModules
         }
 
         modules.AddRange(authored);
+    }
+
+    private static HashSet<string> UnchangedModuleDirs(
+        AuthoringWorkspace authoring,
+        Dictionary<string, string> stamps,
+        Dictionary<string, (string Container, string Stamp)> recorded,
+        string packedDirectory)
+    {
+        Dictionary<string, ModuleManifest> manifestsByDir = new(StringComparer.Ordinal);
+        Dictionary<string, string> dirById = new(StringComparer.Ordinal);
+        foreach (string dir in stamps.Keys)
+        {
+            if (ManifestReader.Read(dir, []) is ModuleManifest manifest)
+            {
+                manifestsByDir[dir] = manifest;
+                dirById.TryAdd(manifest.Id, dir);
+            }
+        }
+
+        // First mark modules whose own files, packed container, and staged copy are all intact and unchanged.
+        HashSet<string> selfUnchanged = new(StringComparer.Ordinal);
+        foreach ((string dir, string stamp) in stamps)
+        {
+            if (manifestsByDir.TryGetValue(dir, out ModuleManifest? manifest)
+                && recorded.TryGetValue(dir, out (string Container, string Stamp) prev)
+                && prev.Stamp == stamp
+                && File.Exists(Path.Combine(packedDirectory, prev.Container))
+                && Directory.Exists(Path.Combine(authoring.StagingDirectory, manifest.Id)))
+            {
+                selfUnchanged.Add(dir);
+            }
+        }
+
+        // Only keep modules whose transitive in-workspace dependencies are also unchanged.
+        HashSet<string> clean = new(StringComparer.Ordinal);
+        Dictionary<string, bool> memo = new(StringComparer.Ordinal);
+        HashSet<string> visiting = new(StringComparer.Ordinal);
+        bool IsClean(string dir)
+        {
+            if (memo.TryGetValue(dir, out bool cached))
+            {
+                return cached;
+            }
+
+            if (!selfUnchanged.Contains(dir) || !visiting.Add(dir))
+            {
+                memo[dir] = false;
+                return false;
+            }
+
+            bool ok = true;
+            if (manifestsByDir.TryGetValue(dir, out ModuleManifest? manifest))
+            {
+                foreach (ModuleRequirement req in manifest.Requires)
+                {
+                    if (dirById.TryGetValue(req.Id, out string? depDir) && !IsClean(depDir))
+                    {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+
+            visiting.Remove(dir);
+            memo[dir] = ok;
+            return ok;
+        }
+
+        foreach (string dir in selfUnchanged)
+        {
+            if (IsClean(dir))
+            {
+                clean.Add(dir);
+            }
+        }
+
+        return clean;
     }
 
     private static string WorkspaceRoot(string root) =>

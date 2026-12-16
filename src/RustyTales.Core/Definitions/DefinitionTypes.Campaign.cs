@@ -92,10 +92,10 @@ public static partial class DefinitionTypes
 
     internal static readonly ObjectKind ParahumanBundleConfigKind = new(
     [
-        new("base", new TextKind(), true, "Path to the base MPFB2 Parahuman pack manifest.json (relative to the module or product content root, for example \"people/parahuman/base/manifest.json\" or \"parahuman-base/manifest.json\")."),
-        new("overlay", new TextKind(), false, "Optional path to a parahuman-overlay/1 theme pack manifest.json layered onto base (for example medieval garments, faces, and wardrobe)."),
-        new("overlays", new ListKind(new TextKind()), false, "Optional ordered list of parahuman-overlay/1 manifest.json paths layered onto base (applied after \"overlay\" if both are given; later overlays win)."),
-        new("clips", new TextKind(), true, "Path to the shared Mixamo/UAL1 animation clip pack (.clips.glb or .glb) inside this module or product content root."),
+        new("base", new TextKind(), true, "Path to the base MPFB2 Parahuman pack manifest.json (relative to the module, or cross-module \"module:relative/path.json\" referencing a required module, for example \"parahuman-base:people/parahuman/base/manifest.json\")."),
+        new("overlay", new TextKind(), false, "Optional path to a parahuman-overlay/1 theme pack manifest.json layered onto base (relative or \"module:relative/path.json\")."),
+        new("overlays", new ListKind(new TextKind()), false, "Optional ordered list of parahuman-overlay/1 manifest.json paths layered onto base (relative or \"module:relative/path.json\"; applied after \"overlay\" if both are given; later overlays win)."),
+        new("clips", new TextKind(), true, "Path to the shared Mixamo/UAL1 animation clip pack (.clips.glb or .glb), relative to this module or \"module:relative/path.glb\" in a required module."),
         new("lod", new EnumKind(["low", "medium"]), false, "Mesh detail built by ICharactersService: \"low\" (~3.1k tris, default, ideal for crowds/townsfolk) or \"medium\" (~26.8k tris, foreground)."),
         new("skin_texture_size", new IntegerKind(), false, "Composited skin/face texture side in texels (>= 0; 0 draws untextured skin tone; default 256)."),
         new("nearest", new BooleanKind(), false, "Nearest-neighbor sampling for pixel-art skin and iris textures (default true)."),
@@ -115,10 +115,10 @@ public static partial class DefinitionTypes
         "parahuman_bundle",
         "A shared Engine Parahuman bundle declaration referenced by figure.kind \"parahuman\" assets: names the base MPFB2 manifest, optional theme overlays, shared Mixamo/UAL1 .clips.glb clip pack, LOD/sampling defaults, and shared clip/socket aliases.",
         [
-            new("base", new TextKind(), true, "Path to the base MPFB2 Parahuman pack manifest.json (relative to this module or product content root)."),
-            new("overlay", new TextKind(), false, "Optional path to a parahuman-overlay/1 theme pack manifest.json layered onto base."),
-            new("overlays", new ListKind(new TextKind()), false, "Optional ordered list of parahuman-overlay/1 manifest.json paths layered onto base (later overlays win)."),
-            new("clips", new TextKind(), true, "Path to the shared Mixamo/UAL1 animation clip pack (.clips.glb or .glb)."),
+            new("base", new TextKind(), true, "Path to the base MPFB2 Parahuman pack manifest.json (relative to this module or \"module:relative/path.json\" in a required module)."),
+            new("overlay", new TextKind(), false, "Optional path to a parahuman-overlay/1 theme pack manifest.json layered onto base (relative or \"module:relative/path.json\")."),
+            new("overlays", new ListKind(new TextKind()), false, "Optional ordered list of parahuman-overlay/1 manifest.json paths layered onto base (relative or \"module:relative/path.json\"; later overlays win)."),
+            new("clips", new TextKind(), true, "Path to the shared Mixamo/UAL1 animation clip pack (.clips.glb or .glb), relative or \"module:relative/path.glb\"."),
             new("lod", new EnumKind(["low", "medium"]), false, "Default mesh detail: \"low\" (default) or \"medium\"."),
             new("skin_texture_size", new IntegerKind(), false, "Default composited skin/face texture side in texels (>= 0; default 256)."),
             new("nearest", new BooleanKind(), false, "Default nearest-neighbor skin/iris sampling (default true)."),
@@ -238,7 +238,9 @@ public static partial class DefinitionTypes
     internal static readonly ObjectKind TilemapFieldKind = new(
     [
         new("tileset", new ReferenceKind("tileset"), true, "The tileset definition that maps glyph characters to tile frames and auto-tiling rules."),
-        new("layers", new ListKind(new ListKind(new TextKind())), true, "One or more 2D character grids (layers[0] is ground; later layers are transparent overlays where spaces ' ' are empty). Every layer must have the same rectangular dimensions."),
+        new("layers", new ListKind(new ListKind(new TextKind())), false, "One or more inline 2D character grids (layers[0] is ground; later layers are transparent overlays where spaces ' ' are empty). Provide either layers or layers_file."),
+        new("layers_file", new TextKind(), false, "Optional module-relative compact tilemap file (.rtmap RTMAP01 binary/gzip or plain UTF-8 text layers separated by blank lines/---) in place of inline layers."),
+        new("size", new ListKind(new IntegerKind(), 2), false, "Optional [width, height] dimensions for layers_file tilemaps (validated against the loaded file and used for bounds checks)."),
         new("roof_layer", new IntegerKind(), false, "Optional 0-based index into layers[] designating the visual-only overhead roof overlay layer (must be >= 1; never affects passability, movement cost, or line of sight; cut away over any area.roofs[] footprint the party stands inside)."),
         new("zoom", new NumberKind(), false, "Optional vertical tile span shown by the overhead camera (for example 11 for a local scrolling town view; omit to auto-fit the area)."),
     ]);

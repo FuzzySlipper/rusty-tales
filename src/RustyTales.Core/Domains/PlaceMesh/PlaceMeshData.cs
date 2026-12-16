@@ -109,6 +109,23 @@ public sealed record PlaceSwitchDef(
     bool StartsEthereal,
     string? InitialMaterial);
 
+/// <summary>Authored cutaway binding for one binary <c>PRMESH02</c> part.</summary>
+public sealed record PlaceBinaryCutawayDef(
+    int PartIndex,
+    string RoofId,
+    string Role,
+    int? Story,
+    Facing? Facing,
+    bool? Solid);
+
+/// <summary>Result of packing a <see cref="CompiledPlaceMesh"/> into <c>PRMESH02</c> binary + JSON metadata bindings.</summary>
+public sealed record PackedPlaceMeshBinary(
+    PlaceMeshBinary Binary,
+    IReadOnlyDictionary<string, int> DoorPartIndices,
+    IReadOnlyDictionary<string, int> SwitchPartIndices,
+    IReadOnlyList<PlaceBinaryCutawayDef> Cutaways,
+    IReadOnlyList<string> Warnings);
+
 /// <summary>Authored stationary point light in an area's <c>place_mesh.lights</c>.</summary>
 public sealed record PlaceLightDef(
     string Id,
@@ -287,9 +304,10 @@ public sealed class CompiledPlaceMesh
         {
             string meshFile = rootMeshEl.GetString()!;
             bool talesAxes = pm.TryGetProperty("axes", out JsonElement axesEl) && string.Equals(axesEl.GetString(), "tales", StringComparison.OrdinalIgnoreCase);
+            Dictionary<int, PlaceBinaryCutawayDef> rootCutaways = ReadBinaryCutaways(pm);
             if (rules.ModuleRules.PlaceMeshes.TryGetValue((area, "$.place_mesh.mesh"), out PlaceMeshBinary? bin))
             {
-                AppendBinaryMesh(bin, "root", Matrix4x4.Identity, talesAxes, materialById, doors, doorByIndex, switches, switchByIndex, parts, ref nextPartId);
+                AppendBinaryMesh(bin, "root", Matrix4x4.Identity, talesAxes, materialById, doors, doorByIndex, switches, switchByIndex, rootCutaways, parts, ref nextPartId);
             }
         }
 
@@ -332,9 +350,10 @@ public sealed class CompiledPlaceMesh
                 if (objEl.TryGetProperty("mesh", out JsonElement objMeshEl) && objMeshEl.ValueKind == JsonValueKind.String)
                 {
                     bool talesAxes = objEl.TryGetProperty("axes", out JsonElement axesEl) && string.Equals(axesEl.GetString(), "tales", StringComparison.OrdinalIgnoreCase);
+                    Dictionary<int, PlaceBinaryCutawayDef> objCutaways = ReadBinaryCutaways(objEl);
                     if (rules.ModuleRules.PlaceMeshes.TryGetValue((area, $"$.place_mesh.objects[{objIndex}].mesh"), out PlaceMeshBinary? bin))
                     {
-                        AppendBinaryMesh(bin, objId, xform, talesAxes, materialById, doors, doorByIndex, switches, switchByIndex, parts, ref nextPartId);
+                        AppendBinaryMesh(bin, objId, xform, talesAxes, materialById, doors, doorByIndex, switches, switchByIndex, objCutaways, parts, ref nextPartId);
                     }
                 }
 
@@ -772,6 +791,37 @@ public sealed class CompiledPlaceMesh
         return list;
     }
 
+    private static Dictionary<int, PlaceBinaryCutawayDef> ReadBinaryCutaways(JsonElement owner)
+    {
+        Dictionary<int, PlaceBinaryCutawayDef> dict = [];
+        if (!owner.TryGetProperty("cutaways", out JsonElement cutawaysEl) || cutawaysEl.ValueKind != JsonValueKind.Array)
+        {
+            return dict;
+        }
+
+        foreach (JsonElement cutEl in cutawaysEl.EnumerateArray())
+        {
+            int partIndex = cutEl.GetProperty("part_index").GetInt32();
+            string roofId = cutEl.GetProperty("roof").GetString()!;
+            string role = cutEl.GetProperty("role").GetString()!;
+            int? story = cutEl.TryGetProperty("story", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.Number
+                ? stEl.GetInt32()
+                : null;
+            Facing? facing = cutEl.TryGetProperty("facing", out JsonElement fEl)
+                && fEl.ValueKind == JsonValueKind.String
+                && Facings.TryParse(fEl.GetString()!, out Facing parsed)
+                ? parsed
+                : null;
+            bool? solid = cutEl.TryGetProperty("solid", out JsonElement sEl)
+                && (sEl.ValueKind == JsonValueKind.True || sEl.ValueKind == JsonValueKind.False)
+                ? sEl.GetBoolean()
+                : null;
+            dict[partIndex] = new PlaceBinaryCutawayDef(partIndex, roofId, role, story, facing, solid);
+        }
+
+        return dict;
+    }
+
     private static void AppendBinaryMesh(
         PlaceMeshBinary bin,
         string prefix,
@@ -782,6 +832,7 @@ public sealed class CompiledPlaceMesh
         Dictionary<int, PlaceDoorDef> doorByIndex,
         Dictionary<string, PlaceSwitchDef> switches,
         Dictionary<int, PlaceSwitchDef> switchByIndex,
+        Dictionary<int, PlaceBinaryCutawayDef> cutawaysByPartIndex,
         List<CompiledPlaceMeshPart> output,
         ref ulong nextPartId)
     {
@@ -859,6 +910,8 @@ public sealed class CompiledPlaceMesh
                 }
             }
 
+            cutawaysByPartIndex.TryGetValue(p, out PlaceBinaryCutawayDef? cutaway);
+
             output.Add(new CompiledPlaceMeshPart(
                 Id: $"{prefix}_p{p}",
                 CollisionPartId: nextPartId++,
@@ -867,14 +920,18 @@ public sealed class CompiledPlaceMesh
                 SurfaceId: null,
                 StartsHidden: bp.StartsHidden,
                 StartsEthereal: startsEthereal,
-                Solid: true,
+                Solid: cutaway?.Solid ?? bp.Solid,
                 RestOpen: restOpen,
                 Positions: positions,
                 Normals: normals,
                 Uvs: uvs,
                 Travel: travel,
                 Indices: indices,
-                Groups: groups));
+                Groups: groups,
+                CutawayRoofId: cutaway?.RoofId,
+                CutawayRole: cutaway?.Role,
+                CutawayStory: cutaway?.Story,
+                CutawayFacing: cutaway?.Facing));
         }
     }
 
@@ -1241,5 +1298,148 @@ public sealed class CompiledPlaceMesh
         }
 
         return (new SpatialVec3(minX, minY, minZ), new SpatialVec3(maxX, maxY, maxZ));
+    }
+
+    /// <summary>
+    /// Packs all compiled parts of this place mesh (already in Engine axes) into a compact
+    /// <c>PRMESH02</c> binary document along with the door, switch, and cutaway <c>part_index</c>
+    /// bindings needed by <c>place_mesh</c> JSON.
+    /// </summary>
+    public PackedPlaceMeshBinary PackToBinary()
+    {
+        List<Vector3> positions = [];
+        List<Vector3> normals = [];
+        List<Vector2> uvs = [];
+        List<Vector3> travel = [];
+        List<uint> indices = [];
+        List<PlaceMeshBinaryPart> binaryParts = [];
+        Dictionary<string, int> doorPartIndices = new(StringComparer.Ordinal);
+        Dictionary<string, int> switchPartIndices = new(StringComparer.Ordinal);
+        List<PlaceBinaryCutawayDef> cutaways = [];
+        List<string> warnings = [];
+
+        // Preserve any explicit door/switch part_index assignments first.
+        HashSet<int> usedDoorIndices = [];
+        foreach (PlaceDoorDef d in Doors.Values)
+        {
+            if (d.PartIndex is int pi && pi >= 0)
+            {
+                doorPartIndices[d.Id] = pi;
+                usedDoorIndices.Add(pi);
+            }
+        }
+
+        int nextDoorIndex = 0;
+        int AllocDoorIndex(string doorId)
+        {
+            if (doorPartIndices.TryGetValue(doorId, out int existing))
+            {
+                return existing;
+            }
+
+            while (usedDoorIndices.Contains(nextDoorIndex))
+            {
+                nextDoorIndex++;
+            }
+
+            int assigned = nextDoorIndex++;
+            doorPartIndices[doorId] = assigned;
+            usedDoorIndices.Add(assigned);
+            return assigned;
+        }
+
+        HashSet<int> usedSwitchIndices = [];
+        foreach (PlaceSwitchDef sw in Switches.Values)
+        {
+            if (sw.PartIndex is int pi && pi >= 0)
+            {
+                switchPartIndices[sw.Id] = pi;
+                usedSwitchIndices.Add(pi);
+            }
+        }
+
+        int nextSwitchIndex = 0;
+        int AllocSwitchIndex(string switchId)
+        {
+            if (switchPartIndices.TryGetValue(switchId, out int existing))
+            {
+                return existing;
+            }
+
+            while (usedSwitchIndices.Contains(nextSwitchIndex))
+            {
+                nextSwitchIndex++;
+            }
+
+            int assigned = nextSwitchIndex++;
+            switchPartIndices[switchId] = assigned;
+            usedSwitchIndices.Add(assigned);
+            return assigned;
+        }
+
+        foreach (CompiledPlaceMeshPart part in Parts)
+        {
+            if (part.Positions.Length == 0 || part.Indices.Length == 0)
+            {
+                continue;
+            }
+
+            if (part.SurfaceId is not null)
+            {
+                warnings.Add($"Part '{part.Id}' declares surface '{part.SurfaceId}', which PRMESH02 does not encode; keep surface parts inline if continuous surface rules are required.");
+            }
+
+            int partIdx = binaryParts.Count;
+            int vStart = positions.Count;
+            int iStart = indices.Count;
+            positions.AddRange(part.Positions);
+            normals.AddRange(part.Normals);
+            uvs.AddRange(part.Uvs);
+            travel.AddRange(part.Travel);
+            indices.AddRange(part.Indices);
+
+            PlaceMeshBinaryGroup[] groups = new PlaceMeshBinaryGroup[part.Groups.Count];
+            for (int g = 0; g < part.Groups.Count; g++)
+            {
+                CompiledPlaceMeshGroup cg = part.Groups[g];
+                groups[g] = new PlaceMeshBinaryGroup(cg.MaterialIndex, (int)cg.Start, (int)cg.Count);
+            }
+
+            int? doorIdx = part.DoorId is not null ? AllocDoorIndex(part.DoorId) : null;
+            int? switchIdx = part.SwitchId is not null ? AllocSwitchIndex(part.SwitchId) : null;
+            bool effectiveSolid = part.Solid && (switchIdx is not null || !part.StartsEthereal);
+
+            binaryParts.Add(new PlaceMeshBinaryPart(
+                Door: doorIdx,
+                Switch: switchIdx,
+                StartsHidden: part.StartsHidden,
+                VertexStart: vStart,
+                VertexCount: part.Positions.Length,
+                IndexStart: iStart,
+                IndexCount: part.Indices.Length,
+                Groups: groups,
+                Solid: effectiveSolid));
+
+            if (part.CutawayRoofId is not null && part.CutawayRole is not null)
+            {
+                cutaways.Add(new PlaceBinaryCutawayDef(
+                    PartIndex: partIdx,
+                    RoofId: part.CutawayRoofId,
+                    Role: part.CutawayRole,
+                    Story: part.CutawayStory,
+                    Facing: part.CutawayFacing,
+                    Solid: effectiveSolid ? null : false));
+            }
+        }
+
+        PlaceMeshBinary binary = new(
+            positions.ToArray(),
+            normals.ToArray(),
+            uvs.ToArray(),
+            travel.ToArray(),
+            indices.ToArray(),
+            binaryParts.ToArray());
+
+        return new PackedPlaceMeshBinary(binary, doorPartIndices, switchPartIndices, cutaways, warnings);
     }
 }

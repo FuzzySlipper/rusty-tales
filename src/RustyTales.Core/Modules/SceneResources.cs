@@ -21,6 +21,9 @@ public sealed class SceneResources(RuleSet rules, ModuleSet set) : ISceneResourc
     public ModuleSource SourceOf(IDefinition definition) =>
         set.LoadOrder.First(loaded => loaded.Manifest.Id == definition.Module).Manifest.Source;
 
+    public ModuleSource? TrySourceOfModule(string moduleId) =>
+        set.LoadOrder.FirstOrDefault(loaded => loaded.Manifest.Id == moduleId)?.Manifest.Source;
+
     public (int Width, int Height) ImageSizeOf(IDefinition asset) =>
         rules.ImageSizes[(Definition)asset];
 

@@ -63,6 +63,11 @@ public sealed partial class RuleSetBuilder
             {
                 builder._rules.PlaceMeshes[key] = bin;
             }
+
+            foreach (((Definition Owner, string Path) key, List<IReadOnlyList<string>> layers) in seedAssetsFrom.TilemapLayerFiles)
+            {
+                builder._rules.TilemapLayerFiles[key] = layers;
+            }
         }
 
         builder.Index(definitions);

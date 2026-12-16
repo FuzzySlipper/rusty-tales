@@ -1499,9 +1499,52 @@ public static class StimulusEngine
 
     private static (string Name, HashSet<string> Tags, bool InBounds) ReadTileInfo(RuleSet rules, Definition area, int x, int y)
     {
-        if (area.Json.TryGetProperty("tilemap", out JsonElement tm) && tm.ValueKind == JsonValueKind.Object)
+        if (rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? resolved))
         {
-            JsonElement layers = tm.GetProperty("layers");
+            if (x < 0 || x >= resolved.Width || y < 0 || y >= resolved.Height)
+            {
+                return ("Tile", [], false);
+            }
+
+            HashSet<string> tags = new(StringComparer.OrdinalIgnoreCase);
+            string name = "Tile";
+            if (resolved.Tileset.Definition.Json.TryGetProperty("tiles", out JsonElement resolvedTilesMap)
+                && resolvedTilesMap.ValueKind == JsonValueKind.Object)
+            {
+                for (int l = 0; l < resolved.Layers.Count; l++)
+                {
+                    IReadOnlyList<string> rows = resolved.Layers[l].RawRows;
+                    if (y >= rows.Count || x >= rows[y].Length)
+                    {
+                        continue;
+                    }
+
+                    string glyph = rows[y][x].ToString();
+                    if (glyph == " " && l > 0)
+                    {
+                        continue;
+                    }
+
+                    if (resolvedTilesMap.TryGetProperty(glyph, out JsonElement tileDef) && tileDef.ValueKind == JsonValueKind.Object)
+                    {
+                        if (l == 0 && tileDef.TryGetProperty("name", out JsonElement nEl) && nEl.ValueKind == JsonValueKind.String)
+                        {
+                            name = nEl.GetString()!;
+                        }
+
+                        foreach (string tag in SystemicDefinitions.ReadTags(tileDef))
+                        {
+                            tags.Add(tag);
+                        }
+                    }
+                }
+            }
+
+            return (name, tags, true);
+        }
+
+        if (area.Json.TryGetProperty("tilemap", out JsonElement tm) && tm.ValueKind == JsonValueKind.Object && tm.TryGetProperty("layers", out JsonElement layers))
+        {
             if (layers.GetArrayLength() == 0)
             {
                 return ("Tile", [], false);

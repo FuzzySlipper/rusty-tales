@@ -1641,7 +1641,45 @@ public static partial class DefinitionReader
         {
             width = 0;
             height = 0;
-            JsonElement layers = tilemap.GetProperty("layers");
+            bool hasLayers = tilemap.TryGetProperty("layers", out JsonElement layers);
+            bool hasLayersFile = tilemap.TryGetProperty("layers_file", out JsonElement layersFileEl);
+            if (hasLayers && hasLayersFile)
+            {
+                Error("tilemap.layers", path, "Give either \"layers\" or \"layers_file\", not both.");
+                return false;
+            }
+
+            if (!hasLayers && !hasLayersFile)
+            {
+                Error("tilemap.layers", path, "A tilemap needs either \"layers\" or \"layers_file\".");
+                return false;
+            }
+
+            if (hasLayersFile)
+            {
+                string relPath = layersFileEl.GetString()!;
+                if (relPath.Split('/').Any(part => part is "" or "." or "..") || relPath.Contains('\\', StringComparison.Ordinal))
+                {
+                    Error("tilemap.layers_file", $"{path}.layers_file", $"'{relPath}' must be a clean relative path with forward slashes.");
+                    return false;
+                }
+
+                if (tilemap.TryGetProperty("size", out JsonElement sizeEl))
+                {
+                    width = sizeEl[0].GetInt32();
+                    height = sizeEl[1].GetInt32();
+                    if (width < 1 || height < 1)
+                    {
+                        Error("tilemap.size", $"{path}.size", "Tilemap size must be positive [width, height].");
+                        return false;
+                    }
+
+                    return true;
+                }
+
+                return false;
+            }
+
             if (layers.GetArrayLength() == 0)
             {
                 Error("tilemap.layers", $"{path}.layers", "A tilemap needs at least one layer of rows.");

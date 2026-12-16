@@ -164,6 +164,9 @@ public static class SceneArtExtensions
 
         public ModuleSource SourceOf(IDefinition definition) => SceneArtExtensions.SourceOf(set, definition);
 
+        public ModuleSource? TrySourceOfModule(string moduleId) =>
+            set.LoadOrder.FirstOrDefault(loaded => loaded.Manifest.Id == moduleId)?.Manifest.Source;
+
         public (int Width, int Height) ImageSizeOf(IDefinition asset) =>
             throw new NotSupportedException("ModuleSetResources does not carry image dimensions.");
 

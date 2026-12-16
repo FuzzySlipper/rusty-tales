@@ -16,6 +16,9 @@ public interface ISceneResources
     /// <summary>The module source that loaded <paramref name="definition"/>.</summary>
     ModuleSource SourceOf(IDefinition definition);
 
+    /// <summary>The module source for loaded module <paramref name="moduleId"/>, or null if not loaded.</summary>
+    ModuleSource? TrySourceOfModule(string moduleId) => null;
+
     /// <summary>Checked pixel dimensions of an image or sheet asset.</summary>
     (int Width, int Height) ImageSizeOf(IDefinition asset);
 

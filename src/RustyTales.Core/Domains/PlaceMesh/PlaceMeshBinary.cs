@@ -18,13 +18,14 @@ public sealed record PlaceMeshBinaryPart(
     int VertexCount,
     int IndexStart,
     int IndexCount,
-    IReadOnlyList<PlaceMeshBinaryGroup> Groups);
+    IReadOnlyList<PlaceMeshBinaryGroup> Groups,
+    bool Solid = true);
 
 /// <summary>
 /// Compact little-endian binary multi-part 3D place mesh (<c>PRMESH02</c>):
 /// 8-byte magic <c>PRMESH02</c>, 4 u32 counts (vertices, indices, parts, groups),
 /// f32 positions (3), normals (3), UVs (2), per-vertex door travel (3), u32 part-relative indices,
-/// part table (i32 door, i32 switch, u32 flags [bit 0: starts hidden], u32 vStart, vCount, iStart, iCount, gStart, gCount),
+/// part table (i32 door, i32 switch, u32 flags [bit 0: starts hidden, bit 1: non-solid], u32 vStart, vCount, iStart, iCount, gStart, gCount),
 /// and group table (u32 material, start, count).
 /// </summary>
 public sealed class PlaceMeshBinary
@@ -180,7 +181,8 @@ public sealed class PlaceMeshBinary
                 row.VCount,
                 row.IStart,
                 row.ICount,
-                partGroups);
+                partGroups,
+                Solid: (row.Flags & 2u) == 0);
         }
 
         return new PlaceMeshBinary(positions, normals, uvs, travel, indices, parts);
@@ -230,7 +232,8 @@ public sealed class PlaceMeshBinary
         {
             WriteU32((uint)(part.Door ?? -1));
             WriteU32((uint)(part.Switch ?? -1));
-            WriteU32(part.StartsHidden ? 1u : 0u);
+            uint flags = (part.StartsHidden ? 1u : 0u) | (part.Solid ? 0u : 2u);
+            WriteU32(flags);
             WriteU32((uint)part.VertexStart);
             WriteU32((uint)part.VertexCount);
             WriteU32((uint)part.IndexStart);
