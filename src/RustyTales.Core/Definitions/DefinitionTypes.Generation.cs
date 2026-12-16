@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using RustyTales.Core.Domains.Tactics;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
@@ -96,6 +97,36 @@ public static partial class DefinitionTypes
             .Where(field => field.Name != "at")
             .Select(field => field.Name == "id" ? field with { Required = false } : field)
             .ToList());
+        ObjectKind areaInteractable = (ObjectKind)WorldInteractionDomain.AreaInteractablesFieldKind.Item;
+        ObjectKind emittedInteractable = new(
+        [
+            .. areaInteractable.Fields
+                .Where(field => field.Name != "pos")
+                .Select(field => field.Name == "id" ? field with { Required = false } : field),
+            new("height", new NumberKind(), false, "Optional height in world units above the cell's floor (default 0.5)."),
+        ]);
+        ObjectKind emittedLight = new(
+        [
+            new("id", new TextKind(), false, "Optional base ID for emitted stationary lights (auto-numbered when more than one is placed)."),
+            new("color", new TextKind(), false, "Light hex color (#rgb or #rrggbb; default #ffddaa)."),
+            new("intensity", new NumberKind(), false, "Light intensity (> 0; default 2.0)."),
+            new("range", new NumberKind(), false, "Light range in world units (> 0; default 10.0)."),
+            new("height", new NumberKind(), false, "Height in world units above the cell's floor (default 0.75)."),
+            new("starts_on", new BooleanKind(), false, "Whether this light starts enabled (default true)."),
+            new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional boolean expression gating when this light is active."),
+        ]);
+        ObjectKind emittedVoxels = new(
+        [
+            new("floor_channel", new TextKind(), false, "Optional numeric canvas channel whose values map to voxel floor heights."),
+            new("ceiling_channel", new TextKind(), false, "Optional numeric canvas channel whose values map to voxel ceiling heights."),
+            new("floor_scale", new NumberKind(), false, "Multiplier turning floor_channel values into voxel units (default 1)."),
+            new("ceiling_scale", new NumberKind(), false, "Multiplier turning ceiling_channel values into voxel units (default 1)."),
+            new("floor_offset", new IntegerKind(), false, "Base voxel offset added to floor_channel * floor_scale (default 0)."),
+            new("ceiling_offset", new IntegerKind(), false, "Base voxel offset added to ceiling_channel * ceiling_scale (defaults to area.voxels.ceiling or resolution)."),
+            new("terrain_profiles", new MapKind(new TextKind(), new TextKind()), false, "Terrain names to single-character profile keys declared in emit.area.voxels.profiles (or \".\")."),
+            new("feature_profiles", new MapKind(new TextKind(), new TextKind()), false, "Feature kinds to single-character profile keys declared in emit.area.voxels.profiles (or \".\")."),
+            new("solid_profile", new TextKind(), false, "Optional single-character profile key for solid terrains (default: auto-synthesized { \"shape\": \"solid\" } profile)."),
+        ]);
 
         return new DefinitionType(
             "generator",
@@ -142,6 +173,9 @@ public static partial class DefinitionTypes
                     new("objects", new MapKind(new TextKind(), emittedObject), false, "Feature names to the area.objects entry emitted at every feature of that kind (IDs auto-numbered deterministically when more than one is placed)."),
                     new("actors", new MapKind(new TextKind(), emittedActor), false, "Feature names to the area.actors entry emitted at every feature of that kind (IDs auto-numbered deterministically when more than one is placed)."),
                     new("mesh_kit_cells", new MapKind(new TextKind(), emittedMeshKitCell), false, "With emit.area.mesh_kit: feature names to area.mesh_kit.cells overrides ({ floor?, ceiling?, overlay?, yaw?, elevation? }), merged cleanly with any explicit area.mesh_kit.cells."),
+                    new("voxels", emittedVoxels, false, "With emit.area.renderer = \"voxels\": maps terrain, features, and numeric floor/ceiling channels into area.voxels.profiles and area.voxels.cells."),
+                    new("interactables", new MapKind(new TextKind(), emittedInteractable), false, "Feature names to area.interactables entries emitted at each feature's 3D world position [x + 0.5, y + 0.5, floor_z + height]."),
+                    new("lights", new MapKind(new TextKind(), emittedLight), false, "Feature names to area.place_mesh.lights entries emitted at each feature's 3D world position [x + 0.5, y + 0.5, floor_z + height]."),
                     new("doors", EmittedDoor, false, "Default area door fields applied to every door edge the generator marks (such as locked, key, open_when, pick, force or event); edge-level door_fields override these."),
                     new("tactics", emittedTactics, false, "Emits a companion tactics definition for the generated area, placing its party body and tactical bodies at named features."),
                 ]), true, "How the finished canvas becomes an area."),

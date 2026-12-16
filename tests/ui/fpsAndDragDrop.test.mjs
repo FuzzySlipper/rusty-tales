@@ -848,7 +848,7 @@ test('#11779 Continuous-3D radar minimap renders party arrow, landmarks, actors,
       screen: 'play',
       skin: { layoutPreset: 'classic' },
       position: { name: 'Emerald Isle', x: 20, y: 20, facing: 'north', continuous: true },
-      map: '',
+      map: '+--+\n|..|\n+--+',
       continuousMap: {
         area: 'enroth:emerald_isle',
         name: 'Emerald Isle',
@@ -857,6 +857,7 @@ test('#11779 Continuous-3D radar minimap renders party arrow, landmarks, actors,
         bounds: { minX: 0, minY: 0, maxX: 64, maxY: 64 },
         landmarks: [
           { id: 'tavern_door', name: 'Emerald Inn', kind: 'door', x: 25, y: 18 },
+          { id: 'shop_door', name: 'Village Shop', kind: 'door', x: 25.4, y: 18.2 },
           { id: 'dock_exit', name: 'Harbor Pier', kind: 'portal', x: 10, y: 30 },
         ],
         actors: [
@@ -876,8 +877,8 @@ test('#11779 Continuous-3D radar minimap renders party arrow, landmarks, actors,
   });
 
   const svg = root.querySelector('.gb-map-svg');
-  assert.ok(svg.querySelector('.gb-radar-party'), 'renders rotating party arrow');
-  assert.equal(svg.querySelectorAll('.gb-radar-landmark').length, 2, 'renders nearby landmarks');
+  assert.ok(svg.querySelector('.gb-radar-party'), 'renders rotating party arrow even when ascii automap is also present');
+  assert.equal(svg.querySelectorAll('.gb-radar-landmark').length, 3, 'renders nearby landmarks');
   assert.ok(svg.querySelector('.gb-radar-actor-friendly'), 'renders friendly actor dot');
   assert.ok(svg.querySelector('.gb-radar-actor-hostile'), 'renders hostile actor dot');
   assert.ok(svg.querySelector('.gb-radar-water'), 'renders terrain water contour cells');
@@ -888,7 +889,8 @@ test('#11779 Continuous-3D radar minimap renders party arrow, landmarks, actors,
   const drawerSvg = root.querySelector('.gb-map-drawer-svg');
   assert.ok(drawerSvg, 'Map drawer opens on M with overview SVG');
   assert.ok(drawerSvg.querySelector('.gb-radar-party'));
-  assert.equal(drawerSvg.querySelectorAll('.gb-radar-landmark').length, 2);
+  assert.equal(drawerSvg.querySelectorAll('.gb-radar-landmark').length, 3, 'all landmark shapes still render');
+  assert.equal(drawerSvg.querySelectorAll('.gb-radar-label').length, 2, 'overlapping landmark label is culled cleanly');
 
   ui.dispose();
 });
@@ -1009,6 +1011,96 @@ test('#11787 & #11788 Widescreen HUD toggles (showControls, showHotbar, showPort
   assert.equal(centerHudEl.hidden, true);
   assert.equal(controlsEl.hidden, false);
   assert.ok(controlsEl.querySelector('[data-panel="rifles:company"]'), 'center_hud falls back to controls dock in classic layout');
+
+  ui.dispose();
+});
+
+test('#11816 FPS hold-and-release primary action dispatches act on mousedown/Control and release on mouseup/keyup/pointerlock-loss/blur', async () => {
+  const { root, doc, win } = createDomShim();
+  const { mountProductUi } = await import('../../src/ui/main.js');
+  const payloads = [];
+  let publish = null;
+
+  const ui = mountProductUi(root, {
+    projection: { subscribe: (fn) => { publish = fn; return () => {}; } },
+    intents: { claim: (_intent, payload) => payloads.push(payload.data) },
+    viewport: { anchor: () => () => {} },
+    ui: { setCursorMode: () => {}, setScale: () => {} },
+  });
+
+  const makeView = (holdWindup) => ({
+    screen: 'play',
+    skin: { layoutPreset: 'fps_bar' },
+    position: { name: 'Delve', x: 1, y: 1, facing: 'north', continuous: true },
+    clock: { mode: 'real_time', paused: false },
+    camera: {
+      controls: 'fps',
+      primaryAction: 'draw_bow',
+      primaryActionHoldWindup: holdWindup,
+      holdingWindup: false,
+      actionCharge: 0,
+      yaw: 0,
+      pitch: 0,
+    },
+    party: [{ name: 'Delver', tracks: [{ id: 'hp', name: 'HP', current: 20, max: 20, vital: true }] }],
+  });
+
+  publish({ value: makeView(true) });
+  const viewSurface = root.querySelector('.gb-view-surface');
+
+  // Acquire pointer lock first (first click requests lock).
+  doc.pointerLockElement = viewSurface;
+  doc.dispatch('pointerlockchange');
+  payloads.length = 0;
+
+  // 1. LMB mousedown starts draw_bow, mouseup releases it.
+  viewSurface.dispatchEvent({ type: 'mousedown', button: 0, clientX: 200, clientY: 150 });
+  win.dispatch('mouseup', { button: 0 });
+  assert.deepEqual(
+    payloads.filter((p) => p.action === 'play').map((p) => p.command),
+    ['act draw_bow', 'release'],
+  );
+
+  // 2. ControlLeft keydown starts draw_bow, keyup releases it (auto-repeat ignored).
+  payloads.length = 0;
+  win.dispatch('keydown', { code: 'ControlLeft', repeat: false });
+  win.dispatch('keydown', { code: 'ControlLeft', repeat: true });
+  win.dispatch('keyup', { code: 'ControlLeft' });
+  assert.deepEqual(
+    payloads.filter((p) => p.action === 'play').map((p) => p.command),
+    ['act draw_bow', 'release'],
+  );
+
+  // 3. Losing pointer lock while holding LMB releases windup cleanly.
+  payloads.length = 0;
+  viewSurface.dispatchEvent({ type: 'mousedown', button: 0, clientX: 200, clientY: 150 });
+  doc.pointerLockElement = null;
+  doc.dispatch('pointerlockchange');
+  assert.deepEqual(
+    payloads.filter((p) => p.action === 'play').map((p) => p.command),
+    ['act draw_bow', 'release'],
+  );
+
+  // 4. Window blur while holding Control releases windup cleanly.
+  payloads.length = 0;
+  win.dispatch('keydown', { code: 'ControlRight', repeat: false });
+  win.dispatch('blur');
+  assert.deepEqual(
+    payloads.filter((p) => p.action === 'play').map((p) => p.command),
+    ['act draw_bow', 'release'],
+  );
+
+  // 5. Non-hold_windup primary action fires on mousedown and does NOT send release on mouseup.
+  publish({ value: makeView(false) });
+  doc.pointerLockElement = viewSurface;
+  doc.dispatch('pointerlockchange');
+  payloads.length = 0;
+  viewSurface.dispatchEvent({ type: 'mousedown', button: 0, clientX: 200, clientY: 150 });
+  win.dispatch('mouseup', { button: 0 });
+  assert.deepEqual(
+    payloads.filter((p) => p.action === 'play').map((p) => p.command),
+    ['act draw_bow'],
+  );
 
   ui.dispose();
 });

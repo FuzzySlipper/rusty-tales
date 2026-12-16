@@ -180,17 +180,20 @@ public sealed class PartyStatus(CampaignRunner runner)
     /// Checks whether non-combat damage (stimulus tick, trap, hazard, spell) has left the entire active party
     /// defeated, and if so runs the standard <see cref="Defeat"/> pipeline (party.defeat hook, wipe policy, or end).
     /// </summary>
-    internal void CheckNonCombatPartyDefeat(DiceRoller dice, List<PlayFact> facts)
+    internal bool CheckNonCombatPartyDefeat(DiceRoller dice, List<PlayFact> facts)
     {
         if (State.Ended || State.PendingCombat is not null || State.Party.Count == 0)
         {
-            return;
+            return false;
         }
 
         if (State.Party.All(member => DefeatedRule.Holds(Rules, member)))
         {
             Defeat(dice, facts);
+            return true;
         }
+
+        return false;
     }
 
     internal bool NeedsEmptyPartyWipeFallback() =>

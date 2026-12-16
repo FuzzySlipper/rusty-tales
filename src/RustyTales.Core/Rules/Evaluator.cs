@@ -140,14 +140,14 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             }
 
             decimal total = value.Number;
-            foreach (Definition source in creature.ModifierSources())
+            foreach ((Definition source, Characters.ItemCopy? itemCopy) in creature.ModifierEntries())
             {
                 foreach (Modifier modifier in rules.ModifiersOf(source))
                 {
                     if (modifier.Stat == name)
                     {
                         _trail.Add($"modifier at {source.QualifiedId} {modifier.Path} ({source.File})");
-                        total = Add(total, Evaluate(modifier.Value!, ModifierScope(creature, source)).Number, 1);
+                        total = Add(total, Evaluate(modifier.Value!, ModifierScope(creature, source, itemCopy)).Number, 1);
                         _trail.RemoveAt(_trail.Count - 1);
                     }
                 }
@@ -188,15 +188,15 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             ? Evaluate(bonusExpression!, checkScope).Number
             : 0;
         decimal modifier = extra;
-        foreach (Definition source in self.ModifierSources())
+        foreach ((Definition source, Characters.ItemCopy? itemCopy) in self.ModifierEntries())
         {
             foreach (Modifier entry in rules.ModifiersOf(source))
             {
                 // A modifier with "against" applies only when its target matches.
                 if (entry.Check == check
-                    && (entry.Against is null || (target is not null && Evaluate(entry.Against, ModifierScope(self, source) with { Target = target }).Boolean)))
+                    && (entry.Against is null || (target is not null && Evaluate(entry.Against, ModifierScope(self, source, itemCopy) with { Target = target }).Boolean)))
                 {
-                    modifier = Add(modifier, Evaluate(entry.Value!, ModifierScope(self, source)).Number, 1);
+                    modifier = Add(modifier, Evaluate(entry.Value!, ModifierScope(self, source, itemCopy)).Number, 1);
                 }
             }
         }
@@ -236,12 +236,12 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
     /// level in the source when that is a class, and the source's values when
     /// that is a condition.
     /// </summary>
-    private static Scope ModifierScope(Creature creature, Definition source)
+    private static Scope ModifierScope(Creature creature, Definition source, Characters.ItemCopy? item = null)
     {
         bool isClass = source.Type == DefinitionTypes.Class;
         int? classLevel = isClass ? creature.ClassLevels[source] : null;
         IReadOnlyDictionary<string, decimal>? values = source.Type == DefinitionTypes.Condition ? ConditionValuesOf(creature, source) : null;
-        return new Scope(creature, null, ClassLevel: classLevel, ConditionValues: values, Class: isClass ? source : null);
+        return new Scope(creature, null, ClassLevel: classLevel, ConditionValues: values, Class: isClass ? source : null, Item: item);
     }
 
     /// <summary>A condition's values for a creature that has it: the values it was applied with, over the condition's defaults.</summary>
@@ -343,11 +343,11 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
     private decimal TrackModifiers(Creature creature, Definition track)
     {
         decimal total = 0;
-        foreach (Definition source in creature.ModifierSources())
+        foreach ((Definition source, Characters.ItemCopy? itemCopy) in creature.ModifierEntries())
         {
             foreach (Modifier modifier in rules.ModifiersOf(source).Where(modifier => modifier.Track == track))
             {
-                total = Add(total, Evaluate(modifier.Value!, ModifierScope(creature, source)).Number, 1);
+                total = Add(total, Evaluate(modifier.Value!, ModifierScope(creature, source, itemCopy)).Number, 1);
             }
         }
 
@@ -368,7 +368,7 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             return Math.Max(0, amount);
         }
 
-        (decimal adjusted, bool hasMultiplier) = ComputeDamageTypeAdjustment(defender, attacker, defender.ModifierSources(), damageType, amount);
+        (decimal adjusted, bool hasMultiplier) = ComputeDamageTypeAdjustment(defender, attacker, defender.ModifierEntries(), damageType, amount);
         if (hasMultiplier)
         {
             adjusted = decimal.Floor(adjusted);
@@ -397,14 +397,14 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             return Math.Max(0, amount);
         }
 
-        (decimal adjusted, _) = ComputeDamageTypeAdjustment(creature, attacker, sources, stimulusType, amount, conditionValuesLookup);
+        (decimal adjusted, _) = ComputeDamageTypeAdjustment(creature, attacker, sources.Select(s => (s, (Characters.ItemCopy?)null)), stimulusType, amount, conditionValuesLookup);
         return Math.Max(0, adjusted);
     }
 
     private (decimal Adjusted, bool HasMultiplier) ComputeDamageTypeAdjustment(
         Creature? defender,
         Creature? attacker,
-        IEnumerable<Definition> sources,
+        IEnumerable<(Definition Source, Characters.ItemCopy? Item)> sources,
         string damageType,
         decimal amount,
         Func<Definition, IReadOnlyDictionary<string, decimal>?>? conditionValuesLookup = null)
@@ -412,7 +412,7 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
         decimal flat = 0;
         decimal factor = 1;
         bool hasMultiplier = false;
-        foreach (Definition source in sources)
+        foreach ((Definition source, Characters.ItemCopy? itemCopy) in sources)
         {
             foreach (Modifier modifier in rules.ModifiersOf(source))
             {
@@ -423,7 +423,7 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 }
 
                 Scope scope = defender is not null
-                    ? ModifierScope(defender, source)
+                    ? ModifierScope(defender, source, itemCopy)
                     : new Scope(null, null, ConditionValues: conditionValuesLookup?.Invoke(source));
                 if (modifier.Against is not null
                     && (attacker is null || !Evaluate(modifier.Against, scope with { Target = attacker }).Boolean))
@@ -492,7 +492,7 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             }
         }
 
-        foreach (Definition source in defender.ModifierSources())
+        foreach ((Definition source, Characters.ItemCopy? itemCopy) in defender.ModifierEntries())
         {
             foreach (Modifier modifier in rules.ModifiersOf(source))
             {
@@ -500,7 +500,7 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                     && (string.Equals(targetLoc, locationId, StringComparison.Ordinal) || targetLoc == "all")
                     && modifier.Value is not null)
                 {
-                    total = Add(total, Evaluate(modifier.Value, ModifierScope(defender, source)).Number, 1);
+                    total = Add(total, Evaluate(modifier.Value, ModifierScope(defender, source, itemCopy)).Number, 1);
                 }
             }
         }
@@ -856,6 +856,7 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 return path.Name switch
                 {
                     "id" => Value.Of(item.Id),
+                    "name" => Value.Of(item.Name),
                     "kind" => Value.Of(item.Json.GetProperty("kind").GetString()!),
                     "owner" => Value.Of(copy.Owner ?? "none"),
                     "weight" => Value.Of(item.Json.GetProperty("weight").GetDecimal()),
@@ -928,6 +929,11 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             switch (binary.Operator)
             {
                 case "+":
+                    if (left.Type == ExprType.Text && right.Type == ExprType.Text)
+                    {
+                        return Value.Of(left.Text + right.Text);
+                    }
+
                     return Value.Of(Add(left.Number, right.Number, binary.Column));
                 case "-":
                     return Value.Of(Arithmetic(() => left.Number - right.Number, binary.Column));

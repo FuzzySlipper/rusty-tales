@@ -19,7 +19,7 @@ public sealed class SceneOperations(CampaignRunner runner)
 
     private RuleSet Rules => runner.Rules;
 
-    internal void Apply(
+    internal bool Apply(
         Definition owner,
         string operationsPath,
         JsonElement operations,
@@ -45,7 +45,7 @@ public sealed class SceneOperations(CampaignRunner runner)
         Character selfCharacter = casterCharacter ?? character;
         int selfMember = casterMember ?? member;
         Evaluator evaluator = new(Rules, dice);
-        ApplySceneOperationList(
+        bool damagedNonCombat = ApplySceneOperationList(
             owner,
             operationsPath,
             operations,
@@ -71,6 +71,8 @@ public sealed class SceneOperations(CampaignRunner runner)
         {
             Sync(casterCharacter!, self);
         }
+
+        return damagedNonCombat && runner.PartyStatus.CheckNonCombatPartyDefeat(dice, facts);
     }
 
     /// <summary>
@@ -119,6 +121,7 @@ public sealed class SceneOperations(CampaignRunner runner)
 
         HeldItem? heldWeapon = weapon is null ? null : new HeldItem(() => weapon, _ => { }, weapon);
         CheckResult? checkResult = null;
+        bool damagedNonCombat = false;
         if (combatAction.Json.TryGetProperty("check", out _))
         {
             Definition checkDef = Rules.Reference(combatAction, "$.check");
@@ -143,7 +146,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                         : null;
                 if (chosenTier is not null)
                 {
-                    ApplySceneOperationList(
+                    damagedNonCombat |= ApplySceneOperationList(
                         combatAction,
                         $"$.outcomes.{chosenTier}",
                         tierOps,
@@ -170,7 +173,7 @@ public sealed class SceneOperations(CampaignRunner runner)
 
         if (combatAction.Json.TryGetProperty("always", out JsonElement alwaysOps))
         {
-            ApplySceneOperationList(
+            damagedNonCombat |= ApplySceneOperationList(
                 combatAction,
                 "$.always",
                 alwaysOps,
@@ -202,9 +205,14 @@ public sealed class SceneOperations(CampaignRunner runner)
         {
             Sync(attackerChar, attacker);
         }
+
+        if (damagedNonCombat)
+        {
+            runner.PartyStatus.CheckNonCombatPartyDefeat(dice, facts);
+        }
     }
 
-    private void ApplySceneOperationList(
+    private bool ApplySceneOperationList(
         Definition owner,
         string operationsPath,
         JsonElement operations,
@@ -238,6 +246,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                 : (character, member, creature);
         }
 
+        bool damagedNonCombat = false;
         for (int index = 0; index < operations.GetArrayLength(); index++)
         {
             JsonElement operation = operations[index];
@@ -298,7 +307,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                         && Domains.Tactics.TacticsArea.Find(Rules, State.Area.QualifiedId) is null)
                     {
                         Sync(affectedCharacter, affectedCreature);
-                        runner.PartyStatus.CheckNonCombatPartyDefeat(dice, facts);
+                        damagedNonCombat = true;
                     }
 
                     break;
@@ -428,8 +437,10 @@ public sealed class SceneOperations(CampaignRunner runner)
                     string? ownerStamp = operation.TryGetProperty("owner", out JsonElement ownEl) && ownEl.ValueKind == JsonValueKind.String
                         ? ownEl.GetString()
                         : null;
+                    bool hasStateOverrides = operation.TryGetProperty("state", out JsonElement stateMap) && stateMap.ValueKind == JsonValueKind.Object;
                     Character? recipient = ResolveRecipient(operation).AffectedCharacter ?? State.Party.FirstOrDefault();
                     Pack targetPack = runner.Packs.Shared || recipient is null ? State.Inventory : recipient.Pack;
+                    ItemCopy? lastCopy = null;
                     for (int n = 0; n < count; n++)
                     {
                         ItemCopy copy = ItemCopy.Default(itemDef);
@@ -438,12 +449,27 @@ public sealed class SceneOperations(CampaignRunner runner)
                             copy = copy.WithOwner(string.Equals(ownerStamp, "none", StringComparison.OrdinalIgnoreCase) ? null : ownerStamp);
                         }
 
+                        if (hasStateOverrides)
+                        {
+                            Scope stateScope = CurrentScope();
+                            foreach (JsonProperty prop in stateMap.EnumerateObject())
+                            {
+                                Kernel.Expressions.Value val = CampaignRunner.Located(owner, $"{path}.state.{prop.Name}", () =>
+                                    evaluator.Evaluate(Rules.Expression(owner, $"{path}.state.{prop.Name}"), stateScope));
+                                if (copy.Carries(prop.Name))
+                                {
+                                    copy = copy.With(prop.Name, val);
+                                }
+                            }
+                        }
+
                         targetPack.Add(copy);
+                        lastCopy = copy;
                     }
 
                     if (count > 0)
                     {
-                        facts.Add(new TextFact($"Received {count}x {itemDef.Name}."));
+                        facts.Add(new TextFact($"Received {count}x {lastCopy?.DisplayName ?? itemDef.Name}."));
                     }
 
                     break;
@@ -1123,18 +1149,22 @@ public sealed class SceneOperations(CampaignRunner runner)
                 }
                 case "set_item_state":
                 {
-                    if (item?.Copy is not ItemCopy held)
+                    (Character? affectedCharacter, _, Creature affectedCreature) = ResolveRecipient(operation);
+                    HeldItem? targetHeld = TryResolveTargetedItem(runner, owner, operation, path, affectedCharacter ?? selfCharacter, affectedCreature) ?? item;
+                    if (targetHeld?.Copy is not ItemCopy held)
                     {
                         break;
                     }
 
                     string key = operation.GetProperty("state").GetString()!;
+                    Scope itemScope = CurrentScope() with { Item = held };
                     Kernel.Expressions.Value value = CampaignRunner.Located(owner, $"{path}.value", () => evaluator.Evaluate(
-                        Rules.Expression(owner, $"{path}.value"), CurrentScope()));
+                        Rules.Expression(owner, $"{path}.value"), itemScope));
                     if (held.Carries(key) && held.State[key] != value)
                     {
-                        item.Set(held.With(key, value));
-                        facts.Add(new ItemStateFact(selfCharacter?.Name ?? self.Label, held.DisplayName, key, value)
+                        ItemCopy updated = held.With(key, value);
+                        targetHeld.Set(updated);
+                        facts.Add(new ItemStateFact((affectedCharacter ?? selfCharacter)?.Name ?? affectedCreature.Label, updated.DisplayName, key, value)
                         {
                             Rolls = dice.Rolls.Skip(before).ToList(),
                         });
@@ -1197,7 +1227,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                     string branch = holds ? "then" : "else";
                     if (operation.TryGetProperty(branch, out JsonElement branchOps))
                     {
-                        ApplySceneOperationList(
+                        damagedNonCombat |= ApplySceneOperationList(
                             owner,
                             $"{path}.{branch}",
                             branchOps,
@@ -1250,7 +1280,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                                 : null;
                         if (chosenTier is not null)
                         {
-                            ApplySceneOperationList(
+                            damagedNonCombat |= ApplySceneOperationList(
                                 owner,
                                 $"{path}.outcomes.{chosenTier}",
                                 tierOps,
@@ -1279,6 +1309,121 @@ public sealed class SceneOperations(CampaignRunner runner)
                 }
             }
         }
+
+        return damagedNonCombat;
+    }
+
+    /// <summary>
+    /// Resolves an explicit item target on <c>set_item_state</c> / <c>enchant_item</c>
+    /// via <c>slot</c> (equipped slot ID or item <c>kind</c>), <c>pack_index</c> (0-based
+    /// pack index), or <c>item</c> (first equipped or carried copy of that item definition).
+    /// </summary>
+    internal static HeldItem? TryResolveTargetedItem(
+        CampaignRunner runner,
+        Definition owner,
+        JsonElement operation,
+        string path,
+        Character? recipient,
+        Creature? recipientCreature)
+    {
+        RuleSet rules = runner.Rules;
+        Character? who = recipient ?? runner.State.Party.FirstOrDefault();
+
+        if (operation.TryGetProperty("slot", out JsonElement slotEl) && slotEl.ValueKind == JsonValueKind.String && who is not null)
+        {
+            string slotQuery = slotEl.GetString()!.Trim();
+            int eqIndex = -1;
+            if (rules.Find(DefinitionTypes.Slot, slotQuery, out _) is Definition slotDef)
+            {
+                eqIndex = EquipmentSlots.IndexAt(rules, who.Equipment, slotDef, 0);
+            }
+
+            if (eqIndex < 0)
+            {
+                for (int i = 0; i < who.Equipment.Count; i++)
+                {
+                    Definition eqItem = who.Equipment[i];
+                    if (string.Equals(eqItem.Json.GetProperty("kind").GetString(), slotQuery, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(eqItem.Id, slotQuery, StringComparison.OrdinalIgnoreCase))
+                    {
+                        eqIndex = i;
+                        break;
+                    }
+                }
+            }
+
+            if (eqIndex >= 0 && eqIndex < who.Equipment.Count)
+            {
+                return MakeEquippedHeld(who, recipientCreature, eqIndex);
+            }
+
+            return null;
+        }
+
+        if (operation.TryGetProperty("pack_index", out JsonElement idxEl) && idxEl.ValueKind == JsonValueKind.Number)
+        {
+            int packIndex = idxEl.GetInt32();
+            Pack pack = runner.Packs.Shared || who is null ? runner.State.Inventory : who.Pack;
+            if (packIndex >= 0 && packIndex < pack.Count)
+            {
+                return MakePackHeld(pack, packIndex);
+            }
+
+            return null;
+        }
+
+        if (operation.TryGetProperty("item", out _))
+        {
+            Definition itemDef = rules.Reference(owner, $"{path}.item");
+            if (who is not null)
+            {
+                for (int i = 0; i < who.Equipment.Count; i++)
+                {
+                    if (who.Equipment[i] == itemDef)
+                    {
+                        return MakeEquippedHeld(who, recipientCreature, i);
+                    }
+                }
+            }
+
+            Pack pack = runner.Packs.Shared || who is null ? runner.State.Inventory : who.Pack;
+            for (int i = 0; i < pack.Count; i++)
+            {
+                if (pack[i] == itemDef)
+                {
+                    return MakePackHeld(pack, i);
+                }
+            }
+
+            return null;
+        }
+
+        return null;
+    }
+
+    private static HeldItem MakeEquippedHeld(Character character, Creature? creature, int index)
+    {
+        ItemCopy initial = character.Equipment.CopyAt(index);
+        return new HeldItem(
+            () => index < character.Equipment.Count ? character.Equipment.CopyAt(index) : null,
+            changed =>
+            {
+                character.Equipment.SetCopy(index, changed);
+                if (creature is not null && index < creature.Equipment.Count)
+                {
+                    creature.Equipment.SetCopy(index, changed);
+                }
+            },
+            initial);
+    }
+
+    private static HeldItem MakePackHeld(Pack pack, int index)
+    {
+        ItemCopy initial = pack.CopyAt(index)!;
+        return new HeldItem(
+            () => index < pack.CopyCells.Count ? pack.CopyAt(index) : null,
+            changed => pack.Put(index, changed),
+            initial);
     }
 
     private Definition DefaultCombatTrack()

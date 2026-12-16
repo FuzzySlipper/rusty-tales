@@ -224,9 +224,10 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             commandedVertical = vertical > 0 && pose.Z >= config.Flight!.Ceiling ? 0 : vertical;
         }
 
-        // Surface multipliers from current surface (honest order: resolved surface governs the following step).
+        // Surface multipliers from current surface + optional held-windup speed scale.
         ContinuousSurfaceRule? currentSurface = config.ClassifySurface(pose.X, pose.Y, pose.Z, pose.SurfaceId);
-        double speedScale = (currentSurface?.SpeedScale ?? 1.0) * Math.Max(0.1, speedMultiplier);
+        double holdScale = Tactics.TacticsDomain.ActiveHoldMoveSpeedScale(runner);
+        double speedScale = (currentSurface?.SpeedScale ?? 1.0) * Math.Max(0.1, speedMultiplier) * holdScale;
         double surfaceJumpScale = currentSurface?.JumpScale ?? 1.0;
         double jumpScale = surfaceJumpScale * (pose.PendingLeapScale ?? 1.0);
         bool wantJump = !commandedFlight && (jumpPressed || pose.PendingLeapScale is not null);
@@ -1217,7 +1218,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
 
         ContinuousAreaConfig config = runner.Continuous.ConfigOf(runner.State.Area);
         ContinuousPoseState pose = StateOf(runner.State.Domains);
-        double speed = Math.Max(0.5, forward != 0 ? config.WalkSpeed : config.StrafeSpeed);
+        double holdScale = Tactics.TacticsDomain.ActiveHoldMoveSpeedScale(runner);
+        double speed = Math.Max(0.25, (forward != 0 ? config.WalkSpeed : config.StrafeSpeed) * holdScale);
         double totalSeconds = Math.Clamp(stride / speed, 0.05, 4.0);
         int stepMs = Math.Max(10, runner.State.Clock.StepMs);
         double stepSeconds = stepMs / 1000.0;

@@ -298,7 +298,10 @@ public sealed record BodyPlacement(
 /// <summary>The tactics an area declares, read: its bodies and where they start.</summary>
 public sealed class TacticsArea
 {
+    private readonly IDefinitionLookup _definitions;
+
     private TacticsArea(
+        IDefinitionLookup definitions,
         IDefinition definition,
         IDefinition area,
         IReadOnlyList<BodyPlacement> placements,
@@ -309,6 +312,7 @@ public sealed class TacticsArea
         int turnMovementMs,
         IReadOnlyList<EncounterSpawner> spawners)
     {
+        _definitions = definitions;
         Definition = definition;
         Area = area;
         Placements = placements;
@@ -389,7 +393,7 @@ public sealed class TacticsArea
         return string.Equals(faction, "neutral", StringComparison.Ordinal) ? "neutral" : "hostile";
     }
 
-    /// <summary>Resolves either an authored placement or a deterministically spawned placement for <paramref name="bodyId"/>.</summary>
+    /// <summary>Resolves an authored, spawner-rolled, or runtime <c>spawn_body</c> placement for <paramref name="bodyId"/>.</summary>
     public BodyPlacement? ResolvePlacement(string bodyId, TacticsState? state)
     {
         if (Placement(bodyId) is BodyPlacement authored)
@@ -397,7 +401,18 @@ public sealed class TacticsArea
             return authored;
         }
 
-        if (state is null || !state.Respawn.TryGetValue(Area.QualifiedId, out AreaRespawnState? areaRespawn)
+        if (state is null)
+        {
+            return null;
+        }
+
+        if (state.DynamicBodies.TryGetValue(Area.QualifiedId, out SortedDictionary<string, DynamicBodyRecord>? areaDyn)
+            && areaDyn.TryGetValue(bodyId, out DynamicBodyRecord? dyn))
+        {
+            return BuildDynamicPlacement(bodyId, dyn);
+        }
+
+        if (!state.Respawn.TryGetValue(Area.QualifiedId, out AreaRespawnState? areaRespawn)
             || !areaRespawn.Spawned.TryGetValue(bodyId, out SpawnedBodyRecord? rec))
         {
             return null;
@@ -410,6 +425,61 @@ public sealed class TacticsArea
         }
 
         return BuildSpawnPlacement(bodyId, spawner, new SpatialVec3(rec.X, rec.Y, rec.Z), rec.Yaw);
+    }
+
+    private BodyPlacement? BuildDynamicPlacement(string id, DynamicBodyRecord dyn)
+    {
+        if (_definitions.Find(TacticsTypes.Body.Name, dyn.BodyId) is not IDefinition body)
+        {
+            return null;
+        }
+
+        int stepMs = body.Json.GetProperty("step_ms").GetInt32();
+        List<MemberPlacement> members = [];
+        for (int i = 0; i < dyn.MonsterIds.Count; i++)
+        {
+            if (_definitions.Find("monster", dyn.MonsterIds[i]) is IDefinition monster)
+            {
+                string baseName = monster.Json.TryGetProperty("name", out JsonElement mn) ? mn.GetString()! : monster.Id;
+                string mName = dyn.MonsterIds.Count == 1 ? baseName : $"{baseName} {i + 1}";
+                members.Add(new MemberPlacement($"{id}.{i + 1}", mName, monster));
+            }
+        }
+
+        IDefinition? behavior = dyn.BehaviorId is not null ? _definitions.Find(TacticsBehaviors.Type.Name, dyn.BehaviorId) : null;
+        IDefinition? onDefeat = dyn.OnDefeatId is not null ? _definitions.Find("event", dyn.OnDefeatId) : null;
+        SpatialVec3? worldPos = dyn.HasContinuousPos ? new SpatialVec3(dyn.X, dyn.Y, dyn.Z) : null;
+        return new BodyPlacement(
+            id,
+            dyn.Name,
+            body,
+            body.Json.TryGetProperty("size", out JsonElement size) ? size.GetInt32() : 1,
+            dyn.Faction,
+            stepMs,
+            body.Json.TryGetProperty("turn_ms", out JsonElement turn) ? turn.GetInt32() : stepMs / 2,
+            body.Json.TryGetProperty("dodge_ms", out JsonElement dodge) ? dodge.GetInt32() : null,
+            Party: false,
+            Player: false,
+            At: ((int)Math.Floor(dyn.X), (int)Math.Floor(dyn.Y)),
+            Facing: dyn.Facing,
+            Route: [],
+            Behavior: behavior,
+            Members: members,
+            OnDefeat: onDefeat,
+            Formation: null,
+            Pos: worldPos,
+            Yaw: dyn.HasContinuousPos ? dyn.Yaw : null,
+            MoveSpeed: body.Json.TryGetProperty("move_speed", out JsonElement msEl) ? msEl.GetDouble() : 0,
+            Flying: body.Json.TryGetProperty("flying", out JsonElement flyEl) && flyEl.GetBoolean(),
+            Radius: body.Json.TryGetProperty("radius", out JsonElement radEl) ? radEl.GetDouble() : 0.5,
+            Height: body.Json.TryGetProperty("height", out JsonElement hEl) ? hEl.GetDouble() : 1.8,
+            CorpseTtlMs: dyn.CorpseTtlMs ?? (body.Json.TryGetProperty("corpse_ttl_ms", out JsonElement cEl) ? cEl.GetInt32() : null),
+            AggroRadius: body.Json.TryGetProperty("aggro_radius", out JsonElement agEl) ? agEl.GetDouble() : 0,
+            Waypoints: [],
+            InteractEvent: null,
+            InteractLabel: null,
+            InteractReach: 2.5,
+            Corpse: dyn.Corpse);
     }
 
     internal static BodyPlacement BuildSpawnPlacement(string id, EncounterSpawner spawner, SpatialVec3 pos, double yaw)
@@ -612,7 +682,7 @@ public sealed class TacticsArea
             }
         }
 
-        return new TacticsArea(tactics, area, placements, factions, provocationRadius, corpseTtlMs, respawnDays, turnMovementMs, spawners);
+        return new TacticsArea(definitions, tactics, area, placements, factions, provocationRadius, corpseTtlMs, respawnDays, turnMovementMs, spawners);
     }
 
     private static List<SpatialVec3> ReadWaypoints(JsonElement owner)

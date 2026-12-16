@@ -178,7 +178,7 @@ public sealed partial class CombatRunner
 
     private void BeginActionContinuation(Combatant actor, UseOption use, Combatant target)
     {
-        Scope scope = new(actor.Creature, target.Creature, use.Parameters);
+        Scope scope = new(actor.Creature, target.Creature, use.Parameters, Item: use.ItemCopy);
         ActionContinuation? previous = _actionContinuation;
         _actionContinuation = new ActionContinuation(
             actor,
@@ -212,7 +212,7 @@ public sealed partial class CombatRunner
             actor,
             use,
             target,
-            new Scope(actor.Creature, target.Creature, use.Parameters),
+            new Scope(actor.Creature, target.Creature, use.Parameters, Item: use.ItemCopy),
             targets,
             index,
             alreadyPaid);
@@ -888,7 +888,7 @@ public sealed partial class CombatRunner
                 frame.Actor == actor
                 && frame.Target == target
                 && frame.UseId == UseId(actor, use))?.Scope
-            ?? new Scope(actor.Creature, target.Creature, use.Parameters);
+            ?? new Scope(actor.Creature, target.Creature, use.Parameters, Item: use.ItemCopy);
         return new ActionContinuation(
             actor,
             use,

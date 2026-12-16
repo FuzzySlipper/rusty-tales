@@ -80,11 +80,399 @@ public static class GenEmitter
             }
         }
 
+        ApplyEmittedVoxels(emit, canvas, area);
         ApplyEmittedObjects(emit, canvas, area);
         ApplyEmittedActors(emit, canvas, area);
+        ApplyEmittedInteractables(emit, canvas, area);
+        ApplyEmittedLights(emit, canvas, area);
         ApplyMeshKitCells(emit, canvas, area);
         area["entries"] = Entries(generator, emit, canvas, view);
         return area;
+    }
+
+    private const string VoxelGlyphAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#!@$%^&*-_+=~?";
+
+    private static void ApplyEmittedVoxels(JsonElement emit, GenCanvas canvas, JsonObject area)
+    {
+        if (area["voxels"] is not JsonObject voxelsObj)
+        {
+            return;
+        }
+
+        bool hasEmitVoxels = emit.TryGetProperty("voxels", out JsonElement emitVoxels) && emitVoxels.ValueKind == JsonValueKind.Object;
+        bool isVoxelRenderer = string.Equals(area["renderer"]?.GetValue<string>(), "voxels", StringComparison.Ordinal);
+        if (!hasEmitVoxels && (!isVoxelRenderer || voxelsObj["cells"] is not null))
+        {
+            return;
+        }
+
+        int resolution = voxelsObj["resolution"]?.GetValue<int>() ?? 8;
+        int areaCeiling = voxelsObj["ceiling"]?.GetValue<int>() ?? resolution;
+
+        JsonObject profiles = voxelsObj["profiles"] as JsonObject ?? new JsonObject();
+        HashSet<char> usedGlyphs = ['.'];
+        foreach ((string key, JsonNode? _) in profiles)
+        {
+            if (key.Length == 1)
+            {
+                usedGlyphs.Add(key[0]);
+            }
+        }
+
+        char AllocGlyph()
+        {
+            foreach (char c in VoxelGlyphAlphabet)
+            {
+                if (usedGlyphs.Add(c))
+                {
+                    return c;
+                }
+            }
+
+            throw new InvalidOperationException("Exhausted available single-character voxel profile glyphs during generation.");
+        }
+
+        Dictionary<string, char> terrainProfiles = new(StringComparer.Ordinal);
+        Dictionary<string, char> featureProfiles = new(StringComparer.Ordinal);
+        char? explicitSolid = null;
+        string? floorChannel = null;
+        string? ceilingChannel = null;
+        double floorScale = 1.0;
+        double ceilingScale = 1.0;
+        int floorOffset = 0;
+        int ceilingOffset = areaCeiling;
+
+        if (hasEmitVoxels)
+        {
+            if (emitVoxels.TryGetProperty("terrain_profiles", out JsonElement tpEl))
+            {
+                foreach (JsonProperty p in tpEl.EnumerateObject())
+                {
+                    string v = p.Value.GetString()!;
+                    if (v.Length == 1)
+                    {
+                        terrainProfiles[p.Name] = v[0];
+                    }
+                }
+            }
+
+            if (emitVoxels.TryGetProperty("feature_profiles", out JsonElement fpEl))
+            {
+                foreach (JsonProperty p in fpEl.EnumerateObject())
+                {
+                    string v = p.Value.GetString()!;
+                    if (v.Length == 1)
+                    {
+                        featureProfiles[p.Name] = v[0];
+                    }
+                }
+            }
+
+            if (emitVoxels.TryGetProperty("solid_profile", out JsonElement spEl) && spEl.GetString() is { Length: 1 } spStr)
+            {
+                explicitSolid = spStr[0];
+            }
+
+            if (emitVoxels.TryGetProperty("floor_channel", out JsonElement fcEl))
+            {
+                floorChannel = fcEl.GetString();
+            }
+
+            if (emitVoxels.TryGetProperty("ceiling_channel", out JsonElement ccEl))
+            {
+                ceilingChannel = ccEl.GetString();
+            }
+
+            if (emitVoxels.TryGetProperty("floor_scale", out JsonElement fsEl))
+            {
+                floorScale = fsEl.GetDouble();
+            }
+
+            if (emitVoxels.TryGetProperty("ceiling_scale", out JsonElement csEl))
+            {
+                ceilingScale = csEl.GetDouble();
+            }
+
+            if (emitVoxels.TryGetProperty("floor_offset", out JsonElement foEl))
+            {
+                floorOffset = foEl.GetInt32();
+            }
+
+            if (emitVoxels.TryGetProperty("ceiling_offset", out JsonElement coEl))
+            {
+                ceilingOffset = coEl.GetInt32();
+            }
+        }
+
+        Dictionary<(int X, int Y), char> featureAtCell = [];
+        if (featureProfiles.Count > 0)
+        {
+            foreach (GenFeature f in canvas.Features)
+            {
+                if (featureProfiles.TryGetValue(f.Kind, out char g) && !featureAtCell.ContainsKey((f.X, f.Y)))
+                {
+                    featureAtCell[(f.X, f.Y)] = g;
+                }
+            }
+        }
+
+        char? synthesizedSolid = null;
+        Dictionary<(int Floor, int Ceil), char> dynamicHeightGlyphs = [];
+        JsonArray cellRows = [];
+        bool anyNonDefault = false;
+
+        for (int y = 0; y < canvas.Height; y++)
+        {
+            char[] row = new char[canvas.Width];
+            for (int x = 0; x < canvas.Width; x++)
+            {
+                char glyph = '.';
+                GenTerrain terrain = canvas.TerrainAt(x, y);
+                if (featureAtCell.TryGetValue((x, y), out char fg))
+                {
+                    glyph = fg;
+                }
+                else if (terrainProfiles.TryGetValue(terrain.Name, out char tg))
+                {
+                    glyph = tg;
+                }
+                else if (terrain.Solid)
+                {
+                    if (explicitSolid is char es)
+                    {
+                        glyph = es;
+                    }
+                    else
+                    {
+                        if (synthesizedSolid is null)
+                        {
+                            synthesizedSolid = AllocGlyph();
+                            profiles[synthesizedSolid.Value.ToString()] = new JsonObject { ["shape"] = "solid" };
+                        }
+
+                        glyph = synthesizedSolid.Value;
+                    }
+                }
+                else if (floorChannel is not null || ceilingChannel is not null)
+                {
+                    int ceilVal = areaCeiling;
+                    if (ceilingChannel is not null)
+                    {
+                        double rawC = (double)Fixed.ToDecimal(canvas.ChannelAt(ceilingChannel, x, y));
+                        ceilVal = Math.Max(1, (int)Math.Round(ceilingOffset + (rawC * ceilingScale)));
+                    }
+
+                    int floorVal = 0;
+                    if (floorChannel is not null)
+                    {
+                        double rawF = (double)Fixed.ToDecimal(canvas.ChannelAt(floorChannel, x, y));
+                        floorVal = Math.Clamp((int)Math.Round(floorOffset + (rawF * floorScale)), 0, Math.Max(0, ceilVal - 1));
+                    }
+
+                    if (floorVal >= ceilVal)
+                    {
+                        ceilVal = floorVal + 1;
+                    }
+
+                    if (floorVal != 0 || ceilVal != areaCeiling)
+                    {
+                        if (!dynamicHeightGlyphs.TryGetValue((floorVal, ceilVal), out glyph))
+                        {
+                            glyph = AllocGlyph();
+                            JsonObject prof = new() { ["floor"] = floorVal };
+                            if (ceilVal != areaCeiling)
+                            {
+                                prof["ceiling"] = ceilVal;
+                            }
+
+                            profiles[glyph.ToString()] = prof;
+                            dynamicHeightGlyphs[(floorVal, ceilVal)] = glyph;
+                        }
+                    }
+                }
+
+                if (glyph != '.')
+                {
+                    anyNonDefault = true;
+                }
+
+                row[x] = glyph;
+            }
+
+            cellRows.Add((JsonNode)new string(row));
+        }
+
+        if (profiles.Count > 0)
+        {
+            voxelsObj["profiles"] = profiles;
+        }
+
+        if (anyNonDefault || hasEmitVoxels)
+        {
+            voxelsObj["cells"] = cellRows;
+        }
+    }
+
+    private static double CellFloorZ(JsonObject? area, int x, int y)
+    {
+        if (area?["voxels"] is not JsonObject voxelsObj)
+        {
+            return 0.0;
+        }
+
+        int resolution = Math.Max(1, voxelsObj["resolution"]?.GetValue<int>() ?? 8);
+        if (voxelsObj["cells"] is not JsonArray rows || y < 0 || y >= rows.Count)
+        {
+            return 0.0;
+        }
+
+        string? row = rows[y]?.GetValue<string>();
+        if (row is null || x < 0 || x >= row.Length)
+        {
+            return 0.0;
+        }
+
+        char glyph = row[x];
+        if (glyph == '.' || voxelsObj["profiles"] is not JsonObject profiles
+            || profiles[glyph.ToString()] is not JsonObject profile)
+        {
+            return 0.0;
+        }
+
+        int floor = profile["floor"]?.GetValue<int>() ?? 0;
+        return (double)floor / resolution;
+    }
+
+    private static void ApplyEmittedInteractables(JsonElement emit, GenCanvas canvas, JsonObject area)
+    {
+        if (!emit.TryGetProperty("interactables", out JsonElement byFeature) || byFeature.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        Dictionary<string, JsonElement> templates = byFeature.EnumerateObject()
+            .ToDictionary(entry => entry.Name, entry => entry.Value, StringComparer.Ordinal);
+        Dictionary<string, int> totals = canvas.Features
+            .GroupBy(feature => feature.Kind, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+        Dictionary<string, int> counts = new(StringComparer.Ordinal);
+
+        JsonArray list = area["interactables"] as JsonArray ?? [];
+        HashSet<string> usedIds = new(StringComparer.Ordinal);
+        foreach (JsonNode? existing in list)
+        {
+            if (existing is JsonObject obj && obj["id"]?.GetValue<string>() is string existingId)
+            {
+                usedIds.Add(existingId);
+            }
+        }
+
+        foreach (GenFeature feature in canvas.Features)
+        {
+            if (!templates.TryGetValue(feature.Kind, out JsonElement template))
+            {
+                continue;
+            }
+
+            int ordinal = counts.TryGetValue(feature.Kind, out int seen) ? seen + 1 : 1;
+            counts[feature.Kind] = ordinal;
+            string baseId = template.TryGetProperty("id", out JsonElement customId) && customId.ValueKind == JsonValueKind.String
+                ? customId.GetString()!
+                : feature.Kind;
+            string itemId = totals[feature.Kind] == 1 && template.TryGetProperty("id", out _) && usedIds.Add(baseId)
+                ? baseId
+                : NextUniqueId(baseId, usedIds, ref ordinal);
+            counts[feature.Kind] = Math.Max(counts[feature.Kind], ordinal - 1);
+
+            double height = template.TryGetProperty("height", out JsonElement hEl) ? hEl.GetDouble() : 0.5;
+            double floorZ = CellFloorZ(area, feature.X, feature.Y);
+
+            JsonObject entry = new() { ["id"] = itemId };
+            foreach (JsonProperty prop in template.EnumerateObject())
+            {
+                if (prop.Name is "id" or "pos" or "height")
+                {
+                    continue;
+                }
+
+                entry[prop.Name] = JsonNode.Parse(prop.Value.GetRawText());
+            }
+
+            entry["pos"] = new JsonArray(feature.X + 0.5, feature.Y + 0.5, Math.Round(floorZ + height, 4));
+            list.Add((JsonNode?)entry);
+        }
+
+        if (list.Count > 0)
+        {
+            area["interactables"] = list;
+        }
+    }
+
+    private static void ApplyEmittedLights(JsonElement emit, GenCanvas canvas, JsonObject area)
+    {
+        if (!emit.TryGetProperty("lights", out JsonElement byFeature) || byFeature.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        Dictionary<string, JsonElement> templates = byFeature.EnumerateObject()
+            .ToDictionary(entry => entry.Name, entry => entry.Value, StringComparer.Ordinal);
+        Dictionary<string, int> totals = canvas.Features
+            .GroupBy(feature => feature.Kind, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+        Dictionary<string, int> counts = new(StringComparer.Ordinal);
+
+        JsonObject placeMesh = area["place_mesh"] as JsonObject ?? new JsonObject();
+        JsonArray list = placeMesh["lights"] as JsonArray ?? [];
+        HashSet<string> usedIds = new(StringComparer.Ordinal);
+        foreach (JsonNode? existing in list)
+        {
+            if (existing is JsonObject obj && obj["id"]?.GetValue<string>() is string existingId)
+            {
+                usedIds.Add(existingId);
+            }
+        }
+
+        foreach (GenFeature feature in canvas.Features)
+        {
+            if (!templates.TryGetValue(feature.Kind, out JsonElement template))
+            {
+                continue;
+            }
+
+            int ordinal = counts.TryGetValue(feature.Kind, out int seen) ? seen + 1 : 1;
+            counts[feature.Kind] = ordinal;
+            string baseId = template.TryGetProperty("id", out JsonElement customId) && customId.ValueKind == JsonValueKind.String
+                ? customId.GetString()!
+                : feature.Kind;
+            string lightId = totals[feature.Kind] == 1 && template.TryGetProperty("id", out _) && usedIds.Add(baseId)
+                ? baseId
+                : NextUniqueId(baseId, usedIds, ref ordinal);
+            counts[feature.Kind] = Math.Max(counts[feature.Kind], ordinal - 1);
+
+            double height = template.TryGetProperty("height", out JsonElement hEl) ? hEl.GetDouble() : 0.75;
+            double floorZ = CellFloorZ(area, feature.X, feature.Y);
+
+            JsonObject entry = new() { ["id"] = lightId };
+            foreach (JsonProperty prop in template.EnumerateObject())
+            {
+                if (prop.Name is "id" or "pos" or "height")
+                {
+                    continue;
+                }
+
+                entry[prop.Name] = JsonNode.Parse(prop.Value.GetRawText());
+            }
+
+            entry["pos"] = new JsonArray(feature.X + 0.5, feature.Y + 0.5, Math.Round(floorZ + height, 4));
+            list.Add((JsonNode?)entry);
+        }
+
+        if (list.Count > 0)
+        {
+            placeMesh["lights"] = list;
+            area["place_mesh"] = placeMesh;
+        }
     }
 
     private static void ApplyEmittedObjects(JsonElement emit, GenCanvas canvas, JsonObject area)
@@ -307,6 +695,25 @@ public static class GenEmitter
         string id = areaId ?? (emit.TryGetProperty("id", out JsonElement givenId) ? givenId.GetString()! : generator.Id);
         string view = emit.GetProperty("view").GetString()!;
         bool qualify = targetModule is not null && !string.Equals(targetModule, generator.Module, StringComparison.Ordinal);
+        bool isContinuous = emit.TryGetProperty("area", out JsonElement emitAreaEl)
+            && emitAreaEl.TryGetProperty("continuous", out _);
+        JsonObject? heightArea = null;
+        if (isContinuous && (emit.TryGetProperty("voxels", out _) || emitAreaEl.TryGetProperty("voxels", out _)))
+        {
+            heightArea = new JsonObject();
+            if (emitAreaEl.TryGetProperty("renderer", out JsonElement rEl))
+            {
+                heightArea["renderer"] = rEl.GetString();
+            }
+
+            if (emitAreaEl.TryGetProperty("voxels", out JsonElement vEl))
+            {
+                heightArea["voxels"] = JsonNode.Parse(vEl.GetRawText());
+            }
+
+            ApplyEmittedVoxels(emit, canvas, heightArea);
+        }
+
         JsonArray bodies = [];
         HashSet<string> usedIds = new(StringComparer.Ordinal);
 
@@ -398,6 +805,27 @@ public static class GenEmitter
                 if (!entry.ContainsKey("facing"))
                 {
                     entry["facing"] = FirstOpenFacing(canvas, view, feature.X, feature.Y);
+                }
+
+                if (isContinuous)
+                {
+                    if (!entry.ContainsKey("pos"))
+                    {
+                        double floorZ = CellFloorZ(heightArea, feature.X, feature.Y);
+                        entry["pos"] = new JsonArray(feature.X + 0.5, feature.Y + 0.5, Math.Round(floorZ, 4));
+                    }
+
+                    if (!entry.ContainsKey("yaw"))
+                    {
+                        double yaw = entry["facing"]?.GetValue<string>() switch
+                        {
+                            "east" => 90.0,
+                            "south" => 180.0,
+                            "west" => 270.0,
+                            _ => 0.0,
+                        };
+                        entry["yaw"] = yaw;
+                    }
                 }
 
                 if (template.TryGetProperty("patrol", out JsonElement patrolEl))

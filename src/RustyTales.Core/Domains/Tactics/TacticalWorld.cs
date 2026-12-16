@@ -545,6 +545,90 @@ internal sealed partial class TacticalWorld
                 _bodies[placement.Id] = body;
             }
         }
+
+        if (_state.DynamicBodies.TryGetValue(Area.QualifiedId, out SortedDictionary<string, DynamicBodyRecord>? dynBodies))
+        {
+            foreach ((string dynId, DynamicBodyRecord rec) in dynBodies)
+            {
+                if (_bodies.ContainsKey(dynId) || Defeated(dynId) || Setup.ResolvePlacement(dynId, _state) is null)
+                {
+                    continue;
+                }
+
+                if (continuous)
+                {
+                    TacticalBody cBody = new(dynId) { Slots = [_layout.Slots[0].Id] };
+                    cBody.SetWorldPose(rec.X, rec.Y, rec.Z, rec.Yaw);
+                    _bodies[dynId] = cBody;
+                }
+                else
+                {
+                    TacticalBody gBody = new(dynId) { X = (int)Math.Floor(rec.X), Y = (int)Math.Floor(rec.Y), Facing = rec.Facing };
+                    if (Fit(gBody, gBody.X, gBody.Y).Slots is IReadOnlyList<string> slots)
+                    {
+                        gBody.Slots = slots.ToList();
+                        _bodies[dynId] = gBody;
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>Spawns and persists a runtime tactical body (<c>spawn_body</c>) into the current tactical area.</summary>
+    public TacticalBody SpawnDynamicBody(DynamicBodyRecord record, string? explicitId = null)
+    {
+        string areaId = Area.QualifiedId;
+        if (!_state.DynamicBodies.TryGetValue(areaId, out SortedDictionary<string, DynamicBodyRecord>? areaDyn))
+        {
+            areaDyn = new SortedDictionary<string, DynamicBodyRecord>(StringComparer.Ordinal);
+            _state.DynamicBodies[areaId] = areaDyn;
+        }
+
+        string bodyId;
+        if (!string.IsNullOrWhiteSpace(explicitId))
+        {
+            bodyId = explicitId.Trim();
+            if (_bodies.ContainsKey(bodyId))
+            {
+                bodyId = $"{bodyId}_{_state.NextDynamicBody++}";
+            }
+        }
+        else
+        {
+            bodyId = $"spawn_{_state.NextDynamicBody++}";
+            while (_bodies.ContainsKey(bodyId))
+            {
+                bodyId = $"spawn_{_state.NextDynamicBody++}";
+            }
+        }
+
+        areaDyn[bodyId] = record;
+        if (_state.Defeated.TryGetValue(areaId, out SortedSet<string>? defeated))
+        {
+            defeated.Remove(bodyId);
+        }
+
+        TacticalBody body;
+        if (IsContinuous)
+        {
+            body = new TacticalBody(bodyId) { Slots = [_layout.Slots[0].Id] };
+            body.SetWorldPose(record.X, record.Y, record.Z, record.Yaw);
+            _bodies[bodyId] = body;
+        }
+        else
+        {
+            body = new TacticalBody(bodyId)
+            {
+                X = (int)Math.Floor(record.X),
+                Y = (int)Math.Floor(record.Y),
+                Facing = record.Facing,
+            };
+            body.Slots = Fit(body, body.X, body.Y).Slots?.ToList() ?? [_layout.Slots[0].Id];
+            _bodies[bodyId] = body;
+        }
+
+        Muster();
+        return body;
     }
 
     /// <summary>

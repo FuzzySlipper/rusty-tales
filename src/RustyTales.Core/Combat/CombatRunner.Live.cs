@@ -686,7 +686,7 @@ public sealed partial class CombatRunner
         int rollsBefore = _dice.Rolls.Count;
         Spend(actor, use.Action);
         PayUse(actor, use, committedSpellCosts);
-        decimal maximum = Number(use.Action, "$.max_targets", new Scope(actor.Creature, null, use.Parameters));
+        decimal maximum = Number(use.Action, "$.max_targets", new Scope(actor.Creature, null, use.Parameters, Item: use.ItemCopy));
         int cap = (int)Math.Clamp(decimal.Floor(maximum), 0, candidates.Count);
         if (cap == 0)
         {
@@ -726,7 +726,7 @@ public sealed partial class CombatRunner
         int rollsBefore = _dice.Rolls.Count;
         Spend(actor, use.Action);
         PayUse(actor, use, committedSpellCosts);
-        decimal maximum = Number(use.Action, "$.max_targets", new Scope(actor.Creature, null, use.Parameters));
+        decimal maximum = Number(use.Action, "$.max_targets", new Scope(actor.Creature, null, use.Parameters, Item: use.ItemCopy));
         int cap = (int)Math.Clamp(decimal.Floor(maximum), 0, targets.Count);
         if (cap == 0)
         {
@@ -918,7 +918,7 @@ public sealed partial class CombatRunner
 
     private int? PreviewPortionCount(Combatant actor, UseOption use)
     {
-        decimal? count = PreviewNumber(use.Action, "$.portions", new Scope(actor.Creature, null, use.Parameters));
+        decimal? count = PreviewNumber(use.Action, "$.portions", new Scope(actor.Creature, null, use.Parameters, Item: use.ItemCopy));
         return count is decimal known
             ? (int)Math.Clamp(decimal.Floor(known), 0, int.MaxValue)
             : null;
@@ -926,7 +926,7 @@ public sealed partial class CombatRunner
 
     private int? PreviewSwingCount(Combatant actor, UseOption use, Combatant? target)
     {
-        decimal? count = PreviewNumber(use.Action, "$.swings", new Scope(actor.Creature, target?.Creature, use.Parameters));
+        decimal? count = PreviewNumber(use.Action, "$.swings", new Scope(actor.Creature, target?.Creature, use.Parameters, Item: use.ItemCopy));
         return count is decimal known
             ? (int)Math.Clamp(decimal.Floor(known), 0, int.MaxValue)
             : null;
@@ -1035,7 +1035,7 @@ public sealed partial class CombatRunner
             {
                 try
                 {
-                    available = PreviewBoolean(use.Action, "$.available", new Scope(actor.Creature, null, use.Parameters)) is true;
+                    available = PreviewBoolean(use.Action, "$.available", new Scope(actor.Creature, null, use.Parameters, Item: use.ItemCopy)) is true;
                 }
                 catch (RuleFailure)
                 {
@@ -1278,7 +1278,7 @@ public sealed partial class CombatRunner
         decimal? distance;
         try
         {
-            Scope scope = new(actor.Creature, null, use.Parameters);
+            Scope scope = new(actor.Creature, null, use.Parameters, Item: use.ItemCopy);
             distance = preview ? PreviewNumber(use.Action, $"{movePath}.distance", scope) : Number(use.Action, $"{movePath}.distance", scope);
         }
         catch (RuleFailure)
@@ -1311,7 +1311,7 @@ public sealed partial class CombatRunner
 
         try
         {
-            return PreviewNumber(use.Action, "$.range", new Scope(actor.Creature, null, use.Parameters));
+            return PreviewNumber(use.Action, "$.range", new Scope(actor.Creature, null, use.Parameters, Item: use.ItemCopy));
         }
         catch (RuleFailure)
         {
@@ -1435,7 +1435,7 @@ public sealed partial class CombatRunner
             return false;
         }
 
-        Scope scope = new(actor.Creature, target.Creature, use.Parameters);
+        Scope scope = new(actor.Creature, target.Creature, use.Parameters, Item: use.ItemCopy);
         decimal? distance = preview ? PreviewNumber(use.Action, $"{movePath}.distance", scope) : Number(use.Action, $"{movePath}.distance", scope);
         if (distance is not decimal knownDistance || knownDistance < 0)
         {

@@ -1466,13 +1466,27 @@ internal static class WorldSpellOperations
         Scope scope,
         List<PlayFact> facts)
     {
-        if (target is not { Kind: WorldTargetKind.Item, HeldItem: Items.Held held })
+        ItemCopy? initialCopy = null;
+        Action<ItemCopy>? replaceCopy = null;
+        if (SceneOperations.TryResolveTargetedItem(runner, owner, operation, path, selfCharacter, scope.Self) is HeldItem explicitHeld
+            && explicitHeld.Copy is ItemCopy explicitCopy)
+        {
+            initialCopy = explicitCopy;
+            replaceCopy = explicitHeld.Set;
+        }
+        else if (target is { Kind: WorldTargetKind.Item, HeldItem: Items.Held held })
+        {
+            initialCopy = held.Copy;
+            replaceCopy = held.Replace;
+        }
+
+        if (initialCopy is null || replaceCopy is null)
         {
             facts.Add(new RefusedFact("there is no carried item targeted to enchant."));
             return;
         }
 
-        ItemCopy updated = held.Copy;
+        ItemCopy updated = initialCopy;
         bool changed = false;
 
         if (operation.TryGetProperty("to_item", out _))
@@ -1509,12 +1523,12 @@ internal static class WorldSpellOperations
 
         if (!changed)
         {
-            facts.Add(new TextFact($"{held.Copy.DisplayName} is unaffected by the enchantment."));
+            facts.Add(new TextFact($"{initialCopy.DisplayName} is unaffected by the enchantment."));
             return;
         }
 
-        held.Replace(updated);
-        facts.Add(new TextFact($"{held.Copy.DisplayName} is enchanted (now {updated.DisplayName})."));
+        replaceCopy(updated);
+        facts.Add(new TextFact($"{initialCopy.DisplayName} is enchanted (now {updated.DisplayName})."));
     }
 
     private static void ApplyGrantVision(

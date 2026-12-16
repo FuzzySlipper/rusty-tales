@@ -31,6 +31,7 @@ public static class TacticsActionTypes
             new("hold_windup", new BooleanKind(), false, "If true, windup stays held until the actor releases it (`release [actor]`) or max_hold_ms elapses, exposing action.charge (0..1) and action.held_ms in downstream expressions and operations."),
             new("full_charge_ms", Duration, false, "With hold_windup: true, milliseconds held in windup to reach full charge (action.charge == 1; defaults to windup_ms when > 0, else 1000)."),
             new("max_hold_ms", Duration, false, "With hold_windup: true, optional maximum milliseconds before the held windup auto-releases (0 or omitted: hold indefinitely until released)."),
+            new("hold_move_speed_scale", new ExpressionKind(ExprType.Number, Reads), false, "With hold_windup: true, optional movement speed multiplier while holding windup (reading self, item, action.charge; clamped to [0.05, 2.0])."),
             new("commit_ms", Duration, false, "How long its commit lasts (default 0)."),
             new("effect_ms", Duration, false, "How long its effect lasts (default 0)."),
             new("recovery_ms", Duration, false, "How long the actor recovers afterwards (default 0)."),

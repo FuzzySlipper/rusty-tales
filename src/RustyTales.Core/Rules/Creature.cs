@@ -139,34 +139,46 @@ public sealed class Creature
     /// <summary>The monster, race, classes, features, conditions and equipment whose modifiers and tags apply to this creature.</summary>
     public IEnumerable<Definition> ModifierSources()
     {
+        foreach ((Definition source, _) in ModifierEntries())
+        {
+            yield return source;
+        }
+    }
+
+    /// <summary>
+    /// Each modifier source paired with the equipped <see cref="Characters.ItemCopy"/> when the source
+    /// comes from <see cref="Equipment"/>, so item modifiers can read per-copy <c>item.state.*</c>.
+    /// </summary>
+    public IEnumerable<(Definition Source, Characters.ItemCopy? Item)> ModifierEntries()
+    {
         if (Monster is not null)
         {
-            yield return Monster;
+            yield return (Monster, null);
         }
 
         if (Race is not null)
         {
-            yield return Race;
+            yield return (Race, null);
         }
 
         foreach (Definition characterClass in ClassLevels.Keys)
         {
-            yield return characterClass;
+            yield return (characterClass, null);
         }
 
         foreach (Definition feature in Features)
         {
-            yield return feature;
+            yield return (feature, null);
         }
 
         foreach (Definition condition in Conditions)
         {
-            yield return condition;
+            yield return (condition, null);
         }
 
-        foreach (Definition item in Equipment)
+        foreach (Characters.ItemCopy copy in Equipment.Copies)
         {
-            yield return item;
+            yield return (copy.Item, copy);
         }
     }
 

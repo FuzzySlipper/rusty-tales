@@ -118,6 +118,9 @@ public sealed class ItemBinding
     /// <summary>The slot to save: where the copy is now, or the saved one when it was never bound.</summary>
     internal int SlotToSave => Holder is null ? SavedSlot : Slot;
 
+    /// <summary>The live item copy currently bound in its holder's equipment, or null when unbound/gone.</summary>
+    internal Characters.ItemCopy? CurrentCopy => Slot is >= 0 and int slot && Holder is not null ? Holder.Equipment.CopyAt(slot) : null;
+
     /// <summary>Binds a saved binding to the copy now in its slot of <paramref name="holder"/>'s equipment, if there is one.</summary>
     internal void Bind(Characters.Character? holder)
     {

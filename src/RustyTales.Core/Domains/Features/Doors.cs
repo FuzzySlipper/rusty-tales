@@ -70,6 +70,12 @@ public sealed class Doors(CampaignRunner runner)
                 return false;
             }
 
+            if (ContinuousWorldDomain.IsActive(State))
+            {
+                State.OpenedDoors.Add(key);
+                facts.Add(new DoorFact(direction, method, true));
+            }
+
             SpringDoorTrapIfArmed(key, default, dice, facts);
             return true;
         }

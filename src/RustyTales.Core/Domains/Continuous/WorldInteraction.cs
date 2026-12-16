@@ -646,6 +646,14 @@ public static class WorldInteraction
             target = MatchCandidate(all, targetToken, eye, pose.Yaw, pose.Pitch, reticle, session);
             if (target is null)
             {
+                if (area.Json.TryGetProperty("map", out _)
+                    && verb is "open" or "use" or "pick"
+                    && Facings.TryParse(targetToken, out _))
+                {
+                    runner.Doors.Open(verb == "use" ? "open" : verb, targetToken, dice, facts);
+                    return;
+                }
+
                 facts.Add(new RefusedFact($"there is no 3D target '{targetToken}' here."));
                 return;
             }
@@ -658,6 +666,12 @@ public static class WorldInteraction
             WorldTargetSummary? pick = eval.Focused ?? eval.Context;
             if (pick is null)
             {
+                if (area.Json.TryGetProperty("map", out _) && verb is "open" or "use" or "pick")
+                {
+                    runner.Doors.Open(verb == "use" ? "open" : verb, null, dice, facts);
+                    return;
+                }
+
                 facts.Add(new RefusedFact($"there is nothing in reticle focus to {verb}."));
                 return;
             }

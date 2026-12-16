@@ -744,18 +744,41 @@ export function mountProductUi(root, context) {
     syncPointerLockUi();
   };
 
+  let primaryFireHeld = false;
+  let primaryFireSource = null;
+
+  const beginPrimaryFire = (source) => {
+    const primary = lastView?.camera?.primaryAction;
+    if (!primary) {
+      return;
+    }
+    send({ action: 'play', command: `act ${primary}` });
+    if (lastView?.camera?.primaryActionHoldWindup) {
+      primaryFireHeld = true;
+      primaryFireSource = source;
+    }
+  };
+
+  const endPrimaryFire = (source) => {
+    if (!primaryFireHeld) {
+      return;
+    }
+    if (source && primaryFireSource && source !== primaryFireSource) {
+      return;
+    }
+    primaryFireHeld = false;
+    primaryFireSource = null;
+    send({ action: 'play', command: 'release' });
+  };
+
   const onPointerLockChange = () => {
     const locked = document.pointerLockElement === viewSurface;
     fpsMouseLocked = locked;
+    if (!locked) {
+      endPrimaryFire(null);
+    }
     applyCursorMode(locked ? 'pointer-lock' : (lastView?.cursorMode ?? 'unlocked'));
     syncPointerLockUi();
-  };
-
-  const triggerPrimaryFire = () => {
-    const primary = lastView?.camera?.primaryAction;
-    if (primary) {
-      send({ action: 'play', command: `act ${primary}` });
-    }
   };
 
   const onKeyDown = (ev) => {
@@ -810,7 +833,7 @@ export function mountProductUi(root, context) {
       }
       if (ev.code === 'ControlLeft' || ev.code === 'ControlRight') {
         ev.preventDefault();
-        triggerPrimaryFire();
+        beginPrimaryFire('key');
         return;
       }
       if (/^Digit[1-9]$/.test(ev.code)) {
@@ -930,6 +953,9 @@ export function mountProductUi(root, context) {
     send({ action: 'pause' });
   };
   const onKeyUp = (ev) => {
+    if (ev.code === 'ControlLeft' || ev.code === 'ControlRight') {
+      endPrimaryFire('key');
+    }
     if (!heldContinuousKeys.has(ev.code)) {
       return;
     }
@@ -940,10 +966,21 @@ export function mountProductUi(root, context) {
     }
   };
   const onBlur = () => {
+    endPrimaryFire(null);
     releasePointerLock();
     if (heldContinuousKeys.size > 0) {
+      for (const code of Array.from(heldContinuousKeys)) {
+        const input = fpsHoldKeyMap[code] || continuousKeyMap[code];
+        if (input) {
+          send({ action: 'play', command: `release ${input}` });
+        }
+      }
       heldContinuousKeys.clear();
-      send({ action: 'play', command: 'release' });
+    }
+  };
+  const onViewportMouseUp = (ev) => {
+    if (ev.button === 0) {
+      endPrimaryFire('mouse');
     }
   };
   const onViewportMouseDown = (ev) => {
@@ -957,7 +994,7 @@ export function mountProductUi(root, context) {
         return;
       }
       ev.preventDefault();
-      triggerPrimaryFire();
+      beginPrimaryFire('mouse');
       return;
     }
     if (isOrthographicPick() && !dragDrop.isDragging()) {
@@ -1033,7 +1070,8 @@ export function mountProductUi(root, context) {
           send({ action: 'play', command: `pitch ${+(-ry * 2.5 * invert).toFixed(2)}` });
         }
         const fireDown = Boolean(pad.buttons[7]?.pressed);
-        if (fireDown && !gamepadFirePrev) triggerPrimaryFire();
+        if (fireDown && !gamepadFirePrev) beginPrimaryFire('gamepad');
+        if (!fireDown && gamepadFirePrev) endPrimaryFire('gamepad');
         gamepadFirePrev = fireDown;
         const useDown = Boolean(pad.buttons[2]?.pressed);
         if (useDown && !gamepadUsePrev) send({ action: 'play', command: 'use' });
@@ -1050,6 +1088,7 @@ export function mountProductUi(root, context) {
   gamepadRaf = window.requestAnimationFrame(pollGamepad);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('mouseup', onViewportMouseUp);
   window.addEventListener('blur', onBlur);
   viewSurface.addEventListener('mousedown', onViewportMouseDown);
   viewSurface.addEventListener('wheel', onViewportWheel, { passive: false });
@@ -1070,6 +1109,7 @@ export function mountProductUi(root, context) {
     dispose: () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('mouseup', onViewportMouseUp);
       window.removeEventListener('blur', onBlur);
       viewSurface.removeEventListener('mousedown', onViewportMouseDown);
       viewSurface.removeEventListener('wheel', onViewportWheel);

@@ -1,6 +1,8 @@
 using System.Numerics;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
@@ -313,6 +315,35 @@ internal sealed partial class TacticalWorld
             .ToList();
     }
 
+    internal double? ResolveUnitsPerSec(Definition actionDef, Actor actor, RunningAction running, TargetShape shape)
+    {
+        if (!shape.HasUnitsPerSec)
+        {
+            return null;
+        }
+
+        if (shape.UnitsPerSec is double literal)
+        {
+            return Math.Max(0.1, literal);
+        }
+
+        if (_context.Rules.TryExpression(actionDef, "$.target.units_per_sec", out CompiledExpression? expr))
+        {
+            Evaluator evaluator = new(_context.Rules, _context.Dice);
+            Character? ch = actor.Member;
+            Scope scope = _context.Runner.Operations.Scope(ch?.ToCreature(), null) with
+            {
+                Item = running.Item?.CurrentCopy,
+                ActionCharge = _state.ActiveActionCharge,
+                ActionHeldMs = _state.ActiveActionHeldMs,
+            };
+            double evaluated = (double)evaluator.Evaluate(expr!, scope).Number;
+            return Math.Max(0.1, evaluated);
+        }
+
+        return null;
+    }
+
     /// <summary>Looses a continuous 3D projectile travelling at <paramref name="speedUnitsPerSec"/>.</summary>
     internal void LooseContinuous(Definition source, Actor? by, TacticalBody self, TacticalBody target, TargetShape shape, double speedUnitsPerSec)
     {
@@ -362,6 +393,10 @@ internal sealed partial class TacticalWorld
             DirY = dy,
             DirZ = dz,
             SpeedUnitsPerSec = speedUnitsPerSec,
+            Gravity = shape.Gravity,
+            VelX = dx * speedUnitsPerSec,
+            VelY = dy * speedUnitsPerSec,
+            VelZ = dz * speedUnitsPerSec,
             MaxDistance = maxDist,
             TraveledDistance = 0,
             SplashRadius = shape.Radius,
@@ -412,9 +447,8 @@ internal sealed partial class TacticalWorld
             }
         }
 
-        double? projectileSpeed = shape.UnitsPerSec is double ups
-            ? ups
-            : shape.CellMs is int cMs ? 1000.0 / Math.Max(1, cMs) : null;
+        double? projectileSpeed = ResolveUnitsPerSec(action.Definition, actor, running, shape)
+            ?? (shape.CellMs is int cMs ? 1000.0 / Math.Max(1, cMs) : null);
 
         int pellets = Math.Max(1, shape.Pellets);
         bool anyBodyHit = false;
@@ -608,6 +642,10 @@ internal sealed partial class TacticalWorld
             DirY = dy,
             DirZ = dz,
             SpeedUnitsPerSec = speedUnitsPerSec,
+            Gravity = shape.Gravity,
+            VelX = dx * speedUnitsPerSec,
+            VelY = dy * speedUnitsPerSec,
+            VelZ = dz * speedUnitsPerSec,
             MaxDistance = maxDist,
             TraveledDistance = 0,
             SplashRadius = shape.Radius,
@@ -642,6 +680,10 @@ internal sealed partial class TacticalWorld
         if (evt.Json.TryGetProperty("origin", out System.Text.Json.JsonElement originEl))
         {
             origin = new SpatialVec3(originEl[0].GetDouble(), originEl[1].GetDouble(), originEl[2].GetDouble());
+        }
+        else if (_state.LastWorldHitPos is SpatialVec3 worldHitPos)
+        {
+            origin = worldHitPos;
         }
         else if (_state.LastDefeatedPos is SpatialVec3 defeatedPos)
         {
@@ -920,9 +962,22 @@ internal sealed partial class TacticalWorld
             }
 
             double dt = dtMs / 1000.0;
-            double stepDist = Math.Min(shot.SpeedUnitsPerSec * dt, Math.Max(0.0, shot.MaxDistance - shot.TraveledDistance));
             WorldPoint prev = new(Area.QualifiedId, shot.PosX, shot.PosY, shot.PosZ);
-            WorldPoint next = new(Area.QualifiedId, shot.PosX + (shot.DirX * stepDist), shot.PosY + (shot.DirY * stepDist), shot.PosZ + (shot.DirZ * stepDist));
+            WorldPoint next;
+            if (shot.Gravity > 0)
+            {
+                double halfG = 0.5 * shot.Gravity * dt * dt;
+                double nx = shot.PosX + (shot.VelX * dt);
+                double ny = shot.PosY + (shot.VelY * dt);
+                double nz = shot.PosZ + (shot.VelZ * dt) - halfG;
+                shot.VelZ -= shot.Gravity * dt;
+                next = new(Area.QualifiedId, nx, ny, nz);
+            }
+            else
+            {
+                double stepDist = Math.Min(shot.SpeedUnitsPerSec * dt, Math.Max(0.0, shot.MaxDistance - shot.TraveledDistance));
+                next = new(Area.QualifiedId, shot.PosX + (shot.DirX * stepDist), shot.PosY + (shot.DirY * stepDist), shot.PosZ + (shot.DirZ * stepDist));
+            }
 
             // 1. Check wall/floor collision along [prev -> next] via Engine CastSegment.
             SightLine trace = _context.Runner.World.Trace(prev, next);
@@ -998,18 +1053,62 @@ internal sealed partial class TacticalWorld
             {
                 _state.Projectiles.Remove(shot);
                 _state.NowMs = endMs;
-                if (hitWall && shot.SplashRadius > 0)
+                Definition? sourceDef = _context.Definitions.Find(shot.FromEvent ? "event" : TacticsActionTypes.TimedAction.Name, shot.Source) as Definition;
+                if (hitWall && shot.SplashRadius > 0 && sourceDef is not null)
                 {
-                    Definition source = (Definition)_context.Definitions.Find(shot.FromEvent ? "event" : TacticsActionTypes.TimedAction.Name, shot.Source)!;
                     Actor? by = shot.Body is string bId && Body(bId) is TacticalBody shooter
                         ? ActorsOf(shooter).FirstOrDefault(a => a.Id == shot.Actor)
                         : null;
-                    WithActionCharge(shot.Charge, shot.HeldMs, () => ApplySplashHit(endPoint, shot.SplashRadius, shot.Body, source, by, shot.Id));
+                    WithActionCharge(shot.Charge, shot.HeldMs, () => ApplySplashHit(endPoint, shot.SplashRadius, shot.Body, sourceDef, by, shot.Id));
                 }
                 else
                 {
                     _context.Emit(new ProjectileStoppedFact(Area.QualifiedId, shot.Id, (int)Math.Floor(endPoint.X), (int)Math.Floor(endPoint.Y), hitWall ? "wall" : "range", endMs));
                 }
+
+                if (hitWall && sourceDef is not null && !shot.FromEvent)
+                {
+                    HandleContinuousWorldHit(sourceDef, shot, endPoint);
+                }
+            }
+        }
+    }
+
+    private void HandleContinuousWorldHit(Definition sourceDef, Projectile shot, WorldPoint impactPoint)
+    {
+        if (TargetShape.Of(sourceDef) is not TargetShape shape)
+        {
+            return;
+        }
+
+        if (shape.HasDropItem && _context.Rules.References.TryGetValue((sourceDef, "$.target.drop_item"), out Definition? dropItemDef))
+        {
+            bool breaks = shape.DropBreakChance >= 1.0
+                || (shape.DropBreakChance > 0.0 && _context.Dice.Roll(1, 10000) <= (int)Math.Round(shape.DropBreakChance * 10000.0));
+            if (!breaks)
+            {
+                _context.Campaign.FloorItems.Add(new FloorItem
+                {
+                    Area = Area,
+                    X = (int)Math.Floor(impactPoint.X),
+                    Y = (int)Math.Floor(impactPoint.Y),
+                    Copy = ItemCopy.Default(dropItemDef),
+                    Count = 1,
+                });
+            }
+        }
+
+        if (shape.HasOnWorldHit && _context.Rules.References.TryGetValue((sourceDef, "$.target.on_world_hit"), out Definition? worldHitEvent))
+        {
+            SpatialVec3? prev = _state.LastWorldHitPos;
+            _state.LastWorldHitPos = new SpatialVec3(impactPoint.X, impactPoint.Y, impactPoint.Z);
+            try
+            {
+                WithActionCharge(shot.Charge, shot.HeldMs, () => _context.RunEvent(worldHitEvent.QualifiedId));
+            }
+            finally
+            {
+                _state.LastWorldHitPos = prev;
             }
         }
     }

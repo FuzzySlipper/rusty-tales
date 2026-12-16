@@ -1,4 +1,6 @@
 using System.Collections;
+using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
@@ -238,7 +240,7 @@ public sealed record ItemCopy
     /// <summary>Whether every key holds the item's start value, the container is empty, no owner is set, and no conditions are active, so the copy is written as its bare ID.</summary>
     public bool IsDefault => Owner is null && Contents.Count == 0 && Conditions.Count == 0 && ItemStates.StartOf(Item).All(entry => _state[entry.Key] == entry.Value);
 
-    public string DisplayName => Identified ? Item.Name : ItemProperties.UnknownName(Item) ?? Item.Name;
+    public string DisplayName => Identified ? ItemProperties.FormatDisplayName(this) : ItemProperties.UnknownName(Item) ?? Item.Name;
 
     public bool Equals(ItemCopy? other)
     {
@@ -462,6 +464,143 @@ public static class ItemStates
 /// <summary>Reads authored item properties for identification, curses, charges, decay and in-combat use.</summary>
 public static class ItemProperties
 {
+    private static readonly ConditionalWeakTable<Definition, Expr> DisplayNameExprCache = new();
+
+    /// <summary>
+    /// Formats an identified <see cref="ItemCopy"/>'s display name by evaluating its optional
+    /// <c>display_name</c> expression against <paramref name="copy"/> (falling back to <c>Item.Name</c>).
+    /// </summary>
+    public static string FormatDisplayName(ItemCopy copy)
+    {
+        if (!copy.Item.Json.TryGetProperty("display_name", out JsonElement exprEl)
+            || exprEl.ValueKind != JsonValueKind.String)
+        {
+            return copy.Item.Name;
+        }
+
+        string text = exprEl.GetString()!;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return copy.Item.Name;
+        }
+
+        try
+        {
+            Expr ast = DisplayNameExprCache.GetValue(copy.Item, def => Parser.Parse(def.Json.GetProperty("display_name").GetString()!));
+            Value evaluated = EvalItemExpr(ast, copy);
+            string formatted = evaluated.Type == ExprType.Text ? evaluated.Text.Trim() : evaluated.ToString();
+            return string.IsNullOrWhiteSpace(formatted) ? copy.Item.Name : formatted;
+        }
+        catch (ExpressionException)
+        {
+            return copy.Item.Name;
+        }
+    }
+
+    private static Value EvalItemExpr(Expr expr, ItemCopy copy) => expr switch
+    {
+        NumberLiteral n => Value.Of(n.Value),
+        BooleanLiteral b => Value.Of(b.Value),
+        TextLiteral t => Value.Of(t.Value),
+        ConditionalExpr c => EvalItemExpr(c.Condition, copy).Boolean
+            ? EvalItemExpr(c.Then, copy)
+            : EvalItemExpr(c.Else, copy),
+        UnaryExpr u => u.Operator switch
+        {
+            "not" => Value.Of(!EvalItemExpr(u.Operand, copy).Boolean),
+            "-" => Value.Of(-EvalItemExpr(u.Operand, copy).Number),
+            _ => throw new ExpressionException($"Unsupported unary operator '{u.Operator}' in display_name.", u.Column),
+        },
+        BinaryExpr b => EvalItemBinary(b, copy),
+        PathExpr p => EvalItemPath(p, copy),
+        CallExpr call => EvalItemCall(call, copy),
+        _ => throw new ExpressionException("Unsupported expression in item.display_name.", expr.Column),
+    };
+
+    private static Value EvalItemBinary(BinaryExpr b, ItemCopy copy)
+    {
+        if (b.Operator == "and")
+        {
+            return Value.Of(EvalItemExpr(b.Left, copy).Boolean && EvalItemExpr(b.Right, copy).Boolean);
+        }
+
+        if (b.Operator == "or")
+        {
+            return Value.Of(EvalItemExpr(b.Left, copy).Boolean || EvalItemExpr(b.Right, copy).Boolean);
+        }
+
+        Value left = EvalItemExpr(b.Left, copy);
+        Value right = EvalItemExpr(b.Right, copy);
+        return b.Operator switch
+        {
+            "+" when left.Type == ExprType.Text && right.Type == ExprType.Text => Value.Of(left.Text + right.Text),
+            "+" => Value.Of(left.Number + right.Number),
+            "-" => Value.Of(left.Number - right.Number),
+            "*" => Value.Of(left.Number * right.Number),
+            "/" => Value.Of(right.Number == 0 ? 0m : left.Number / right.Number),
+            "==" => Value.Of(left == right),
+            "!=" => Value.Of(left != right),
+            "<" => Value.Of(left.Number < right.Number),
+            "<=" => Value.Of(left.Number <= right.Number),
+            ">" => Value.Of(left.Number > right.Number),
+            ">=" => Value.Of(left.Number >= right.Number),
+            _ => throw new ExpressionException($"Unsupported binary operator '{b.Operator}' in display_name.", b.Column),
+        };
+    }
+
+    private static Value EvalItemPath(PathExpr path, ItemCopy copy)
+    {
+        if (path.Root != "item")
+        {
+            throw new ExpressionException($"item.display_name only reads item.*, not {path.Root}.*", path.Column);
+        }
+
+        if (path.Key is string stateKey && path.Name == "state")
+        {
+            if (copy.State.TryGetValue(stateKey, out Value held))
+            {
+                return held;
+            }
+
+            return stateKey switch
+            {
+                ItemStates.Identified => Value.Of(true),
+                ItemStates.Cursed => Value.Of(false),
+                _ => Value.Of(0m),
+            };
+        }
+
+        if (path.Key is string tag && path.Name == "tag")
+        {
+            bool hasTag = copy.Item.Json.TryGetProperty("tags", out JsonElement tagsEl)
+                && tagsEl.ValueKind == JsonValueKind.Array
+                && tagsEl.EnumerateArray().Any(e => e.ValueKind == JsonValueKind.String && string.Equals(e.GetString(), tag, StringComparison.Ordinal));
+            return Value.Of(hasTag);
+        }
+
+        return path.Name switch
+        {
+            "id" => Value.Of(copy.Item.Id),
+            "name" => Value.Of(copy.Item.Name),
+            "kind" => Value.Of(copy.Item.Json.GetProperty("kind").GetString()!),
+            "owner" => Value.Of(copy.Owner ?? "none"),
+            "weight" => Value.Of(copy.Item.Json.GetProperty("weight").GetDecimal()),
+            "cost" => Value.Of(copy.Item.Json.GetProperty("cost").GetDecimal()),
+            _ => Value.Of(""),
+        };
+    }
+
+    private static Value EvalItemCall(CallExpr call, ItemCopy copy) => call.Function switch
+    {
+        "min" => Value.Of(call.Arguments.Select(a => EvalItemExpr(a, copy).Number).Min()),
+        "max" => Value.Of(call.Arguments.Select(a => EvalItemExpr(a, copy).Number).Max()),
+        "floor" => Value.Of(decimal.Floor(EvalItemExpr(call.Arguments[0], copy).Number)),
+        "ceil" => Value.Of(decimal.Ceiling(EvalItemExpr(call.Arguments[0], copy).Number)),
+        "round" => Value.Of(Math.Round(EvalItemExpr(call.Arguments[0], copy).Number, MidpointRounding.AwayFromZero)),
+        "abs" => Value.Of(Math.Abs(EvalItemExpr(call.Arguments[0], copy).Number)),
+        _ => throw new ExpressionException($"Unsupported function '{call.Function}' in display_name.", call.Column),
+    };
+
     public static bool HasUnknownName(Definition item) =>
         item.Json.TryGetProperty("unknown_name", out JsonElement value)
         && value.ValueKind == JsonValueKind.String

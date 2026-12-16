@@ -29,7 +29,10 @@ public sealed class Upkeep(CampaignRunner runner)
             {
                 if (condition.Json.TryGetProperty("each_step", out JsonElement stepOps))
                 {
-                    runner.Operations.Apply(condition, "$.each_step", stepOps, character, member, dice, facts, null);
+                    if (runner.Operations.Apply(condition, "$.each_step", stepOps, character, member, dice, facts, null))
+                    {
+                        return;
+                    }
                 }
             }
 
@@ -44,7 +47,10 @@ public sealed class Upkeep(CampaignRunner runner)
                         () => wornSlot < character.Equipment.Count && character.Equipment[wornSlot] == equipped ? character.Equipment.CopyAt(wornSlot) : null,
                         changed => character.Equipment.SetCopy(wornSlot, changed),
                         character.Equipment.CopyAt(wornSlot));
-                    runner.Operations.Apply(equipped, "$.each_step", stepOps, character, member, dice, facts, null, item: held);
+                    if (runner.Operations.Apply(equipped, "$.each_step", stepOps, character, member, dice, facts, null, item: held))
+                    {
+                        return;
+                    }
                 }
             }
 
@@ -65,7 +71,10 @@ public sealed class Upkeep(CampaignRunner runner)
             {
                 if (condition.Json.TryGetProperty("each_action_turn", out JsonElement turnOps))
                 {
-                    runner.Operations.Apply(condition, "$.each_action_turn", turnOps, character, member, dice, facts, null);
+                    if (runner.Operations.Apply(condition, "$.each_action_turn", turnOps, character, member, dice, facts, null))
+                    {
+                        return;
+                    }
                 }
             }
 
@@ -80,7 +89,10 @@ public sealed class Upkeep(CampaignRunner runner)
                         () => wornSlot < character.Equipment.Count && character.Equipment[wornSlot] == equipped ? character.Equipment.CopyAt(wornSlot) : null,
                         changed => character.Equipment.SetCopy(wornSlot, changed),
                         character.Equipment.CopyAt(wornSlot));
-                    runner.Operations.Apply(equipped, "$.each_turn", turnOps, character, member, dice, facts, null, item: held);
+                    if (runner.Operations.Apply(equipped, "$.each_turn", turnOps, character, member, dice, facts, null, item: held))
+                    {
+                        return;
+                    }
                 }
             }
         }

@@ -65,6 +65,14 @@ public sealed class Projectile
 
     public double SpeedUnitsPerSec { get; init; }
 
+    public double Gravity { get; init; }
+
+    public double VelX { get; set; }
+
+    public double VelY { get; set; }
+
+    public double VelZ { get; set; }
+
     public double MaxDistance { get; init; }
 
     public double TraveledDistance { get; set; }
@@ -88,6 +96,9 @@ public sealed class Projectile
 
 public sealed partial class TacticsState
 {
+    /// <summary>Transient world-hit impact point set while an <c>on_world_hit</c> event runs so blasts default to the impact spot.</summary>
+    internal RustyTales.Sdk.SpatialVec3? LastWorldHitPos { get; set; }
+
     /// <summary>The shots in flight, in the order they were loosed.</summary>
     public List<Projectile> Projectiles { get; } = [];
 
@@ -177,6 +188,16 @@ public sealed partial class TacticsSection
                     writer.WriteNumberValue(shot.DirZ);
                     writer.WriteEndArray();
                     writer.WriteNumber("speed", shot.SpeedUnitsPerSec);
+                    if (shot.Gravity > 0)
+                    {
+                        writer.WriteNumber("gravity", shot.Gravity);
+                        writer.WriteStartArray("vel");
+                        writer.WriteNumberValue(shot.VelX);
+                        writer.WriteNumberValue(shot.VelY);
+                        writer.WriteNumberValue(shot.VelZ);
+                        writer.WriteEndArray();
+                    }
+
                     writer.WriteNumber("max_distance", shot.MaxDistance);
                     writer.WriteNumber("traveled", shot.TraveledDistance);
                     if (shot.SplashRadius > 0) writer.WriteNumber("splash_radius", shot.SplashRadius);
@@ -277,6 +298,11 @@ public sealed partial class TacticsSection
                 lastStepMs = entry.TryGetProperty("last_step_ms", out JsonElement lsEl) ? lsEl.GetInt64() : start;
             }
 
+            double savedGrav = isCont && entry.TryGetProperty("gravity", out JsonElement sgEl) && sgEl.ValueKind == JsonValueKind.Number ? Math.Max(0, sgEl.GetDouble()) : 0;
+            double savedVx = savedGrav > 0 && entry.TryGetProperty("vel", out JsonElement svEl) && svEl.ValueKind == JsonValueKind.Array && svEl.GetArrayLength() == 3 ? svEl[0].GetDouble() : dirX * speed;
+            double savedVy = savedGrav > 0 && entry.TryGetProperty("vel", out JsonElement svEl2) && svEl2.ValueKind == JsonValueKind.Array && svEl2.GetArrayLength() == 3 ? svEl2[1].GetDouble() : dirY * speed;
+            double savedVz = savedGrav > 0 && entry.TryGetProperty("vel", out JsonElement svEl3) && svEl3.ValueKind == JsonValueKind.Array && svEl3.GetArrayLength() == 3 ? svEl3[2].GetDouble() : dirZ * speed;
+
             state.Projectiles.Add(new Projectile
             {
                 Id = id,
@@ -301,6 +327,10 @@ public sealed partial class TacticsSection
                 DirY = dirY,
                 DirZ = dirZ,
                 SpeedUnitsPerSec = speed,
+                Gravity = savedGrav,
+                VelX = savedVx,
+                VelY = savedVy,
+                VelZ = savedVz,
                 MaxDistance = maxDist,
                 TraveledDistance = traveled,
                 SplashRadius = splash,

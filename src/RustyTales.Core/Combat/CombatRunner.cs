@@ -669,7 +669,7 @@ public sealed partial class CombatRunner
             }
 
             decimal score = use.Action.Json.TryGetProperty("score", out _)
-                ? Number(use.Action, "$.score", new Scope(actor.Creature, targets[0].Creature, use.Parameters))
+                ? Number(use.Action, "$.score", new Scope(actor.Creature, targets[0].Creature, use.Parameters, Item: use.ItemCopy))
                 : 0;
             if (best is null || score > bestScore)
             {
@@ -705,7 +705,7 @@ public sealed partial class CombatRunner
             {
                 try
                 {
-                    available = PreviewBoolean(use.Action, "$.available", new Scope(actor.Creature, null, use.Parameters)) is true;
+                    available = PreviewBoolean(use.Action, "$.available", new Scope(actor.Creature, null, use.Parameters, Item: use.ItemCopy)) is true;
                 }
                 catch (RuleFailure)
                 {
@@ -806,7 +806,7 @@ public sealed partial class CombatRunner
         // A range is how far it reaches and needs line of sight; without one, it reaches anyone (moving toward an enemy out of sight).
         if (_field is not null && kind != "self" && action.Json.TryGetProperty("range", out _))
         {
-            decimal? range = PreviewNumber(action, "$.range", new Scope(actor.Creature, null, use.Parameters));
+            decimal? range = PreviewNumber(action, "$.range", new Scope(actor.Creature, null, use.Parameters, Item: use.ItemCopy));
             if (range is not decimal knownRange)
             {
                 return [];
@@ -818,7 +818,7 @@ public sealed partial class CombatRunner
         if (action.Json.TryGetProperty("valid_target", out _))
         {
             candidates = candidates.Where(candidate =>
-                PreviewBoolean(action, "$.valid_target", new Scope(actor.Creature, candidate.Creature, use.Parameters)) is true).ToList();
+                PreviewBoolean(action, "$.valid_target", new Scope(actor.Creature, candidate.Creature, use.Parameters, Item: use.ItemCopy)) is true).ToList();
         }
 
         // A blow cast through the boards can't pass a member of the actor's own side still in the fight.
@@ -849,7 +849,7 @@ public sealed partial class CombatRunner
         if (action.Json.TryGetProperty("prefer", out _))
         {
             // Highest first; OrderByDescending is stable, so ties keep listing order.
-            return [candidates.OrderByDescending(candidate => Number(action, "$.prefer", new Scope(actor.Creature, candidate.Creature, use.Parameters))).First()];
+            return [candidates.OrderByDescending(candidate => Number(action, "$.prefer", new Scope(actor.Creature, candidate.Creature, use.Parameters, Item: use.ItemCopy))).First()];
         }
 
         return kind switch
@@ -872,7 +872,7 @@ public sealed partial class CombatRunner
         if (action.Json.TryGetProperty("prefer", out _))
         {
             return groups
-                .OrderByDescending(group => group.Sum(candidate => Number(action, "$.prefer", new Scope(actor.Creature, candidate.Creature, use.Parameters))))
+                .OrderByDescending(group => group.Sum(candidate => Number(action, "$.prefer", new Scope(actor.Creature, candidate.Creature, use.Parameters, Item: use.ItemCopy))))
                 .ThenBy(group => group.Key)
                 .First()
                 .ToList();
@@ -922,9 +922,9 @@ public sealed partial class CombatRunner
             int before = rollsBefore ?? _dice.Rolls.Count;
             decimal most = committedMaxTargets is int committed
                 ? committed
-                : Number(action, "$.max_targets", new Scope(actor.Creature, null, use.Parameters));
+                : Number(action, "$.max_targets", new Scope(actor.Creature, null, use.Parameters, Item: use.ItemCopy));
             IEnumerable<Combatant> ranked = selectedTargets is null && action.Json.TryGetProperty("prefer", out _)
-                ? targets.OrderByDescending(target => Number(action, "$.prefer", new Scope(actor.Creature, target.Creature, use.Parameters)))
+                ? targets.OrderByDescending(target => Number(action, "$.prefer", new Scope(actor.Creature, target.Creature, use.Parameters, Item: use.ItemCopy)))
                 : targets;
             targets = ranked.Take((int)Math.Clamp(decimal.Floor(most), 0, targets.Count)).ToList();
             Record(new ActionFact(actor.DisplayName, use.Name, string.Join(", ", targets.Select(target => target.DisplayName)), use.Action, use.Spell, itemDef), before, actor, targets, committedRolls);
@@ -1110,7 +1110,7 @@ public sealed partial class CombatRunner
         }
 
         int count = (int)Math.Clamp(
-            decimal.Floor(Number(use.Action, "$.swings", new Scope(actor.Creature, target.Creature, use.Parameters))),
+            decimal.Floor(Number(use.Action, "$.swings", new Scope(actor.Creature, target.Creature, use.Parameters, Item: use.ItemCopy))),
             0,
             int.MaxValue);
         string targetKind = use.Action.Json.GetProperty("target").GetString()!;
@@ -1164,7 +1164,7 @@ public sealed partial class CombatRunner
                 }
             }
 
-            Scope scope = new(actor.Creature, target.Creature, use.Parameters);
+            Scope scope = new(actor.Creature, target.Creature, use.Parameters, Item: use.ItemCopy);
             CheckResult? primaryResult = null;
             if (action.Json.TryGetProperty("check", out _))
             {

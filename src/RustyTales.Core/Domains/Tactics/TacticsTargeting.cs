@@ -50,7 +50,11 @@ public static class TacticsTargeting
             new("sight", new BooleanKind(), false, "Whether the actor must see the body it aims at (default true): no wall and no body that blocks sight between them."),
             new("select", new EnumKind(Policies), false, "Which reachable body it aims at when no actor is named: nearest (fewest steps, then nearest straight ahead; default), farthest, or centre (nearest straight ahead, then fewest steps). Ties go to the body ID. The tactics.select_target hook may pick another."),
             new("cell_ms", new IntegerKind(), false, "A travelling shot (a bolt, an arrow): it leaves at the effect and crosses one cell every cell_ms milliseconds, striking the first body that blocks shots in the cell it enters. Without it (and without units_per_sec) the shot is hitscan: it strikes at once."),
-            new("units_per_sec", new NumberKind(), false, "Continuous 3D projectile speed in world units per second (> 0); uses 3D CastSegment wall checks and ray-body collision."),
+            new("units_per_sec", new ExpressionKind(ExprType.Number, Reads), false, "Continuous 3D projectile launch speed in world units per second (> 0); accepts a number literal or an expression reading self, item, and action.charge."),
+            new("gravity", new NumberKind(), false, "Optional downward gravitational acceleration along Z in world units/s² (>= 0; default 0 for straight-line projectiles)."),
+            new("on_world_hit", new ReferenceKind("event"), false, "Optional event run when a continuous 3D projectile terminates on world geometry (walls/floors/ceilings); blast events without an explicit origin detonate at the impact point."),
+            new("drop_item", new ReferenceKind("item"), false, "Optional item dropped at the world-hit location when a continuous 3D projectile strikes geometry (for example retrievable arrows)."),
+            new("drop_break_chance", new NumberKind(), false, "Optional probability in [0, 1] (default 0) that drop_item breaks instead of dropping when striking geometry."),
             new("aim", new EnumKind(["auto", "crosshair"]), false, "How continuous 3D shots aim: \"auto\" (default: shape cone/line target selection) or \"crosshair\" (true 3D raycast from the actor's eye along (yaw, pitch) against world geometry and body bounding cylinders)."),
             new("require_target", new BooleanKind(), false, "Whether starting this action requires an acquired target in reach (default true). Set false for free-fire weapons that spend ammo, emit noise, and fire along the crosshair/facing ray even into open space or walls."),
             new("vertical_assist_deg", new NumberKind(), false, "Optional vertical auto-aim assist half-angle in degrees (0 to 90, default 0): when a shootable body lies along the yaw ray within ±vertical_assist_deg of the crosshair pitch with unobstructed LOS, snaps the shot pitch onto that body's vertical center."),
@@ -192,9 +196,19 @@ public static class TacticsTargeting
             }
         }
 
-        if (target.TryGetProperty("units_per_sec", out JsonElement upsEl) && upsEl.GetDouble() <= 0)
+        if (target.TryGetProperty("units_per_sec", out JsonElement upsEl) && upsEl.ValueKind == JsonValueKind.Number && upsEl.GetDouble() <= 0)
         {
             report("$.target.units_per_sec", "target.units_per_sec must be > 0.");
+        }
+
+        if (target.TryGetProperty("gravity", out JsonElement gravEl) && gravEl.GetDouble() < 0)
+        {
+            report("$.target.gravity", "target.gravity must be >= 0.");
+        }
+
+        if (target.TryGetProperty("drop_break_chance", out JsonElement brkEl) && (brkEl.GetDouble() < 0 || brkEl.GetDouble() > 1))
+        {
+            report("$.target.drop_break_chance", "target.drop_break_chance must be in [0, 1].");
         }
 
         if (target.TryGetProperty("cone_angle", out JsonElement caEl) && (caEl.GetDouble() <= 0 || caEl.GetDouble() > 180))
@@ -300,12 +314,17 @@ public sealed record TargetShape(
     double Radius = 0.0,
     double ElevationTolerance = 45.0,
     double? UnitsPerSec = null,
+    bool HasUnitsPerSec = false,
     string Aim = "auto",
     bool RequireTarget = true,
     double VerticalAssistDeg = 0.0,
     int Pellets = 1,
     double SpreadDeg = 0.0,
-    double SpreadPitchDeg = 0.0)
+    double SpreadPitchDeg = 0.0,
+    double Gravity = 0.0,
+    double DropBreakChance = 0.0,
+    bool HasOnWorldHit = false,
+    bool HasDropItem = false)
 {
     public static TargetShape? Of(IDefinition action)
     {
@@ -319,6 +338,8 @@ public sealed record TargetShape(
         double radius = target.TryGetProperty("radius", out JsonElement radEl)
             ? radEl.GetDouble()
             : shape == "sphere" ? range : 0.0;
+        bool hasUps = target.TryGetProperty("units_per_sec", out JsonElement upsEl);
+        double? literalUps = hasUps && upsEl.ValueKind == JsonValueKind.Number ? upsEl.GetDouble() : null;
         return new TargetShape(
             shape,
             range,
@@ -331,13 +352,18 @@ public sealed record TargetShape(
             ConeAngle: target.TryGetProperty("cone_angle", out JsonElement caEl) ? caEl.GetDouble() : 45.0,
             Radius: radius,
             ElevationTolerance: target.TryGetProperty("elevation_tolerance", out JsonElement etEl) ? etEl.GetDouble() : 45.0,
-            UnitsPerSec: target.TryGetProperty("units_per_sec", out JsonElement upsEl) ? upsEl.GetDouble() : null,
+            UnitsPerSec: literalUps,
+            HasUnitsPerSec: hasUps,
             Aim: target.TryGetProperty("aim", out JsonElement aimEl) ? aimEl.GetString()! : "auto",
             RequireTarget: !target.TryGetProperty("require_target", out JsonElement reqEl) || reqEl.GetBoolean(),
             VerticalAssistDeg: target.TryGetProperty("vertical_assist_deg", out JsonElement vaEl) ? vaEl.GetDouble() : 0.0,
             Pellets: target.TryGetProperty("pellets", out JsonElement pelEl) ? Math.Max(1, pelEl.GetInt32()) : 1,
             SpreadDeg: target.TryGetProperty("spread_deg", out JsonElement sdEl) ? Math.Max(0.0, sdEl.GetDouble()) : 0.0,
-            SpreadPitchDeg: target.TryGetProperty("spread_pitch_deg", out JsonElement spdEl) ? Math.Max(0.0, spdEl.GetDouble()) : 0.0);
+            SpreadPitchDeg: target.TryGetProperty("spread_pitch_deg", out JsonElement spdEl) ? Math.Max(0.0, spdEl.GetDouble()) : 0.0,
+            Gravity: target.TryGetProperty("gravity", out JsonElement gravEl) ? Math.Max(0.0, gravEl.GetDouble()) : 0.0,
+            DropBreakChance: target.TryGetProperty("drop_break_chance", out JsonElement brkEl) ? Math.Clamp(brkEl.GetDouble(), 0.0, 1.0) : 0.0,
+            HasOnWorldHit: target.TryGetProperty("on_world_hit", out _),
+            HasDropItem: target.TryGetProperty("drop_item", out _));
     }
 
     public bool IsCrosshair => string.Equals(Aim, "crosshair", StringComparison.Ordinal);

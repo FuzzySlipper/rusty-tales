@@ -1,6 +1,8 @@
+using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Sdk;
 
@@ -39,9 +41,28 @@ internal static class TacticsScriptQueries
             ScriptField.RecordOf("positions", FormationSlot, "Board positions in declaration order.", list: true),
         ]);
 
+    public static ScriptRecord Point3D { get; } = new(
+        "Point3D",
+        "Continuous 3D world position [x, y, z] in Tales coordinates (X east, Y south, Z up).",
+        [
+            new("x", ExprType.Number, "World X coordinate (east)."),
+            new("y", ExprType.Number, "World Y coordinate (south)."),
+            new("z", ExprType.Number, "World Z coordinate (elevation)."),
+        ]);
+
+    public static ScriptRecord TacticalTrack { get; } = new(
+        "TacticalTrack",
+        "One vitality/resource track value on a tactical body member.",
+        [
+            new("id", ExprType.Text, "Track definition ID."),
+            new("name", ExprType.Text, "Track display name."),
+            new("current", ExprType.Number, "Current track value."),
+            new("max", ExprType.Number, "Maximum track value."),
+        ]);
+
     public static ScriptRecord TacticalMember { get; } = new(
         "TacticalMember",
-        "One member of a tactical body and its current vitality and action status.",
+        "One member of a tactical body and its current vitality, tracks, conditions, and action status.",
         [
             new("id", ExprType.Text, "Member ID (party member name for the party body, monster member ID otherwise)."),
             new("name", ExprType.Text, "Display name."),
@@ -49,6 +70,8 @@ internal static class TacticsScriptQueries
             new("busy", ExprType.Boolean, "True while running a timed_action."),
             new("action", ExprType.Text, "Active timed_action qualified ID, or null.", Nullable: true),
             new("phase", ExprType.Text, "Active timed_action phase, or null.", Nullable: true),
+            ScriptField.RecordOf("tracks", TacticalTrack, "Current/max vitality and resource tracks.", list: true),
+            new("conditions", ExprType.Text, "Active condition IDs on this member.", List: true),
         ]);
 
     public static ScriptRecord TacticalBodyInfo { get; } = new(
@@ -60,9 +83,12 @@ internal static class TacticsScriptQueries
             new("faction", ExprType.Text, "Faction (party, ally, enemy, neutral)."),
             new("party", ExprType.Boolean, "True for the party's own body."),
             ScriptField.RecordOf("at", FormationHooks.Point, "Current grid cell [x, y]."),
+            ScriptField.RecordOf("pos", Point3D, "Continuous 3D world position { x, y, z }, or null outside continuous areas.", nullable: true),
+            new("yaw", ExprType.Number, "Continuous yaw in degrees (0 north, 90 east), or null outside continuous areas.", Nullable: true),
             new("facing", ExprType.Text, "Current facing (north, east, south, west)."),
-            new("distance", ExprType.Number, "Manhattan distance in cells from the party body."),
+            new("distance", ExprType.Number, "Distance from the party body (world units in continuous areas, Manhattan cells on a grid)."),
             new("visible", ExprType.Boolean, "True when unobstructed line of sight exists from the party body."),
+            new("light_level", ExprType.Number, "Computed illumination level in [0, 1] at this body's position."),
             new("standing", ExprType.Number, "Count of standing (alive) members in this body."),
             new("total", ExprType.Number, "Total member count in this body."),
             new("moving", ExprType.Boolean, "True while the body is mid-step, dodge or turn."),
@@ -76,6 +102,8 @@ internal static class TacticsScriptQueries
             new("area", ExprType.Text, "Current area qualified ID (module:id)."),
             new("now_ms", ExprType.Number, "Current game clock time in milliseconds."),
             ScriptField.RecordOf("party_at", FormationHooks.Point, "Party body's current grid cell [x, y]."),
+            ScriptField.RecordOf("party_pos", Point3D, "Party body's continuous 3D world position { x, y, z }, or null outside continuous areas.", nullable: true),
+            new("party_yaw", ExprType.Number, "Party body's continuous yaw in degrees, or null outside continuous areas.", Nullable: true),
             new("party_facing", ExprType.Text, "Party body's current facing (north, east, south, west)."),
             new("party_moving", ExprType.Boolean, "True while the party body is mid-step, dodge or turn."),
             ScriptField.RecordOf("bodies", TacticalBodyInfo, "Active bodies in the area, in ID order.", list: true),
@@ -92,10 +120,20 @@ internal static class TacticsScriptQueries
 
         domain.ScriptQuery(new ScriptQuery(
             "tactics",
-            "Returns the current tactical area's party pose and active bodies (faction, cell, distance, LOS visibility, standing counts, active actions), or null outside a tactical area.",
+            "Returns the current tactical area's party pose and active bodies (faction, cell/pos/yaw, distance, LOS visibility, light_level, standing counts, member tracks/conditions, active actions), or null outside a tactical area.",
             [],
             ScriptField.RecordOf("tactics", TacticalAreaInfo, "Current tactical area state, or null.", nullable: true),
             (context, _) => QueryTactics(CampaignContext.Of(context))));
+
+        domain.ScriptQuery(new ScriptQuery(
+            "light_at",
+            "Returns the computed illumination level in [0, 1] at world/grid position (x, y) in the current area (combining ambient light, active place_mesh lights, and party torches/lighting spells).",
+            [
+                ("x", ExprType.Number),
+                ("y", ExprType.Number),
+            ],
+            new ScriptField("light", ExprType.Number, "Illumination level in [0, 1]."),
+            (context, args) => ScriptArg.Of((decimal)Math.Round(ComputeLightAt(CampaignContext.Of(context), (double)args[0].Number, (double)args[1].Number), 4))));
     }
 
     private static ScriptArg QueryFormation(CampaignContext campaign)
@@ -163,12 +201,25 @@ internal static class TacticsScriptQueries
             return ScriptArg.Null;
         }
 
+        bool continuous = world.IsContinuous;
+        SpatialVec3 partyPos = world.WorldPosOf(partyBody);
+        double partyYaw = world.YawOf(partyBody);
+        Evaluator evaluator = new(campaign.Rules, null);
+
         List<IReadOnlyList<(string Name, ScriptArg Value)>> bodies = [];
         foreach (TacticalBody body in world.Bodies)
         {
             BodyPlacement placement = world.PlacementOf(body);
-            int distance = Math.Abs(body.X - partyBody.X) + Math.Abs(body.Y - partyBody.Y);
+            SpatialVec3 bodyPos = world.WorldPosOf(body);
+            double bodyYaw = world.YawOf(body);
+            decimal distance = continuous
+                ? (decimal)Math.Round(Math.Sqrt(
+                    ((bodyPos.X - partyPos.X) * (bodyPos.X - partyPos.X))
+                    + ((bodyPos.Y - partyPos.Y) * (bodyPos.Y - partyPos.Y))
+                    + ((bodyPos.Z - partyPos.Z) * (bodyPos.Z - partyPos.Z))), 3)
+                : Math.Abs(body.X - partyBody.X) + Math.Abs(body.Y - partyBody.Y);
             bool visible = body == partyBody || world.Sight(partyBody, body).Seen;
+            double lightLevel = ComputeLightAt(campaign, continuous ? bodyPos.X : body.X + 0.5, continuous ? bodyPos.Y : body.Y + 0.5);
 
             List<IReadOnlyList<(string Name, ScriptArg Value)>> members = [];
             int standing = 0;
@@ -185,6 +236,9 @@ internal static class TacticsScriptQueries
                     RunningAction? running = body.Actors.TryGetValue(member.Name, out ActorState? actorState)
                         ? actorState.Action
                         : null;
+                    Creature creature = member.ToCreature();
+                    List<IReadOnlyList<(string Name, ScriptArg Value)>> tracks = ReadTracks(campaign.Rules, evaluator, creature);
+                    List<string> conditions = member.Conditions.Select(c => c.Id).ToList();
                     members.Add(
                     [
                         ("id", ScriptArg.Of(member.Name)),
@@ -193,6 +247,8 @@ internal static class TacticsScriptQueries
                         ("busy", ScriptArg.Of(running is not null)),
                         ("action", running is not null ? ScriptArg.Of(running.Action) : ScriptArg.Null),
                         ("phase", running is not null ? ScriptArg.Of(running.PhaseName) : ScriptArg.Null),
+                        ("tracks", ScriptArg.Records(tracks)),
+                        ("conditions", ScriptArg.List(conditions)),
                     ]);
                 }
             }
@@ -209,6 +265,9 @@ internal static class TacticsScriptQueries
                     RunningAction? running = body.Actors.TryGetValue(memberId, out ActorState? actorState)
                         ? actorState.Action
                         : null;
+                    MemberPlacement? mp = placement.Members.FirstOrDefault(m => m.Id == memberId);
+                    List<IReadOnlyList<(string Name, ScriptArg Value)>> tracks = ReadBodyMemberTracks(campaign.Rules, evaluator, member, mp);
+                    List<string> conditions = member.State.Conditions.Select(c => c.Id).ToList();
                     members.Add(
                     [
                         ("id", ScriptArg.Of(memberId)),
@@ -217,6 +276,8 @@ internal static class TacticsScriptQueries
                         ("busy", ScriptArg.Of(running is not null)),
                         ("action", running is not null ? ScriptArg.Of(running.Action) : ScriptArg.Null),
                         ("phase", running is not null ? ScriptArg.Of(running.PhaseName) : ScriptArg.Null),
+                        ("tracks", ScriptArg.Records(tracks)),
+                        ("conditions", ScriptArg.List(conditions)),
                     ]);
                 }
             }
@@ -228,9 +289,12 @@ internal static class TacticsScriptQueries
                 ("faction", ScriptArg.Of(placement.Faction)),
                 ("party", ScriptArg.Of(placement.Party)),
                 ("at", FormationHooks.Arg(new BoardPoint(body.X, body.Y))),
+                ("pos", continuous ? Point3DArg(bodyPos) : ScriptArg.Null),
+                ("yaw", continuous ? ScriptArg.Of((decimal)Math.Round(bodyYaw, 2)) : ScriptArg.Null),
                 ("facing", ScriptArg.Of(Facings.Name(body.Facing))),
                 ("distance", ScriptArg.Of(distance)),
                 ("visible", ScriptArg.Of(visible)),
+                ("light_level", ScriptArg.Of((decimal)Math.Round(lightLevel, 4))),
                 ("standing", ScriptArg.Of(standing)),
                 ("total", ScriptArg.Of(members.Count)),
                 ("moving", ScriptArg.Of(body.Motion is not null)),
@@ -242,8 +306,125 @@ internal static class TacticsScriptQueries
             ("area", ScriptArg.Of(campaign.Campaign.Area.QualifiedId)),
             ("now_ms", ScriptArg.Of(world.NowMs)),
             ("party_at", FormationHooks.Arg(new BoardPoint(partyBody.X, partyBody.Y))),
+            ("party_pos", continuous ? Point3DArg(partyPos) : ScriptArg.Null),
+            ("party_yaw", continuous ? ScriptArg.Of((decimal)Math.Round(partyYaw, 2)) : ScriptArg.Null),
             ("party_facing", ScriptArg.Of(Facings.Name(partyBody.Facing))),
             ("party_moving", ScriptArg.Of(partyBody.Motion is not null)),
             ("bodies", ScriptArg.Records(bodies)));
+    }
+
+    private static ScriptArg Point3DArg(SpatialVec3 p) => ScriptArg.Record(
+        ("x", ScriptArg.Of((decimal)Math.Round(p.X, 4))),
+        ("y", ScriptArg.Of((decimal)Math.Round(p.Y, 4))),
+        ("z", ScriptArg.Of((decimal)Math.Round(p.Z, 4))));
+
+    private static List<IReadOnlyList<(string Name, ScriptArg Value)>> ReadTracks(RuleSet rules, Evaluator evaluator, Creature creature)
+    {
+        List<IReadOnlyList<(string Name, ScriptArg Value)>> list = [];
+        foreach (Definition track in rules.Tracks.Values)
+        {
+            TrackValue tv = creature.Track(track.Id);
+            decimal max = tv.Max ?? evaluator.KnownTrackMax(creature, track) ?? 0m;
+            decimal current = tv.Current ?? max;
+            list.Add(
+            [
+                ("id", ScriptArg.Of(track.Id)),
+                ("name", ScriptArg.Of(track.Name)),
+                ("current", ScriptArg.Of(current)),
+                ("max", ScriptArg.Of(max)),
+            ]);
+        }
+
+        return list;
+    }
+
+    private static List<IReadOnlyList<(string Name, ScriptArg Value)>> ReadBodyMemberTracks(
+        RuleSet rules,
+        Evaluator evaluator,
+        BodyMember member,
+        MemberPlacement? placement)
+    {
+        Creature? creature = null;
+        if (placement is not null)
+        {
+            creature = new Creature(member.Name, member.State);
+            creature.Become(rules, (Definition)placement.Monster);
+        }
+
+        List<IReadOnlyList<(string Name, ScriptArg Value)>> list = [];
+        foreach (Definition track in rules.Tracks.Values)
+        {
+            if (member.State.Tracks.TryGetValue(track.Id, out TrackValue? tv))
+            {
+                decimal max = tv.Max ?? (creature is not null ? evaluator.KnownTrackMax(creature, track) ?? 0m : 0m);
+                decimal current = tv.Current ?? max;
+                list.Add(
+                [
+                    ("id", ScriptArg.Of(track.Id)),
+                    ("name", ScriptArg.Of(track.Name)),
+                    ("current", ScriptArg.Of(current)),
+                    ("max", ScriptArg.Of(max)),
+                ]);
+            }
+            else if (creature is not null && evaluator.KnownTrackMax(creature, track) is decimal knownMax)
+            {
+                list.Add(
+                [
+                    ("id", ScriptArg.Of(track.Id)),
+                    ("name", ScriptArg.Of(track.Name)),
+                    ("current", ScriptArg.Of(knownMax)),
+                    ("max", ScriptArg.Of(knownMax)),
+                ]);
+            }
+        }
+
+        return list;
+    }
+
+    internal static double ComputeLightAt(CampaignContext campaign, double x, double y)
+    {
+        Definition area = campaign.Campaign.Area;
+        AreaLighting areaLighting = campaign.Runner.Lighting.EvaluateLighting(area);
+        double level = Math.Clamp((double)areaLighting.Ambient, 0.0, 1.0);
+
+        // Party torch/lantern radius contribution when any member carries an item/condition tagged "light" or "torch".
+        if (areaLighting.HasTorch || campaign.Runner.PartyStatus.HasPartyTag("torch"))
+        {
+            double px = ContinuousWorldDomain.ActivePose(campaign.Campaign) is WorldPose pose ? pose.Point.X : campaign.Campaign.X + 0.5;
+            double py = ContinuousWorldDomain.ActivePose(campaign.Campaign) is WorldPose pose2 ? pose2.Point.Y : campaign.Campaign.Y + 0.5;
+            double dist = Math.Sqrt(((x - px) * (x - px)) + ((y - py) * (y - py)));
+            double torchRadius = areaLighting.EffectiveRadius > 0 ? areaLighting.EffectiveRadius : 8.0;
+            if (dist < torchRadius)
+            {
+                level += (1.0 - (dist / torchRadius)) * 0.7;
+            }
+        }
+
+        // Active stationary place_mesh.lights (distance-attenuated).
+        if (PlaceMeshDomain.Find(campaign.State) is PlaceMeshState pmState && CompiledPlaceMesh.HasPlaceMesh(area))
+        {
+            CompiledPlaceMesh mesh = PlaceMeshDomain.MeshOf(campaign.Runner, area);
+            pmState.Areas.TryGetValue(area.QualifiedId, out PlaceMeshAreaState? areaState);
+            foreach (PlaceLightDef light in mesh.Lights)
+            {
+                bool on = areaState is not null && areaState.Lights.TryGetValue(light.Id, out bool liveOn)
+                    ? liveOn
+                    : light.StartsOn;
+                if (!on) continue;
+                if (light.WhenPath is not null && !campaign.Runner.IsTrue(area, light.WhenPath)) continue;
+
+                double range = Math.Max(0.5, light.Range);
+                double dx = x - light.PositionTales.X;
+                double dy = y - light.PositionTales.Y;
+                double dist = Math.Sqrt((dx * dx) + (dy * dy));
+                if (dist < range)
+                {
+                    double atten = 1.0 - (dist / range);
+                    level += atten * atten * Math.Clamp(light.Intensity * 0.45, 0.1, 1.0);
+                }
+            }
+        }
+
+        return Math.Clamp(level, 0.0, 1.0);
     }
 }

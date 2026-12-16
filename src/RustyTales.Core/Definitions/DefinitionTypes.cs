@@ -55,10 +55,12 @@ public static partial class DefinitionTypes
     {
         public static readonly ExpressionKind SelfNumber = new(ExprType.Number, Roots.Self);
         public static readonly ExpressionKind CombatNumber = new(ExprType.Number, Roots.Self | Roots.Target | Roots.Combat);
+        public static readonly ExpressionKind ItemCombatNumber = new(ExprType.Number, Roots.Self | Roots.Target | Roots.Combat | Roots.Item);
         public static readonly ExpressionKind PlainNumber = new(ExprType.Number, Roots.None);
         public static readonly ExpressionKind FightNumber = new(ExprType.Number, Roots.Self | Roots.Combat);
         public static readonly ExpressionKind ClassNumber = new(ExprType.Number, Roots.Self | Roots.Class);
         public static readonly ModifierKind Modifier = new();
+        public static readonly ModifierKind ItemModifier = new(Roots.Self | Roots.Item);
         public static readonly ModifierKind ClassModifier = new(Roots.Self | Roots.Class);
         public static readonly UseKind Use = new();
 

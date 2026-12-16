@@ -642,7 +642,37 @@ export function renderContinuousRadarSvg(svg, continuousMap, automap, onHoverPoi
   const pointMeta = new Map();
 
   const landmarks = Array.isArray(continuousMap.landmarks) ? continuousMap.landmarks : [];
-  for (const lm of landmarks) {
+  const labelPriority = (kind) => (kind === 'portal' || kind === 'exit' ? 0 : kind === 'door' ? 2 : 1);
+  const placedLabelRects = [];
+  const orderedLandmarks = mode === 'overview'
+    ? [...landmarks].sort((a, b) => labelPriority(a?.kind) - labelPriority(b?.kind))
+    : landmarks;
+  const tryPlaceLabel = (ptX, ptY, r, text) => {
+    const estWidth = Math.max(24, Math.min(140, text.length * 5.6 + 6));
+    const estHeight = 11;
+    let x = ptX + r + 3;
+    let anchor = 'start';
+    if (x + estWidth > size - pad) {
+      x = ptX - r - 3;
+      anchor = 'end';
+    }
+    const left = anchor === 'start' ? x : x - estWidth;
+    const right = left + estWidth;
+    const top = ptY - 7;
+    const bottom = top + estHeight;
+    if (left < pad - 2 || right > size - pad + 2 || top < pad - 2 || bottom > size - pad + 2) {
+      return null;
+    }
+    for (const prev of placedLabelRects) {
+      if (left < prev.right + 2 && right > prev.left - 2 && top < prev.bottom + 1 && bottom > prev.top - 1) {
+        return null;
+      }
+    }
+    placedLabelRects.push({ left, right, top, bottom });
+    return { x, y: ptY + 3, anchor };
+  };
+
+  for (const lm of orderedLandmarks) {
     if (!lm || typeof lm.x !== 'number' || typeof lm.y !== 'number') continue;
     const dx = lm.x - party.x;
     const dy = lm.y - party.y;
@@ -675,11 +705,15 @@ export function renderContinuousRadarSvg(svg, continuousMap, automap, onHoverPoi
         });
     landmarkNodes.push(shape);
     if (mode === 'overview' && lm.name) {
-      landmarkNodes.push(svgElement('text', {
-        x: pt.x + r + 3,
-        y: pt.y + 3,
-        class: 'gb-radar-label',
-      }, lm.name));
+      const placed = tryPlaceLabel(pt.x, pt.y, r, lm.name);
+      if (placed) {
+        landmarkNodes.push(svgElement('text', {
+          x: placed.x,
+          y: placed.y,
+          'text-anchor': placed.anchor,
+          class: 'gb-radar-label',
+        }, lm.name));
+      }
     }
 
     if (onHoverPoint) {
@@ -904,7 +938,7 @@ export function createMap(onPickTarget = null, onExpandMap = null) {
       const ascii = view.map ?? '';
       const continuousMap = view.continuousMap ?? null;
       expandBtn.hidden = !(onExpandMap && continuousMap);
-      if (!ascii && continuousMap) {
+      if (continuousMap) {
         const automap = view.automap ?? null;
         const cKey = JSON.stringify([
           continuousMap.area,

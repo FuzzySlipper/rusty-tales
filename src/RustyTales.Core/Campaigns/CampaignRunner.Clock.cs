@@ -589,8 +589,13 @@ public sealed partial class CampaignRunner
 
                 if (words.Length == 1)
                 {
+                    if (Domains.Tactics.TacticsDomain.HasHoldingActor(_state))
+                    {
+                        return null;
+                    }
+
                     _held.Clear();
-                    return Domains.Tactics.TacticsDomain.HasHoldingActor(_state) ? null : [];
+                    return [];
                 }
                 else
                 {

@@ -75,6 +75,23 @@ public sealed class TacticalCorpse
 /// <summary>One deterministically spawned body record persisted for save/load &amp; respawn tracking.</summary>
 public sealed record SpawnedBodyRecord(string SpawnerId, double X, double Y, double Z, double Yaw);
 
+/// <summary>One runtime-spawned tactical body (<c>spawn_body</c>) persisted across save/load.</summary>
+public sealed record DynamicBodyRecord(
+    string BodyId,
+    string Name,
+    string Faction,
+    IReadOnlyList<string> MonsterIds,
+    double X,
+    double Y,
+    double Z,
+    double Yaw,
+    Facing Facing,
+    bool HasContinuousPos,
+    string? BehaviorId = null,
+    string? OnDefeatId = null,
+    int? CorpseTtlMs = null,
+    bool Corpse = true);
+
 /// <summary>Per-area respawn generation and deterministic spawner state.</summary>
 public sealed class AreaRespawnState
 {
@@ -102,6 +119,11 @@ public sealed partial class TacticsState
 
     /// <summary>Per-area provoked faction pairs ("attackerFaction->victimFaction").</summary>
     public SortedDictionary<string, SortedSet<string>> ProvokedFactions { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Per-area runtime-spawned tactical bodies (<c>spawn_body</c>).</summary>
+    public SortedDictionary<string, SortedDictionary<string, DynamicBodyRecord>> DynamicBodies { get; } = new(StringComparer.Ordinal);
+
+    public long NextDynamicBody { get; set; } = 1;
 }
 
 public sealed partial class TacticsSection
@@ -274,6 +296,52 @@ public sealed partial class TacticsSection
 
             writer.WriteEndObject();
         }
+
+        if (state.DynamicBodies.Count > 0)
+        {
+            writer.WriteStartObject("dynamic_bodies");
+            foreach ((string areaId, SortedDictionary<string, DynamicBodyRecord> areaBodies) in state.DynamicBodies)
+            {
+                if (areaBodies.Count == 0) continue;
+                writer.WriteStartObject(areaId);
+                foreach ((string bodyId, DynamicBodyRecord rec) in areaBodies)
+                {
+                    writer.WriteStartObject(bodyId);
+                    writer.WriteString("body", rec.BodyId);
+                    writer.WriteString("name", rec.Name);
+                    writer.WriteString("faction", rec.Faction);
+                    writer.WriteStartArray("monsters");
+                    foreach (string m in rec.MonsterIds)
+                    {
+                        writer.WriteStringValue(m);
+                    }
+
+                    writer.WriteEndArray();
+                    writer.WriteStartArray("pos");
+                    writer.WriteNumberValue(rec.X);
+                    writer.WriteNumberValue(rec.Y);
+                    writer.WriteNumberValue(rec.Z);
+                    writer.WriteEndArray();
+                    writer.WriteNumber("yaw", rec.Yaw);
+                    writer.WriteString("facing", Facings.Name(rec.Facing));
+                    writer.WriteBoolean("continuous", rec.HasContinuousPos);
+                    if (rec.BehaviorId is not null) writer.WriteString("behavior", rec.BehaviorId);
+                    if (rec.OnDefeatId is not null) writer.WriteString("on_defeat", rec.OnDefeatId);
+                    if (rec.CorpseTtlMs is int ttl) writer.WriteNumber("corpse_ttl_ms", ttl);
+                    if (!rec.Corpse) writer.WriteBoolean("corpse", false);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndObject();
+        }
+
+        if (state.NextDynamicBody != 1)
+        {
+            writer.WriteNumber("next_dynamic_body", state.NextDynamicBody);
+        }
     }
 
     private static void ReadRespawnBeforeAreas(JsonElement json, TacticsState state)
@@ -385,6 +453,61 @@ public sealed partial class TacticsSection
                 if (set.Count > 0)
                 {
                     state.ProvokedFactions[ap.Name] = set;
+                }
+            }
+        }
+
+        if (json.TryGetProperty("next_dynamic_body", out JsonElement ndbEl) && ndbEl.TryGetInt64(out long ndb) && ndb >= 1)
+        {
+            state.NextDynamicBody = ndb;
+        }
+
+        if (json.TryGetProperty("dynamic_bodies", out JsonElement dbEl) && dbEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty ap in dbEl.EnumerateObject())
+            {
+                if (ap.Value.ValueKind != JsonValueKind.Object) continue;
+                SortedDictionary<string, DynamicBodyRecord> areaBodies = new(StringComparer.Ordinal);
+                foreach (JsonProperty bp in ap.Value.EnumerateObject())
+                {
+                    JsonElement entry = bp.Value;
+                    if (entry.ValueKind != JsonValueKind.Object) continue;
+                    string? bodyDefId = entry.TryGetProperty("body", out JsonElement bdEl) && bdEl.ValueKind == JsonValueKind.String ? bdEl.GetString() : null;
+                    if (string.IsNullOrWhiteSpace(bodyDefId)) continue;
+                    string name = entry.TryGetProperty("name", out JsonElement nEl) && nEl.ValueKind == JsonValueKind.String ? nEl.GetString()! : bp.Name;
+                    string faction = entry.TryGetProperty("faction", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String ? fEl.GetString()! : "enemy";
+                    List<string> monsters = [];
+                    if (entry.TryGetProperty("monsters", out JsonElement mArr) && mArr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (JsonElement m in mArr.EnumerateArray())
+                        {
+                            if (m.ValueKind == JsonValueKind.String) monsters.Add(m.GetString()!);
+                        }
+                    }
+
+                    double x = 0, y = 0, z = 0;
+                    if (entry.TryGetProperty("pos", out JsonElement pArr) && pArr.ValueKind == JsonValueKind.Array && pArr.GetArrayLength() == 3)
+                    {
+                        x = pArr[0].GetDouble();
+                        y = pArr[1].GetDouble();
+                        z = pArr[2].GetDouble();
+                    }
+
+                    double yaw = entry.TryGetProperty("yaw", out JsonElement yEl) && yEl.ValueKind == JsonValueKind.Number ? yEl.GetDouble() : 0.0;
+                    Facing facing = entry.TryGetProperty("facing", out JsonElement fcEl) && fcEl.ValueKind == JsonValueKind.String && Facings.TryParse(fcEl.GetString()!, out Facing parsedF)
+                        ? parsedF
+                        : ContinuousAreaConfig.NearestFacing(yaw);
+                    bool cont = entry.TryGetProperty("continuous", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.True;
+                    string? behavior = entry.TryGetProperty("behavior", out JsonElement bhEl) && bhEl.ValueKind == JsonValueKind.String ? bhEl.GetString() : null;
+                    string? onDefeat = entry.TryGetProperty("on_defeat", out JsonElement odEl) && odEl.ValueKind == JsonValueKind.String ? odEl.GetString() : null;
+                    int? corpseTtl = entry.TryGetProperty("corpse_ttl_ms", out JsonElement ctEl) && ctEl.ValueKind == JsonValueKind.Number ? ctEl.GetInt32() : null;
+                    bool corpse = !entry.TryGetProperty("corpse", out JsonElement cpEl) || cpEl.ValueKind != JsonValueKind.False;
+                    areaBodies[bp.Name] = new DynamicBodyRecord(bodyDefId, name, faction, monsters, x, y, z, yaw, facing, cont, behavior, onDefeat, corpseTtl, corpse);
+                }
+
+                if (areaBodies.Count > 0)
+                {
+                    state.DynamicBodies[ap.Name] = areaBodies;
                 }
             }
         }

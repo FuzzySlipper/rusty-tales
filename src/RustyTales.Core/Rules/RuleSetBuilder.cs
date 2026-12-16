@@ -592,8 +592,8 @@ public sealed partial class RuleSetBuilder
         }
     }
 
-    /// <summary>A set_item_state names a key the module can see, and its value is of that key's type.</summary>
-    private void CheckSetItemState(Definition definition, string key, string path)
+    /// <summary>Checks an item_state key and its expression value type (shared by set_item_state, enchant_item, and give_item.state).</summary>
+    private void CheckItemStateAssignment(Definition definition, string key, string keyPath, string valuePath, string ruleId)
     {
         ExprType expected;
         if (Characters.ItemStates.BuiltIn.TryGetValue(key, out ExprType builtIn))
@@ -607,13 +607,13 @@ public sealed partial class RuleSetBuilder
         else
         {
             List<string> known = [.. Characters.ItemStates.BuiltIn.Keys, .. _rules.ItemStates.Values.Where(state => _rules.VisibleModules[definition.Module].Contains(state.Module)).Select(state => state.Id).Order(StringComparer.Ordinal)];
-            Error(definition, "operation.set-item-state", $"{path}.state", $"'{key}' is not item state this module can see. Item state: {string.Join(", ", known)}. Declare it with an item_state definition (in this module or one it requires).");
+            Error(definition, ruleId, keyPath, $"'{key}' is not item state this module can see. Item state: {string.Join(", ", known)}. Declare it with an item_state definition (in this module or one it requires).");
             return;
         }
 
-        if (_rules.TryExpression(definition, $"{path}.value", out CompiledExpression? value) && value!.Type != expected)
+        if (_rules.TryExpression(definition, valuePath, out CompiledExpression? value) && value!.Type != expected)
         {
-            Error(definition, "expression.type", $"{path}.value", $"In '{value.Text}': item state '{key}' is {ExprTypes.Name(expected)}, but this gives a {ExprTypes.Name(value.Type)}.");
+            Error(definition, "expression.type", valuePath, $"In '{value.Text}': item state '{key}' is {ExprTypes.Name(expected)}, but this gives a {ExprTypes.Name(value.Type)}.");
         }
     }
 
@@ -641,10 +641,20 @@ public sealed partial class RuleSetBuilder
                 }
             }
 
-            if (element.TryGetProperty("op", out JsonElement setState) && setState.ValueKind == JsonValueKind.String && setState.GetString() == "set_item_state"
+            if (element.TryGetProperty("op", out JsonElement setState) && setState.ValueKind == JsonValueKind.String
+                && setState.GetString() is "set_item_state" or "enchant_item"
                 && element.TryGetProperty("state", out JsonElement stateKey) && stateKey.ValueKind == JsonValueKind.String)
             {
-                CheckSetItemState(definition, stateKey.GetString()!, path);
+                CheckItemStateAssignment(definition, stateKey.GetString()!, $"{path}.state", $"{path}.value", "operation.set-item-state");
+            }
+
+            if (element.TryGetProperty("op", out JsonElement giveOp) && giveOp.ValueKind == JsonValueKind.String && giveOp.GetString() == "give_item"
+                && element.TryGetProperty("state", out JsonElement giveState) && giveState.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty prop in giveState.EnumerateObject())
+                {
+                    CheckItemStateAssignment(definition, prop.Name, $"{path}.state.{prop.Name}", $"{path}.state.{prop.Name}", "operation.give-item");
+                }
             }
 
             if (element.TryGetProperty("op", out JsonElement op) && op.ValueKind == JsonValueKind.String && op.GetString() == "check"

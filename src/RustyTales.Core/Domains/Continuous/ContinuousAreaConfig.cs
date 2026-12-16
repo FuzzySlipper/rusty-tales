@@ -398,7 +398,22 @@ public sealed record ContinuousAreaConfig(
             JsonElement at = entry.GetProperty("at");
             x = at[0].GetInt32() + 0.5;
             y = at[1].GetInt32() + 0.5;
-            z = Geometry?.FloorZ ?? 0.0;
+            if (Geometry?.FloorZ is double gz)
+            {
+                z = gz;
+            }
+            else if (area.Json.TryGetProperty("voxels", out _)
+                && area.Json.TryGetProperty("map", out JsonElement mapEl)
+                && mapEl.ValueKind == JsonValueKind.Array
+                && AreaMap.Parse(mapEl.EnumerateArray().Select(r => r.GetString()!).ToList(), []) is AreaMap map)
+            {
+                AreaVoxels voxels = AreaVoxels.Read(area, "", map.Width, map.Height);
+                z = voxels.GroundAt((float)x, (float)y);
+            }
+            else
+            {
+                z = 0.0;
+            }
         }
 
         double yaw;
@@ -476,6 +491,7 @@ public sealed record ContinuousAreaConfig(
         }
 
         // 2. Optional PlaceMesh multi-part geometry (static, doors, switches, placed buildings/bridges).
+        bool hasPlaceMeshGeometry = false;
         if (CompiledPlaceMesh.HasPlaceMesh(area))
         {
             CompiledPlaceMesh placeMesh = runner is not null
@@ -484,13 +500,33 @@ public sealed record ContinuousAreaConfig(
             PlaceMeshAreaState? areaState = runner is not null
                 ? PlaceMeshDomain.Find(runner.State.Domains)?.FindArea(area.QualifiedId)
                 : null;
-            placeMesh.AppendCollisionParts(areaState, vertices, triangles, parts);
+            if (placeMesh.Parts.Count > 0)
+            {
+                hasPlaceMeshGeometry = true;
+                placeMesh.AppendCollisionParts(areaState, vertices, triangles, parts);
+            }
+        }
+
+        // 2b. Voxels and/or edge-wall map architecture collision (walls, floors, ceilings, slopes, diagonals, risers, and dynamic door blockers).
+        bool hasMapOrVoxelGeometry = false;
+        string? rendererKind = area.Json.TryGetProperty("renderer", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.String
+            ? rEl.GetString()
+            : null;
+        bool wantsMapOrVoxels = area.Json.TryGetProperty("voxels", out _)
+            || rendererKind is "voxels" or "edge_walls"
+            || (Geometry is null && !string.Equals(rendererKind, "continuous", StringComparison.Ordinal));
+        if (!hasPlaceMeshGeometry
+            && !area.Json.TryGetProperty("terrain", out _)
+            && area.Json.TryGetProperty("map", out _)
+            && wantsMapOrVoxels)
+        {
+            hasMapOrVoxelGeometry = EmitMapAndVoxelsCollision(area, rules, runner, AddPart);
         }
 
         // 3. Inline geometry: flat floor plane, solid axis-aligned boxes, and sloped wedge ramps.
         ContinuousGeometry? geo = Geometry;
         bool hasFloor = geo?.FloorZ is not null
-            || (geo is null && !area.Json.TryGetProperty("terrain", out _) && !area.Json.TryGetProperty("place_mesh", out _));
+            || (geo is null && !area.Json.TryGetProperty("terrain", out _) && !hasPlaceMeshGeometry && !hasMapOrVoxelGeometry);
         if (hasFloor)
         {
             double fz = geo?.FloorZ ?? 0.0;
@@ -663,6 +699,301 @@ public sealed record ContinuousAreaConfig(
         tris.Add(new SpatialTriangle(i, i + 1, i + 2));
     }
 
+    private bool EmitMapAndVoxelsCollision(
+        Definition area,
+        RuleSet rules,
+        CampaignRunner? runner,
+        Action<string?, Action<List<SpatialVec3>, List<SpatialTriangle>>> addPart)
+    {
+        if (!area.Json.TryGetProperty("map", out JsonElement mapEl) || mapEl.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
+
+        List<string> mapRows = mapEl.EnumerateArray().Select(r => r.GetString()!).ToList();
+        AreaMap? map = AreaMap.Parse(mapRows, []);
+        if (map is null)
+        {
+            return false;
+        }
+
+        AreaVoxels? voxels = null;
+        if (area.Json.TryGetProperty("voxels", out _)
+            && rules.References.TryGetValue((area, "$.voxels.surfaces"), out Definition? surfDef))
+        {
+            voxels = AreaVoxels.Read(area, surfDef.QualifiedId, map.Width, map.Height);
+        }
+
+        bool sky = area.Json.TryGetProperty("sky", out _)
+            || (area.Json.TryGetProperty("lighting", out JsonElement lightEl)
+                && lightEl.ValueKind == JsonValueKind.String
+                && string.Equals(lightEl.GetString(), "sky", StringComparison.OrdinalIgnoreCase));
+
+        double defaultCeil = voxels is not null ? 1.0 : 2.0;
+        double halfWall = voxels is not null
+            ? Math.Clamp(((double)voxels.WallThickness / voxels.Resolution) * 0.5, 0.03, 0.25)
+            : 0.08;
+        double minFloor = 0.0;
+        double maxCeil = Math.Max(defaultCeil, BodyHeight + 1.0);
+        if (voxels is not null)
+        {
+            for (int y = 0; y < map.Height; y++)
+            {
+                for (int x = 0; x < map.Width; x++)
+                {
+                    VoxelProfile p = voxels.At(x, y);
+                    double fz = (double)p.Floor / voxels.Resolution;
+                    double cz = (double)p.Ceiling / voxels.Resolution;
+                    if (fz < minFloor) minFloor = fz;
+                    if (cz > maxCeil) maxCeil = cz;
+                }
+            }
+        }
+
+        // Per-cell floor, ceiling, solid, slope, diagonal, and step risers.
+        for (int y = 0; y < map.Height; y++)
+        {
+            for (int x = 0; x < map.Width; x++)
+            {
+                VoxelProfile? p = voxels?.At(x, y);
+                double fz = p is not null ? (double)p.Floor / voxels!.Resolution : 0.0;
+                double cz = p is not null ? (double)p.Ceiling / voxels!.Resolution : defaultCeil;
+                string? floorSurface = p?.FloorSurface;
+                string? wallSurface = p?.WallSurface;
+
+                if (p is { Shape: VoxelShape.Solid })
+                {
+                    addPart(wallSurface, (v, t) => EmitBox(v, t, new ContinuousBox(
+                        new SpatialVec3(x, y, minFloor - 0.5),
+                        new SpatialVec3(x + 1, y + 1, Math.Max(cz, maxCeil)),
+                        wallSurface, null)));
+                    continue;
+                }
+
+                if (p is { Shape: VoxelShape.Slope } && p.Rise > 0)
+                {
+                    double riseZ = (double)p.Rise / voxels!.Resolution;
+                    addPart(floorSurface, (v, t) => EmitRamp(v, t, new ContinuousRamp(
+                        new SpatialVec3(x, y, fz),
+                        new SpatialVec3(x + 1, y + 1, fz + riseZ),
+                        p.Rises,
+                        floorSurface, null)));
+                    if (fz > minFloor - 0.01)
+                    {
+                        addPart(wallSurface, (v, t) => EmitBox(v, t, new ContinuousBox(
+                            new SpatialVec3(x, y, minFloor - 0.5),
+                            new SpatialVec3(x + 1, y + 1, fz),
+                            wallSurface, null)));
+                    }
+                }
+                else
+                {
+                    // Flat floor quad (upward normal +Y in Engine axes).
+                    addPart(floorSurface, (v, t) => EmitQuad(v, t,
+                        new SpatialVec3(x, fz, y),
+                        new SpatialVec3(x, fz, y + 1),
+                        new SpatialVec3(x + 1, fz, y + 1),
+                        new SpatialVec3(x + 1, fz, y)));
+                }
+
+                // Ceiling quad (downward normal -Y in Engine axes) when indoors with headroom for the continuous capsule.
+                if (!sky && cz >= fz + BodyHeight + 0.05)
+                {
+                    addPart(p?.CeilingSurface, (v, t) => EmitQuad(v, t,
+                        new SpatialVec3(x, cz, y),
+                        new SpatialVec3(x + 1, cz, y),
+                        new SpatialVec3(x + 1, cz, y + 1),
+                        new SpatialVec3(x, cz, y + 1)));
+                }
+
+                // Diagonal solid half-cell prism.
+                if (p is { Shape: VoxelShape.Diagonal })
+                {
+                    EmitDiagonalSolid(x, y, fz, cz, p.Open, wallSurface, addPart);
+                }
+
+                // Step risers between this cell and lower neighboring cells across non-wall edges.
+                if (voxels is not null && p is not null && p.Shape != VoxelShape.Slope)
+                {
+                    (Facing Dir, int Dx, int Dy)[] dirs =
+                    [
+                        (Facing.North, 0, -1),
+                        (Facing.East, 1, 0),
+                        (Facing.South, 0, 1),
+                        (Facing.West, -1, 0),
+                    ];
+                    foreach ((Facing dir, int dx, int dy) in dirs)
+                    {
+                        int nx = x + dx;
+                        int ny = y + dy;
+                        if (nx < 0 || ny < 0 || nx >= map.Width || ny >= map.Height) continue;
+                        VoxelProfile nb = voxels.At(nx, ny);
+                        if (nb.Shape == VoxelShape.Solid) continue;
+                        double nfz = (double)nb.Floor / voxels.Resolution;
+                        if (fz > nfz + 1e-4)
+                        {
+                            double top = fz;
+                            double bot = nfz;
+                            addPart(wallSurface, (v, t) =>
+                            {
+                                switch (dir)
+                                {
+                                    case Facing.North:
+                                        EmitQuad(v, t, new SpatialVec3(x, bot, y), new SpatialVec3(x, top, y), new SpatialVec3(x + 1, top, y), new SpatialVec3(x + 1, bot, y));
+                                        break;
+                                    case Facing.South:
+                                        EmitQuad(v, t, new SpatialVec3(x + 1, bot, y + 1), new SpatialVec3(x + 1, top, y + 1), new SpatialVec3(x, top, y + 1), new SpatialVec3(x, bot, y + 1));
+                                        break;
+                                    case Facing.West:
+                                        EmitQuad(v, t, new SpatialVec3(x, bot, y + 1), new SpatialVec3(x, top, y + 1), new SpatialVec3(x, top, y), new SpatialVec3(x, bot, y));
+                                        break;
+                                    default:
+                                        EmitQuad(v, t, new SpatialVec3(x + 1, bot, y), new SpatialVec3(x + 1, top, y), new SpatialVec3(x + 1, top, y + 1), new SpatialVec3(x + 1, bot, y + 1));
+                                        break;
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        // Edge walls and dynamic door blockers (emitted once per unique grid edge).
+        bool IsDoorOpen(int cx, int cy, Facing dir)
+        {
+            if (runner is null)
+            {
+                return false;
+            }
+
+            string key = runner.State.EdgeKey(area, new AreaEdge(cx, cy, dir));
+            return runner.State.OpenedDoors.Contains(key);
+        }
+
+        bool IsSecretFound(int cx, int cy, Facing dir)
+        {
+            if (runner is null)
+            {
+                return false;
+            }
+
+            string key = runner.State.EdgeKey(area, new AreaEdge(cx, cy, dir));
+            return runner.State.FoundSecrets.Contains(key);
+        }
+
+        bool IsIllusionFound(int cx, int cy, Facing dir)
+        {
+            if (runner is null)
+            {
+                return false;
+            }
+
+            string key = runner.State.EdgeKey(area, new AreaEdge(cx, cy, dir));
+            return runner.State.FoundIllusions.Contains(key);
+        }
+
+        void EmitEdge(int cx, int cy, Facing dir, Edge edge)
+        {
+            if (edge is Edge.Open or Edge.OneWayNorth or Edge.OneWaySouth or Edge.OneWayEast or Edge.OneWayWest)
+            {
+                return;
+            }
+
+            if (edge == Edge.Illusory && IsIllusionFound(cx, cy, dir))
+            {
+                return;
+            }
+
+            bool isDoor = edge == Edge.Door || (edge == Edge.Secret && IsSecretFound(cx, cy, dir));
+            bool openDoor = isDoor && IsDoorOpen(cx, cy, dir);
+
+            double cellFloor = voxels is not null ? (double)voxels.At(cx, cy).Floor / voxels.Resolution : 0.0;
+            double cellCeil = voxels is not null ? (double)voxels.At(cx, cy).Ceiling / voxels.Resolution : defaultCeil;
+            double doorTop = voxels is not null
+                ? Math.Min(cellCeil, cellFloor + ((double)voxels.DoorHeight / voxels.Resolution))
+                : cellCeil;
+
+            double x0, x1, y0, y1;
+            switch (dir)
+            {
+                case Facing.North:
+                    x0 = cx; x1 = cx + 1; y0 = cy - halfWall; y1 = cy + halfWall;
+                    break;
+                case Facing.South:
+                    x0 = cx; x1 = cx + 1; y0 = cy + 1 - halfWall; y1 = cy + 1 + halfWall;
+                    break;
+                case Facing.West:
+                    x0 = cx - halfWall; x1 = cx + halfWall; y0 = cy; y1 = cy + 1;
+                    break;
+                default: // East
+                    x0 = cx + 1 - halfWall; x1 = cx + 1 + halfWall; y0 = cy; y1 = cy + 1;
+                    break;
+            }
+
+            string? surf = isDoor ? voxels?.DoorSurface : voxels?.At(cx, cy).WallSurface;
+            if (!openDoor)
+            {
+                addPart(surf, (v, t) => EmitBox(v, t, new ContinuousBox(
+                    new SpatialVec3(x0, y0, minFloor - 0.5),
+                    new SpatialVec3(x1, y1, maxCeil),
+                    surf, null)));
+            }
+            else if (doorTop < cellCeil - 0.05 && doorTop >= cellFloor + BodyHeight + 0.05)
+            {
+                // Keep header lintel above an opened doorway when it clears the continuous capsule height.
+                addPart(voxels?.At(cx, cy).WallSurface, (v, t) => EmitBox(v, t, new ContinuousBox(
+                    new SpatialVec3(x0, y0, doorTop),
+                    new SpatialVec3(x1, y1, maxCeil),
+                    voxels?.At(cx, cy).WallSurface, null)));
+            }
+        }
+
+        for (int y = 0; y < map.Height; y++)
+        {
+            for (int x = 0; x < map.Width; x++)
+            {
+                if (y == 0) EmitEdge(x, y, Facing.North, map.EdgeOf(x, y, Facing.North));
+                if (x == 0) EmitEdge(x, y, Facing.West, map.EdgeOf(x, y, Facing.West));
+                EmitEdge(x, y, Facing.South, map.EdgeOf(x, y, Facing.South));
+                EmitEdge(x, y, Facing.East, map.EdgeOf(x, y, Facing.East));
+            }
+        }
+
+        return true;
+    }
+
+    private static void EmitDiagonalSolid(
+        int x,
+        int y,
+        double fz,
+        double cz,
+        VoxelCorner openCorner,
+        string? surfaceId,
+        Action<string?, Action<List<SpatialVec3>, List<SpatialTriangle>>> addPart)
+    {
+        // Cell corners in Engine XZ (X east, Z south):
+        // NW = (x, y), NE = (x+1, y), SE = (x+1, y+1), SW = (x, y+1).
+        (double ax, double az, double bx, double bz, double cx, double cz2) = openCorner switch
+        {
+            VoxelCorner.NorthEast => (x, y, x, y + 1, x + 1, y + 1),       // SW half solid
+            VoxelCorner.SouthWest => (x, y, x + 1, y, x + 1, y + 1),       // NE half solid
+            VoxelCorner.NorthWest => (x + 1, y, x + 1, y + 1, x, y + 1),   // SE half solid
+            _ => (x, y, x + 1, y, x, y + 1),                               // NW half solid
+        };
+        addPart(surfaceId, (v, t) =>
+        {
+            SpatialVec3 a0 = new(ax, fz, az), b0 = new(bx, fz, bz), c0 = new(cx, fz, cz2);
+            SpatialVec3 a1 = new(ax, cz, az), b1 = new(bx, cz, bz), c1 = new(cx, cz, cz2);
+            // Emit double-sided vertical prism walls so collision blocks from any approach angle.
+            EmitQuad(v, t, a0, a1, b1, b0);
+            EmitQuad(v, t, b0, b1, a1, a0);
+            EmitQuad(v, t, b0, b1, c1, c0);
+            EmitQuad(v, t, c0, c1, b1, b0);
+            EmitQuad(v, t, c0, c1, a1, a0);
+            EmitQuad(v, t, a0, a1, c1, c0);
+        });
+    }
+
     private static (SpatialVec3 Min, SpatialVec3 Max) ReadBounds(Definition area, JsonElement cont)
     {
         if (cont.TryGetProperty("bounds", out JsonElement bounds))
@@ -673,6 +1004,15 @@ public sealed record ContinuousAreaConfig(
         if (area.Json.TryGetProperty("terrain", out JsonElement terrain) && terrain.TryGetProperty("size", out JsonElement tSize))
         {
             return (new SpatialVec3(0, 0, -16), new SpatialVec3(tSize[0].GetDouble(), tSize[1].GetDouble(), 64));
+        }
+
+        if (area.Json.TryGetProperty("map", out JsonElement mapEl) && mapEl.ValueKind == JsonValueKind.Array)
+        {
+            List<string> rows = mapEl.EnumerateArray().Select(r => r.GetString()!).ToList();
+            if (AreaMap.Parse(rows, []) is AreaMap parsedMap)
+            {
+                return (new SpatialVec3(0, 0, -10), new SpatialVec3(parsedMap.Width, parsedMap.Height, 32));
+            }
         }
 
         return (new SpatialVec3(0, 0, -10), new SpatialVec3(32, 32, 32));

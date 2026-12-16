@@ -38,7 +38,7 @@ public sealed partial class CombatRunner
                 if (use.Action.Json.TryGetProperty("valid_target", out _))
                 {
                     targets = targets.Where(candidate =>
-                        runner.PreviewBoolean(use.Action, "$.valid_target", new Scope(actor.Creature, candidate.Creature, use.Parameters)) is true).ToList();
+                        runner.PreviewBoolean(use.Action, "$.valid_target", new Scope(actor.Creature, candidate.Creature, use.Parameters, Item: use.ItemCopy)) is true).ToList();
                 }
             }
             else

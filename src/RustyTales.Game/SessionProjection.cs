@@ -304,6 +304,8 @@ internal static partial class SessionProjection
                 ? Math.Clamp(fovOverride, 30.0, 130.0)
                 : ContinuousAreaConfig.ResolveFov(state.Area, state.Campaign);
             string? primaryAction = ResolvePrimaryAction(runner, state);
+            bool primaryActionHoldWindup = TacticsDomain.IsActionHoldWindup(runner.Rules, state.Area, primaryAction);
+            (bool holdingWindup, double actionCharge) = TacticsDomain.LeaderHoldState(runner);
             WorldCameraSpec worldCam = WorldCameraDomain.ResolveFor(runner);
 
             projection["camera"] = new JsonObject
@@ -311,6 +313,9 @@ internal static partial class SessionProjection
                 ["fov"] = cameraFov,
                 ["controls"] = cameraControls,
                 ["primaryAction"] = primaryAction,
+                ["primaryActionHoldWindup"] = primaryActionHoldWindup,
+                ["holdingWindup"] = holdingWindup,
+                ["actionCharge"] = actionCharge,
                 ["mouseSensitivity"] = ContinuousAreaConfig.ResolveMouseSensitivity(state.Campaign),
                 ["invertY"] = ContinuousAreaConfig.ResolveInvertY(state.Campaign),
                 ["hotbarItems"] = ProjectFpsHotbarItems(runner, state, imageUrl),

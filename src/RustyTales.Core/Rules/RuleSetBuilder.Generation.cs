@@ -682,7 +682,7 @@ public sealed partial class RuleSetBuilder
             }
         }
 
-        foreach (string field in new[] { "entries", "cells", "objects", "actors" })
+        foreach (string field in new[] { "entries", "cells", "objects", "actors", "interactables", "lights" })
         {
             if (!emit.TryGetProperty(field, out JsonElement map))
             {
@@ -693,6 +693,72 @@ public sealed partial class RuleSetBuilder
             {
                 string feature = field == "entries" ? entry.Value.GetString()! : entry.Name;
                 CheckFeatureName(generator, $"$.emit.{field}.{entry.Name}", feature);
+            }
+        }
+
+        if (emit.TryGetProperty("voxels", out JsonElement emitVoxels))
+        {
+            bool hasAreaVoxels = emit.TryGetProperty("area", out JsonElement emitAreaEl)
+                && emitAreaEl.TryGetProperty("voxels", out JsonElement areaVoxelsEl)
+                && areaVoxelsEl.ValueKind == JsonValueKind.Object;
+            if (!hasAreaVoxels)
+            {
+                Error(generator, "generator.emit", "$.emit.voxels", "\"emit.voxels\" requires \"emit.area.voxels\" (with \"renderer\": \"voxels\").");
+            }
+            else
+            {
+                HashSet<string> authoredProfiles = [];
+                if (emitAreaEl.GetProperty("voxels").TryGetProperty("profiles", out JsonElement profilesEl)
+                    && profilesEl.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (JsonProperty p in profilesEl.EnumerateObject())
+                    {
+                        authoredProfiles.Add(p.Name);
+                    }
+                }
+
+                void CheckProfileKey(string path, string key)
+                {
+                    if (key != "." && !authoredProfiles.Contains(key))
+                    {
+                        Error(generator, "generator.emit", path, $"Profile '{key}' is not declared in emit.area.voxels.profiles (or '.').");
+                    }
+                }
+
+                if (emitVoxels.TryGetProperty("terrain_profiles", out JsonElement tpEl))
+                {
+                    foreach (JsonProperty entry in tpEl.EnumerateObject())
+                    {
+                        if (!terrains.ContainsKey(entry.Name))
+                        {
+                            Error(generator, "generator.emit", $"$.emit.voxels.terrain_profiles.{entry.Name}", $"'{entry.Name}' is not a terrain of this generator. Its terrains: {string.Join(", ", terrains.Keys)}.");
+                        }
+
+                        CheckProfileKey($"$.emit.voxels.terrain_profiles.{entry.Name}", entry.Value.GetString()!);
+                    }
+                }
+
+                if (emitVoxels.TryGetProperty("feature_profiles", out JsonElement fpEl))
+                {
+                    foreach (JsonProperty entry in fpEl.EnumerateObject())
+                    {
+                        CheckFeatureName(generator, $"$.emit.voxels.feature_profiles.{entry.Name}", entry.Name);
+                        CheckProfileKey($"$.emit.voxels.feature_profiles.{entry.Name}", entry.Value.GetString()!);
+                    }
+                }
+
+                if (emitVoxels.TryGetProperty("solid_profile", out JsonElement spEl))
+                {
+                    CheckProfileKey("$.emit.voxels.solid_profile", spEl.GetString()!);
+                }
+
+                foreach (string chField in new[] { "floor_channel", "ceiling_channel" })
+                {
+                    if (emitVoxels.TryGetProperty(chField, out JsonElement chEl) && !DefinitionIds.IsValid(chEl.GetString()!))
+                    {
+                        Error(generator, "generator.emit", $"$.emit.voxels.{chField}", $"'{chEl.GetString()}' is not a valid channel name. Use {DefinitionIds.FormatDescription}.");
+                    }
+                }
             }
         }
 

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Definitions;
@@ -17,6 +18,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
     private Definition? _sessionArea;
     private ISpatialSession? _session;
     private long _syncedPlaceRevision;
+    private string? _syncedMapDoorKey;
     private bool _navBuilt;
     private bool _navAvailable;
 
@@ -54,6 +56,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         _session = null;
         _sessionArea = null;
         _syncedPlaceRevision = 0;
+        _syncedMapDoorKey = MapDoorStateKey(area);
         _navBuilt = false;
         _navAvailable = false;
 
@@ -81,8 +84,34 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
     public ISpatialSession SyncPlaceCollision(Definition area, out IReadOnlyList<SpatialMovingMesh> movingMeshes)
     {
         ISpatialSession session = SessionFor(area);
+        if (area.Json.TryGetProperty("map", out _)
+            && !area.Json.TryGetProperty("terrain", out _)
+            && (area.Json.TryGetProperty("voxels", out _) || ConfigOf(area).Geometry is null))
+        {
+            string doorKey = MapDoorStateKey(area);
+            if (!string.Equals(doorKey, _syncedMapDoorKey, StringComparison.Ordinal))
+            {
+                _syncedMapDoorKey = doorKey;
+                ContinuousAreaConfig config = ConfigOf(area);
+                SpatialCollisionMesh mesh = config.BuildCollisionMesh(area, runner.Rules, runner);
+                session.ReplaceCollision(mesh);
+                _navBuilt = false;
+            }
+        }
+
         PlaceMeshDomain.SyncDynamicCollision(runner, area, session, ref _syncedPlaceRevision, out movingMeshes);
         return session;
+    }
+
+    private string MapDoorStateKey(Definition area)
+    {
+        string prefix = $"{area.QualifiedId}|";
+        IEnumerable<string> keys = runner.State.OpenedDoors
+            .Concat(runner.State.FoundSecrets.Select(k => "s:" + k))
+            .Concat(runner.State.FoundIllusions.Select(k => "i:" + k))
+            .Where(k => k.Contains(prefix, StringComparison.Ordinal))
+            .Order(StringComparer.Ordinal);
+        return string.Join(',', keys);
     }
 
     /// <summary>Lazily builds Engine collision-derived ground navigation for <paramref name="area"/> once per session.</summary>
@@ -245,6 +274,19 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         if (Area(point.Space) is not Definition area || !ContinuousAreaConfig.IsContinuous(area))
         {
             return gridFallback.Ground(point);
+        }
+
+        if (area.Json.TryGetProperty("voxels", out _)
+            && area.Json.TryGetProperty("map", out JsonElement mapEl)
+            && mapEl.ValueKind == JsonValueKind.Array
+            && runner.Rules.References.TryGetValue((area, "$.voxels.surfaces"), out Definition? surfDef))
+        {
+            List<string> rows = mapEl.EnumerateArray().Select(r => r.GetString()!).ToList();
+            if (AreaMap.Parse(rows, []) is AreaMap parsedMap)
+            {
+                AreaVoxels voxels = AreaVoxels.Read(area, surfDef.QualifiedId, parsedMap.Width, parsedMap.Height);
+                return voxels.GroundAt((float)point.X, (float)point.Y);
+            }
         }
 
         ContinuousAreaConfig config = ConfigOf(area);

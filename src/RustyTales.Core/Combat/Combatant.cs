@@ -22,7 +22,8 @@ public sealed record UseOption(
     string? FromItem = null,
     string? ItemKey = null,
     Definition? Item = null,
-    IReadOnlyDictionary<string, ParameterSource>? ParameterSources = null);
+    IReadOnlyDictionary<string, ParameterSource>? ParameterSources = null,
+    ItemCopy? ItemCopy = null);
 
 /// <summary>One carried or equipped item copy tracked through a combat for charges, consumption and decay.</summary>
 public sealed class CombatItemCopy
@@ -664,7 +665,10 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
         string itemKind = kind.GetString()!;
 
         // One option per equipped item of the kind that has every missing parameter.
-        foreach (Definition item in equipment.Where(item => item.Json.GetProperty("kind").GetString() == itemKind))
+        IEnumerable<(Definition Def, ItemCopy? Copy)> itemEntries = equipment is ItemList itemList
+            ? itemList.Copies.Select(c => (c.Item, (ItemCopy?)c))
+            : equipment.Select(d => (d, (ItemCopy?)null));
+        foreach ((Definition item, ItemCopy? copy) in itemEntries.Where(entry => entry.Def.Json.GetProperty("kind").GetString() == itemKind))
         {
             Dictionary<string, CompiledExpression> filled = new(given);
             Dictionary<string, ParameterSource> filledSources = new(givenSources);
@@ -680,12 +684,13 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
 
             if (filled.Count == parameters.Count)
             {
+                string label = copy?.DisplayName ?? item.Name;
                 string itemName = use.TryGetProperty("name", out _)
                     ? name
-                    : action.Name.EndsWith($" ({item.Name})", StringComparison.Ordinal)
+                    : action.Name.EndsWith($" ({label})", StringComparison.Ordinal)
                         ? action.Name
-                        : $"{action.Name} ({item.Name})";
-                options.Add(new UseOption(action, itemName, filled, FromItem: itemKind, ParameterSources: filledSources));
+                        : $"{action.Name} ({label})";
+                options.Add(new UseOption(action, itemName, filled, FromItem: itemKind, ParameterSources: filledSources, ItemCopy: copy));
             }
         }
 

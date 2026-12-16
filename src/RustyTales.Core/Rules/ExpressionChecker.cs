@@ -260,11 +260,11 @@ internal sealed class ExpressionChecker(
 
             return path.Name switch
             {
-                "id" or "kind" or "owner" => ExprType.Text,
+                "id" or "name" or "kind" or "owner" => ExprType.Text,
                 "weight" or "cost" => ExprType.Number,
                 "tag" => throw new ExpressionException("Read an item's tags as item.tag.<tag>.", path.Column),
                 "state" => throw new ExpressionException("Read a copy's state as item.state.<key>.", path.Column),
-                _ => throw new ExpressionException($"'item.{path.Name}' is not something an item gives. Read item.id, item.kind, item.owner, item.weight, item.cost, item.tag.<tag> or item.state.<key>.", path.Column),
+                _ => throw new ExpressionException($"'item.{path.Name}' is not something an item gives. Read item.id, item.name, item.kind, item.owner, item.weight, item.cost, item.tag.<tag> or item.state.<key>.", path.Column),
             };
         }
 
@@ -380,7 +380,16 @@ internal sealed class ExpressionChecker(
         ExprType right = Check(binary.Right);
         switch (binary.Operator)
         {
-            case "+" or "-" or "*" or "/" or "%":
+            case "+":
+                if (left == ExprType.Text && right == ExprType.Text)
+                {
+                    return ExprType.Text;
+                }
+
+                Expect(left, ExprType.Number, binary.Column, "'+'");
+                Expect(right, ExprType.Number, binary.Column, "'+'");
+                return ExprType.Number;
+            case "-" or "*" or "/" or "%":
                 Expect(left, ExprType.Number, binary.Column, $"'{binary.Operator}'");
                 Expect(right, ExprType.Number, binary.Column, $"'{binary.Operator}'");
                 return ExprType.Number;

@@ -676,9 +676,12 @@ public static partial class DefinitionReader
                 return;
             }
 
-            if (operation == OperationTypes.SetItemState && !roots.HasFlag(Roots.Item))
+            bool hasExplicitItemTarget = value.TryGetProperty("slot", out _)
+                || value.TryGetProperty("pack_index", out _)
+                || value.TryGetProperty("item", out _);
+            if (operation == OperationTypes.SetItemState && !roots.HasFlag(Roots.Item) && !hasExplicitItemTarget)
             {
-                Error("definition.operation", $"{path}.op", "set_item_state changes the item copy the operations run for, and there is none here. It goes in an item's use or each_step operations.");
+                Error("definition.operation", $"{path}.op", "set_item_state changes an item copy, and there is none here. Use it in an item's use/each_step/each_turn/commit operations, or specify slot, pack_index, or item.");
                 return;
             }
 
@@ -689,13 +692,15 @@ public static partial class DefinitionReader
 
             // Operation fields read what their surroundings allow: without a target
             // (a condition's each_turn) "to" can only be self; outside a check, no
-            // check; outside a nested check, no outer.
+            // check; outside a nested check, no outer. Operations targeting an item
+            // copy (set_item_state, enchant_item) retain Roots.Item on their value fields.
+            bool preserveItemRoot = operation == OperationTypes.SetItemState || operation == OperationTypes.EnchantItem;
             List<Field> fields = [new("op", new TextKind(), true, "The operation.")];
             foreach (Field field in operation.Fields)
             {
                 fields.Add(field.Kind switch
                 {
-                    ExpressionKind expression => field with { Kind = expression with { Roots = roots } },
+                    ExpressionKind expression => field with { Kind = expression with { Roots = roots | (preserveItemRoot ? (expression.Roots & Roots.Item) : Roots.None) } },
                     ListKind { Item: OperationKind } => field with { Kind = new ListKind(new OperationKind(roots, kind.Allowed)) },
                     MapKind { Value: ExpressionKind valueExpression } map => field with { Kind = map with { Value = valueExpression with { Roots = roots } } },
                     // A check made inside another check's outcomes can also read that one as outer.

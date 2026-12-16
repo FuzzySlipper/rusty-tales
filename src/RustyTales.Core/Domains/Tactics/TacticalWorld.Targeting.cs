@@ -399,7 +399,7 @@ internal sealed partial class TacticalWorld
         TacticalBody self = actor.Body;
         if (IsContinuous)
         {
-            if (shape.UnitsPerSec is double ups)
+            if (ResolveUnitsPerSec(action.Definition, actor, running, shape) is double ups)
             {
                 LooseContinuous(action.Definition, actor, self, target, shape, ups);
                 return;

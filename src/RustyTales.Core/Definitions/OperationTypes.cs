@@ -142,12 +142,16 @@ public static class OperationTypes
 
     public static DefinitionType SetItemState { get; } = new(
         "set_item_state",
-        "Sets one state value of the item copy the operations run for: the copy used, in an item's use operations, or the copy worn, in its each_step operations. A copy whose item doesn't carry the key is left as it is; a copy the use consumed has none to set.",
+        "Sets one state value of an item copy: the implicit copy used/worn in an item's use/each_step/each_turn/commit operations, or an explicit copy addressed by slot, pack_index, or item in campaign/script operations. A copy whose item doesn't carry the key is left as it is; a copy the use consumed has none to set.",
         [
             new("state", new TextKind(), true, "The key: identified, cursed, charges or a declared item_state (`tales schema item_state`)."),
             new("value", new ExpressionKind(null, Roots.Item), true, "Its new value, of the key's type; may read item.state.<key> for the copy as it stands, for example \"item.state.fuel - 1\"."),
+            new("slot", new TextKind(), false, "Optional equipped slot ID or item kind (for example \"weapon\" or \"armor\") to target when not running inside an item's own operations."),
+            new("pack_index", new IntegerKind(), false, "Optional 0-based index into the party's shared pack or recipient's pack to target."),
+            new("item", new ReferenceKind("item"), false, "Optional item definition ID to locate the first equipped or carried copy of."),
+            To,
         ],
-        """{ "op": "set_item_state", "state": "loaded", "value": "true" }""");
+        """{ "op": "set_item_state", "slot": "weapon", "state": "wear", "value": "item.state.wear - 1" }""");
 
     public static DefinitionType Summon { get; } = new(
         "summon",
@@ -451,14 +455,18 @@ public static class OperationTypes
 
     public static DefinitionType EnchantItem { get; } = new(
         "enchant_item",
-        "Enchants a targeted carried item by updating a state key, adding charges, or transforming it into another item definition.",
+        "Enchants a targeted carried or equipped item by updating a state key, adding charges, or transforming it into another item definition.",
         [
             new("state", new TextKind(), false, "Optional item state key to set (for example \"charges\" or a declared item_state)."),
             new("value", new ExpressionKind(null, ActionRoots | Roots.Item), false, "Value to assign when state is specified."),
             new("charges_delta", new ExpressionKind(ExprType.Number, ActionRoots | Roots.Item), false, "Optional whole-number delta added to the item's charges."),
             new("to_item", new ReferenceKind("item"), false, "Optional replacement item definition to upgrade the carried copy into."),
+            new("slot", new TextKind(), false, "Optional equipped slot ID or item kind (for example \"weapon\" or \"armor\") to target."),
+            new("pack_index", new IntegerKind(), false, "Optional 0-based index into the party's shared pack or recipient's pack to target."),
+            new("item", new ReferenceKind("item"), false, "Optional item definition ID to locate the first equipped or carried copy of."),
+            To,
         ],
-        """{ "op": "enchant_item", "charges_delta": "3" }""");
+        """{ "op": "enchant_item", "slot": "weapon", "charges_delta": "3" }""");
 
     public static DefinitionType GrantVision { get; } = new(
         "grant_vision",
@@ -490,14 +498,15 @@ public static class OperationTypes
 
     public static DefinitionType GiveItem { get; } = new(
         "give_item",
-        "Creates one or more copies of an item and stows them into the party's shared pack or the recipient's pack.",
+        "Creates one or more copies of an item and stows them into the party's shared pack or the recipient's pack, with optional per-copy initial item_state overrides.",
         [
             new("item", new ReferenceKind("item"), true, "The item definition to grant."),
             new("count", new ExpressionKind(ExprType.Number, ActionRoots), false, "Number of copies to grant (whole number >= 1; default 1)."),
             new("owner", new TextKind(), false, "Optional owner stamp for each created copy (for example \"party\")."),
+            new("state", new MapKind(new TextKind(), new ExpressionKind(null, ActionRoots)), false, "Optional per-copy item_state overrides evaluated when creating each copy (identified, cursed, charges, or declared item_state IDs)."),
             To,
         ],
-        """{ "op": "give_item", "item": "rules:rations", "count": "2" }""");
+        """{ "op": "give_item", "item": "rules:short_sword", "count": "1", "state": { "prefix": "'Fine'", "bonus_dmg": "2" } }""");
 
     public static DefinitionType TakeItem { get; } = new(
         "take_item",
@@ -665,7 +674,7 @@ public static class OperationTypes
     /// <summary>Campaign-safe non-combat operations auto-projected into TypeScript's <c>InlineOp</c> union.</summary>
     public static IReadOnlyList<DefinitionType> CampaignSafe { get; } =
     [
-        Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse,
+        Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState,
         AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If,
         SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState,
         MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject,

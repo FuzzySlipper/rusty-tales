@@ -1,7 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
@@ -57,6 +59,40 @@ public sealed class TacticsDomain : ITalesDomain
             new("mode", new EnumKind(["turn", "real_time", "toggle"]), true, "Target pacing mode: \"turn\", \"real_time\", or \"toggle\"."),
         ],
         """{ "op": "set_tactics_pacing", "mode": "turn" }""");
+
+    /// <summary><c>{ "op": "spawn_body", "body": "rules:skeleton_body", "monster": "rules:skeleton", "pos": [12, 8, 0] }</c>.</summary>
+    public static DefinitionType SpawnBodyOp { get; } = new(
+        "spawn_body",
+        "Spawns a runtime tactical body (wave reinforcement, ambush, pursuit unit, or hazard spawn) in the current tactical area and persists it across save/load.",
+        [
+            new("id", new TextKind(), false, "Optional explicit body ID (auto-generated as spawn_<n> when omitted)."),
+            new("body", new ReferenceKind("body"), true, "The tactical body definition ID (module:id or local ID)."),
+            new("name", new TextKind(), false, "Optional display name (defaults to the first monster's or body's name)."),
+            new("monster", new ReferenceKind("monster"), false, "Monster definition ID to populate count copies when members is omitted."),
+            new("count", new IntegerKind(), false, "Number of copies of monster to spawn (>= 1; default 1)."),
+            new("members", new ListKind(new TextKind()), false, "Optional list of monster definition IDs forming the body's members."),
+            new("pos", new ListKind(new NumberKind(), 3), false, "Optional continuous 3D world position [x, y, z] in Tales coordinates."),
+            new("at", new ListKind(new IntegerKind(), 2), false, "Optional grid cell [x, y] (used when pos is omitted)."),
+            new("yaw", new NumberKind(), false, "Optional initial continuous yaw in degrees."),
+            new("facing", new EnumKind(["north", "east", "south", "west"]), false, "Optional initial grid facing (north, east, south, west)."),
+            new("behavior", new ReferenceKind("tactical_behavior"), false, "Optional tactical_behavior definition ID."),
+            new("on_defeat", new ReferenceKind("event"), false, "Optional event definition ID run when all members fall."),
+            new("faction", new TextKind(), false, "Optional faction override (defaults to the body definition's faction or \"enemy\")."),
+            new("corpse", new BooleanKind(), false, "Whether defeating this body leaves a corpse (default true)."),
+            new("corpse_ttl_ms", new IntegerKind(), false, "Optional corpse lifetime in milliseconds."),
+        ],
+        """{ "op": "spawn_body", "id": "ambush_1", "body": "rules:skeleton_body", "monster": "rules:skeleton", "count": 2, "pos": [12.5, 8.5, 0], "behavior": "rules:chaser" }""");
+
+    /// <summary>An authored <c>spawn_body</c> event kind for spawning tactical bodies from campaign events.</summary>
+    public static DefinitionType SpawnBodyEvent { get; } = new(
+        "spawn_body",
+        "Spawns a runtime tactical body in the current tactical area and persists it across save/load.",
+        [
+            .. SpawnBodyOp.Fields,
+            new("text", new TextKind(), false, "Optional narration emitted when the body spawns."),
+            EventTypes.Next,
+        ],
+        """{ "type": "event", "id": "spawn_wave", "kind": "spawn_body", "body": "rules:skeleton_body", "monster": "rules:skeleton", "at": [6, 4], "behavior": "rules:chaser" }""");
 
     public string Id => "tactics";
 
@@ -152,6 +188,133 @@ public sealed class TacticsDomain : ITalesDomain
         return bodies.Values.Any(body => body.Actors.Values.Any(actor => actor.Action is { Holding: true, Phase: 0 }));
     }
 
+    /// <summary>Whether the named <paramref name="actionId"/> in <paramref name="area"/> uses <c>hold_windup: true</c>.</summary>
+    public static bool IsActionHoldWindup(RuleSet rules, Definition area, string? actionId)
+    {
+        if (string.IsNullOrWhiteSpace(actionId))
+        {
+            return false;
+        }
+
+        if (TacticsArea.Find(rules, area.QualifiedId)?.Party is BodyPlacement party)
+        {
+            TimedAction? match = TimedAction.Of(rules, party.Body).FirstOrDefault(a =>
+                string.Equals(a.Definition.Id, actionId, StringComparison.Ordinal)
+                || string.Equals(a.Definition.QualifiedId, actionId, StringComparison.Ordinal));
+            if (match is not null)
+            {
+                return match.HoldWindup;
+            }
+        }
+
+        if (rules.Find(TacticsActionTypes.TimedAction, actionId, out _, area.Module) is Definition def)
+        {
+            return def.Json.TryGetProperty("hold_windup", out JsonElement el) && el.GetBoolean();
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Returns live windup hold state and charge fraction (<c>0..1</c>) for the active party leader
+    /// (or first holding party actor) in the current tactical area.
+    /// </summary>
+    public static (bool Holding, double Charge) LeaderHoldState(CampaignRunner runner)
+    {
+        CampaignState state = runner.State;
+        string areaId = state.Area.QualifiedId;
+        if (Find(state.Domains) is not TacticsState tactics
+            || !tactics.Areas.TryGetValue(areaId, out SortedDictionary<string, TacticalBody>? bodies)
+            || TacticsArea.Find(runner.Rules, areaId)?.Party is not BodyPlacement party
+            || !bodies.TryGetValue(party.Id, out TacticalBody? partyBody))
+        {
+            return (false, 0.0);
+        }
+
+        RunningAction? holding = null;
+        string? leaderName = state.Party.FirstOrDefault()?.Name;
+        if (leaderName is not null
+            && partyBody.Actors.TryGetValue(leaderName, out ActorState? leaderState)
+            && leaderState.Action is { Holding: true, Phase: 0 } leaderHolding)
+        {
+            holding = leaderHolding;
+        }
+        else
+        {
+            holding = partyBody.Actors.Values
+                .Select(a => a.Action)
+                .FirstOrDefault(a => a is { Holding: true, Phase: 0 });
+        }
+
+        if (holding is null)
+        {
+            return (false, 0.0);
+        }
+
+        long heldMs = Math.Max(0L, state.Clock.ElapsedMs - holding.PhaseStartMs);
+        double charge = holding.FullChargeMs > 0
+            ? Math.Clamp((double)heldMs / holding.FullChargeMs, 0.0, 1.0)
+            : 1.0;
+        return (true, Math.Round(charge, 4));
+    }
+
+    /// <summary>
+    /// Evaluates optional <c>timed_action.hold_move_speed_scale</c> across any party member
+    /// currently holding a windup action in the active area (returns <c>1.0</c> when none).
+    /// </summary>
+    public static double ActiveHoldMoveSpeedScale(CampaignRunner runner)
+    {
+        CampaignState state = runner.State;
+        string areaId = state.Area.QualifiedId;
+        if (Find(state.Domains) is not TacticsState tactics
+            || !tactics.Areas.TryGetValue(areaId, out SortedDictionary<string, TacticalBody>? bodies)
+            || TacticsArea.Find(runner.Rules, areaId)?.Party is not BodyPlacement party
+            || !bodies.TryGetValue(party.Id, out TacticalBody? partyBody))
+        {
+            return 1.0;
+        }
+
+        double scale = 1.0;
+        Evaluator? evaluator = null;
+        foreach ((string actorName, ActorState actorState) in partyBody.Actors)
+        {
+            if (actorState.Action is not { Holding: true, Phase: 0 } running)
+            {
+                continue;
+            }
+
+            Definition? actionDef = runner.Rules.Find(TacticsActionTypes.TimedAction, running.Action, out _);
+            if (actionDef is null || !actionDef.Json.TryGetProperty("hold_move_speed_scale", out _))
+            {
+                continue;
+            }
+
+            if (!runner.Rules.TryExpression(actionDef, "$.hold_move_speed_scale", out CompiledExpression? expr))
+            {
+                continue;
+            }
+
+            long heldMs = Math.Max(0L, state.Clock.ElapsedMs - running.PhaseStartMs);
+            decimal charge = running.FullChargeMs > 0
+                ? Math.Clamp((decimal)heldMs / running.FullChargeMs, 0m, 1m)
+                : 1m;
+            Character? ch = state.Party.FirstOrDefault(m => string.Equals(m.Name, actorName, StringComparison.Ordinal));
+            Creature? creature = ch?.ToCreature();
+            ItemCopy? item = running.Item?.CurrentCopy;
+            evaluator ??= new Evaluator(runner.Rules, null);
+            Scope scope = runner.Operations.Scope(creature, null) with
+            {
+                Item = item,
+                ActionCharge = charge,
+                ActionHeldMs = heldMs,
+            };
+            decimal evaluated = evaluator.Evaluate(expr!, scope).Number;
+            scale *= Math.Clamp((double)evaluated, 0.05, 2.0);
+        }
+
+        return scale;
+    }
+
     public void Register(DomainRegistration domain)
     {
         domain.DefinitionType(TacticsTypes.SlotLayout);
@@ -165,6 +328,7 @@ public sealed class TacticsDomain : ITalesDomain
         domain.SetCheck("tactics.actions", CheckActions);
         domain.Kind(new DefinitionKind("event", TacticsTypes.Knockback, Knockback));
         domain.Kind(new DefinitionKind("event", TacticsActionTypes.Interrupt, InterruptEvent));
+        domain.Kind(new DefinitionKind("event", SpawnBodyEvent, RunSpawnBodyEvent));
         domain.StateSection(Section);
         foreach (ICommand command in TacticsCommands.All)
         {
@@ -230,6 +394,7 @@ public sealed class TacticsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(StepBodyOp, ApplyStepBody));
         domain.ScriptOperation(new ScriptOperation(InterruptActionOp, ApplyInterruptAction));
         domain.ScriptOperation(new ScriptOperation(SetPacingOp, ApplySetPacing));
+        domain.ScriptOperation(new ScriptOperation(SpawnBodyOp, ApplySpawnBody));
         domain.Hook(TacticsHooks.MayMove, "tactics.may_move.data", "Default movement rule: bodies may move unless a module script or domain hook locks movement.", (_, _) => new MayMoveAnswer(null));
         domain.Hook(TacticsHooks.Interrupt, "tactics.interrupt.data", "The action's data: cut short in a phase it lists as interruptible, by an action that lists it in interrupts.", (_, query) => new InterruptAnswer(query.ByData));
         domain.Hook(TacticsHooks.FollowUp, "tactics.follow_up.data", "The action's data: the first ready follow-up, in the order follow_ups lists them.", (_, query) => new FollowUpAnswer(query.Ready.Count > 0 ? query.Ready[0] : null));
@@ -240,6 +405,207 @@ public sealed class TacticsDomain : ITalesDomain
         TacticsMembers.Register(domain);
         TacticsSights.Register(domain);
         TacticsScriptQueries.Register(domain);
+    }
+
+    private static void ApplySpawnBody(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        string? problem = SpawnBodyFromJson(campaign, json, owner: null);
+        if (problem is not null)
+        {
+            throw new ScriptRefusedException(problem);
+        }
+    }
+
+    private static IDefinition? RunSpawnBodyEvent(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (evt.Json.TryGetProperty("text", out JsonElement textEl) && textEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(textEl.GetString()))
+        {
+            context.Emit(new TextFact(textEl.GetString()!));
+        }
+
+        string? problem = SpawnBodyFromJson(campaign, evt.Json, owner: (Definition)evt);
+        if (problem is not null)
+        {
+            context.Emit(new RefusedFact(problem));
+        }
+
+        return campaign.Next((Definition)evt, "$.next");
+    }
+
+    private static string? SpawnBodyFromJson(CampaignContext campaign, JsonElement json, Definition? owner)
+    {
+        TacticsState tactics = StateOf(campaign.State);
+        if (TacticalWorld.Open(campaign, tactics.Now(campaign.Campaign.Clock)) is not TacticalWorld world)
+        {
+            return "there is no tactical area here to spawn a body in.";
+        }
+
+        RuleSet rules = campaign.Rules;
+        string moduleHint = owner?.Module ?? campaign.Campaign.Area.Module;
+        if (!json.TryGetProperty("body", out JsonElement bodyEl) || bodyEl.ValueKind != JsonValueKind.String)
+        {
+            return "spawn_body requires a \"body\" definition ID.";
+        }
+
+        Definition? bodyDef = owner is not null && rules.References.TryGetValue((owner, "$.body"), out Definition? refBody)
+            ? refBody
+            : rules.Find(TacticsTypes.Body, bodyEl.GetString()!, out _, moduleHint);
+        if (bodyDef is null)
+        {
+            return $"spawn_body references unknown body '{bodyEl.GetString()}'.";
+        }
+
+        List<string> monsterIds = [];
+        string? firstMonsterName = null;
+        if (json.TryGetProperty("members", out JsonElement membersEl) && membersEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement mEl in membersEl.EnumerateArray())
+            {
+                string? mRef = mEl.ValueKind == JsonValueKind.String
+                    ? mEl.GetString()
+                    : mEl.ValueKind == JsonValueKind.Object && mEl.TryGetProperty("monster", out JsonElement innerM) && innerM.ValueKind == JsonValueKind.String
+                        ? innerM.GetString()
+                        : null;
+                if (string.IsNullOrWhiteSpace(mRef)) continue;
+                Definition? mDef = rules.Find(DefinitionTypes.Monster, mRef, out _, moduleHint);
+                if (mDef is null)
+                {
+                    return $"spawn_body references unknown monster '{mRef}'.";
+                }
+
+                firstMonsterName ??= mDef.Name;
+                monsterIds.Add(mDef.QualifiedId);
+            }
+        }
+        else if (json.TryGetProperty("monster", out JsonElement monEl) && monEl.ValueKind == JsonValueKind.String)
+        {
+            Definition? mDef = owner is not null && rules.References.TryGetValue((owner, "$.monster"), out Definition? refMon)
+                ? refMon
+                : rules.Find(DefinitionTypes.Monster, monEl.GetString()!, out _, moduleHint);
+            if (mDef is null)
+            {
+                return $"spawn_body references unknown monster '{monEl.GetString()}'.";
+            }
+
+            int count = json.TryGetProperty("count", out JsonElement countEl) && countEl.ValueKind == JsonValueKind.Number
+                ? Math.Max(1, countEl.GetInt32())
+                : 1;
+            firstMonsterName = mDef.Name;
+            for (int i = 0; i < count; i++)
+            {
+                monsterIds.Add(mDef.QualifiedId);
+            }
+        }
+
+        double x, y, z;
+        bool hasContinuousPos = false;
+        if (json.TryGetProperty("pos", out JsonElement posEl) && posEl.ValueKind == JsonValueKind.Array && posEl.GetArrayLength() == 3)
+        {
+            x = posEl[0].GetDouble();
+            y = posEl[1].GetDouble();
+            z = posEl[2].GetDouble();
+            hasContinuousPos = true;
+        }
+        else if (json.TryGetProperty("at", out JsonElement atEl) && atEl.ValueKind == JsonValueKind.Array && atEl.GetArrayLength() == 2)
+        {
+            int ax = atEl[0].GetInt32();
+            int ay = atEl[1].GetInt32();
+            if (world.IsContinuous)
+            {
+                x = ax + 0.5;
+                y = ay + 0.5;
+                z = campaign.Runner.Grid.GroundAt(campaign.Campaign.Area, x, y);
+                hasContinuousPos = true;
+            }
+            else
+            {
+                x = ax;
+                y = ay;
+                z = 0;
+            }
+        }
+        else
+        {
+            x = campaign.Campaign.X + (world.IsContinuous ? 0.5 : 0.0);
+            y = campaign.Campaign.Y + (world.IsContinuous ? 0.5 : 0.0);
+            z = world.IsContinuous ? campaign.Runner.Grid.GroundAt(campaign.Campaign.Area, x, y) : 0.0;
+            hasContinuousPos = world.IsContinuous;
+        }
+
+        double yaw = json.TryGetProperty("yaw", out JsonElement yawEl) && yawEl.ValueKind == JsonValueKind.Number
+            ? ContinuousAreaConfig.NormalizeYaw(yawEl.GetDouble())
+            : 0.0;
+        Facing facing = json.TryGetProperty("facing", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String && Facings.TryParse(fEl.GetString()!, out Facing parsedF)
+            ? parsedF
+            : ContinuousAreaConfig.NearestFacing(yaw);
+        if (!json.TryGetProperty("yaw", out _))
+        {
+            yaw = (int)facing * 90.0;
+        }
+
+        string? behaviorId = null;
+        if (json.TryGetProperty("behavior", out JsonElement behEl) && behEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(behEl.GetString()))
+        {
+            Definition? behDef = owner is not null && rules.References.TryGetValue((owner, "$.behavior"), out Definition? refBeh)
+                ? refBeh
+                : rules.Find(TacticsBehaviors.Type, behEl.GetString()!, out _, moduleHint);
+            if (behDef is null)
+            {
+                return $"spawn_body references unknown tactical_behavior '{behEl.GetString()}'.";
+            }
+
+            behaviorId = behDef.QualifiedId;
+        }
+
+        string? onDefeatId = null;
+        if (json.TryGetProperty("on_defeat", out JsonElement odEl) && odEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(odEl.GetString()))
+        {
+            Definition? odDef = owner is not null && rules.References.TryGetValue((owner, "$.on_defeat"), out Definition? refOd)
+                ? refOd
+                : rules.Find(DefinitionTypes.Event, odEl.GetString()!, out _, moduleHint);
+            if (odDef is null)
+            {
+                return $"spawn_body references unknown on_defeat event '{odEl.GetString()}'.";
+            }
+
+            onDefeatId = odDef.QualifiedId;
+        }
+
+        string faction = json.TryGetProperty("faction", out JsonElement facEl) && facEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(facEl.GetString())
+            ? facEl.GetString()!
+            : bodyDef.Json.TryGetProperty("faction", out JsonElement bodyFac) && bodyFac.ValueKind == JsonValueKind.String
+                ? bodyFac.GetString()!
+                : "enemy";
+        string name = json.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(nameEl.GetString())
+            ? nameEl.GetString()!
+            : firstMonsterName ?? bodyDef.Name;
+        bool corpse = !json.TryGetProperty("corpse", out JsonElement cEl) || cEl.ValueKind != JsonValueKind.False;
+        int? corpseTtl = json.TryGetProperty("corpse_ttl_ms", out JsonElement ttlEl) && ttlEl.ValueKind == JsonValueKind.Number
+            ? ttlEl.GetInt32()
+            : null;
+        string? explicitId = json.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(idEl.GetString())
+            ? idEl.GetString()
+            : null;
+
+        DynamicBodyRecord rec = new(
+            bodyDef.QualifiedId,
+            name,
+            faction,
+            monsterIds,
+            x,
+            y,
+            z,
+            yaw,
+            facing,
+            hasContinuousPos,
+            behaviorId,
+            onDefeatId,
+            corpseTtl,
+            corpse);
+        world.SpawnDynamicBody(rec, explicitId);
+        return null;
     }
 
     private static void ApplyStepBody(DomainContext context, JsonElement json)
