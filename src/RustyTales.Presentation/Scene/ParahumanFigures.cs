@@ -218,7 +218,7 @@ internal sealed class ParahumanBundleRuntime : IDisposable
             return null;
         }
 
-        CharacterBundleHandle? opened = TryOpenCharacterBundle(engine, bundleLabel, bundleSource, basePath);
+        CharacterBundleHandle? opened = TryOpenCharacterBundle(engine, library, bundleLabel, bundleSource, basePath);
         if (opened is not CharacterBundleHandle handle)
         {
             clipPack.Dispose();
@@ -227,7 +227,7 @@ internal sealed class ParahumanBundleRuntime : IDisposable
 
         foreach (string overlay in overlays)
         {
-            TryExtendCharacterBundle(engine, handle, bundleLabel, bundleSource, overlay);
+            TryExtendCharacterBundle(engine, library, handle, bundleLabel, bundleSource, overlay);
         }
 
         return new ParahumanBundleRuntime(engine, handle, clipPack);
@@ -288,13 +288,32 @@ internal sealed class ParahumanBundleRuntime : IDisposable
         return null;
     }
 
-    private static CharacterBundleHandle? TryOpenCharacterBundle(
+    internal static CharacterBundleHandle? TryOpenCharacterBundle(
         IEngineContext engine,
+        IModuleReader library,
         string bundleLabel,
         ModuleSource bundleSource,
         string basePath)
     {
-        EngineCallException? lastError = null;
+        EngineCallException? moduleError = null;
+        try
+        {
+            object? fromModule = library.ReadModule<object>(bundleSource.Location, bundle =>
+            {
+                using ContentReference reference = bundle.OpenReference(basePath);
+                return engine.Characters.OpenBundleFromContent(new CharacterBundleFromContentRequest(reference));
+            });
+            if (fromModule is CharacterBundleHandle handle)
+            {
+                return handle;
+            }
+        }
+        catch (EngineCallException ex)
+        {
+            moduleError = ex;
+        }
+
+        EngineCallException? fallbackError = null;
         string[] candidates = CandidateContentPaths(bundleSource.Location, basePath).ToArray();
         foreach (string candidate in candidates)
         {
@@ -304,37 +323,64 @@ internal sealed class ParahumanBundleRuntime : IDisposable
             }
             catch (EngineCallException ex)
             {
-                lastError = ex;
+                fallbackError = ex;
             }
         }
 
-        Warn($"[parahuman] Failed to open base character bundle '{basePath}' for '{bundleLabel}' (module '{bundleSource.Location}'; tried {string.Join(", ", candidates)}): {lastError?.Message ?? "not found"}. Note: ICharactersService.OpenBundle only resolves paths under the product content root and cannot yet open manifests inside external --workspace or installed .rpak containers.");
+        string detail = moduleError is not null
+            ? $"module content error: {moduleError.Message}; fallback error: {fallbackError?.Message ?? "none"}"
+            : fallbackError?.Message ?? "not found";
+        Warn($"[parahuman] Failed to open base character bundle '{basePath}' for '{bundleLabel}' (module '{bundleSource.Location}'; tried module content and {string.Join(", ", candidates)}): {detail}");
         return null;
     }
 
-    private static void TryExtendCharacterBundle(
+    internal static bool TryExtendCharacterBundle(
         IEngineContext engine,
+        IModuleReader library,
         CharacterBundleHandle handle,
         string bundleLabel,
         ModuleSource bundleSource,
         string overlayPath)
     {
-        EngineCallException? lastError = null;
+        EngineCallException? moduleError = null;
+        try
+        {
+            object? fromModule = library.ReadModule<object>(bundleSource.Location, bundle =>
+            {
+                using ContentReference reference = bundle.OpenReference(overlayPath);
+                engine.Characters.ExtendBundleFromContent(new CharacterBundleOverlayFromContentRequest(handle, reference));
+                return bundle;
+            });
+            if (fromModule is not null)
+            {
+                return true;
+            }
+        }
+        catch (EngineCallException ex)
+        {
+            moduleError = ex;
+        }
+
+        EngineCallException? fallbackError = null;
         string[] candidates = CandidateContentPaths(bundleSource.Location, overlayPath).ToArray();
         foreach (string candidate in candidates)
         {
             try
             {
                 engine.Characters.ExtendBundle(new CharacterBundleOverlayRequest(handle, candidate));
-                return;
+                return true;
             }
             catch (EngineCallException ex)
             {
-                lastError = ex;
+                fallbackError = ex;
             }
         }
 
-        Warn($"[parahuman] Failed to apply character bundle overlay '{overlayPath}' for '{bundleLabel}' (module '{bundleSource.Location}'; tried {string.Join(", ", candidates)}): {lastError?.Message ?? "not found"}.");
+        string detail = moduleError is not null
+            ? $"module content error: {moduleError.Message}; fallback error: {fallbackError?.Message ?? "none"}"
+            : fallbackError?.Message ?? "not found";
+        Warn($"[parahuman] Failed to apply character bundle overlay '{overlayPath}' for '{bundleLabel}' (module '{bundleSource.Location}'; tried module content and {string.Join(", ", candidates)}): {detail}");
+        return false;
     }
 
     internal static IReadOnlyList<string> CandidateContentPaths(string moduleLocation, string path)

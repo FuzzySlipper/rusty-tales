@@ -718,6 +718,102 @@ public sealed class UltimaVisualHooksTests
             && w.Contains("people/parahuman/missing.clips.glb", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void ParahumanBundleRuntime_OpensBaseAndOverlayFromExternalRpakContainer()
+    {
+        using TempModules scratch = new();
+        string art = scratch.Module("ph-ext", "assets");
+        scratch.Write("ph-ext/people/parahuman/base/manifest.json", """
+            {
+              "schema": "parahuman-data/1",
+              "boneMap": "bone-map.json",
+              "facesIndex": "faces/index.json",
+              "garmentsIndex": "garments/index.json",
+              "wardrobeIndex": "wardrobe/index.json"
+            }
+            """);
+        scratch.Write("ph-ext/people/parahuman/base/bone-map.json", """
+            {
+              "schema": "parahuman-bone-map/1",
+              "sourceProfile": "mpfb2-125",
+              "targetProfile": "mixamo-22+eyes",
+              "maxWeightsPerVertex": 4,
+              "rollupPolicy": "walk-parent-chain",
+              "joints": [
+                { "index": 0, "id": "mixamorig:Hips", "parent": null, "mpfb": ["pelvis"] }
+              ],
+              "expressions": [],
+              "eyeLookLimitsDeg": { "yawMin": -26.0, "yawMax": 26.0, "pitchMin": -16.0, "pitchMax": 16.0 }
+            }
+            """);
+        scratch.Write("ph-ext/people/parahuman/base/faces/index.json", """{ "schema": "parahuman-faces-index/1", "layers": [] }""");
+        scratch.Write("ph-ext/people/parahuman/base/garments/index.json", """{ "schema": "parahuman-garments-index/1", "textures": [] }""");
+        scratch.Write("ph-ext/people/parahuman/base/wardrobe/index.json", """{ "schema": "parahuman-wardrobe-index/1", "pieces": [] }""");
+        scratch.Write("ph-ext/people/parahuman/overlay/manifest.json", """
+            {
+              "schema": "parahuman-overlay/1",
+              "id": "ext-overlay",
+              "label": "External Overlay",
+              "version": 1,
+              "wardrobeIndex": "wardrobe/index.json",
+              "garmentsIndex": "garments/index.json"
+            }
+            """);
+        scratch.Write("ph-ext/people/parahuman/overlay/wardrobe/index.json", """{ "schema": "parahuman-wardrobe-index/1", "pieces": [] }""");
+        scratch.Write("ph-ext/people/parahuman/overlay/garments/index.json", """{ "schema": "parahuman-garments-index/1", "textures": [] }""");
+
+        // Pack into an external .rpak container — never present in product content/.
+        string artPak = EngineContentTests.Pack(art, scratch);
+
+        List<string> warnings = [];
+        Action<string>? previousSink = ParahumanBundleRuntime.DiagnosticSink;
+        ParahumanBundleRuntime.DiagnosticSink = warnings.Add;
+        try
+        {
+            using EngineTestHost host = EngineTestHost.Create();
+            host.Call(engine =>
+            {
+                ModuleLibrary library = new(_ => [ProductContentBundle.OpenContainer(engine.Content, artPak)]);
+                string location = library.NewestBundleOf("ph-ext")!;
+                ModuleSet loaded = library.Load(location, []);
+                Assert.True(loaded.IsValid, string.Join(Environment.NewLine, loaded.Diagnostics.Select(d => d.Message)));
+                ModuleSource bundleSource = loaded.Root!.Source;
+
+                CharacterBundleHandle? opened = ParahumanBundleRuntime.TryOpenCharacterBundle(
+                    engine,
+                    library,
+                    "ph-ext:folk",
+                    bundleSource,
+                    "people/parahuman/base/manifest.json");
+                Assert.Null(opened);
+
+                // Calling TryExtendCharacterBundle with an unknown handle still proves
+                // ExtendBundleFromContent was invoked with the .rpak ContentReference.
+                bool extended = ParahumanBundleRuntime.TryExtendCharacterBundle(
+                    engine,
+                    library,
+                    new CharacterBundleHandle(0),
+                    "ph-ext:folk",
+                    bundleSource,
+                    "people/parahuman/overlay/manifest.json");
+                Assert.False(extended);
+            });
+        }
+        finally
+        {
+            ParahumanBundleRuntime.DiagnosticSink = previousSink;
+        }
+
+        // OpenBundleFromContent read manifest.json and sibling bone-map.json out of the external .rpak
+        // container (advancing all the way to checking for binary mesh.aspack), rather than failing
+        // on product-content lookup.
+        Assert.Contains(warnings, w =>
+            w.Contains("Characters.OpenBundleFromContent", StringComparison.Ordinal)
+            && w.Contains("mesh.aspack", StringComparison.Ordinal));
+        Assert.Contains(warnings, w =>
+            w.Contains("Characters.ExtendBundleFromContent", StringComparison.Ordinal));
+    }
+
     private sealed class EmptyModuleReader : IModuleReader
     {
         public T? ReadModule<T>(string location, Func<ProductContentBundle, T> read)
