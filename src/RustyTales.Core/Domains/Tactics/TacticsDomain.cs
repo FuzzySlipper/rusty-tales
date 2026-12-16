@@ -327,17 +327,22 @@ public sealed class TacticsDomain : ITalesDomain
         }
 
         TacticsState tacticsState = StateOf(context.State);
+        TacticalWorld? readOnlyWorld = TacticalWorld.OpenReadOnly(context, tacticsState.Now(context.Campaign.Clock));
+        ReadinessFact? readiness = readOnlyWorld?.Readiness(null);
         JsonArray list = [];
         foreach (TacticalBody body in bodies.Values)
         {
             BodyPlacement? placement = setup.ResolvePlacement(body.Id, tacticsState);
             if (placement is null) continue;
+            string disposition = setup.DispositionRelativeToParty(placement.Faction, body.Provoked, tacticsState);
             JsonObject entry = new()
             {
                 ["id"] = body.Id,
                 ["name"] = placement.Name,
                 ["party"] = placement.Party,
                 ["faction"] = placement.Faction,
+                ["disposition"] = disposition,
+                ["hostile"] = !placement.Party && disposition == "hostile",
                 ["x"] = body.X,
                 ["y"] = body.Y,
                 ["facing"] = Facings.Name(body.Facing),
@@ -359,38 +364,55 @@ public sealed class TacticsDomain : ITalesDomain
                 entry["provoked"] = true;
             }
             JsonArray actors = [];
-            foreach ((string actorId, ActorState actor) in body.Actors)
+            if (placement.Party && readOnlyWorld is not null)
             {
-                JsonObject actorEntry = new() { ["id"] = actorId };
-                if (actor.Action is RunningAction running)
+                IReadOnlyList<TimedAction> bodyActions = readOnlyWorld.ActionsOf(body);
+                foreach (TacticalWorld.Actor worldActor in readOnlyWorld.ActorsOf(body))
                 {
-                    actorEntry["action"] = new JsonObject
+                    JsonObject actorEntry = new()
                     {
-                        ["id"] = running.Action,
-                        ["phase"] = running.PhaseName,
-                        ["phase_start_ms"] = running.PhaseStartMs,
-                        ["phase_end_ms"] = running.PhaseEndMs,
-                        ["end_ms"] = running.EndMs,
+                        ["id"] = worldActor.Id,
+                        ["name"] = worldActor.Name,
                     };
-                }
-
-                if (actor.Cooldowns.Count > 0)
-                {
-                    JsonObject cooldowns = [];
-                    foreach ((string action, long until) in actor.Cooldowns)
+                    if (bodyActions.Count > 0)
                     {
-                        cooldowns[action] = until;
+                        List<string> eligibleIds = [];
+                        List<string> readyIds = [];
+                        ReadinessFact.Actor? readyInfo = readiness?.Actors.FirstOrDefault(a => a.Body == body.Id && a.Id == worldActor.Id);
+                        foreach (TimedAction act in bodyActions)
+                        {
+                            if (!readOnlyWorld.IsEligible(worldActor, act, out _))
+                            {
+                                continue;
+                            }
+
+                            eligibleIds.Add(act.Definition.Id);
+                            if (readyInfo?.Options.FirstOrDefault(o => o.Action == act.Id)?.Why is null)
+                            {
+                                readyIds.Add(act.Definition.Id);
+                            }
+                        }
+
+                        actorEntry["actions"] = new JsonArray(eligibleIds.Select(id => (JsonNode)id).ToArray());
+                        actorEntry["ready_actions"] = new JsonArray(readyIds.Select(id => (JsonNode)id).ToArray());
                     }
 
-                    actorEntry["cooldowns"] = cooldowns;
-                }
+                    if (body.Actors.TryGetValue(worldActor.Id, out ActorState? actorState))
+                    {
+                        AppendActorRuntime(actorEntry, actorState);
+                    }
 
-                if (actor.ReadyMs > 0)
+                    actors.Add((JsonNode?)actorEntry);
+                }
+            }
+            else
+            {
+                foreach ((string actorId, ActorState actor) in body.Actors)
                 {
-                    actorEntry["ready_ms"] = actor.ReadyMs;
+                    JsonObject actorEntry = new() { ["id"] = actorId };
+                    AppendActorRuntime(actorEntry, actor);
+                    actors.Add((JsonNode?)actorEntry);
                 }
-
-                actors.Add((JsonNode?)actorEntry);
             }
 
             if (actors.Count > 0)
@@ -419,17 +441,29 @@ public sealed class TacticsDomain : ITalesDomain
         JsonArray partyActions = [];
         if (setup.Party is BodyPlacement partyPlacement
             && bodies.TryGetValue(partyPlacement.Id, out TacticalBody? partyBody)
-            && TacticalWorld.OpenReadOnly(context, StateOf(context.State).Now(context.Campaign.Clock)) is TacticalWorld world)
+            && readOnlyWorld is not null
+            && readiness is not null)
         {
-            ReadinessFact readiness = world.Readiness(null);
+            IReadOnlyList<TacticalWorld.Actor> worldPartyActors = readOnlyWorld.ActorsOf(partyBody);
             List<ReadinessFact.Actor> partyActors = readiness.Actors.Where(a => a.Body == partyBody.Id).ToList();
-            foreach (TimedAction action in world.ActionsOf(partyBody))
+            foreach (TimedAction action in readOnlyWorld.ActionsOf(partyBody))
             {
+                List<string> eligibleActors = [];
                 List<string> readyActors = [];
                 string? firstReason = null;
-                foreach (ReadinessFact.Actor actor in partyActors)
+                foreach (TacticalWorld.Actor worldActor in worldPartyActors)
                 {
-                    ReadinessFact.Option? option = actor.Options.FirstOrDefault(o => o.Action == action.Id);
+                    if (readOnlyWorld.IsEligible(worldActor, action, out string? capReason))
+                    {
+                        eligibleActors.Add(worldActor.Name);
+                    }
+                    else
+                    {
+                        firstReason ??= capReason;
+                    }
+
+                    ReadinessFact.Actor? readyInfo = partyActors.FirstOrDefault(a => a.Id == worldActor.Id);
+                    ReadinessFact.Option? option = readyInfo?.Options.FirstOrDefault(o => o.Action == action.Id);
                     if (option is null)
                     {
                         continue;
@@ -437,7 +471,7 @@ public sealed class TacticsDomain : ITalesDomain
 
                     if (option.Why is null)
                     {
-                        readyActors.Add(actor.Name);
+                        readyActors.Add(worldActor.Name);
                     }
                     else
                     {
@@ -451,6 +485,9 @@ public sealed class TacticsDomain : ITalesDomain
                     ["qualified_id"] = action.Id,
                     ["name"] = action.Name,
                     ["command"] = $"act {action.Definition.Id} all",
+                    ["available"] = readyActors.Count > 0,
+                    ["eligible_actors"] = new JsonArray(eligibleActors.Select(name => (JsonNode)name).ToArray()),
+                    ["eligible_count"] = eligibleActors.Count,
                     ["ready_actors"] = new JsonArray(readyActors.Select(name => (JsonNode)name).ToArray()),
                     ["ready_count"] = readyActors.Count,
                     ["total_count"] = partyActors.Count,
@@ -501,6 +538,37 @@ public sealed class TacticsDomain : ITalesDomain
         }
 
         return result;
+    }
+
+    private static void AppendActorRuntime(JsonObject actorEntry, ActorState actor)
+    {
+        if (actor.Action is RunningAction running)
+        {
+            actorEntry["action"] = new JsonObject
+            {
+                ["id"] = running.Action,
+                ["phase"] = running.PhaseName,
+                ["phase_start_ms"] = running.PhaseStartMs,
+                ["phase_end_ms"] = running.PhaseEndMs,
+                ["end_ms"] = running.EndMs,
+            };
+        }
+
+        if (actor.Cooldowns.Count > 0)
+        {
+            JsonObject cooldowns = [];
+            foreach ((string action, long until) in actor.Cooldowns)
+            {
+                cooldowns[action] = until;
+            }
+
+            actorEntry["cooldowns"] = cooldowns;
+        }
+
+        if (actor.ReadyMs > 0)
+        {
+            actorEntry["ready_ms"] = actor.ReadyMs;
+        }
     }
 
     private static IDefinition? Knockback(DomainContext context, IDefinition evt)

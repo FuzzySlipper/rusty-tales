@@ -2,6 +2,7 @@ using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
@@ -18,6 +19,12 @@ public sealed class Resting(CampaignRunner runner)
     internal Definition? Rest(Definition evt, DiceRoller dice, List<PlayFact> facts)
     {
         JsonElement json = evt.Json;
+        if (IsRestBlockedByHostiles(json, out string unsafeReason))
+        {
+            facts.Add(new RefusedFact(unsafeReason));
+            return null;
+        }
+
         facts.Add(new TextFact(json.GetProperty("text").GetString()!));
         decimal elapsedDays = 0m;
         if (json.TryGetProperty("resting", out _))
@@ -92,6 +99,81 @@ public sealed class Resting(CampaignRunner runner)
         ClearRestConditions(facts);
         RaiseRestCompleted(elapsedDays, interrupted: false, dice, facts);
         return runner.Chain.Next(evt, "$.next");
+    }
+
+    private bool IsRestBlockedByHostiles(JsonElement json, out string reason)
+    {
+        reason = string.Empty;
+        bool hasRadius = json.TryGetProperty("safe_radius", out JsonElement radEl) && radEl.ValueKind == JsonValueKind.Number;
+        bool requireSafe = hasRadius || (json.TryGetProperty("require_safe", out JsonElement safeEl) && safeEl.ValueKind == JsonValueKind.True);
+        if (!requireSafe)
+        {
+            return false;
+        }
+
+        if (TacticsArea.Find(Rules, State.Area.QualifiedId) is not TacticsArea setup
+            || TacticsDomain.Find(State.Domains) is not TacticsState tacticsState
+            || !tacticsState.Areas.TryGetValue(State.Area.QualifiedId, out SortedDictionary<string, TacticalBody>? bodies))
+        {
+            return false;
+        }
+
+        ContinuousPoseState? contPose = ContinuousWorldDomain.Find(State.Domains) is { Active: true } cp && cp.Area == State.Area
+            ? cp
+            : null;
+        bool isContinuous = contPose is not null;
+        double safeRadius = hasRadius ? radEl.GetDouble() : (isContinuous ? 24.0 : 8.0);
+        string? partyId = setup.Party?.Id;
+
+        foreach (TacticalBody body in bodies.Values)
+        {
+            BodyPlacement? placement = setup.ResolvePlacement(body.Id, tacticsState);
+            if (placement is null || placement.Party)
+            {
+                continue;
+            }
+
+            if (placement.Members.Count > 0 && body.Members.Values.All(m => m.Defeated))
+            {
+                continue;
+            }
+
+            if (setup.DispositionRelativeToParty(placement.Faction, body.Provoked, tacticsState) != "hostile")
+            {
+                continue;
+            }
+
+            bool pursuing = partyId is not null
+                && body.Mind is BehaviorMind mind
+                && string.Equals(mind.Target, partyId, StringComparison.Ordinal)
+                && !mind.ReturningHome
+                && placement.Behavior is Kernel.Definitions.IDefinition behDef
+                && TacticalBehavior.Of(Rules, behDef).States.TryGetValue(mind.State, out BehaviorState? behState)
+                && behState.Do is "chase" or "hold_range" or "alert";
+
+            double distance;
+            if (contPose is not null && body.HasWorldPose)
+            {
+                double dx = body.WorldX!.Value - contPose.X;
+                double dy = body.WorldY!.Value - contPose.Y;
+                double dz = body.WorldZ!.Value - contPose.Z;
+                distance = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+            }
+            else
+            {
+                distance = Math.Abs(body.X - State.X) + Math.Abs(body.Y - State.Y);
+            }
+
+            if (pursuing || distance <= safeRadius)
+            {
+                reason = json.TryGetProperty("unsafe_text", out JsonElement msgEl) && msgEl.GetString() is string custom && !string.IsNullOrWhiteSpace(custom)
+                    ? custom
+                    : "You cannot rest while enemies are nearby!";
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void RaiseRestCompleted(decimal elapsedDays, bool interrupted, DiceRoller dice, List<PlayFact> facts)

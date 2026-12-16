@@ -166,14 +166,7 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
 
             CharacterControllerConfig controller = engine with
             {
-                Shape = engine.Shape with
-                {
-                    StandingHeight = options.Height,
-                    CrouchedHeight = L(engine.Shape.CrouchedHeight),
-                    Radius = options.Radius,
-                    ContactSkin = L(engine.Shape.ContactSkin),
-                    ClearancePadding = L(engine.Shape.ClearancePadding),
-                },
+                Shape = BuildCharacterShape(engine.Shape, options, scale),
                 Ground = engine.Ground with
                 {
                     ForwardSpeed = (float)(options.WalkSpeed * command.SpeedScale),
@@ -378,14 +371,7 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
             float scale = bodyOptions.Height / Math.Max(0.1f, engine.Shape.StandingHeight);
             CharacterControllerConfig body = engine with
             {
-                Shape = engine.Shape with
-                {
-                    StandingHeight = bodyOptions.Height,
-                    CrouchedHeight = engine.Shape.CrouchedHeight * scale,
-                    Radius = bodyOptions.Radius,
-                    ContactSkin = engine.Shape.ContactSkin * scale,
-                    ClearancePadding = engine.Shape.ClearancePadding * scale,
-                },
+                Shape = BuildCharacterShape(engine.Shape, bodyOptions, scale),
                 Surface = engine.Surface with
                 {
                     MaximumStepHeight = bodyOptions.StepHeight,
@@ -433,6 +419,23 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
                 nav.Outcome == NavigationPathOutcome.Reached,
                 ToVec3(nav.NextWaypoint),
                 nav.Outcome.ToString());
+        }
+
+        private static CharacterShapeConfig BuildCharacterShape(CharacterShapeConfig defaults, SpatialSessionOptions options, float scale)
+        {
+            float radius = Math.Max(0.05f, options.Radius);
+            float standingHeight = Math.Max(options.Height, (radius * 2f) + 0.08f);
+            float minCrouched = Math.Min(standingHeight * 0.95f, (radius * 2f) + 0.04f);
+            float maxCrouched = Math.Max(minCrouched, standingHeight - 0.02f);
+            float crouchedHeight = Math.Clamp(defaults.CrouchedHeight * scale, minCrouched, maxCrouched);
+            return defaults with
+            {
+                StandingHeight = standingHeight,
+                CrouchedHeight = crouchedHeight,
+                Radius = radius,
+                ContactSkin = Math.Clamp(defaults.ContactSkin * scale, 0.001f, Math.Max(0.002f, radius * 0.25f)),
+                ClearancePadding = Math.Clamp(defaults.ClearancePadding * scale, 0.001f, Math.Max(0.002f, radius * 0.25f)),
+            };
         }
 
         public void Dispose()

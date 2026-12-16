@@ -8,7 +8,16 @@ namespace RustyTales.Core.Campaigns;
 
 /// <summary>One kind of ground a terrain is covered with: the surface it is drawn with, and the colour that marks it on the ground map.</summary>
 /// <param name="Index">Its place in the terrain's grounds: its layer, and the ground class vegetation grows on.</param>
-public sealed record TerrainGround(int Index, string Id, string Surface, byte Red, byte Green, byte Blue);
+public sealed record TerrainGround(
+    int Index,
+    string Id,
+    string Surface,
+    byte Red,
+    byte Green,
+    byte Blue,
+    string Projection = "planar",
+    double TriplanarSharpness = 0.0,
+    double BumpStrength = 1.0);
 
 /// <summary>A copy of a vegetation layer placed by hand: a point in cells, turned <paramref name="Yaw"/> degrees clockwise from north.</summary>
 public sealed record TerrainPlacement(double X, double Y, double Yaw, double Scale);
@@ -61,6 +70,7 @@ public sealed class AreaTerrain
         int[] grounds,
         double sharpness,
         bool bilinearGroundBlend,
+        double triplanarSharpness,
         IReadOnlyList<TerrainGround> groundList,
         IReadOnlyList<TerrainGrowth> vegetation)
     {
@@ -77,6 +87,7 @@ public sealed class AreaTerrain
         _grounds = grounds;
         Sharpness = sharpness;
         BilinearGroundBlend = bilinearGroundBlend;
+        TriplanarSharpness = triplanarSharpness;
         Grounds = groundList;
         Vegetation = vegetation;
     }
@@ -114,6 +125,9 @@ public sealed class AreaTerrain
 
     /// <summary>When true (<c>terrain.blend: "bilinear"</c>), ground_map weights interpolate smoothly across the 4 nearest pixels instead of picking a single binary ground index.</summary>
     public bool BilinearGroundBlend { get; }
+
+    /// <summary>Triplanar sharpness exponent (&gt;= 1 when enabled; 0 for planar UV mapping) applied across steep terrain slopes.</summary>
+    public double TriplanarSharpness { get; }
 
     public IReadOnlyList<TerrainGround> Grounds { get; }
 
@@ -266,11 +280,28 @@ public sealed class AreaTerrain
 
         List<TerrainGround> grounds = [];
         int position = 0;
+        double maxGroundTriplanar = 0.0;
         foreach (JsonElement ground in terrain.GetProperty("grounds").EnumerateArray())
         {
             string id = ground.GetProperty("id").GetString()!;
             TryParseColor(ground.TryGetProperty("key", out JsonElement key) ? key.GetString() : null, out byte r, out byte g, out byte b);
-            grounds.Add(new TerrainGround(position, id, ground.GetProperty("surface").GetString()!, r, g, b));
+            string projection = ground.TryGetProperty("projection", out JsonElement projEl) && projEl.GetString() is string p
+                ? p
+                : "planar";
+            double groundTriplanar = ground.TryGetProperty("triplanar_sharpness", out JsonElement tsEl)
+                ? Math.Max(1.0, tsEl.GetDouble())
+                : string.Equals(projection, "triplanar", StringComparison.OrdinalIgnoreCase)
+                    ? 4.0
+                    : 0.0;
+            if (groundTriplanar > maxGroundTriplanar)
+            {
+                maxGroundTriplanar = groundTriplanar;
+            }
+
+            double bumpStrength = ground.TryGetProperty("bump_strength", out JsonElement bsEl)
+                ? Math.Max(0.0, bsEl.GetDouble())
+                : 1.0;
+            grounds.Add(new TerrainGround(position, id, ground.GetProperty("surface").GetString()!, r, g, b, projection, groundTriplanar, bumpStrength));
             position++;
         }
 
@@ -304,6 +335,15 @@ public sealed class AreaTerrain
             && blendEl.ValueKind == JsonValueKind.String
             && string.Equals(blendEl.GetString(), "bilinear", StringComparison.OrdinalIgnoreCase);
 
+        double triplanarSharpness = maxGroundTriplanar;
+        if (terrain.TryGetProperty("triplanar_slope", out JsonElement slopeEl) && slopeEl.ValueKind == JsonValueKind.Number)
+        {
+            double slope = Math.Clamp(slopeEl.GetDouble(), 0.05, 0.99);
+            // Higher normal.y threshold maps to a crisper box-projection sharpness exponent.
+            double derived = Math.Clamp(2.0 + (slope * 4.0), 2.0, 8.0);
+            triplanarSharpness = Math.Max(triplanarSharpness, derived);
+        }
+
         return new AreaTerrain(
             rules.Reference(area, "$.terrain.surfaces").QualifiedId,
             cellSize,
@@ -318,6 +358,7 @@ public sealed class AreaTerrain
             groundIndices,
             Number(terrain, "sharpness", 4),
             bilinearBlend,
+            triplanarSharpness,
             grounds,
             vegetation);
     }

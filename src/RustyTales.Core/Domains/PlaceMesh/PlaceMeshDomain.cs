@@ -87,6 +87,8 @@ public sealed class PlaceMeshDomain : ITalesDomain
         new("emissive_color", new TextKind(), false, "Optional emissive hex color (#rgb or #rrggbb)."),
         new("emissive_intensity", new NumberKind(), false, "Emissive intensity multiplier (default 1.0 when emissive is set)."),
         new("double_sided", new BooleanKind(), false, "Whether both faces render (default true)."),
+        new("foliage_lighting", new BooleanKind(), false, "Enables two-sided foliage card shading with textured ambient lift (default 0.28) so shaded sides retain crisp albedo detail."),
+        new("ambient_lift", new NumberKind(), false, "Albedo-modulated ambient lift in [0, 1] (default 0, or 0.28 when foliage_lighting is true)."),
         new("uv_scale", new ListKind(new NumberKind(), 2), false, "Optional [u, v] repeat UV scale (default [1, 1])."),
     ]);
 

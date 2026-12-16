@@ -118,6 +118,11 @@ public sealed class TerrainDomain : ITalesDomain
             problem("$.terrain.sharpness", "sharpness is 1 (grounds blend across a whole sample) or more (narrower edges).");
         }
 
+        if (terrain.TryGetProperty("triplanar_slope", out JsonElement slope) && slope.GetDouble() is <= 0 or >= 1)
+        {
+            problem("$.terrain.triplanar_slope", "triplanar_slope must be between 0 and 1 (exclusive), for example 0.75.");
+        }
+
         JsonElement heights = terrain.GetProperty("heights");
         if (Number(heights, "low", 0) > heights.GetProperty("high").GetDouble())
         {
@@ -142,6 +147,16 @@ public sealed class TerrainDomain : ITalesDomain
             if (!surfaces.Contains(surface))
             {
                 problem($"{path}.surface", $"'{surface}' is not a surface of {surfaceSet.QualifiedId}, which has {string.Join(", ", surfaces.Order(StringComparer.Ordinal))}.");
+            }
+
+            if (ground.TryGetProperty("triplanar_sharpness", out JsonElement gts) && gts.GetDouble() < 1)
+            {
+                problem($"{path}.triplanar_sharpness", "triplanar_sharpness must be 1 or more.");
+            }
+
+            if (ground.TryGetProperty("bump_strength", out JsonElement gbs) && gbs.GetDouble() < 0)
+            {
+                problem($"{path}.bump_strength", "bump_strength must be 0 or more.");
             }
 
             if (ground.TryGetProperty("key", out JsonElement key))

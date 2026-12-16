@@ -271,15 +271,16 @@ public sealed class BillboardFigure : IFigure
 
     public void Retire(List<IDisposable> retired)
     {
+        // Creation order: appearance before playback, so reverse-order release tears down playbacks before appearances.
+        if (_appearance is not null)
+        {
+            retired.Add(_appearance);
+        }
+
         if (_playback is not null)
         {
             retired.Add(_playback);
             _playback = null;
-        }
-
-        if (_appearance is not null)
-        {
-            retired.Add(_appearance);
         }
     }
 }

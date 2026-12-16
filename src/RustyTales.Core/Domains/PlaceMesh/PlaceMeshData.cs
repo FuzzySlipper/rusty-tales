@@ -21,7 +21,9 @@ public sealed record PlaceMeshMaterialDef(
     float EmissiveIntensity,
     bool DoubleSided,
     float UvScaleU,
-    float UvScaleV);
+    float UvScaleV,
+    bool FoliageLighting = false,
+    float AmbientLift = 0f);
 
 /// <summary>Material index range inside one compiled place-mesh part.</summary>
 public readonly record struct CompiledPlaceMeshGroup(int MaterialIndex, uint Start, uint Count);
@@ -584,7 +586,11 @@ public sealed class CompiledPlaceMesh
             float emissiveIntensity = m.TryGetProperty("emissive_intensity", out JsonElement eiEl)
                 ? (float)eiEl.GetDouble()
                 : (emissive || emissiveColor is not null ? 1.0f : 0f);
-            bool doubleSided = !m.TryGetProperty("double_sided", out JsonElement dsEl) || dsEl.GetBoolean();
+            bool foliageLighting = m.TryGetProperty("foliage_lighting", out JsonElement flEl) && flEl.GetBoolean();
+            bool doubleSided = m.TryGetProperty("double_sided", out JsonElement dsEl) ? dsEl.GetBoolean() : true;
+            float ambientLift = m.TryGetProperty("ambient_lift", out JsonElement alEl)
+                ? Math.Clamp((float)alEl.GetDouble(), 0f, 1f)
+                : (foliageLighting ? 0.28f : 0f);
             float uvU = 1f;
             float uvV = 1f;
             if (m.TryGetProperty("uv_scale", out JsonElement uvEl) && uvEl.GetArrayLength() >= 2)
@@ -595,7 +601,7 @@ public sealed class CompiledPlaceMesh
 
             list.Add(new PlaceMeshMaterialDef(
                 i, id, texPath, color, roughness, alphaMode, alphaCutoff,
-                emissive || emissiveColor is not null, emissiveColor, emissiveIntensity, doubleSided, uvU, uvV));
+                emissive || emissiveColor is not null, emissiveColor, emissiveIntensity, doubleSided, uvU, uvV, foliageLighting, ambientLift));
             i++;
         }
 

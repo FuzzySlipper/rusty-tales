@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json;
 using Rusty.Engine;
 using Rusty.Engine.Heightfields;
 using Rusty.Engine.VegetationTiles;
@@ -129,8 +130,49 @@ public sealed class TerrainAreaRenderer : IAreaRenderer
         _terrain = terrain;
         Definition surfaceSet = ctx.Rules.Reference(area, "$.terrain.surfaces");
 
+        // TerrainLayerMaterial inherits triplanar sharpness from its Base material (Grounds[0]).
+        // Compute effective triplanar sharpness across terrain.triplanar_slope, terrain.grounds[], and surface_set surfaces.
+        Dictionary<string, float> triplanarOverrides = new(StringComparer.Ordinal);
+        Dictionary<string, float> bumpOverrides = new(StringComparer.Ordinal);
+        float effectiveTerrainTriplanar = (float)terrain.TriplanarSharpness;
+        if (surfaceSet.Json.TryGetProperty("surfaces", out JsonElement surfMap))
+        {
+            foreach (TerrainGround g in terrain.Grounds)
+            {
+                if (g.BumpStrength != 1.0)
+                {
+                    bumpOverrides[g.Surface] = (float)g.BumpStrength;
+                }
+
+                float tp = (float)g.TriplanarSharpness;
+                if (surfMap.TryGetProperty(g.Surface, out JsonElement surfJson))
+                {
+                    if (surfJson.TryGetProperty("triplanar_sharpness", out JsonElement tsEl))
+                    {
+                        tp = Math.Max(tp, Math.Max(1f, tsEl.GetSingle()));
+                    }
+                    else if (surfJson.TryGetProperty("projection", out JsonElement pEl)
+                        && string.Equals(pEl.GetString(), "triplanar", StringComparison.OrdinalIgnoreCase))
+                    {
+                        tp = Math.Max(tp, 4f);
+                    }
+                }
+
+                if (tp > 0f)
+                {
+                    triplanarOverrides[g.Surface] = tp;
+                    effectiveTerrainTriplanar = Math.Max(effectiveTerrainTriplanar, tp);
+                }
+            }
+        }
+
+        if (effectiveTerrainTriplanar > 0f && terrain.Grounds.Count > 0)
+        {
+            triplanarOverrides[terrain.Grounds[0].Surface] = effectiveTerrainTriplanar;
+        }
+
         // The heightfield's unit is a metre, so the surfaces repeat every "size" of them.
-        _materials = VoxelSurfaceMaterials.Create(_engine, _art, ctx.Rules, ctx.Set, surfaceSet, 1);
+        _materials = VoxelSurfaceMaterials.Create(_engine, _art, ctx.Rules, ctx.Set, surfaceSet, 1, triplanarOverrides, bumpOverrides);
         if (_materials is null)
         {
             return;

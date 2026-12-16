@@ -29,6 +29,11 @@ public sealed class VoxelDomain : ITalesDomain
             new("surfaces", new MapKind(new TextKind(), new ObjectKind(
             [
                 new("texture", new ReferenceKind("asset", "surface"), true, "The picture repeated across the surface (a surface slot: an image that tiles)."),
+                new("normal", new ReferenceKind("asset", "surface"), false, "Optional tangent-space normal map image asset (surface slot, loaded linear)."),
+                new("normal_scale", new NumberKind(), false, "Optional normal-map intensity (>= 0; defaults to 1)."),
+                new("bump_strength", new NumberKind(), false, "Optional alias for normal_scale (>= 0; defaults to 1)."),
+                new("projection", new EnumKind(["planar", "triplanar"]), false, "UV projection mode: \"planar\" (default) or \"triplanar\" (box-projects from X/Y/Z planes by surface normal so steep terrain cliffs don't stretch planar UVs)."),
+                new("triplanar_sharpness", new NumberKind(), false, "Triplanar plane-blend exponent (>= 1; defaults to 4 when projection is \"triplanar\"). Higher values sharpen axis-plane transitions."),
                 new("size", new ListKind(new NumberKind(), 2), false, "[width, height] in metres one repeat of the texture covers. Defaults to [1, 1]."),
                 new("color", new TextKind(), false, "#rgb or #rrggbb the texture is multiplied by. Defaults to white."),
                 new("roughness", new NumberKind(), false, "From 0 (polished) to 1 (matte). Defaults to 0.9."),
@@ -77,6 +82,19 @@ public sealed class VoxelDomain : ITalesDomain
             if (surface.Value.TryGetProperty("roughness", out JsonElement roughness) && roughness.GetDouble() is < 0 or > 1)
             {
                 report($"{path}.roughness", "roughness runs from 0 (polished) to 1 (matte).");
+            }
+
+            foreach (string field in new[] { "normal_scale", "bump_strength" })
+            {
+                if (surface.Value.TryGetProperty(field, out JsonElement ns) && ns.GetDouble() < 0)
+                {
+                    report($"{path}.{field}", $"{field} must be 0 or more.");
+                }
+            }
+
+            if (surface.Value.TryGetProperty("triplanar_sharpness", out JsonElement ts) && ts.GetDouble() < 1)
+            {
+                report($"{path}.triplanar_sharpness", "triplanar_sharpness must be 1 or more.");
             }
         }
     }

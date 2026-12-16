@@ -1707,7 +1707,18 @@ internal sealed class SceneView : IDisposable
 
         foreach (IDisposable retired in _retired)
         {
-            retired.Dispose();
+            if (retired is SpritePlayback)
+            {
+                retired.Dispose();
+            }
+        }
+
+        for (int i = _retired.Count - 1; i >= 0; i--)
+        {
+            if (_retired[i] is not SpritePlayback)
+            {
+                _retired[i].Dispose();
+            }
         }
 
         _retired.Clear();

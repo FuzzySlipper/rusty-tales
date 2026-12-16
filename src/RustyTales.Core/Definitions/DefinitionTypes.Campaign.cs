@@ -517,9 +517,13 @@ public static partial class DefinitionTypes
             new("id", new TextKind(), true, "The ground's name, which vegetation names to grow on it."),
             new("surface", new TextKind(), true, "The surface of the surface set it is drawn with."),
             new("key", new TextKind(), false, "#rgb or #rrggbb marking it on the ground map; each pixel is the ground whose key is nearest its colour. Needed with a ground_map."),
+            new("projection", new EnumKind(["planar", "triplanar"]), false, "Optional UV projection override: \"planar\" (default) or \"triplanar\" for steep cliff faces without vertical UV streaking."),
+            new("triplanar_sharpness", new NumberKind(), false, "Optional triplanar blend exponent (>= 1; defaults to 4 when projection is \"triplanar\")."),
+            new("bump_strength", new NumberKind(), false, "Optional normal/bump modulation strength (>= 0; defaults to 1)."),
         ])), true, "The grounds covering the terrain, at most 32. Without a ground_map the first covers it all."),
         new("ground_map", new ReferenceKind("asset", "map"), false, "Which ground lies where: an image stretched over the map as the height map is, coloured with the grounds' keys. Grounds blend where they meet."),
         new("sharpness", new NumberKind(), false, "How sharply grounds meet, 1 or more: 1 blends them across a whole sample, higher narrows each edge. Defaults to 4."),
+        new("triplanar_slope", new NumberKind(), false, "Optional normal.y slope threshold (0..1, e.g. 0.75) enabling triplanar cliff projection across steep terrain faces without stretching planar ground textures."),
         new("blend", new EnumKind(["nearest", "bilinear"]), false, "How ground_map pixels convert into terrain layer weights: \"nearest\" (default) picks the closest pixel per sample, while \"bilinear\" samples the 4 surrounding ground_map pixels with bilinear weights for smooth, organic ground transitions on large outdoor heightfields."),
         new("vegetation", new ListKind(new ObjectKind(
         [

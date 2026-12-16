@@ -419,7 +419,6 @@ internal static partial class SessionProjection
                 bool hasRadar = state.Party.Any(member =>
                     member.Conditions.Any(condition => playRules.HasTag(condition, "radar"))
                     || member.Equipment.Any(item => playRules.HasTag(item, "radar")));
-                string partyFaction = tacticsSetup.Party?.Faction ?? "party";
                 ContinuousPoseState? activeContPose = ContinuousWorldDomain.Find(state.Domains) is { Active: true } cp && cp.Area == state.Area
                     ? cp
                     : null;
@@ -471,11 +470,7 @@ internal static partial class SessionProjection
                         continue;
                     }
 
-                    string disposition = string.Equals(placement.Faction, partyFaction, StringComparison.Ordinal)
-                        ? "friendly"
-                        : string.Equals(placement.Faction, "neutral", StringComparison.Ordinal)
-                            ? "neutral"
-                            : "hostile";
+                    string disposition = tacticsSetup.DispositionRelativeToParty(placement.Faction, body.Provoked, tacticsState);
                     Definition? iconAsset = null;
                     if (placement.Body is Definition bodyDef)
                     {
@@ -499,7 +494,7 @@ internal static partial class SessionProjection
                     string displayName = placement.Members.Count > 1
                         ? $"{placement.Name} ({standingCount})"
                         : placement.Name;
-                    mapActors.Add(new JsonObject
+                    JsonObject actorJson = new()
                     {
                         ["id"] = body.Id,
                         ["name"] = displayName,
@@ -516,11 +511,19 @@ internal static partial class SessionProjection
                         ["faction"] = placement.Faction,
                         ["disposition"] = disposition,
                         ["iconPicture"] = iconAsset is not null ? Picture(playRules, iconAsset, imageUrl) : null,
-                    });
+                    };
+                    if (body.HasWorldPose)
+                    {
+                        actorJson["worldX"] = Math.Round(body.WorldX!.Value, 2);
+                        actorJson["worldY"] = Math.Round(body.WorldY!.Value, 2);
+                    }
+
+                    mapActors.Add(actorJson);
                 }
             }
 
             projection["actors"] = new JsonArray(mapActors.ToArray());
+            projection["continuousMap"] = BuildContinuousMap(runner, playRules, state, mapActors);
             AreaSky sky = runner.Lighting.EvaluateSky(state.Area);
             projection["sky"] = sky.HasSky
                 ? new JsonObject
@@ -2902,6 +2905,236 @@ internal static partial class SessionProjection
             ["activeQuests"] = new JsonArray(overview.ActiveQuests.Select(entry => (JsonNode)BuildCodexEntry(entry)).ToArray()),
             ["completedQuests"] = new JsonArray(overview.CompletedQuests.Select(entry => (JsonNode)BuildCodexEntry(entry)).ToArray()),
             ["clues"] = new JsonArray(overview.Clues.Select(entry => (JsonNode)BuildCodexEntry(entry)).ToArray()),
+        };
+    }
+
+    private static JsonObject? BuildContinuousMap(CampaignRunner runner, RuleSet rules, CampaignState state, List<JsonNode> mapActors)
+    {
+        if (ContinuousWorldDomain.Find(state.Domains) is not { Active: true } pose || pose.Area != state.Area)
+        {
+            return null;
+        }
+
+        const double RadarRadius = 45.0;
+        Definition area = state.Area;
+        ContinuousAreaConfig cfg = ContinuousAreaConfig.Read(area);
+        double minX = cfg.BoundsMin.X;
+        double minY = cfg.BoundsMin.Y;
+        double maxX = cfg.BoundsMax.X;
+        double maxY = cfg.BoundsMax.Y;
+
+        AreaTerrain? terrain = area.Json.TryGetProperty("terrain", out _)
+            ? AreaTerrain.Of(rules, runner, area)
+            : null;
+        if (terrain is not null)
+        {
+            minX = 0.0;
+            minY = 0.0;
+            maxX = terrain.Width;
+            maxY = terrain.Height;
+        }
+
+        double? waterLevel = null;
+        if (area.Json.TryGetProperty("fluid", out JsonElement fluidEl)
+            && fluidEl.ValueKind == JsonValueKind.Object
+            && fluidEl.TryGetProperty("level", out JsonElement lvlEl)
+            && lvlEl.ValueKind == JsonValueKind.Number)
+        {
+            waterLevel = lvlEl.GetDouble();
+        }
+        else if (area.Json.TryGetProperty("continuous", out JsonElement contEl)
+            && contEl.TryGetProperty("fluid", out JsonElement cFluidEl)
+            && cFluidEl.ValueKind == JsonValueKind.Object
+            && cFluidEl.TryGetProperty("level", out JsonElement cLvlEl)
+            && cLvlEl.ValueKind == JsonValueKind.Number)
+        {
+            waterLevel = cLvlEl.GetDouble();
+        }
+
+        JsonArray landmarks = [];
+        HashSet<string> seenLandmarks = new(StringComparer.Ordinal);
+        void AddLandmark(string id, string name, string kind, double x, double y)
+        {
+            if (seenLandmarks.Add(id))
+            {
+                landmarks.Add((JsonNode)new JsonObject
+                {
+                    ["id"] = id,
+                    ["name"] = name,
+                    ["kind"] = kind,
+                    ["x"] = Math.Round(x, 2),
+                    ["y"] = Math.Round(y, 2),
+                });
+            }
+        }
+
+        if (area.Json.TryGetProperty("automap", out JsonElement automapEl)
+            && automapEl.TryGetProperty("landmarks", out JsonElement lmList)
+            && lmList.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement lm in lmList.EnumerateArray())
+            {
+                if (!lm.TryGetProperty("pos", out JsonElement posEl) || posEl.ValueKind != JsonValueKind.Array || posEl.GetArrayLength() < 2)
+                {
+                    continue;
+                }
+
+                string id = lm.TryGetProperty("id", out JsonElement idEl) && idEl.GetString() is string s ? s : $"lm_{landmarks.Count}";
+                string name = lm.TryGetProperty("name", out JsonElement nameEl) && nameEl.GetString() is string n ? n : id;
+                string kind = lm.TryGetProperty("kind", out JsonElement kindEl) && kindEl.GetString() is string k ? k : "landmark";
+                AddLandmark(id, name, kind, posEl[0].GetDouble(), posEl[1].GetDouble());
+            }
+        }
+
+        WorldInteractionState? interactionState = WorldInteractionDomain.Find(state.Domains);
+        if (area.Json.TryGetProperty("interactables", out JsonElement intEl) && intEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in intEl.EnumerateArray())
+            {
+                if (!item.TryGetProperty("pos", out JsonElement posEl) || posEl.ValueKind != JsonValueKind.Array || posEl.GetArrayLength() < 2)
+                {
+                    continue;
+                }
+
+                string id = item.TryGetProperty("id", out JsonElement idEl) && idEl.GetString() is string s ? s : $"int_{landmarks.Count}";
+                bool isSecret = item.TryGetProperty("secret", out JsonElement secEl) && secEl.ValueKind == JsonValueKind.True;
+                if (isSecret && (interactionState is null || !interactionState.DiscoveredSecrets.Contains($"{area.QualifiedId}@{id}")))
+                {
+                    continue;
+                }
+
+                bool isLandmark = (item.TryGetProperty("automap_landmark", out JsonElement amFlag) && amFlag.ValueKind == JsonValueKind.True)
+                    || (item.TryGetProperty("kind", out JsonElement kindEl) && kindEl.GetString() is "door" or "portal" or "exit" or "shrine" or "fountain" or "well" or "shop" or "tavern" or "temple" or "sign");
+                if (!isLandmark)
+                {
+                    continue;
+                }
+
+                string name = item.TryGetProperty("name", out JsonElement nameEl) && nameEl.GetString() is string n ? n : id;
+                string kind = item.TryGetProperty("kind", out JsonElement kEl) && kEl.GetString() is string k ? k : "interactable";
+                AddLandmark(id, name, kind, posEl[0].GetDouble(), posEl[1].GetDouble());
+            }
+        }
+
+        if (area.Json.TryGetProperty("continuous", out JsonElement contForTrig)
+            && contForTrig.TryGetProperty("triggers", out JsonElement trigEl)
+            && trigEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement trig in trigEl.EnumerateArray())
+            {
+                if (!trig.TryGetProperty("pos", out JsonElement posEl) || posEl.ValueKind != JsonValueKind.Array || posEl.GetArrayLength() < 2)
+                {
+                    continue;
+                }
+
+                string id = trig.TryGetProperty("id", out JsonElement idEl) && idEl.GetString() is string s ? s : $"trig_{landmarks.Count}";
+                string name = trig.TryGetProperty("name", out JsonElement nameEl) && nameEl.GetString() is string n ? n : id;
+                string kind = trig.TryGetProperty("kind", out JsonElement kEl) && kEl.GetString() is string k ? k : "portal";
+                if (kind is "portal" or "exit" or "door" or "landmark")
+                {
+                    AddLandmark(id, name, kind, posEl[0].GetDouble(), posEl[1].GetDouble());
+                }
+            }
+        }
+
+        JsonArray actors = [];
+        foreach (JsonNode node in mapActors)
+        {
+            if (node is not JsonObject obj)
+            {
+                continue;
+            }
+
+            double ax = obj["worldX"]?.GetValue<double>() ?? obj["x"]?.GetValue<double>() ?? 0.0;
+            double ay = obj["worldY"]?.GetValue<double>() ?? obj["y"]?.GetValue<double>() ?? 0.0;
+            actors.Add((JsonNode)new JsonObject
+            {
+                ["id"] = obj["id"]?.DeepClone(),
+                ["name"] = obj["name"]?.DeepClone(),
+                ["x"] = Math.Round(ax, 2),
+                ["y"] = Math.Round(ay, 2),
+                ["disposition"] = obj["disposition"]?.DeepClone(),
+                ["hostile"] = obj["hostile"]?.DeepClone(),
+                ["talkable"] = obj["talkable"]?.DeepClone(),
+            });
+        }
+
+        JsonObject? terrainJson = null;
+        if (terrain is not null)
+        {
+            JsonObject palette = new() { ["~"] = "#1c4a70" };
+            for (int i = 0; i < Math.Min(terrain.Grounds.Count, 10); i++)
+            {
+                TerrainGround g = terrain.Grounds[i];
+                palette[i.ToString(System.Globalization.CultureInfo.InvariantCulture)] = $"#{g.Red:x2}{g.Green:x2}{g.Blue:x2}";
+            }
+
+            static JsonArray SampleGrid(AreaTerrain t, double? waterLvl, double originX, double originY, double spanX, double spanY, int size)
+            {
+                JsonArray rows = [];
+                for (int gy = 0; gy < size; gy++)
+                {
+                    char[] row = new char[size];
+                    double wy = originY + (((gy + 0.5) / size) * spanY);
+                    for (int gx = 0; gx < size; gx++)
+                    {
+                        double wx = originX + (((gx + 0.5) / size) * spanX);
+                        if (wx < 0 || wy < 0 || wx > t.Width || wy > t.Height)
+                        {
+                            row[gx] = ' ';
+                            continue;
+                        }
+
+                        double mx = wx * t.CellSize;
+                        double mz = wy * t.CellSize;
+                        if (waterLvl is double wl && (t.HeightAt(mx, mz) / t.CellSize) <= wl)
+                        {
+                            row[gx] = '~';
+                            continue;
+                        }
+
+                        int idx = Math.Clamp(t.GroundIndexAt(mx, mz), 0, 9);
+                        row[gx] = (char)('0' + idx);
+                    }
+
+                    rows.Add((JsonNode)new string(row));
+                }
+
+                return rows;
+            }
+
+            terrainJson = new JsonObject
+            {
+                ["gridSize"] = 25,
+                ["rows"] = SampleGrid(terrain, waterLevel, pose.X - RadarRadius, pose.Y - RadarRadius, RadarRadius * 2.0, RadarRadius * 2.0, 25),
+                ["overviewSize"] = 32,
+                ["overviewRows"] = SampleGrid(terrain, waterLevel, 0.0, 0.0, terrain.Width, terrain.Height, 32),
+                ["palette"] = palette,
+            };
+        }
+
+        return new JsonObject
+        {
+            ["area"] = area.QualifiedId,
+            ["name"] = area.Name,
+            ["radius"] = RadarRadius,
+            ["party"] = new JsonObject
+            {
+                ["x"] = Math.Round(pose.X, 2),
+                ["y"] = Math.Round(pose.Y, 2),
+                ["z"] = Math.Round(pose.Z, 2),
+                ["yaw"] = Math.Round(pose.Yaw, 1),
+            },
+            ["bounds"] = new JsonObject
+            {
+                ["minX"] = Math.Round(minX, 2),
+                ["minY"] = Math.Round(minY, 2),
+                ["maxX"] = Math.Round(maxX, 2),
+                ["maxY"] = Math.Round(maxY, 2),
+            },
+            ["landmarks"] = landmarks,
+            ["actors"] = actors,
+            ["terrain"] = terrainJson,
         };
     }
 

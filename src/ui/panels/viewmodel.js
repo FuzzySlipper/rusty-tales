@@ -23,28 +23,76 @@ export function createViewmodel(viewSurface) {
   let currentVm = null;
   let rafId = 0;
 
-  const paintSheet = (el, pic, frameIndex) => {
+  const surfaceHeightPx = () => {
+    const h = viewSurface.clientHeight || layer.clientHeight || viewSurface.getBoundingClientRect?.().height || 0;
+    return Number.isFinite(h) && h > 0 ? h : 0;
+  };
+
+  const paintSheet = (el, pic, frameIndex, explicitHeightPx = 0) => {
     if (!pic || !pic.url) {
       el.hidden = true;
-      return;
+      return null;
     }
 
     el.hidden = false;
     el.style.imageRendering = pic.sampling === 'linear' ? 'auto' : 'pixelated';
-    const frameW = pic.frame?.[0] ?? pic.width;
-    const frameH = pic.frame?.[1] ?? pic.height;
-    const cols = Math.max(1, Math.floor(pic.width / Math.max(1, frameW)));
-    const rows = Math.max(1, Math.floor(pic.height / Math.max(1, frameH)));
+    const frameW = Math.max(1, pic.frame?.[0] ?? pic.width ?? 1);
+    const frameH = Math.max(1, pic.frame?.[1] ?? pic.height ?? 1);
+    const cols = Math.max(1, Math.floor((pic.width || frameW) / frameW));
+    const rows = Math.max(1, Math.floor((pic.height || frameH) / frameH));
     const idx = Math.max(0, frameIndex | 0);
     const col = idx % cols;
     const row = Math.floor(idx / cols) % rows;
     el.style.aspectRatio = `${frameW} / ${frameH}`;
+    if (explicitHeightPx > 0) {
+      // Explicit pixel dimensions prevent Servo's flex layout from collapsing
+      // empty `width: auto; height: 100%; aspect-ratio` elements to 0px width.
+      const h = Math.max(1, Math.round(explicitHeightPx));
+      const w = Math.max(1, Math.round(explicitHeightPx * (frameW / frameH)));
+      el.style.width = `${w}px`;
+      el.style.height = `${h}px`;
+    } else {
+      el.style.width = '';
+      el.style.height = '';
+    }
     el.style.backgroundImage = `url("${pic.url}")`;
     el.style.backgroundSize = `${cols * 100}% ${rows * 100}%`;
     const posX = cols > 1 ? (col / (cols - 1)) * 100 : 0;
     const posY = rows > 1 ? (row / (rows - 1)) * 100 : 0;
     el.style.backgroundPosition = `${posX}% ${posY}%`;
+    return explicitHeightPx > 0
+      ? { w: Math.max(1, Math.round(explicitHeightPx * (frameW / frameH))), h: Math.max(1, Math.round(explicitHeightPx)) }
+      : null;
   };
+
+  const paintCurrent = (vm, now) => {
+    const scale = Number(vm.scale ?? 1);
+    const surfH = surfaceHeightPx();
+    const rigH = surfH > 0 ? surfH * 0.44 * scale : 0;
+    const spriteSize = paintSheet(sprite, vm.sheet, frameFor(vm, now), rigH);
+    if (spriteSize) {
+      rig.style.width = `${spriteSize.w}px`;
+      rig.style.height = `${spriteSize.h}px`;
+    } else {
+      rig.style.width = '';
+      rig.style.height = '';
+    }
+    const showFlash = Boolean(vm.muzzleFlash) && (vm.phase === 'effect' || vm.clip === 'fire');
+    if (showFlash) {
+      paintSheet(flash, vm.muzzleFlash, 0, rigH > 0 ? rigH * 0.55 : 0);
+    } else {
+      flash.hidden = true;
+    }
+  };
+
+  const resizeObserver = typeof ResizeObserver === 'function'
+    ? new ResizeObserver(() => {
+      if (currentVm) {
+        paintCurrent(currentVm, performance.now());
+      }
+    })
+    : null;
+  resizeObserver?.observe(viewSurface);
 
   const frameFor = (vm, now) => {
     const anims = vm.sheet?.animations;
@@ -72,13 +120,7 @@ export function createViewmodel(viewSurface) {
 
   const tick = (now) => {
     if (currentVm) {
-      paintSheet(sprite, currentVm.sheet, frameFor(currentVm, now));
-      const showFlash = Boolean(currentVm.muzzleFlash) && (currentVm.phase === 'effect' || currentVm.clip === 'fire');
-      if (showFlash) {
-        paintSheet(flash, currentVm.muzzleFlash, 0);
-      } else {
-        flash.hidden = true;
-      }
+      paintCurrent(currentVm, now);
       rafId = window.requestAnimationFrame(tick);
     } else {
       rafId = 0;
@@ -145,13 +187,7 @@ export function createViewmodel(viewSurface) {
     rig.style.setProperty('--gb-vm-offset-y', `${offsetY}%`);
     rig.classList.toggle('is-moving', Boolean(vm.moving) && bob > 0);
 
-    paintSheet(sprite, vm.sheet, frameFor(vm, performance.now()));
-    const showFlash = Boolean(vm.muzzleFlash) && (vm.phase === 'effect' || vm.clip === 'fire');
-    if (showFlash) {
-      paintSheet(flash, vm.muzzleFlash, 0);
-    } else {
-      flash.hidden = true;
-    }
+    paintCurrent(vm, performance.now());
 
     if (!rafId) {
       rafId = window.requestAnimationFrame(tick);
@@ -159,6 +195,7 @@ export function createViewmodel(viewSurface) {
   };
 
   const dispose = () => {
+    resizeObserver?.disconnect();
     if (rafId) {
       window.cancelAnimationFrame(rafId);
       rafId = 0;

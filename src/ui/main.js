@@ -9,7 +9,7 @@
  * shape (layout.js); each panel module renders its own part of the projection.
  * The Engine draws the world in the view panel, which the frame leaves clear.
  */
-import { element } from './dom.js';
+import { element, button } from './dom.js';
 import { BASE_LOOK, skinLook } from './look.js';
 import { paintInlineSvg } from './svgPaint.js';
 import { applyLayout, arrangementFor } from './layout.js';
@@ -151,7 +151,7 @@ export function mountProductUi(root, context) {
   const hotbar = createHotbar(send, dragDrop);
   const portraits = createPortraits(send, ui);
   const controls = createControls(send, ui);
-  const map = createMap((targetId) => controls.pickTarget(targetId));
+  const map = createMap((targetId) => controls.pickTarget(targetId), () => ui.toggle({ kind: 'map' }));
   overlay = createOverlay(send, ui, dragDrop);
   const spellbook = createSpellbook(send, ui, dragDrop);
   const inventory = createInventory(send, context?.viewport, dragDrop, root);
@@ -177,7 +177,50 @@ export function mountProductUi(root, context) {
   viewSurface.append(isoPickOverlay);
   viewSurface.append(fpsLockHint);
   const unsubSelection = controls.onSelectionChange(() => combatOverlay.refresh());
-  const view = element('section', { class: 'gb-panel gb-view', 'aria-label': 'View' }, viewSurface);
+  const gameOverOverlay = element('div', {
+    class: 'gb-gameover-overlay',
+    role: 'dialog',
+    'aria-label': 'Campaign Ended',
+    'data-rusty-ui-interactive': '',
+    hidden: true,
+  });
+  let gameOverKey = '';
+  const renderGameOverOverlay = (projection, screen, preset) => {
+    const show = screen === 'play' && Boolean(projection.ended) && (preset === 'fps_bar' || preset === 'full_viewport');
+    gameOverOverlay.hidden = !show;
+    if (!show) {
+      gameOverKey = '';
+      return;
+    }
+    const leader = projection.party?.[0] ?? null;
+    const tracks = leader?.tracks ?? [];
+    const hpTrack = tracks.find((t) => t.id === 'hp' || t.id === 'health' || t.id === 'hit_points') ?? tracks[0] ?? null;
+    const defeated = hpTrack ? Number(hpTrack.current ?? 0) <= 0 : false;
+    const titleText = defeated ? 'DEFEATED' : 'CAMPAIGN ENDED';
+    const lines = projection.log ?? [];
+    const detail = [...lines].reverse().find((line) => typeof line === 'string' && line.trim().length > 0) ?? '';
+    const firstSlot = Array.isArray(projection.slots) && projection.slots.length > 0 ? projection.slots[0] : null;
+    const nextKey = JSON.stringify([titleText, detail, firstSlot]);
+    if (nextKey === gameOverKey) {
+      return;
+    }
+    gameOverKey = nextKey;
+    const actions = [
+      button('Return to Title', () => send({ action: 'quit' }), { class: 'gb-btn-primary' }),
+      ...(firstSlot ? [button(`Load "${firstSlot}"`, () => send({ action: 'load', slot: firstSlot }))] : []),
+      button('Menu / Save & Load', () => ui.toggle({ kind: 'menu' })),
+    ];
+    gameOverOverlay.replaceChildren(
+      element(
+        'div',
+        { class: 'gb-gameover-card' },
+        element('h2', { class: 'gb-gameover-title' }, titleText),
+        ...(detail ? [element('p', { class: 'gb-gameover-detail' }, detail)] : []),
+        element('div', { class: 'gb-gameover-actions' }, ...actions),
+      ),
+    );
+  };
+  const view = element('section', { class: 'gb-panel gb-view', 'aria-label': 'View' }, viewSurface, gameOverOverlay);
   const fxPreviewBadge = element('div', { class: 'gb-fx-preview-badge' });
   const fxPreviewFrame = element('section', { class: 'gb-fx-preview', 'aria-label': 'FX Preview Stage' }, fxPreviewBadge);
   const besideLogDock = element('aside', {
@@ -389,15 +432,23 @@ export function mountProductUi(root, context) {
 
   let shownScreen = null;
   let cursorMode = 'unlocked';
+  const applyCursorMode = (mode) => {
+    if (mode === cursorMode) {
+      return;
+    }
+    cursorMode = mode;
+    try {
+      context?.ui?.setCursorMode?.(cursorMode);
+    } catch {
+      // Ignore host cursor-mode mismatches so clicks and rendering never break.
+    }
+  };
   const render = (projection) => {
     lastView = projection;
     // A campaign may keep the cursor inside the window; the title and an unset campaign leave it free.
-    // Don't clobber an active FPS pointer lock.
-    const wantedCursor = fpsMouseLocked ? 'locked' : (projection.cursorMode ?? 'unlocked');
-    if (wantedCursor !== cursorMode) {
-      cursorMode = wantedCursor;
-      context?.ui?.setCursorMode?.(cursorMode);
-    }
+    // Don't clobber an active FPS pointer lock. Engine expects 'pointer-lock', 'unlocked', or 'confined'.
+    const wantedCursor = fpsMouseLocked ? 'pointer-lock' : (projection.cursorMode ?? 'unlocked');
+    applyCursorMode(wantedCursor);
 
     videoSkip.hidden = !projection.video?.active;
     workbench.render(projection);
@@ -465,13 +516,14 @@ export function mountProductUi(root, context) {
       controls.render(projection);
       combatOverlay.render(projection);
       viewmodel.render(projection);
+      renderGameOverOverlay(projection, screen, preset);
       if (typeof projection.packs?.open === 'number' && open?.kind === 'spellbook') {
         open = null;
       }
       overlay.render(projection, open?.kind === 'spellbook' ? null : open);
       spellbook.render(projection, open);
       syncOverlayPause();
-      if (open !== null || overlay.hasModulePanel() || projection.inventory?.open) {
+      if (open !== null || overlay.hasModulePanel() || projection.inventory?.open || projection.ended) {
         releasePointerLock();
       }
       syncPointerLockUi();
@@ -488,6 +540,8 @@ export function mountProductUi(root, context) {
     }
 
     isoPickOverlay.style.display = 'none';
+    gameOverOverlay.hidden = true;
+    gameOverKey = '';
     const sheetState = shownScreen === screen
       ? {
         scrollTop: sheet.scrollTop,
@@ -631,10 +685,7 @@ export function mountProductUi(root, context) {
       return;
     }
     fpsMouseLocked = true;
-    if (cursorMode !== 'locked') {
-      cursorMode = 'locked';
-      context?.ui?.setCursorMode?.('locked');
-    }
+    applyCursorMode('pointer-lock');
     if (document.pointerLockElement !== viewSurface && typeof viewSurface.requestPointerLock === 'function') {
       try {
         const res = viewSurface.requestPointerLock();
@@ -668,11 +719,7 @@ export function mountProductUi(root, context) {
       }
     }
     if (wasLocked) {
-      const wanted = lastView?.cursorMode ?? 'unlocked';
-      if (cursorMode !== wanted) {
-        cursorMode = wanted;
-        context?.ui?.setCursorMode?.(cursorMode);
-      }
+      applyCursorMode(lastView?.cursorMode ?? 'unlocked');
     }
     syncPointerLockUi();
   };
@@ -680,11 +727,7 @@ export function mountProductUi(root, context) {
   const onPointerLockChange = () => {
     const locked = document.pointerLockElement === viewSurface;
     fpsMouseLocked = locked;
-    const wanted = locked ? 'locked' : (lastView?.cursorMode ?? 'unlocked');
-    if (cursorMode !== wanted) {
-      cursorMode = wanted;
-      context?.ui?.setCursorMode?.(cursorMode);
-    }
+    applyCursorMode(locked ? 'pointer-lock' : (lastView?.cursorMode ?? 'unlocked'));
     syncPointerLockUi();
   };
 
@@ -830,6 +873,11 @@ export function mountProductUi(root, context) {
       }
     }
     if (ev.ctrlKey) {
+      return;
+    }
+    if (ev.code === 'KeyM' && lastView?.screen === 'play' && !isFpsControls() && !ev.ctrlKey && lastView?.continuousMap && !(ev.target && /^(INPUT|TEXTAREA|SELECT)$/i.test(ev.target.tagName ?? ''))) {
+      ev.preventDefault();
+      ui.toggle({ kind: 'map' });
       return;
     }
     if (isContinuousRealTime() && !isFpsControls() && continuousKeyMap[ev.code]) {

@@ -131,7 +131,18 @@ public sealed class EnvironmentalFx : IDisposable
     {
         for (int index = _retiredResources.Count - 1; index >= 0; index--)
         {
-            _retiredResources[index].Dispose();
+            if (_retiredResources[index] is SpritePlayback)
+            {
+                _retiredResources[index].Dispose();
+            }
+        }
+
+        for (int index = _retiredResources.Count - 1; index >= 0; index--)
+        {
+            if (_retiredResources[index] is not SpritePlayback)
+            {
+                _retiredResources[index].Dispose();
+            }
         }
 
         _retiredResources.Clear();

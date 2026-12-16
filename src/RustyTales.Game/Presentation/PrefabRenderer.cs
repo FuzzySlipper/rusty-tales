@@ -169,7 +169,18 @@ public sealed class PrefabRenderer : IDisposable
     {
         for (int i = _retired.Count - 1; i >= 0; i--)
         {
-            _retired[i].Dispose();
+            if (_retired[i] is SpritePlayback)
+            {
+                _retired[i].Dispose();
+            }
+        }
+
+        for (int i = _retired.Count - 1; i >= 0; i--)
+        {
+            if (_retired[i] is not SpritePlayback)
+            {
+                _retired[i].Dispose();
+            }
         }
 
         _retired.Clear();
@@ -341,25 +352,59 @@ public sealed class PrefabRenderer : IDisposable
                 "blend" => MaterialAlphaMode.Blend,
                 _ => MaterialAlphaMode.Opaque,
             };
+            bool foliageLighting = spec.TryGetProperty("foliage_lighting", out JsonElement flEl) && flEl.GetBoolean();
+            bool doubleSided = spec.TryGetProperty("double_sided", out JsonElement dsEl) ? dsEl.GetBoolean() : foliageLighting;
+            float ambientLift = spec.TryGetProperty("ambient_lift", out JsonElement alEl)
+                ? Math.Clamp((float)alEl.GetDouble(), 0f, 1f)
+                : (foliageLighting ? 0.28f : 0f);
+            float windBend = spec.TryGetProperty("wind_bend", out JsonElement wbEl) ? Math.Max(0f, (float)wbEl.GetDouble()) : 0f;
+            float windFlutter = spec.TryGetProperty("wind_flutter", out JsonElement wfEl) ? Math.Max(0f, (float)wfEl.GetDouble()) : 0f;
 
             Color factor = new(rgb.X * prefabTint.R, rgb.Y * prefabTint.G, rgb.Z * prefabTint.B, prefabTint.A);
             Color baseColor = texture.Value != 0 ? new Color(1f, 1f, 1f, 1f) : factor;
             Color matTint = texture.Value != 0 ? factor : new Color(1f, 1f, 1f, 1f);
-            float emissionIntensity = glow == Vector3.Zero ? 0f : 1f;
 
-            Material mat = _engine.Graphics.CreateMaterial(new MaterialRequest(
+            // Albedo-modulated ambient lift uses the base texture as EmissionMap so shaded foliage undersides
+            // retain crisp VGA leaf stippling instead of crushing to black or washing out with flat glow.
+            Vector3 emissionColor = glow;
+            float emissionIntensity = glow == Vector3.Zero ? 0f : 1f;
+            RenderResourceReference emissionMap = default;
+            if (ambientLift > 0f)
+            {
+                Vector3 liftColor = new(factor.R, factor.G, factor.B);
+                if (glow == Vector3.Zero)
+                {
+                    emissionColor = liftColor;
+                    emissionIntensity = ambientLift;
+                    emissionMap = texture;
+                }
+                else
+                {
+                    emissionColor = glow + (liftColor * ambientLift);
+                    emissionIntensity = 1f;
+                }
+            }
+
+            MaterialRequest request = new MaterialRequest(
                 baseColor,
                 texture,
                 roughness,
                 matTint,
-                glow,
+                emissionColor,
                 emissionIntensity,
-                false,
+                doubleSided,
                 alphaMode,
                 alphaCutoff,
                 metalness,
                 normalMap,
-                normalScale));
+                normalScale) with
+            {
+                EmissionMap = emissionMap,
+                WindBend = windBend,
+                WindFlutter = windFlutter,
+            };
+
+            Material mat = _engine.Graphics.CreateMaterial(request);
             handles.Add(mat);
             return (mat, normalMap.Value != 0);
         };

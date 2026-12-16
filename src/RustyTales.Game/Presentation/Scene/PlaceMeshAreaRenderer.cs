@@ -192,12 +192,19 @@ public sealed class PlaceMeshOverlay : IDisposable
 
         Vector3 emissionColor = Vector3.Zero;
         float emissionIntensity = 0f;
+        RenderResourceReference emissionMap = default;
         if (def.Emissive)
         {
             emissionColor = !string.IsNullOrEmpty(def.EmissiveColor) && AreaMaterials.TryParseHexColor(def.EmissiveColor, out Vector3 parsedEm)
                 ? parsedEm
                 : Vector3.One;
             emissionIntensity = def.EmissiveIntensity > 0f ? def.EmissiveIntensity : 1f;
+        }
+        else if (def.AmbientLift > 0f)
+        {
+            emissionColor = new Vector3(baseColor.R, baseColor.G, baseColor.B);
+            emissionIntensity = def.AmbientLift;
+            emissionMap = texture is null ? default : new RenderResourceReference(texture);
         }
 
         MaterialAlphaMode alphaMode = def.AlphaMode.ToLowerInvariant() switch
@@ -216,7 +223,10 @@ public sealed class PlaceMeshOverlay : IDisposable
             emissionIntensity,
             def.DoubleSided,
             alphaMode,
-            Math.Clamp(def.AlphaCutoff, 0f, 1f)));
+            Math.Clamp(def.AlphaCutoff, 0f, 1f)) with
+        {
+            EmissionMap = emissionMap,
+        });
     }
 
     private DrawnPart BuildPart(CompiledPlaceMeshPart part, double offsetFactor, bool hidden, int? materialOverride)

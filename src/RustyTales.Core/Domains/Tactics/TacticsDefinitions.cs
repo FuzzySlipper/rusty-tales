@@ -342,6 +342,53 @@ public sealed class TacticsArea
 
     public BodyPlacement? Placement(string id) => Placements.FirstOrDefault(placement => placement.Id == id);
 
+    /// <summary>
+    /// Computes the party-relative disposition (<c>"friendly"</c>, <c>"neutral"</c>, or <c>"hostile"</c>)
+    /// for a tactical body of <paramref name="faction"/>, respecting <see cref="Factions"/> allies/hostilities
+    /// and runtime provocation.
+    /// </summary>
+    public string DispositionRelativeToParty(string faction, bool provoked, TacticsState? state)
+    {
+        string partyFaction = Party?.Faction ?? "party";
+        if (string.Equals(faction, partyFaction, StringComparison.Ordinal))
+        {
+            return "friendly";
+        }
+
+        if (provoked)
+        {
+            return "hostile";
+        }
+
+        if (state is not null
+            && state.ProvokedFactions.TryGetValue(Area.QualifiedId, out SortedSet<string>? provokedPairs)
+            && (provokedPairs.Contains($"{partyFaction}->{faction}") || provokedPairs.Contains($"{faction}->{partyFaction}")))
+        {
+            return "hostile";
+        }
+
+        if (Factions.Count > 0)
+        {
+            bool partyHates = Factions.TryGetValue(partyFaction, out FactionRule? partyRule) && partyRule.HostileTo.Contains(faction);
+            bool otherHates = Factions.TryGetValue(faction, out FactionRule? otherRule) && otherRule.HostileTo.Contains(partyFaction);
+            if (partyHates || otherHates)
+            {
+                return "hostile";
+            }
+
+            bool partyAllies = partyRule is not null && partyRule.Allies.Contains(faction);
+            bool otherAllies = otherRule is not null && otherRule.Allies.Contains(partyFaction);
+            if (partyAllies || otherAllies)
+            {
+                return "friendly";
+            }
+
+            return "neutral";
+        }
+
+        return string.Equals(faction, "neutral", StringComparison.Ordinal) ? "neutral" : "hostile";
+    }
+
     /// <summary>Resolves either an authored placement or a deterministically spawned placement for <paramref name="bodyId"/>.</summary>
     public BodyPlacement? ResolvePlacement(string bodyId, TacticsState? state)
     {

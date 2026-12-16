@@ -41,6 +41,9 @@ public sealed class RestDomain : ITalesDomain
                 new("on_flee", new ReferenceKind("event"), false, "Optional event chained after fleeing the ambush."),
             ]), false, "Optional camp ambush encounter (works on both immediate and timed rest). When triggered, rest stops without recovery and combat begins."),
             new("prepare", new BooleanKind(), false, "If true, characters also prepare their memorised spells again (for classes with prepares_spells). Without it, prepared spells already cast stay spent."),
+            new("require_safe", new BooleanKind(), false, "If true (or when safe_radius is given), refuses rest when any hostile tactical body in the area is actively pursuing the party or within safe_radius world units / grid steps."),
+            new("safe_radius", new NumberKind(), false, "Hostile tactical proximity threshold (> 0) for safe-rest refusal (default 24 in continuous areas, 8 steps on grids). Giving safe_radius enables safe-rest checking."),
+            new("unsafe_text", new TextKind(), false, "Optional refusal message when enemies are nearby (default \"You cannot rest while enemies are nearby!\")."),
             EventTypes.Next,
         ],
         """{ "type": "event", "id": "camp", "kind": "rest", "text": "You rest and pray.", "tracks": ["classic:spells_1"], "resting": "classic:natural", "periods": 1 }""");
@@ -120,6 +123,11 @@ public sealed class RestDomain : ITalesDomain
             if (definition.Json.TryGetProperty("prepare", out JsonElement prepare) && prepare.GetBoolean() && !rules.Domains.Domains.Any(registered => registered is SpellsDomain))
             {
                 Error(definition, "event.rest", "$.prepare", "Preparing spells is the spells domain's, and this module set leaves it out; leave prepare out.");
+            }
+
+            if (definition.Json.TryGetProperty("safe_radius", out JsonElement safeRadiusEl) && safeRadiusEl.GetDouble() <= 0)
+            {
+                Error(definition, "event.rest", "$.safe_radius", "safe_radius must be greater than 0.");
             }
 
             if (definition.Json.TryGetProperty("ambush", out JsonElement ambush))

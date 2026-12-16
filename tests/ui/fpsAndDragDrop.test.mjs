@@ -283,7 +283,8 @@ test('#11732 FPS pointer lock sets data-rusty-ui-interactive and coalesces mouse
   // First click acquires pointer lock and desktop cursor lock without firing yet.
   viewSurface.dispatchEvent({ type: 'mousedown', button: 0 });
   assert.equal(doc.pointerLockElement, viewSurface);
-  assert.ok(cursorModes.includes('locked'));
+  assert.ok(cursorModes.includes('pointer-lock'));
+  assert.ok(!cursorModes.includes('locked'));
   assert.equal(commands.filter((c) => c.command === 'act shoot_pistol').length, 0);
 
   // Multiple mousemove events in one frame coalesce into ONE turn + ONE pitch command!
@@ -760,6 +761,134 @@ test('#11752-#11755 right_stack status_bottom, unified center HUD bar with full-
   const sideEl = root.querySelector('.gb-side');
   assert.equal(centerHud.hidden, true);
   assert.equal(portraitsEl.parentNode, sideEl, 'portraits return to .gb-side in classic layout');
+
+  ui.dispose();
+});
+
+test('#11780 Servo viewmodel computes explicit pixel width/height and fps_bar renders Game Over overlay when ended', async () => {
+  const { root } = createDomShim();
+  const { mountProductUi } = await import('../../src/ui/main.js');
+  const sent = [];
+  let publish;
+  const ui = mountProductUi(root, {
+    intents: { claim: (_intent, payload) => sent.push(payload.data) },
+    projection: { subscribe: (fn) => { publish = fn; return () => {}; } },
+    ui: { setCursorMode: () => {}, setScale: () => {} },
+  });
+
+  const vmPayload = {
+    value: {
+      screen: 'play',
+      skin: { layoutPreset: 'fps_bar' },
+      position: { name: 'E1M1 Hangar', x: 1, y: 1, facing: 'north', continuous: true },
+      clock: { mode: 'real_time', paused: false },
+      camera: { controls: 'fps', primaryAction: 'shoot_pistol', hotbarItems: [] },
+      viewmodel: {
+        itemId: 'doom:pistol',
+        itemName: 'Pistol',
+        scale: 1,
+        clip: 'idle',
+        phase: 'idle',
+        sheet: { url: '/img/pistol.png', width: 960, height: 168, frame: [320, 168], sampling: 'nearest' },
+      },
+      party: [{ name: 'Marine', tracks: [{ id: 'hp', name: 'Health', current: 100, max: 100, vital: true }] }],
+    },
+  };
+  publish(vmPayload);
+  const viewSurface = root.querySelector('.gb-view-surface');
+  viewSurface.clientHeight = 1000;
+  publish(vmPayload);
+
+  const sprite = root.querySelector('.gb-viewmodel-sprite');
+  const rig = root.querySelector('.gb-viewmodel-rig');
+  assert.equal(sprite.hidden, false);
+  assert.equal(sprite.style.height, '440px');
+  assert.equal(sprite.style.width, '838px');
+  assert.equal(rig.style.width, '838px');
+  assert.equal(rig.style.height, '440px');
+
+  const gameOver = root.querySelector('.gb-gameover-overlay');
+  assert.equal(gameOver.hidden, true);
+
+  publish({
+    value: {
+      screen: 'play',
+      ended: true,
+      skin: { layoutPreset: 'fps_bar' },
+      position: { name: 'E1M1 Hangar', x: 1, y: 1, facing: 'north', continuous: true },
+      clock: { mode: 'real_time', paused: false },
+      camera: { controls: 'fps', primaryAction: 'shoot_pistol', hotbarItems: [] },
+      log: ['You were gunned down by a Former Human.'],
+      slots: ['quicksave'],
+      party: [{ name: 'Marine', tracks: [{ id: 'hp', name: 'Health', current: 0, max: 100, vital: true }] }],
+    },
+  });
+
+  assert.equal(gameOver.hidden, false);
+  assert.equal(gameOver.querySelector('.gb-gameover-title')?.textContent, 'DEFEATED');
+  const goButtons = gameOver.querySelectorAll('button').map((b) => b.textContent);
+  assert.ok(goButtons.includes('Return to Title'));
+  assert.ok(goButtons.includes('Load "quicksave"'));
+
+  ui.dispose();
+});
+
+test('#11779 Continuous-3D radar minimap renders party arrow, landmarks, actors, terrain contour, and Map drawer', async () => {
+  const { root, win } = createDomShim();
+  const { mountProductUi } = await import('../../src/ui/main.js');
+  let publish;
+  const ui = mountProductUi(root, {
+    intents: { claim: () => {} },
+    projection: { subscribe: (fn) => { publish = fn; return () => {}; } },
+    ui: { setCursorMode: () => {}, setScale: () => {} },
+  });
+
+  publish({
+    value: {
+      screen: 'play',
+      skin: { layoutPreset: 'classic' },
+      position: { name: 'Emerald Isle', x: 20, y: 20, facing: 'north', continuous: true },
+      map: '',
+      continuousMap: {
+        area: 'enroth:emerald_isle',
+        name: 'Emerald Isle',
+        radius: 45,
+        party: { x: 20, y: 20, z: 2, yaw: 90 },
+        bounds: { minX: 0, minY: 0, maxX: 64, maxY: 64 },
+        landmarks: [
+          { id: 'tavern_door', name: 'Emerald Inn', kind: 'door', x: 25, y: 18 },
+          { id: 'dock_exit', name: 'Harbor Pier', kind: 'portal', x: 10, y: 30 },
+        ],
+        actors: [
+          { id: 'guard_1', name: 'Town Guard', x: 22, y: 19, disposition: 'friendly', hostile: false, talkable: true },
+          { id: 'dragonfly_1', name: 'Dragonfly', x: 32, y: 24, disposition: 'hostile', hostile: true, talkable: false },
+        ],
+        terrain: {
+          gridSize: 3,
+          rows: ['~~~', '~00', '~01'],
+          overviewSize: 3,
+          overviewRows: ['~~~', '~00', '~01'],
+          palette: { '~': '#1c4a70', '0': '#3c8040', '1': '#8c7a50' },
+        },
+      },
+      party: [{ name: 'Roderick', tracks: [{ id: 'hp', name: 'HP', current: 30, max: 30, vital: true }] }],
+    },
+  });
+
+  const svg = root.querySelector('.gb-map-svg');
+  assert.ok(svg.querySelector('.gb-radar-party'), 'renders rotating party arrow');
+  assert.equal(svg.querySelectorAll('.gb-radar-landmark').length, 2, 'renders nearby landmarks');
+  assert.ok(svg.querySelector('.gb-radar-actor-friendly'), 'renders friendly actor dot');
+  assert.ok(svg.querySelector('.gb-radar-actor-hostile'), 'renders hostile actor dot');
+  assert.ok(svg.querySelector('.gb-radar-water'), 'renders terrain water contour cells');
+  assert.ok(svg.querySelector('.gb-radar-terrain'), 'renders terrain ground contour cells');
+
+  // Pressing M outside FPS mode opens the expanded continuous-3D Map drawer!
+  win.dispatch('keydown', { code: 'KeyM', preventDefault() {} });
+  const drawerSvg = root.querySelector('.gb-map-drawer-svg');
+  assert.ok(drawerSvg, 'Map drawer opens on M with overview SVG');
+  assert.ok(drawerSvg.querySelector('.gb-radar-party'));
+  assert.equal(drawerSvg.querySelectorAll('.gb-radar-landmark').length, 2);
 
   ui.dispose();
 });

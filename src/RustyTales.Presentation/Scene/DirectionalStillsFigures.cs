@@ -251,14 +251,15 @@ public sealed class DirectionalStillsFigure : IFigure
 
     public void Retire(List<IDisposable> retired)
     {
-        if (_playback is not null)
-        {
-            retired.Add(_playback);
-        }
-
+        // Creation order: appearance before playback, so reverse-order release tears down playbacks before appearances.
         if (_appearance is not null)
         {
             retired.Add(_appearance);
+        }
+
+        if (_playback is not null)
+        {
+            retired.Add(_playback);
         }
     }
 

@@ -582,9 +582,21 @@ public sealed class TacticalFigures : IDisposable
     /// <summary>Disposes what retired figures and finished FX held, after the publish that stopped showing them.</summary>
     public void ReleaseRetired()
     {
+        // SpritePlaybacks reference Appearances and must be disposed first regardless of retirement order.
         for (int i = _retired.Count - 1; i >= 0; i--)
         {
-            _retired[i].Dispose();
+            if (_retired[i] is SpritePlayback)
+            {
+                _retired[i].Dispose();
+            }
+        }
+
+        for (int i = _retired.Count - 1; i >= 0; i--)
+        {
+            if (_retired[i] is not SpritePlayback)
+            {
+                _retired[i].Dispose();
+            }
         }
 
         _retired.Clear();

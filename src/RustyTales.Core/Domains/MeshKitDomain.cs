@@ -34,6 +34,11 @@ public sealed class MeshKitDomain : ITalesDomain
         new("glow", new TextKind(), false, "Optional emissive color as #rgb or #rrggbb. Defaults to none."),
         new("alpha_mode", new EnumKind(AreaMeshKit.AlphaModes), false, "Alpha blending mode: \"opaque\" (default), \"mask\" or \"blend\"."),
         new("alpha_cutoff", new NumberKind(), false, "Alpha mask threshold in [0, 1] when alpha_mode is \"mask\". Defaults to 0.5."),
+        new("double_sided", new BooleanKind(), false, "Whether both faces of each triangle render (defaults to false, or true when foliage_lighting is enabled)."),
+        new("foliage_lighting", new BooleanKind(), false, "Enables two-sided foliage card shading (defaults double_sided to true and ambient_lift to 0.28) so crossed alpha-masked leaves keep crisp albedo stippling on shaded sides."),
+        new("ambient_lift", new NumberKind(), false, "Albedo-modulated sky/bounce ambient lift in [0, 1] (applied through the material's base texture as an emission map so shaded undersides never crush to black or wash out)."),
+        new("wind_bend", new NumberKind(), false, "Optional wind sway amplitude per metre of height above origin (>= 0; defaults to 0)."),
+        new("wind_flutter", new NumberKind(), false, "Optional leaf/tip wind flutter amplitude in metres (>= 0; defaults to 0)."),
     ]);
 
     public static ObjectKind PieceLightFieldKind { get; } = new(

@@ -179,7 +179,18 @@ public sealed class SocketAttachments : IDisposable
     {
         for (int index = _retired.Count - 1; index >= 0; index--)
         {
-            _retired[index].Dispose();
+            if (_retired[index] is SpritePlayback)
+            {
+                _retired[index].Dispose();
+            }
+        }
+
+        for (int index = _retired.Count - 1; index >= 0; index--)
+        {
+            if (_retired[index] is not SpritePlayback)
+            {
+                _retired[index].Dispose();
+            }
         }
 
         _retired.Clear();

@@ -30,7 +30,12 @@ public sealed record MeshKitMaterial(
     float Metalness,
     string Glow,
     string AlphaMode,
-    float AlphaCutoff);
+    float AlphaCutoff,
+    bool DoubleSided = false,
+    bool FoliageLighting = false,
+    float AmbientLift = 0f,
+    float WindBend = 0f,
+    float WindFlutter = 0f);
 
 /// <summary>One point light attached in piece-local kit metres to a <see cref="MeshKitPiece"/>.</summary>
 public sealed record MeshKitPieceLight(
@@ -184,6 +189,9 @@ public sealed class AreaMeshKit
             foreach (JsonProperty entry in materialsJson.EnumerateObject())
             {
                 JsonElement m = entry.Value;
+                bool foliage = m.TryGetProperty("foliage_lighting", out JsonElement flEl) && flEl.GetBoolean();
+                bool doubleSided = m.TryGetProperty("double_sided", out JsonElement dsEl) ? dsEl.GetBoolean() : foliage;
+                float ambientLift = m.TryGetProperty("ambient_lift", out JsonElement alEl) ? Math.Clamp(alEl.GetSingle(), 0f, 1f) : (foliage ? 0.28f : 0f);
                 materials[entry.Name] = new MeshKitMaterial(
                     entry.Name,
                     Text(m, "texture"),
@@ -194,7 +202,12 @@ public sealed class AreaMeshKit
                     Float(m, "metalness", 0f),
                     Text(m, "glow") ?? "#000000",
                     Text(m, "alpha_mode") ?? "opaque",
-                    Float(m, "alpha_cutoff", 0.5f));
+                    Float(m, "alpha_cutoff", 0.5f),
+                    doubleSided,
+                    foliage,
+                    ambientLift,
+                    Math.Max(0f, Float(m, "wind_bend", 0f)),
+                    Math.Max(0f, Float(m, "wind_flutter", 0f)));
             }
         }
 

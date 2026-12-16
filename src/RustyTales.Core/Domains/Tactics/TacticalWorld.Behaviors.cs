@@ -57,8 +57,24 @@ internal sealed partial class TacticalWorld
                 (mind.Target, mind.Seen, mind.SeenMs, mind.Searched) = (after.Body, (after.X, after.Y), NowMs, false);
             }
 
-            Decide(body, behavior, mind, foes);
-            Do(body, behavior, behavior.States[mind.State], mind, foes);
+            if (CheckLeash(body, behavior, mind))
+            {
+                foes = [];
+            }
+            else
+            {
+                Decide(body, behavior, mind, foes);
+            }
+
+            if (mind.ReturningHome && behavior.States[mind.State].Do != "return_home")
+            {
+                DoReturnHome(body, behavior, behavior.States[mind.State], mind);
+            }
+            else
+            {
+                Do(body, behavior, behavior.States[mind.State], mind, foes);
+            }
+
             mind.Heard = false;
         }
     }
@@ -81,8 +97,24 @@ internal sealed partial class TacticalWorld
             (mind.Target, mind.Seen, mind.SeenMs, mind.Searched) = (after.Body, (after.X, after.Y), nowMs, false);
         }
 
-        Decide(body, behavior, mind, foes);
-        Do(body, behavior, behavior.States[mind.State], mind, foes);
+        if (CheckLeash(body, behavior, mind))
+        {
+            foes = [];
+        }
+        else
+        {
+            Decide(body, behavior, mind, foes);
+        }
+
+        if (mind.ReturningHome && behavior.States[mind.State].Do != "return_home")
+        {
+            DoReturnHome(body, behavior, behavior.States[mind.State], mind);
+        }
+        else
+        {
+            Do(body, behavior, behavior.States[mind.State], mind, foes);
+        }
+
         mind.Heard = false;
     }
 
@@ -126,6 +158,12 @@ internal sealed partial class TacticalWorld
     /// <summary>The foes <paramref name="body"/> sees or hears: bodies of another faction (not neutral) within sight and view (unobstructed) or within hearing radius (ignoring walls and facing); nearest first, then by ID.</summary>
     private List<BehaviorFoe> Look(TacticalBody body, TacticalBehavior behavior)
     {
+        if (body.Mind is BehaviorMind mind
+            && (mind.ReturningHome || (behavior.States.TryGetValue(mind.State, out BehaviorState? curState) && curState.Do == "return_home")))
+        {
+            return [];
+        }
+
         if (IsContinuous)
         {
             SpatialVec3 selfPos = WorldPosOf(body);
@@ -268,6 +306,7 @@ internal sealed partial class TacticalWorld
         {
             ["foes_seen"] = Value.Of(foes.Count),
             ["distance"] = Value.Of(distValue),
+            ["home_distance"] = Value.Of((decimal)Math.Round(HomeDistance(body), 3)),
             ["state_ms"] = Value.Of(NowMs - mind.SinceMs),
             ["since_seen_ms"] = Value.Of(mind.SeenMs is long seen ? NowMs - seen : -1),
             ["at_last_seen"] = Value.Of(mind.Seen == (body.X, body.Y) ? 1 : 0),
@@ -280,6 +319,86 @@ internal sealed partial class TacticalWorld
         }
 
         return values;
+    }
+
+    /// <summary>Horizontal distance in world units (continuous) or grid steps from <paramref name="body"/> to its spawn position.</summary>
+    internal double HomeDistance(TacticalBody body)
+    {
+        BodyPlacement placement = PlacementOf(body);
+        (int ax, int ay) = placement.At ?? (body.X, body.Y);
+        if (IsContinuous)
+        {
+            SpatialVec3 current = WorldPosOf(body);
+            double hx = placement.Pos?.X ?? (ax + 0.5);
+            double hy = placement.Pos?.Y ?? (ay + 0.5);
+            return Math.Sqrt(Math.Pow(current.X - hx, 2) + Math.Pow(current.Y - hy, 2));
+        }
+
+        return Steps(body, (ax, ay));
+    }
+
+    /// <summary>
+    /// Enforces an authored <c>leash</c> on <paramref name="behavior"/> or the current state:
+    /// when a pursuing body exceeds its leash, clears provocation/target and sends it back home.
+    /// </summary>
+    private bool CheckLeash(TacticalBody body, TacticalBehavior behavior, BehaviorMind mind)
+    {
+        BehaviorState current = behavior.States[mind.State];
+        if (current.Do is not ("chase" or "hold_range" or "search"))
+        {
+            return false;
+        }
+
+        double? leash = current.Leash ?? behavior.Leash;
+        if (leash is not double limit || HomeDistance(body) <= limit)
+        {
+            return false;
+        }
+
+        body.Provoked = false;
+        mind.Target = null;
+        mind.Seen = null;
+        mind.Searched = false;
+        mind.ReturningHome = true;
+
+        BehaviorState? returnState = behavior.States.Values.FirstOrDefault(s => s.Do == "return_home");
+        string nextState = returnState?.Name ?? behavior.Start;
+        if (nextState != mind.State)
+        {
+            string from = mind.State;
+            (mind.State, mind.SinceMs) = (nextState, NowMs);
+            _context.Emit(new BehaviorStateFact(Area.QualifiedId, body.Id, PlacementOf(body).Name, behavior.Definition.QualifiedId, from, nextState, null, null, NowMs));
+        }
+
+        return true;
+    }
+
+    private void DoReturnHome(TacticalBody body, TacticalBehavior behavior, BehaviorState state, BehaviorMind mind)
+    {
+        if (IsContinuous)
+        {
+            DoContinuousReturnHome(body, PlacementOf(body), behavior, state, mind);
+            return;
+        }
+
+        if (body.Motion is not null || Acting(body))
+        {
+            return;
+        }
+
+        BodyPlacement placement = PlacementOf(body);
+        (int X, int Y) home = placement.At ?? (body.X, body.Y);
+        if ((body.X, body.Y) == home)
+        {
+            body.Provoked = false;
+            mind.Target = null;
+            mind.Seen = null;
+            mind.Searched = false;
+            mind.ReturningHome = false;
+            return;
+        }
+
+        StepToward(body, home);
     }
 
     /// <summary>Where the body's target is: its cell while it sees it, else where it last saw a foe.</summary>
@@ -380,6 +499,9 @@ internal sealed partial class TacticalWorld
                     Face(body, goal);
                 }
 
+                break;
+            case "return_home":
+                DoReturnHome(body, behavior, state, mind);
                 break;
         }
     }

@@ -219,6 +219,22 @@ public sealed class MeshKitAreaRenderer : IAreaRenderer
             Vector3 rgb = AreaMaterials.TryParseHexColor(spec.Color, out Vector3 parsedColor) ? parsedColor : Vector3.One;
             Vector3 glow = AreaMaterials.TryParseHexColor(spec.Glow, out Vector3 parsedGlow) ? parsedGlow : Vector3.Zero;
             float emissionIntensity = glow == Vector3.Zero ? 0f : 1f;
+            RenderResourceReference emissionMap = default;
+            if (spec.AmbientLift > 0f)
+            {
+                if (glow == Vector3.Zero)
+                {
+                    glow = rgb;
+                    emissionIntensity = spec.AmbientLift;
+                    emissionMap = texture;
+                }
+                else
+                {
+                    glow += rgb * spec.AmbientLift;
+                    emissionIntensity = 1f;
+                }
+            }
+
             MaterialAlphaMode alphaMode = ParseAlphaMode(spec.AlphaMode);
             Color tint = new(rgb.X, rgb.Y, rgb.Z, 1f);
             Color baseColor = texture.Value != 0 ? new Color(1, 1, 1, 1) : tint;
@@ -230,12 +246,17 @@ public sealed class MeshKitAreaRenderer : IAreaRenderer
                 tint,
                 glow,
                 emissionIntensity,
-                false,
+                spec.DoubleSided,
                 alphaMode,
                 spec.AlphaCutoff,
                 spec.Metalness,
                 normalMap,
-                spec.NormalScale));
+                spec.NormalScale) with
+            {
+                EmissionMap = emissionMap,
+                WindBend = spec.WindBend,
+                WindFlutter = spec.WindFlutter,
+            });
         }
 
         GlbMaterialInfo fallback = key.FallbackMaterial ?? GlbMaterialInfo.Default;

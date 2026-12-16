@@ -517,6 +517,263 @@ function renderMinimapSvg(svg, ascii, mapFog, actors, pits, plates, floorItems, 
   return actorsByCell;
 }
 
+/**
+ * Renders a continuous-3D automap / radar SVG showing the party heading arrow,
+ * optional heightfield terrain contour / ground-map crop, nearby landmarks/doors/portals,
+ * and color-coded nearby actors (friendly/neutral/hostile).
+ * Supports `options.mode = 'radar'` (centered on party within `radius`) and
+ * `options.mode = 'overview'` (full-area bounds for the expanded Map drawer).
+ */
+export function renderContinuousRadarSvg(svg, continuousMap, automap, onHoverPoint = null, onLeavePoint = null, options = {}) {
+  const party = continuousMap?.party;
+  if (!party || typeof party.x !== 'number' || typeof party.y !== 'number') {
+    svg.replaceChildren();
+    return new Map();
+  }
+
+  const mode = options.mode === 'overview' ? 'overview' : 'radar';
+  const size = mode === 'overview' ? 320 : 200;
+  const cx = size / 2;
+  const cy = size / 2;
+  const pad = mode === 'overview' ? 18 : 12;
+  const spanPx = size - pad * 2;
+  const halfPx = spanPx / 2;
+  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
+
+  const radius = Math.max(5, Number(continuousMap.radius ?? 45));
+  const bounds = continuousMap.bounds ?? { minX: party.x - radius, minY: party.y - radius, maxX: party.x + radius, maxY: party.y + radius };
+  const worldSpanX = Math.max(1, Number(bounds.maxX) - Number(bounds.minX));
+  const worldSpanY = Math.max(1, Number(bounds.maxY) - Number(bounds.minY));
+  const worldSpan = Math.max(worldSpanX, worldSpanY);
+
+  const project = (wx, wy) => {
+    if (mode === 'overview') {
+      const ox = Number(bounds.minX) + (worldSpanX - worldSpan) / 2;
+      const oy = Number(bounds.minY) + (worldSpanY - worldSpan) / 2;
+      return {
+        x: pad + ((wx - ox) / worldSpan) * spanPx,
+        y: pad + ((wy - oy) / worldSpan) * spanPx,
+      };
+    }
+    return {
+      x: cx + ((wx - party.x) / radius) * halfPx,
+      y: cy + ((wy - party.y) / radius) * halfPx,
+    };
+  };
+
+  const clipId = `gb-radar-clip-${mode}-${Math.random().toString(36).slice(2, 8)}`;
+  const defs = svgElement('defs', {},
+    svgElement('clipPath', { id: clipId },
+      mode === 'radar'
+        ? svgElement('circle', { cx, cy, r: halfPx })
+        : svgElement('rect', { x: pad, y: pad, width: spanPx, height: spanPx, rx: 6 })));
+
+  const bgNodes = [];
+  bgNodes.push(mode === 'radar'
+    ? svgElement('circle', { cx, cy, r: halfPx, class: 'gb-radar-bg' })
+    : svgElement('rect', { x: pad, y: pad, width: spanPx, height: spanPx, rx: 6, class: 'gb-radar-bg' }));
+
+  const terrain = continuousMap.terrain;
+  const terrainRows = mode === 'overview' ? terrain?.overviewRows : terrain?.rows;
+  const terrainPalette = terrain?.palette ?? {};
+  const terrainLayer = [];
+  if (Array.isArray(terrainRows) && terrainRows.length > 0) {
+    const gridN = terrainRows.length;
+    const cellW = spanPx / gridN;
+    const cellH = spanPx / gridN;
+    for (let gy = 0; gy < gridN; gy++) {
+      const row = terrainRows[gy];
+      if (typeof row !== 'string') continue;
+      for (let gx = 0; gx < row.length; gx++) {
+        const ch = row[gx];
+        if (ch === ' ') continue;
+        const fill = terrainPalette[ch] ?? (ch === '~' ? '#1c4a70' : '#3a4a3a');
+        terrainLayer.push(svgElement('rect', {
+          x: (pad + gx * cellW).toFixed(2),
+          y: (pad + gy * cellH).toFixed(2),
+          width: (cellW + 0.6).toFixed(2),
+          height: (cellH + 0.6).toFixed(2),
+          fill,
+          opacity: ch === '~' ? 0.62 : 0.42,
+          class: ch === '~' ? 'gb-radar-water' : 'gb-radar-terrain',
+        }));
+      }
+    }
+  } else if (automap && Array.isArray(automap.cells) && automap.cells.length > 0 && typeof automap.cell_size === 'number') {
+    const ox = Array.isArray(automap.origin) ? Number(automap.origin[0]) : 0;
+    const oy = Array.isArray(automap.origin) ? Number(automap.origin[1]) : 0;
+    const cs = automap.cell_size;
+    for (let ay = 0; ay < automap.cells.length; ay++) {
+      const row = automap.cells[ay];
+      if (typeof row !== 'string') continue;
+      for (let ax = 0; ax < row.length; ax++) {
+        if (row[ax] === ' ') continue;
+        const pt = project(ox + (ax + 0.5) * cs, oy + (ay + 0.5) * cs);
+        if (pt.x < pad - 6 || pt.x > size - pad + 6 || pt.y < pad - 6 || pt.y > size - pad + 6) continue;
+        const pxSize = Math.max(2.5, (cs / (mode === 'overview' ? worldSpan : radius * 2)) * spanPx);
+        terrainLayer.push(svgElement('rect', {
+          x: (pt.x - pxSize / 2).toFixed(1),
+          y: (pt.y - pxSize / 2).toFixed(1),
+          width: pxSize.toFixed(1),
+          height: pxSize.toFixed(1),
+          class: 'gb-radar-explored',
+        }));
+      }
+    }
+  }
+
+  const gridNodes = [];
+  if (mode === 'radar') {
+    for (const frac of [0.33, 0.66, 1.0]) {
+      gridNodes.push(svgElement('circle', { cx, cy, r: (halfPx * frac).toFixed(1), class: 'gb-radar-ring' }));
+    }
+    gridNodes.push(
+      svgElement('line', { x1: cx, y1: pad, x2: cx, y2: size - pad, class: 'gb-radar-axis' }),
+      svgElement('line', { x1: pad, y1: cy, x2: size - pad, y2: cy, class: 'gb-radar-axis' }),
+    );
+  } else {
+    gridNodes.push(svgElement('rect', { x: pad, y: pad, width: spanPx, height: spanPx, rx: 6, class: 'gb-radar-ring' }));
+  }
+
+  const clippedGroup = svgElement('g', { 'clip-path': `url(#${clipId})` }, ...terrainLayer);
+  const landmarkNodes = [];
+  const actorNodes = [];
+  const hitNodes = [];
+  const pointMeta = new Map();
+
+  const landmarks = Array.isArray(continuousMap.landmarks) ? continuousMap.landmarks : [];
+  for (const lm of landmarks) {
+    if (!lm || typeof lm.x !== 'number' || typeof lm.y !== 'number') continue;
+    const dx = lm.x - party.x;
+    const dy = lm.y - party.y;
+    const dist = Math.hypot(dx, dy);
+    if (mode === 'radar' && dist > radius * 1.02) continue;
+    const pt = project(lm.x, lm.y);
+    const kind = lm.kind ?? 'landmark';
+    const r = mode === 'overview' ? 4.5 : 3.8;
+    const cls = `gb-radar-landmark gb-radar-landmark-${kind}`;
+    const shape = (kind === 'portal' || kind === 'exit')
+      ? svgElement('polygon', {
+        points: `${pt.x},${pt.y - r - 1} ${pt.x + r + 1},${pt.y} ${pt.x},${pt.y + r + 1} ${pt.x - r - 1},${pt.y}`,
+        class: cls,
+        'data-landmark-id': lm.id ?? '',
+      })
+      : kind === 'door'
+        ? svgElement('rect', {
+          x: pt.x - r,
+          y: pt.y - r,
+          width: r * 2,
+          height: r * 2,
+          rx: 1,
+          class: cls,
+          'data-landmark-id': lm.id ?? '',
+        })
+        : svgElement('polygon', {
+          points: `${pt.x},${pt.y - r - 0.5} ${pt.x + r},${pt.y + r} ${pt.x - r},${pt.y + r}`,
+          class: cls,
+          'data-landmark-id': lm.id ?? '',
+        });
+    landmarkNodes.push(shape);
+    if (mode === 'overview' && lm.name) {
+      landmarkNodes.push(svgElement('text', {
+        x: pt.x + r + 3,
+        y: pt.y + 3,
+        class: 'gb-radar-label',
+      }, lm.name));
+    }
+
+    if (onHoverPoint) {
+      const key = `lm:${lm.id ?? `${lm.x},${lm.y}`}`;
+      const occ = [{ id: lm.id, name: lm.name ?? lm.id ?? 'Landmark', disposition: 'friendly', distance: Math.round(dist), kind }];
+      pointMeta.set(key, occ);
+      const hit = svgElement('circle', {
+        cx: pt.x,
+        cy: pt.y,
+        r: Math.max(7, r + 3),
+        class: 'gb-map-cell-hit',
+        'data-radar-key': key,
+        tabindex: 0,
+        role: 'button',
+        'aria-label': `${lm.name ?? lm.id} (${kind}, ${Math.round(dist)}m)`,
+      });
+      hit.addEventListener('pointerenter', () => onHoverPoint(Math.round(lm.x), Math.round(lm.y), occ, hit));
+      hit.addEventListener('focus', () => onHoverPoint(Math.round(lm.x), Math.round(lm.y), occ, hit));
+      hit.addEventListener('pointerleave', () => onLeavePoint?.(Math.round(lm.x), Math.round(lm.y)));
+      hit.addEventListener('blur', () => onLeavePoint?.(Math.round(lm.x), Math.round(lm.y)));
+      hitNodes.push(hit);
+    }
+  }
+
+  const actors = Array.isArray(continuousMap.actors) ? continuousMap.actors : [];
+  for (const actor of actors) {
+    if (!actor || typeof actor.x !== 'number' || typeof actor.y !== 'number') continue;
+    const dx = actor.x - party.x;
+    const dy = actor.y - party.y;
+    const dist = Math.hypot(dx, dy);
+    if (mode === 'radar' && dist > radius * 1.02) continue;
+    const pt = project(actor.x, actor.y);
+    const disp = dispositionOf(actor);
+    const r = mode === 'overview' ? 4.2 : 3.6;
+    actorNodes.push(svgElement('circle', {
+      cx: pt.x,
+      cy: pt.y,
+      r,
+      class: `gb-radar-actor gb-radar-actor-${disp}`,
+      'data-actor-id': actor.id ?? '',
+      'data-disposition': disp,
+    }));
+    if (onHoverPoint) {
+      const key = `act:${actor.id ?? `${actor.x},${actor.y}`}`;
+      const occ = [{ ...actor, distance: Math.round(dist) }];
+      pointMeta.set(key, occ);
+      const hit = svgElement('circle', {
+        cx: pt.x,
+        cy: pt.y,
+        r: Math.max(7, r + 3),
+        class: 'gb-map-cell-hit',
+        'data-radar-key': key,
+        tabindex: 0,
+        role: 'button',
+        'aria-label': `${actor.name ?? actor.id} (${disp}, ${Math.round(dist)}m)`,
+      });
+      hit.addEventListener('pointerenter', () => onHoverPoint(Math.round(actor.x), Math.round(actor.y), occ, hit));
+      hit.addEventListener('focus', () => onHoverPoint(Math.round(actor.x), Math.round(actor.y), occ, hit));
+      hit.addEventListener('pointerleave', () => onLeavePoint?.(Math.round(actor.x), Math.round(actor.y)));
+      hit.addEventListener('blur', () => onLeavePoint?.(Math.round(actor.x), Math.round(actor.y)));
+      hitNodes.push(hit);
+    }
+  }
+
+  const partyPt = project(party.x, party.y);
+  const yaw = Number(party.yaw ?? 0);
+  const arrowScale = mode === 'overview' ? 1.15 : 1.0;
+  const partyArrow = svgElement('polygon', {
+    points: `${partyPt.x},${partyPt.y - 7.5 * arrowScale} ${partyPt.x + 5.5 * arrowScale},${partyPt.y + 5.5 * arrowScale} ${partyPt.x},${partyPt.y + 2.5 * arrowScale} ${partyPt.x - 5.5 * arrowScale},${partyPt.y + 5.5 * arrowScale}`,
+    transform: yaw === 0 ? undefined : `rotate(${yaw.toFixed(1)} ${partyPt.x.toFixed(1)} ${partyPt.y.toFixed(1)})`,
+    class: 'gb-map-player gb-radar-party',
+  });
+
+  const compassNodes = [
+    svgElement('text', { x: cx, y: pad - 2, 'text-anchor': 'middle', class: 'gb-radar-cardinal gb-radar-north' }, 'N'),
+    svgElement('text', { x: size - pad + 4, y: cy + 3, 'text-anchor': 'start', class: 'gb-radar-cardinal' }, 'E'),
+    svgElement('text', { x: cx, y: size - pad + 10, 'text-anchor': 'middle', class: 'gb-radar-cardinal' }, 'S'),
+    svgElement('text', { x: pad - 4, y: cy + 3, 'text-anchor': 'end', class: 'gb-radar-cardinal' }, 'W'),
+  ];
+
+  svg.replaceChildren(
+    defs,
+    ...bgNodes,
+    clippedGroup,
+    ...gridNodes,
+    ...landmarkNodes,
+    ...actorNodes,
+    partyArrow,
+    ...compassNodes,
+    ...hitNodes,
+  );
+  return pointMeta;
+}
+
 function buildTooltipContents(tooltip, x, y, occupants) {
   const lead = occupants[0];
   const dist = typeof lead?.distance === 'number' ? lead.distance : null;
@@ -533,7 +790,7 @@ function buildTooltipContents(tooltip, x, y, occupants) {
 
   const list = element('ul', { class: 'gb-map-tip-list' }, ...occupants.map((occ) => {
     const disp = dispositionOf(occ);
-    const dispLabel = disp === 'friendly' ? 'NPC' : 'Neutral';
+    const dispLabel = occ.kind ? occ.kind : (disp === 'hostile' ? 'Hostile' : disp === 'friendly' ? 'Friendly' : 'Neutral');
     const thumb = occ.iconPicture
       ? element('span', { class: `gb-map-tip-thumb gb-map-actor-${disp}` }, ...picture(occ.iconPicture, '', 20))
       : element('span', { class: `gb-map-tip-dot gb-map-actor-${disp}` });
@@ -560,8 +817,17 @@ function buildTooltipContents(tooltip, x, y, occupants) {
 }
 
 /** The side column's free space: a rendered vector minimap in play, the other sides of the fight in combat. */
-export function createMap(onPickTarget = null) {
-  const title = element('h2', {});
+export function createMap(onPickTarget = null, onExpandMap = null) {
+  const titleText = element('span', {});
+  const expandBtn = element('button', {
+    type: 'button',
+    class: 'gb-map-expand-btn',
+    title: 'Expand Map (M)',
+    'aria-label': 'Expand Map',
+    hidden: true,
+    onClick: () => onExpandMap?.(),
+  }, '⤢');
+  const title = element('h2', { class: 'gb-map-heading' }, titleText, expandBtn);
   const map = svgElement('svg', {
     id: 'rusty-tales-map',
     class: 'gb-map-svg',
@@ -634,8 +900,29 @@ export function createMap(onPickTarget = null) {
     mapWrap.hidden = combat;
     foes.hidden = !combat;
     if (!combat) {
-      title.textContent = view.position?.name ?? 'Map';
+      titleText.textContent = view.position?.name ?? 'Map';
       const ascii = view.map ?? '';
+      const continuousMap = view.continuousMap ?? null;
+      expandBtn.hidden = !(onExpandMap && continuousMap);
+      if (!ascii && continuousMap) {
+        const automap = view.automap ?? null;
+        const cKey = JSON.stringify([
+          continuousMap.area,
+          continuousMap.party?.x,
+          continuousMap.party?.y,
+          continuousMap.party?.yaw,
+          continuousMap.landmarks?.length ?? 0,
+          (continuousMap.actors ?? []).map((a) => `${a.id}@${a.x},${a.y}:${a.disposition}`).join('|'),
+          continuousMap.terrain?.rows?.join('') ?? '',
+          automap?.explored_count ?? 0,
+        ]);
+        if (cKey !== lastRenderKey) {
+          lastRenderKey = cKey;
+          lastActorsByCell = renderContinuousRadarSvg(map, continuousMap, automap, showTooltip, leaveCell, { mode: 'radar' });
+        }
+        return;
+      }
+
       const fog = view.mapFog ?? null;
       const actors = Array.isArray(view.actors) ? view.actors : [];
       const pits = Array.isArray(view.pits) ? view.pits : [];
@@ -674,10 +961,11 @@ export function createMap(onPickTarget = null) {
     const legalTargets = new Set(
       (view.fight?.decision?.actions ?? []).flatMap((action) => (action.targets ?? []).map((target) => target.id)),
     );
-    title.replaceChildren(
+    titleText.replaceChildren(
       view.fight?.encounter ?? 'Foes',
       element('small', {}, `${standing} standing${view.fight?.track ? ` · ${view.fight.track}` : ''}`),
     );
+    expandBtn.hidden = true;
     foes.replaceChildren(...others.map((member) => {
       const clickable = Boolean(onPickTarget && !member.defeated && member.id && legalTargets.has(member.id));
       const row = element(clickable ? 'button' : 'div', {

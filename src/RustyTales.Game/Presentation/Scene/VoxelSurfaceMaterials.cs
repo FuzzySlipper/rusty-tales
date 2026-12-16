@@ -34,7 +34,15 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
     /// <paramref name="voxelMetres"/> metres across, or null when a texture's
     /// module can't be read.
     /// </summary>
-    public static VoxelSurfaceMaterials? Create(IEngineContext engine, SceneArt art, RuleSet rules, ModuleSet set, Definition surfaceSet, double voxelMetres)
+    public static VoxelSurfaceMaterials? Create(
+        IEngineContext engine,
+        SceneArt art,
+        RuleSet rules,
+        ModuleSet set,
+        Definition surfaceSet,
+        double voxelMetres,
+        IReadOnlyDictionary<string, float>? triplanarOverrides = null,
+        IReadOnlyDictionary<string, float>? bumpOverrides = null)
     {
         List<Surface> surfaces = [];
         foreach (JsonProperty entry in surfaceSet.Json.GetProperty("surfaces").EnumerateObject())
@@ -48,12 +56,42 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
             }
 
             JsonElement json = entry.Value;
+            RenderResource? normalResource = null;
+            if (json.TryGetProperty("normal", out _)
+                && rules.TryReference(surfaceSet, $"$.surfaces.{entry.Name}.normal") is Definition normalDef)
+            {
+                normalResource = art.LinearRepeatingTextureFor(set, normalDef);
+            }
+
+            float normalScale = json.TryGetProperty("normal_scale", out JsonElement nsEl)
+                ? Math.Max(0f, nsEl.GetSingle())
+                : json.TryGetProperty("bump_strength", out JsonElement bsEl)
+                    ? Math.Max(0f, bsEl.GetSingle())
+                    : 1f;
+            if (bumpOverrides is not null && bumpOverrides.TryGetValue(entry.Name, out float bumpOverride))
+            {
+                normalScale = Math.Max(0f, bumpOverride);
+            }
+
+            bool isTriplanar = json.TryGetProperty("projection", out JsonElement projEl)
+                && string.Equals(projEl.GetString(), "triplanar", StringComparison.OrdinalIgnoreCase);
+            float triplanarSharpness = json.TryGetProperty("triplanar_sharpness", out JsonElement tsEl)
+                ? Math.Max(1f, tsEl.GetSingle())
+                : isTriplanar ? 4f : 0f;
+            if (triplanarOverrides is not null && triplanarOverrides.TryGetValue(entry.Name, out float tpOverride) && tpOverride > 0f)
+            {
+                triplanarSharpness = Math.Max(triplanarSharpness, tpOverride);
+            }
+
             float[] size = json.TryGetProperty("size", out JsonElement sizeJson) ? sizeJson.EnumerateArray().Select(side => side.GetSingle()).ToArray() : [1f, 1f];
             (int width, int height) = rules.ImageSizes[texture];
             surfaces.Add(new Surface(
                 entry.Name,
                 texture,
                 resource,
+                normalResource,
+                normalScale,
+                triplanarSharpness,
                 hash,
                 (uint)width,
                 (uint)height,
@@ -93,8 +131,12 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
         {
             foreach (Surface surface in surfaces)
             {
+                RenderResourceReference texRef = new(surface.Resource);
+                RenderResourceReference normRef = surface.NormalResource is RenderResource nr ? new(nr) : default;
                 materials[surface.Name] = engine.Graphics.CreateAuthoredMaterial(
-                    new AuthoredMaterialAppearanceRequest(catalog, surface.MaterialId, new RenderResourceReference(surface.Resource)));
+                    surface.NormalResource is not null || surface.TriplanarSharpness > 0f
+                        ? new AuthoredMaterialAppearanceRequest(catalog, surface.MaterialId, texRef, normRef, surface.NormalScale, surface.TriplanarSharpness)
+                        : new AuthoredMaterialAppearanceRequest(catalog, surface.MaterialId, texRef));
             }
         }
         catch
@@ -140,6 +182,9 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
         string Name,
         Definition Texture,
         RenderResource Resource,
+        RenderResource? NormalResource,
+        float NormalScale,
+        float TriplanarSharpness,
         string Hash,
         uint Width,
         uint Height,

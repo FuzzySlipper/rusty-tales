@@ -2,6 +2,7 @@ import { element, button, row, fill, selectBox, currencyName, formatBalances, tr
 import { renderSpells, renderMemorised } from './members.js';
 import { invitation } from '../table.js';
 import { createModulePanels } from './modulePanels.js';
+import { renderContinuousRadarSvg } from './map.js';
 
 /**
  * What covers the view for a while: the game menu or a member's sheet when the
@@ -631,6 +632,42 @@ export function createOverlay(send, ui, dragDrop = null) {
       row(button('Leave vault', play('leave'), { 'data-focus-key': 'vault:leave' })));
   };
 
+  const mapDrawer = (view) => {
+    const cm = view.continuousMap;
+    const title = cm?.name ?? view.position?.name ?? 'Map';
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'gb-map-svg gb-map-drawer-svg');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', `${title} Map`);
+    svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    if (cm) {
+      renderContinuousRadarSvg(svg, cm, view.automap ?? null, null, null, { mode: 'overview' });
+    }
+    const party = cm?.party;
+    const coordText = party
+      ? `Position (${Math.round(party.x)}, ${Math.round(party.y)}) · Heading ${Math.round(party.yaw)}°`
+      : '';
+    const landmarks = Array.isArray(cm?.landmarks) ? cm.landmarks : [];
+    const actors = Array.isArray(cm?.actors) ? cm.actors : [];
+    return frame(
+      `${title} — Map`,
+      coordText,
+      element('div', { class: 'gb-map-drawer-wrap' }, svg),
+      ...(landmarks.length > 0
+        ? [
+          element('h3', {}, 'Landmarks & Exits'),
+          table(landmarks.map((lm) => [lm.name ?? lm.id, lm.kind ?? 'landmark', `[${Math.round(lm.x)}, ${Math.round(lm.y)}]`])),
+        ]
+        : []),
+      ...(actors.length > 0
+        ? [
+          element('h3', {}, 'Nearby Actors'),
+          table(actors.map((a) => [a.name ?? a.id, a.disposition ?? 'neutral', `[${Math.round(a.x)}, ${Math.round(a.y)}]`])),
+        ]
+        : []),
+    );
+  };
+
   let craftMemberIndex = 0;
   const craft = (view, open) => {
     const recipes = (view.recipes ?? []).filter((recipe) => recipe.available);
@@ -799,6 +836,8 @@ export function createOverlay(send, ui, dragDrop = null) {
       content = craft(view, open);
     } else if (open?.kind === 'codex' && view.screen === 'play') {
       content = codex(view, open);
+    } else if (open?.kind === 'map' && view.screen === 'play') {
+      content = mapDrawer(view);
     }
 
     if (!content && playerPanel) {

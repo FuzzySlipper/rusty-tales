@@ -332,24 +332,24 @@ internal sealed partial class TacticalWorld
         return new ReadinessFact(Setup.Area.QualifiedId, NowMs, listed);
     }
 
-    /// <summary>Why <paramref name="actor"/> can't start <paramref name="action"/> now (a clause, such as "cooling down until 900 ms"), setting aside an action in progress; null when it can.</summary>
-    private string? Unready(Actor actor, ActorState state, TimedAction action, out int? slot, out ItemCopy? item)
+    /// <summary>
+    /// Checks whether <paramref name="actor"/> currently satisfies static capability requirements
+    /// (<c>uses</c> equipment and <c>requires</c> predicate, plus not down) for <paramref name="action"/>,
+    /// independent of transient cooldowns, active phases, or target aim.
+    /// </summary>
+    public bool IsEligible(Actor actor, TimedAction action, out string? reason)
+    {
+        reason = CheckCapability(actor, action, out _, out _);
+        return reason is null;
+    }
+
+    private string? CheckCapability(Actor actor, TimedAction action, out int? slot, out ItemCopy? item)
     {
         slot = null;
         item = null;
         if (Down(actor))
         {
             return "down";
-        }
-
-        if (state.ReadyMs > NowMs)
-        {
-            return $"acts again at {state.ReadyMs} ms";
-        }
-
-        if (state.Cooldowns.TryGetValue(action.Id, out long until) && until > NowMs)
-        {
-            return $"cooling down until {until} ms";
         }
 
         if (action.Uses is string tag)
@@ -387,6 +387,34 @@ internal sealed partial class TacticalWorld
             {
                 return problem.Message.TrimEnd('.');
             }
+        }
+
+        return null;
+    }
+
+    /// <summary>Why <paramref name="actor"/> can't start <paramref name="action"/> now (a clause, such as "cooling down until 900 ms"), setting aside an action in progress; null when it can.</summary>
+    private string? Unready(Actor actor, ActorState state, TimedAction action, out int? slot, out ItemCopy? item)
+    {
+        slot = null;
+        item = null;
+        if (Down(actor))
+        {
+            return "down";
+        }
+
+        if (state.ReadyMs > NowMs)
+        {
+            return $"acts again at {state.ReadyMs} ms";
+        }
+
+        if (state.Cooldowns.TryGetValue(action.Id, out long until) && until > NowMs)
+        {
+            return $"cooling down until {until} ms";
+        }
+
+        if (CheckCapability(actor, action, out slot, out item) is string capReason)
+        {
+            return capReason;
         }
 
         return CantAim(actor, action);

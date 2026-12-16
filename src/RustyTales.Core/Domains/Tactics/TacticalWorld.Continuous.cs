@@ -125,6 +125,11 @@ internal sealed partial class TacticalWorld
         }
 
         struck.Provoked = true;
+        if (struck.Mind is BehaviorMind struckMind)
+        {
+            struckMind.ReturningHome = false;
+        }
+
         WakeBodyToward(struck, attackerBody);
 
         if (!IsHostile(struck, attackerBody))
@@ -1320,7 +1325,34 @@ internal sealed partial class TacticalWorld
                 }
 
                 break;
+            case "return_home":
+                DoContinuousReturnHome(body, placement, behavior, state, mind);
+                break;
         }
+    }
+
+    private void DoContinuousReturnHome(TacticalBody body, BodyPlacement placement, TacticalBehavior behavior, BehaviorState state, BehaviorMind mind)
+    {
+        double stepSeconds = Math.Max(0.05, behavior.ThinkMs / 1000.0);
+        SpatialVec3 current = WorldPosOf(body);
+        (int ax, int ay) = placement.At ?? (body.X, body.Y);
+        double hx = placement.Pos?.X ?? (ax + 0.5);
+        double hy = placement.Pos?.Y ?? (ay + 0.5);
+        double hz = placement.Pos?.Z ?? current.Z;
+        double dist = Math.Sqrt(Math.Pow(current.X - hx, 2) + Math.Pow(current.Y - hy, 2));
+        double arrivalRadius = Math.Max(1.2, placement.Radius + 0.5);
+        if (dist <= arrivalRadius)
+        {
+            body.Provoked = false;
+            mind.Target = null;
+            mind.Seen = null;
+            mind.Searched = false;
+            mind.ReturningHome = false;
+            return;
+        }
+
+        WorldPoint homePoint = new(Area.QualifiedId, hx, hy, hz);
+        StepContinuousBody(body, homePoint, toward: true, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
     }
 
     private void DoContinuousWander(TacticalBody body, BodyPlacement placement, BehaviorState state, BehaviorMind mind, double stepSeconds)
