@@ -4,10 +4,12 @@
 
 import {
   buildCorridorGeometry,
+  matchWallSetForAsset,
   mat4LookAt,
   mat4Multiply,
   mat4Perspective,
   normalizeRegions,
+  parseWallSetRoute,
 } from './wall-set-corridor-math.mjs';
 
 function esc(str) {
@@ -812,8 +814,62 @@ export function mountWallSetPreview(container, ctx = {}) {
   };
 }
 
-export function mount(container, ctx) {
-  return mountWallSetPreview(container, ctx);
+export function mount(container, ctx = {}) {
+  const initialRoute = parseWallSetRoute(ctx.route);
+  let controller = null;
+  const dispose = mountWallSetPreview(container, {
+    ...ctx,
+    wallSet: initialRoute.wallSetId || ctx.wallSet || '',
+    onReady: (ctrl) => {
+      controller = ctrl;
+    },
+    onSelectWallSet: (id) => {
+      ctx.navigate?.(`/wall-sets/${encodeURIComponent(id)}`, { replace: true });
+    },
+  });
+  const unsubscribeRoute = typeof ctx.onRouteChange === 'function'
+    ? ctx.onRouteChange((nextRoute) => {
+        const parsed = parseWallSetRoute(nextRoute);
+        if (parsed.wallSetId && controller) {
+          controller.selectWallSet(parsed.wallSetId);
+        }
+      })
+    : null;
+  return () => {
+    if (typeof unsubscribeRoute === 'function') unsubscribeRoute();
+    dispose();
+  };
+}
+
+export async function mountInspector(container, ctx) {
+  if (!ctx?.asset || !ctx?.extBase) return undefined;
+  let wallSets = [];
+  try {
+    const res = await fetch(`${ctx.extBase}/api/wall-sets`);
+    if (!res.ok) return undefined;
+    const data = await res.json();
+    wallSets = Array.isArray(data.wallSets) ? data.wallSets : [];
+  } catch {
+    return undefined;
+  }
+
+  const matched = matchWallSetForAsset(wallSets, ctx.asset);
+  if (!matched) return undefined;
+
+  return mountWallSetPreview(container, {
+    ...ctx,
+    compact: true,
+    wallSets,
+    wallSet: matched.qualifiedId,
+    onOpenFull: (entry) => {
+      const target = `/wall-sets/${encodeURIComponent(entry.qualifiedId)}`;
+      if (typeof ctx.openPlugin === 'function') {
+        ctx.openPlugin(ctx.pluginId || 'wall-set-3d', target);
+      } else if (typeof ctx.navigate === 'function') {
+        ctx.navigate(target);
+      }
+    },
+  });
 }
 
 export default mount;

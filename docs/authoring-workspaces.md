@@ -116,17 +116,23 @@ added by `tales workspace pair`):
 
 ### Asset Studio Plugin: Playtest & 3D Wall-Set Corridor Preview
 
-When an authoring workspace configures the `rusty-tales` Studio plugin in
-`asset-studio.json` (`uiModule: "plugin/playtest.mjs"` backed by
-`tales workbench`), the Studio tab provides two modes without leaving the page:
+When an authoring workspace configures the `tales-workbench` service in
+`asset-studio.json`, register a dedicated `wall-set-3d` plugin entry pointing at
+`uiModule: "plugin/wall-set-preview.mjs"` with `"slots": ["tab", "inspector"]`
+(and `"apiProxy": { "prefix": "/ext/wall-set-3d", "service": "tales-workbench" }`)
+so it stays visible even when Asset Studio Hub's built-in Staged Playtest tab
+replaces the legacy `rusty-tales` plugin tab:
 
-- **🎮 Playtest** — launches or attaches to a streamed Rusty Engine playtest
-  session with the live state & debug console drawer.
-- **🧱 Wall-Set 3D** — renders an interactive WebGL2 3D corridor segment for
-  any `wall_set` image asset (`type: "asset"`, `media: "image"` with
-  `regions.{wall, door, floor, ceiling}`, plus any draft entries in
-  `source/wall_sets.json`) discovered across the workspace's modules via
-  `GET /api/wall-sets`.
+- **Inspector slot (`mountInspector`)** — clicking any `wall_set` asset (e.g.
+  under **Dungeon Wall Sets**) embeds a live interactive **🧱 3D Corridor
+  Preview** in the right-hand inspector sidebar with a **↗ Full** jump button.
+- **Full-screen **🧱 Wall-Set 3D** tab** — renders an interactive WebGL2 3D
+  corridor segment for any `wall_set` image asset (`type: "asset"`,
+  `media: "image"` with `regions.{wall, door, floor, ceiling}`, plus any draft
+  entries in `source/wall_sets.json`) discovered across the workspace's modules
+  via `GET /api/wall-sets`.
+  (`plugin/playtest.mjs` also includes a **🎮 Playtest | 🧱 Wall-Set 3D** mode
+  switcher for workspaces that don't use Staged Playtest.)
 
 **Seam-inspection controls:**
 

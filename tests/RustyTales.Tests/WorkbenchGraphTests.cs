@@ -531,11 +531,16 @@ public sealed class WorkbenchGraphTests
         Assert.Equal(HttpStatusCode.OK, imgResp.StatusCode);
         Assert.Equal("image/png", imgResp.Content.Headers.ContentType?.MediaType);
 
-        // 3. 3D corridor preview plugin modules & standalone HTML are served under /plugin/*.
-        using HttpResponseMessage previewJsResp = await http.GetAsync("/plugin/wall-set-preview.mjs");
+        // 3. 3D corridor preview plugin modules & standalone HTML are served under /plugin/*,
+        //    including when reverse-proxied with a public Host header (e.g. Caddy / Asset Studio Hub HTTPS).
+        using HttpRequestMessage proxiedReq = new(HttpMethod.Get, "/plugin/wall-set-preview.mjs");
+        proxiedReq.Headers.Host = "asset-studio.dragonden.stream";
+        using HttpResponseMessage previewJsResp = await http.SendAsync(proxiedReq);
         Assert.Equal(HttpStatusCode.OK, previewJsResp.StatusCode);
         Assert.Equal("text/javascript", previewJsResp.Content.Headers.ContentType?.MediaType);
-        Assert.Contains("mountWallSetPreview", await previewJsResp.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        string previewJs = await previewJsResp.Content.ReadAsStringAsync();
+        Assert.Contains("mountWallSetPreview", previewJs, StringComparison.Ordinal);
+        Assert.Contains("export async function mountInspector(", previewJs, StringComparison.Ordinal);
 
         using HttpResponseMessage mathJsResp = await http.GetAsync("/plugin/wall-set-corridor-math.mjs");
         Assert.Equal(HttpStatusCode.OK, mathJsResp.StatusCode);

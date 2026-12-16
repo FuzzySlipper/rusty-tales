@@ -30,6 +30,7 @@ internal sealed class WorkbenchServer : IDisposable
     private readonly string? _gameProject;
     private readonly string? _puppetsDir;
     private readonly string? _childBindHost;
+    private readonly bool _loopbackOnly;
     private readonly HttpListener _listener;
     private readonly CancellationTokenSource _cts = new();
     private readonly object _modulesLock = new();
@@ -65,8 +66,12 @@ internal sealed class WorkbenchServer : IDisposable
             ?? throw new InvalidOperationException($"No modules were found in {string.Join(", ", _searchDirectories)}. Give a module path or a --modules directory that holds module folders.");
 
         // Off loopback, the playtest game and puppet-studio listen on every interface so the browser can load them.
-        _childBindHost = host is "127.0.0.1" or "localhost" or "::1" ? null : "0.0.0.0";
-        string prefixHost = host is "0.0.0.0" or "*" ? "+" : host;
+        _loopbackOnly = host is "127.0.0.1" or "localhost" or "::1";
+        _childBindHost = _loopbackOnly ? null : "0.0.0.0";
+        // Bind wildcard host prefix so reverse proxies (e.g. Caddy / Asset Studio Hub over HTTPS)
+        // forwarding a public Host header are accepted instead of rejected with HttpListener's 404;
+        // loopback-only requests are still enforced by RemoteEndPoint in HandleRequest.
+        string prefixHost = "*";
         string displayHost = host is "0.0.0.0" or "*" or "+" ? "127.0.0.1" : host;
         (_listener, Port) = BindListener(prefixHost, port);
         Url = $"http://{displayHost}:{Port}/";
@@ -274,6 +279,14 @@ internal sealed class WorkbenchServer : IDisposable
         HttpListenerResponse response = context.Response;
         try
         {
+            if (_loopbackOnly
+                && request.RemoteEndPoint?.Address is IPAddress remote
+                && !IPAddress.IsLoopback(remote))
+            {
+                WriteJson(response, 403, new { ok = false, error = "Workbench is bound to loopback only." });
+                return;
+            }
+
             string path = request.Url?.AbsolutePath ?? "/";
             WorkbenchModule module = _default;
             if (path.StartsWith(ModulePrefix, StringComparison.Ordinal))
