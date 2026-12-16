@@ -149,9 +149,19 @@ When an authoring workspace configures the `rusty-tales` Studio plugin in
 In a workspace like `tales-wizardry`, `wiz6-art/assets.json` declares
 `wiz6-art:w6_castle` (a `512×128` atlas with `128×128` `wall`, `door`, `floor`,
 and `ceiling` regions, enriched with `label`/`status`/`notes` from
-`wiz6-art/source/wall_sets.json`). Inside Asset Studio Hub, open the **Playtest**
-tab and click **🧱 Wall-Set 3D** to pick `wiz6-art:w6_castle` directly. You can
-also open the standalone view from `tales workbench`:
+`wiz6-art/source/wall_sets.json`). Inside Asset Studio Hub, you can trigger the
+3D corridor preview in either of two ways:
+
+1. **From any asset in `Dungeon Wall Sets` (Inspector slot):** click any wall-set
+   asset (e.g. `w6_castle.png`). Because `rusty-tales` declares the `"inspector"`
+   slot, `mountInspector` automatically embeds an interactive **🧱 3D Corridor
+   Preview** right in the asset's right-hand inspector sidebar with a **↗ Full**
+   button to jump straight into the full-screen preview tab for that asset.
+2. **From the `Playtest` plugin tab:** open **Playtest** in the sidebar and click
+   **🧱 Wall-Set 3D** in the top toolbar to browse and filter all discovered wall
+   sets.
+
+You can also open the standalone view from `tales workbench`:
 
 ```bash
 dotnet run --project src/RustyTales.Cli -- workbench \

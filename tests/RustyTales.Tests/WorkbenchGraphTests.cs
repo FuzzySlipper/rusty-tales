@@ -435,6 +435,7 @@ public sealed class WorkbenchGraphTests
         Assert.Equal("text/javascript", pluginResp.Content.Headers.ContentType?.MediaType);
         string pluginJs = await pluginResp.Content.ReadAsStringAsync();
         Assert.Contains("export function mount(", pluginJs, StringComparison.Ordinal);
+        Assert.Contains("export async function mountInspector(", pluginJs, StringComparison.Ordinal);
         Assert.Contains("/api/playtest/status", pluginJs, StringComparison.Ordinal);
         Assert.Contains("mountWallSetPreview", pluginJs, StringComparison.Ordinal);
     }

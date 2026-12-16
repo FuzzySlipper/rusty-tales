@@ -4,10 +4,12 @@ import assert from 'node:assert/strict';
 import {
   buildCorridorGeometry,
   isWallSetAsset,
+  matchWallSetForAsset,
   mat4LookAt,
   mat4Multiply,
   mat4Perspective,
   normalizeRegions,
+  parseWallSetRoute,
   regionToUvRect,
 } from '../../src/RustyTales.Cli/Workbench/plugin/wall-set-corridor-math.mjs';
 
@@ -114,4 +116,50 @@ test('camera matrix helpers produce finite perspective * lookAt MVP transforms',
   for (const v of mvp) {
     assert.equal(Number.isFinite(v), true);
   }
+});
+
+test('parseWallSetRoute parses /wall-sets and encoded wallSet IDs', () => {
+  assert.deepEqual(parseWallSetRoute(''), { isWallSets: false, wallSetId: '' });
+  assert.deepEqual(parseWallSetRoute('/playtest'), { isWallSets: false, wallSetId: '' });
+  assert.deepEqual(parseWallSetRoute('/wall-sets'), { isWallSets: true, wallSetId: '' });
+  assert.deepEqual(parseWallSetRoute('/wall-sets/wiz6-art%3Aw6_castle'), {
+    isWallSets: true,
+    wallSetId: 'wiz6-art:w6_castle',
+  });
+});
+
+test('matchWallSetForAsset resolves Dungeon Wall Sets catalog items by path or stem', () => {
+  const catalog = [
+    { id: 'w6_castle', qualifiedId: 'wiz6-art:w6_castle', moduleId: 'wiz6-art', file: 'walls/w6_castle.png' },
+    { id: 'w6_dungeon', qualifiedId: 'wiz6-art:w6_dungeon', moduleId: 'wiz6-art', file: 'walls/w6_dungeon.png' },
+  ];
+
+  // Matches by relative runtime path from Asset Studio catalog ("modules/wiz6-art/walls/w6_castle.png").
+  const byPath = matchWallSetForAsset(catalog, {
+    id: 'walls/w6_castle.png',
+    name: 'w6_castle.png',
+    category: 'walls',
+    path: 'modules/wiz6-art/walls/w6_castle.png',
+  });
+  assert.equal(byPath?.qualifiedId, 'wiz6-art:w6_castle');
+
+  // Matches by stem if path differs.
+  const byStem = matchWallSetForAsset(catalog, {
+    id: 'w6_dungeon',
+    name: 'w6_dungeon.png',
+    category: 'walls',
+    path: 'other/w6_dungeon.png',
+  });
+  assert.equal(byStem?.qualifiedId, 'wiz6-art:w6_dungeon');
+
+  // Does not match portraits or sprites.
+  assert.equal(
+    matchWallSetForAsset(catalog, {
+      id: 'portraits/knight.png',
+      name: 'knight.png',
+      category: 'portraits',
+      path: 'modules/wiz6-art/portraits/knight.png',
+    }),
+    null,
+  );
 });

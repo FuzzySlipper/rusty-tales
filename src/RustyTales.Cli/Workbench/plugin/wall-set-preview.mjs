@@ -126,9 +126,13 @@ const DEFAULT_CAMERA = {
 export function mountWallSetPreview(container, ctx = {}) {
   const extBase = String(ctx.extBase ?? '').replace(/\/+$/, '');
   const toast = typeof ctx.toast === 'function' ? ctx.toast : () => {};
+  const compact = Boolean(ctx.compact);
+  const preloadedSets = Array.isArray(ctx.wallSets) ? ctx.wallSets : null;
+  const onSelectWallSet = typeof ctx.onSelectWallSet === 'function' ? ctx.onSelectWallSet : null;
+  const onOpenFull = typeof ctx.onOpenFull === 'function' ? ctx.onOpenFull : null;
 
   let disposed = false;
-  let wallSets = [];
+  let wallSets = preloadedSets ? [...preloadedSets] : [];
   let filteredSets = [];
   let selectedId = ctx.wallSet || ctx.asset?.qualifiedId || ctx.asset?.id || '';
   let currentEntry = null;
@@ -142,7 +146,40 @@ export function mountWallSetPreview(container, ctx = {}) {
   let exposure = 1.0;
   let cam = { ...DEFAULT_CAMERA };
 
-  container.innerHTML = `
+  if (compact) {
+    container.innerHTML = `
+      <div data-role="ws-root" style="display:flex;flex-direction:column;width:100%;border:1px solid var(--border,rgba(255,255,255,0.14));border-radius:8px;overflow:hidden;background:#0a0c10;color:#e5e0d5">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;background:#121721;border-bottom:1px solid rgba(255,255,255,0.08);flex-wrap:wrap">
+          <strong style="font-size:11.5px">🧱 3D Corridor Preview</strong>
+          <div style="display:flex;align-items:center;gap:4px">
+            <button type="button" class="as-btn as-btn-sm active" data-act="ws-filter-mode" title="Nearest vs Linear">Nearest</button>
+            <button type="button" class="as-btn as-btn-sm active" data-act="ws-seams" title="Toggle 1x1 seam grid (G)">Seams</button>
+            <button type="button" class="as-btn as-btn-sm" data-act="ws-reset" title="Reset orbit & zoom (R)">Reset</button>
+            ${onOpenFull ? '<button type="button" class="as-btn as-btn-sm as-btn-primary" data-act="ws-open-full" title="Open full-screen Corridor Preview tab">↗ Full</button>' : ''}
+          </div>
+        </div>
+        <div data-role="ws-stage" style="position:relative;width:100%;height:240px;overflow:hidden;background:#080a0e">
+          <canvas
+            data-role="ws-canvas"
+            tabindex="0"
+            style="display:block;width:100%;height:100%;cursor:grab;outline:none;image-rendering:pixelated"
+          ></canvas>
+          <div
+            data-role="ws-status"
+            style="position:absolute;top:6px;left:6px;pointer-events:none;background:rgba(10,12,16,0.8);border:1px solid rgba(255,255,255,0.1);border-radius:4px;padding:3px 6px;font-size:10px;line-height:1.35"
+          >Loading…</div>
+          <div
+            style="position:absolute;bottom:5px;right:6px;pointer-events:none;background:rgba(10,12,16,0.7);border-radius:4px;padding:2px 5px;font-size:9.5px;color:#a9a295"
+          >Drag: orbit · Wheel: zoom</div>
+        </div>
+        <div data-role="ws-inspector" style="display:flex;align-items:center;gap:8px;padding:6px 8px;border-top:1px solid rgba(255,255,255,0.08);background:#10141c;overflow-x:auto">
+          <div data-role="ws-swatches" style="display:flex;align-items:center;gap:6px;flex-shrink:0"></div>
+          <div data-role="ws-meta" style="display:none"></div>
+        </div>
+      </div>
+    `;
+  } else {
+    container.innerHTML = `
     <div data-role="ws-root" style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;background:#0a0c10;color:#e5e0d5">
       <div class="as-toolbar" style="flex-wrap:wrap;gap:6px 8px;padding:6px 12px;flex-shrink:0;border-bottom:1px solid rgba(255,255,255,0.08)">
         <div class="as-toolbar-group" style="gap:6px;flex-wrap:wrap">
@@ -207,6 +244,7 @@ export function mountWallSetPreview(container, ctx = {}) {
       </div>
     </div>
   `;
+  }
 
   const filterInput = container.querySelector('[data-role="ws-filter"]');
   const selectEl = container.querySelector('[data-role="ws-select"]');
@@ -672,6 +710,7 @@ export function mountWallSetPreview(container, ctx = {}) {
   selectEl?.addEventListener('change', () => {
     selectedId = selectEl.value;
     loadSelectedWallSet(false);
+    if (onSelectWallSet && selectedId) onSelectWallSet(selectedId);
   });
   lengthEl?.addEventListener('change', () => {
     corridorLength = Number.parseInt(lengthEl.value, 10) || 3;
@@ -715,6 +754,9 @@ export function mountWallSetPreview(container, ctx = {}) {
     toast('Reloading wall sets…');
     void fetchWallSets(true);
   });
+  container.querySelector('[data-act="ws-open-full"]')?.addEventListener('click', () => {
+    if (onOpenFull && currentEntry) onOpenFull(currentEntry);
+  });
 
   const resizeObserver = typeof ResizeObserver !== 'undefined'
     ? new ResizeObserver(() => { needsRender = true; })
@@ -722,8 +764,26 @@ export function mountWallSetPreview(container, ctx = {}) {
   resizeObserver?.observe(canvas);
 
   resetCamera();
-  void fetchWallSets(false);
+  if (preloadedSets) {
+    renderSelectOptions();
+    loadSelectedWallSet(false);
+  } else {
+    void fetchWallSets(false);
+  }
   rafId = window.requestAnimationFrame(drawFrame);
+
+  const selectWallSet = (id) => {
+    if (!id) return;
+    selectedId = id;
+    if (wallSets.length > 0) {
+      renderSelectOptions();
+      loadSelectedWallSet(false);
+    }
+  };
+
+  if (typeof ctx.onReady === 'function') {
+    ctx.onReady({ selectWallSet });
+  }
 
   return () => {
     disposed = true;

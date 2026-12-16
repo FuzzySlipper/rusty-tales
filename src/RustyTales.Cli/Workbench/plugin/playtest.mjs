@@ -1,7 +1,8 @@
 // Rusty Tales Studio Plugin for Asset Studio Hub (`uiModule: "plugin/playtest.mjs"`).
-// Hosts Streamed Playtest and the 3D Wall-Set Corridor Preview in one tab, talking
-// exclusively to the proxied Workbench API at `ctx.extBase`.
+// Hosts Streamed Playtest and the 3D Wall-Set Corridor Preview in one tab, plus
+// an Asset Inspector slot (`mountInspector`) for inline 3D preview on wall_set assets.
 import { mountWallSetPreview } from './wall-set-preview.mjs';
+import { matchWallSetForAsset, parseWallSetRoute } from './wall-set-corridor-math.mjs';
 
 function esc(str) {
   return String(str ?? '')
@@ -43,8 +44,14 @@ export function mount(container, ctx) {
   let historyIdx = -1;
   let pollTimer = null;
   let activeIframeUrl = '';
-  let activeMode = ctx.mode === 'wall-set' || ctx.mode === 'wall-sets' || Boolean(ctx.wallSet) ? 'wall-sets' : 'playtest';
+  const initialRoute = parseWallSetRoute(ctx.route);
+  let activeMode =
+    initialRoute.isWallSets || ctx.mode === 'wall-set' || ctx.mode === 'wall-sets' || Boolean(ctx.wallSet)
+      ? 'wall-sets'
+      : 'playtest';
+  let requestedWallSetId = initialRoute.wallSetId || ctx.wallSet || '';
   let disposeWallSet = null;
+  let wallSetController = null;
 
   const extJson = async (path, init) => {
     const res = await fetch(`${ctx.extBase}${path}`, {
@@ -496,7 +503,7 @@ export function mount(container, ctx) {
     }
   });
 
-  const setMode = (nextMode) => {
+  const setMode = (nextMode, opts = {}) => {
     activeMode = nextMode === 'wall-sets' ? 'wall-sets' : 'playtest';
     const isWallSets = activeMode === 'wall-sets';
     modePlaytestBtn?.classList.toggle('active', !isWallSets);
@@ -505,16 +512,49 @@ export function mount(container, ctx) {
     if (statePill) statePill.style.display = isWallSets ? 'none' : '';
     if (viewportEl) viewportEl.style.display = isWallSets ? 'none' : 'flex';
     if (wallSetStage) wallSetStage.style.display = isWallSets ? 'flex' : 'none';
+    if (opts.wallSetId) {
+      requestedWallSetId = opts.wallSetId;
+    }
     if (isWallSets && !disposeWallSet && wallSetStage) {
-      disposeWallSet = mountWallSetPreview(wallSetStage, ctx);
+      disposeWallSet = mountWallSetPreview(wallSetStage, {
+        ...ctx,
+        wallSet: requestedWallSetId,
+        onReady: (ctrl) => {
+          wallSetController = ctrl;
+        },
+        onSelectWallSet: (id) => {
+          requestedWallSetId = id;
+          ctx.navigate?.(`/wall-sets/${encodeURIComponent(id)}`, { replace: true });
+        },
+      });
+    } else if (isWallSets && opts.wallSetId && wallSetController) {
+      wallSetController.selectWallSet(opts.wallSetId);
     }
   };
 
-  modePlaytestBtn?.addEventListener('click', () => setMode('playtest'));
-  modeWallSetsBtn?.addEventListener('click', () => setMode('wall-sets'));
+  modePlaytestBtn?.addEventListener('click', () => {
+    setMode('playtest');
+    ctx.navigate?.('', { replace: true });
+  });
+  modeWallSetsBtn?.addEventListener('click', () => {
+    setMode('wall-sets');
+    const route = requestedWallSetId ? `/wall-sets/${encodeURIComponent(requestedWallSetId)}` : '/wall-sets';
+    ctx.navigate?.(route, { replace: true });
+  });
+
+  const unsubscribeRoute = typeof ctx.onRouteChange === 'function'
+    ? ctx.onRouteChange((nextRoute) => {
+        const parsed = parseWallSetRoute(nextRoute);
+        if (parsed.isWallSets) {
+          setMode('wall-sets', { wallSetId: parsed.wallSetId });
+        } else if (!nextRoute) {
+          setMode('playtest');
+        }
+      })
+    : null;
 
   renderConsole();
-  setMode(activeMode);
+  setMode(activeMode, { wallSetId: requestedWallSetId });
   void Promise.all([loadModules(), refreshStatus(true)]);
   pollTimer = window.setInterval(() => {
     if (!busy && status?.running) void refreshStatus(true);
@@ -523,11 +563,49 @@ export function mount(container, ctx) {
   return () => {
     disposed = true;
     if (pollTimer !== null) window.clearInterval(pollTimer);
+    if (typeof unsubscribeRoute === 'function') unsubscribeRoute();
     if (disposeWallSet) {
       disposeWallSet();
       disposeWallSet = null;
+      wallSetController = null;
     }
   };
+}
+
+/**
+ * Asset Studio Hub `inspector` slot: when viewing a wall_set asset (such as any
+ * file under "Dungeon Wall Sets"), embeds a live interactive 3D Corridor Preview
+ * directly in the asset inspector sidebar with a one-click jump to the full view.
+ */
+export async function mountInspector(container, ctx) {
+  if (!ctx?.asset || !ctx?.extBase) return undefined;
+  let wallSets = [];
+  try {
+    const res = await fetch(`${ctx.extBase}/api/wall-sets`);
+    if (!res.ok) return undefined;
+    const data = await res.json();
+    wallSets = Array.isArray(data.wallSets) ? data.wallSets : [];
+  } catch {
+    return undefined;
+  }
+
+  const matched = matchWallSetForAsset(wallSets, ctx.asset);
+  if (!matched) return undefined;
+
+  return mountWallSetPreview(container, {
+    ...ctx,
+    compact: true,
+    wallSets,
+    wallSet: matched.qualifiedId,
+    onOpenFull: (entry) => {
+      const target = `/wall-sets/${encodeURIComponent(entry.qualifiedId)}`;
+      if (typeof ctx.openPlugin === 'function') {
+        ctx.openPlugin(ctx.pluginId || 'rusty-tales', target);
+      } else if (typeof ctx.navigate === 'function') {
+        ctx.navigate(target);
+      }
+    },
+  });
 }
 
 export default mount;

@@ -64,6 +64,65 @@ export function isWallSetAsset(entry) {
 }
 
 /**
+ * Parse a plugin sub-route such as `"/wall-sets"` or `"/wall-sets/wiz6-art%3Aw6_castle"`.
+ * Returns `{ isWallSets: boolean, wallSetId: string }`.
+ */
+export function parseWallSetRoute(route) {
+  const raw = String(route ?? '').trim();
+  if (!raw) return { isWallSets: false, wallSetId: '' };
+  const cleaned = raw.replace(/^#+/, '').replace(/^\/+/, '');
+  if (cleaned === 'wall-sets' || cleaned === 'wall-set') {
+    return { isWallSets: true, wallSetId: '' };
+  }
+  const match = cleaned.match(/^wall-sets?\/(.+)$/);
+  if (!match) return { isWallSets: false, wallSetId: '' };
+  try {
+    return { isWallSets: true, wallSetId: decodeURIComponent(match[1]) };
+  } catch {
+    return { isWallSets: true, wallSetId: match[1] };
+  }
+}
+
+/**
+ * Match an Asset Studio catalog asset (`{ id, name, category, path }`) to a wall_set
+ * returned by `/api/wall-sets`.
+ */
+export function matchWallSetForAsset(wallSets, asset) {
+  if (!Array.isArray(wallSets) || wallSets.length === 0 || !asset || typeof asset !== 'object') {
+    return null;
+  }
+
+  const normPath = String(asset.path || '').replaceAll('\\', '/').toLowerCase();
+  const baseName = normPath.split('/').pop() || String(asset.name || '').toLowerCase();
+  const stem = baseName.replace(/\.[^.]+$/, '');
+  const assetId = String(asset.id || '').toLowerCase();
+  const assetName = String(asset.name || '').toLowerCase();
+
+  // 1. Exact relative-path suffix match (e.g. "modules/wiz6-art/walls/w6_castle.png" ends with "walls/w6_castle.png").
+  if (normPath) {
+    const byPath = wallSets.find((w) => {
+      const wf = String(w.file || '').replaceAll('\\', '/').toLowerCase();
+      if (!wf) return false;
+      const modPrefix = w.moduleId ? `${String(w.moduleId).toLowerCase()}/${wf}` : '';
+      return normPath === wf || (modPrefix && normPath.endsWith(`/${modPrefix}`)) || normPath.endsWith(`/${wf}`);
+    });
+    if (byPath) return byPath;
+  }
+
+  // 2. Qualified ID or local ID match against asset id, filename stem, or name.
+  return (
+    wallSets.find((w) => {
+      const qid = String(w.qualifiedId || '').toLowerCase();
+      const wid = String(w.id || '').toLowerCase();
+      return (
+        (qid && (assetId === qid || assetName === qid)) ||
+        (wid && (stem === wid || assetId === wid || assetId.endsWith(`:${wid}`) || assetId.endsWith(`/${wid}`)))
+      );
+    }) || null
+  );
+}
+
+/**
  * Build a 3D corridor mesh + tile-seam wireframe lines for inspecting wall_set textures.
  *
  * Coordinate system (right-handed, Y up):
