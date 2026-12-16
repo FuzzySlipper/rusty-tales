@@ -66,6 +66,12 @@ public sealed class RuleSet : IDefinitionLookup
         }
 
         rules.ModuleRules = ModuleRules;
+        rules.Scripts = ModuleRules.Scripts;
+        foreach ((Definition npc, Characters.Character character) in ModuleRules.Npcs)
+        {
+            rules.Npcs[npc] = character;
+        }
+
         return rules;
     }
 

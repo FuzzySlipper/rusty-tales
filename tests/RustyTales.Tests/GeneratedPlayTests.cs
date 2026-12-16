@@ -274,6 +274,168 @@ public sealed class GeneratedPlayTests
         Assert.Contains("drone_2", o2, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Runtime_generated_areas_preserve_module_script_commands_hooks_and_saves()
+    {
+        using TempModules scratch = new();
+        CampaignTests.WriteParty(scratch, Rules.ClassicPath);
+
+        string camp = scratch.Manifest("crystal-camp", $$"""
+            {
+              "format": 1,
+              "id": "crystal-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Crystal Clearing",
+              "provenance": "Original test fixture.",
+              "requires": [{{Require("classic", "*")}}, {{Require("placeholder-art", "*")}}],
+              "scripts": {
+                "files": ["scripts/crystal.ts"],
+                "state": { "probes": 0, "turns": 0 }
+              }
+            }
+            """);
+
+        scratch.Write("crystal-camp/scripts/crystal.ts", """
+            command("probe", (_args, state) => {
+                const next = state.probes + 1;
+                set("probes", next);
+                say(`probe:${next}@${read("campaign.area")} turns:${state.turns}`);
+            });
+            on("turn.after", (_ev, state) => {
+                set("turns", state.turns + 1);
+            });
+            """);
+        scratch.Write("crystal-camp/scripts/out/crystal.js", """
+            "use strict";
+            command("probe", function (_args, state) {
+                var next = state.probes + 1;
+                set("probes", next);
+                say("probe:" + next + "@" + read("campaign.area") + " turns:" + state.turns);
+            });
+            on("turn.after", function (_ev, state) {
+                set("turns", state.turns + 1);
+            });
+            """);
+
+        scratch.Write("crystal-camp/forest_world.json", """
+            {
+              "type": "generator",
+              "id": "forest_world",
+              "size": [4, 3],
+              "terrain": { "rock": { "glyph": "#", "solid": true }, "floor": { "glyph": "." } },
+              "layers": [
+                { "id": "open", "step": "fill", "terrain": "floor", "where": "cell.border > 0" },
+                { "id": "gate", "step": "place", "feature": "gate", "where": "cell.x == 1 and cell.y == 1" },
+                { "id": "return_portal", "step": "place", "feature": "return_portal", "where": "cell.x == 2 and cell.y == 1" }
+              ],
+              "emit": {
+                "view": "first_person",
+                "area": { "name": "Crystal Forest" },
+                "entries": { "gate": "gate" },
+                "cells": {
+                  "return_portal": { "event": "return_glade" }
+                }
+              }
+            }
+            """);
+
+        scratch.Write("crystal-camp/campaign.json", """
+            [
+              {
+                "type": "area",
+                "id": "glade",
+                "name": "Crystal Glade",
+                "map": [
+                  "+--+--+",
+                  "|     |",
+                  "+--+--+"
+                ],
+                "entries": {
+                  "start": { "at": [0, 0], "facing": "east" }
+                },
+                "cells": [
+                  { "at": [1, 0], "event": "enter_forest" }
+                ]
+              },
+              {
+                "type": "event",
+                "id": "enter_forest",
+                "kind": "teleport",
+                "generator": "forest_world",
+                "instance": "'run_1'",
+                "entry": "gate"
+              },
+              {
+                "type": "event",
+                "id": "return_glade",
+                "kind": "teleport",
+                "area": "glade",
+                "entry": "start"
+              },
+              {
+                "type": "campaign",
+                "id": "crystal",
+                "name": "Crystal Clearing",
+                "start": { "area": "glade", "entry": "start" },
+                "party": { "min": 1, "max": 4 }
+              }
+            ]
+            """);
+
+        // 1. Before entering generated area, then enter generated area, run probe + turn.after, and save.
+        scratch.Write("part1.script", """
+            probe
+            pass
+            east
+            probe
+            pass
+            probe
+            """);
+
+        (int c1, string o1) = CampaignTests.Run(
+            scratch,
+            "play",
+            "--campaign", camp,
+            "--modules", FirstPartyModules,
+            "--party", "ada.json",
+            "--seed", "1",
+            "--script", "part1.script",
+            "--fail-on-refusal",
+            "--save", "mid.json");
+        Assert.True(c1 == 0, o1);
+        Assert.Contains("probe:1@crystal-camp:glade turns:0", o1, StringComparison.Ordinal);
+        Assert.Contains("probe:2@crystal-camp:forest_world_run_1 turns:3", o1, StringComparison.Ordinal);
+        Assert.Contains("probe:3@crystal-camp:forest_world_run_1 turns:5", o1, StringComparison.Ordinal);
+
+        // 2. Load save inside generated area, verify probe + turn.after, leave back to glade,
+        //    verify probe in glade, then re-enter generated area and verify probe + turn.after again.
+        scratch.Write("part2.script", """
+            probe
+            pass
+            east
+            probe
+            east
+            probe
+            pass
+            probe
+            """);
+
+        (int c2, string o2) = CampaignTests.Run(
+            scratch,
+            "play",
+            "--campaign", camp,
+            "--modules", FirstPartyModules,
+            "--load", "mid.json",
+            "--script", "part2.script",
+            "--fail-on-refusal");
+        Assert.True(c2 == 0, o2);
+        Assert.Contains("probe:4@crystal-camp:forest_world_run_1 turns:6", o2, StringComparison.Ordinal);
+        Assert.Contains("probe:5@crystal-camp:glade turns:9", o2, StringComparison.Ordinal);
+        Assert.Contains("probe:6@crystal-camp:forest_world_run_1 turns:11", o2, StringComparison.Ordinal);
+        Assert.Contains("probe:7@crystal-camp:forest_world_run_1 turns:13", o2, StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// A small original campaign: a picked town, a market square generated at
     /// load (seed 4) with an authored notice, and a well that leads to the
