@@ -286,6 +286,93 @@ public sealed partial class CampaignRunner
     }
 
     private int _nestedCommandDepth;
+    private bool _inTurnHook;
+
+    /// <summary>Whether the active area (or campaign default) opts into per-action exploration turns (ticking area actors on every world-mutating action rather than only on movement steps).</summary>
+    internal bool IsPerActionTurnMode()
+    {
+        if (_state.Area.Json.TryGetProperty("turn_mode", out JsonElement areaMode) && areaMode.ValueKind == JsonValueKind.String)
+        {
+            return string.Equals(areaMode.GetString(), "per_action", StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (_state.Campaign.Json.TryGetProperty("turn_mode", out JsonElement campMode) && campMode.ValueKind == JsonValueKind.String)
+        {
+            return string.Equals(campMode.GetString(), "per_action", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
+    internal static string ClassifyActionKind(string verb) => verb.ToLowerInvariant() switch
+    {
+        "north" or "south" or "east" or "west" or "forward" or "back" or "left" or "right" or "around" or "move" or "go" or "step" => "move",
+        "pass" or "wait" => "pass",
+        "use" or "drink" or "eat" or "read" => "use",
+        "cast" => "cast",
+        "talk" or "ask" => "talk",
+        "take" or "get" or "pickup" or "pick" or "grab" => "pickup",
+        "drop" => "drop",
+        "throw" or "fling" => "throw",
+        "equip" or "unequip" or "wear" or "wield" => "equip",
+        "act" => "act",
+        "interact" or "open" or "close" or "unlock" or "lock" or "pull" or "push" or "press" or "climb" or "search" or "give" => "interact",
+        _ => "command",
+    };
+
+    /// <summary>
+    /// Advances the persisted exploration turn counter, ticks per-turn condition/item upkeep,
+    /// steps area actors in <c>per_action</c> mode, and raises <see cref="RpgHooks.TurnAfter"/> once.
+    /// Guarded against re-entrancy when invoked from inside a <c>turn.after</c> handler.
+    /// </summary>
+    internal void AdvanceExplorationTurn(string verb, string? explicitAction, int cost, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (_inTurnHook || cost < 1 || _state.Ended || _state.PendingCombat is not null)
+        {
+            return;
+        }
+
+        _inTurnHook = true;
+        try
+        {
+            string action = string.IsNullOrWhiteSpace(explicitAction) ? ClassifyActionKind(verb) : explicitAction;
+            for (int i = 0; i < cost; i++)
+            {
+                _state.ElapsedTurns++;
+                Upkeep.AdvanceTurn(dice, facts);
+                if (IsPerActionTurnMode()
+                    && !_state.Ended
+                    && !IsAwaitingInput()
+                    && !EvaluateClock(_state.Area).RunsClock)
+                {
+                    Actors.Step(dice, facts);
+                }
+
+                if (_state.Ended || _state.PendingCombat is not null)
+                {
+                    break;
+                }
+            }
+
+            Context(dice, facts).Raise(RpgHooks.TurnAfter, new TurnAfterRaised(
+                _state.ElapsedTurns,
+                action,
+                verb,
+                cost,
+                _state.Area.QualifiedId,
+                _state.ElapsedSteps));
+            PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+            if (!_state.Ended && !IsAwaitingInput() && _state.PendingEvents.Count > 0)
+            {
+                Chain.RunQueued(dice, facts);
+                PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+            }
+        }
+        finally
+        {
+            _inTurnHook = false;
+        }
+    }
 
     /// <summary>Runs a registered deterministic command invoked from a bounded script (<c>op({ op: "command", line })</c>), guarded against recursive script loops.</summary>
     internal void ExecuteNestedCommand(string line, DiceRoller dice, List<PlayFact> facts)
@@ -633,6 +720,16 @@ public sealed partial class CampaignRunner
         {
             Chain.RunQueued(dice, facts);
             PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+        }
+
+        if (_nestedCommandDepth == 0
+            && costsTime
+            && !facts.Any(fact => fact is RefusedFact)
+            && !_state.Ended
+            && _state.PendingCombat is null
+            && !IsAwaitingInput())
+        {
+            AdvanceExplorationTurn(verb, null, 1, dice, facts);
         }
 
         Lighting.RecordExploredCells();

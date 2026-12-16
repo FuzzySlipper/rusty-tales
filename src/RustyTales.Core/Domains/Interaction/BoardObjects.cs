@@ -1,0 +1,1109 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Facts;
+
+namespace RustyTales.Core.Domains;
+
+/// <summary>Unified view of one active static or runtime-spawned board object in an area.</summary>
+public sealed record BoardObject(
+    string AreaId,
+    string Id,
+    string Kind,
+    string Name,
+    int X,
+    int Y,
+    int Width,
+    int Height,
+    bool Blocking,
+    bool Movable,
+    bool Dynamic,
+    bool Attached,
+    int? Dx,
+    int? Dy,
+    string? Sprite,
+    IReadOnlyList<string> Tags,
+    IReadOnlyDictionary<string, string> State)
+{
+    public bool Covers(int cellX, int cellY) =>
+        cellX >= X && cellX < X + Width && cellY >= Y && cellY < Y + Height;
+
+    public IEnumerable<(int X, int Y)> Cells()
+    {
+        for (int dy = 0; dy < Height; dy++)
+        {
+            for (int dx = 0; dx < Width; dx++)
+            {
+                yield return (X + dx, Y + dy);
+            }
+        }
+    }
+}
+
+/// <summary>Outcome of sliding a board object along a cardinal direction until blocked.</summary>
+public sealed record ObjectSlideResult(
+    string Id,
+    int FromX,
+    int FromY,
+    int ToX,
+    int ToY,
+    int Distance,
+    string StoppedBy,
+    string? BlockerId);
+
+/// <summary>Structured fact emitted when a grid board object is spawned, destroyed, moved, slid, attached, or detached.</summary>
+public sealed record BoardObjectFact(
+    string Action,
+    string ObjectId,
+    string ObjectKind,
+    string AreaId,
+    int X,
+    int Y,
+    int? FromX = null,
+    int? FromY = null,
+    int? Distance = null,
+    string? StoppedBy = null,
+    string? BlockerId = null) : PlayFact
+{
+    public override string Kind => "board_object";
+
+    public override (string Key, object Value)? Details => ("board_object", new
+    {
+        action = Action,
+        id = ObjectId,
+        kind = ObjectKind,
+        area = AreaId,
+        x = X,
+        y = Y,
+        from_x = FromX,
+        from_y = FromY,
+        distance = Distance,
+        stopped_by = StoppedBy,
+        blocker_id = BlockerId,
+    });
+
+    public override string Describe() => Action switch
+    {
+        "spawn" => $"Spawned {ObjectId} ({ObjectKind}) at [{X}, {Y}].",
+        "destroy" => $"Removed {ObjectId} ({ObjectKind}) from [{X}, {Y}].",
+        "slide" => $"Slid {ObjectId} from [{FromX}, {FromY}] to [{X}, {Y}] ({Distance} cells, stopped by {StoppedBy}{(BlockerId is not null ? $":{BlockerId}" : "")}).",
+        "move" => $"Moved {ObjectId} from [{FromX}, {FromY}] to [{X}, {Y}].",
+        "attach" => $"Attached {ObjectId} at offset [{FromX}, {FromY}].",
+        "detach" => $"Detached {ObjectId} at [{X}, {Y}].",
+        _ => $"Updated {ObjectId} at [{X}, {Y}].",
+    };
+}
+
+/// <summary>
+/// Grid board occupancy and runtime object lifecycle (<c>#11790</c>): unified view over static
+/// <c>area.objects</c> and runtime-spawned <see cref="DynamicWorldObject"/>s, multi-cell
+/// footprints, blocking collision checks, party-attached carried pieces, and slide/move/spawn/destroy
+/// operations usable from events, interactions, and bounded TypeScript.
+/// </summary>
+public sealed class BoardObjects(CampaignRunner runner)
+{
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
+    public static string KeyOf(string areaId, string objectId) => $"{areaId}@{objectId}";
+
+    /// <summary>Whether <paramref name="area"/> opts into objects blocking movement by default (<c>area.board.objects_block</c>).</summary>
+    public bool AreaObjectsBlockByDefault(Definition area) =>
+        area.Json.TryGetProperty("board", out JsonElement board)
+        && board.ValueKind == JsonValueKind.Object
+        && board.TryGetProperty("objects_block", out JsonElement ob)
+        && ob.ValueKind == JsonValueKind.True;
+
+    /// <summary>Whether party-attached board pieces follow the party across area exits/doors (<c>area.board.carry_across_areas</c>, default true).</summary>
+    public bool CarryAcrossAreas(Definition area) =>
+        !(area.Json.TryGetProperty("board", out JsonElement board)
+            && board.ValueKind == JsonValueKind.Object
+            && board.TryGetProperty("carry_across_areas", out JsonElement carry)
+            && carry.ValueKind == JsonValueKind.False);
+
+    /// <summary>Returns all active static and runtime-spawned board objects in <paramref name="area"/>, sorted deterministically.</summary>
+    public List<BoardObject> AllInArea(Definition area)
+    {
+        List<BoardObject> list = [];
+        bool defaultBlock = AreaObjectsBlockByDefault(area);
+        Dictionary<string, AttachedBoardObject> attachedById = new(StringComparer.Ordinal);
+        foreach (AttachedBoardObject att in State.Features.AttachedObjects)
+        {
+            if (string.Equals(att.AreaId, area.QualifiedId, StringComparison.Ordinal))
+            {
+                attachedById[att.Id] = att;
+            }
+        }
+
+        if (area.Json.TryGetProperty("objects", out JsonElement objects) && objects.ValueKind == JsonValueKind.Array)
+        {
+            int index = 0;
+            foreach (JsonElement obj in objects.EnumerateArray())
+            {
+                int objIdx = index++;
+                if (obj.TryGetProperty("when", out _) && !runner.IsTrue(area, $"$.objects[{objIdx}].when"))
+                {
+                    continue;
+                }
+
+                string id = obj.GetProperty("id").GetString()!;
+                if (runner.AreaObjects.IsObjectConcealed(area, id, obj))
+                {
+                    continue;
+                }
+
+                string key = KeyOf(area.QualifiedId, id);
+                State.Features.ObjectStates.TryGetValue(key, out WorldObjectState? state);
+                (int x, int y) = runner.AreaObjects.EffectiveObjectCell(area, id, obj);
+                (int width, int height) = ReadFootprint(obj);
+                bool blocking = state?.Blocking
+                    ?? (obj.TryGetProperty("blocking", out JsonElement blkEl) && blkEl.ValueKind is JsonValueKind.True or JsonValueKind.False
+                        ? blkEl.GetBoolean()
+                        : defaultBlock);
+                bool movable = !obj.TryGetProperty("movable", out JsonElement movEl) || movEl.ValueKind != JsonValueKind.False;
+                string kind = obj.TryGetProperty("kind", out JsonElement kindEl) && kindEl.ValueKind == JsonValueKind.String
+                    ? kindEl.GetString()!
+                    : id;
+                string name = obj.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String
+                    ? nameEl.GetString()!
+                    : id;
+
+                string? sprite = state?.Sprite;
+                if (sprite is null && obj.TryGetProperty("sprite", out _))
+                {
+                    sprite = Rules.TryReference(area, $"$.objects[{objIdx}].sprite")?.QualifiedId;
+                }
+
+                List<string> tags = [];
+                if (obj.TryGetProperty("tags", out JsonElement tagsEl) && tagsEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement t in tagsEl.EnumerateArray())
+                    {
+                        if (t.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(t.GetString()))
+                        {
+                            tags.Add(t.GetString()!);
+                        }
+                    }
+                }
+
+                if (state is not null)
+                {
+                    foreach (string removed in state.RemovedTags)
+                    {
+                        tags.RemoveAll(t => string.Equals(t, removed, StringComparison.OrdinalIgnoreCase));
+                    }
+
+                    foreach (string added in state.AddedTags)
+                    {
+                        if (!tags.Contains(added, StringComparer.OrdinalIgnoreCase))
+                        {
+                            tags.Add(added);
+                        }
+                    }
+                }
+
+                Dictionary<string, string> values = new(StringComparer.Ordinal);
+                if (obj.TryGetProperty("states", out JsonElement statesEl) && statesEl.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (JsonProperty kv in statesEl.EnumerateObject())
+                    {
+                        if (kv.Value.ValueKind == JsonValueKind.String)
+                        {
+                            values[kv.Name] = kv.Value.GetString()!;
+                        }
+                    }
+                }
+
+                if (state is not null)
+                {
+                    foreach ((string k, string v) in state.Values)
+                    {
+                        values[k] = v;
+                    }
+                }
+
+                attachedById.TryGetValue(id, out AttachedBoardObject? att);
+                list.Add(new BoardObject(
+                    area.QualifiedId,
+                    id,
+                    kind,
+                    name,
+                    x,
+                    y,
+                    width,
+                    height,
+                    blocking,
+                    movable,
+                    Dynamic: false,
+                    Attached: att is not null,
+                    Dx: att?.Dx,
+                    Dy: att?.Dy,
+                    Sprite: sprite,
+                    Tags: tags,
+                    State: values));
+            }
+        }
+
+        foreach (DynamicWorldObject dyn in State.Features.DynamicObjects.Values)
+        {
+            if (!string.Equals(dyn.AreaId, area.QualifiedId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            attachedById.TryGetValue(dyn.Id, out AttachedBoardObject? att);
+            list.Add(new BoardObject(
+                dyn.AreaId,
+                dyn.Id,
+                dyn.Kind,
+                dyn.Name,
+                dyn.X,
+                dyn.Y,
+                dyn.Width,
+                dyn.Height,
+                dyn.Blocking,
+                dyn.Movable,
+                Dynamic: true,
+                Attached: att is not null,
+                Dx: att?.Dx,
+                Dy: att?.Dy,
+                Sprite: dyn.Sprite,
+                Tags: dyn.Tags.ToList(),
+                State: new Dictionary<string, string>(dyn.Values, StringComparer.Ordinal)));
+        }
+
+        list.Sort((a, b) =>
+        {
+            int c = a.Y.CompareTo(b.Y);
+            if (c != 0) return c;
+            c = a.X.CompareTo(b.X);
+            return c != 0 ? c : string.CompareOrdinal(a.Id, b.Id);
+        });
+        return list;
+    }
+
+    public BoardObject? Find(Definition area, string id) =>
+        AllInArea(area).FirstOrDefault(o => string.Equals(o.Id, id, StringComparison.Ordinal));
+
+    /// <summary>Returns the blocking board object occupying (<paramref name="x"/>, <paramref name="y"/>), if any.</summary>
+    public BoardObject? BlockingAt(Definition area, int x, int y, HashSet<string>? ignoreIds = null)
+    {
+        foreach (BoardObject obj in AllInArea(area))
+        {
+            if (!obj.Blocking)
+            {
+                continue;
+            }
+
+            if (ignoreIds is not null && ignoreIds.Contains(obj.Id))
+            {
+                continue;
+            }
+
+            if (obj.Covers(x, y))
+            {
+                return obj;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Returns the blocking object at (<paramref name="x"/>, <paramref name="y"/>), or else the first active object there.</summary>
+    public BoardObject? At(Definition area, int x, int y)
+    {
+        BoardObject? fallback = null;
+        foreach (BoardObject obj in AllInArea(area))
+        {
+            if (!obj.Covers(x, y))
+            {
+                continue;
+            }
+
+            if (obj.Blocking)
+            {
+                return obj;
+            }
+
+            fallback ??= obj;
+        }
+
+        return fallback;
+    }
+
+    /// <summary>Returns all cells in <paramref name="area"/> currently occupied by blocking board objects.</summary>
+    public HashSet<(int X, int Y)> BlockingCells(Definition area)
+    {
+        HashSet<(int X, int Y)> cells = [];
+        foreach (BoardObject obj in AllInArea(area))
+        {
+            if (!obj.Blocking)
+            {
+                continue;
+            }
+
+            foreach ((int cx, int cy) in obj.Cells())
+            {
+                cells.Add((cx, cy));
+            }
+        }
+
+        return cells;
+    }
+
+    /// <summary>Returns the set of IDs of objects currently attached to the party in <paramref name="area"/>.</summary>
+    public HashSet<string> AttachedIdsIn(Definition area)
+    {
+        HashSet<string> ids = new(StringComparer.Ordinal);
+        foreach (AttachedBoardObject att in State.Features.AttachedObjects)
+        {
+            if (string.Equals(att.AreaId, area.QualifiedId, StringComparison.Ordinal))
+            {
+                ids.Add(att.Id);
+            }
+        }
+
+        return ids;
+    }
+
+    /// <summary>Checks whether a footprint [<paramref name="x"/>..<paramref name="x"/>+<paramref name="width"/>-1, <paramref name="y"/>..<paramref name="y"/>+<paramref name="height"/>-1] is clear of walls, impassable tiles, blocking actors, party (optional), and blocking objects.</summary>
+    public bool IsFootprintClear(
+        Definition area,
+        int x,
+        int y,
+        int width,
+        int height,
+        HashSet<string>? ignoreIds,
+        bool checkParty,
+        out string stoppedBy,
+        out string? blockerId)
+    {
+        AreaMap map = runner.Grid.Map(area);
+        Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap);
+        for (int dy = 0; dy < height; dy++)
+        {
+            for (int dx = 0; dx < width; dx++)
+            {
+                int cx = x + dx;
+                int cy = y + dy;
+                if (!map.Contains(cx, cy))
+                {
+                    stoppedBy = "edge";
+                    blockerId = null;
+                    return false;
+                }
+
+                if (tilemap is not null && !runner.Grid.IsTilemapCellPassable(area, tilemap, cx, cy, out _))
+                {
+                    stoppedBy = "wall";
+                    blockerId = null;
+                    return false;
+                }
+
+                if (checkParty && area == State.Area && cx == State.X && cy == State.Y)
+                {
+                    stoppedBy = "party";
+                    blockerId = "party";
+                    return false;
+                }
+
+                if (runner.Actors.At(area, cx, cy).FirstOrDefault(a => !a.Passable) is ActiveActor actor)
+                {
+                    stoppedBy = "actor";
+                    blockerId = actor.Id;
+                    return false;
+                }
+
+                if (BlockingAt(area, cx, cy, ignoreIds) is BoardObject other)
+                {
+                    stoppedBy = "object";
+                    blockerId = other.Id;
+                    return false;
+                }
+            }
+        }
+
+        stoppedBy = "clear";
+        blockerId = null;
+        return true;
+    }
+
+    /// <summary>Checks whether moving a footprint one step in <paramref name="direction"/> can cross all traversed cell edges without hitting walls or closed doors.</summary>
+    private bool CanStepFootprintEdge(Definition area, AreaMap map, int fromX, int fromY, int width, int height, Facing direction, out string stoppedBy)
+    {
+        for (int dy = 0; dy < height; dy++)
+        {
+            for (int dx = 0; dx < width; dx++)
+            {
+                int sx = fromX + dx;
+                int sy = fromY + dy;
+                (int nx, int ny) = map.StepFrom(sx, sy, direction);
+                if (!map.Wrap && !map.Contains(nx, ny))
+                {
+                    stoppedBy = "edge";
+                    return false;
+                }
+
+                Edge edge = AreaMap.EffectiveEdge(runner.Grid.EdgeFor(area, map, sx, sy, direction), direction);
+                if (edge is Edge.Wall or Edge.Secret or Edge.Door)
+                {
+                    stoppedBy = edge == Edge.Door ? "door" : "wall";
+                    return false;
+                }
+            }
+        }
+
+        stoppedBy = "clear";
+        return true;
+    }
+
+    /// <summary>Validates that moving the party from (<paramref name="fromX"/>, <paramref name="fromY"/>) to (<paramref name="toX"/>, <paramref name="toY"/>) keeps every attached piece clear of walls, edges, actors, and other blocking objects.</summary>
+    public bool CanMovePartyWithAttachments(Definition area, int fromX, int fromY, int toX, int toY, Facing direction, out string? refusal)
+    {
+        refusal = null;
+        HashSet<string> attachedIds = AttachedIdsIn(area);
+        if (attachedIds.Count == 0)
+        {
+            return true;
+        }
+
+        AreaMap map = runner.Grid.Map(area);
+        foreach (AttachedBoardObject att in State.Features.AttachedObjects)
+        {
+            if (!string.Equals(att.AreaId, area.QualifiedId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (Find(area, att.Id) is not BoardObject obj)
+            {
+                continue;
+            }
+
+            int oldX = fromX + att.Dx;
+            int oldY = fromY + att.Dy;
+            int newX = toX + att.Dx;
+            int newY = toY + att.Dy;
+            if (!CanStepFootprintEdge(area, map, oldX, oldY, obj.Width, obj.Height, direction, out string edgeStop))
+            {
+                refusal = $"carrying {obj.Name} is blocked by a {edgeStop} to the {Facings.Name(direction)}.";
+                return false;
+            }
+
+            if (!IsFootprintClear(area, newX, newY, obj.Width, obj.Height, attachedIds, checkParty: false, out string stop, out string? blocker))
+            {
+                // Also verify the carried object does not land on the party's new cell.
+                refusal = $"carrying {obj.Name} is blocked to the {Facings.Name(direction)} ({stop}{(blocker is not null ? $": {blocker}" : "")}).";
+                return false;
+            }
+
+            if (newX <= toX && toX < newX + obj.Width && newY <= toY && toY < newY + obj.Height)
+            {
+                refusal = $"carrying {obj.Name} would collide with your own position.";
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Repositions all party-attached objects in <paramref name="area"/> to follow the party's new cell.</summary>
+    public void MoveAttachmentsWithParty(Definition area, int newPartyX, int newPartyY)
+    {
+        foreach (AttachedBoardObject att in State.Features.AttachedObjects)
+        {
+            if (!string.Equals(att.AreaId, area.QualifiedId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            SetObjectPositionInternal(area, att.Id, newPartyX + att.Dx, newPartyY + att.Dy);
+        }
+    }
+
+    /// <summary>Relocates party-attached pieces when the party moves between areas (if <c>carry_across_areas</c> allows it; otherwise detaches them cleanly).</summary>
+    public void HandleAreaTransition(Definition fromArea, Definition toArea, int destPartyX, int destPartyY)
+    {
+        if (State.Features.AttachedObjects.Count == 0 || fromArea == toArea)
+        {
+            return;
+        }
+
+        if (!CarryAcrossAreas(fromArea) || !CarryAcrossAreas(toArea))
+        {
+            State.Features.AttachedObjects.RemoveAll(a => string.Equals(a.AreaId, fromArea.QualifiedId, StringComparison.Ordinal));
+            return;
+        }
+
+        HashSet<string> attachedIds = AttachedIdsIn(fromArea);
+        List<AttachedBoardObject> carried = State.Features.AttachedObjects
+            .Where(a => string.Equals(a.AreaId, fromArea.QualifiedId, StringComparison.Ordinal))
+            .ToList();
+        foreach (AttachedBoardObject att in carried)
+        {
+            int targetX = destPartyX + att.Dx;
+            int targetY = destPartyY + att.Dy;
+            string oldKey = KeyOf(fromArea.QualifiedId, att.Id);
+            if (State.Features.DynamicObjects.TryGetValue(oldKey, out DynamicWorldObject? dyn))
+            {
+                if (!IsFootprintClear(toArea, targetX, targetY, dyn.Width, dyn.Height, attachedIds, checkParty: true, out _, out _))
+                {
+                    // Leave it behind in the previous area if destination offset is blocked.
+                    State.Features.AttachedObjects.Remove(att);
+                    continue;
+                }
+
+                State.Features.DynamicObjects.Remove(oldKey);
+                dyn.AreaId = toArea.QualifiedId;
+                dyn.X = targetX;
+                dyn.Y = targetY;
+                State.Features.DynamicObjects[KeyOf(toArea.QualifiedId, dyn.Id)] = dyn;
+                att.AreaId = toArea.QualifiedId;
+            }
+            else if (Find(fromArea, att.Id) is BoardObject staticObj)
+            {
+                // Promote static area object to a runtime object in the new area while removing it from the old area.
+                if (!IsFootprintClear(toArea, targetX, targetY, staticObj.Width, staticObj.Height, attachedIds, checkParty: true, out _, out _))
+                {
+                    State.Features.AttachedObjects.Remove(att);
+                    continue;
+                }
+
+                WorldObjectState oldState = GetOrCreateStaticState(fromArea, staticObj.Id);
+                oldState.Removed = true;
+                DynamicWorldObject migrated = new()
+                {
+                    AreaId = toArea.QualifiedId,
+                    Id = staticObj.Id,
+                    Kind = staticObj.Kind,
+                    Name = staticObj.Name,
+                    X = targetX,
+                    Y = targetY,
+                    Width = staticObj.Width,
+                    Height = staticObj.Height,
+                    Blocking = staticObj.Blocking,
+                    Movable = staticObj.Movable,
+                    Sprite = staticObj.Sprite,
+                };
+                migrated.Tags.AddRange(staticObj.Tags);
+                foreach ((string k, string v) in staticObj.State)
+                {
+                    migrated.Values[k] = v;
+                }
+
+                State.Features.DynamicObjects[KeyOf(toArea.QualifiedId, migrated.Id)] = migrated;
+                att.AreaId = toArea.QualifiedId;
+            }
+        }
+    }
+
+    public string? Spawn(
+        Definition area,
+        string? id,
+        string kind,
+        string? name,
+        int x,
+        int y,
+        int width,
+        int height,
+        bool? blocking,
+        bool? movable,
+        string? sprite,
+        IReadOnlyList<string>? tags,
+        IReadOnlyDictionary<string, string>? state,
+        bool force,
+        List<PlayFact> facts,
+        out string? spawnedId)
+    {
+        spawnedId = null;
+        int w = Math.Max(1, width);
+        int h = Math.Max(1, height);
+        bool doesBlock = blocking ?? AreaObjectsBlockByDefault(area);
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            State.Features.NextDynamicObjectSeq++;
+            id = $"obj_{State.Features.NextDynamicObjectSeq.ToString(CultureInfo.InvariantCulture)}";
+        }
+
+        if (Find(area, id) is not null)
+        {
+            return $"an active object with id '{id}' already exists in {area.Name}.";
+        }
+
+        if (!force && doesBlock && !IsFootprintClear(area, x, y, w, h, ignoreIds: null, checkParty: true, out string stop, out string? blocker))
+        {
+            return $"cannot spawn '{id}' at [{x}, {y}]: blocked by {stop}{(blocker is not null ? $" ({blocker})" : "")}.";
+        }
+
+        AreaMap map = runner.Grid.Map(area);
+        if (!map.Contains(x, y) || !map.Contains(x + w - 1, y + h - 1))
+        {
+            return $"cannot spawn '{id}' at [{x}, {y}]: footprint [{w}x{h}] is outside {area.Name}.";
+        }
+
+        DynamicWorldObject created = new()
+        {
+            AreaId = area.QualifiedId,
+            Id = id,
+            Kind = string.IsNullOrWhiteSpace(kind) ? id : kind,
+            Name = string.IsNullOrWhiteSpace(name) ? (string.IsNullOrWhiteSpace(kind) ? id : kind) : name,
+            X = x,
+            Y = y,
+            Width = w,
+            Height = h,
+            Blocking = doesBlock,
+            Movable = movable ?? true,
+            Sprite = string.IsNullOrWhiteSpace(sprite) ? null : sprite,
+        };
+        if (tags is not null)
+        {
+            foreach (string tag in tags)
+            {
+                if (!string.IsNullOrWhiteSpace(tag) && !created.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase))
+                {
+                    created.Tags.Add(tag);
+                }
+            }
+        }
+
+        if (state is not null)
+        {
+            foreach ((string k, string v) in state)
+            {
+                created.Values[k] = v;
+            }
+        }
+
+        State.Features.DynamicObjects[KeyOf(area.QualifiedId, id)] = created;
+        spawnedId = id;
+        facts.Add(new BoardObjectFact("spawn", id, created.Kind, area.QualifiedId, x, y));
+        return null;
+    }
+
+    public string? Destroy(Definition area, string id, List<PlayFact> facts)
+    {
+        if (Find(area, id) is not BoardObject obj)
+        {
+            return $"no active object '{id}' exists in {area.Name}.";
+        }
+
+        State.Features.AttachedObjects.RemoveAll(a =>
+            string.Equals(a.AreaId, area.QualifiedId, StringComparison.Ordinal)
+            && string.Equals(a.Id, id, StringComparison.Ordinal));
+
+        string key = KeyOf(area.QualifiedId, id);
+        if (obj.Dynamic)
+        {
+            State.Features.DynamicObjects.Remove(key);
+        }
+        else
+        {
+            WorldObjectState st = GetOrCreateStaticState(area, id);
+            st.Removed = true;
+        }
+
+        facts.Add(new BoardObjectFact("destroy", id, obj.Kind, area.QualifiedId, obj.X, obj.Y));
+        return null;
+    }
+
+    public string? Move(Definition area, string id, int? targetX, int? targetY, Facing? direction, int distance, bool checkCollision, List<PlayFact> facts)
+    {
+        if (Find(area, id) is not BoardObject obj)
+        {
+            return $"no active object '{id}' exists in {area.Name}.";
+        }
+
+        int destX = obj.X;
+        int destY = obj.Y;
+        AreaMap map = runner.Grid.Map(area);
+        HashSet<string> selfIgnore = new(StringComparer.Ordinal) { id };
+
+        if (targetX is int tx && targetY is int ty)
+        {
+            if (!map.Contains(tx, ty) || !map.Contains(tx + obj.Width - 1, ty + obj.Height - 1))
+            {
+                return $"cannot move '{id}' to [{tx}, {ty}]: outside {area.Name}.";
+            }
+
+            if (checkCollision && !IsFootprintClear(area, tx, ty, obj.Width, obj.Height, selfIgnore, checkParty: true, out string stop, out string? blocker))
+            {
+                return $"cannot move '{id}' to [{tx}, {ty}]: blocked by {stop}{(blocker is not null ? $" ({blocker})" : "")}.";
+            }
+
+            destX = tx;
+            destY = ty;
+        }
+        else if (direction is Facing dir)
+        {
+            int steps = Math.Max(0, distance);
+            for (int step = 0; step < steps; step++)
+            {
+                if (checkCollision && !CanStepFootprintEdge(area, map, destX, destY, obj.Width, obj.Height, dir, out string edgeStop))
+                {
+                    return step == 0 ? $"cannot move '{id}' {Facings.Name(dir)}: blocked by {edgeStop}." : null;
+                }
+
+                (int nx, int ny) = map.StepFrom(destX, destY, dir);
+                if (!map.Contains(nx, ny) || !map.Contains(nx + obj.Width - 1, ny + obj.Height - 1))
+                {
+                    return step == 0 ? $"cannot move '{id}' {Facings.Name(dir)}: edge of {area.Name}." : null;
+                }
+
+                if (checkCollision && !IsFootprintClear(area, nx, ny, obj.Width, obj.Height, selfIgnore, checkParty: true, out string stop, out string? blocker))
+                {
+                    if (step == 0)
+                    {
+                        return $"cannot move '{id}' {Facings.Name(dir)}: blocked by {stop}{(blocker is not null ? $" ({blocker})" : "")}.";
+                    }
+
+                    break;
+                }
+
+                destX = nx;
+                destY = ny;
+            }
+        }
+        else
+        {
+            return "move_object needs either \"at\" or \"direction\".";
+        }
+
+        int fromX = obj.X;
+        int fromY = obj.Y;
+        SetObjectPositionInternal(area, id, destX, destY);
+        if (State.Features.AttachedObjects.FirstOrDefault(a => string.Equals(a.AreaId, area.QualifiedId, StringComparison.Ordinal) && string.Equals(a.Id, id, StringComparison.Ordinal)) is AttachedBoardObject att)
+        {
+            att.Dx = destX - State.X;
+            att.Dy = destY - State.Y;
+        }
+
+        facts.Add(new BoardObjectFact("move", id, obj.Kind, area.QualifiedId, destX, destY, fromX, fromY, Math.Abs(destX - fromX) + Math.Abs(destY - fromY)));
+        return null;
+    }
+
+    public ObjectSlideResult? Slide(Definition area, string id, Facing direction, int maxDistance, List<PlayFact> facts, out string? error)
+    {
+        error = null;
+        if (Find(area, id) is not BoardObject obj)
+        {
+            error = $"no active object '{id}' exists in {area.Name}.";
+            return null;
+        }
+
+        // Sliding launches/releases the object if it was attached to the party.
+        State.Features.AttachedObjects.RemoveAll(a =>
+            string.Equals(a.AreaId, area.QualifiedId, StringComparison.Ordinal)
+            && string.Equals(a.Id, id, StringComparison.Ordinal));
+
+        AreaMap map = runner.Grid.Map(area);
+        int fromX = obj.X;
+        int fromY = obj.Y;
+        int curX = fromX;
+        int curY = fromY;
+        int limit = maxDistance > 0 ? maxDistance : Math.Max(map.Width, map.Height);
+        HashSet<string> selfIgnore = new(StringComparer.Ordinal) { id };
+        string stoppedBy = "distance";
+        string? blockerId = null;
+        int moved = 0;
+
+        for (int step = 0; step < limit; step++)
+        {
+            if (!CanStepFootprintEdge(area, map, curX, curY, obj.Width, obj.Height, direction, out string edgeStop))
+            {
+                stoppedBy = edgeStop;
+                blockerId = null;
+                break;
+            }
+
+            (int nx, int ny) = map.StepFrom(curX, curY, direction);
+            if (!map.Contains(nx, ny) || !map.Contains(nx + obj.Width - 1, ny + obj.Height - 1))
+            {
+                stoppedBy = "edge";
+                blockerId = null;
+                break;
+            }
+
+            if (!IsFootprintClear(area, nx, ny, obj.Width, obj.Height, selfIgnore, checkParty: true, out string stop, out string? blocker))
+            {
+                stoppedBy = stop;
+                blockerId = blocker;
+                break;
+            }
+
+            curX = nx;
+            curY = ny;
+            moved++;
+        }
+
+        if (moved > 0)
+        {
+            SetObjectPositionInternal(area, id, curX, curY);
+        }
+
+        ObjectSlideResult result = new(id, fromX, fromY, curX, curY, moved, stoppedBy, blockerId);
+        facts.Add(new BoardObjectFact("slide", id, obj.Kind, area.QualifiedId, curX, curY, fromX, fromY, moved, stoppedBy, blockerId));
+        return result;
+    }
+
+    public string? Attach(Definition area, string id, int? dx, int? dy, List<PlayFact> facts)
+    {
+        if (Find(area, id) is not BoardObject obj)
+        {
+            return $"no active object '{id}' exists in {area.Name}.";
+        }
+
+        if (!obj.Movable)
+        {
+            return $"{obj.Name} cannot be lifted or attached.";
+        }
+
+        int relDx = dx ?? (obj.X - State.X);
+        int relDy = dy ?? (obj.Y - State.Y);
+        AttachedBoardObject? existing = State.Features.AttachedObjects.FirstOrDefault(a =>
+            string.Equals(a.AreaId, area.QualifiedId, StringComparison.Ordinal)
+            && string.Equals(a.Id, id, StringComparison.Ordinal));
+        if (existing is not null)
+        {
+            existing.Dx = relDx;
+            existing.Dy = relDy;
+        }
+        else
+        {
+            State.Features.AttachedObjects.Add(new AttachedBoardObject
+            {
+                AreaId = area.QualifiedId,
+                Id = id,
+                Dx = relDx,
+                Dy = relDy,
+            });
+        }
+
+        SetObjectPositionInternal(area, id, State.X + relDx, State.Y + relDy);
+        facts.Add(new BoardObjectFact("attach", id, obj.Kind, area.QualifiedId, State.X + relDx, State.Y + relDy, relDx, relDy));
+        return null;
+    }
+
+    public int Detach(Definition area, string? id, List<PlayFact> facts)
+    {
+        int removed = 0;
+        for (int i = State.Features.AttachedObjects.Count - 1; i >= 0; i--)
+        {
+            AttachedBoardObject att = State.Features.AttachedObjects[i];
+            if (!string.Equals(att.AreaId, area.QualifiedId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrEmpty(id) && !string.Equals(att.Id, id, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            BoardObject? obj = Find(area, att.Id);
+            State.Features.AttachedObjects.RemoveAt(i);
+            removed++;
+            facts.Add(new BoardObjectFact("detach", att.Id, obj?.Kind ?? att.Id, area.QualifiedId, obj?.X ?? (State.X + att.Dx), obj?.Y ?? (State.Y + att.Dy)));
+        }
+
+        return removed;
+    }
+
+    public string? SetState(
+        Definition area,
+        string id,
+        string? key,
+        string? value,
+        string? sprite,
+        bool? blocking,
+        string? addTag,
+        string? removeTag)
+    {
+        if (Find(area, id) is not BoardObject obj)
+        {
+            return $"no active object '{id}' exists in {area.Name}.";
+        }
+
+        string storeKey = KeyOf(area.QualifiedId, id);
+        if (obj.Dynamic && State.Features.DynamicObjects.TryGetValue(storeKey, out DynamicWorldObject? dyn))
+        {
+            if (!string.IsNullOrWhiteSpace(key))
+            {
+                if (value is null)
+                {
+                    dyn.Values.Remove(key);
+                }
+                else
+                {
+                    dyn.Values[key] = value;
+                }
+            }
+
+            if (sprite is not null)
+            {
+                dyn.Sprite = string.IsNullOrWhiteSpace(sprite) ? null : sprite;
+            }
+
+            if (blocking is bool blk)
+            {
+                dyn.Blocking = blk;
+            }
+
+            if (!string.IsNullOrWhiteSpace(addTag) && !dyn.Tags.Contains(addTag, StringComparer.OrdinalIgnoreCase))
+            {
+                dyn.Tags.Add(addTag);
+            }
+
+            if (!string.IsNullOrWhiteSpace(removeTag))
+            {
+                dyn.Tags.RemoveAll(t => string.Equals(t, removeTag, StringComparison.OrdinalIgnoreCase));
+            }
+
+            return null;
+        }
+
+        WorldObjectState st = GetOrCreateStaticState(area, id);
+        if (!string.IsNullOrWhiteSpace(key))
+        {
+            if (value is null)
+            {
+                st.Values.Remove(key);
+            }
+            else
+            {
+                st.Values[key] = value;
+            }
+        }
+
+        if (sprite is not null)
+        {
+            st.Sprite = string.IsNullOrWhiteSpace(sprite) ? null : sprite;
+        }
+
+        if (blocking is bool staticBlk)
+        {
+            st.Blocking = staticBlk;
+        }
+
+        if (!string.IsNullOrWhiteSpace(addTag))
+        {
+            st.RemovedTags.RemoveAll(t => string.Equals(t, addTag, StringComparison.OrdinalIgnoreCase));
+            if (!st.AddedTags.Contains(addTag, StringComparer.OrdinalIgnoreCase))
+            {
+                st.AddedTags.Add(addTag);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(removeTag))
+        {
+            st.AddedTags.RemoveAll(t => string.Equals(t, removeTag, StringComparison.OrdinalIgnoreCase));
+            if (!st.RemovedTags.Contains(removeTag, StringComparer.OrdinalIgnoreCase))
+            {
+                st.RemovedTags.Add(removeTag);
+            }
+        }
+
+        return null;
+    }
+
+    public JsonObject ProjectBoardSlice(Definition area)
+    {
+        AreaMap map = runner.Grid.Map(area);
+        List<BoardObject> objects = AllInArea(area);
+        JsonArray objArray = [];
+        JsonArray attachedArray = [];
+
+        foreach (BoardObject obj in objects)
+        {
+            JsonObject stateObj = [];
+            foreach ((string k, string v) in obj.State.OrderBy(e => e.Key, StringComparer.Ordinal))
+            {
+                stateObj[k] = v;
+            }
+
+            JsonObject entry = new()
+            {
+                ["id"] = obj.Id,
+                ["kind"] = obj.Kind,
+                ["name"] = obj.Name,
+                ["x"] = obj.X,
+                ["y"] = obj.Y,
+                ["width"] = obj.Width,
+                ["height"] = obj.Height,
+                ["blocking"] = obj.Blocking,
+                ["movable"] = obj.Movable,
+                ["dynamic"] = obj.Dynamic,
+                ["attached"] = obj.Attached,
+                ["dx"] = obj.Dx,
+                ["dy"] = obj.Dy,
+                ["sprite"] = obj.Sprite,
+                ["tags"] = new JsonArray(obj.Tags.Select(t => (JsonNode)t).ToArray()),
+                ["state"] = stateObj,
+            };
+            objArray.Add(entry);
+            if (obj.Attached)
+            {
+                attachedArray.Add(JsonNode.Parse(entry.ToJsonString()));
+            }
+        }
+
+        return new JsonObject
+        {
+            ["area"] = area.QualifiedId,
+            ["width"] = map.Width,
+            ["height"] = map.Height,
+            ["turns"] = State.ElapsedTurns,
+            ["steps"] = State.ElapsedSteps,
+            ["party"] = new JsonObject
+            {
+                ["x"] = State.X,
+                ["y"] = State.Y,
+                ["facing"] = Facings.Name(State.Facing),
+            },
+            ["objects"] = objArray,
+            ["attached"] = attachedArray,
+        };
+    }
+
+    private void SetObjectPositionInternal(Definition area, string id, int x, int y)
+    {
+        string key = KeyOf(area.QualifiedId, id);
+        if (State.Features.DynamicObjects.TryGetValue(key, out DynamicWorldObject? dyn))
+        {
+            dyn.X = x;
+            dyn.Y = y;
+            return;
+        }
+
+        WorldObjectState st = GetOrCreateStaticState(area, id);
+        st.X = x;
+        st.Y = y;
+    }
+
+    private WorldObjectState GetOrCreateStaticState(Definition area, string id)
+    {
+        string key = KeyOf(area.QualifiedId, id);
+        if (!State.Features.ObjectStates.TryGetValue(key, out WorldObjectState? st))
+        {
+            st = new WorldObjectState();
+            State.Features.ObjectStates[key] = st;
+        }
+
+        return st;
+    }
+
+    public static (int Width, int Height) ReadFootprint(JsonElement obj)
+    {
+        if (obj.TryGetProperty("footprint", out JsonElement fp) && fp.ValueKind == JsonValueKind.Array && fp.GetArrayLength() == 2)
+        {
+            int w = Math.Max(1, fp[0].GetInt32());
+            int h = Math.Max(1, fp[1].GetInt32());
+            return (w, h);
+        }
+
+        return (1, 1);
+    }
+}

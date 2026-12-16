@@ -21,6 +21,9 @@ public sealed class CampaignTime
     /// <summary>Total exploration steps taken across areas, used for step-duration conditions and wandering checks.</summary>
     public long Steps { get; set; }
 
+    /// <summary>Total exploration action turns taken (incremented once per successful world-mutating player action or pass).</summary>
+    public long Turns { get; set; }
+
     /// <summary>Total elapsed game milliseconds since campaign start (unified across real-time steps and discrete clock jumps).</summary>
     public long GameMs { get; set; }
 
@@ -110,6 +113,16 @@ public sealed class ClockDomain : ITalesDomain
         ],
         """{ "op": "record_history", "category": "milestone", "title": "Dragon Slain", "text": "The party defeated the red wyrm of Emerald Isle." }""");
 
+    /// <summary>Script operation <c>{ "op": "advance_turn", "action"?: "custom", "cost"?: 1 }</c>.</summary>
+    public static DefinitionType AdvanceTurnOp { get; } = new(
+        "advance_turn",
+        "Explicitly advances the persisted exploration action-turn counter by cost (default 1), runs per-turn condition/item upkeep and per_action area actors, and raises turn.after once (guarded against re-entrancy inside turn.after).",
+        [
+            new("action", new TextKind(), false, "Optional action category recorded on turn.after (default \"script\")."),
+            new("cost", new IntegerKind(), false, "Positive number of turns to advance (default 1)."),
+        ],
+        """{ "op": "advance_turn", "action": "board_resolve", "cost": 1 }""");
+
     public string Id => "clock";
 
     public string Description => "Unified campaign time: ruleset calendar, fictional days, exploration steps, fixed-step clock, discrete jumps, periodic boundaries, and dated history.";
@@ -126,6 +139,8 @@ public sealed class ClockDomain : ITalesDomain
         domain.EventPoint(RpgHooks.ClockPeriodic);
         domain.ScriptOperation(new ScriptOperation(AdvanceTimeOp, ApplyAdvanceTime));
         domain.ScriptOperation(new ScriptOperation(RecordHistoryOp, ApplyRecordHistory));
+        domain.ScriptOperation(new ScriptOperation(AdvanceTurnOp, ApplyAdvanceTurn));
+        domain.Command(new PassCommand());
         domain.ProjectionSlice(new ProjectionSlice("calendar", Project));
         domain.Fact("clock_jumped", "The unified game clock jumped discretely (rest, wait, travel, training, or advance_time).");
         domain.Fact("clock_periodic", "One or more calendar periodic boundaries (periodic_tick_minutes) were crossed.");
@@ -275,6 +290,52 @@ public sealed class ClockDomain : ITalesDomain
         campaign.Runner.RecordHistory(textEl.GetString()!, category, title, campaign.FactSink);
     }
 
+    private static void ApplyAdvanceTurn(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        int cost = json.TryGetProperty("cost", out JsonElement costEl) && costEl.ValueKind == JsonValueKind.Number
+            ? costEl.GetInt32()
+            : 1;
+        if (cost < 1)
+        {
+            throw new ScriptValueException("advance_turn cost must be a positive integer");
+        }
+
+        string action = json.TryGetProperty("action", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(actEl.GetString())
+            ? actEl.GetString()!
+            : "script";
+        campaign.Runner.AdvanceExplorationTurn("advance_turn", action, cost, campaign.Dice, campaign.FactSink);
+    }
+
+    private sealed class PassCommand : Command<int>
+    {
+        public override string Verb => "pass";
+
+        public override IReadOnlyList<string> Syntax => ["pass"];
+
+        public override string Description => "Waits in place for one exploration action turn, advancing campaign.turns, running per-turn upkeep, ticking turn-based area actors, and firing turn.after.";
+
+        public override bool CostsTime(IReadOnlyList<string> words) => true;
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out int payload)
+        {
+            payload = 1;
+            if (words.Count != 1 || !words[0].Equals("pass", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            // In tactical areas, TacticsCommands's pass command owns turn-based tactical turn passing.
+            CampaignContext campaign = CampaignContext.Of(context);
+            return Tactics.TacticsArea.Find(campaign.Rules, campaign.Campaign.Area.QualifiedId) is null;
+        }
+
+        public override void Run(DomainContext context, int payload)
+        {
+            context.Emit(new RustyTales.Kernel.Facts.TextFact("You pass a turn."));
+        }
+    }
+
     private static JsonNode? Project(DomainContext context)
     {
         CampaignContext campaign = CampaignContext.Of(context);
@@ -305,6 +366,7 @@ public sealed class ClockDomain : ITalesDomain
             ["game_ms"] = state.Time.GameMs,
             ["days"] = state.ElapsedDays,
             ["steps"] = state.ElapsedSteps,
+            ["turns"] = state.ElapsedTurns,
             ["paused"] = campaign.Runner.Paused,
             ["has_calendar"] = config.Declared,
             ["year"] = now.Year,
@@ -355,7 +417,7 @@ public sealed class ClockDomain : ITalesDomain
     /// <summary>The <c>clock</c> section: <c>{ "days", "steps"?, "elapsed_ms"?, "remainder_ms"?, "jump_ms"?, "game_ms"?, "last_periodic_tick"?, "history"? }</c>.</summary>
     private sealed class ClockSection : StateSection<CampaignTime>
     {
-        private static readonly string[] Fields = ["days", "steps", "elapsed_ms", "remainder_ms", "jump_ms", "game_ms", "last_periodic_tick", "history"];
+        private static readonly string[] Fields = ["days", "steps", "turns", "elapsed_ms", "remainder_ms", "jump_ms", "game_ms", "last_periodic_tick", "history"];
 
         public override string Id => "clock";
 
@@ -369,6 +431,11 @@ public sealed class ClockDomain : ITalesDomain
             if (state.Steps > 0)
             {
                 writer.WriteNumber("steps", state.Steps);
+            }
+
+            if (state.Turns > 0)
+            {
+                writer.WriteNumber("turns", state.Turns);
             }
 
             if (state.Clock.Step > 0 || state.Clock.RemainderMs > 0 || state.Clock.JumpMs > 0)
@@ -445,6 +512,18 @@ public sealed class ClockDomain : ITalesDomain
                 else
                 {
                     time.Steps = elapsedSteps;
+                }
+            }
+
+            if (json.TryGetProperty("turns", out JsonElement turns))
+            {
+                if (turns.ValueKind != JsonValueKind.Number || !turns.TryGetInt64(out long elapsedTurns) || elapsedTurns < 0)
+                {
+                    context.Error("$.turns", "turns must be a nonnegative whole number of exploration action turns.");
+                }
+                else
+                {
+                    time.Turns = elapsedTurns;
                 }
             }
 

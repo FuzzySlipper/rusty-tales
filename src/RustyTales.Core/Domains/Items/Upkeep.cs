@@ -55,6 +55,37 @@ public sealed class Upkeep(CampaignRunner runner)
         Systemic.SystemicDomain.OnExplorationStep(runner, dice, facts);
     }
 
+    internal void AdvanceTurn(DiceRoller dice, List<PlayFact> facts)
+    {
+        for (int index = 0; index < State.Party.Count; index++)
+        {
+            Character character = State.Party[index];
+            int member = index + 1;
+            foreach (Definition condition in character.Conditions.ToList())
+            {
+                if (condition.Json.TryGetProperty("each_action_turn", out JsonElement turnOps))
+                {
+                    runner.Operations.Apply(condition, "$.each_action_turn", turnOps, character, member, dice, facts, null);
+                }
+            }
+
+            List<Definition> worn = character.Equipment.ToList();
+            for (int slot = 0; slot < worn.Count; slot++)
+            {
+                Definition equipped = worn[slot];
+                if (equipped.Json.TryGetProperty("each_turn", out JsonElement turnOps))
+                {
+                    int wornSlot = slot;
+                    HeldItem held = new(
+                        () => wornSlot < character.Equipment.Count && character.Equipment[wornSlot] == equipped ? character.Equipment.CopyAt(wornSlot) : null,
+                        changed => character.Equipment.SetCopy(wornSlot, changed),
+                        character.Equipment.CopyAt(wornSlot));
+                    runner.Operations.Apply(equipped, "$.each_turn", turnOps, character, member, dice, facts, null, item: held);
+                }
+            }
+        }
+    }
+
     internal void ExpireFeatureTimers(List<PlayFact> facts)
     {
         if (State.Features.LightingOverride is GlobalLightingOverride lighting

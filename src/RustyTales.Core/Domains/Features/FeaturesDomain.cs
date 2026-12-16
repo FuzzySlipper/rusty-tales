@@ -118,6 +118,14 @@ public sealed class FeaturesDomain : ITalesDomain
         domain.Fact("door", "A door opened, or an attempt to open, pick or force one that failed.");
         domain.Fact("walls_changed", "Map edges or cells rewritten at runtime by set_walls.");
         domain.Fact("tiles_changed", "Tilemap cells mutated at runtime by set_tiles.");
+        domain.Fact("board_object", "A grid board object was spawned, destroyed, moved, slid, attached, or detached.");
+        const string boardObjectType = "{ id: string; kind: string; name: string; x: number; y: number; width: number; height: number; blocking: boolean; movable: boolean; dynamic: boolean; attached: boolean; dx: number | null; dy: number | null; sprite: string | null; tags: string[]; state: Record<string, string> }";
+        const string boardSliceType = "{ area: string; width: number; height: number; turns: number; steps: number; party: { x: number; y: number; facing: string }; objects: Array<" + boardObjectType + ">; attached: Array<" + boardObjectType + "> }";
+        domain.ProjectionSlice(new ProjectionSlice("board", context =>
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            return campaign.Runner.Board.ProjectBoardSlice(campaign.Campaign.Area);
+        }, boardSliceType));
     }
 
     private static IDefinition? RunSetTiles(DomainContext context, IDefinition evt)
@@ -363,6 +371,60 @@ public sealed class WorldObjectState
 
     /// <summary>Optional runtime transformed item/definition ID when a systemic transform swapped this object.</summary>
     public string? TransformedTo { get; set; }
+
+    /// <summary>Optional runtime blocking override for static area objects.</summary>
+    public bool? Blocking { get; set; }
+
+    /// <summary>Optional runtime sprite override (asset qualified ID) for static area objects.</summary>
+    public string? Sprite { get; set; }
+
+    /// <summary>Optional runtime extra tags added to a static area object.</summary>
+    public List<string> AddedTags { get; } = [];
+
+    /// <summary>Optional runtime tags removed from a static area object.</summary>
+    public List<string> RemovedTags { get; } = [];
+}
+
+/// <summary>A runtime-spawned grid board object persisted across saves.</summary>
+public sealed class DynamicWorldObject
+{
+    public required string AreaId { get; set; }
+
+    public required string Id { get; init; }
+
+    public required string Kind { get; set; }
+
+    public required string Name { get; set; }
+
+    public int X { get; set; }
+
+    public int Y { get; set; }
+
+    public int Width { get; set; } = 1;
+
+    public int Height { get; set; } = 1;
+
+    public bool Blocking { get; set; } = true;
+
+    public bool Movable { get; set; } = true;
+
+    public string? Sprite { get; set; }
+
+    public List<string> Tags { get; } = [];
+
+    public Dictionary<string, string> Values { get; } = new(StringComparer.Ordinal);
+}
+
+/// <summary>A board object currently attached/carried by the party at a fixed grid offset from the party's cell.</summary>
+public sealed class AttachedBoardObject
+{
+    public required string AreaId { get; set; }
+
+    public required string Id { get; init; }
+
+    public int Dx { get; set; }
+
+    public int Dy { get; set; }
 }
 
 /// <summary>An active temporary exploration vision mode (infravision, xray, reveal_hidden).</summary>
@@ -459,6 +521,15 @@ public sealed class FeatureState
 
     /// <summary>Runtime overrides for area objects, keyed by "module:area@objectId".</summary>
     public Dictionary<string, WorldObjectState> ObjectStates { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Runtime-spawned grid board objects, keyed by "module:area@objectId".</summary>
+    public Dictionary<string, DynamicWorldObject> DynamicObjects { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Board objects currently carried/attached to the party at fixed offsets [Dx, Dy].</summary>
+    public List<AttachedBoardObject> AttachedObjects { get; } = [];
+
+    /// <summary>Monotonic deterministic counter for auto-generated runtime board object IDs.</summary>
+    public int NextDynamicObjectSeq { get; set; }
 
     /// <summary>Sparse active systemic conditions on map tiles, keyed by "module:area@x,y".</summary>
     public Dictionary<string, Conditions.ConditionSet> TileConditions { get; } = new(StringComparer.Ordinal);
@@ -562,7 +633,7 @@ public sealed class FeatureState
 public sealed class FeaturesSection : StateSection<FeatureState>
 {
     private static readonly string[] Fields =
-        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "object_states", "tile_conditions", "actor_conditions", "actor_taken_items", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
+        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "object_states", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "actor_conditions", "actor_taken_items", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
 
     public override string Id => "features";
 
@@ -580,6 +651,12 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         WriteEdgeOverrides(writer, state.EdgeOverrides);
         WriteDoorTraps(writer, state.DoorTraps);
         WriteObjectStates(writer, state.ObjectStates);
+        WriteDynamicObjects(writer, state.DynamicObjects);
+        WriteAttachedObjects(writer, state.AttachedObjects);
+        if (state.NextDynamicObjectSeq > 0)
+        {
+            writer.WriteNumber("next_object_seq", state.NextDynamicObjectSeq);
+        }
         WriteConditionMap(writer, "tile_conditions", state.TileConditions);
         WriteConditionMap(writer, "actor_conditions", state.ActorConditions);
         WriteKeys(writer, "actor_taken_items", state.ActorTakenItems);
@@ -679,6 +756,12 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         ReadEdgeOverrides(json, state.EdgeOverrides, rules, context);
         ReadDoorTraps(json, state.DoorTraps, context);
         ReadObjectStates(json, state.ObjectStates, rules, context);
+        ReadDynamicObjects(json, state.DynamicObjects, context);
+        ReadAttachedObjects(json, state.AttachedObjects, context);
+        if (json.TryGetProperty("next_object_seq", out JsonElement seqEl) && seqEl.ValueKind == JsonValueKind.Number && seqEl.TryGetInt32(out int seq) && seq >= 0)
+        {
+            state.NextDynamicObjectSeq = seq;
+        }
         ReadConditionMap(json, "tile_conditions", state.TileConditions, rules, context);
         ReadConditionMap(json, "actor_conditions", state.ActorConditions, rules, context);
         ReadKeys(json, "actor_taken_items", rules, state.ActorTakenItems, context);
@@ -932,12 +1015,221 @@ public sealed class FeaturesSection : StateSection<FeatureState>
                 writer.WriteString("transformed_to", transformedTo);
             }
 
+            if (obj.Blocking is bool blocking)
+            {
+                writer.WriteBoolean("blocking", blocking);
+            }
+
+            if (obj.Sprite is string sprite)
+            {
+                writer.WriteString("sprite", sprite);
+            }
+
+            if (obj.AddedTags.Count > 0)
+            {
+                writer.WriteStartArray("added_tags");
+                foreach (string tag in obj.AddedTags)
+                {
+                    writer.WriteStringValue(tag);
+                }
+
+                writer.WriteEndArray();
+            }
+
+            if (obj.RemovedTags.Count > 0)
+            {
+                writer.WriteStartArray("removed_tags");
+                foreach (string tag in obj.RemovedTags)
+                {
+                    writer.WriteStringValue(tag);
+                }
+
+                writer.WriteEndArray();
+            }
+
             obj.ActiveConditions.WriteFields(writer, omitWhenEmpty: true);
 
             writer.WriteEndObject();
         }
 
         writer.WriteEndObject();
+    }
+
+    private static void WriteDynamicObjects(Utf8JsonWriter writer, Dictionary<string, DynamicWorldObject> objects)
+    {
+        if (objects.Count == 0)
+        {
+            return;
+        }
+
+        writer.WriteStartObject("dynamic_objects");
+        foreach ((string key, DynamicWorldObject obj) in objects.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+        {
+            writer.WritePropertyName(key);
+            writer.WriteStartObject();
+            writer.WriteString("area", obj.AreaId);
+            writer.WriteString("id", obj.Id);
+            writer.WriteString("kind", obj.Kind);
+            writer.WriteString("name", obj.Name);
+            writer.WriteNumber("x", obj.X);
+            writer.WriteNumber("y", obj.Y);
+            if (obj.Width != 1)
+            {
+                writer.WriteNumber("width", obj.Width);
+            }
+
+            if (obj.Height != 1)
+            {
+                writer.WriteNumber("height", obj.Height);
+            }
+
+            writer.WriteBoolean("blocking", obj.Blocking);
+            if (!obj.Movable)
+            {
+                writer.WriteBoolean("movable", false);
+            }
+
+            if (obj.Sprite is not null)
+            {
+                writer.WriteString("sprite", obj.Sprite);
+            }
+
+            if (obj.Tags.Count > 0)
+            {
+                writer.WriteStartArray("tags");
+                foreach (string tag in obj.Tags)
+                {
+                    writer.WriteStringValue(tag);
+                }
+
+                writer.WriteEndArray();
+            }
+
+            if (obj.Values.Count > 0)
+            {
+                writer.WriteStartObject("values");
+                foreach ((string k, string v) in obj.Values.OrderBy(e => e.Key, StringComparer.Ordinal))
+                {
+                    writer.WriteString(k, v);
+                }
+
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void ReadDynamicObjects(JsonElement json, Dictionary<string, DynamicWorldObject> objects, StateReadContext context)
+    {
+        if (!json.TryGetProperty("dynamic_objects", out JsonElement element) || element.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        foreach (JsonProperty entry in element.EnumerateObject())
+        {
+            if (entry.Value.ValueKind != JsonValueKind.Object
+                || !entry.Value.TryGetProperty("area", out JsonElement areaEl) || areaEl.ValueKind != JsonValueKind.String
+                || !entry.Value.TryGetProperty("id", out JsonElement idEl) || idEl.ValueKind != JsonValueKind.String
+                || !entry.Value.TryGetProperty("x", out JsonElement xEl) || !xEl.TryGetInt32(out int x)
+                || !entry.Value.TryGetProperty("y", out JsonElement yEl) || !yEl.TryGetInt32(out int y))
+            {
+                continue;
+            }
+
+            string id = idEl.GetString()!;
+            string kind = entry.Value.TryGetProperty("kind", out JsonElement kindEl) && kindEl.ValueKind == JsonValueKind.String ? kindEl.GetString()! : id;
+            string name = entry.Value.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String ? nameEl.GetString()! : kind;
+            DynamicWorldObject obj = new()
+            {
+                AreaId = areaEl.GetString()!,
+                Id = id,
+                Kind = kind,
+                Name = name,
+                X = x,
+                Y = y,
+                Width = entry.Value.TryGetProperty("width", out JsonElement wEl) && wEl.TryGetInt32(out int w) && w >= 1 ? w : 1,
+                Height = entry.Value.TryGetProperty("height", out JsonElement hEl) && hEl.TryGetInt32(out int h) && h >= 1 ? h : 1,
+                Blocking = !entry.Value.TryGetProperty("blocking", out JsonElement bEl) || bEl.ValueKind != JsonValueKind.False,
+                Movable = !entry.Value.TryGetProperty("movable", out JsonElement mEl) || mEl.ValueKind != JsonValueKind.False,
+                Sprite = entry.Value.TryGetProperty("sprite", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.String ? sEl.GetString() : null,
+            };
+            if (entry.Value.TryGetProperty("tags", out JsonElement tagsEl) && tagsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement t in tagsEl.EnumerateArray())
+                {
+                    if (t.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(t.GetString()))
+                    {
+                        obj.Tags.Add(t.GetString()!);
+                    }
+                }
+            }
+
+            if (entry.Value.TryGetProperty("values", out JsonElement valsEl) && valsEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty kv in valsEl.EnumerateObject())
+                {
+                    if (kv.Value.ValueKind == JsonValueKind.String)
+                    {
+                        obj.Values[kv.Name] = kv.Value.GetString()!;
+                    }
+                }
+            }
+
+            objects[entry.Name] = obj;
+        }
+    }
+
+    private static void WriteAttachedObjects(Utf8JsonWriter writer, List<AttachedBoardObject> attached)
+    {
+        if (attached.Count == 0)
+        {
+            return;
+        }
+
+        writer.WriteStartArray("attached_objects");
+        foreach (AttachedBoardObject item in attached)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("area", item.AreaId);
+            writer.WriteString("id", item.Id);
+            writer.WriteNumber("dx", item.Dx);
+            writer.WriteNumber("dy", item.Dy);
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+    }
+
+    private static void ReadAttachedObjects(JsonElement json, List<AttachedBoardObject> attached, StateReadContext context)
+    {
+        if (!json.TryGetProperty("attached_objects", out JsonElement element) || element.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        foreach (JsonElement item in element.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object
+                || !item.TryGetProperty("area", out JsonElement areaEl) || areaEl.ValueKind != JsonValueKind.String
+                || !item.TryGetProperty("id", out JsonElement idEl) || idEl.ValueKind != JsonValueKind.String
+                || !item.TryGetProperty("dx", out JsonElement dxEl) || !dxEl.TryGetInt32(out int dx)
+                || !item.TryGetProperty("dy", out JsonElement dyEl) || !dyEl.TryGetInt32(out int dy))
+            {
+                continue;
+            }
+
+            attached.Add(new AttachedBoardObject
+            {
+                AreaId = areaEl.GetString()!,
+                Id = idEl.GetString()!,
+                Dx = dx,
+                Dy = dy,
+            });
+        }
     }
 
     private static void ReadObjectStates(JsonElement json, Dictionary<string, WorldObjectState> states, RuleSet rules, StateReadContext context)
@@ -1038,6 +1330,38 @@ public sealed class FeaturesSection : StateSection<FeatureState>
             if (entry.Value.TryGetProperty("transformed_to", out JsonElement trEl) && trEl.ValueKind == JsonValueKind.String)
             {
                 obj.TransformedTo = trEl.GetString();
+            }
+
+            if (entry.Value.TryGetProperty("blocking", out JsonElement blkEl) && blkEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                obj.Blocking = blkEl.GetBoolean();
+            }
+
+            if (entry.Value.TryGetProperty("sprite", out JsonElement sprEl) && sprEl.ValueKind == JsonValueKind.String)
+            {
+                obj.Sprite = sprEl.GetString();
+            }
+
+            if (entry.Value.TryGetProperty("added_tags", out JsonElement addTagsEl) && addTagsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement tag in addTagsEl.EnumerateArray())
+                {
+                    if (tag.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(tag.GetString()))
+                    {
+                        obj.AddedTags.Add(tag.GetString()!);
+                    }
+                }
+            }
+
+            if (entry.Value.TryGetProperty("removed_tags", out JsonElement remTagsEl) && remTagsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement tag in remTagsEl.EnumerateArray())
+                {
+                    if (tag.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(tag.GetString()))
+                    {
+                        obj.RemovedTags.Add(tag.GetString()!);
+                    }
+                }
             }
 
             if (entry.Value.TryGetProperty("conditions", out _))

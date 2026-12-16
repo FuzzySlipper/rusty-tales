@@ -223,6 +223,28 @@ public static class RpgHooks
             ("interrupted", ScriptArg.Of(raised.Interrupted)),
         ]);
 
+    /// <summary>Raised once after every successful exploration action that consumes a turn.</summary>
+    public static EventPoint<TurnAfterRaised> TurnAfter { get; } = new(
+        "turn.after",
+        "Raised once after every successful world-mutating exploration action (move, pass, use, interact, cast, talk, pickup, drop, throw, or mutating script command). Refused commands and read-only queries (look, status, inspect) never raise it.",
+        [
+            new("turn", ExprType.Number, "The new persisted exploration action-turn counter (campaign.turns)."),
+            new("action", ExprType.Text, "Action category (move, pass, use, cast, interact, talk, pickup, drop, throw, equip, act, command)."),
+            new("verb", ExprType.Text, "The top-level command verb that ran."),
+            new("cost", ExprType.Number, "Turn cost consumed by this action (usually 1)."),
+            new("area", ExprType.Text, "Current area qualified ID (module:id).", "area"),
+            new("steps", ExprType.Number, "Current movement step counter (campaign.steps)."),
+        ],
+        raised =>
+        [
+            ("turn", ScriptArg.Of(raised.Turn)),
+            ("action", ScriptArg.Of(raised.Action)),
+            ("verb", ScriptArg.Of(raised.Verb)),
+            ("cost", ScriptArg.Of(raised.Cost)),
+            ("area", ScriptArg.Of(raised.Area)),
+            ("steps", ScriptArg.Of(raised.Steps)),
+        ]);
+
     private static IReadOnlyList<ScriptField> RuleQuery(ScriptField own) =>
     [
         new("behavior", ExprType.Text, "The combat behavior (module:id).", "combat-behavior"),
@@ -302,3 +324,6 @@ public sealed record MultiplierAnswer(decimal? Multiplier);
 
 /// <summary>Raised when a rest event completes or is interrupted.</summary>
 public sealed record RestCompletedRaised(string Area, decimal Hours, bool Interrupted);
+
+/// <summary>Raised once after every successful exploration action that consumes a turn.</summary>
+public sealed record TurnAfterRaised(long Turn, string Action, string Verb, int Cost, string Area, long Steps);

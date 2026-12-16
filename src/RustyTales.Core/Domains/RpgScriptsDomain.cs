@@ -127,6 +127,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.HookPoint(RpgHooks.LootCurrencyMultiplier);
         domain.HookPoint(RpgHooks.ProgressionXpMultiplier);
         domain.EventPoint(RpgHooks.RestCompleted);
+        domain.EventPoint(RpgHooks.TurnAfter);
         domain.DefinitionType(Operations);
         domain.ScriptOperation(new ScriptOperation(SetVariable, ApplySetVariable));
         domain.ScriptOperation(new ScriptOperation(RunOperationsOp, (context, json) =>
@@ -138,6 +139,13 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(CommandOp, ApplyCommand));
         domain.ScriptOperation(new ScriptOperation(ApplyOp, ApplyInlineOperations));
         domain.ScriptOperation(new ScriptOperation(InlineEventOp, ApplyInlineEvent));
+        domain.ScriptOperation(new ScriptOperation(OperationTypes.SpawnObject, ApplySpawnObject));
+        domain.ScriptOperation(new ScriptOperation(OperationTypes.DestroyObject, ApplyDestroyObject));
+        domain.ScriptOperation(new ScriptOperation(OperationTypes.MoveObject, ApplyMoveObject));
+        domain.ScriptOperation(new ScriptOperation(OperationTypes.SlideObject, ApplySlideObject));
+        domain.ScriptOperation(new ScriptOperation(OperationTypes.AttachObject, ApplyAttachObject));
+        domain.ScriptOperation(new ScriptOperation(OperationTypes.DetachObject, ApplyDetachObject));
+        domain.ScriptOperation(new ScriptOperation(OperationTypes.SetObjectState, ApplyBoardSetObjectState));
         foreach (DefinitionType inlineOp in OperationTypes.CampaignSafe)
         {
             domain.InlineOperation(inlineOp);
@@ -298,5 +306,150 @@ public sealed class RpgScriptsDomain : ITalesDomain
         {
             campaign.Runner.Chain.Run(synthetic, campaign.Dice, campaign.FactSink);
         }
+    }
+
+    private static Definition ResolveScriptArea(CampaignContext campaign, JsonElement json)
+    {
+        if (json.TryGetProperty("area", out JsonElement areaEl) && areaEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(areaEl.GetString()))
+        {
+            string id = areaEl.GetString()!;
+            return campaign.Rules.Find(DefinitionTypes.Area, id, out _)
+                ?? campaign.Rules.OfType(DefinitionTypes.Area).FirstOrDefault(a => string.Equals(a.Id, id, StringComparison.OrdinalIgnoreCase))
+                ?? throw new ScriptValueException($"unknown area \"{id}\"");
+        }
+
+        return campaign.Campaign.Area;
+    }
+
+    private static Facing ParseScriptDirection(string raw, Facing partyFacing) => raw.Trim().ToLowerInvariant() switch
+    {
+        "north" => Facing.North,
+        "east" => Facing.East,
+        "south" => Facing.South,
+        "west" => Facing.West,
+        "back" => Facings.Turn(partyFacing, 2),
+        "left" => Facings.Turn(partyFacing, -1),
+        "right" => Facings.Turn(partyFacing, 1),
+        _ => partyFacing,
+    };
+
+    private static void ApplySpawnObject(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = ResolveScriptArea(campaign, json);
+        string kind = Text(json, "kind");
+        if (!json.TryGetProperty("at", out JsonElement atEl) || atEl.ValueKind != JsonValueKind.Array || atEl.GetArrayLength() != 2)
+        {
+            throw new ScriptValueException("spawn_object needs at: [x, y]");
+        }
+
+        int x = atEl[0].GetInt32();
+        int y = atEl[1].GetInt32();
+        int w = 1, h = 1;
+        if (json.TryGetProperty("footprint", out JsonElement fpEl) && fpEl.ValueKind == JsonValueKind.Array && fpEl.GetArrayLength() == 2)
+        {
+            w = fpEl[0].GetInt32();
+            h = fpEl[1].GetInt32();
+        }
+
+        string? id = json.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
+        string? name = json.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String ? nameEl.GetString() : null;
+        bool? blocking = json.TryGetProperty("blocking", out JsonElement blkEl) && blkEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? blkEl.GetBoolean() : null;
+        bool? movable = json.TryGetProperty("movable", out JsonElement movEl) && movEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? movEl.GetBoolean() : null;
+        string? sprite = json.TryGetProperty("sprite", out JsonElement sprEl) && sprEl.ValueKind == JsonValueKind.String ? sprEl.GetString() : null;
+        bool force = json.TryGetProperty("force", out JsonElement forceEl) && forceEl.ValueKind == JsonValueKind.True;
+        List<string>? tags = json.TryGetProperty("tags", out JsonElement tagsEl) && tagsEl.ValueKind == JsonValueKind.Array
+            ? tagsEl.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String).Select(t => t.GetString()!).ToList()
+            : null;
+        Dictionary<string, string>? state = null;
+        if (json.TryGetProperty("state", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.Object)
+        {
+            state = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (JsonProperty kv in stEl.EnumerateObject())
+            {
+                state[kv.Name] = kv.Value.ValueKind == JsonValueKind.String ? kv.Value.GetString()! : kv.Value.GetRawText();
+            }
+        }
+
+        Refused(campaign.Runner.Board.Spawn(area, id, kind, name, x, y, w, h, blocking, movable, sprite, tags, state, force, campaign.FactSink, out _));
+    }
+
+    private static void ApplyDestroyObject(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = ResolveScriptArea(campaign, json);
+        Refused(campaign.Runner.Board.Destroy(area, Text(json, "id"), campaign.FactSink));
+    }
+
+    private static void ApplyMoveObject(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = ResolveScriptArea(campaign, json);
+        string id = json.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String
+            ? idEl.GetString()!
+            : Text(json, "object");
+        int? tx = null, ty = null;
+        if (json.TryGetProperty("at", out JsonElement atEl) && atEl.ValueKind == JsonValueKind.Array && atEl.GetArrayLength() == 2)
+        {
+            tx = atEl[0].GetInt32();
+            ty = atEl[1].GetInt32();
+        }
+
+        Facing? dir = json.TryGetProperty("direction", out JsonElement dirEl) && dirEl.ValueKind == JsonValueKind.String
+            ? ParseScriptDirection(dirEl.GetString()!, campaign.Campaign.Facing)
+            : null;
+        int steps = json.TryGetProperty("steps", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.Number
+            ? stEl.GetInt32()
+            : 1;
+        bool checkCollision = !json.TryGetProperty("check_collision", out JsonElement ccEl) || ccEl.ValueKind != JsonValueKind.False;
+        Refused(campaign.Runner.Board.Move(area, id, tx, ty, dir, steps, checkCollision, campaign.FactSink));
+    }
+
+    private static void ApplySlideObject(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = ResolveScriptArea(campaign, json);
+        string id = Text(json, "id");
+        Facing dir = ParseScriptDirection(Text(json, "direction"), campaign.Campaign.Facing);
+        int maxDistance = json.TryGetProperty("max_distance", out JsonElement mdEl) && mdEl.ValueKind == JsonValueKind.Number ? mdEl.GetInt32() : 0;
+        campaign.Runner.Board.Slide(area, id, dir, maxDistance, campaign.FactSink, out string? error);
+        Refused(error);
+    }
+
+    private static void ApplyAttachObject(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        string id = Text(json, "id");
+        int? dx = json.TryGetProperty("dx", out JsonElement dxEl) && dxEl.ValueKind == JsonValueKind.Number ? dxEl.GetInt32() : null;
+        int? dy = json.TryGetProperty("dy", out JsonElement dyEl) && dyEl.ValueKind == JsonValueKind.Number ? dyEl.GetInt32() : null;
+        Refused(campaign.Runner.Board.Attach(campaign.Campaign.Area, id, dx, dy, campaign.FactSink));
+    }
+
+    private static void ApplyDetachObject(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        string? id = json.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
+        campaign.Runner.Board.Detach(campaign.Campaign.Area, id, campaign.FactSink);
+    }
+
+    private static void ApplyBoardSetObjectState(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = ResolveScriptArea(campaign, json);
+        string id = json.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String
+            ? idEl.GetString()!
+            : Text(json, "object");
+        string? key = json.TryGetProperty("state", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.String ? stEl.GetString() : null;
+        string? val = null;
+        if (key is not null && json.TryGetProperty("value", out JsonElement valEl) && valEl.ValueKind != JsonValueKind.Null)
+        {
+            val = valEl.ValueKind == JsonValueKind.String ? valEl.GetString()! : valEl.GetRawText();
+        }
+
+        string? sprite = json.TryGetProperty("sprite", out JsonElement sprEl) && sprEl.ValueKind == JsonValueKind.String ? sprEl.GetString() : null;
+        bool? blocking = json.TryGetProperty("blocking", out JsonElement blkEl) && blkEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? blkEl.GetBoolean() : null;
+        string? addTag = json.TryGetProperty("add_tag", out JsonElement atEl) && atEl.ValueKind == JsonValueKind.String ? atEl.GetString() : null;
+        string? remTag = json.TryGetProperty("remove_tag", out JsonElement rtEl) && rtEl.ValueKind == JsonValueKind.String ? rtEl.GetString() : null;
+        Refused(campaign.Runner.Board.SetState(area, id, key, val, sprite, blocking, addTag, remTag));
     }
 }

@@ -138,7 +138,7 @@ public sealed class AreaObjects(CampaignRunner runner)
         return true;
     }
 
-    internal (int X, int Y) EffectiveObjectCell(Definition area, string id, JsonElement obj)
+    public (int X, int Y) EffectiveObjectCell(Definition area, string id, JsonElement obj)
     {
         string key = $"{area.QualifiedId}@{id}";
         if (State.Features.ObjectStates.TryGetValue(key, out WorldObjectState? state) && state.X is int ox && state.Y is int oy)

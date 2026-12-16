@@ -2281,6 +2281,11 @@ public sealed partial class RuleSetBuilder
         {
             WalkOperations(definition, eachStep, "$.each_step");
         }
+
+        if (definition.Json.TryGetProperty("each_turn", out JsonElement eachTurn))
+        {
+            WalkOperations(definition, eachTurn, "$.each_turn");
+        }
         bool hasUse = definition.Json.TryGetProperty("use", out JsonElement use);
         bool hasCombatUse = definition.Json.TryGetProperty("combat_use", out JsonElement combatUse);
 
@@ -2322,6 +2327,11 @@ public sealed partial class RuleSetBuilder
         if (definition.Json.TryGetProperty("each_step", out JsonElement stepOps))
         {
             CheckNonCombatOperations(definition, "item.each-step", "$.each_step", stepOps, "item step ticks");
+        }
+
+        if (definition.Json.TryGetProperty("each_turn", out JsonElement turnOps))
+        {
+            CheckNonCombatOperations(definition, "item.each-turn", "$.each_turn", turnOps, "item turn ticks");
         }
 
         if (!hasUse)
@@ -2514,6 +2524,11 @@ public sealed partial class RuleSetBuilder
         if (definition.Json.TryGetProperty("each_step", out JsonElement stepOps))
         {
             CheckNonCombatOperations(definition, "condition.each-step", "$.each_step", stepOps, "condition step ticks");
+        }
+
+        if (definition.Json.TryGetProperty("each_action_turn", out JsonElement actionTurnOps))
+        {
+            CheckNonCombatOperations(definition, "condition.each-action-turn", "$.each_action_turn", actionTurnOps, "condition action-turn ticks");
         }
     }
 
@@ -3089,7 +3104,7 @@ public sealed partial class RuleSetBuilder
             Error(owner, rule, path, $"Conditions with on_apply need the combat operation executor; {context} need a durable condition without an apply hook.");
         }
 
-        bool hasStepTick = condition.Json.TryGetProperty("each_step", out _);
+        bool hasStepTick = condition.Json.TryGetProperty("each_step", out _) || condition.Json.TryGetProperty("each_action_turn", out _);
         if (condition.Json.TryGetProperty("rounds_end", out _)
             || (!hasStepTick && (condition.Json.TryGetProperty("each_turn", out _) || condition.Json.TryGetProperty("end_of_turn", out _))))
         {

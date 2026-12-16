@@ -49,6 +49,7 @@ public sealed record Scope(
     int? PartySize = null,
     string? PartyFacing = null,
     long? CampaignSteps = null,
+    long? CampaignTurns = null,
     decimal? CampaignDays = null,
     Domains.CalendarDate? CampaignDate = null,
     string? CampaignTransport = null,
@@ -72,7 +73,12 @@ public sealed record Scope(
     Func<string, string?, bool>? TopicAsked = null,
     Func<string, bool>? TopicKnown = null,
     Func<int, int, string?, (char Glyph, string Name)?>? TileAt = null,
-    Func<string, int, (char Glyph, string Name)?>? TileAtDir = null);
+    Func<string, int, (char Glyph, string Name)?>? TileAtDir = null,
+    Func<int, int, string?, (string Id, string Kind)?>? ObjectAt = null,
+    Func<string, string, string?, bool>? ObjectHasTag = null,
+    Func<string, string, string?, string>? ObjectStateValue = null,
+    Func<int>? AttachedCount = null,
+    Func<string, bool>? IsAttached = null);
 
 /// <summary>
 /// Evaluates checked expressions against creatures. Dice need a
@@ -669,6 +675,9 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                         "steps" => scope.CampaignSteps is long steps
                             ? Value.Of(steps)
                             : throw new ExpressionException("campaign.steps has no value here: there is no campaign running.", path.Column),
+                        "turns" => scope.CampaignTurns is long turns
+                            ? Value.Of(turns)
+                            : throw new ExpressionException("campaign.turns has no value here: there is no campaign running.", path.Column),
                         "days" => scope.CampaignDays is decimal days
                             ? Value.Of(days)
                             : throw new ExpressionException("campaign.days has no value here: there is no campaign running.", path.Column),
@@ -1179,6 +1188,51 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                     : string.Equals(dir.Trim(), "here", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
                 (char Glyph, string Name)? found = lookup(dir, dist);
                 return Value.Of(found is null ? "" : call.Function == "tile_at_dir" ? found.Value.Glyph.ToString() : found.Value.Name);
+            }
+
+            if (call.Function is "object_at" or "object_kind_at")
+            {
+                Func<int, int, string?, (string Id, string Kind)?> lookup = scope.ObjectAt
+                    ?? throw new ExpressionException($"{call.Function}() needs a running campaign, but no board object lookup was given.", call.Column);
+                int x = (int)decimal.Truncate(Evaluate(call.Arguments[0]).Number);
+                int y = (int)decimal.Truncate(Evaluate(call.Arguments[1]).Number);
+                string? areaId = call.Arguments.Count == 3 ? Evaluate(call.Arguments[2]).Text : null;
+                (string Id, string Kind)? found = lookup(x, y, areaId);
+                return Value.Of(found is null ? "" : call.Function == "object_at" ? found.Value.Id : found.Value.Kind);
+            }
+
+            if (call.Function == "object_has_tag")
+            {
+                Func<string, string, string?, bool> lookup = scope.ObjectHasTag
+                    ?? throw new ExpressionException("object_has_tag() needs a running campaign, but no board object lookup was given.", call.Column);
+                string id = Evaluate(call.Arguments[0]).Text;
+                string tag = Evaluate(call.Arguments[1]).Text;
+                string? areaId = call.Arguments.Count == 3 ? Evaluate(call.Arguments[2]).Text : null;
+                return Value.Of(lookup(id, tag, areaId));
+            }
+
+            if (call.Function == "object_state")
+            {
+                Func<string, string, string?, string> lookup = scope.ObjectStateValue
+                    ?? throw new ExpressionException("object_state() needs a running campaign, but no board object lookup was given.", call.Column);
+                string id = Evaluate(call.Arguments[0]).Text;
+                string key = Evaluate(call.Arguments[1]).Text;
+                string? areaId = call.Arguments.Count == 3 ? Evaluate(call.Arguments[2]).Text : null;
+                return Value.Of(lookup(id, key, areaId));
+            }
+
+            if (call.Function == "attached_count")
+            {
+                Func<int> lookup = scope.AttachedCount
+                    ?? throw new ExpressionException("attached_count() needs a running campaign, but no board attachment lookup was given.", call.Column);
+                return Value.Of((decimal)lookup());
+            }
+
+            if (call.Function == "is_attached")
+            {
+                Func<string, bool> lookup = scope.IsAttached
+                    ?? throw new ExpressionException("is_attached() needs a running campaign, but no board attachment lookup was given.", call.Column);
+                return Value.Of(lookup(Evaluate(call.Arguments[0]).Text));
             }
 
             if (call.Function == "spell_slots")

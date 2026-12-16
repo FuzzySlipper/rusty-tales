@@ -348,8 +348,11 @@ public static partial class DefinitionTypes
     internal static readonly ListKind AreaObjectsFieldKind = new(new ObjectKind(
     [
         new("id", new TextKind(), true, "Object identifier, unique within this area (for example \"healer_oak\" or \"guild_board\")."),
+        new("kind", new TextKind(), false, "Optional logical piece/object archetype ID (for example \"sapling\", \"crate\", or \"boulder\") exposed to board queries, recipes, and scripts (defaults to id)."),
         new("name", new TextKind(), true, "Player-facing object name (for example \"Healer's Oak\")."),
-        new("at", new ListKind(new IntegerKind(), 2), true, "Map cell [x, y] where this object sits."),
+        new("at", new ListKind(new IntegerKind(), 2), true, "Map cell [x, y] where this object sits (top-left anchor for multi-cell footprints)."),
+        new("footprint", new ListKind(new IntegerKind(), 2), false, "Optional grid footprint [width, height] in cells (default [1, 1], spanning [x..x+w-1, y..y+h-1])."),
+        new("blocking", new BooleanKind(), false, "Whether this object occupies its cells and blocks party and actor movement (defaults to area.board.objects_block, which defaults to false)."),
         new("aliases", new ListKind(new TextKind()), false, "Additional noun phrases matched by the verb-noun parser (for example [\"oak\", \"tree\", \"nest\"])."),
         Shared.Tags,
         new("conditions", new ListKind(new ReferenceKind("condition")), false, "Optional initial active conditions on this object when the area starts (for example [\"burning\"] or [\"soaked\"])."),
@@ -877,6 +880,12 @@ public static partial class DefinitionTypes
             new("sight_radius", new IntegerKind(), false, "Optional positive sight radius in tiles (>= 1) for map Fog of War when lighting does not supply an active light_radius/torch_radius (defaults to campaign.sight_radius, else 5 in first_person or 6 in overhead)."),
             RustyTales.Core.Domains.Tactics.TacticsTypes.CellSlots("area"),
             new("clock", AreaClockFieldKind, false, "Optional clock mode for this area (\"turn\", \"real_time\" or \"stepped\"; overrides campaign.clock's mode). The step size is the campaign's."),
+            new("turn_mode", new EnumKind(["steps", "per_action"]), false, "Optional exploration turn cadence for this area (\"steps\", the default where actors step on movement, or \"per_action\" where every successful world-mutating action or `pass` advances actors once; overrides campaign.turn_mode)."),
+            new("board", new ObjectKind(
+            [
+                new("objects_block", new BooleanKind(), false, "If true, map objects (static and spawned) default to blocking party and actor movement unless their own blocking is false (default false)."),
+                new("carry_across_areas", new BooleanKind(), false, "Whether party-attached board objects travel with the party across area exits and doors (default true)."),
+            ]), false, "Optional grid-board occupancy policy for puzzle and Sokoban-style exploration areas."),
             new("party_sprites", PartySpritesFieldKind, false, "Optional conditional figure sheet overrides for the party token in overhead areas (checked before campaign.party_sprites; first matching entry wins)."),
             new("wall_set", new ReferenceKind("asset", "wall_set"), false, "The image the first-person view draws the area with (a wall_set slot: wall and door regions)."),
             new("wandering", new ObjectKind(
@@ -1139,6 +1148,7 @@ public static partial class DefinitionTypes
             new("sight_radius", new IntegerKind(), false, "Default positive sight radius in tiles (>= 1) for map Fog of War in areas without an explicit sight_radius or active lighting radius."),
             RustyTales.Core.Domains.Tactics.TacticsTypes.CellSlots("campaign"),
             new("clock", CampaignClockFieldKind, false, "The game clock: its fixed step, and the default mode (\"turn\" or \"real_time\") for areas without their own clock."),
+            new("turn_mode", new EnumKind(["steps", "per_action"]), false, "Default exploration turn cadence for areas without turn_mode (\"steps\", the default, or \"per_action\" where every world-mutating player action or `pass` ticks actors once)."),
             RustyTales.Core.Domains.Tactics.TacticsFormations.CampaignField,
             new("import", new ObjectKind(
             [

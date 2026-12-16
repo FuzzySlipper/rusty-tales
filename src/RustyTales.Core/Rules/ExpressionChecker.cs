@@ -170,10 +170,10 @@ internal sealed class ExpressionChecker(
             {
                 return path.Name switch
                 {
-                    "steps" or "days" or "hour" or "minute" or "day" or "month" or "year" => ExprType.Number,
+                    "steps" or "turns" or "days" or "hour" or "minute" or "day" or "month" or "year" => ExprType.Number,
                     "is_day" => ExprType.Boolean,
                     "date" or "transport" => ExprType.Text,
-                    _ => throw new ExpressionException($"'campaign.{path.Name}' is not something a campaign gives. Read campaign.var.<name>, campaign.steps, campaign.days, campaign.hour, campaign.minute, campaign.day, campaign.month, campaign.year, campaign.is_day, campaign.date or campaign.transport.", path.Column),
+                    _ => throw new ExpressionException($"'campaign.{path.Name}' is not something a campaign gives. Read campaign.var.<name>, campaign.steps, campaign.turns, campaign.days, campaign.hour, campaign.minute, campaign.day, campaign.month, campaign.year, campaign.is_day, campaign.date or campaign.transport.", path.Column),
                 };
             }
 
@@ -686,11 +686,11 @@ internal sealed class ExpressionChecker(
             return ExprType.Boolean;
         }
 
-        if (function.Name is "tile_at" or "tile_name_at")
+        if (function.Name is "tile_at" or "tile_name_at" or "object_at" or "object_kind_at")
         {
             if (!roots.HasFlag(Roots.Campaign))
             {
-                throw new ExpressionException($"{function.Name}() reads tilemap cells, but this field isn't a campaign expression.", call.Column);
+                throw new ExpressionException($"{function.Name}() reads grid cells, but this field isn't a campaign expression.", call.Column);
             }
 
             if (call.Arguments.Count is not (2 or 3))
@@ -706,6 +706,59 @@ internal sealed class ExpressionChecker(
             }
 
             return ExprType.Text;
+        }
+
+        if (function.Name is "object_has_tag" or "object_state")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException($"{function.Name}() reads board objects, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count is not (2 or 3))
+            {
+                throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            Expect(Check(call.Arguments[0]), ExprType.Text, call.Arguments[0].Column, $"{function.Name}()");
+            Expect(Check(call.Arguments[1]), ExprType.Text, call.Arguments[1].Column, $"{function.Name}()");
+            if (call.Arguments.Count == 3)
+            {
+                Expect(Check(call.Arguments[2]), ExprType.Text, call.Arguments[2].Column, $"{function.Name}()");
+            }
+
+            return function.Name == "object_has_tag" ? ExprType.Boolean : ExprType.Text;
+        }
+
+        if (function.Name == "attached_count")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException("attached_count() reads carried board objects, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count != 0)
+            {
+                throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            return ExprType.Number;
+        }
+
+        if (function.Name == "is_attached")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException("is_attached() reads carried board objects, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count != 1)
+            {
+                throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            Expect(Check(call.Arguments[0]), ExprType.Text, call.Arguments[0].Column, "is_attached()");
+            return ExprType.Boolean;
         }
 
         if (function.Name is "tile_at_dir" or "tile_name_at_dir")

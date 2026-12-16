@@ -75,6 +75,7 @@ internal sealed class SceneView : IDisposable
     private bool _showingPaperdoll;
     private readonly List<IDisposable> _retired = [];
     private readonly List<Prop> _props = [];
+    private readonly Dictionary<string, DynamicPropVisual> _dynamicProps = new(StringComparer.Ordinal);
     private readonly List<ActorVisual> _actors = [];
     private bool _showingCombat;
     private ulong? _viewRevision;
@@ -376,7 +377,7 @@ internal sealed class SceneView : IDisposable
                 AreaScene areaScene = GameAreaScene.Create(rules, session.Set, runner, state.Area, areaViewMode, dark, lighting);
                 AreaLayout layout = ShowArea(areaScene, scene);
                 _overheadLayout = isOverhead ? layout : null;
-                ShowProps(runner, state.Area, scene, dark, lighting);
+                ShowProps(rules, session.Set, runner, state.Area, scene, dark, lighting, isOverhead);
                 _prefabs.Sync(rules, session.Set, runner, state.Area, dark, lighting, isClassicOverhead, facts, isClassicOverhead && isTilemap ? null : Floor);
                 ShowPlates(runner, state.Area, facts, dark, isClassicOverhead, lighting);
                 ShowFloorItems(rules, session.Set, runner, state.Area, facts, dark, isClassicOverhead, isOverhead, lighting);
@@ -646,6 +647,11 @@ internal sealed class SceneView : IDisposable
             foreach (Prop prop in _props)
             {
                 changed |= prop.Figure.Tick(_frames);
+            }
+
+            foreach (DynamicPropVisual dyn in _dynamicProps.Values)
+            {
+                changed |= dyn.Figure.Tick(_frames);
             }
 
             foreach (ActorVisual actor in _actors)
@@ -1357,9 +1363,11 @@ internal sealed class SceneView : IDisposable
                 JsonElement at = obj.GetProperty("at");
                 int objX = at[0].GetInt32();
                 int objY = at[1].GetInt32();
+                (int objW, int objH) = BoardObjects.ReadFootprint(obj);
+                string objId = obj.GetProperty("id").GetString()!;
                 figure.Play("idle");
-                figure.Place(new FigurePose(new Vector3(objX + 0.5f, Floor(objX, objY) + (overhead ? 0.05f : 0f), objY + 0.5f), 0f, figure.FacesRight));
-                _props.Add(new Prop(figure, objectIndex, objX, objY, IsAreaObject: true));
+                figure.Place(new FigurePose(new Vector3(objX + (objW * 0.5f), Floor(objX, objY) + (overhead ? 0.05f : 0f), objY + (objH * 0.5f)), 0f, figure.FacesRight));
+                _props.Add(new Prop(figure, objectIndex, objX, objY, IsAreaObject: true, ObjectId: objId, Width: objW, Height: objH));
             }
         }
     }
@@ -1375,12 +1383,22 @@ internal sealed class SceneView : IDisposable
         return Math.Abs(x - state.X) <= radius && Math.Abs(y - state.Y) <= radius;
     }
 
-    private void ShowProps(CampaignRunner runner, Definition area, SceneFacts facts, bool dark, AreaLighting lighting)
+    private void ShowProps(RuleSet rules, ModuleSet set, CampaignRunner runner, Definition area, SceneFacts facts, bool dark, AreaLighting lighting, bool overhead)
     {
         CampaignState state = runner.State;
         foreach (Prop prop in _props)
         {
-            if (!IsWithinOverheadCull(prop.X, prop.Y, state))
+            int px = prop.X;
+            int py = prop.Y;
+            if (prop.IsAreaObject && prop.ObjectId is string objId
+                && area.Json.TryGetProperty("objects", out JsonElement objects)
+                && prop.CellIndex >= 0 && prop.CellIndex < objects.GetArrayLength())
+            {
+                (px, py) = runner.AreaObjects.EffectiveObjectCell(area, objId, objects[prop.CellIndex]);
+                prop.Figure.Place(new FigurePose(new Vector3(px + (prop.Width * 0.5f), Floor(px, py) + (overhead ? 0.05f : 0f), py + (prop.Height * 0.5f)), 0f, prop.Figure.FacesRight));
+            }
+
+            if (!IsWithinOverheadCull(px, py, state))
             {
                 prop.Figure.Emit(false, facts);
                 continue;
@@ -1391,9 +1409,61 @@ internal sealed class SceneView : IDisposable
                 : runner.Grid.IsCellPropVisible(area, prop.CellIndex);
             bool there = !dark
                 && visible
-                && runner.Lighting.IsCellVisible(prop.X, prop.Y, lighting)
-                && !(_showingOverhead && runner.Grid.IsRoofVisibleAt(area, prop.X, prop.Y));
+                && runner.Lighting.IsCellVisible(px, py, lighting)
+                && !(_showingOverhead && runner.Grid.IsRoofVisibleAt(area, px, py));
             prop.Figure.Emit(there, facts);
+        }
+
+        // Sync runtime-spawned board objects with declared sprite assets.
+        HashSet<string> activeDynamicKeys = new(StringComparer.Ordinal);
+        foreach (BoardObject dyn in runner.Board.AllInArea(area))
+        {
+            if (!dyn.Dynamic || string.IsNullOrWhiteSpace(dyn.Sprite))
+            {
+                continue;
+            }
+
+            string key = BoardObjects.KeyOf(area.QualifiedId, dyn.Id);
+            activeDynamicKeys.Add(key);
+            if (!_dynamicProps.TryGetValue(key, out DynamicPropVisual? visual) || !string.Equals(visual.SpriteId, dyn.Sprite, StringComparison.Ordinal))
+            {
+                if (visual is not null)
+                {
+                    visual.Figure.Retire(_retired);
+                    _dynamicProps.Remove(key);
+                }
+
+                if (rules.Find(DefinitionTypes.Asset, dyn.Sprite, out _) is not Definition spriteAsset
+                    || AreaFigure(rules, set, spriteAsset, overhead) is not IFigure figure)
+                {
+                    continue;
+                }
+
+                figure.Play("idle");
+                visual = new DynamicPropVisual(dyn.Sprite, figure);
+                _dynamicProps[key] = visual;
+            }
+
+            if (!IsWithinOverheadCull(dyn.X, dyn.Y, state))
+            {
+                visual.Figure.Emit(false, facts);
+                continue;
+            }
+
+            visual.Figure.Place(new FigurePose(
+                new Vector3(dyn.X + (dyn.Width * 0.5f), Floor(dyn.X, dyn.Y) + (overhead ? 0.05f : 0f), dyn.Y + (dyn.Height * 0.5f)),
+                0f,
+                visual.Figure.FacesRight));
+            bool there = !dark
+                && runner.Lighting.IsCellVisible(dyn.X, dyn.Y, lighting)
+                && !(_showingOverhead && runner.Grid.IsRoofVisibleAt(area, dyn.X, dyn.Y));
+            visual.Figure.Emit(there, facts);
+        }
+
+        foreach (string staleKey in _dynamicProps.Keys.Where(k => !activeDynamicKeys.Contains(k)).ToList())
+        {
+            _dynamicProps[staleKey].Figure.Retire(_retired);
+            _dynamicProps.Remove(staleKey);
         }
     }
 
@@ -1689,6 +1759,12 @@ internal sealed class SceneView : IDisposable
         }
 
         _props.Clear();
+        foreach (DynamicPropVisual dyn in _dynamicProps.Values)
+        {
+            dyn.Figure.Retire(_retired);
+        }
+
+        _dynamicProps.Clear();
         foreach (ActorVisual actor in _actors)
         {
             actor.Figure.Retire(_retired);
@@ -1927,7 +2003,9 @@ internal sealed class SceneView : IDisposable
     }
 
     /// <summary>A cell's prop or area object: its figure, and the cell whose condition hides it.</summary>
-    private sealed record Prop(IFigure Figure, int CellIndex, int X, int Y, bool IsAreaObject = false);
+    private sealed record Prop(IFigure Figure, int CellIndex, int X, int Y, bool IsAreaObject = false, string? ObjectId = null, int Width = 1, int Height = 1);
+
+    private sealed record DynamicPropVisual(string SpriteId, IFigure Figure);
 
     /// <summary>An area actor: the figure it shows now, and the asset it was made from (an actor can change look).</summary>
     private sealed record ActorVisual(string Id, Definition Sprite, IFigure Figure, bool Overhead);

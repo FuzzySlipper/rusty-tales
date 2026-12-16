@@ -334,22 +334,90 @@ public static class OperationTypes
 
     public static DefinitionType SetObjectState { get; } = new(
         "set_object_state",
-        "Sets or clears a named state (or owner) on a targeted or named map object or light (for example \"lit\": true for Ignite, \"owner\": \"'party'\" for ownership transfer).",
+        "Sets or clears a named state, owner, blocking flag, sprite, or tag on a targeted or named map/board object (for example \"lit\": true for Ignite, \"owner\": \"'party'\", or \"sprite\"/\"add_tag\" on board pieces).",
         [
-            new("object", new TextKind(), false, "Optional map object ID in the current area when not using a spell world target."),
-            new("state", new TextKind(), true, "State key to set (for example \"lit\", \"burning\", \"locked\", \"owner\", or a custom key)."),
-            new("value", new ExpressionKind(null, ActionRoots), true, "New boolean, numeric, or string value."),
+            new("object", new TextKind(), false, "Optional map/board object ID in the current area when not using a spell world target."),
+            new("id", new TextKind(), false, "Alias for \"object\": target board object ID."),
+            new("area", new TextKind(), false, "Optional area ID (defaults to current area)."),
+            new("state", new TextKind(), false, "Optional state key to set (for example \"lit\", \"burning\", \"locked\", \"owner\", or a custom key)."),
+            new("value", new ExpressionKind(null, ActionRoots), false, "New boolean, numeric, or string value for \"state\" (omit to clear)."),
+            new("sprite", new TextKind(), false, "Optional new asset qualified ID overriding the object's rendered sprite."),
+            new("blocking", new BooleanKind(), false, "Optional blocking override for this board object."),
+            new("add_tag", new TextKind(), false, "Optional tag to add to this board object."),
+            new("remove_tag", new TextKind(), false, "Optional tag to remove from this board object."),
         ],
-        """{ "op": "set_object_state", "state": "lit", "value": "true" }""");
+        """{ "op": "set_object_state", "object": "crate_1", "state": "lit", "value": "true" }""");
 
     public static DefinitionType MoveObject { get; } = new(
         "move_object",
-        "Moves a movable map object by one or more cells (for example Telekinesis), respecting walls and map bounds.",
+        "Moves a movable map or board object to explicit [x, y] coordinates or by direction and steps, respecting walls, bounds, and occupancy.",
         [
-            new("direction", new EnumKind(["toward", "away", "north", "south", "east", "west"]), false, "Direction to move the object: \"toward\" caster (the default), \"away\", or a cardinal direction."),
+            new("object", new TextKind(), false, "Optional target object ID (when not using a spell world target)."),
+            new("id", new TextKind(), false, "Alias for \"object\": target board object ID."),
+            new("area", new TextKind(), false, "Optional area ID (defaults to current area)."),
+            new("at", new ListKind(new IntegerKind(), 2), false, "Optional explicit destination [x, y]."),
+            new("direction", new EnumKind(["toward", "away", "north", "south", "east", "west", "facing", "back", "left", "right"]), false, "Direction to move the object: \"toward\" caster (the default for telekinesis), \"away\", or a cardinal/relative direction."),
             new("steps", new ExpressionKind(ExprType.Number, ActionRoots), false, "Number of cells to move (default 1)."),
+            new("check_collision", new BooleanKind(), false, "Whether to enforce walls, bounds, actors, and blocking object collision (default true)."),
         ],
-        """{ "op": "move_object", "direction": "toward", "steps": "1" }""");
+        """{ "op": "move_object", "id": "crate_1", "direction": "east", "steps": "1" }""");
+
+    public static DefinitionType SpawnObject { get; } = new(
+        "spawn_object",
+        "Creates a runtime grid board object at [x, y] with optional multi-cell footprint, blocking occupancy, sprite, tags, and custom state; persisted across saves.",
+        [
+            new("id", new TextKind(), false, "Optional stable object ID (auto-generated deterministically as obj_<n> when omitted)."),
+            new("kind", new TextKind(), true, "Logical piece/object archetype ID (for example \"sapling\", \"crate\", or \"boulder\")."),
+            new("name", new TextKind(), false, "Optional display name (defaults to kind)."),
+            new("at", new ListKind(new IntegerKind(), 2), true, "Top-left anchor cell [x, y] in the area."),
+            new("footprint", new ListKind(new IntegerKind(), 2), false, "Optional [width, height] cell footprint (default [1, 1])."),
+            new("blocking", new BooleanKind(), false, "Whether the spawned object blocks party and actor movement (defaults to area.board.objects_block)."),
+            new("movable", new BooleanKind(), false, "Whether the object can be moved or attached (default true)."),
+            new("sprite", new TextKind(), false, "Optional asset qualified ID (module:id) rendered on the overhead grid."),
+            new("tags", new ListKind(new TextKind()), false, "Optional list of tags for board queries, recipes, and scripts."),
+            new("state", new MapKind(new TextKind(), new TextKind()), false, "Optional initial string key/value state."),
+            new("force", new BooleanKind(), false, "If true, skips occupancy collision check on spawn (still checks map bounds)."),
+            new("area", new TextKind(), false, "Optional target area ID (defaults to current area)."),
+        ],
+        """{ "op": "spawn_object", "kind": "sapling", "at": [3, 4], "blocking": true, "tags": ["plant"] }""");
+
+    public static DefinitionType DestroyObject { get; } = new(
+        "destroy_object",
+        "Removes an active static or runtime-spawned board object from the area (and detaches it if carried by the party).",
+        [
+            new("id", new TextKind(), true, "Object ID to remove."),
+            new("area", new TextKind(), false, "Optional target area ID (defaults to current area)."),
+        ],
+        """{ "op": "destroy_object", "id": "obj_1" }""");
+
+    public static DefinitionType SlideObject { get; } = new(
+        "slide_object",
+        "Detaches (if carried) and slides a board object along a cardinal direction until stopped by a wall, closed door, room edge, actor, party, another blocking object, or max_distance.",
+        [
+            new("id", new TextKind(), true, "Object ID to slide."),
+            new("direction", new EnumKind(["north", "east", "south", "west", "facing", "back", "left", "right"]), true, "Slide direction."),
+            new("max_distance", new IntegerKind(), false, "Optional maximum cells to travel (defaults to map extent)."),
+            new("area", new TextKind(), false, "Optional target area ID (defaults to current area)."),
+        ],
+        """{ "op": "slide_object", "id": "crate_1", "direction": "north", "max_distance": 10 }""");
+
+    public static DefinitionType AttachObject { get; } = new(
+        "attach_object",
+        "Attaches a movable board object to the party at a fixed relative offset [dx, dy] (defaults to its current offset from the party), moving atomically with the party and persisting across saves.",
+        [
+            new("id", new TextKind(), true, "Object ID to attach."),
+            new("dx", new IntegerKind(), false, "Optional fixed X offset from party cell (defaults to object.x - party.x)."),
+            new("dy", new IntegerKind(), false, "Optional fixed Y offset from party cell (defaults to object.y - party.y)."),
+        ],
+        """{ "op": "attach_object", "id": "crate_1" }""");
+
+    public static DefinitionType DetachObject { get; } = new(
+        "detach_object",
+        "Detaches one party-attached board object by id, or all currently attached board objects when id is omitted.",
+        [
+            new("id", new TextKind(), false, "Optional object ID to detach (omitting detaches all carried objects)."),
+        ],
+        """{ "op": "detach_object" }""");
 
     public static DefinitionType SetObjectVisibility { get; } = new(
         "set_object_visibility",
@@ -565,12 +633,13 @@ public static class OperationTypes
         Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse,
         AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If,
         SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState,
-        MoveObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem,
+        MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject,
+        SetObjectVisibility, TransferItem, CopyItem, EnchantItem,
         GrantVision, RevealArea, GiveItem, TakeItem, GiveCurrency, TakeCurrency, SetVariable, SetTransport,
         MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty,
     ];
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

@@ -371,6 +371,12 @@ public sealed class CampaignState
         set => Time.Steps = value;
     }
 
+    public long ElapsedTurns
+    {
+        get => Time.Turns;
+        set => Time.Turns = value;
+    }
+
     /// <summary>The fixed-step game clock: steps run so far and the time toward the next.</summary>
     public KernelClock Clock
     {

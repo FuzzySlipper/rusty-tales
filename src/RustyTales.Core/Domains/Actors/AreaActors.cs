@@ -324,12 +324,15 @@ public sealed partial class AreaActors(CampaignRunner runner)
     public int MaxPerCell(Definition? area = null) =>
         Tactics.SlotLayout.For(runner.Rules, area ?? State.Area, State.Campaign).Slots.Count;
 
-    private sealed class CellOccupancy((int X, int Y) partyCell, int maxPerCell)
+    private sealed class CellOccupancy((int X, int Y) partyCell, int maxPerCell, HashSet<(int X, int Y)>? blockedCells = null)
     {
         private readonly Dictionary<(int X, int Y), int> _counts = [];
         private readonly int _maxPerCell = Math.Max(1, maxPerCell);
 
-        public bool IsBlocked(int x, int y) => (x, y) == partyCell || (_counts.TryGetValue((x, y), out int count) && count >= _maxPerCell);
+        public bool IsBlocked(int x, int y) =>
+            (x, y) == partyCell
+            || (blockedCells is not null && blockedCells.Contains((x, y)))
+            || (_counts.TryGetValue((x, y), out int count) && count >= _maxPerCell);
 
         public void Add(int x, int y) => _counts[(x, y)] = _counts.GetValueOrDefault((x, y)) + 1;
 
@@ -385,7 +388,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
         }
 
         AreaMap map = runner.Grid.Map(area);
-        CellOccupancy taken = new((State.X, State.Y), MaxPerCell(area));
+        CellOccupancy taken = new((State.X, State.Y), MaxPerCell(area), runner.Board.BlockingCells(area));
         foreach (ActiveActor actor in actors.Where(actor => !actor.HasSchedule))
         {
             taken.Add(actor.X, actor.Y);
@@ -696,7 +699,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
         AreaMap map = runner.Grid.Map(State.Area);
         runner.Rules.AreaTilemaps.TryGetValue(State.Area, out ResolvedTilemap? tilemap);
         AreaGrid grid = new(runner, State.Area);
-        CellOccupancy occupied = new((State.X, State.Y), MaxPerCell(State.Area));
+        CellOccupancy occupied = new((State.X, State.Y), MaxPerCell(State.Area), runner.Board.BlockingCells(State.Area));
         foreach (ActiveActor actor in actors)
         {
             occupied.Add(actor.X, actor.Y);

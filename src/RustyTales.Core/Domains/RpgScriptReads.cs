@@ -84,8 +84,8 @@ internal static class RpgScriptReads
 
         domain.ScriptRoot(new ScriptRoot(
             "campaign",
-            "Live campaign context: current area ID, steps, days, game clock ms, pause state, clock mode, and party cell/facing.",
-            ["area", "steps", "days", "now_ms", "paused", "clock_mode", "x", "y", "facing", "transport"],
+            "Live campaign context: current area ID, steps, turns, days, game clock ms, pause state, clock mode, and party cell/facing.",
+            ["area", "steps", "turns", "days", "now_ms", "paused", "clock_mode", "x", "y", "facing", "transport"],
             ReadCampaign));
 
         domain.ScriptQuery(new ScriptQuery(
@@ -385,6 +385,7 @@ internal static class RpgScriptReads
         {
             "area" => Value.Of(state.Area.QualifiedId),
             "steps" => Value.Of((decimal)state.ElapsedSteps),
+            "turns" => Value.Of((decimal)state.ElapsedTurns),
             "days" => Value.Of(state.ElapsedDays),
             "now_ms" => Value.Of((decimal)context.NowMs),
             "game_ms" => Value.Of((decimal)state.Time.GameMs),

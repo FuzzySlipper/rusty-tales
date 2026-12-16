@@ -443,10 +443,17 @@ public sealed class Interactions(CampaignRunner runner)
             return true;
         }
 
+        if (runner.Board.BlockingAt(targetArea, destX, destY) is BoardObject blockingDestObj)
+        {
+            facts.Add(new RefusedFact($"{blockingDestObj.Name} blocks passage {sideName} into {targetArea.Name}."));
+            return true;
+        }
+
         State.Area = targetArea;
         State.X = destX;
         State.Y = destY;
         State.Facing = destFacing;
+        runner.Board.HandleAreaTransition(area, targetArea, destX, destY);
         State.ElapsedSteps++;
         State.PendingLootTables.Clear();
         runner.ClearPresentation();

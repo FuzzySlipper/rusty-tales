@@ -259,7 +259,33 @@ public sealed class GridExploration(CampaignRunner runner)
             return false;
         }
 
+        HashSet<string> attachedIds = runner.Board.AttachedIdsIn(State.Area);
+        if (runner.Board.BlockingAt(State.Area, x, y, attachedIds) is BoardObject blockingObject)
+        {
+            if (!silentBlock)
+            {
+                facts.Add(new RefusedFact($"{blockingObject.Name} blocks the way {Facings.Name(direction)}."));
+            }
+
+            return false;
+        }
+
+        if (attachedIds.Count > 0 && !runner.Board.CanMovePartyWithAttachments(State.Area, startX, startY, x, y, direction, out string? carryRefusal))
+        {
+            if (!silentBlock)
+            {
+                facts.Add(new RefusedFact(carryRefusal ?? $"carried object blocks the way {Facings.Name(direction)}."));
+            }
+
+            return false;
+        }
+
         (State.X, State.Y) = (x, y);
+        if (attachedIds.Count > 0)
+        {
+            runner.Board.MoveAttachmentsWithParty(State.Area, x, y);
+        }
+
         State.ElapsedSteps++;
         State.PendingLootTables.Clear();
         runner.ClearPresentation();
@@ -316,7 +342,8 @@ public sealed class GridExploration(CampaignRunner runner)
             && !State.Ended
             && !runner.IsAwaitingInput()
             && State.Area == beforeStepArea
-            && !runner.EvaluateClock(State.Area).RunsClock)
+            && !runner.EvaluateClock(State.Area).RunsClock
+            && !runner.IsPerActionTurnMode())
         {
             contactEventRan = runner.Actors.Step(dice, facts);
         }

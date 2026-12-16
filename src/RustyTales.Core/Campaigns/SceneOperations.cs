@@ -868,12 +868,177 @@ public sealed class SceneOperations(CampaignRunner runner)
                     facts.Add(new TextFact($"{effectLabel} takes effect."));
                     break;
                 }
+                case "spawn_object":
+                {
+                    Definition targetArea = ResolveAreaTarget(operation, State.Area);
+                    string? objId = operation.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
+                    string kind = operation.GetProperty("kind").GetString()!;
+                    string? objName = operation.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String ? nameEl.GetString() : null;
+                    JsonElement atEl = operation.GetProperty("at");
+                    int sx = atEl[0].GetInt32();
+                    int sy = atEl[1].GetInt32();
+                    int w = 1, h = 1;
+                    if (operation.TryGetProperty("footprint", out JsonElement fpEl) && fpEl.ValueKind == JsonValueKind.Array && fpEl.GetArrayLength() == 2)
+                    {
+                        w = fpEl[0].GetInt32();
+                        h = fpEl[1].GetInt32();
+                    }
+
+                    bool? blk = operation.TryGetProperty("blocking", out JsonElement blkEl) && blkEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? blkEl.GetBoolean() : null;
+                    bool? mov = operation.TryGetProperty("movable", out JsonElement movEl) && movEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? movEl.GetBoolean() : null;
+                    string? spr = operation.TryGetProperty("sprite", out JsonElement sprEl) && sprEl.ValueKind == JsonValueKind.String ? sprEl.GetString() : null;
+                    bool force = operation.TryGetProperty("force", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.True;
+                    List<string>? tags = operation.TryGetProperty("tags", out JsonElement tagsEl) && tagsEl.ValueKind == JsonValueKind.Array
+                        ? tagsEl.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String).Select(t => t.GetString()!).ToList()
+                        : null;
+                    Dictionary<string, string>? initState = null;
+                    if (operation.TryGetProperty("state", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.Object)
+                    {
+                        initState = new Dictionary<string, string>(StringComparer.Ordinal);
+                        foreach (JsonProperty kv in stEl.EnumerateObject())
+                        {
+                            initState[kv.Name] = kv.Value.ValueKind == JsonValueKind.String ? kv.Value.GetString()! : kv.Value.GetRawText();
+                        }
+                    }
+
+                    if (runner.Board.Spawn(targetArea, objId, kind, objName, sx, sy, w, h, blk, mov, spr, tags, initState, force, facts, out _) is string spawnErr)
+                    {
+                        facts.Add(new RefusedFact(spawnErr));
+                    }
+
+                    break;
+                }
+                case "destroy_object":
+                {
+                    Definition targetArea = ResolveAreaTarget(operation, State.Area);
+                    string objId = operation.GetProperty("id").GetString()!;
+                    if (runner.Board.Destroy(targetArea, objId, facts) is string destroyErr)
+                    {
+                        facts.Add(new RefusedFact(destroyErr));
+                    }
+
+                    break;
+                }
+                case "slide_object":
+                {
+                    Definition targetArea = ResolveAreaTarget(operation, State.Area);
+                    string objId = operation.GetProperty("id").GetString()!;
+                    string dirText = operation.GetProperty("direction").GetString()!;
+                    Facing slideDir = ResolveRelativeFacing(dirText, State.Facing);
+                    int maxDist = operation.TryGetProperty("max_distance", out JsonElement mdEl) && mdEl.ValueKind == JsonValueKind.Number ? mdEl.GetInt32() : 0;
+                    runner.Board.Slide(targetArea, objId, slideDir, maxDist, facts, out string? slideErr);
+                    if (slideErr is not null)
+                    {
+                        facts.Add(new RefusedFact(slideErr));
+                    }
+
+                    break;
+                }
+                case "attach_object":
+                {
+                    string objId = operation.GetProperty("id").GetString()!;
+                    int? dx = operation.TryGetProperty("dx", out JsonElement dxEl) && dxEl.ValueKind == JsonValueKind.Number ? dxEl.GetInt32() : null;
+                    int? dy = operation.TryGetProperty("dy", out JsonElement dyEl) && dyEl.ValueKind == JsonValueKind.Number ? dyEl.GetInt32() : null;
+                    if (runner.Board.Attach(State.Area, objId, dx, dy, facts) is string attachErr)
+                    {
+                        facts.Add(new RefusedFact(attachErr));
+                    }
+
+                    break;
+                }
+                case "detach_object":
+                {
+                    string? objId = operation.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
+                    runner.Board.Detach(State.Area, objId, facts);
+                    break;
+                }
+                case "set_object_state":
+                {
+                    string? explicitId = operation.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String
+                        ? idEl.GetString()
+                        : operation.TryGetProperty("object", out JsonElement oEl) && oEl.ValueKind == JsonValueKind.String
+                            ? oEl.GetString()
+                            : null;
+                    bool hasBoardMutation = operation.TryGetProperty("sprite", out _)
+                        || operation.TryGetProperty("blocking", out _)
+                        || operation.TryGetProperty("add_tag", out _)
+                        || operation.TryGetProperty("remove_tag", out _)
+                        || operation.TryGetProperty("id", out _)
+                        || operation.TryGetProperty("area", out _);
+                    if (worldTarget is null && explicitId is not null && hasBoardMutation)
+                    {
+                        Definition targetArea = ResolveAreaTarget(operation, State.Area);
+                        string? key = operation.TryGetProperty("state", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.String ? stEl.GetString() : null;
+                        string? val = null;
+                        if (key is not null && operation.TryGetProperty("value", out _))
+                        {
+                            Kernel.Expressions.Value evalVal = CampaignRunner.Located(owner, $"{path}.value", () => evaluator.Evaluate(
+                                Rules.Expression(owner, $"{path}.value"), CurrentScope()));
+                            val = evalVal.Type switch
+                            {
+                                Kernel.Expressions.ExprType.Text => evalVal.Text,
+                                Kernel.Expressions.ExprType.Boolean => evalVal.Boolean ? "true" : "false",
+                                _ => evalVal.Number.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                            };
+                        }
+
+                        string? spr = operation.TryGetProperty("sprite", out JsonElement sprEl) && sprEl.ValueKind == JsonValueKind.String ? sprEl.GetString() : null;
+                        bool? blk = operation.TryGetProperty("blocking", out JsonElement blkEl) && blkEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? blkEl.GetBoolean() : null;
+                        string? addTag = operation.TryGetProperty("add_tag", out JsonElement atEl) && atEl.ValueKind == JsonValueKind.String ? atEl.GetString() : null;
+                        string? remTag = operation.TryGetProperty("remove_tag", out JsonElement rtEl) && rtEl.ValueKind == JsonValueKind.String ? rtEl.GetString() : null;
+                        if (runner.Board.SetState(targetArea, explicitId, key, val, spr, blk, addTag, remTag) is string stErr)
+                        {
+                            facts.Add(new RefusedFact(stErr));
+                        }
+
+                        break;
+                    }
+
+                    Domains.WorldSpellOperations.ApplyWorldOperation(
+                        runner, owner, operation, path, worldTarget, selfCharacter, selfMember, self, evaluator, CurrentScope(), dice, facts);
+                    break;
+                }
+                case "move_object":
+                {
+                    string? explicitId = operation.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String
+                        ? idEl.GetString()
+                        : operation.TryGetProperty("object", out JsonElement oEl) && oEl.ValueKind == JsonValueKind.String
+                            ? oEl.GetString()
+                            : null;
+                    if (worldTarget is null && explicitId is not null)
+                    {
+                        Definition targetArea = ResolveAreaTarget(operation, State.Area);
+                        int? tx = null, ty = null;
+                        if (operation.TryGetProperty("at", out JsonElement atEl) && atEl.ValueKind == JsonValueKind.Array && atEl.GetArrayLength() == 2)
+                        {
+                            tx = atEl[0].GetInt32();
+                            ty = atEl[1].GetInt32();
+                        }
+
+                        Facing? dir = operation.TryGetProperty("direction", out JsonElement dirEl) && dirEl.ValueKind == JsonValueKind.String
+                            ? ResolveRelativeFacing(dirEl.GetString()!, State.Facing)
+                            : null;
+                        int steps = operation.TryGetProperty("steps", out _)
+                            ? Math.Max(0, (int)decimal.Truncate(CampaignRunner.Located(owner, $"{path}.steps", () => evaluator.Evaluate(
+                                Rules.Expression(owner, $"{path}.steps"), CurrentScope()).Number)))
+                            : 1;
+                        bool checkCol = !operation.TryGetProperty("check_collision", out JsonElement ccEl) || ccEl.ValueKind != JsonValueKind.False;
+                        if (runner.Board.Move(targetArea, explicitId, tx, ty, dir, steps, checkCol, facts) is string moveErr)
+                        {
+                            facts.Add(new RefusedFact(moveErr));
+                        }
+
+                        break;
+                    }
+
+                    Domains.WorldSpellOperations.ApplyWorldOperation(
+                        runner, owner, operation, path, worldTarget, selfCharacter, selfMember, self, evaluator, CurrentScope(), dice, facts);
+                    break;
+                }
                 case "set_lock":
                 case "detect_trap":
                 case "set_trap":
                 case "disarm_trap":
-                case "set_object_state":
-                case "move_object":
                 case "set_object_visibility":
                 case "transfer_item":
                 case "copy_item":
@@ -1142,6 +1307,7 @@ public sealed class SceneOperations(CampaignRunner runner)
             PartySize: State.Party.Count,
             PartyFacing: Facings.Name(State.Facing),
             CampaignSteps: State.ElapsedSteps,
+            CampaignTurns: State.ElapsedTurns,
             CampaignDays: State.ElapsedDays,
             CampaignDate: runner.CurrentDate,
             CampaignTransport: State.Transport?.QualifiedId ?? "",
@@ -1162,7 +1328,71 @@ public sealed class SceneOperations(CampaignRunner runner)
             TopicAsked: (topic, id) => runner.Asking.HasAskedTopic(topic, id),
             TopicKnown: topic => runner.Asking.IsTopicKnown(topic),
             TileAt: (x, y, areaFilter) => ResolveTileInfo(activeArea, x, y, areaFilter),
-            TileAtDir: (dir, dist) => ResolveTileInfoDir(activeArea, dir, dist));
+            TileAtDir: (dir, dist) => ResolveTileInfoDir(activeArea, dir, dist),
+            ObjectAt: (x, y, areaFilter) => ResolveBoardObjectAt(activeArea, x, y, areaFilter),
+            ObjectHasTag: (id, tag, areaFilter) => ResolveBoardObjectHasTag(activeArea, id, tag, areaFilter),
+            ObjectStateValue: (id, key, areaFilter) => ResolveBoardObjectState(activeArea, id, key, areaFilter),
+            AttachedCount: () => runner.Board.AttachedIdsIn(activeArea).Count,
+            IsAttached: id => runner.Board.AttachedIdsIn(activeArea).Contains(id));
+    }
+
+    private Definition ResolveAreaTarget(JsonElement operation, Definition fallback)
+    {
+        if (operation.TryGetProperty("area", out JsonElement areaEl) && areaEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(areaEl.GetString()))
+        {
+            string id = areaEl.GetString()!;
+            return Rules.Find(DefinitionTypes.Area, id, out _)
+                ?? Rules.OfType(DefinitionTypes.Area).FirstOrDefault(a => string.Equals(a.Id, id, StringComparison.OrdinalIgnoreCase))
+                ?? fallback;
+        }
+
+        return fallback;
+    }
+
+    private static Facing ResolveRelativeFacing(string raw, Facing partyFacing) => raw.Trim().ToLowerInvariant() switch
+    {
+        "north" => Facing.North,
+        "east" => Facing.East,
+        "south" => Facing.South,
+        "west" => Facing.West,
+        "back" => Facings.Turn(partyFacing, 2),
+        "left" => Facings.Turn(partyFacing, -1),
+        "right" => Facings.Turn(partyFacing, 1),
+        _ => partyFacing,
+    };
+
+    private Definition ResolveBoardArea(Definition activeArea, string? areaFilter)
+    {
+        if (string.IsNullOrWhiteSpace(areaFilter))
+        {
+            return activeArea;
+        }
+
+        return Rules.Find(DefinitionTypes.Area, areaFilter, out _)
+            ?? Rules.OfType(DefinitionTypes.Area).FirstOrDefault(a => string.Equals(a.Id, areaFilter, StringComparison.OrdinalIgnoreCase))
+            ?? activeArea;
+    }
+
+    private (string Id, string Kind)? ResolveBoardObjectAt(Definition activeArea, int x, int y, string? areaFilter)
+    {
+        Definition area = ResolveBoardArea(activeArea, areaFilter);
+        return runner.Board.At(area, x, y) is Domains.BoardObject obj ? (obj.Id, obj.Kind) : null;
+    }
+
+    private bool ResolveBoardObjectHasTag(Definition activeArea, string id, string tag, string? areaFilter)
+    {
+        Definition area = ResolveBoardArea(activeArea, areaFilter);
+        return runner.Board.Find(area, id) is Domains.BoardObject obj
+            && obj.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private string ResolveBoardObjectState(Definition activeArea, string id, string key, string? areaFilter)
+    {
+        Definition area = ResolveBoardArea(activeArea, areaFilter);
+        return runner.Board.Find(area, id) is Domains.BoardObject obj
+            && obj.State.TryGetValue(key, out string? value)
+                ? value
+                : "";
     }
 
     private (char Glyph, string Name)? ResolveTileInfo(Definition defaultArea, int x, int y, string? areaFilter)
