@@ -130,7 +130,11 @@ def main() -> None:
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
-    dtype = torch.bfloat16 if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else torch.float16
+    dtype = (
+        torch.bfloat16
+        if torch.cuda.is_available() and torch.cuda.get_device_capability()[0] >= 8 and torch.cuda.is_bf16_supported()
+        else torch.float16
+    )
     major_tf = int(str(_tf.__version__).split(".", 1)[0])
     dtype_kw = {"dtype": dtype} if major_tf >= 5 else {"torch_dtype": dtype}
 
