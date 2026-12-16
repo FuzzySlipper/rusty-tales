@@ -189,14 +189,15 @@ public static class Parser
 
                 if (token.Text is "campaign" or "area")
                 {
-                    if (token.Text == "campaign" && name.Text is "steps" or "days" or "hour" or "minute" or "day" or "month" or "year" or "is_day" or "date")
+                    if ((token.Text == "campaign" && name.Text is "steps" or "days" or "hour" or "minute" or "day" or "month" or "year" or "is_day" or "date")
+                        || (token.Text == "area" && name.Text == "id"))
                     {
                         if (Peek() is { Kind: TokenKind.Operator, Text: "." } trailing)
                         {
                             throw new ExpressionException($"Reads have one level, like campaign.{name.Text}; there is nothing after it to read.", trailing.Column);
                         }
 
-                        return new PathExpr(token.Column, "campaign", name.Text);
+                        return new PathExpr(token.Column, token.Text, name.Text);
                     }
 
                     // Scoped variables and area edge reads: campaign.var.<name>, area.var.<name>, area.edge.<id>, area.edge_open.<id>.
@@ -206,7 +207,7 @@ public static class Parser
                     {
                         string hint = token.Text == "campaign"
                             ? "Read campaign variables as campaign.var.<name>, or campaign.steps / campaign.days / campaign.hour / campaign.minute / campaign.day / campaign.month / campaign.year / campaign.is_day / campaign.date."
-                            : "Read area variables as area.var.<name>, or named map edges as area.edge.<id> / area.edge_open.<id>.";
+                            : "Read area variables as area.var.<name>, the current area as area.id, or named map edges as area.edge.<id> / area.edge_open.<id>.";
                         throw new ExpressionException(hint, token.Column);
                     }
 

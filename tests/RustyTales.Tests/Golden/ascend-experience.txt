@@ -5,7 +5,7 @@ seed 1
   Kara has the experience for a new level, which needs choices: level 1 [--class <id>] [--feature <id>,...] [--boosts <id>,...].
   Ilse has the experience for a new level, which needs choices: level 2 [--class <id>] [--feature <id>,...] [--boosts <id>,...].
 > status
-  Kara (hit points 12/12, 1000 xp, level ready) | Ilse (1st circle slots 1/1, hit points 9/9, 1000 xp, level ready) | gold 80 + 70
+  Kara (hit points 12/12, 1000 xp, level ready) | Ilse (1st circle slots 1/1, hit points 9/9, 1000 xp, level ready) | gold 150 (80 + 70)
 > level 1
   Can't: Warrior level 2 grants 1 combat feat for Kara, so choose one with --feature. Open to the character: ascend:press_the_advantage, ascend:weapon_focus.
 > level 1 --feature weapon_focus
@@ -24,4 +24,4 @@ seed 1
 > level 1 --feature great_fortitude
   Kara reaches level 3 (Warrior 3): +11 hit points.  [1d10: 9 = 9]
 > status
-  Kara (hit points 27/27, 3000 xp) | Ilse (1st circle slots 1/1, hit points 14/14, 3000 xp, level ready) | gold 80 + 70
+  Kara (hit points 27/27, 3000 xp) | Ilse (1st circle slots 1/1, hit points 14/14, 3000 xp, level ready) | gold 150 (80 + 70)

@@ -680,7 +680,11 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
 
             if (filled.Count == parameters.Count)
             {
-                string itemName = use.TryGetProperty("name", out _) ? name : $"{action.Name} ({item.Name})";
+                string itemName = use.TryGetProperty("name", out _)
+                    ? name
+                    : action.Name.EndsWith($" ({item.Name})", StringComparison.Ordinal)
+                        ? action.Name
+                        : $"{action.Name} ({item.Name})";
                 options.Add(new UseOption(action, itemName, filled, FromItem: itemKind, ParameterSources: filledSources));
             }
         }

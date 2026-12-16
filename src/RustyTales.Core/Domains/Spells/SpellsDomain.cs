@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
@@ -40,6 +41,7 @@ public sealed class SpellsDomain : ITalesDomain
     {
         domain.Kind(new DefinitionKind("event", Reward, RunReward));
         domain.Command(new CastCommand());
+        domain.Command(new SpellsListCommand());
         domain.Command(new MemoriseCommand());
         domain.Fact("spell_reward", "A spell reward teaches a member a spell, or explains why it can't.");
         domain.Fact("memorised", "A member's daily list of memorised copies, prepared at the next rest that prepares spells.");
@@ -122,17 +124,78 @@ public sealed class SpellsDomain : ITalesDomain
         }
     }
 
+    private sealed class SpellsListCommand : ICommand
+    {
+        public string Verb => "spells";
+        public IReadOnlyList<string> Syntax => ["spells", "spells <member>"];
+        public string Description => "Lists each party member's known spells with their costs (and memorised copies, when the class prepares spells).";
+
+        public bool TryRun(IReadOnlyList<string> words, DomainContext context)
+        {
+            if (words.Count == 0 || !words[0].Equals(Verb, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            int? only = null;
+            if (words.Count == 2 && int.TryParse(words[1], out int parsed))
+            {
+                only = parsed;
+            }
+            else if (words.Count > 1)
+            {
+                campaign.Emit(new RefusedFact("Usage: spells [member]"));
+                return true;
+            }
+
+            for (int i = 0; i < campaign.Campaign.Party.Count; i++)
+            {
+                if (only is int target && i + 1 != target)
+                {
+                    continue;
+                }
+
+                Character c = campaign.Campaign.Party[i];
+                List<string> known = [];
+                foreach (Definition spell in c.Spells.OrderBy(spell => spell.Name, StringComparer.Ordinal))
+                {
+                    string cost = "";
+                    if (spell.Json.TryGetProperty("cost", out JsonElement costEl) && costEl.ValueKind == JsonValueKind.Object)
+                    {
+                        cost = string.Join(", ", costEl.EnumerateObject()
+                            .Select(p => $"{p.Name} {p.Value.GetRawText().Trim('"')}"));
+                    }
+                    known.Add(cost.Length > 0 ? $"{spell.Name} ({cost})" : spell.Name);
+                }
+
+                string knownText = known.Count > 0 ? string.Join(", ", known) : "none";
+                List<string> prepared = c.Memorised.Select(spell => spell.Name).ToList();
+                string preparedText = prepared.Count > 0 ? $"; memorised: {string.Join(", ", prepared)}" : "";
+                campaign.Emit(new TextFact($"[{i + 1}] {c.Name} ({c.ClassText}) — spells: {knownText}{preparedText}."));
+            }
+
+            return true;
+        }
+    }
+
     private sealed class MemoriseCommand : Command<(int Member, string[] Spells)>
     {
         public override string Verb => "memorise";
 
-        public override IReadOnlyList<string> Syntax => ["memorise <member>", "memorise <member> <spell> [<spell> ...]"];
+        public override IReadOnlyList<string> Syntax => ["memorise", "memorise <member>", "memorise <member> <spell> [<spell> ...]"];
 
         public override string Description => "Sets the copies the member memorises each day, in order (a spell twice for two copies); with no spells, its known spells in order. They are prepared at the next rest that prepares spells.";
 
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string[] Spells) payload)
         {
             payload = default;
+            if (words.Count == 1)
+            {
+                payload = (0, []);
+                return true;
+            }
+
             if (words.Count < 2 || !CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, words[1], out int member))
             {
                 return false;
@@ -145,6 +208,18 @@ public sealed class SpellsDomain : ITalesDomain
         public override void Run(DomainContext context, (int Member, string[] Spells) payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
+            if (payload.Member == 0)
+            {
+                for (int i = 0; i < campaign.Campaign.Party.Count; i++)
+                {
+                    Character c = campaign.Campaign.Party[i];
+                    List<string> known = c.Spells.OrderBy(spell => spell.Name, StringComparer.Ordinal).Select(spell => spell.Name).ToList();
+                    List<string> plan = CharacterRules.MemorisedPlan(campaign.Rules, c).Select(spell => spell.Name).ToList();
+                    campaign.Emit(new TextFact($"[{i + 1}] {c.Name} ({c.ClassText}) — known: {(known.Count > 0 ? string.Join(", ", known) : "none")}; memorised: {(plan.Count > 0 ? string.Join(", ", plan) : "none")}."));
+                }
+                return;
+            }
+
             campaign.Runner.Spells.Memorise(payload.Member, payload.Spells, campaign.FactSink);
         }
     }

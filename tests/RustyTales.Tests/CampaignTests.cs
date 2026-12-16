@@ -591,7 +591,7 @@ public sealed class CampaignTests
         Assert.Equal(0, code);
         Assert.Contains("neither side wins before the round limit", output, StringComparison.Ordinal);
         Assert.Contains("No side won after 3 rounds.", output, StringComparison.Ordinal);
-        Assert.Contains("gold 9 + 8", output, StringComparison.Ordinal);
+        Assert.Contains("gold 17 (9 + 8)", output, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -27,6 +27,8 @@ public sealed class TempleDomain : ITalesDomain
         "Offers priced services on a chosen party member. Waits for serve <service> <member> or leave.",
         [
             new("text", new TextKind(), true, "The greeting."),
+            new("leave_text", new TextKind(), false, "Optional text said when the player leaves (defaults to \"The party leaves the temple.\")."),
+            new("busy_text", new TextKind(), false, "Optional refusal when another command is used before leaving (defaults to the temple wording)."),
             new("services", new ListKind(new ObjectKind(
             [
                 new("label", new TextKind(), true, "The service name."),
@@ -54,12 +56,24 @@ public sealed class TempleDomain : ITalesDomain
             "temple",
             "Temple",
             ["serve"],
-            _ => "leave the temple first, or use serve <service> <member>.",
+            Refusal,
             state => StateOf(state).Open,
             state => StateOf(state).Open = null,
             Leave,
             context => Show(CampaignContext.Of(context))));
         domain.Fact("temple", "An open temple's services and what each costs for each party member.");
+    }
+
+    private static string Refusal(DomainContext context)
+    {
+        if (StateOf(context.State).Open is Definition temple
+            && temple.Json.TryGetProperty("busy_text", out JsonElement busy)
+            && busy.ValueKind == JsonValueKind.String)
+        {
+            return busy.GetString()!;
+        }
+
+        return "leave the temple first, or use serve <service> <member>.";
     }
 
     private static IDefinition? Open(DomainContext context, IDefinition evt)

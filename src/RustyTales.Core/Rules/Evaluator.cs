@@ -53,6 +53,7 @@ public sealed record Scope(
     decimal? CampaignDays = null,
     Domains.CalendarDate? CampaignDate = null,
     string? CampaignTransport = null,
+    string? AreaId = null,
     IEnumerable<Creature>? PartyMembers = null,
     Kernel.Generation.GenScope? Gen = null,
     HitLocationResult? Hit = null,
@@ -719,6 +720,13 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
 
             if (path.Root == "area")
             {
+                if (path.Key is null && path.Name == "id")
+                {
+                    return scope.AreaId is string areaId
+                        ? Value.Of(areaId)
+                        : throw new ExpressionException("area.id has no value here: there is no current area.", path.Column);
+                }
+
                 if (path.Key is string edgeKey && path.Name is "edge" or "edge_open")
                 {
                     Campaigns.Edge? edge = scope.AreaEdge?.Invoke(edgeKey);

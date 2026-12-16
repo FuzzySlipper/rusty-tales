@@ -1364,6 +1364,7 @@ public sealed class SceneOperations(CampaignRunner runner)
             Variables: State.Variables,
             PartyItems: State.CarriedCopies,
             AreaVariables: State.ValuesFor(activeArea),
+            AreaId: activeArea.Id,
             PartySize: State.Party.Count,
             PartyFacing: Facings.Name(State.Facing),
             CampaignSteps: State.ElapsedSteps,

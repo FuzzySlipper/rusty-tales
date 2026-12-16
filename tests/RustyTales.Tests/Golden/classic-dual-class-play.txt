@@ -1,7 +1,7 @@
 seed 3
   The party is in Hall at [0, 0], facing east.
 > status
-  Aldo (hit points 18/18, 1st level spells 1/1, 4500 xp) | Ada (hit points 7/7, 0 xp) | gold 100 + 160
+  Aldo (hit points 18/18, 1st level spells 1/1, 4500 xp) | Ada (hit points 7/7, 0 xp) | gold 260 (100 + 160)
 > former 2 on
   Can't: Ada has no class waiting for its new class to pass it, so there is nothing to call on.
 > former 1 on
@@ -44,4 +44,4 @@ seed 3
   The party moves to [2, 0], facing east.
   Experience: Aldo 100 (forfeited: called on a former class), Ada 100.
 > status
-  Aldo (hit points 17/18, 1st level spells 1/1, 4500 xp, forfeiting experience) | Ada (hit points 7/7, 114 xp) | gold 100 + 160
+  Aldo (hit points 17/18, 1st level spells 1/1, 4500 xp, forfeiting experience) | Ada (hit points 7/7, 114 xp) | gold 260 (100 + 160)

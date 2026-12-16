@@ -288,7 +288,12 @@ public sealed class PartyStatus(CampaignRunner runner)
 
         foreach (Definition currency in Rules.Currencies.Values)
         {
-            lines.Add($"{currency.Name.ToLowerInvariant()} {string.Join(" + ", State.Party.Select(character => CampaignRunner.Fact(character.Balances.GetValueOrDefault(currency.Id))))}");
+            List<decimal> amounts = State.Party.Select(character => character.Balances.GetValueOrDefault(currency.Id)).ToList();
+            decimal total = amounts.Sum();
+            string label = currency.Name.ToLowerInvariant();
+            lines.Add(amounts.Count > 1
+                ? $"{label} {CampaignRunner.Fact(total)} ({string.Join(" + ", amounts.Select(CampaignRunner.Fact))})"
+                : $"{label} {CampaignRunner.Fact(total)}");
         }
         if (State.Inventory.Count > 0)
         {

@@ -112,7 +112,15 @@ public sealed class Temple(CampaignRunner runner)
     {
         Definition temple = Opened.Open!;
         Opened.Open = null;
-        facts.Add(new TextFact("The party leaves the temple."));
+        if (temple.Json.TryGetProperty("leave_text", out JsonElement leave)
+            && leave.ValueKind == JsonValueKind.String)
+        {
+            facts.Add(new TextFact(leave.GetString()!));
+        }
+        else
+        {
+            facts.Add(new TextFact("The party leaves the temple."));
+        }
         if (runner.Chain.Next(temple, "$.next") is Definition next)
         {
             runner.Chain.Run(next, dice, facts);

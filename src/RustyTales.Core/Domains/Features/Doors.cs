@@ -346,7 +346,20 @@ public sealed class Doors(CampaignRunner runner)
             && !State.FoundSecrets.Contains(State.EdgeKey(State.Area, new AreaEdge(State.X, State.Y, side)))).Cast<Facing?>().FirstOrDefault();
         if (target is null)
         {
-            if (runner.Interactions.TryInteract(direction, dice, facts, quietRefusal: true))
+            // Searching a cell can surface a hidden cache or fixture, but it
+            // must not reopen a conversation: dialogue scenes are entered
+            // with interact/talk, not as a side effect of search.
+            bool dialogueCell = false;
+            if (runner.Grid.CellOf(State.Area, State.X, State.Y) is (JsonElement cell, int cellIndex)
+                && cell.TryGetProperty("event", out _))
+            {
+                Definition? cellEvent = Rules.Reference(State.Area, $"$.cells[{cellIndex}].event");
+                dialogueCell = cellEvent is not null
+                    && cellEvent.Json.TryGetProperty("kind", out JsonElement kind)
+                    && kind.GetString() is "scene" or "menu";
+            }
+
+            if (!dialogueCell && runner.Interactions.TryInteract(direction, dice, facts, quietRefusal: true))
             {
                 return;
             }

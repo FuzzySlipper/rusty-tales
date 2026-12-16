@@ -167,7 +167,7 @@ seed 1
   Brom recovers 0 hit points.
   The rattling stops. A draught rises from somewhere to the west.
 > status
-  Ada (hit points 2/7, 14 xp) | Brom (hit points 5/5, 1st level spells 1/1, 14 xp) | gold 185 + 95 | carrying Dagger
+  Ada (hit points 2/7, 14 xp) | Brom (hit points 5/5, 1st level spells 1/1, 14 xp) | gold 280 (185 + 95) | carrying Dagger
 > around
   The party faces north.
 > forward
