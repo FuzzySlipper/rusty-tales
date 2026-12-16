@@ -64,18 +64,151 @@ public static class GenEmitter
             area["cells"] = cells;
         }
 
-        if (view == "first_person")
+        JsonArray doors = Doors(emit, canvas);
+        if (doors.Count > 0)
         {
-            JsonArray doors = Doors(emit, canvas);
-            if (doors.Count > 0)
+            if (area["doors"] is JsonArray existingDoors)
+            {
+                foreach (JsonNode? door in doors)
+                {
+                    existingDoors.Add(door?.DeepClone());
+                }
+            }
+            else
             {
                 area["doors"] = doors;
             }
         }
 
+        ApplyEmittedObjects(emit, canvas, area);
+        ApplyEmittedActors(emit, canvas, area);
         ApplyMeshKitCells(emit, canvas, area);
         area["entries"] = Entries(generator, emit, canvas, view);
         return area;
+    }
+
+    private static void ApplyEmittedObjects(JsonElement emit, GenCanvas canvas, JsonObject area)
+    {
+        if (!emit.TryGetProperty("objects", out JsonElement byFeature) || byFeature.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        Dictionary<string, JsonElement> templates = byFeature.EnumerateObject()
+            .ToDictionary(entry => entry.Name, entry => entry.Value, StringComparer.Ordinal);
+        Dictionary<string, int> totals = canvas.Features
+            .GroupBy(feature => feature.Kind, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+        Dictionary<string, int> counts = new(StringComparer.Ordinal);
+
+        JsonArray list = area["objects"] as JsonArray ?? [];
+        HashSet<string> usedIds = new(StringComparer.Ordinal);
+        foreach (JsonNode? existing in list)
+        {
+            if (existing is JsonObject obj && obj["id"]?.GetValue<string>() is string existingId)
+            {
+                usedIds.Add(existingId);
+            }
+        }
+
+        foreach (GenFeature feature in canvas.Features)
+        {
+            if (!templates.TryGetValue(feature.Kind, out JsonElement template))
+            {
+                continue;
+            }
+
+            int ordinal = counts.TryGetValue(feature.Kind, out int seen) ? seen + 1 : 1;
+            counts[feature.Kind] = ordinal;
+            string baseId = template.TryGetProperty("id", out JsonElement customId) && customId.ValueKind == JsonValueKind.String
+                ? customId.GetString()!
+                : feature.Kind;
+            string objectId = totals[feature.Kind] == 1 && template.TryGetProperty("id", out _) && usedIds.Add(baseId)
+                ? baseId
+                : NextUniqueId(baseId, usedIds, ref ordinal);
+            counts[feature.Kind] = Math.Max(counts[feature.Kind], ordinal - 1);
+
+            JsonObject entry = new() { ["id"] = objectId };
+            foreach (JsonProperty prop in template.EnumerateObject())
+            {
+                if (prop.Name is "id" or "at")
+                {
+                    continue;
+                }
+
+                entry[prop.Name] = JsonNode.Parse(prop.Value.GetRawText());
+            }
+
+            entry["at"] = new JsonArray(feature.X, feature.Y);
+            list.Add((JsonNode?)entry);
+        }
+
+        if (list.Count > 0)
+        {
+            area["objects"] = list;
+        }
+    }
+
+    private static void ApplyEmittedActors(JsonElement emit, GenCanvas canvas, JsonObject area)
+    {
+        if (!emit.TryGetProperty("actors", out JsonElement byFeature) || byFeature.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        Dictionary<string, JsonElement> templates = byFeature.EnumerateObject()
+            .ToDictionary(entry => entry.Name, entry => entry.Value, StringComparer.Ordinal);
+        Dictionary<string, int> totals = canvas.Features
+            .GroupBy(feature => feature.Kind, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+        Dictionary<string, int> counts = new(StringComparer.Ordinal);
+
+        JsonArray list = area["actors"] as JsonArray ?? [];
+        HashSet<string> usedIds = new(StringComparer.Ordinal);
+        foreach (JsonNode? existing in list)
+        {
+            if (existing is JsonObject obj && obj["id"]?.GetValue<string>() is string existingId)
+            {
+                usedIds.Add(existingId);
+            }
+        }
+
+        foreach (GenFeature feature in canvas.Features)
+        {
+            if (!templates.TryGetValue(feature.Kind, out JsonElement template))
+            {
+                continue;
+            }
+
+            int ordinal = counts.TryGetValue(feature.Kind, out int seen) ? seen + 1 : 1;
+            counts[feature.Kind] = ordinal;
+            string baseId = template.TryGetProperty("id", out JsonElement customId) && customId.ValueKind == JsonValueKind.String
+                ? customId.GetString()!
+                : feature.Kind;
+            string actorId = totals[feature.Kind] == 1 && template.TryGetProperty("id", out _) && usedIds.Add(baseId)
+                ? baseId
+                : NextUniqueId(baseId, usedIds, ref ordinal);
+            counts[feature.Kind] = Math.Max(counts[feature.Kind], ordinal - 1);
+
+            JsonObject entry = new() { ["id"] = actorId };
+            foreach (JsonProperty prop in template.EnumerateObject())
+            {
+                if (prop.Name is "id" or "at")
+                {
+                    continue;
+                }
+
+                entry[prop.Name] = JsonNode.Parse(prop.Value.GetRawText());
+            }
+
+            entry["at"] = new JsonArray(feature.X, feature.Y);
+            list.Add((JsonNode?)entry);
+        }
+
+        if (list.Count > 0)
+        {
+            area["actors"] = list;
+        }
     }
 
     private static void ApplyMeshKitCells(JsonElement emit, GenCanvas canvas, JsonObject area)

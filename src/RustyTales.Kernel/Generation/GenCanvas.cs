@@ -39,7 +39,9 @@ public sealed class GenCanvas : IGridTopology
     private readonly Dictionary<(int Cell, bool East), JsonElement> _edgeFields;
     private readonly List<GenFeature> _features;
     private readonly bool[] _locked;
+    private readonly Dictionary<string, decimal> _layerBudgets;
     private readonly Dictionary<string, int[]> _distances = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int[]> _unlockedDistances = new(StringComparer.Ordinal);
     private int[]? _regionSizes;
 
     public GenCanvas(int width, int height, IReadOnlyList<GenTerrain> terrains)
@@ -54,6 +56,7 @@ public sealed class GenCanvas : IGridTopology
         _edgeFields = [];
         _features = [];
         _locked = new bool[width * height];
+        _layerBudgets = new Dictionary<string, decimal>(StringComparer.Ordinal);
     }
 
     private GenCanvas(GenCanvas other)
@@ -68,6 +71,7 @@ public sealed class GenCanvas : IGridTopology
         _edgeFields = new Dictionary<(int Cell, bool East), JsonElement>(other._edgeFields);
         _features = [.. other._features];
         _locked = (bool[])other._locked.Clone();
+        _layerBudgets = new Dictionary<string, decimal>(other._layerBudgets, StringComparer.Ordinal);
         NextRegion = other.NextRegion;
         RegionWalls = other.RegionWalls;
     }
@@ -84,6 +88,13 @@ public sealed class GenCanvas : IGridTopology
     public IReadOnlyList<GenFeature> Features => _features;
 
     public IEnumerable<string> Channels => _channels.Keys.Order(StringComparer.Ordinal);
+
+    /// <summary>Total budget spent by each budgeted placement layer, keyed by layer ID.</summary>
+    public IReadOnlyDictionary<string, decimal> LayerBudgets => _layerBudgets;
+
+    public void RecordBudget(string layerId, decimal spent) => _layerBudgets[layerId] = spent;
+
+    public decimal BudgetSpent(string layerId) => _layerBudgets.GetValueOrDefault(layerId);
 
     /// <summary>The next unused region number; regions count from 1, and 0 is none.</summary>
     public int NextRegion { get; private set; } = 1;
@@ -168,6 +179,8 @@ public sealed class GenCanvas : IGridTopology
             {
                 _edgeFields.Remove(key);
             }
+
+            Changed();
         }
     }
 
@@ -266,6 +279,78 @@ public sealed class GenCanvas : IGridTopology
             }
 
             _distances[kind] = distances;
+        }
+
+        return distances[Index(x, y)];
+    }
+
+    /// <summary>
+    /// Steps over passable cells from (<paramref name="x"/>, <paramref name="y"/>) to the nearest
+    /// feature of <paramref name="kind"/> without crossing any wall, closed region boundary, or locked door;
+    /// -1 when none can be reached without crossing a lock.
+    /// </summary>
+    public int DistanceUnlocked(string kind, int x, int y, Func<(int X, int Y), (int X, int Y), bool>? isLockedDoor)
+    {
+        if (!_unlockedDistances.TryGetValue(kind, out int[]? distances))
+        {
+            distances = new int[Width * Height];
+            Array.Fill(distances, -1);
+            Queue<int> frontier = new();
+            foreach (GenFeature feature in _features.Where(feature => feature.Kind == kind))
+            {
+                if (!Passable(feature.X, feature.Y))
+                {
+                    continue;
+                }
+
+                int start = Index(feature.X, feature.Y);
+                if (distances[start] < 0)
+                {
+                    distances[start] = 0;
+                    frontier.Enqueue(start);
+                }
+            }
+
+            while (frontier.Count > 0)
+            {
+                int current = frontier.Dequeue();
+                int cx = current % Width;
+                int cy = current / Width;
+                foreach ((int nx, int ny) in Orthogonal(cx, cy))
+                {
+                    int next = Index(nx, ny);
+                    if (distances[next] >= 0 || !Passable(nx, ny))
+                    {
+                        continue;
+                    }
+
+                    GenEdge? edge = EdgeBetween(cx, cy, nx, ny);
+                    if (edge == GenEdge.Wall)
+                    {
+                        continue;
+                    }
+
+                    if (edge is null && RegionWalls && RegionAt(cx, cy) != RegionAt(nx, ny))
+                    {
+                        continue;
+                    }
+
+                    if (edge is GenEdge marked && IsOneWay(marked) && !AllowsDirection(marked, (cx, cy), (nx, ny)))
+                    {
+                        continue;
+                    }
+
+                    if (edge == GenEdge.Door && isLockedDoor is not null && isLockedDoor((cx, cy), (nx, ny)))
+                    {
+                        continue;
+                    }
+
+                    distances[next] = distances[current] + 1;
+                    frontier.Enqueue(next);
+                }
+            }
+
+            _unlockedDistances[kind] = distances;
         }
 
         return distances[Index(x, y)];
@@ -486,6 +571,7 @@ public sealed class GenCanvas : IGridTopology
     private void Changed()
     {
         _distances.Clear();
+        _unlockedDistances.Clear();
         _regionSizes = null;
     }
 }

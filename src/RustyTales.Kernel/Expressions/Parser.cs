@@ -230,8 +230,8 @@ public static class Parser
                 // self.tag.<tag>) and an item's tags and copy state (item.tag.<tag>, item.state.<key>) are read as PathExpr(root, name, key).
                 if (((token.Text is "self" or "target" && name.Text is "condition" or "rolled" or "tag")
                         || (token.Text == "item" && name.Text is "tag" or "state")
-                        || (token.Text == "gen" && name.Text is "param" or "count" or "cells")
-                        || (token.Text == "cell" && name.Text is "is" or "near" or "value" or "distance" or "los"))
+                        || (token.Text == "gen" && name.Text is "param" or "count" or "spent" or "cells")
+                        || (token.Text == "cell" && name.Text is "is" or "near" or "value" or "distance" or "distance_unlocked" or "reachable" or "los"))
                     && Peek() is { Kind: TokenKind.Operator, Text: "." })
                 {
                     _position++;
@@ -243,7 +243,8 @@ public static class Parser
                             "condition" => "a condition ID",
                             "rolled" => "a check ID",
                             "param" => "a parameter name",
-                            "count" or "distance" or "los" => "a feature name",
+                            "spent" => "a layer ID",
+                            "count" or "distance" or "distance_unlocked" or "reachable" or "los" => "a feature name",
                             "cells" or "is" or "near" => "a terrain name",
                             "value" => "a channel name",
                             "state" => "an item state key",

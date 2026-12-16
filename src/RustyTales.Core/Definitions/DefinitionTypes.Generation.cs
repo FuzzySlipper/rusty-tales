@@ -86,6 +86,16 @@ public static partial class DefinitionTypes
             new("party", emittedTacticsParty, false, "The party body placed in the generated tactical area."),
             new("bodies", new MapKind(new TextKind(), emittedTacticsBody), false, "Feature names to the tactics body placed at every feature of that kind on the canvas."),
         ]);
+        ObjectKind areaObject = (ObjectKind)((ListKind)Area.Fields.Single(field => field.Name == "objects").Kind).Item;
+        ObjectKind emittedObject = new(areaObject.Fields
+            .Where(field => field.Name != "at")
+            .Select(field => field.Name == "id" ? field with { Required = false } : field)
+            .ToList());
+        ObjectKind areaActor = (ObjectKind)((ListKind)Area.Fields.Single(field => field.Name == "actors").Kind).Item;
+        ObjectKind emittedActor = new(areaActor.Fields
+            .Where(field => field.Name != "at")
+            .Select(field => field.Name == "id" ? field with { Required = false } : field)
+            .ToList());
 
         return new DefinitionType(
             "generator",
@@ -107,9 +117,15 @@ public static partial class DefinitionTypes
                     new("through_locked_door", new BooleanKind(), false, "With connected: requires all named features to be reachable normally AND at least one locked door to separate the first feature from the rest."),
                     new("through_doors", new BooleanKind(), false, "With connected: whether door edges may be crossed at all (default true; set false to require a path without crossing any door)."),
                     new("separated_by_locked_door", new ListKind(new TextKind()), false, "Feature names (2 or more, such as [\"entry\", \"exit\"]) that must be reachable from the first normally, while every path from the first to the others must cross at least one locked door."),
+                    new("key_group", new TextKind(), false, "Feature name forming a required key group; verifies at least \"count\" placements are reachable from \"from\" without crossing any locked door (and optionally spread across \"spread_regions\" distinct regions, while \"to\" sits behind a lock)."),
+                    new("count", new IntegerKind(), false, "With key_group: minimum number of pre-lock reachable placements required (default 1)."),
+                    new("from", new TextKind(), false, "With key_group: origin feature kind (default \"entry\")."),
+                    new("to", new TextKind(), false, "With key_group: optional target feature kind (such as \"exit\") checked for reachability behind a locked door."),
+                    new("behind_lock", new BooleanKind(), false, "With key_group and to: whether \"to\" must sit behind at least one locked door from \"from\" (default true)."),
+                    new("spread_regions", new IntegerKind(), false, "With key_group: minimum number of distinct regions/rooms the pre-lock reachable key placements must span."),
                     new("holds", new ExpressionKind(ExprType.Boolean, Roots.Gen), false, "A condition on the finished canvas, such as \"gen.count.room >= 4\" or \"gen.locked_doors >= 1\"."),
                     new("message", new TextKind(), false, "What failing this check means, shown when attempts run out."),
-                ])), false, "Checks on the finished canvas; a failed one starts the next attempt. Each gives connected, separated_by_locked_door, or holds."),
+                ])), false, "Checks on the finished canvas; a failed one starts the next attempt. Each gives connected, separated_by_locked_door, key_group, or holds."),
                 new("attempts", new IntegerKind(), false, "How many attempts a seed gets before generation fails (default 1). Each attempt draws afresh, and the same seed always succeeds on the same attempt."),
                 new("emit", new ObjectKind(
                 [
@@ -123,8 +139,10 @@ public static partial class DefinitionTypes
                     new("zoom", new NumberKind(), false, "Overhead: the tilemap's zoom."),
                     new("entries", new MapKind(new TextKind(), new TextKind()), false, "Area entry names to the feature each stands on, such as { \"stairs_down\": \"entry\" }; it faces its first open side."),
                     new("cells", new MapKind(new TextKind(), EmittedCell), false, "Feature names to the area cell fields every cell holding one gets, such as { \"altar\": { \"event\": \"altar\" } }."),
+                    new("objects", new MapKind(new TextKind(), emittedObject), false, "Feature names to the area.objects entry emitted at every feature of that kind (IDs auto-numbered deterministically when more than one is placed)."),
+                    new("actors", new MapKind(new TextKind(), emittedActor), false, "Feature names to the area.actors entry emitted at every feature of that kind (IDs auto-numbered deterministically when more than one is placed)."),
                     new("mesh_kit_cells", new MapKind(new TextKind(), emittedMeshKitCell), false, "With emit.area.mesh_kit: feature names to area.mesh_kit.cells overrides ({ floor?, ceiling?, overlay?, yaw?, elevation? }), merged cleanly with any explicit area.mesh_kit.cells."),
-                    new("doors", EmittedDoor, false, "First-person: default area door fields applied to every door edge the generator marks (such as locked, key, pick, force or event); edge-level door_fields override these."),
+                    new("doors", EmittedDoor, false, "Default area door fields applied to every door edge the generator marks (such as locked, key, open_when, pick, force or event); edge-level door_fields override these."),
                     new("tactics", emittedTactics, false, "Emits a companion tactics definition for the generated area, placing its party body and tactical bodies at named features."),
                 ]), true, "How the finished canvas becomes an area."),
             ],

@@ -59,25 +59,10 @@ public sealed class RuleSet : IDefinitionLookup
         }
 
         List<Kernel.Modules.ModuleDiagnostic> diagnostics = [];
-        RuleSet rules = RuleSetBuilder.Build(ModuleRules.Modules, [.. ModuleRules.Definitions, .. added], diagnostics, Domains, readFiles: false);
+        RuleSet rules = RuleSetBuilder.Build(ModuleRules.Modules, [.. ModuleRules.Definitions, .. added], diagnostics, Domains, readFiles: false, seedAssetsFrom: ModuleRules);
         if (diagnostics.Count > 0)
         {
             throw new RuleFailure(diagnostics[0]);
-        }
-
-        foreach ((Definition asset, (int Width, int Height) size) in ModuleRules.ImageSizes)
-        {
-            rules.ImageSizes[asset] = size;
-        }
-
-        foreach ((Definition asset, Kernel.Modules.PngRgba map) in ModuleRules.MapImages)
-        {
-            rules.MapImages[asset] = map;
-        }
-
-        foreach (((Definition Area, string Path) key, Domains.PlaceMeshBinary bin) in ModuleRules.PlaceMeshes)
-        {
-            rules.PlaceMeshes[key] = bin;
         }
 
         rules.ModuleRules = ModuleRules;

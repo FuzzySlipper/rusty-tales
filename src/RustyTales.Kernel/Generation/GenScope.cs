@@ -11,7 +11,8 @@ public sealed class GenScope(
     IReadOnlyDictionary<string, decimal> parameters,
     int attempt,
     Func<int>? countDoors = null,
-    Func<int>? countLockedDoors = null)
+    Func<int>? countLockedDoors = null,
+    Func<(int X, int Y), (int X, int Y), bool>? isLockedDoor = null)
 {
     private readonly Dictionary<string, GenTerrain> _terrains = canvas.Terrains.ToDictionary(terrain => terrain.Name, StringComparer.Ordinal);
 
@@ -39,6 +40,7 @@ public sealed class GenScope(
                 ? Value.Of(value)
                 : throw new ExpressionException($"gen.param.{name} has no value: the generator declares no such parameter.", path.Column),
             ("count", string feature) => Value.Of(canvas.CountFeatures(feature)),
+            ("spent", string layerId) => Value.Of(canvas.BudgetSpent(layerId)),
             ("cells", string terrain) => Value.Of(canvas.CountCells(Terrain(terrain, path))),
             _ => throw new ExpressionException($"gen.{path.Name} is not something a generator gives.", path.Column),
         };
@@ -80,6 +82,8 @@ public sealed class GenScope(
             ("near", string terrain) => Value.Of(canvas.Near(x, y, Terrain(terrain, path))),
             ("value", string channel) => Value.Of(Fixed.ToDecimal(canvas.ChannelAt(channel, x, y))),
             ("distance", string feature) => Value.Of(canvas.DistanceTo(feature, x, y)),
+            ("distance_unlocked", string feature) => Value.Of(canvas.DistanceUnlocked(feature, x, y, isLockedDoor)),
+            ("reachable", string feature) => Value.Of(canvas.DistanceUnlocked(feature, x, y, isLockedDoor) >= 0 ? 1 : 0),
             ("los", string feature) => Value.Of(canvas.HasLineOfSightTo(feature, x, y) ? 1 : 0),
             _ => throw new ExpressionException($"cell.{path.Name} is not something a canvas cell gives.", path.Column),
         };

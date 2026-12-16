@@ -64,11 +64,14 @@ public sealed record GenNames(IReadOnlySet<string> Terrains, IReadOnlySet<string
             case "count":
                 Feature(path.Key, path.Column);
                 return ExprType.Number;
+            case "spent":
+                Feature(path.Key, path.Column);
+                return ExprType.Number;
             case "cells":
                 Known(Terrains, path.Key, "terrain", "Declare it in the generator's \"terrain\".", path.Column);
                 return ExprType.Number;
             default:
-                throw new ExpressionException($"'gen.{path.Name}.{path.Key}' is not something a generator gives. Read gen.param.<name>, gen.count.<feature> or gen.cells.<terrain>.", path.Column);
+                throw new ExpressionException($"'gen.{path.Name}.{path.Key}' is not something a generator gives. Read gen.param.<name>, gen.count.<feature>, gen.spent.<layer> or gen.cells.<terrain>.", path.Column);
         }
     }
 
@@ -97,13 +100,13 @@ public sealed record GenNames(IReadOnlySet<string> Terrains, IReadOnlySet<string
                 Known(Channels, path.Key, "channel", "A noise layer writes it with \"channel\".", path.Column);
                 return ExprType.Number;
             case "distance":
-                Feature(path.Key, path.Column);
-                return ExprType.Number;
+            case "distance_unlocked":
+            case "reachable":
             case "los":
                 Feature(path.Key, path.Column);
                 return ExprType.Number;
             default:
-                throw new ExpressionException($"'cell.{path.Name}.{path.Key}' is not something a canvas cell gives. Read cell.is.<terrain>, cell.near.<terrain>, cell.value.<channel>, cell.distance.<feature> or cell.los.<feature>.", path.Column);
+                throw new ExpressionException($"'cell.{path.Name}.{path.Key}' is not something a canvas cell gives. Read cell.is.<terrain>, cell.near.<terrain>, cell.value.<channel>, cell.distance.<feature>, cell.distance_unlocked.<feature>, cell.reachable.<feature> or cell.los.<feature>.", path.Column);
         }
     }
 

@@ -37,10 +37,34 @@ public sealed partial class RuleSetBuilder
     /// shaders, meshes): for rebuilding rules whose files were checked when the
     /// module set loaded, such as a campaign adding the areas it generated.
     /// </param>
-    public static RuleSet Build(IReadOnlyList<LoadedModule> modules, IReadOnlyList<Definition> definitions, List<ModuleDiagnostic> diagnostics, DomainRegistry domains, bool readFiles = true)
+    public static RuleSet Build(
+        IReadOnlyList<LoadedModule> modules,
+        IReadOnlyList<Definition> definitions,
+        List<ModuleDiagnostic> diagnostics,
+        DomainRegistry domains,
+        bool readFiles = true,
+        RuleSet? seedAssetsFrom = null)
     {
         RuleSetBuilder builder = new(modules, diagnostics) { _readFiles = readFiles };
         builder._rules.Domains = domains;
+        if (seedAssetsFrom is not null)
+        {
+            foreach ((Definition asset, (int Width, int Height) size) in seedAssetsFrom.ImageSizes)
+            {
+                builder._rules.ImageSizes[asset] = size;
+            }
+
+            foreach ((Definition asset, Kernel.Modules.PngRgba map) in seedAssetsFrom.MapImages)
+            {
+                builder._rules.MapImages[asset] = map;
+            }
+
+            foreach (((Definition Area, string Path) key, Domains.PlaceMeshBinary bin) in seedAssetsFrom.PlaceMeshes)
+            {
+                builder._rules.PlaceMeshes[key] = bin;
+            }
+        }
+
         builder.Index(definitions);
         builder.ResolveReferences();
         bool referencesClean = diagnostics.Count == 0;

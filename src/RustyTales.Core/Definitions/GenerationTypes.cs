@@ -196,8 +196,63 @@ public static class GenerationTypes
         ],
         """{ "id": "shore", "step": "wfc", "example": ["~~ff gg", "~ffggTT", "ffgggTT"], "weights": { "water": "if cell.value.wet > 0.6 then 6 else 0" } }""");
 
+    public static DefinitionType Populate { get; } = new(
+        "populate",
+        "Places features from a weighted typed pool onto passable unoccupied cells under cost/difficulty budgets, required minimums, per-region caps, distinct-type caps, adjacency rules, and multi-cell footprints. Pair with emit.objects, emit.actors, emit.cells, or emit.tactics.bodies.",
+        [
+            new("pool", new ListKind(new ObjectKind(
+            [
+                new("feature", new TextKind(), true, $"Feature kind placed on the canvas ({DefinitionIds.FormatDescription})."),
+                new("weight", LayerNumber, false, "Relative selection weight (reads gen.param.*, default 1; <= 0 disables entry)."),
+                new("cost", LayerNumber, false, "Budget cost spent per placement (default 0)."),
+                new("min", LayerNumber, false, "Guaranteed minimum placements before weighted fills (default 0)."),
+                new("max", LayerNumber, false, "Maximum placements of this feature in this layer."),
+                new("max_per_region", new IntegerKind(), false, "Maximum placements of this feature in any single region/room."),
+                new("spacing", new IntegerKind(), false, "Minimum Chebyshev distance in cells from any other feature of the same kind."),
+                new("avoid_adjacent", new BooleanKind(), false, "If true, avoids placing orthogonally adjacent to another feature of the same kind (default false)."),
+                new("footprint", new ListKind(new IntegerKind(), 2), false, "Optional [width, height] footprint in cells (default [1, 1]); all cells must be passable, unoccupied, and satisfy where."),
+                new("where", CellBoolean, false, "Per-entry cell filter (reads cell and gen, for example \"cell.reachable.entry == 1 and cell.distance.entry >= 2\")."),
+                new("cell_weight", CellNumber, false, "Optional per-cell placement weight (default 1); cells <= 0 are skipped."),
+                FeatureFields,
+            ])), true, "Weighted pool entries to place."),
+            new("budget", LayerNumber, false, "Optional total cost budget for this layer (for example \"10 + gen.param.year * 2\")."),
+            new("min_budget", LayerNumber, false, "Optional minimum cost that must be spent; failing to meet it fails the attempt so attempts retry."),
+            new("count", LayerNumber, false, "Optional maximum total placements in this layer."),
+            new("max_per_region", new IntegerKind(), false, "Optional maximum total placements from this layer in any single region/room."),
+            new("max_types", new IntegerKind(), false, "Optional maximum number of distinct pool feature kinds placed across the canvas."),
+            new("max_types_per_region", new IntegerKind(), false, "Optional maximum number of distinct pool feature kinds placed within any single region/room."),
+            new("avoid_adjacent", new BooleanKind(), false, "If true, no two placements from this layer may be orthogonally adjacent (default false)."),
+            new("strict", new BooleanKind(), false, "If true (default), failing to place any pool entry's min count within budget/space fails the attempt so attempts retry."),
+            Where,
+        ],
+        """{ "id": "pieces", "step": "populate", "budget": "10 + gen.param.year * 2", "max_types_per_region": 3, "pool": [{ "feature": "crystal", "min": "3", "cost": "1", "where": "cell.reachable.entry == 1" }, { "feature": "boulder", "weight": "2", "cost": "2" }] }""");
+
+    public static DefinitionType RoomGrid { get; } = new(
+        "room_grid",
+        "Carves a connected cols × rows grid of equal-sized rooms separated by 1-cell walls and linked by doorway thresholds (spanning tree plus optional loops and locked branch doors), assigning each room its own region and placing room, start, and exit features.",
+        [
+            new("cols", LayerNumber, true, "Number of room columns (>= 1)."),
+            new("rows", LayerNumber, true, "Number of room rows (>= 1)."),
+            new("room_width", new IntegerKind(), true, "Interior width of each room in cells (>= 2)."),
+            new("room_height", new IntegerKind(), true, "Interior height of each room in cells (>= 2)."),
+            new("terrain", new TextKind(), true, "Passable floor terrain carved inside rooms and doorway passages."),
+            new("wall", new TextKind(), false, "Optional solid wall terrain filling the room frame (defaults to terrain 0)."),
+            new("count", LayerNumber, false, "Number of connected rooms to carve from the cols × rows grid (defaults to cols * rows)."),
+            new("start", new EnumKind(["center", "corner", "random"]), false, "Start room placement in the grid: \"center\" (default), \"corner\", or \"random\"."),
+            new("loops", LayerNumber, false, "Chance (0 to 1) of opening extra non-tree doorways between adjacent unlocked rooms (default 0)."),
+            new("door_width", new IntegerKind(), false, "Width of doorway openings in cells (default 1)."),
+            new("doors", new BooleanKind(), false, "Whether room thresholds are marked as Door edges (default true; false leaves them Open)."),
+            new("door_fields", DefinitionTypes.EmittedDoor, false, "Optional default area door fields on unlocked room doorways."),
+            new("locked_doors", LayerNumber, false, "Number of farthest branch doorways sealed with locked_door_fields (default 0; never bypassed by loops)."),
+            new("locked_door_fields", DefinitionTypes.EmittedDoor, false, "Optional area door fields applied to locked branch doorways (for example { \"locked\": true, \"open_when\": \"has_group('crystal', 3)\" })."),
+            new("room_feature", new TextKind(), false, "Feature placed in each carved room (default \"room\")."),
+            new("start_feature", new TextKind(), false, "Feature placed in the start room (default \"entry\")."),
+            new("exit_feature", new TextKind(), false, "Feature placed in the farthest room from start (default \"exit\")."),
+        ],
+        """{ "id": "grid", "step": "room_grid", "cols": "2", "rows": "2", "room_width": 5, "room_height": 4, "terrain": "floor", "locked_doors": "1", "locked_door_fields": { "locked": true, "open_when": "has_group('crystal', 3)" } }""");
+
     /// <summary>The built-in steps' shapes, in the order the generation domain registers them.</summary>
-    public static IReadOnlyList<DefinitionType> BuiltInSteps { get; } = [Fill, Noise, Cellular, Regions, Rooms, Connect, Shortcut, Stamp, Scatter, Place, Wfc];
+    public static IReadOnlyList<DefinitionType> BuiltInSteps { get; } = [Fill, Noise, Cellular, Regions, Rooms, Connect, Shortcut, Stamp, Scatter, Place, Wfc, Populate, RoomGrid];
 
     public static DefinitionType ValueNoise { get; } = new(
         "value",

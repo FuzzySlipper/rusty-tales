@@ -71,7 +71,12 @@ public static class GeneratorRunner
             GenCanvas canvas = request.Onto?.Copy() ?? NewCanvas(generator);
             canvas.RegionWalls = IsFirstPerson(generator);
             JsonElement? emitDoors = generator.Json.GetProperty("emit").TryGetProperty("doors", out JsonElement defaultDoors) ? defaultDoors : null;
-            GenScope scope = new(canvas, parameters, attempt, countLockedDoors: () => CountLockedDoors(canvas, emitDoors));
+            GenScope scope = new(
+                canvas,
+                parameters,
+                attempt,
+                countLockedDoors: () => CountLockedDoors(canvas, emitDoors),
+                isLockedDoor: (a, b) => IsLockedDoor(emitDoors, canvas, a, b));
             List<GenLayerTrace> trace = [];
             JsonElement layers = generator.Json.GetProperty("layers");
             bool stopped = false;
@@ -233,6 +238,21 @@ public static class GeneratorRunner
                 }
             }
 
+            if (check.TryGetProperty("key_group", out JsonElement keyGroupEl))
+            {
+                string keyKind = keyGroupEl.GetString()!;
+                int requiredCount = check.TryGetProperty("count", out JsonElement countEl) ? Math.Max(1, countEl.GetInt32()) : 1;
+                string fromKind = check.TryGetProperty("from", out JsonElement fromEl) ? fromEl.GetString()! : "entry";
+                string? toKind = check.TryGetProperty("to", out JsonElement toEl) ? toEl.GetString() : null;
+                bool behindLock = !check.TryGetProperty("behind_lock", out JsonElement blEl) || blEl.GetBoolean();
+                int spreadRegions = check.TryGetProperty("spread_regions", out JsonElement srEl) ? Math.Max(1, srEl.GetInt32()) : 0;
+                string label = $"key_group '{keyKind}' (count {requiredCount})";
+                if (CheckKeyGroup(canvas, emitDoors, keyKind, requiredCount, fromKind, toKind, behindLock, spreadRegions) is string problem)
+                {
+                    failures.Add(new GenCheckFailure(attempt, label, message is null ? problem : $"{message} ({problem})", "$.require"));
+                }
+            }
+
             if (check.TryGetProperty("holds", out _))
             {
                 CompiledExpression holds = rules.Expression(generator, $"{path}.holds");
@@ -334,6 +354,58 @@ public static class GeneratorRunner
                 {
                     return $"the {feature.Kind} at ({feature.X}, {feature.Y}) can be reached from {origin.Kind} at ({origin.X}, {origin.Y}) without crossing a locked door.";
                 }
+            }
+        }
+
+        return null;
+    }
+
+    private static string? CheckKeyGroup(
+        GenCanvas canvas,
+        JsonElement? emitDoors,
+        string keyKind,
+        int requiredCount,
+        string fromKind,
+        string? toKind,
+        bool behindLock,
+        int spreadRegions)
+    {
+        GenFeature? origin = canvas.Features.FirstOrDefault(f => f.Kind == fromKind);
+        if (origin is null)
+        {
+            return $"no '{fromKind}' feature was placed.";
+        }
+
+        if (toKind is not null)
+        {
+            if (behindLock)
+            {
+                if (SeparatedByLockedDoor(canvas, [fromKind, toKind], emitDoors) is string lockProblem)
+                {
+                    return lockProblem;
+                }
+            }
+            else if (Connected(canvas, [fromKind, toKind], emitDoors, avoidLockedDoors: false, throughDoors: true) is string connProblem)
+            {
+                return connProblem;
+            }
+        }
+
+        bool[] unlockedReachable = ReachableFrom(canvas, emitDoors, origin, avoidLockedDoors: true, throughDoors: true);
+        List<GenFeature> reachableKeys = canvas.Features
+            .Where(f => f.Kind == keyKind && unlockedReachable[(f.Y * canvas.Width) + f.X])
+            .ToList();
+        if (reachableKeys.Count < requiredCount)
+        {
+            return $"only {reachableKeys.Count} of {requiredCount} required '{keyKind}' placements are reachable from '{fromKind}' without crossing a locked door.";
+        }
+
+        if (spreadRegions > 1)
+        {
+            int distinctRegions = reachableKeys.Select(f => canvas.RegionAt(f.X, f.Y)).Where(r => r > 0).Distinct().Count();
+            if (distinctRegions < spreadRegions)
+            {
+                return $"reachable '{keyKind}' placements span {distinctRegions} region(s), fewer than required spread_regions ({spreadRegions}).";
             }
         }
 

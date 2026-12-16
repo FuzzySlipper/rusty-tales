@@ -1302,6 +1302,11 @@ public sealed class GridExploration(CampaignRunner runner)
         Edge edge = BaseEdgeFor(area, map, x, y, facing);
         AreaEdge canonical = new AreaEdge(x, y, facing).Canonical;
         string key = State.EdgeKey(area, canonical);
+        if (edge == Edge.Open && HasDeclaredDoor(area, canonical))
+        {
+            edge = Edge.Door;
+        }
+
         if (edge == Edge.Door && TryEvaluateDoorOpenWhen(area, canonical, out bool openWhen))
         {
             return openWhen ? Edge.Open : Edge.Door;
@@ -1339,6 +1344,26 @@ public sealed class GridExploration(CampaignRunner runner)
             if (doorEdge.Key == canonical.Key)
             {
                 open = runner.IsTrue(area, $"$.doors[{doorIndex}].open_when");
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasDeclaredDoor(Definition area, AreaEdge canonical)
+    {
+        if (!area.Json.TryGetProperty("doors", out JsonElement doors))
+        {
+            return false;
+        }
+
+        foreach (JsonElement door in doors.EnumerateArray())
+        {
+            JsonElement at = door.GetProperty("at");
+            Facing doorFacing = Enum.Parse<Facing>(door.GetProperty("facing").GetString()!, ignoreCase: true);
+            if (new AreaEdge(at[0].GetInt32(), at[1].GetInt32(), doorFacing).Canonical.Key == canonical.Key)
+            {
                 return true;
             }
         }

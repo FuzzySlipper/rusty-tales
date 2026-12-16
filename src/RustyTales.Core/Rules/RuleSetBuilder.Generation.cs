@@ -164,11 +164,12 @@ public sealed partial class RuleSetBuilder
                 string at = $"$.require[{index}]";
                 bool connected = check.TryGetProperty("connected", out JsonElement kinds);
                 bool separated = check.TryGetProperty("separated_by_locked_door", out JsonElement sepKinds);
+                bool keyGroup = check.TryGetProperty("key_group", out JsonElement keyKindEl);
                 bool holds = check.TryGetProperty("holds", out _);
-                int kindCount = (connected ? 1 : 0) + (separated ? 1 : 0) + (holds ? 1 : 0);
+                int kindCount = (connected ? 1 : 0) + (separated ? 1 : 0) + (keyGroup ? 1 : 0) + (holds ? 1 : 0);
                 if (kindCount != 1)
                 {
-                    Error(generator, "generator.require", at, "Each check gives exactly one of \"connected\", \"separated_by_locked_door\", or \"holds\".");
+                    Error(generator, "generator.require", at, "Each check gives exactly one of \"connected\", \"separated_by_locked_door\", \"key_group\", or \"holds\".");
                 }
 
                 bool hasAvoidLocked = check.TryGetProperty("avoid_locked_doors", out JsonElement avoidLockedEl);
@@ -177,6 +178,40 @@ public sealed partial class RuleSetBuilder
                 if (!connected && (hasAvoidLocked || hasThroughLocked || hasThroughDoors))
                 {
                     Error(generator, "generator.require", at, "\"avoid_locked_doors\", \"through_locked_door\" and \"through_doors\" apply only to a \"connected\" check.");
+                }
+
+                bool hasKeyGroupFields = check.TryGetProperty("count", out JsonElement kgCountEl)
+                    || check.TryGetProperty("from", out _)
+                    || check.TryGetProperty("to", out _)
+                    || check.TryGetProperty("behind_lock", out _)
+                    || check.TryGetProperty("spread_regions", out _);
+                if (!keyGroup && hasKeyGroupFields)
+                {
+                    Error(generator, "generator.require", at, "\"count\", \"from\", \"to\", \"behind_lock\" and \"spread_regions\" apply only to a \"key_group\" check.");
+                }
+
+                if (keyGroup)
+                {
+                    CheckFeatureName(generator, $"{at}.key_group", keyKindEl.GetString()!);
+                    if (check.TryGetProperty("count", out JsonElement kc) && kc.GetInt32() < 1)
+                    {
+                        Error(generator, "generator.require", $"{at}.count", "count is at least 1.");
+                    }
+
+                    if (check.TryGetProperty("from", out JsonElement fromEl))
+                    {
+                        CheckFeatureName(generator, $"{at}.from", fromEl.GetString()!);
+                    }
+
+                    if (check.TryGetProperty("to", out JsonElement toEl))
+                    {
+                        CheckFeatureName(generator, $"{at}.to", toEl.GetString()!);
+                    }
+
+                    if (check.TryGetProperty("spread_regions", out JsonElement srEl) && srEl.GetInt32() < 1)
+                    {
+                        Error(generator, "generator.require", $"{at}.spread_regions", "spread_regions is at least 1.");
+                    }
                 }
 
                 if (hasThroughLocked && throughLockedEl.GetBoolean()
@@ -339,6 +374,84 @@ public sealed partial class RuleSetBuilder
             case "wfc":
                 CheckWfc(generator, layer, at, terrains);
                 break;
+            case "populate":
+                CheckPopulate(generator, layer, at);
+                break;
+            case "room_grid":
+                CheckRoomGrid(generator, layer, at, terrains);
+                break;
+        }
+    }
+
+    private void CheckPopulate(Definition generator, JsonElement layer, string at)
+    {
+        JsonElement pool = layer.GetProperty("pool");
+        if (pool.GetArrayLength() == 0)
+        {
+            Error(generator, "generator.layer", $"{at}.pool", "A populate layer needs at least one pool entry.");
+            return;
+        }
+
+        for (int i = 0; i < pool.GetArrayLength(); i++)
+        {
+            JsonElement entry = pool[i];
+            string entryAt = $"{at}.pool[{i}]";
+            CheckFeatureName(generator, $"{entryAt}.feature", entry.GetProperty("feature").GetString()!);
+            if (entry.TryGetProperty("max_per_region", out JsonElement mpr) && mpr.GetInt32() < 0)
+            {
+                Error(generator, "generator.layer", $"{entryAt}.max_per_region", "max_per_region is 0 or more.");
+            }
+
+            if (entry.TryGetProperty("spacing", out JsonElement sp) && sp.GetInt32() < 0)
+            {
+                Error(generator, "generator.layer", $"{entryAt}.spacing", "spacing is 0 or more.");
+            }
+
+            if (entry.TryGetProperty("footprint", out JsonElement fp) && (fp[0].GetInt32() < 1 || fp[1].GetInt32() < 1))
+            {
+                Error(generator, "generator.layer", $"{entryAt}.footprint", "footprint width and height must each be at least 1.");
+            }
+        }
+
+        foreach (string capField in new[] { "max_per_region", "max_types", "max_types_per_region" })
+        {
+            if (layer.TryGetProperty(capField, out JsonElement val) && val.GetInt32() < 0)
+            {
+                Error(generator, "generator.layer", $"{at}.{capField}", $"{capField} is 0 or more.");
+            }
+        }
+    }
+
+    private void CheckRoomGrid(Definition generator, JsonElement layer, string at, Dictionary<string, bool> terrains)
+    {
+        Solidity(generator, $"{at}.terrain", layer, "terrain", terrains, false);
+        if (layer.TryGetProperty("wall", out JsonElement wallEl))
+        {
+            Terrain(generator, $"{at}.wall", wallEl.GetString()!, terrains);
+            Solidity(generator, $"{at}.wall", layer, "wall", terrains, true);
+        }
+
+        if (layer.GetProperty("room_width").GetInt32() < 2)
+        {
+            Error(generator, "generator.layer", $"{at}.room_width", "room_width is at least 2.");
+        }
+
+        if (layer.GetProperty("room_height").GetInt32() < 2)
+        {
+            Error(generator, "generator.layer", $"{at}.room_height", "room_height is at least 2.");
+        }
+
+        if (layer.TryGetProperty("door_width", out JsonElement dw) && dw.GetInt32() < 1)
+        {
+            Error(generator, "generator.layer", $"{at}.door_width", "door_width is at least 1.");
+        }
+
+        foreach (string featField in new[] { "room_feature", "start_feature", "exit_feature" })
+        {
+            if (layer.TryGetProperty(featField, out JsonElement featEl))
+            {
+                CheckFeatureName(generator, $"{at}.{featField}", featEl.GetString()!);
+            }
         }
     }
 
@@ -569,12 +682,7 @@ public sealed partial class RuleSetBuilder
             }
         }
 
-        if (overhead && emit.TryGetProperty("doors", out _))
-        {
-            Error(generator, "generator.emit", "$.emit.doors", "\"doors\" is for first_person output; overhead areas declare doors on tilemap tiles.");
-        }
-
-        foreach (string field in new[] { "entries", "cells" })
+        foreach (string field in new[] { "entries", "cells", "objects", "actors" })
         {
             if (!emit.TryGetProperty(field, out JsonElement map))
             {

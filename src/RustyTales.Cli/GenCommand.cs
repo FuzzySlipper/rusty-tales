@@ -581,6 +581,7 @@ internal static class GenCommand
                     failed = run.Failure is null ? null : output.ToJson(run.Failure),
                     regions = run.Result?.Canvas.RegionCount(),
                     features = run.Result is null ? null : kinds.ToDictionary(kind => kind, kind => run.Result.Canvas.CountFeatures(kind)),
+                    budgets = run.Result is null || run.Result.Canvas.LayerBudgets.Count == 0 ? null : run.Result.Canvas.LayerBudgets,
                     reach = run.Reach,
                     problems = run.Problems.Select(output.ToJson),
                 }),
@@ -695,6 +696,7 @@ internal static class GenCommand
         legend = canvas.Terrains.ToDictionary(terrain => terrain.Glyph.ToString(), terrain => terrain.Name),
         regions = canvas.RegionCount(),
         features = canvas.Features.Select(feature => new { kind = feature.Kind, at = new[] { feature.X, feature.Y } }),
+        budgets = canvas.LayerBudgets.Count == 0 ? null : canvas.LayerBudgets,
         channels = canvas.Channels.ToDictionary(channel => channel, canvas.ChannelRows),
     };
 
