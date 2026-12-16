@@ -53,6 +53,15 @@ internal static class FeatureCommands
         public override void Run(DomainContext context, string? direction)
         {
             CampaignContext campaign = CampaignContext.Of(context);
+            // `search <direction>` searches walls; any other noun is an area
+            // object attempt (`search table`), mirroring open/pick/force.
+            if (direction is not null && !Facings.TryParse(direction.ToLowerInvariant(), out _) &&
+                campaign.Runner.AreaObjects.TryExecuteVerbNoun(
+                    $"search {direction}", campaign.Dice, campaign.FactSink, reportNearMiss: false))
+            {
+                campaign.EnsureEmptyPartyWipeFallback();
+                return;
+            }
             campaign.Runner.Doors.Search(direction, campaign.Dice, campaign.FactSink);
             campaign.EnsureEmptyPartyWipeFallback();
         }

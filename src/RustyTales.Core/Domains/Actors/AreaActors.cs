@@ -1098,6 +1098,15 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
         if (InArea().FirstOrDefault(actor => AreaObjects.MatchesActorName(trimmed, actor.Id, actor.Name)) is ActiveActor distant)
         {
+            // A named actor within two cells can be hailed without chasing a
+            // wandering step: the party turns toward them and starts the talk.
+            int dx = Math.Abs(distant.X - State.X);
+            int dy = Math.Abs(distant.Y - State.Y);
+            if (Math.Max(dx, dy) <= 2)
+            {
+                BeginTalk(distant, AreaObjects.DirectionFromTo(State.X, State.Y, distant.X, distant.Y), dice, facts);
+                return;
+            }
             facts.Add(new RefusedFact($"{distant.Name} is too far away; move adjacent to talk."));
             return;
         }
