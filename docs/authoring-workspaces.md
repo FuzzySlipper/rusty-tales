@@ -114,6 +114,52 @@ added by `tales workspace pair`):
   by adding an `asset-studio.json` manifest (excluded from `.rpak` via
   `.rusty-exclude`).
 
+### Asset Studio Plugin: Playtest & 3D Wall-Set Corridor Preview
+
+When an authoring workspace configures the `rusty-tales` Studio plugin in
+`asset-studio.json` (`uiModule: "plugin/playtest.mjs"` backed by
+`tales workbench`), the Studio tab provides two modes without leaving the page:
+
+- **🎮 Playtest** — launches or attaches to a streamed Rusty Engine playtest
+  session with the live state & debug console drawer.
+- **🧱 Wall-Set 3D** — renders an interactive WebGL2 3D corridor segment for
+  any `wall_set` image asset (`type: "asset"`, `media: "image"` with
+  `regions.{wall, door, floor, ceiling}`, plus any draft entries in
+  `source/wall_sets.json`) discovered across the workspace's modules via
+  `GET /api/wall-sets`.
+
+**Seam-inspection controls:**
+
+- **Filter (`Nearest` / `Linear`)**: defaults to `Nearest` (no mipmaps, no
+  smoothing) so pixel-art seams, edge bleed, and tiling alignment defects are
+  immediately visible.
+- **Seam Grid (`G`) & Wireframe**: overlays crisp 1×1 tile boundaries (and
+  optional quad diagonals) along every wall, floor, ceiling, and door panel.
+- **Cells (`1` / `3` / `5`) & Door (`End Wall` / `Side Wall` / `Both` /
+  `Walls Only`)**: test repeating horizontal wall/floor seams and wall-to-door
+  transitions on both corners and flat runs.
+- **Shaded / Unlit**: switch to `Unlit` to inspect raw palette/value matching
+  across wall, door, floor, and ceiling panels without depth shading.
+- **Camera**: left-drag to orbit, scroll (or `+`/`−`) to zoom, `WASD`/arrows
+  to step down the corridor, `R` (or **Reset**) to reset the view, and
+  **↻ Reload** to cache-bust freshly exported PNG atlases.
+
+**Sample (`tales-wizardry` — `wiz6-art:w6_castle`):**
+
+In a workspace like `tales-wizardry`, `wiz6-art/assets.json` declares
+`wiz6-art:w6_castle` (a `512×128` atlas with `128×128` `wall`, `door`, `floor`,
+and `ceiling` regions, enriched with `label`/`status`/`notes` from
+`wiz6-art/source/wall_sets.json`). Inside Asset Studio Hub, open the **Playtest**
+tab and click **🧱 Wall-Set 3D** to pick `wiz6-art:w6_castle` directly. You can
+also open the standalone view from `tales workbench`:
+
+```bash
+dotnet run --project src/RustyTales.Cli -- workbench \
+  /path/to/tales-wizardry/modules/wiz6-art \
+  --modules /path/to/tales-wizardry/modules --port 4173
+# Open http://127.0.0.1:4173/plugin/wall-set-preview.html?wallSet=wiz6-art:w6_castle
+```
+
 Key workspace commands (`tales schema workspace --json` describes all of them):
 
 - `tales workspace build <path>` — validates every authored module, compiles TS

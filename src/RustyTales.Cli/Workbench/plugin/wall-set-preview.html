@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Rusty Tales — 3D Wall-Set Corridor Preview</title>
+  <style>
+    :root { --border: rgba(255,255,255,0.14); }
+    html, body, #app { margin: 0; padding: 0; width: 100%; height: 100%; background: #0a0c10; color: #e5e0d5; font-family: system-ui, -apple-system, sans-serif; }
+    .as-toolbar { display: flex; align-items: center; justify-content: space-between; background: #121721; }
+    .as-toolbar-group { display: flex; align-items: center; }
+    .as-select { background: #19202e; color: #e5e0d5; border: 1px solid var(--border); border-radius: 5px; padding: 4px 8px; font-size: 12px; }
+    .as-btn { background: #1c2434; color: #e5e0d5; border: 1px solid var(--border); border-radius: 5px; padding: 4px 9px; font-size: 12px; cursor: pointer; }
+    .as-btn:hover { background: #263147; }
+    .as-btn.active { background: #2c4a6e; border-color: #5ca4f2; color: #ffffff; }
+    .as-pill { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; }
+    .as-pill-ok { background: rgba(70,180,110,0.22); color: #7ee2a8; border: 1px solid rgba(70,180,110,0.45); }
+    .as-pill-muted { background: rgba(255,255,255,0.08); color: #a9a295; }
+    .as-muted { color: #a9a295; }
+    .as-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module">
+    import { mountWallSetPreview } from './wall-set-preview.mjs';
+    const params = new URLSearchParams(window.location.search);
+    mountWallSetPreview(document.getElementById('app'), {
+      extBase: params.get('extBase') || '',
+      wallSet: params.get('wallSet') || '',
+    });
+  </script>
+</body>
+</html>

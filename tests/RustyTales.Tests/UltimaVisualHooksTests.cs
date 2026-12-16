@@ -1,5 +1,8 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Rusty.Engine;
+using Rusty.Engine.Testing;
 using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
@@ -10,6 +13,7 @@ using RustyTales.Game;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Presentation;
 using RustyTales.Presentation.Scene;
 using RustyTales.Sdk.Presentation;
 
@@ -526,5 +530,197 @@ public sealed class UltimaVisualHooksTests
             ]
             """);
         return camp;
+    }
+
+    [Fact]
+    public void ContinuousAreaTeleportWithActors_SessionProjectionBuildsWithoutIntToDoubleError()
+    {
+        using TempModules scratch = new();
+        Rules.WriteSmallRuleset(scratch);
+        scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
+
+        string art = scratch.Module("tp-art", "assets");
+        File.Copy(AssetTests.Image("rgba-32x96.png"), Path.Combine(art, "actor.png"));
+        scratch.Write("tp-art/art.json", """
+            [
+              {
+                "type": "asset",
+                "id": "townsfolk_sheet",
+                "media": "sheet",
+                "file": "actor.png",
+                "frame_size": [32, 32],
+                "faces": "right",
+                "height": 1.6,
+                "animations": { "idle": { "frames": [0], "fps": 1 } }
+              }
+            ]
+            """);
+
+        string camp = scratch.Module("tp-camp", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("tp-art", "*")}");
+        scratch.Write("tp-camp/hero.json", """
+            { "type": "npc", "id": "hero", "character": { "name": "Avatar", "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }],
+              "experience": 0, "attributes": { "str": 12 }, "tracks": { "hit_points": { "current": 10, "max": 10 } }, "balances": {}, "equipment": [], "conditions": [] } }
+            """);
+        scratch.Write("tp-camp/campaign.json", """
+            [
+              {
+                "type": "event",
+                "id": "talk_tilda",
+                "kind": "text",
+                "text": "Good day!"
+              },
+              {
+                "type": "event",
+                "id": "go_cottage",
+                "kind": "teleport",
+                "area": "tp-camp:cove",
+                "entry": "cottage"
+              },
+              {
+                "type": "event",
+                "id": "go_gatehouse",
+                "kind": "teleport",
+                "area": "tp-camp:cove",
+                "entry": "gatehouse"
+              },
+              {
+                "type": "area",
+                "id": "cove",
+                "name": "Cove",
+                "continuous": {},
+                "map": [
+                  "+--+--+--+--+--+--+",
+                  "|                 |",
+                  "+  +  +  +  +  +  +",
+                  "|                 |",
+                  "+  +  +  +  +  +  +",
+                  "|                 |",
+                  "+  +  +  +  +  +  +",
+                  "|                 |",
+                  "+  +  +  +  +  +  +",
+                  "|                 |",
+                  "+  +  +  +  +  +  +",
+                  "|                 |",
+                  "+--+--+--+--+--+--+"
+                ],
+                "entries": {
+                  "start": { "at": [1, 1], "facing": "east" },
+                  "cottage": { "at": [2, 2], "facing": "north" },
+                  "gatehouse": { "at": [4, 4], "facing": "south" }
+                },
+                "actors": [
+                  { "id": "tilda", "name": "Tilda", "at": [3, 2], "sprite": "tp-art:townsfolk_sheet", "event": "tp-camp:talk_tilda" }
+                ]
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Cove Teleport Repro",
+                "start": { "area": "tp-camp:cove", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+
+        string rulesPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "rules"), scratch);
+        string artPak = EngineContentTests.Pack(art, scratch);
+        string campPak = EngineContentTests.Pack(camp, scratch);
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            GameSession session = new(new ModuleLibrary(_ =>
+            [
+                ProductContentBundle.OpenContainer(engine.Content, rulesPak),
+                ProductContentBundle.OpenContainer(engine.Content, artPak),
+                ProductContentBundle.OpenContainer(engine.Content, campPak),
+            ]));
+            session.Refresh();
+            string bundle = Assert.Single(session.Campaigns).Bundle;
+            using (JsonDocument open = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "1" })))
+            {
+                GameCommands.Run(session, engine, open.RootElement);
+            }
+
+            // Build projection at start, after first teleport (go_cottage), and after second teleport (go_gatehouse).
+            JsonObject initial = SessionProjection.Build(session);
+            JsonObject initialMap = Assert.IsType<JsonObject>(initial["continuousMap"]);
+            JsonArray initialActors = Assert.IsType<JsonArray>(initialMap["actors"]);
+            JsonObject tildaInitial = Assert.IsType<JsonObject>(Assert.Single(initialActors));
+            Assert.Equal("tilda", tildaInitial["id"]!.GetValue<string>());
+            Assert.Equal(3.0, tildaInitial["x"]!.GetValue<double>(), 3);
+            Assert.Equal(2.0, tildaInitial["y"]!.GetValue<double>(), 3);
+
+            Definition goCottage = session.Rules!.Find(DefinitionTypes.Event, "tp-camp:go_cottage", out _)!;
+            Assert.True(session.TriggerEvent(engine, goCottage));
+            JsonObject afterCottage = SessionProjection.Build(session);
+            Assert.NotNull(afterCottage["continuousMap"]!["actors"]);
+
+            Definition goGatehouse = session.Rules.Find(DefinitionTypes.Event, "tp-camp:go_gatehouse", out _)!;
+            Assert.True(session.TriggerEvent(engine, goGatehouse));
+            JsonObject afterGatehouse = SessionProjection.Build(session);
+            JsonArray gatehouseActors = Assert.IsType<JsonArray>(afterGatehouse["continuousMap"]!["actors"]);
+            JsonObject tildaAfter = Assert.IsType<JsonObject>(Assert.Single(gatehouseActors));
+            Assert.Equal(3.0, tildaAfter["x"]!.GetValue<double>(), 3);
+            Assert.Equal(2.0, tildaAfter["y"]!.GetValue<double>(), 3);
+        });
+    }
+
+    [Fact]
+    public void ParahumanBundleRuntime_CandidatePathsAndFailureDiagnostics()
+    {
+        // Built-in simple module directory prefixes moduleLocation before falling back to raw path.
+        IReadOnlyList<string> builtIn = ParahumanBundleRuntime.CandidateContentPaths("cove-slice-art", "people/parahuman/base/manifest.json");
+        Assert.Equal(
+            ["cove-slice-art/people/parahuman/base/manifest.json", "people/parahuman/base/manifest.json"],
+            builtIn);
+
+        // Already-prefixed or non-simple paths are not double-prefixed.
+        Assert.Equal(
+            ["cove-slice-art/people/base.json"],
+            ParahumanBundleRuntime.CandidateContentPaths("cove-slice-art", "cove-slice-art/people/base.json"));
+        Assert.Equal(
+            ["people/base.json"],
+            ParahumanBundleRuntime.CandidateContentPaths("/tmp/ext/cove-slice-art.rpak", "people/base.json"));
+
+        // Failing to open a missing clip pack emits a clear diagnostic naming the bundle and candidates (never silent).
+        List<string> warnings = [];
+        Action<string>? previousSink = ParahumanBundleRuntime.DiagnosticSink;
+        ParahumanBundleRuntime.DiagnosticSink = warnings.Add;
+        try
+        {
+            using TempModules scratch = new();
+            string art = scratch.Module("ph-miss", "assets");
+            ModuleSource source = new DirectoryModuleSource(art);
+            using EngineTestHost host = EngineTestHost.Create();
+            host.Call(engine =>
+            {
+                ParahumanBundleRuntime? opened = ParahumanBundleRuntime.TryOpen(
+                    engine,
+                    new EmptyModuleReader(),
+                    "ph-miss:britannia_folk",
+                    source,
+                    "people/parahuman/base/manifest.json",
+                    [],
+                    "people/parahuman/missing.clips.glb");
+                Assert.Null(opened);
+            });
+        }
+        finally
+        {
+            ParahumanBundleRuntime.DiagnosticSink = previousSink;
+        }
+
+        Assert.Contains(warnings, w =>
+            w.Contains("[parahuman]", StringComparison.Ordinal)
+            && w.Contains("ph-miss:britannia_folk", StringComparison.Ordinal)
+            && w.Contains("people/parahuman/missing.clips.glb", StringComparison.Ordinal));
+    }
+
+    private sealed class EmptyModuleReader : IModuleReader
+    {
+        public T? ReadModule<T>(string location, Func<ProductContentBundle, T> read)
+            where T : class => null;
     }
 }

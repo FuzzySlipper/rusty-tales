@@ -110,7 +110,8 @@ public sealed class ParahumanFigureRenderer(SceneServices services) : IFigureRen
             return null;
         }
 
-        ParahumanBundleRuntime? runtime = GetOrOpenBundle(bundleSource, bundleConfig);
+        string bundleLabel = bundleDef?.QualifiedId ?? $"{asset.QualifiedId} (inline bundle)";
+        ParahumanBundleRuntime? runtime = GetOrOpenBundle(bundleLabel, bundleSource, bundleConfig);
         if (runtime is null)
         {
             return null;
@@ -120,13 +121,14 @@ public sealed class ParahumanFigureRenderer(SceneServices services) : IFigureRen
         byte[]? recipeBytes = services.Art.Library.ReadModule(assetSource.Location, bundle => bundle.ReadBytes(file).ToArray());
         if (recipeBytes is null || recipeBytes.Length == 0)
         {
+            ParahumanBundleRuntime.Warn($"[parahuman] Asset '{asset.QualifiedId}' could not read recipe file '{file}' from module '{assetSource.Location}'.");
             return null;
         }
 
         return ParahumanArt.Load(services.Engine, runtime, asset, bundleConfig, recipeBytes);
     }
 
-    private ParahumanBundleRuntime? GetOrOpenBundle(ModuleSource bundleSource, JsonElement config)
+    private ParahumanBundleRuntime? GetOrOpenBundle(string bundleLabel, ModuleSource bundleSource, JsonElement config)
     {
         string basePath = config.GetProperty("base").GetString()!;
         string clipsPath = config.GetProperty("clips").GetString()!;
@@ -156,6 +158,7 @@ public sealed class ParahumanFigureRenderer(SceneServices services) : IFigureRen
         ParahumanBundleRuntime? opened = ParahumanBundleRuntime.TryOpen(
             services.Engine,
             services.Art.Library,
+            bundleLabel,
             bundleSource,
             basePath,
             overlays,
@@ -175,6 +178,9 @@ internal sealed class ParahumanBundleRuntime : IDisposable
     private readonly IEngineContext _engine;
     private bool _disposed;
 
+    /// <summary>Optional hook for capturing warnings in tests; defaults to <see cref="Console.Error"/>.</summary>
+    internal static Action<string>? DiagnosticSink { get; set; }
+
     private ParahumanBundleRuntime(IEngineContext engine, CharacterBundleHandle bundle, RenderResource clipPack)
     {
         _engine = engine;
@@ -186,21 +192,33 @@ internal sealed class ParahumanBundleRuntime : IDisposable
 
     public RenderResource ClipPack { get; }
 
+    internal static void Warn(string message)
+    {
+        if (DiagnosticSink is Action<string> sink)
+        {
+            sink(message);
+            return;
+        }
+
+        Console.Error.WriteLine(message);
+    }
+
     public static ParahumanBundleRuntime? TryOpen(
         IEngineContext engine,
         IModuleReader library,
+        string bundleLabel,
         ModuleSource bundleSource,
         string basePath,
         IReadOnlyList<string> overlays,
         string clipsPath)
     {
-        RenderResource? clipPack = TryOpenClipPack(engine, library, bundleSource, clipsPath);
+        RenderResource? clipPack = TryOpenClipPack(engine, library, bundleLabel, bundleSource, clipsPath);
         if (clipPack is null)
         {
             return null;
         }
 
-        CharacterBundleHandle? opened = TryOpenCharacterBundle(engine, bundleSource, basePath);
+        CharacterBundleHandle? opened = TryOpenCharacterBundle(engine, bundleLabel, bundleSource, basePath);
         if (opened is not CharacterBundleHandle handle)
         {
             clipPack.Dispose();
@@ -209,7 +227,7 @@ internal sealed class ParahumanBundleRuntime : IDisposable
 
         foreach (string overlay in overlays)
         {
-            TryExtendCharacterBundle(engine, handle, bundleSource, overlay);
+            TryExtendCharacterBundle(engine, handle, bundleLabel, bundleSource, overlay);
         }
 
         return new ParahumanBundleRuntime(engine, handle, clipPack);
@@ -227,8 +245,14 @@ internal sealed class ParahumanBundleRuntime : IDisposable
         _engine.Characters.CloseBundle(Bundle);
     }
 
-    private static RenderResource? TryOpenClipPack(IEngineContext engine, IModuleReader library, ModuleSource bundleSource, string clipsPath)
+    private static RenderResource? TryOpenClipPack(
+        IEngineContext engine,
+        IModuleReader library,
+        string bundleLabel,
+        ModuleSource bundleSource,
+        string clipsPath)
     {
+        EngineCallException? lastError = null;
         try
         {
             RenderResource? fromModule = library.ReadModule(bundleSource.Location, bundle =>
@@ -241,68 +265,92 @@ internal sealed class ParahumanBundleRuntime : IDisposable
                 return fromModule;
             }
         }
-        catch (EngineCallException)
+        catch (EngineCallException ex)
         {
+            lastError = ex;
         }
 
-        foreach (string candidate in CandidateContentPaths(bundleSource.Location, clipsPath))
+        string[] candidates = CandidateContentPaths(bundleSource.Location, clipsPath).ToArray();
+        foreach (string candidate in candidates)
         {
             try
             {
                 using ContentReference reference = engine.Content.OpenReference(new(candidate));
                 return engine.Animation.OpenAnimationClipPackFromContent(new AnimationContentRequest(reference));
             }
-            catch (EngineCallException)
+            catch (EngineCallException ex)
             {
+                lastError = ex;
             }
         }
 
+        Warn($"[parahuman] Failed to open clip pack '{clipsPath}' for bundle '{bundleLabel}' (module '{bundleSource.Location}'; tried {string.Join(", ", candidates)}): {lastError?.Message ?? "not found"}");
         return null;
     }
 
-    private static CharacterBundleHandle? TryOpenCharacterBundle(IEngineContext engine, ModuleSource bundleSource, string basePath)
+    private static CharacterBundleHandle? TryOpenCharacterBundle(
+        IEngineContext engine,
+        string bundleLabel,
+        ModuleSource bundleSource,
+        string basePath)
     {
-        foreach (string candidate in CandidateContentPaths(bundleSource.Location, basePath))
+        EngineCallException? lastError = null;
+        string[] candidates = CandidateContentPaths(bundleSource.Location, basePath).ToArray();
+        foreach (string candidate in candidates)
         {
             try
             {
                 return engine.Characters.OpenBundle(new CharacterBundleRequest(candidate));
             }
-            catch (EngineCallException)
+            catch (EngineCallException ex)
             {
+                lastError = ex;
             }
         }
 
+        Warn($"[parahuman] Failed to open base character bundle '{basePath}' for '{bundleLabel}' (module '{bundleSource.Location}'; tried {string.Join(", ", candidates)}): {lastError?.Message ?? "not found"}. Note: ICharactersService.OpenBundle only resolves paths under the product content root and cannot yet open manifests inside external --workspace or installed .rpak containers.");
         return null;
     }
 
-    private static void TryExtendCharacterBundle(IEngineContext engine, CharacterBundleHandle handle, ModuleSource bundleSource, string overlayPath)
+    private static void TryExtendCharacterBundle(
+        IEngineContext engine,
+        CharacterBundleHandle handle,
+        string bundleLabel,
+        ModuleSource bundleSource,
+        string overlayPath)
     {
-        foreach (string candidate in CandidateContentPaths(bundleSource.Location, overlayPath))
+        EngineCallException? lastError = null;
+        string[] candidates = CandidateContentPaths(bundleSource.Location, overlayPath).ToArray();
+        foreach (string candidate in candidates)
         {
             try
             {
                 engine.Characters.ExtendBundle(new CharacterBundleOverlayRequest(handle, candidate));
                 return;
             }
-            catch (EngineCallException)
+            catch (EngineCallException ex)
             {
+                lastError = ex;
             }
         }
+
+        Warn($"[parahuman] Failed to apply character bundle overlay '{overlayPath}' for '{bundleLabel}' (module '{bundleSource.Location}'; tried {string.Join(", ", candidates)}): {lastError?.Message ?? "not found"}.");
     }
 
-    private static IEnumerable<string> CandidateContentPaths(string moduleLocation, string path)
+    internal static IReadOnlyList<string> CandidateContentPaths(string moduleLocation, string path)
     {
+        List<string> candidates = [];
         bool isSimpleModuleDir = !string.IsNullOrEmpty(moduleLocation)
             && !moduleLocation.Contains('/', StringComparison.Ordinal)
             && !moduleLocation.Contains('\\', StringComparison.Ordinal)
             && !moduleLocation.Contains(':', StringComparison.Ordinal);
         if (isSimpleModuleDir && !path.StartsWith(moduleLocation + "/", StringComparison.Ordinal))
         {
-            yield return $"{moduleLocation}/{path}";
+            candidates.Add($"{moduleLocation}/{path}");
         }
 
-        yield return path;
+        candidates.Add(path);
+        return candidates;
     }
 }
 
@@ -439,8 +487,9 @@ internal sealed class ParahumanArt : IDisposable
         {
             body = BuildAndAssociateBody(engine, runtime, recipeBytes, lod, skinTextureSize, nearest, hipsJoint, clipProducer, clipLicense);
         }
-        catch (EngineCallException)
+        catch (EngineCallException ex)
         {
+            ParahumanBundleRuntime.Warn($"[parahuman] Failed to build Parahuman body for asset '{asset.QualifiedId}': {ex.Message}");
             return null;
         }
 
@@ -967,8 +1016,9 @@ internal sealed class ParahumanFigure : IFigure
                 nextInfo = _engine.Animation.ReadMeshInfo(targetMesh);
                 nextJoints = _engine.Animation.ReadJoints(targetMesh).ToArray().Select(j => j.Id).ToArray();
             }
-            catch (EngineCallException)
+            catch (EngineCallException ex)
             {
+                ParahumanBundleRuntime.Warn($"[parahuman] Failed to rebuild wardrobe mesh: {ex.Message}");
                 return;
             }
         }

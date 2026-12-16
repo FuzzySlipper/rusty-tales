@@ -436,5 +436,112 @@ public sealed class WorkbenchGraphTests
         string pluginJs = await pluginResp.Content.ReadAsStringAsync();
         Assert.Contains("export function mount(", pluginJs, StringComparison.Ordinal);
         Assert.Contains("/api/playtest/status", pluginJs, StringComparison.Ordinal);
+        Assert.Contains("mountWallSetPreview", pluginJs, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task WorkbenchWallSetsApiAndPluginAssetsExposeRegionsImagesAnd3DPreview()
+    {
+        using TempModules scratch = new();
+        string art = scratch.Module("ws-art", "assets");
+        Directory.CreateDirectory(Path.Combine(art, "walls"));
+        Directory.CreateDirectory(Path.Combine(art, "source"));
+        File.Copy(AssetTests.Image("rgba-32x96.png"), Path.Combine(art, "walls", "castle.png"));
+        File.Copy(AssetTests.Image("rgba-32x96.png"), Path.Combine(art, "walls", "draft.png"));
+        scratch.Write("ws-art/assets.json", """
+            [
+              {
+                "type": "asset",
+                "id": "w6_castle",
+                "media": "image",
+                "file": "walls/castle.png",
+                "regions": {
+                  "wall": [0, 0, 8, 8],
+                  "door": [8, 0, 8, 8],
+                  "floor": [16, 0, 8, 8],
+                  "ceiling": [24, 0, 8, 8]
+                }
+              }
+            ]
+            """);
+        scratch.Write("ws-art/source/wall_sets.json", """
+            {
+              "schema": 1,
+              "sets": [
+                {
+                  "id": "w6_castle",
+                  "label": "W6 Castle & Keep",
+                  "envs": ["castle", "keep"],
+                  "atlas": "walls/castle.png",
+                  "status": "generated",
+                  "notes": "Seamless circular tiling."
+                },
+                {
+                  "id": "draft_crypt",
+                  "label": "Draft Crypt",
+                  "atlas": "walls/draft.png",
+                  "regions": {
+                    "wall": { "x": 0, "y": 0, "w": 8, "h": 8 },
+                    "door": { "x": 8, "y": 0, "w": 8, "h": 8 },
+                    "floor": { "x": 16, "y": 0, "w": 8, "h": 8 },
+                    "ceiling": { "x": 24, "y": 0, "w": 8, "h": 8 }
+                  },
+                  "status": "placeholder"
+                }
+              ]
+            }
+            """);
+
+        using WorkbenchServer server = new(
+            art,
+            [scratch.Root, Path.Combine(Rules.RepositoryRoot, "modules")],
+            [],
+            TalesDomains.Default,
+            "127.0.0.1",
+            port: 0,
+            reviewsPath: Path.Combine(scratch.Root, "reviews.json"));
+        server.Start();
+        using HttpClient http = new() { BaseAddress = new Uri(server.Url) };
+
+        // 1. /api/wall-sets discovers registered wall_set assets, enriches from source/wall_sets.json,
+        //    and also surfaces draft entries from source/wall_sets.json whose PNG exists.
+        using JsonDocument doc = JsonDocument.Parse(await http.GetStringAsync("/api/wall-sets"));
+        Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
+        JsonElement list = doc.RootElement.GetProperty("wallSets");
+
+        JsonElement castle = list.EnumerateArray().Single(e => e.GetProperty("qualifiedId").GetString() == "ws-art:w6_castle");
+        Assert.Equal("W6 Castle & Keep", castle.GetProperty("label").GetString());
+        Assert.Equal("generated", castle.GetProperty("status").GetString());
+        Assert.Equal(32, castle.GetProperty("width").GetInt32());
+        Assert.Equal(96, castle.GetProperty("height").GetInt32());
+        Assert.Equal([0, 0, 8, 8], castle.GetProperty("regions").GetProperty("wall").EnumerateArray().Select(n => n.GetInt32()).ToArray());
+        Assert.Equal("Seamless circular tiling.", castle.GetProperty("notes").GetString());
+
+        JsonElement draft = list.EnumerateArray().Single(e => e.GetProperty("qualifiedId").GetString() == "ws-art:draft_crypt");
+        Assert.Equal("source/wall_sets.json", draft.GetProperty("source").GetString());
+        Assert.Equal([8, 0, 8, 8], draft.GetProperty("regions").GetProperty("door").EnumerateArray().Select(n => n.GetInt32()).ToArray());
+
+        // Built-in modules in search directories are also discovered (e.g. wizardry-art:catacomb_wall).
+        Assert.Contains(list.EnumerateArray(), e => e.GetProperty("qualifiedId").GetString() == "wizardry-art:catacomb_wall");
+
+        // 2. Image URL returned by /api/wall-sets serves the PNG bytes directly.
+        string imageUrl = castle.GetProperty("imageUrl").GetString()!;
+        using HttpResponseMessage imgResp = await http.GetAsync(imageUrl);
+        Assert.Equal(HttpStatusCode.OK, imgResp.StatusCode);
+        Assert.Equal("image/png", imgResp.Content.Headers.ContentType?.MediaType);
+
+        // 3. 3D corridor preview plugin modules & standalone HTML are served under /plugin/*.
+        using HttpResponseMessage previewJsResp = await http.GetAsync("/plugin/wall-set-preview.mjs");
+        Assert.Equal(HttpStatusCode.OK, previewJsResp.StatusCode);
+        Assert.Equal("text/javascript", previewJsResp.Content.Headers.ContentType?.MediaType);
+        Assert.Contains("mountWallSetPreview", await previewJsResp.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        using HttpResponseMessage mathJsResp = await http.GetAsync("/plugin/wall-set-corridor-math.mjs");
+        Assert.Equal(HttpStatusCode.OK, mathJsResp.StatusCode);
+        Assert.Contains("buildCorridorGeometry", await mathJsResp.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        using HttpResponseMessage htmlResp = await http.GetAsync("/plugin/wall-set-preview.html");
+        Assert.Equal(HttpStatusCode.OK, htmlResp.StatusCode);
+        Assert.Equal("text/html", htmlResp.Content.Headers.ContentType?.MediaType);
     }
 }

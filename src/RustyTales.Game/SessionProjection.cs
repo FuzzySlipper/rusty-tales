@@ -3127,8 +3127,8 @@ internal static partial class SessionProjection
                 continue;
             }
 
-            double ax = obj["worldX"]?.GetValue<double>() ?? obj["x"]?.GetValue<double>() ?? 0.0;
-            double ay = obj["worldY"]?.GetValue<double>() ?? obj["y"]?.GetValue<double>() ?? 0.0;
+            double ax = ReadNumber(obj["worldX"]) ?? ReadNumber(obj["x"]) ?? 0.0;
+            double ay = ReadNumber(obj["worldY"]) ?? ReadNumber(obj["y"]) ?? 0.0;
             actors.Add((JsonNode)new JsonObject
             {
                 ["id"] = obj["id"]?.DeepClone(),
@@ -3218,6 +3218,46 @@ internal static partial class SessionProjection
             ["actors"] = actors,
             ["terrain"] = terrainJson,
         };
+    }
+
+    private static double? ReadNumber(JsonNode? node)
+    {
+        if (node is not JsonValue value)
+        {
+            return null;
+        }
+
+        if (value.TryGetValue(out double d))
+        {
+            return d;
+        }
+
+        if (value.TryGetValue(out int i))
+        {
+            return i;
+        }
+
+        if (value.TryGetValue(out long l))
+        {
+            return l;
+        }
+
+        if (value.TryGetValue(out float f))
+        {
+            return f;
+        }
+
+        if (value.TryGetValue(out decimal m))
+        {
+            return (double)m;
+        }
+
+        if (value.TryGetValue(out JsonElement el) && el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out double parsed))
+        {
+            return parsed;
+        }
+
+        return null;
     }
 
     private static string Number(decimal? value) => value?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) ?? "-";

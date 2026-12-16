@@ -331,6 +331,9 @@ internal sealed class WorkbenchServer : IDisposable
                 case "/api/modules":
                     WriteModules(response);
                     return;
+                case "/api/wall-sets":
+                    WriteWallSets(response);
+                    return;
             }
 
             const string vendorPrefix = "/vendor/asset-studio/";
@@ -343,6 +346,7 @@ internal sealed class WorkbenchServer : IDisposable
                     {
                         ".mjs" or ".js" => "text/javascript; charset=utf-8",
                         ".css" => "text/css; charset=utf-8",
+                        ".html" => "text/html; charset=utf-8",
                         ".json" => "application/json; charset=utf-8",
                         _ => "application/octet-stream",
                     };
@@ -361,6 +365,7 @@ internal sealed class WorkbenchServer : IDisposable
                     {
                         ".mjs" or ".js" => "text/javascript; charset=utf-8",
                         ".css" => "text/css; charset=utf-8",
+                        ".html" => "text/html; charset=utf-8",
                         ".json" => "application/json; charset=utf-8",
                         _ => "application/octet-stream",
                     };
@@ -424,6 +429,349 @@ internal sealed class WorkbenchServer : IDisposable
                 open = open.Contains(entry.Manifest.Id),
             }),
         });
+    }
+
+    private void WriteWallSets(HttpListenerResponse response)
+    {
+        List<WallSetCatalogEntry> wallSets = DiscoverWallSets(Catalogue());
+        WriteJson(response, 200, new
+        {
+            ok = true,
+            defaultModule = _default.Id,
+            wallSets,
+        });
+    }
+
+    internal sealed record WallSetCatalogEntry(
+        string Id,
+        string QualifiedId,
+        string ModuleId,
+        string Label,
+        string File,
+        string ImageUrl,
+        int? Width,
+        int? Height,
+        Dictionary<string, int[]> Regions,
+        string? Status,
+        IReadOnlyList<string> Envs,
+        string? Notes,
+        string Source);
+
+    internal static List<WallSetCatalogEntry> DiscoverWallSets(IReadOnlyList<(ModuleManifest Manifest, string Path)> catalogue)
+    {
+        List<WallSetCatalogEntry> results = [];
+        HashSet<string> seen = new(StringComparer.Ordinal);
+
+        foreach ((ModuleManifest manifest, string moduleDir) in catalogue)
+        {
+            if (!Directory.Exists(moduleDir))
+            {
+                continue;
+            }
+
+            Dictionary<string, SourceWallSetMeta> sourceMeta = ReadSourceWallSets(moduleDir);
+
+            // 1. Scan module runtime asset definitions (media: "image" with wall_set regions).
+            foreach (string jsonFile in EnumerateModuleDefinitionFiles(moduleDir))
+            {
+                JsonDocument doc;
+                try
+                {
+                    doc = JsonDocument.Parse(File.ReadAllText(jsonFile));
+                }
+                catch (Exception)
+                {
+                    continue;
+                }
+
+                using (doc)
+                {
+                    foreach (JsonElement item in EnumerateDefinitionElements(doc.RootElement))
+                    {
+                        if (!item.TryGetProperty("type", out JsonElement typeEl)
+                            || !string.Equals(typeEl.GetString(), "asset", StringComparison.Ordinal)
+                            || !item.TryGetProperty("media", out JsonElement mediaEl)
+                            || !string.Equals(mediaEl.GetString(), "image", StringComparison.Ordinal)
+                            || !item.TryGetProperty("id", out JsonElement idEl)
+                            || idEl.GetString() is not string id
+                            || !item.TryGetProperty("file", out JsonElement fileEl)
+                            || fileEl.GetString() is not string file
+                            || !item.TryGetProperty("regions", out JsonElement regionsEl)
+                            || regionsEl.ValueKind != JsonValueKind.Object)
+                        {
+                            continue;
+                        }
+
+                        Dictionary<string, int[]> regions = ParseRegions(regionsEl);
+                        if (!IsWallSetRegions(regions))
+                        {
+                            continue;
+                        }
+
+                        string qualifiedId = $"{manifest.Id}:{id}";
+                        if (!seen.Add(qualifiedId))
+                        {
+                            continue;
+                        }
+
+                        sourceMeta.TryGetValue(id, out SourceWallSetMeta? meta);
+                        string normFile = file.Replace('\\', '/').TrimStart('/');
+                        (int? w, int? h) = TryReadImageDimensions(Path.Combine(moduleDir, normFile));
+                        results.Add(new WallSetCatalogEntry(
+                            Id: id,
+                            QualifiedId: qualifiedId,
+                            ModuleId: manifest.Id,
+                            Label: meta?.Label ?? HumanizeId(id),
+                            File: normFile,
+                            ImageUrl: ModuleFileUrl(manifest.Id, normFile),
+                            Width: w,
+                            Height: h,
+                            Regions: regions,
+                            Status: meta?.Status,
+                            Envs: meta?.Envs ?? [],
+                            Notes: meta?.Notes,
+                            Source: "asset"));
+                    }
+                }
+            }
+
+            // 2. Include any entries from source/wall_sets.json whose atlas exists on disk
+            // even if not yet registered as a runtime asset definition.
+            foreach ((string id, SourceWallSetMeta meta) in sourceMeta)
+            {
+                string qualifiedId = $"{manifest.Id}:{id}";
+                if (seen.Contains(qualifiedId) || string.IsNullOrWhiteSpace(meta.Atlas) || !IsWallSetRegions(meta.Regions))
+                {
+                    continue;
+                }
+
+                string normFile = meta.Atlas.Replace('\\', '/').TrimStart('/');
+                string fullPath = Path.Combine(moduleDir, normFile);
+                if (!File.Exists(fullPath))
+                {
+                    continue;
+                }
+
+                seen.Add(qualifiedId);
+                (int? w, int? h) = TryReadImageDimensions(fullPath);
+                results.Add(new WallSetCatalogEntry(
+                    Id: id,
+                    QualifiedId: qualifiedId,
+                    ModuleId: manifest.Id,
+                    Label: meta.Label ?? HumanizeId(id),
+                    File: normFile,
+                    ImageUrl: ModuleFileUrl(manifest.Id, normFile),
+                    Width: w,
+                    Height: h,
+                    Regions: meta.Regions,
+                    Status: meta.Status,
+                    Envs: meta.Envs,
+                    Notes: meta.Notes,
+                    Source: "source/wall_sets.json"));
+            }
+        }
+
+        return results;
+    }
+
+    private sealed record SourceWallSetMeta(
+        string? Label,
+        string? Atlas,
+        Dictionary<string, int[]> Regions,
+        string? Status,
+        IReadOnlyList<string> Envs,
+        string? Notes);
+
+    private static Dictionary<string, SourceWallSetMeta> ReadSourceWallSets(string moduleDir)
+    {
+        Dictionary<string, SourceWallSetMeta> map = new(StringComparer.Ordinal);
+        string path = Path.Combine(moduleDir, "source", "wall_sets.json");
+        if (!File.Exists(path))
+        {
+            return map;
+        }
+
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path));
+            if (!doc.RootElement.TryGetProperty("sets", out JsonElement setsEl) || setsEl.ValueKind != JsonValueKind.Array)
+            {
+                return map;
+            }
+
+            foreach (JsonElement item in setsEl.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object
+                    || !item.TryGetProperty("id", out JsonElement idEl)
+                    || idEl.GetString() is not string id)
+                {
+                    continue;
+                }
+
+                string? label = item.TryGetProperty("label", out JsonElement lEl) && lEl.ValueKind == JsonValueKind.String ? lEl.GetString() : null;
+                string? atlas = item.TryGetProperty("atlas", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String ? aEl.GetString() : null;
+                string? status = item.TryGetProperty("status", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.String ? sEl.GetString() : null;
+                string? notes = item.TryGetProperty("notes", out JsonElement nEl) && nEl.ValueKind == JsonValueKind.String ? nEl.GetString() : null;
+                List<string> envs = [];
+                if (item.TryGetProperty("envs", out JsonElement eEl) && eEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement env in eEl.EnumerateArray())
+                    {
+                        if (env.ValueKind == JsonValueKind.String && env.GetString() is string s)
+                        {
+                            envs.Add(s);
+                        }
+                    }
+                }
+
+                Dictionary<string, int[]> regions = item.TryGetProperty("regions", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.Object
+                    ? ParseRegions(rEl)
+                    : [];
+                map[id] = new SourceWallSetMeta(label, atlas, regions, status, envs, notes);
+            }
+        }
+        catch (Exception)
+        {
+        }
+
+        return map;
+    }
+
+    private static IEnumerable<string> EnumerateModuleDefinitionFiles(string moduleDir)
+    {
+        Stack<string> pending = new();
+        pending.Push(moduleDir);
+        while (pending.Count > 0)
+        {
+            string dir = pending.Pop();
+            foreach (string file in Directory.EnumerateFiles(dir, "*.json").Order(StringComparer.Ordinal))
+            {
+                string name = Path.GetFileName(file);
+                if (dir == moduleDir && name is "module.json" or "asset-studio.json" or "tales.json" or "package.json" or "tsconfig.json")
+                {
+                    continue;
+                }
+
+                yield return file;
+            }
+
+            foreach (string sub in Directory.EnumerateDirectories(dir).Order(StringComparer.Ordinal))
+            {
+                string folder = Path.GetFileName(sub);
+                if (folder is "source" or "scripts" or "native" or "exports" or ".git" or ".tales" or "node_modules")
+                {
+                    continue;
+                }
+
+                pending.Push(sub);
+            }
+        }
+    }
+
+    private static IEnumerable<JsonElement> EnumerateDefinitionElements(JsonElement root)
+    {
+        if (root.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in root.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.Object)
+                {
+                    yield return item;
+                }
+            }
+        }
+        else if (root.ValueKind == JsonValueKind.Object)
+        {
+            yield return root;
+        }
+    }
+
+    private static Dictionary<string, int[]> ParseRegions(JsonElement regionsEl)
+    {
+        Dictionary<string, int[]> regions = new(StringComparer.Ordinal);
+        foreach (JsonProperty prop in regionsEl.EnumerateObject())
+        {
+            if (prop.Value.ValueKind == JsonValueKind.Array && prop.Value.GetArrayLength() == 4)
+            {
+                int[] rect = new int[4];
+                bool ok = true;
+                for (int i = 0; i < 4; i++)
+                {
+                    if (!prop.Value[i].TryGetInt32(out rect[i]))
+                    {
+                        ok = false;
+                        break;
+                    }
+                }
+
+                if (ok && rect[2] > 0 && rect[3] > 0)
+                {
+                    regions[prop.Name] = rect;
+                }
+            }
+            else if (prop.Value.ValueKind == JsonValueKind.Object
+                && prop.Value.TryGetProperty("x", out JsonElement xEl) && xEl.TryGetInt32(out int x)
+                && prop.Value.TryGetProperty("y", out JsonElement yEl) && yEl.TryGetInt32(out int y)
+                && ((prop.Value.TryGetProperty("w", out JsonElement wEl) && wEl.TryGetInt32(out int w))
+                    || (prop.Value.TryGetProperty("width", out wEl) && wEl.TryGetInt32(out w)))
+                && ((prop.Value.TryGetProperty("h", out JsonElement hEl) && hEl.TryGetInt32(out int h))
+                    || (prop.Value.TryGetProperty("height", out hEl) && hEl.TryGetInt32(out h)))
+                && w > 0 && h > 0)
+            {
+                regions[prop.Name] = [x, y, w, h];
+            }
+        }
+
+        return regions;
+    }
+
+    private static bool IsWallSetRegions(Dictionary<string, int[]> regions) =>
+        regions.ContainsKey("wall")
+        && (regions.ContainsKey("door") || regions.ContainsKey("floor") || regions.ContainsKey("ceiling"));
+
+    private static string ModuleFileUrl(string moduleId, string relativeFile)
+    {
+        string encodedPath = string.Join("/", relativeFile.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
+        return $"/m/{Uri.EscapeDataString(moduleId)}/api/module-file/{Uri.EscapeDataString(moduleId)}/{encodedPath}";
+    }
+
+    private static string HumanizeId(string id) =>
+        string.Join(" ", id.Split(['_', '-'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(part => char.ToUpperInvariant(part[0]) + part[1..]));
+
+    private static (int? Width, int? Height) TryReadImageDimensions(string fullPath)
+    {
+        if (!File.Exists(fullPath))
+        {
+            return (null, null);
+        }
+
+        try
+        {
+            using FileStream stream = File.OpenRead(fullPath);
+            Span<byte> header = stackalloc byte[24];
+            if (stream.Read(header) < 24)
+            {
+                return (null, null);
+            }
+
+            // PNG signature + IHDR chunk dimensions at bytes 16..23 (big-endian uint32).
+            if (header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47
+                && header[12] == (byte)'I' && header[13] == (byte)'H' && header[14] == (byte)'D' && header[15] == (byte)'R')
+            {
+                int width = (header[16] << 24) | (header[17] << 16) | (header[18] << 8) | header[19];
+                int height = (header[20] << 24) | (header[21] << 16) | (header[22] << 8) | header[23];
+                if (width > 0 && height > 0)
+                {
+                    return (width, height);
+                }
+            }
+        }
+        catch (IOException)
+        {
+        }
+
+        return (null, null);
     }
 
     private static void Redirect(HttpListenerResponse response, string location)

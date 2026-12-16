@@ -1,5 +1,7 @@
-// Rusty Tales Playtest Plugin for Asset Studio Hub (`uiModule: "plugin/playtest.mjs"`).
-// Self-contained ESM module: talks exclusively to the proxied Workbench API at `ctx.extBase`.
+// Rusty Tales Studio Plugin for Asset Studio Hub (`uiModule: "plugin/playtest.mjs"`).
+// Hosts Streamed Playtest and the 3D Wall-Set Corridor Preview in one tab, talking
+// exclusively to the proxied Workbench API at `ctx.extBase`.
+import { mountWallSetPreview } from './wall-set-preview.mjs';
 
 function esc(str) {
   return String(str ?? '')
@@ -41,6 +43,8 @@ export function mount(container, ctx) {
   let historyIdx = -1;
   let pollTimer = null;
   let activeIframeUrl = '';
+  let activeMode = ctx.mode === 'wall-set' || ctx.mode === 'wall-sets' || Boolean(ctx.wallSet) ? 'wall-sets' : 'playtest';
+  let disposeWallSet = null;
 
   const extJson = async (path, init) => {
     const res = await fetch(`${ctx.extBase}${path}`, {
@@ -71,11 +75,12 @@ export function mount(container, ctx) {
     <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden">
       <div class="as-toolbar" data-role="toolbar" style="flex-wrap:wrap;gap:6px 10px;padding:6px 12px;flex-shrink:0">
         <div class="as-toolbar-group" style="gap:6px">
-          <strong style="font-size:13px">🎮 Playtest</strong>
+          <button type="button" class="as-btn as-btn-sm active" data-mode="playtest" title="Live streamed Rusty Engine playtest">🎮 Playtest</button>
+          <button type="button" class="as-btn as-btn-sm" data-mode="wall-sets" title="3D corridor texture & seam preview for wall_set assets">🧱 Wall-Set 3D</button>
           <span class="as-pill as-pill-muted" data-role="mod-badge">${esc(ctx.projectId)}</span>
           <span class="as-pill as-pill-muted" data-role="state-pill">Checking…</span>
         </div>
-        <div class="as-toolbar-group" style="gap:6px;flex-wrap:wrap">
+        <div class="as-toolbar-group" data-role="playtest-controls" style="gap:6px;flex-wrap:wrap">
           <select class="as-select" data-role="campaign-select" title="Campaign to launch via tales.start" style="max-width:240px"></select>
           <label class="as-muted" style="font-size:11.5px;display:flex;align-items:center;gap:4px">
             Seed
@@ -149,9 +154,16 @@ export function mount(container, ctx) {
           </form>
         </aside>
       </div>
+
+      <div data-role="wall-set-stage" style="display:none;flex:1;min-height:0;width:100%;overflow:hidden"></div>
     </div>
   `;
 
+  const modePlaytestBtn = container.querySelector('[data-mode="playtest"]');
+  const modeWallSetsBtn = container.querySelector('[data-mode="wall-sets"]');
+  const playtestControls = container.querySelector('[data-role="playtest-controls"]');
+  const viewportEl = container.querySelector('[data-role="viewport"]');
+  const wallSetStage = container.querySelector('[data-role="wall-set-stage"]');
   const modBadge = container.querySelector('[data-role="mod-badge"]');
   const statePill = container.querySelector('[data-role="state-pill"]');
   const campSelect = container.querySelector('[data-role="campaign-select"]');
@@ -484,7 +496,25 @@ export function mount(container, ctx) {
     }
   });
 
+  const setMode = (nextMode) => {
+    activeMode = nextMode === 'wall-sets' ? 'wall-sets' : 'playtest';
+    const isWallSets = activeMode === 'wall-sets';
+    modePlaytestBtn?.classList.toggle('active', !isWallSets);
+    modeWallSetsBtn?.classList.toggle('active', isWallSets);
+    if (playtestControls) playtestControls.style.display = isWallSets ? 'none' : 'flex';
+    if (statePill) statePill.style.display = isWallSets ? 'none' : '';
+    if (viewportEl) viewportEl.style.display = isWallSets ? 'none' : 'flex';
+    if (wallSetStage) wallSetStage.style.display = isWallSets ? 'flex' : 'none';
+    if (isWallSets && !disposeWallSet && wallSetStage) {
+      disposeWallSet = mountWallSetPreview(wallSetStage, ctx);
+    }
+  };
+
+  modePlaytestBtn?.addEventListener('click', () => setMode('playtest'));
+  modeWallSetsBtn?.addEventListener('click', () => setMode('wall-sets'));
+
   renderConsole();
+  setMode(activeMode);
   void Promise.all([loadModules(), refreshStatus(true)]);
   pollTimer = window.setInterval(() => {
     if (!busy && status?.running) void refreshStatus(true);
@@ -493,6 +523,10 @@ export function mount(container, ctx) {
   return () => {
     disposed = true;
     if (pollTimer !== null) window.clearInterval(pollTimer);
+    if (disposeWallSet) {
+      disposeWallSet();
+      disposeWallSet = null;
+    }
   };
 }
 
