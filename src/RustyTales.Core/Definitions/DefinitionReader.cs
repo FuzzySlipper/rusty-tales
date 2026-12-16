@@ -1163,10 +1163,11 @@ public static partial class DefinitionReader
                         || door.TryGetProperty("pick", out _)
                         || door.TryGetProperty("force", out _)
                         || door.TryGetProperty("event", out _)
+                        || door.TryGetProperty("open_when", out _)
                         || openedByTrigger;
                     if (locked && !hasMechanism)
                     {
-                        Error("area.door", $"$.doors[{index}]", "A locked door needs at least one of \"key\", \"pick\", \"force\", \"event\", or an area trigger with \"open\" naming this door.");
+                        Error("area.door", $"$.doors[{index}]", "A locked door needs at least one of \"key\", \"pick\", \"force\", \"event\", \"open_when\", or an area trigger with \"open\" naming this door.");
                     }
 
                     index++;
@@ -1255,14 +1256,14 @@ public static partial class DefinitionReader
                     (int ax, int ay) = (actor.GetProperty("at")[0].GetInt32(), actor.GetProperty("at")[1].GetInt32());
                     CheckInside(width, height, ax, ay, $"$.actors[{index}].at");
 
+                    string baseMovement = actor.TryGetProperty("movement", out JsonElement moveEl) ? moveEl.GetString()! : "still";
                     bool hasEvent = actor.TryGetProperty("event", out _);
                     bool hasScene = actor.TryGetProperty("scene", out _);
-                    if (hasEvent == hasScene)
+                    if ((hasEvent && hasScene) || (!hasEvent && !hasScene && baseMovement != "script"))
                     {
-                        Error("area.actor", $"$.actors[{index}]", "An area actor needs exactly one of \"event\" or \"scene\": what runs when the party talks to it.");
+                        Error("area.actor", $"$.actors[{index}]", "An area actor needs exactly one of \"event\" or \"scene\": what runs when the party talks to it (optional for movement: \"script\").");
                     }
 
-                    string baseMovement = actor.TryGetProperty("movement", out JsonElement moveEl) ? moveEl.GetString()! : "still";
                     bool hasBaseWaypoints = CheckActorMovementFields(actor, actorId, $"$.actors[{index}]", baseMovement, hasInheritedWaypoints: false, width, height);
 
                     if (actor.TryGetProperty("schedule", out JsonElement schedule))

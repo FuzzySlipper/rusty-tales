@@ -627,6 +627,41 @@ public static class OperationTypes
         ],
         """{ "op": "teleport_party", "destination": "parent", "failed_text": "There is nowhere to exit to from here." }""");
 
+    public static DefinitionType MoveActor { get; } = new(
+        "move_actor",
+        "Moves a present area actor to explicit [x, y] coordinates or along a direction (north, east, south, west, toward_party, away_from_party), respecting walls, tilemap passability, party, other actors, and blocking board objects when check_collision is true.",
+        [
+            new("actor", new TextKind(), true, "The area actor ID to move."),
+            new("area", new TextKind(), false, "Optional target area ID (defaults to the current area)."),
+            new("at", new ListKind(new IntegerKind(), 2), false, "Optional explicit destination [x, y]."),
+            new("direction", new EnumKind(["north", "east", "south", "west", "toward_party", "away_from_party"]), false, "Direction to step when \"at\" is omitted."),
+            new("steps", new IntegerKind(), false, "Number of cells to step along direction (default 1)."),
+            new("check_collision", new BooleanKind(), false, "Whether to enforce walls, closed doors, tilemap passability, party, actors, and blocking board objects (default true)."),
+        ],
+        """{ "op": "move_actor", "actor": "wolf", "direction": "toward_party", "steps": 1 }""");
+
+    public static DefinitionType PushParty { get; } = new(
+        "push_party",
+        "Pushes the party across grid cells in a cardinal or relative direction, respecting walls, closed doors, map bounds, blocking actors, blocking board objects, and carried board object attachments.",
+        [
+            new("direction", new EnumKind(["north", "east", "south", "west", "facing", "back", "left", "right"]), true, "Direction to push the party."),
+            new("distance", new IntegerKind(), false, "Maximum cells to push the party (default 1)."),
+            new("failed_text", new TextKind(), false, "Optional narration emitted if the party cannot be pushed even 1 cell."),
+        ],
+        """{ "op": "push_party", "direction": "south", "distance": 1 }""");
+
+    public static DefinitionType SetActorState { get; } = new(
+        "set_actor_state",
+        "Updates an area actor's persisted behavior state (for example \"larva\" -> \"adult\"), optional live sprite asset override, and/or acts_every_turns cadence; automatically swaps the actor's rendered sprite via state_sprites or sprite override.",
+        [
+            new("actor", new TextKind(), true, "The area actor ID."),
+            new("area", new TextKind(), false, "Optional target area ID (defaults to the current area)."),
+            new("state", new TextKind(), false, "Optional new behavior state name (readable via actor_behavior_state(...) and resolved against area.actors[].state_sprites)."),
+            new("sprite", new TextKind(), false, "Optional asset qualified ID (module:id) overriding the actor's sprite directly, or \"\" to clear an existing override."),
+            new("acts_every_turns", new IntegerKind(), false, "Optional new turn cadence (>= 1) resetting the actor's turn countdown."),
+        ],
+        """{ "op": "set_actor_state", "actor": "cocoon", "state": "adult" }""");
+
     /// <summary>Campaign-safe non-combat operations auto-projected into TypeScript's <c>InlineOp</c> union.</summary>
     public static IReadOnlyList<DefinitionType> CampaignSafe { get; } =
     [
@@ -637,9 +672,10 @@ public static class OperationTypes
         SetObjectVisibility, TransferItem, CopyItem, EnchantItem,
         GrantVision, RevealArea, GiveItem, TakeItem, GiveCurrency, TakeCurrency, SetVariable, SetTransport,
         MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty,
+        MoveActor, PushParty, SetActorState,
     ];
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty, MoveActor, PushParty, SetActorState];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

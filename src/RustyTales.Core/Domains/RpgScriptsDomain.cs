@@ -146,6 +146,9 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(OperationTypes.AttachObject, ApplyAttachObject));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.DetachObject, ApplyDetachObject));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.SetObjectState, ApplyBoardSetObjectState));
+        domain.ScriptOperation(new ScriptOperation(OperationTypes.MoveActor, ApplyMoveActor));
+        domain.ScriptOperation(new ScriptOperation(OperationTypes.PushParty, ApplyPushParty));
+        domain.ScriptOperation(new ScriptOperation(OperationTypes.SetActorState, ApplySetActorState));
         foreach (DefinitionType inlineOp in OperationTypes.CampaignSafe)
         {
             domain.InlineOperation(inlineOp);
@@ -398,8 +401,12 @@ public sealed class RpgScriptsDomain : ITalesDomain
         Facing? dir = json.TryGetProperty("direction", out JsonElement dirEl) && dirEl.ValueKind == JsonValueKind.String
             ? ParseScriptDirection(dirEl.GetString()!, campaign.Campaign.Facing)
             : null;
-        int steps = json.TryGetProperty("steps", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.Number
-            ? stEl.GetInt32()
+        int steps = json.TryGetProperty("steps", out JsonElement stEl)
+            ? stEl.ValueKind == JsonValueKind.Number
+                ? stEl.GetInt32()
+                : stEl.ValueKind == JsonValueKind.String && int.TryParse(stEl.GetString(), out int parsedSteps)
+                    ? parsedSteps
+                    : 1
             : 1;
         bool checkCollision = !json.TryGetProperty("check_collision", out JsonElement ccEl) || ccEl.ValueKind != JsonValueKind.False;
         Refused(campaign.Runner.Board.Move(area, id, tx, ty, dir, steps, checkCollision, campaign.FactSink));
@@ -451,5 +458,59 @@ public sealed class RpgScriptsDomain : ITalesDomain
         string? addTag = json.TryGetProperty("add_tag", out JsonElement atEl) && atEl.ValueKind == JsonValueKind.String ? atEl.GetString() : null;
         string? remTag = json.TryGetProperty("remove_tag", out JsonElement rtEl) && rtEl.ValueKind == JsonValueKind.String ? rtEl.GetString() : null;
         Refused(campaign.Runner.Board.SetState(area, id, key, val, sprite, blocking, addTag, remTag));
+    }
+
+    private static void ApplyMoveActor(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = ResolveScriptArea(campaign, json);
+        string actorId = Text(json, "actor");
+        (int X, int Y)? explicitAt = json.TryGetProperty("at", out JsonElement atEl)
+            && atEl.ValueKind == JsonValueKind.Array
+            && atEl.GetArrayLength() == 2
+                ? (atEl[0].GetInt32(), atEl[1].GetInt32())
+                : null;
+        string? direction = json.TryGetProperty("direction", out JsonElement dirEl) && dirEl.ValueKind == JsonValueKind.String
+            ? dirEl.GetString()
+            : null;
+        int steps = json.TryGetProperty("steps", out JsonElement stEl)
+            ? stEl.ValueKind == JsonValueKind.Number
+                ? stEl.GetInt32()
+                : stEl.ValueKind == JsonValueKind.String && int.TryParse(stEl.GetString(), out int parsedSteps)
+                    ? parsedSteps
+                    : 1
+            : 1;
+        bool checkCollision = !json.TryGetProperty("check_collision", out JsonElement ccEl) || ccEl.ValueKind != JsonValueKind.False;
+        Refused(campaign.Runner.Actors.MoveActor(area, actorId, explicitAt, direction, steps, checkCollision));
+    }
+
+    private static void ApplyPushParty(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Facing dir = ParseScriptDirection(Text(json, "direction"), campaign.Campaign.Facing);
+        int distance = json.TryGetProperty("distance", out JsonElement dEl) && dEl.ValueKind == JsonValueKind.Number
+            ? dEl.GetInt32()
+            : 1;
+        string? failedText = json.TryGetProperty("failed_text", out JsonElement ftEl) && ftEl.ValueKind == JsonValueKind.String
+            ? ftEl.GetString()
+            : null;
+        Refused(campaign.Runner.Actors.PushParty(dir, distance, failedText, campaign.Dice, campaign.FactSink));
+    }
+
+    private static void ApplySetActorState(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = ResolveScriptArea(campaign, json);
+        string actorId = Text(json, "actor");
+        string? behaviorState = json.TryGetProperty("state", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.String
+            ? stEl.GetString()
+            : null;
+        string? spriteId = json.TryGetProperty("sprite", out JsonElement sprEl) && sprEl.ValueKind == JsonValueKind.String
+            ? sprEl.GetString()
+            : null;
+        int? actsEvery = json.TryGetProperty("acts_every_turns", out JsonElement aetEl) && aetEl.ValueKind == JsonValueKind.Number
+            ? aetEl.GetInt32()
+            : null;
+        Refused(campaign.Runner.Actors.SetActorBehaviorState(area, actorId, behaviorState, spriteId, actsEvery, campaign.FactSink));
     }
 }

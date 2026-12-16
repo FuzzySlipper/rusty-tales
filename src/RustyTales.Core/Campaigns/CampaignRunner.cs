@@ -374,6 +374,24 @@ public sealed partial class CampaignRunner
         }
     }
 
+    /// <summary>Raises <see cref="RpgHooks.ActorTurn"/> for one present area actor whose exploration turn has arrived.</summary>
+    internal void RaiseActorTurn(Domains.ActiveActor actor, DiceRoller dice, List<PlayFact> facts)
+    {
+        int distance = Math.Abs(actor.X - _state.X) + Math.Abs(actor.Y - _state.Y);
+        Context(dice, facts).Raise(RpgHooks.ActorTurn, new ActorTurnRaised(
+            actor.Id,
+            actor.Name,
+            _state.Area.QualifiedId,
+            actor.X,
+            actor.Y,
+            actor.BehaviorState,
+            actor.Movement,
+            _state.ElapsedTurns,
+            _state.X,
+            _state.Y,
+            distance));
+    }
+
     /// <summary>Runs a registered deterministic command invoked from a bounded script (<c>op({ op: "command", line })</c>), guarded against recursive script loops.</summary>
     internal void ExecuteNestedCommand(string line, DiceRoller dice, List<PlayFact> facts)
     {

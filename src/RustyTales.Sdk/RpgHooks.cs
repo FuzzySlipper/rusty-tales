@@ -245,6 +245,38 @@ public static class RpgHooks
             ("steps", ScriptArg.Of(raised.Steps)),
         ]);
 
+    /// <summary>Raised when a present area actor's turn arrives during exploration stepping (respecting acts_every_turns).</summary>
+    public static EventPoint<ActorTurnRaised> ActorTurn { get; } = new(
+        "actor.turn",
+        "Raised once per present area actor whose turn arrives during exploration stepping (respecting acts_every_turns). Use with movement: \"script\" (or alongside built-in movement) to drive custom turn-based actor behavior via move_actor, push_party, set_actor_state, and board operations.",
+        [
+            new("actor", ExprType.Text, "The acting actor's ID."),
+            new("name", ExprType.Text, "The acting actor's display name."),
+            new("area", ExprType.Text, "Current area qualified ID (module:id).", "area"),
+            new("x", ExprType.Number, "Actor's current X coordinate."),
+            new("y", ExprType.Number, "Actor's current Y coordinate."),
+            new("state", ExprType.Text, "Actor's current persisted behavior state (initial_state or \"default\")."),
+            new("movement", ExprType.Text, "Actor's declared movement mode (still, wander, patrol, chase, script)."),
+            new("turn", ExprType.Number, "Current persisted exploration action-turn counter (campaign.turns)."),
+            new("party_x", ExprType.Number, "Party's current X coordinate."),
+            new("party_y", ExprType.Number, "Party's current Y coordinate."),
+            new("distance", ExprType.Number, "Manhattan distance from the actor to the party."),
+        ],
+        raised =>
+        [
+            ("actor", ScriptArg.Of(raised.Actor)),
+            ("name", ScriptArg.Of(raised.Name)),
+            ("area", ScriptArg.Of(raised.Area)),
+            ("x", ScriptArg.Of(raised.X)),
+            ("y", ScriptArg.Of(raised.Y)),
+            ("state", ScriptArg.Of(raised.State)),
+            ("movement", ScriptArg.Of(raised.Movement)),
+            ("turn", ScriptArg.Of(raised.Turn)),
+            ("party_x", ScriptArg.Of(raised.PartyX)),
+            ("party_y", ScriptArg.Of(raised.PartyY)),
+            ("distance", ScriptArg.Of(raised.Distance)),
+        ]);
+
     private static IReadOnlyList<ScriptField> RuleQuery(ScriptField own) =>
     [
         new("behavior", ExprType.Text, "The combat behavior (module:id).", "combat-behavior"),
@@ -327,3 +359,17 @@ public sealed record RestCompletedRaised(string Area, decimal Hours, bool Interr
 
 /// <summary>Raised once after every successful exploration action that consumes a turn.</summary>
 public sealed record TurnAfterRaised(long Turn, string Action, string Verb, int Cost, string Area, long Steps);
+
+/// <summary>Raised when a present area actor's turn arrives during exploration stepping.</summary>
+public sealed record ActorTurnRaised(
+    string Actor,
+    string Name,
+    string Area,
+    int X,
+    int Y,
+    string State,
+    string Movement,
+    long Turn,
+    int PartyX,
+    int PartyY,
+    int Distance);

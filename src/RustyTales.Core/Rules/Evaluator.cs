@@ -78,7 +78,10 @@ public sealed record Scope(
     Func<string, string, string?, bool>? ObjectHasTag = null,
     Func<string, string, string?, string>? ObjectStateValue = null,
     Func<int>? AttachedCount = null,
-    Func<string, bool>? IsAttached = null);
+    Func<string, bool>? IsAttached = null,
+    Func<string, int, string?, int>? BoardGroupCount = null,
+    Func<string, string?, int>? BoardLargestGroup = null,
+    Func<string, string?, string>? ActorBehaviorState = null);
 
 /// <summary>
 /// Evaluates checked expressions against creatures. Dice need a
@@ -1233,6 +1236,44 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 Func<string, bool> lookup = scope.IsAttached
                     ?? throw new ExpressionException("is_attached() needs a running campaign, but no board attachment lookup was given.", call.Column);
                 return Value.Of(lookup(Evaluate(call.Arguments[0]).Text));
+            }
+
+            if (call.Function == "has_group")
+            {
+                Func<string, int, string?, int> lookup = scope.BoardGroupCount
+                    ?? throw new ExpressionException("has_group() needs a running campaign, but no board group lookup was given.", call.Column);
+                string filter = Evaluate(call.Arguments[0]).Text;
+                int minSize = Math.Max(1, (int)decimal.Truncate(Evaluate(call.Arguments[1]).Number));
+                string? areaId = call.Arguments.Count == 3 ? Evaluate(call.Arguments[2]).Text : null;
+                return Value.Of(lookup(filter, minSize, areaId) > 0);
+            }
+
+            if (call.Function == "group_count")
+            {
+                Func<string, int, string?, int> lookup = scope.BoardGroupCount
+                    ?? throw new ExpressionException("group_count() needs a running campaign, but no board group lookup was given.", call.Column);
+                string filter = Evaluate(call.Arguments[0]).Text;
+                int minSize = call.Arguments.Count >= 2 ? Math.Max(1, (int)decimal.Truncate(Evaluate(call.Arguments[1]).Number)) : 1;
+                string? areaId = call.Arguments.Count == 3 ? Evaluate(call.Arguments[2]).Text : null;
+                return Value.Of((decimal)lookup(filter, minSize, areaId));
+            }
+
+            if (call.Function == "largest_group")
+            {
+                Func<string, string?, int> lookup = scope.BoardLargestGroup
+                    ?? throw new ExpressionException("largest_group() needs a running campaign, but no board group lookup was given.", call.Column);
+                string filter = Evaluate(call.Arguments[0]).Text;
+                string? areaId = call.Arguments.Count == 2 ? Evaluate(call.Arguments[1]).Text : null;
+                return Value.Of((decimal)lookup(filter, areaId));
+            }
+
+            if (call.Function == "actor_behavior_state")
+            {
+                Func<string, string?, string> lookup = scope.ActorBehaviorState
+                    ?? throw new ExpressionException("actor_behavior_state() needs a running campaign, but no actor state lookup was given.", call.Column);
+                string actorId = Evaluate(call.Arguments[0]).Text;
+                string? areaId = call.Arguments.Count == 2 ? Evaluate(call.Arguments[1]).Text : null;
+                return Value.Of(lookup(actorId, areaId));
             }
 
             if (call.Function == "spell_slots")

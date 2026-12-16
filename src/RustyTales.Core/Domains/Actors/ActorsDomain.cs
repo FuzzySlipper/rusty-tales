@@ -38,6 +38,34 @@ public sealed record FaultFact(
         : $"Fault '{FaultKind}' at ({X},{Y}) (owner {Owner}) went unseen.";
 }
 
+/// <summary>Emitted when an area actor's behavior state, sprite override, or turn cadence changes.</summary>
+public sealed record ActorStateChangedFact(
+    string ActorId,
+    string ActorName,
+    string AreaId,
+    string BehaviorState,
+    string? SpriteId,
+    int? ActsEveryTurns) : PlayFact
+{
+    public override string Kind => "actor_state_changed";
+
+    public override string Describe() => $"{ActorName} ({ActorId}) state is now '{BehaviorState}'.";
+}
+
+/// <summary>Emitted when the party is pushed across grid cells by an actor, hazard, or script operation.</summary>
+public sealed record PartyPushedFact(
+    string Direction,
+    int FromX,
+    int FromY,
+    int ToX,
+    int ToY,
+    int CellsMoved) : PlayFact
+{
+    public override string Kind => "party_pushed";
+
+    public override string Describe() => $"You are pushed {Direction} to ({ToX},{ToY}).";
+}
+
 /// <summary>
 /// An area's NPC actors: where each stands, how it wanders, patrols, chases
 /// or keeps its schedule, talking to it, its <c>on_contact</c> event and the
@@ -147,7 +175,10 @@ public sealed class ActorsDomain : ITalesDomain
         }));
         const string roamingSliceType = "{ id: string; name: string; area: string; x: number; y: number; route_index: number; wait_remaining: number; state: string; faction: string | null; hostile: boolean; passable: boolean; members: string[]; items: string[]; currency: string | null; currency_amount: number }[]";
         domain.ProjectionSlice(new ProjectionSlice("roaming_parties", context => CampaignContext.Of(context).Runner.Actors.ProjectRoamingParties(), roamingSliceType));
+        domain.EventPoint(RpgHooks.ActorTurn);
         domain.Fact("world.fault", "An observable fault (theft, trespass, door-forcing, pickpocketing, attack/kill) with its resolving witness list.");
+        domain.Fact("actor_state_changed", "An area actor's behavior state, sprite override, or turn cadence changed.");
+        domain.Fact("party_pushed", "The party was pushed across grid cells by an actor, hazard, or script operation.");
         domain.SetCheck("event.move-actor", CheckMoveActor);
         domain.SetCheck("campaign.roaming-parties", CheckRoamingParties);
     }
@@ -308,6 +339,18 @@ public sealed class ActorPlaces
 
     public Dictionary<string, Dictionary<string, (int X, int Y)>> Stations { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Persisted behavior state name per area and actor ID (overrides area.actors[].initial_state).</summary>
+    public Dictionary<string, Dictionary<string, string>> BehaviorStates { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Persisted live sprite asset override per area and actor ID (qualified module:id).</summary>
+    public Dictionary<string, Dictionary<string, string>> SpriteOverrides { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Persisted acts_every_turns cadence override per area and actor ID.</summary>
+    public Dictionary<string, Dictionary<string, int>> ActsEveryOverrides { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Persisted remaining turns until this actor acts again, per area and actor ID.</summary>
+    public Dictionary<string, Dictionary<string, int>> TurnCountdowns { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Persistent per-actor or per-faction memory values (actorId or "faction:&lt;id&gt;" -&gt; key -&gt; Value).</summary>
     public Dictionary<string, Dictionary<string, Value>> Memory { get; } = new(StringComparer.Ordinal);
 
@@ -378,6 +421,47 @@ public sealed class ActorPlaces
         }
     }
 
+    public string? BehaviorStateOf(Definition area, string actorId) =>
+        BehaviorStates.TryGetValue(area.QualifiedId, out Dictionary<string, string>? actors) && actors.TryGetValue(actorId, out string? state)
+            ? state
+            : null;
+
+    public void SetBehaviorState(Definition area, string actorId, string state) => For(BehaviorStates, area.QualifiedId)[actorId] = state;
+
+    public string? SpriteOverrideOf(Definition area, string actorId) =>
+        SpriteOverrides.TryGetValue(area.QualifiedId, out Dictionary<string, string>? actors) && actors.TryGetValue(actorId, out string? sprite)
+            ? sprite
+            : null;
+
+    public void SetSpriteOverride(Definition area, string actorId, string? spriteId)
+    {
+        if (string.IsNullOrWhiteSpace(spriteId))
+        {
+            if (SpriteOverrides.TryGetValue(area.QualifiedId, out Dictionary<string, string>? actors) && actors.Remove(actorId) && actors.Count == 0)
+            {
+                SpriteOverrides.Remove(area.QualifiedId);
+            }
+
+            return;
+        }
+
+        For(SpriteOverrides, area.QualifiedId)[actorId] = spriteId;
+    }
+
+    public int? ActsEveryOf(Definition area, string actorId) =>
+        ActsEveryOverrides.TryGetValue(area.QualifiedId, out Dictionary<string, int>? actors) && actors.TryGetValue(actorId, out int cadence)
+            ? cadence
+            : null;
+
+    public void SetActsEvery(Definition area, string actorId, int turns) => For(ActsEveryOverrides, area.QualifiedId)[actorId] = Math.Max(1, turns);
+
+    public int? TurnCountdownOf(Definition area, string actorId) =>
+        TurnCountdowns.TryGetValue(area.QualifiedId, out Dictionary<string, int>? actors) && actors.TryGetValue(actorId, out int remaining)
+            ? remaining
+            : null;
+
+    public void SetTurnCountdown(Definition area, string actorId, int remaining) => For(TurnCountdowns, area.QualifiedId)[actorId] = Math.Max(1, remaining);
+
     private static Dictionary<string, T> For<T>(Dictionary<string, Dictionary<string, T>> map, string area)
     {
         if (!map.TryGetValue(area, out Dictionary<string, T>? actors))
@@ -399,7 +483,7 @@ public sealed class ActorPlaces
 /// </summary>
 public sealed class ActorsSection : StateSection<ActorPlaces>
 {
-    private static readonly string[] Fields = ["at", "waypoint", "station"];
+    private static readonly string[] Fields = ["at", "waypoint", "station", "state", "sprite", "acts_every_turns", "turns_until_act"];
 
     public override string Id => "actors";
 
@@ -409,13 +493,36 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
 
     public override void Write(Utf8JsonWriter writer, ActorPlaces state)
     {
-        IEnumerable<string> areas = state.Positions.Keys.Concat(state.Waypoints.Keys).Concat(state.Stations.Keys).Distinct().Order(StringComparer.Ordinal);
+        IEnumerable<string> areas = state.Positions.Keys
+            .Concat(state.Waypoints.Keys)
+            .Concat(state.Stations.Keys)
+            .Concat(state.BehaviorStates.Keys)
+            .Concat(state.SpriteOverrides.Keys)
+            .Concat(state.ActsEveryOverrides.Keys)
+            .Concat(state.TurnCountdowns.Keys)
+            .Distinct()
+            .Order(StringComparer.Ordinal);
         foreach (string area in areas)
         {
             Dictionary<string, (int X, int Y)>? positions = state.Positions.GetValueOrDefault(area);
             Dictionary<string, int>? waypoints = state.Waypoints.GetValueOrDefault(area);
             Dictionary<string, (int X, int Y)>? stations = state.Stations.GetValueOrDefault(area);
-            List<string> actors = [.. Keys(positions).Concat(Keys(waypoints)).Concat(Keys(stations)).Distinct().Order(StringComparer.Ordinal)];
+            Dictionary<string, string>? behaviorStates = state.BehaviorStates.GetValueOrDefault(area);
+            Dictionary<string, string>? spriteOverrides = state.SpriteOverrides.GetValueOrDefault(area);
+            Dictionary<string, int>? actsEvery = state.ActsEveryOverrides.GetValueOrDefault(area);
+            Dictionary<string, int>? countdowns = state.TurnCountdowns.GetValueOrDefault(area);
+            List<string> actors =
+            [
+                .. Keys(positions)
+                    .Concat(Keys(waypoints))
+                    .Concat(Keys(stations))
+                    .Concat(Keys(behaviorStates))
+                    .Concat(Keys(spriteOverrides))
+                    .Concat(Keys(actsEvery))
+                    .Concat(Keys(countdowns))
+                    .Distinct()
+                    .Order(StringComparer.Ordinal),
+            ];
             if (actors.Count == 0)
             {
                 continue;
@@ -438,6 +545,26 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
                 if (stations?.TryGetValue(actor, out (int X, int Y) station) == true)
                 {
                     WriteCell(writer, "station", station);
+                }
+
+                if (behaviorStates?.TryGetValue(actor, out string? behaviorState) == true)
+                {
+                    writer.WriteString("state", behaviorState);
+                }
+
+                if (spriteOverrides?.TryGetValue(actor, out string? spriteOverride) == true)
+                {
+                    writer.WriteString("sprite", spriteOverride);
+                }
+
+                if (actsEvery?.TryGetValue(actor, out int cadence) == true)
+                {
+                    writer.WriteNumber("acts_every_turns", cadence);
+                }
+
+                if (countdowns?.TryGetValue(actor, out int countdown) == true)
+                {
+                    writer.WriteNumber("turns_until_act", countdown);
                 }
 
                 writer.WriteEndObject();
@@ -676,6 +803,54 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
             else
             {
                 context.Dropped($"{path}.station", $"station must be [x, y] inside area '{area.QualifiedId}'.");
+            }
+        }
+
+        if (entry.Value.TryGetProperty("state", out JsonElement behaviorEl))
+        {
+            if (behaviorEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(behaviorEl.GetString()))
+            {
+                state.SetBehaviorState(area, actor, behaviorEl.GetString()!);
+            }
+            else
+            {
+                context.Dropped($"{path}.state", "state must be a non-empty string.");
+            }
+        }
+
+        if (entry.Value.TryGetProperty("sprite", out JsonElement spriteEl))
+        {
+            if (spriteEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(spriteEl.GetString()))
+            {
+                state.SetSpriteOverride(area, actor, spriteEl.GetString()!);
+            }
+            else
+            {
+                context.Dropped($"{path}.sprite", "sprite must be a non-empty asset ID string.");
+            }
+        }
+
+        if (entry.Value.TryGetProperty("acts_every_turns", out JsonElement cadenceEl))
+        {
+            if (cadenceEl.ValueKind == JsonValueKind.Number && cadenceEl.TryGetInt32(out int cadence) && cadence >= 1)
+            {
+                state.SetActsEvery(area, actor, cadence);
+            }
+            else
+            {
+                context.Dropped($"{path}.acts_every_turns", "acts_every_turns must be a whole number >= 1.");
+            }
+        }
+
+        if (entry.Value.TryGetProperty("turns_until_act", out JsonElement countdownEl))
+        {
+            if (countdownEl.ValueKind == JsonValueKind.Number && countdownEl.TryGetInt32(out int remaining) && remaining >= 1)
+            {
+                state.SetTurnCountdown(area, actor, remaining);
+            }
+            else
+            {
+                context.Dropped($"{path}.turns_until_act", "turns_until_act must be a whole number >= 1.");
             }
         }
     }

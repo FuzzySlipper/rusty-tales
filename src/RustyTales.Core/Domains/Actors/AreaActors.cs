@@ -33,7 +33,10 @@ public sealed record ActiveActor(
     string? RoamingPartyId = null,
     string? Faction = null,
     bool IsHostile = false,
-    bool Passable = false);
+    bool Passable = false,
+    string BehaviorState = "default",
+    int ActsEveryTurns = 1,
+    int TurnsUntilAct = 1);
 
 /// <summary>
 /// An area's NPC actors (<see cref="ActorsDomain"/>) over the runner: who is
@@ -274,8 +277,36 @@ public sealed partial class AreaActors(CampaignRunner runner)
         }
 
         (int x, int y) = Places.PositionOf(effectiveArea, id, (homeX, homeY));
+        string initialState = actor.TryGetProperty("initial_state", out JsonElement initStEl)
+            && initStEl.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(initStEl.GetString())
+                ? initStEl.GetString()!
+                : "default";
+        string behaviorState = Places.BehaviorStateOf(effectiveArea, id) ?? initialState;
+
         Field("sprite", out _, out string spritePath);
         Definition sprite = runner.Rules.Reference(homeArea, spritePath);
+        if (actor.TryGetProperty("state_sprites", out JsonElement stateSprites)
+            && stateSprites.ValueKind == JsonValueKind.Object
+            && stateSprites.TryGetProperty(behaviorState, out _)
+            && runner.Rules.References.TryGetValue((homeArea, $"{path}.state_sprites.{behaviorState}"), out Definition? stateSprite))
+        {
+            sprite = stateSprite;
+        }
+
+        if (Places.SpriteOverrideOf(effectiveArea, id) is string spriteOverrideId
+            && (runner.Rules.Find(DefinitionTypes.Asset, spriteOverrideId, out _)
+                ?? runner.Rules.OfType(DefinitionTypes.Asset).FirstOrDefault(a => string.Equals(a.Id, spriteOverrideId, StringComparison.OrdinalIgnoreCase))) is Definition overrideSprite)
+        {
+            sprite = overrideSprite;
+        }
+
+        int baseActsEvery = actor.TryGetProperty("acts_every_turns", out JsonElement aetEl) && aetEl.ValueKind == JsonValueKind.Number
+            ? Math.Max(1, aetEl.GetInt32())
+            : 1;
+        int actsEveryTurns = Places.ActsEveryOf(effectiveArea, id) ?? baseActsEvery;
+        int turnsUntilAct = Places.TurnCountdownOf(effectiveArea, id) ?? actsEveryTurns;
+
         string movement = Field("movement", out JsonElement moveEl, out _) ? moveEl.GetString()! : "still";
         int? radius = Field("radius", out JsonElement radiusEl, out _) ? radiusEl.GetInt32() : null;
         IReadOnlyList<(int X, int Y)> waypoints = Field("waypoints", out JsonElement waypointsEl, out _) ? ReadWaypoints(waypointsEl) : [];
@@ -303,7 +334,29 @@ public sealed partial class AreaActors(CampaignRunner runner)
             ? ownerEl.GetString()![8..]
             : null;
 
-        return new ActiveActor(id, actor.GetProperty("name").GetString()!, x, y, sprite, movement, evt, index, homeX, homeY, radius, waypoints, chaseRange, chaseSight, onContact, hasSchedule, awarenessRadius, onWitness, Faction: actorFaction);
+        return new ActiveActor(
+            id,
+            actor.GetProperty("name").GetString()!,
+            x,
+            y,
+            sprite,
+            movement,
+            evt,
+            index,
+            homeX,
+            homeY,
+            radius,
+            waypoints,
+            chaseRange,
+            chaseSight,
+            onContact,
+            hasSchedule,
+            awarenessRadius,
+            onWitness,
+            Faction: actorFaction,
+            BehaviorState: behaviorState,
+            ActsEveryTurns: actsEveryTurns,
+            TurnsUntilAct: turnsUntilAct);
     }
 
     private static IReadOnlyList<(int X, int Y)> ReadWaypoints(JsonElement waypointsEl)
@@ -360,6 +413,17 @@ public sealed partial class AreaActors(CampaignRunner runner)
             if (party != exceptStart)
             {
                 blocked.Add(party);
+            }
+
+            if (blockedCells is not null)
+            {
+                foreach ((int bx, int by) in blockedCells)
+                {
+                    if (bx != exceptStart.X || by != exceptStart.Y)
+                    {
+                        blocked.Add(new GridCell(bx, by));
+                    }
+                }
             }
 
             foreach (((int ox, int oy), int count) in _counts)
@@ -676,10 +740,23 @@ public sealed partial class AreaActors(CampaignRunner runner)
     /// <summary>The Manhattan distance between two cells.</summary>
     internal static int Distance(int x1, int y1, int x2, int y2) => Math.Abs(x1 - x2) + Math.Abs(y1 - y2);
 
+    private CellOccupancy BuildOccupancy(Definition area, IReadOnlyList<ActiveActor> actors)
+    {
+        (int px, int py) = area == State.Area ? (State.X, State.Y) : (-1, -1);
+        CellOccupancy occupied = new((px, py), MaxPerCell(area), runner.Board.BlockingCells(area));
+        foreach (ActiveActor actor in actors)
+        {
+            (int ax, int ay) = Places.PositionOf(area, actor.Id, (actor.HomeX, actor.HomeY));
+            occupied.Add(ax, ay);
+        }
+
+        return occupied;
+    }
+
     /// <summary>
     /// Moves the current area's actors by up to one step each (schedule transitions,
-    /// bounded wandering, waypoint patrols and party-chasing), then runs the event of
-    /// any <c>on_contact</c> actor now orthogonally beside the party.
+    /// bounded wandering, waypoint patrols, party-chasing, and <c>actor.turn</c> handlers),
+    /// then runs the event of any <c>on_contact</c> actor now orthogonally beside the party.
     /// Returns <see langword="true"/> when a contact event ran.
     /// </summary>
     internal bool Step(DiceRoller dice, List<PlayFact> facts)
@@ -699,36 +776,72 @@ public sealed partial class AreaActors(CampaignRunner runner)
         AreaMap map = runner.Grid.Map(State.Area);
         runner.Rules.AreaTilemaps.TryGetValue(State.Area, out ResolvedTilemap? tilemap);
         AreaGrid grid = new(runner, State.Area);
-        CellOccupancy occupied = new((State.X, State.Y), MaxPerCell(State.Area), runner.Board.BlockingCells(State.Area));
-        foreach (ActiveActor actor in actors)
-        {
-            occupied.Add(actor.X, actor.Y);
-        }
+        CellOccupancy occupied = BuildOccupancy(State.Area, actors);
 
         foreach (ActiveActor actor in actors)
         {
-            if (actor.HasSchedule && (actor.X, actor.Y) == (actor.HomeX, actor.HomeY))
+            if (State.Ended || runner.IsAwaitingInput())
             {
-                Places.SetStation(State.Area, actor.Id, actor.HomeX, actor.HomeY);
+                break;
             }
 
-            (int nx, int ny)? step = actor.Movement switch
+            if (actor.ActsEveryTurns > 1)
             {
-                "still" when actor.HasSchedule && (actor.X, actor.Y) != (actor.HomeX, actor.HomeY) =>
-                    StepToward(grid, (actor.X, actor.Y), [(actor.HomeX, actor.HomeY)], occupied),
-                "wander" => StepWandering(actor, map, tilemap, grid, occupied, dice),
-                "patrol" => StepPatrolling(actor, grid, occupied),
-                "chase" => StepChasing(actor, map, grid, occupied),
+                int countdown = Places.TurnCountdownOf(State.Area, actor.Id) ?? actor.ActsEveryTurns;
+                if (countdown > 1)
+                {
+                    Places.SetTurnCountdown(State.Area, actor.Id, countdown - 1);
+                    continue;
+                }
+
+                Places.SetTurnCountdown(State.Area, actor.Id, actor.ActsEveryTurns);
+            }
+
+            (int curX, int curY) = Places.PositionOf(State.Area, actor.Id, (actor.HomeX, actor.HomeY));
+            string curState = Places.BehaviorStateOf(State.Area, actor.Id) ?? actor.BehaviorState;
+            ActiveActor liveActor = actor with { X = curX, Y = curY, BehaviorState = curState };
+
+            if (liveActor.HasSchedule && (curX, curY) == (liveActor.HomeX, liveActor.HomeY))
+            {
+                Places.SetStation(State.Area, liveActor.Id, liveActor.HomeX, liveActor.HomeY);
+            }
+
+            (int partyXBefore, int partyYBefore) = (State.X, State.Y);
+            runner.RaiseActorTurn(liveActor, dice, facts);
+            if (State.Ended || runner.IsAwaitingInput())
+            {
+                break;
+            }
+
+            (int afterX, int afterY) = Places.PositionOf(State.Area, liveActor.Id, (liveActor.HomeX, liveActor.HomeY));
+            bool movedByHook = (afterX, afterY) != (curX, curY);
+            if (movedByHook || liveActor.Movement == "script" || (State.X, State.Y) != (partyXBefore, partyYBefore))
+            {
+                occupied = BuildOccupancy(State.Area, actors);
+            }
+
+            if (movedByHook || liveActor.Movement == "script")
+            {
+                continue;
+            }
+
+            (int nx, int ny)? step = liveActor.Movement switch
+            {
+                "still" when liveActor.HasSchedule && (curX, curY) != (liveActor.HomeX, liveActor.HomeY) =>
+                    StepToward(grid, (curX, curY), [(liveActor.HomeX, liveActor.HomeY)], occupied),
+                "wander" => StepWandering(liveActor, map, tilemap, grid, occupied, dice),
+                "patrol" => StepPatrolling(liveActor, grid, occupied),
+                "chase" => StepChasing(liveActor, map, grid, occupied),
                 _ => null,
             };
 
             if (step is (int targetX, int targetY) && !occupied.IsBlocked(targetX, targetY))
             {
-                occupied.Move((actor.X, actor.Y), (targetX, targetY));
-                Places.SetPosition(State.Area, actor.Id, targetX, targetY);
-                if (actor.HasSchedule && (targetX, targetY) == (actor.HomeX, actor.HomeY))
+                occupied.Move((curX, curY), (targetX, targetY));
+                Places.SetPosition(State.Area, liveActor.Id, targetX, targetY);
+                if (liveActor.HasSchedule && (targetX, targetY) == (liveActor.HomeX, liveActor.HomeY))
                 {
-                    Places.SetStation(State.Area, actor.Id, actor.HomeX, actor.HomeY);
+                    Places.SetStation(State.Area, liveActor.Id, liveActor.HomeX, liveActor.HomeY);
                 }
             }
         }
@@ -1073,5 +1186,343 @@ public sealed partial class AreaActors(CampaignRunner runner)
         }
 
         return runner.Chain.Next(evt, "$.next");
+    }
+
+    /// <summary>Returns the actor's current behavior state in <paramref name="area"/> (or empty string if not found).</summary>
+    public string BehaviorStateOf(Definition area, string actorId)
+    {
+        if (string.IsNullOrWhiteSpace(actorId))
+        {
+            return "";
+        }
+
+        ActiveActor? active = InArea(area).FirstOrDefault(a => string.Equals(a.Id, actorId, StringComparison.Ordinal));
+        return active?.BehaviorState ?? Places.BehaviorStateOf(area, actorId) ?? "";
+    }
+
+    /// <summary>
+    /// Moves a present area actor to explicit coordinates or by direction and steps, enforcing walls,
+    /// tilemap passability, party cell, actor occupancy, and blocking board objects when <paramref name="checkCollision"/> is true.
+    /// </summary>
+    internal string? MoveActor(
+        Definition area,
+        string actorId,
+        (int X, int Y)? explicitAt,
+        string? direction,
+        int steps,
+        bool checkCollision)
+    {
+        IReadOnlyList<ActiveActor> activeActors = InArea(area);
+        ActiveActor? actor = activeActors.FirstOrDefault(a => string.Equals(a.Id, actorId, StringComparison.Ordinal));
+        if (actor is null)
+        {
+            return $"actor '{actorId}' is not present in area '{area.QualifiedId}'.";
+        }
+
+        AreaMap map = runner.Grid.Map(area);
+        AreaGrid grid = new(runner, area);
+        runner.Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap);
+        CellOccupancy occupied = BuildOccupancy(area, activeActors);
+
+        bool CellPassable(int x, int y)
+        {
+            if (!map.Contains(x, y))
+            {
+                return false;
+            }
+
+            if (!checkCollision)
+            {
+                return true;
+            }
+
+            if (occupied.IsBlocked(x, y))
+            {
+                return false;
+            }
+
+            if (tilemap is not null && !runner.Grid.IsTilemapCellPassable(area, tilemap, x, y, out _))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        if (explicitAt is (int tx, int ty))
+        {
+            if (!map.Contains(tx, ty))
+            {
+                return $"destination [{tx}, {ty}] is outside area '{area.QualifiedId}'.";
+            }
+
+            if ((tx, ty) != (actor.X, actor.Y) && !CellPassable(tx, ty))
+            {
+                return $"cell [{tx}, {ty}] is blocked for actor '{actorId}'.";
+            }
+
+            Places.SetPosition(area, actorId, tx, ty);
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(direction))
+        {
+            return "move_actor needs either 'at' or 'direction'.";
+        }
+
+        string dirKey = direction.Trim().ToLowerInvariant();
+        int totalSteps = Math.Max(1, steps);
+        (int cx, int cy) = (actor.X, actor.Y);
+        bool movedAny = false;
+
+        for (int stepIndex = 0; stepIndex < totalSteps; stepIndex++)
+        {
+            (int nx, int ny)? next = null;
+            if (dirKey == "toward_party")
+            {
+                if (area != State.Area)
+                {
+                    return "cannot move toward_party when targeting a different area.";
+                }
+
+                if (CanContactParty(map, grid, cx, cy))
+                {
+                    break;
+                }
+
+                if (checkCollision)
+                {
+                    List<(int X, int Y)> besideParty = [];
+                    foreach (Facing f in Enum.GetValues<Facing>())
+                    {
+                        (int ax, int ay) = map.StepFrom(State.X, State.Y, f);
+                        if (CellPassable(ax, ay) && grid.CanCross(ax, ay, Facings.Turn(f, 2)))
+                        {
+                            besideParty.Add((ax, ay));
+                        }
+                    }
+
+                    if (besideParty.Count > 0)
+                    {
+                        next = StepToward(grid, (cx, cy), besideParty, occupied);
+                    }
+                }
+
+                if (next is null)
+                {
+                    int curDist = Distance(cx, cy, State.X, State.Y);
+                    foreach (Facing f in Enum.GetValues<Facing>())
+                    {
+                        if (checkCollision && !grid.CanCross(cx, cy, f))
+                        {
+                            continue;
+                        }
+
+                        (int ax, int ay) = map.StepFrom(cx, cy, f);
+                        if (CellPassable(ax, ay) && Distance(ax, ay, State.X, State.Y) < curDist)
+                        {
+                            next = (ax, ay);
+                            break;
+                        }
+                    }
+                }
+            }
+            else if (dirKey == "away_from_party")
+            {
+                if (area != State.Area)
+                {
+                    return "cannot move away_from_party when targeting a different area.";
+                }
+
+                int bestDist = Distance(cx, cy, State.X, State.Y);
+                foreach (Facing f in Enum.GetValues<Facing>())
+                {
+                    if (checkCollision && !grid.CanCross(cx, cy, f))
+                    {
+                        continue;
+                    }
+
+                    (int ax, int ay) = map.StepFrom(cx, cy, f);
+                    int d = Distance(ax, ay, State.X, State.Y);
+                    if (CellPassable(ax, ay) && d > bestDist)
+                    {
+                        bestDist = d;
+                        next = (ax, ay);
+                    }
+                }
+            }
+            else if (Facings.TryParse(dirKey, out Facing cardinal))
+            {
+                if (!checkCollision || grid.CanCross(cx, cy, cardinal))
+                {
+                    (int ax, int ay) = map.StepFrom(cx, cy, cardinal);
+                    if (CellPassable(ax, ay))
+                    {
+                        next = (ax, ay);
+                    }
+                }
+            }
+            else
+            {
+                return $"unknown move_actor direction '{direction}'.";
+            }
+
+            if (next is not (int stepX, int stepY))
+            {
+                break;
+            }
+
+            occupied.Move((cx, cy), (stepX, stepY));
+            (cx, cy) = (stepX, stepY);
+            movedAny = true;
+        }
+
+        if (!movedAny)
+        {
+            return $"actor '{actorId}' could not move {direction}.";
+        }
+
+        Places.SetPosition(area, actorId, cx, cy);
+        return null;
+    }
+
+    /// <summary>
+    /// Pushes the party up to <paramref name="distance"/> cells along <paramref name="direction"/>,
+    /// respecting walls, closed doors, map bounds, blocking actors, blocking board objects, and carried attachments.
+    /// </summary>
+    internal string? PushParty(Facing direction, int distance, string? failedText, DiceRoller dice, List<PlayFact> facts)
+    {
+        Definition area = State.Area;
+        AreaMap map = runner.Grid.Map(area);
+        runner.Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap);
+        int maxSteps = Math.Max(1, distance);
+        int startX = State.X;
+        int startY = State.Y;
+        int moved = 0;
+
+        for (int i = 0; i < maxSteps; i++)
+        {
+            Edge edge = AreaMap.EffectiveEdge(runner.Grid.EdgeFor(map, State.X, State.Y, direction), direction);
+            if (edge is not (Edge.Open or Edge.Illusory))
+            {
+                break;
+            }
+
+            (int nx, int ny) = map.StepFrom(State.X, State.Y, direction);
+            if (!map.Wrap && !map.Contains(nx, ny))
+            {
+                break;
+            }
+
+            if (tilemap is not null && !runner.Grid.IsTilemapCellPassable(area, tilemap, nx, ny, out _))
+            {
+                break;
+            }
+
+            if (At(area, nx, ny).Any(a => !a.Passable))
+            {
+                break;
+            }
+
+            HashSet<string> attachedIds = runner.Board.AttachedIdsIn(area);
+            if (runner.Board.BlockingAt(area, nx, ny, attachedIds) is not null)
+            {
+                break;
+            }
+
+            if (attachedIds.Count > 0 && !runner.Board.CanMovePartyWithAttachments(area, State.X, State.Y, nx, ny, direction, out _))
+            {
+                break;
+            }
+
+            (State.X, State.Y) = (nx, ny);
+            if (attachedIds.Count > 0)
+            {
+                runner.Board.MoveAttachmentsWithParty(area, nx, ny);
+            }
+
+            moved++;
+        }
+
+        if (moved == 0)
+        {
+            if (!string.IsNullOrWhiteSpace(failedText))
+            {
+                facts.Add(new TextFact(failedText));
+            }
+
+            return $"party could not be pushed {Facings.Name(direction)}.";
+        }
+
+        facts.Add(new MovedFact(State.X, State.Y, State.Facing));
+        facts.Add(new PartyPushedFact(Facings.Name(direction), startX, startY, State.X, State.Y, moved));
+        runner.Lighting.RecordExploredCells();
+        runner.Puzzles.SyncWeightedTriggers(area, dice, facts);
+        return null;
+    }
+
+    /// <summary>Updates an area actor's persisted behavior state, optional live sprite override, and/or turn cadence.</summary>
+    internal string? SetActorBehaviorState(
+        Definition area,
+        string actorId,
+        string? behaviorState,
+        string? spriteId,
+        int? actsEveryTurns,
+        List<PlayFact> facts)
+    {
+        if (!CanAppearIn(runner.Rules, area, actorId))
+        {
+            return $"actor '{actorId}' is not declared in area '{area.QualifiedId}'.";
+        }
+
+        if (behaviorState is not null)
+        {
+            if (string.IsNullOrWhiteSpace(behaviorState))
+            {
+                return "actor behavior state must be non-empty.";
+            }
+
+            Places.SetBehaviorState(area, actorId, behaviorState);
+        }
+
+        if (spriteId is not null)
+        {
+            if (string.IsNullOrWhiteSpace(spriteId))
+            {
+                Places.SetSpriteOverride(area, actorId, null);
+            }
+            else
+            {
+                Definition? asset = runner.Rules.Find(DefinitionTypes.Asset, spriteId, out _)
+                    ?? runner.Rules.OfType(DefinitionTypes.Asset).FirstOrDefault(a => string.Equals(a.Id, spriteId, StringComparison.OrdinalIgnoreCase));
+                if (asset is null)
+                {
+                    return $"unknown sprite asset '{spriteId}'.";
+                }
+
+                Places.SetSpriteOverride(area, actorId, asset.QualifiedId);
+            }
+        }
+
+        if (actsEveryTurns is int cadence)
+        {
+            if (cadence < 1)
+            {
+                return "acts_every_turns must be at least 1.";
+            }
+
+            Places.SetActsEvery(area, actorId, cadence);
+            Places.SetTurnCountdown(area, actorId, cadence);
+        }
+
+        ActiveActor? updated = InArea(area).FirstOrDefault(a => string.Equals(a.Id, actorId, StringComparison.Ordinal));
+        facts.Add(new ActorStateChangedFact(
+            actorId,
+            updated?.Name ?? actorId,
+            area.QualifiedId,
+            updated?.BehaviorState ?? behaviorState ?? "default",
+            updated?.Sprite.QualifiedId ?? spriteId,
+            updated?.ActsEveryTurns ?? actsEveryTurns));
+        return null;
     }
 }

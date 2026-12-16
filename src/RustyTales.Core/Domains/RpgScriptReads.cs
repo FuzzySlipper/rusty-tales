@@ -68,6 +68,17 @@ internal static class RpgScriptReads
             ScriptField.RecordOf("items", EquippedItem, "Equipped item copies in slot order, with tags and item_state.", list: true),
         ]);
 
+    public static ScriptRecord BoardGroupInfo { get; } = new(
+        "BoardGroupInfo",
+        "One deterministic 4-connected component of active board objects in the current area (multi-cell footprints count once).",
+        [
+            new("key", ExprType.Text, "Matched kind or tag key."),
+            new("count", ExprType.Number, "Number of distinct board objects in this group."),
+            new("ids", ExprType.Text, "Sorted object IDs in this group.", List: true),
+            ScriptField.RecordOf("cells", FormationHooks.Point, "Sorted [x, y] grid cells covered by this group.", list: true),
+            new("tags", ExprType.Text, "Sorted tags present on objects in this group.", List: true),
+        ]);
+
     public static void Register(DomainRegistration domain)
     {
         domain.ScriptRoot(new ScriptRoot(
@@ -97,11 +108,19 @@ internal static class RpgScriptReads
 
         domain.ScriptQuery(new ScriptQuery(
             "expr",
-            "Evaluates any campaign/character expression (including all registered expression functions such as carried, balance, skill_level, actor_present, owner_of, witnesses, fault_count, in_sight, has_condition). Pass optional member name for self.* stats.",
+            "Evaluates any campaign/character expression (including all registered expression functions such as carried, balance, skill_level, actor_present, owner_of, witnesses, fault_count, in_sight, has_condition, has_group, group_count, largest_group, actor_behavior_state). Pass optional member name for self.* stats.",
             [("expression", ExprType.Text), ("member", ExprType.Text)],
             new ScriptField("value", ExprType.Text, "Resulting number, boolean, or string value.", Scalar: true),
             (context, args) => QueryExpr(CampaignContext.Of(context), args),
             OptionalCount: 1));
+
+        domain.ScriptQuery(new ScriptQuery(
+            "board_groups",
+            "Returns deterministic 4-connected groups of active board objects in the current area. Pass optional filter (kind or tag; empty groups by same kind) and optional min_size (default 1).",
+            [("filter", ExprType.Text), ("min_size", ExprType.Number)],
+            ScriptField.RecordOf("groups", BoardGroupInfo, "Connected board object groups sorted by size descending then position.", list: true),
+            (context, args) => QueryBoardGroups(CampaignContext.Of(context), args),
+            OptionalCount: 2));
 
         const string itemCopyType = "{ id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[] }";
         string partyType = "{ index: number; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; spells: string[]; equipment: " + itemCopyType + "[]; pack: " + itemCopyType + "[] }[]";
@@ -153,6 +172,30 @@ internal static class RpgScriptReads
         {
             throw new Kernel.Scripts.ScriptValueException($"expr(\"{text}\") failed: {ex.Message}");
         }
+    }
+
+    private static ScriptArg QueryBoardGroups(CampaignContext campaign, IReadOnlyList<Value> args)
+    {
+        string? filter = args.Count >= 1 && !string.IsNullOrWhiteSpace(args[0].Text) ? args[0].Text : null;
+        int minSize = args.Count >= 2 ? Math.Max(1, (int)decimal.Truncate(args[1].Number)) : 1;
+        List<BoardGroup> groups = campaign.Runner.Board.ConnectedGroups(campaign.Campaign.Area, filter, minSize);
+        List<IReadOnlyList<(string Name, ScriptArg Value)>> records = [];
+        foreach (BoardGroup group in groups)
+        {
+            List<IReadOnlyList<(string Name, ScriptArg Value)>> cells = group.Cells
+                .Select(c => (IReadOnlyList<(string Name, ScriptArg Value)>)[("x", ScriptArg.Of((decimal)c.X)), ("y", ScriptArg.Of((decimal)c.Y))])
+                .ToList();
+            records.Add(
+            [
+                ("key", ScriptArg.Of(group.Key)),
+                ("count", ScriptArg.Of((decimal)group.Count)),
+                ("ids", ScriptArg.List(group.Ids)),
+                ("cells", ScriptArg.Records(cells)),
+                ("tags", ScriptArg.List(group.Tags)),
+            ]);
+        }
+
+        return ScriptArg.Records(records);
     }
 
     private static JsonNode ProjectParty(CampaignContext campaign)

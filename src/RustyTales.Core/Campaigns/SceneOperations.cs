@@ -952,6 +952,66 @@ public sealed class SceneOperations(CampaignRunner runner)
                     runner.Board.Detach(State.Area, objId, facts);
                     break;
                 }
+                case "move_actor":
+                {
+                    Definition targetArea = ResolveAreaTarget(operation, State.Area);
+                    string actorId = operation.GetProperty("actor").GetString()!;
+                    (int X, int Y)? explicitAt = operation.TryGetProperty("at", out JsonElement atEl)
+                        && atEl.ValueKind == JsonValueKind.Array
+                        && atEl.GetArrayLength() == 2
+                            ? (atEl[0].GetInt32(), atEl[1].GetInt32())
+                            : null;
+                    string? direction = operation.TryGetProperty("direction", out JsonElement dirEl) && dirEl.ValueKind == JsonValueKind.String
+                        ? dirEl.GetString()
+                        : null;
+                    int steps = operation.TryGetProperty("steps", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.Number
+                        ? Math.Max(1, stEl.GetInt32())
+                        : 1;
+                    bool checkCol = !operation.TryGetProperty("check_collision", out JsonElement ccEl) || ccEl.ValueKind != JsonValueKind.False;
+                    if (runner.Actors.MoveActor(targetArea, actorId, explicitAt, direction, steps, checkCol) is string moveActorErr)
+                    {
+                        facts.Add(new RefusedFact(moveActorErr));
+                    }
+
+                    break;
+                }
+                case "push_party":
+                {
+                    string dirText = operation.GetProperty("direction").GetString()!;
+                    Facing pushDir = ResolveRelativeFacing(dirText, State.Facing);
+                    int dist = operation.TryGetProperty("distance", out JsonElement distEl) && distEl.ValueKind == JsonValueKind.Number
+                        ? Math.Max(1, distEl.GetInt32())
+                        : 1;
+                    string? failedText = operation.TryGetProperty("failed_text", out JsonElement ftEl) && ftEl.ValueKind == JsonValueKind.String
+                        ? ftEl.GetString()
+                        : null;
+                    if (runner.Actors.PushParty(pushDir, dist, failedText, dice, facts) is string pushErr && string.IsNullOrWhiteSpace(failedText))
+                    {
+                        facts.Add(new RefusedFact(pushErr));
+                    }
+
+                    break;
+                }
+                case "set_actor_state":
+                {
+                    Definition targetArea = ResolveAreaTarget(operation, State.Area);
+                    string actorId = operation.GetProperty("actor").GetString()!;
+                    string? behaviorState = operation.TryGetProperty("state", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.String
+                        ? stEl.GetString()
+                        : null;
+                    string? spriteId = operation.TryGetProperty("sprite", out JsonElement sprEl) && sprEl.ValueKind == JsonValueKind.String
+                        ? sprEl.GetString()
+                        : null;
+                    int? actsEvery = operation.TryGetProperty("acts_every_turns", out JsonElement aetEl) && aetEl.ValueKind == JsonValueKind.Number
+                        ? aetEl.GetInt32()
+                        : null;
+                    if (runner.Actors.SetActorBehaviorState(targetArea, actorId, behaviorState, spriteId, actsEvery, facts) is string actorStateErr)
+                    {
+                        facts.Add(new RefusedFact(actorStateErr));
+                    }
+
+                    break;
+                }
                 case "set_object_state":
                 {
                     string? explicitId = operation.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String
@@ -1333,7 +1393,10 @@ public sealed class SceneOperations(CampaignRunner runner)
             ObjectHasTag: (id, tag, areaFilter) => ResolveBoardObjectHasTag(activeArea, id, tag, areaFilter),
             ObjectStateValue: (id, key, areaFilter) => ResolveBoardObjectState(activeArea, id, key, areaFilter),
             AttachedCount: () => runner.Board.AttachedIdsIn(activeArea).Count,
-            IsAttached: id => runner.Board.AttachedIdsIn(activeArea).Contains(id));
+            IsAttached: id => runner.Board.AttachedIdsIn(activeArea).Contains(id),
+            BoardGroupCount: (filter, minSize, areaFilter) => runner.Board.GroupCount(ResolveBoardArea(activeArea, areaFilter), filter, minSize),
+            BoardLargestGroup: (filter, areaFilter) => runner.Board.LargestGroup(ResolveBoardArea(activeArea, areaFilter), filter),
+            ActorBehaviorState: (actorId, areaFilter) => runner.Actors.BehaviorStateOf(ResolveBoardArea(activeArea, areaFilter), actorId));
     }
 
     private Definition ResolveAreaTarget(JsonElement operation, Definition fallback)

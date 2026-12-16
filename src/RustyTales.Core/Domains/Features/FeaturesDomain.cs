@@ -120,7 +120,9 @@ public sealed class FeaturesDomain : ITalesDomain
         domain.Fact("tiles_changed", "Tilemap cells mutated at runtime by set_tiles.");
         domain.Fact("board_object", "A grid board object was spawned, destroyed, moved, slid, attached, or detached.");
         const string boardObjectType = "{ id: string; kind: string; name: string; x: number; y: number; width: number; height: number; blocking: boolean; movable: boolean; dynamic: boolean; attached: boolean; dx: number | null; dy: number | null; sprite: string | null; tags: string[]; state: Record<string, string> }";
-        const string boardSliceType = "{ area: string; width: number; height: number; turns: number; steps: number; party: { x: number; y: number; facing: string }; objects: Array<" + boardObjectType + ">; attached: Array<" + boardObjectType + "> }";
+        const string boardGroupType = "{ key: string; count: number; ids: string[]; cells: Array<[number, number]>; tags: string[] }";
+        const string boardActorType = "{ id: string; name: string; x: number; y: number; state: string; movement: string; sprite: string; acts_every_turns: number; turns_until_act: number; passable: boolean }";
+        const string boardSliceType = "{ area: string; width: number; height: number; turns: number; steps: number; party: { x: number; y: number; facing: string }; objects: Array<" + boardObjectType + ">; attached: Array<" + boardObjectType + ">; groups: Array<" + boardGroupType + ">; actors: Array<" + boardActorType + "> }";
         domain.ProjectionSlice(new ProjectionSlice("board", context =>
         {
             CampaignContext campaign = CampaignContext.Of(context);

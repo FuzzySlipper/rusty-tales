@@ -1300,7 +1300,13 @@ public sealed class GridExploration(CampaignRunner runner)
     internal Edge EdgeFor(Definition area, AreaMap map, int x, int y, Facing facing)
     {
         Edge edge = BaseEdgeFor(area, map, x, y, facing);
-        string key = State.EdgeKey(area, new AreaEdge(x, y, facing));
+        AreaEdge canonical = new AreaEdge(x, y, facing).Canonical;
+        string key = State.EdgeKey(area, canonical);
+        if (edge == Edge.Door && TryEvaluateDoorOpenWhen(area, canonical, out bool openWhen))
+        {
+            return openWhen ? Edge.Open : Edge.Door;
+        }
+
         return edge switch
         {
             Edge.Secret when State.FoundSecrets.Contains(key) => Edge.Door,
@@ -1308,6 +1314,36 @@ public sealed class GridExploration(CampaignRunner runner)
             Edge.Door when State.OpenedDoors.Contains(key) => Edge.Open,
             _ => edge,
         };
+    }
+
+    private bool TryEvaluateDoorOpenWhen(Definition area, AreaEdge canonical, out bool open)
+    {
+        open = false;
+        if (!area.Json.TryGetProperty("doors", out JsonElement doors))
+        {
+            return false;
+        }
+
+        int index = 0;
+        foreach (JsonElement door in doors.EnumerateArray())
+        {
+            int doorIndex = index++;
+            if (!door.TryGetProperty("open_when", out _))
+            {
+                continue;
+            }
+
+            JsonElement at = door.GetProperty("at");
+            Facing doorFacing = Enum.Parse<Facing>(door.GetProperty("facing").GetString()!, ignoreCase: true);
+            AreaEdge doorEdge = new AreaEdge(at[0].GetInt32(), at[1].GetInt32(), doorFacing).Canonical;
+            if (doorEdge.Key == canonical.Key)
+            {
+                open = runner.IsTrue(area, $"$.doors[{doorIndex}].open_when");
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Looks up a named edge in <paramref name="area"/> (<c>area.edges</c> first, then <c>area.doors</c>).</summary>

@@ -54,6 +54,14 @@ public sealed record ObjectSlideResult(
     string StoppedBy,
     string? BlockerId);
 
+/// <summary>One 4-connected component of board objects in an area (multi-cell footprints count once).</summary>
+public sealed record BoardGroup(
+    string Key,
+    int Count,
+    IReadOnlyList<string> Ids,
+    IReadOnlyList<(int X, int Y)> Cells,
+    IReadOnlyList<string> Tags);
+
 /// <summary>Structured fact emitted when a grid board object is spawned, destroyed, moved, slid, attached, or detached.</summary>
 public sealed record BoardObjectFact(
     string Action,
@@ -353,6 +361,161 @@ public sealed class BoardObjects(CampaignRunner runner)
         }
 
         return cells;
+    }
+
+    /// <summary>
+    /// Computes deterministic 4-connected groups over active board objects in <paramref name="area"/>.
+    /// Multi-cell footprints count as 1 object; two objects are connected when any cell of one is
+    /// orthogonally adjacent to any cell of the other.
+    /// When <paramref name="filter"/> is non-empty, groups objects whose <c>kind</c> or <c>tags</c>
+    /// match <paramref name="filter"/>; when null/empty, partitions by exact <c>kind</c>.
+    /// </summary>
+    public List<BoardGroup> ConnectedGroups(Definition area, string? filter = null, int minSize = 1, bool excludeAttached = false)
+    {
+        List<BoardObject> all = AllInArea(area);
+        if (excludeAttached)
+        {
+            all = all.Where(o => !o.Attached).ToList();
+        }
+
+        List<BoardGroup> groups = [];
+        if (!string.IsNullOrWhiteSpace(filter))
+        {
+            string key = filter.Trim();
+            List<BoardObject> matched = all
+                .Where(o => string.Equals(o.Kind, key, StringComparison.OrdinalIgnoreCase)
+                    || o.Tags.Contains(key, StringComparer.OrdinalIgnoreCase))
+                .ToList();
+            CollectComponents(matched, key, minSize, groups);
+        }
+        else
+        {
+            foreach (IGrouping<string, BoardObject> bucket in all.GroupBy(o => o.Kind, StringComparer.Ordinal))
+            {
+                CollectComponents(bucket.ToList(), bucket.Key, minSize, groups);
+            }
+        }
+
+        groups.Sort((a, b) =>
+        {
+            int c = b.Count.CompareTo(a.Count);
+            if (c != 0) return c;
+            (int ax, int ay) = a.Cells.Count > 0 ? a.Cells[0] : (0, 0);
+            (int bx, int by) = b.Cells.Count > 0 ? b.Cells[0] : (0, 0);
+            c = ay.CompareTo(by);
+            if (c != 0) return c;
+            c = ax.CompareTo(bx);
+            if (c != 0) return c;
+            return string.CompareOrdinal(a.Ids.Count > 0 ? a.Ids[0] : "", b.Ids.Count > 0 ? b.Ids[0] : "");
+        });
+        return groups;
+    }
+
+    private static void CollectComponents(List<BoardObject> candidates, string key, int minSize, List<BoardGroup> results)
+    {
+        if (candidates.Count == 0)
+        {
+            return;
+        }
+
+        // Map every covered cell to the indices of candidate objects occupying that cell.
+        Dictionary<(int X, int Y), List<int>> cellOwners = [];
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            foreach ((int cx, int cy) in candidates[i].Cells())
+            {
+                if (!cellOwners.TryGetValue((cx, cy), out List<int>? list))
+                {
+                    list = [];
+                    cellOwners[(cx, cy)] = list;
+                }
+
+                list.Add(i);
+            }
+        }
+
+        bool[] visited = new bool[candidates.Count];
+        Queue<int> queue = new();
+        (int Dx, int Dy)[] dirs = [(0, -1), (1, 0), (0, 1), (-1, 0)];
+
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            if (visited[i])
+            {
+                continue;
+            }
+
+            visited[i] = true;
+            queue.Enqueue(i);
+            List<BoardObject> members = [];
+            while (queue.Count > 0)
+            {
+                int cur = queue.Dequeue();
+                BoardObject obj = candidates[cur];
+                members.Add(obj);
+                foreach ((int cx, int cy) in obj.Cells())
+                {
+                    foreach ((int dx, int dy) in dirs)
+                    {
+                        if (cellOwners.TryGetValue((cx + dx, cy + dy), out List<int>? neighbors))
+                        {
+                            foreach (int nb in neighbors)
+                            {
+                                if (!visited[nb])
+                                {
+                                    visited[nb] = true;
+                                    queue.Enqueue(nb);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (members.Count < minSize)
+            {
+                continue;
+            }
+
+            members.Sort((a, b) =>
+            {
+                int c = a.Y.CompareTo(b.Y);
+                if (c != 0) return c;
+                c = a.X.CompareTo(b.X);
+                return c != 0 ? c : string.CompareOrdinal(a.Id, b.Id);
+            });
+
+            List<(int X, int Y)> cells = members
+                .SelectMany(m => m.Cells())
+                .Distinct()
+                .OrderBy(p => p.Y)
+                .ThenBy(p => p.X)
+                .ToList();
+            List<string> sharedTags = members
+                .SelectMany(m => m.Tags)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(t => t, StringComparer.Ordinal)
+                .ToList();
+
+            results.Add(new BoardGroup(
+                key,
+                members.Count,
+                members.Select(m => m.Id).ToList(),
+                cells,
+                sharedTags));
+        }
+    }
+
+    public bool HasGroup(Definition area, string filter, int minSize) =>
+        ConnectedGroups(area, filter, Math.Max(1, minSize)).Count > 0;
+
+    public int GroupCount(Definition area, string filter, int minSize) =>
+        ConnectedGroups(area, filter, Math.Max(1, minSize)).Count;
+
+    public int LargestGroup(Definition area, string filter)
+    {
+        List<BoardGroup> groups = ConnectedGroups(area, filter, minSize: 1);
+        return groups.Count == 0 ? 0 : groups[0].Count;
     }
 
     /// <summary>Returns the set of IDs of objects currently attached to the party in <paramref name="area"/>.</summary>
@@ -1050,6 +1213,37 @@ public sealed class BoardObjects(CampaignRunner runner)
             }
         }
 
+        JsonArray groupsArray = [];
+        foreach (BoardGroup group in ConnectedGroups(area, filter: null, minSize: 2))
+        {
+            groupsArray.Add(new JsonObject
+            {
+                ["key"] = group.Key,
+                ["count"] = group.Count,
+                ["ids"] = new JsonArray(group.Ids.Select(id => (JsonNode)id).ToArray()),
+                ["cells"] = new JsonArray(group.Cells.Select(c => (JsonNode)new JsonArray(c.X, c.Y)).ToArray()),
+                ["tags"] = new JsonArray(group.Tags.Select(t => (JsonNode)t).ToArray()),
+            });
+        }
+
+        JsonArray actorsArray = [];
+        foreach (ActiveActor actor in runner.Actors.InArea(area))
+        {
+            actorsArray.Add(new JsonObject
+            {
+                ["id"] = actor.Id,
+                ["name"] = actor.Name,
+                ["x"] = actor.X,
+                ["y"] = actor.Y,
+                ["state"] = actor.BehaviorState,
+                ["movement"] = actor.Movement,
+                ["sprite"] = actor.Sprite.QualifiedId,
+                ["acts_every_turns"] = actor.ActsEveryTurns,
+                ["turns_until_act"] = actor.TurnsUntilAct,
+                ["passable"] = actor.Passable,
+            });
+        }
+
         return new JsonObject
         {
             ["area"] = area.QualifiedId,
@@ -1065,6 +1259,8 @@ public sealed class BoardObjects(CampaignRunner runner)
             },
             ["objects"] = objArray,
             ["attached"] = attachedArray,
+            ["groups"] = groupsArray,
+            ["actors"] = actorsArray,
         };
     }
 

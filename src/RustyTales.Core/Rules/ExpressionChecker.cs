@@ -761,6 +761,96 @@ internal sealed class ExpressionChecker(
             return ExprType.Boolean;
         }
 
+        if (function.Name == "has_group")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException("has_group() reads board groups, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count is not (2 or 3))
+            {
+                throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            Expect(Check(call.Arguments[0]), ExprType.Text, call.Arguments[0].Column, "has_group()");
+            Expect(Check(call.Arguments[1]), ExprType.Number, call.Arguments[1].Column, "has_group()");
+            if (call.Arguments.Count == 3)
+            {
+                Expect(Check(call.Arguments[2]), ExprType.Text, call.Arguments[2].Column, "has_group()");
+            }
+
+            return ExprType.Boolean;
+        }
+
+        if (function.Name == "group_count")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException("group_count() reads board groups, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count is < 1 or > 3)
+            {
+                throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            Expect(Check(call.Arguments[0]), ExprType.Text, call.Arguments[0].Column, "group_count()");
+            if (call.Arguments.Count >= 2)
+            {
+                Expect(Check(call.Arguments[1]), ExprType.Number, call.Arguments[1].Column, "group_count()");
+            }
+
+            if (call.Arguments.Count == 3)
+            {
+                Expect(Check(call.Arguments[2]), ExprType.Text, call.Arguments[2].Column, "group_count()");
+            }
+
+            return ExprType.Number;
+        }
+
+        if (function.Name == "largest_group")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException("largest_group() reads board groups, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count is not (1 or 2))
+            {
+                throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            Expect(Check(call.Arguments[0]), ExprType.Text, call.Arguments[0].Column, "largest_group()");
+            if (call.Arguments.Count == 2)
+            {
+                Expect(Check(call.Arguments[1]), ExprType.Text, call.Arguments[1].Column, "largest_group()");
+            }
+
+            return ExprType.Number;
+        }
+
+        if (function.Name == "actor_behavior_state")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException("actor_behavior_state() reads actor state, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count is not (1 or 2))
+            {
+                throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            Expect(Check(call.Arguments[0]), ExprType.Text, call.Arguments[0].Column, "actor_behavior_state()");
+            if (call.Arguments.Count == 2)
+            {
+                Expect(Check(call.Arguments[1]), ExprType.Text, call.Arguments[1].Column, "actor_behavior_state()");
+            }
+
+            return ExprType.Text;
+        }
+
         if (function.Name is "tile_at_dir" or "tile_name_at_dir")
         {
             if (!roots.HasFlag(Roots.Campaign))
