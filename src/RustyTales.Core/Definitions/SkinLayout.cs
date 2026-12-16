@@ -77,6 +77,27 @@ public static class SkinLayout
         return "left";
     }
 
+    /// <summary>Resolves an optional boolean visibility flag on <c>skin.layout</c> (defaults to <paramref name="fallback"/>).</summary>
+    public static bool ResolveLayoutBool(Definition? skin, string field, bool fallback = true)
+    {
+        if (skin is not null
+            && skin.Json.TryGetProperty("layout", out System.Text.Json.JsonElement layout)
+            && layout.ValueKind == System.Text.Json.JsonValueKind.Object
+            && layout.TryGetProperty(field, out System.Text.Json.JsonElement flagEl)
+            && (flagEl.ValueKind == System.Text.Json.JsonValueKind.True || flagEl.ValueKind == System.Text.Json.JsonValueKind.False))
+        {
+            return flagEl.GetBoolean();
+        }
+
+        return fallback;
+    }
+
+    public static bool ResolveShowControls(Definition? skin) => ResolveLayoutBool(skin, "show_controls", fallback: true);
+
+    public static bool ResolveShowHotbar(Definition? skin) => ResolveLayoutBool(skin, "show_hotbar", fallback: true);
+
+    public static bool ResolveShowPortraits(Definition? skin) => ResolveLayoutBool(skin, "show_portraits", fallback: true);
+
     public static IReadOnlyList<SkinLayoutPart> Parts { get; } =
     [
         new("log_share", "Log share", 0.15, 0.7, 0.36, "How much of the main column the text log under the view takes"),
@@ -86,6 +107,7 @@ public static class SkinLayout
         new("log_text_scale", "Log text scale", 0.6, 1.5, 1, "How large journal/log prose is relative to panel text"),
         new("control_scale", "Controls scale", 0.6, 2.5, 1, "How large the movement pad and command buttons are"),
         new("portrait_scale", "Portrait size", 0.5, 2.5, 1, "How large portrait cards are"),
+        new("map_scale", "Minimap scale", 0.7, 2.2, 1.0, "Scale multiplier for the widescreen minimap width and max-height"),
         new("ultrawide_from", "Ultrawide from", 1.5, 4, 2.1, "The window aspect ratio (width / height) from which portraits get their own column"),
         new("tall_below", "Tall below", 0.5, 1.5, 1.1, "The window aspect ratio below which the panels stack in one column"),
     ];

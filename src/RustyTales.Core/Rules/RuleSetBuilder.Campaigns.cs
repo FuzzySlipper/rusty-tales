@@ -2673,6 +2673,15 @@ public sealed partial class RuleSetBuilder
 
     private void CheckAreaExits(Definition area)
     {
+        foreach (string linkName in (string[])["parent", "level_up", "level_down"])
+        {
+            if (area.Json.TryGetProperty(linkName, out JsonElement link)
+                && link.TryGetProperty("entry", out JsonElement linkEntry))
+            {
+                CheckEntry(area, $"$.{linkName}.area", linkEntry.GetString()!, $"$.{linkName}.entry");
+            }
+        }
+
         if (!area.Json.TryGetProperty("exits", out JsonElement exits))
         {
             return;
@@ -2992,6 +3001,7 @@ public sealed partial class RuleSetBuilder
         bool locateStranded = field.TryGetProperty("locate_stranded", out JsonElement locateStrandedValue) && locateStrandedValue.GetBoolean();
         bool returnToStart = field.TryGetProperty("return_to_start", out JsonElement returnValue) && returnValue.GetBoolean();
         bool hasText = field.TryGetProperty("text", out JsonElement textValue) && !string.IsNullOrWhiteSpace(textValue.GetString());
+        bool hasEvent = field.TryGetProperty("event", out _);
         bool hasDuration = field.TryGetProperty("duration_days", out _);
         bool hasDurationSteps = field.TryGetProperty("duration_steps", out _);
 
@@ -3000,14 +3010,14 @@ public sealed partial class RuleSetBuilder
             Error(definition, "spell.field", "$.field.operations", "field.operations must contain at least one operation, or omit operations for utility spells.");
         }
 
-        if (!hasOperations && !locate && !locateStranded && !returnToStart && !hasText)
+        if (!hasOperations && !locate && !locateStranded && !returnToStart && !hasText && !hasEvent)
         {
-            Error(definition, "spell.field", "$.field", "A field spell needs at least one effect: operations, locate, locate_stranded, return_to_start, or text.");
+            Error(definition, "spell.field", "$.field", "A field spell needs at least one effect: operations, event, locate, locate_stranded, return_to_start, or text.");
         }
 
-        if (target == "none" && hasOperations && !AllOperationsAreWorldScoped(operations))
+        if (target is "none" or "direction" or "argument" && hasOperations && !AllOperationsAreWorldScoped(operations))
         {
-            Error(definition, "spell.field", "$.field.target", "Field spell operations that act on a creature need a target of \"self\", \"ally\" or \"party\", not \"none\".");
+            Error(definition, "spell.field", "$.field.target", $"Field spell operations that act on a creature need a target of \"self\", \"ally\" or \"party\", not \"{target}\".");
         }
 
         bool hasCondition = hasOperations && CheckNonCombatOperations(definition, "spell.field", "$.field.operations", operations, "field spells");
@@ -3034,7 +3044,7 @@ public sealed partial class RuleSetBuilder
             string? op = operation.TryGetProperty("op", out JsonElement opEl) ? opEl.GetString() : null;
             if (op is "advance_time" or "journal_entry" or "set_lighting"
                 or "set_lock" or "detect_trap" or "set_trap" or "disarm_trap"
-                or "set_object_state" or "move_object" or "set_object_visibility" or "set_tile"
+                or "set_object_state" or "move_object" or "set_object_visibility" or "set_tile" or "move_party" or "teleport_party"
                 or "transfer_item" or "copy_item" or "enchant_item"
                 or "grant_vision" or "reveal_area")
             {

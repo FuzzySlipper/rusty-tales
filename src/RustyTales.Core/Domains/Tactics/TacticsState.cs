@@ -143,6 +143,9 @@ public sealed class ActorState
     /// <summary>When the actor may start any action, from an action's actor_cooldown_ms.</summary>
     public long ReadyMs { get; set; }
 
+    /// <summary>Game-clock millisecond when this actor last took damage (transient UI telemetry for hit-recoil pulses).</summary>
+    public long? LastHitMs { get; set; }
+
     /// <summary>Whether there is nothing to save: no action and no cooldown (the action clock step drops cooldowns once they pass).</summary>
     public bool IsIdle => Action is null && ReadyMs == 0 && Cooldowns.Count == 0;
 }

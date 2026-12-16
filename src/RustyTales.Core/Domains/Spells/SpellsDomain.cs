@@ -97,7 +97,7 @@ public sealed class SpellsDomain : ITalesDomain
             payload = default;
             IReadOnlyList<Characters.Character> party = CampaignContext.Of(context).Campaign.Party;
             if (words.Skip(1).Any(word => Aims.Contains(word, StringComparer.OrdinalIgnoreCase))
-                || words.Count is not (3 or 4)
+                || words.Count < 3
                 || !CampaignRunner.TryResolveMemberToken(party, words[1], out int member))
             {
                 return false;
@@ -109,8 +109,9 @@ public sealed class SpellsDomain : ITalesDomain
                 return true;
             }
 
-            int? target = CampaignRunner.TryResolveMemberToken(party, words[3], out int resolved) ? resolved : null;
-            payload = (member, words[2], target, words[3]);
+            string targetToken = words.Count == 4 ? words[3] : string.Join(' ', words.Skip(3));
+            int? target = words.Count == 4 && CampaignRunner.TryResolveMemberToken(party, words[3], out int resolved) ? resolved : null;
+            payload = (member, words[2], target, targetToken);
             return true;
         }
 

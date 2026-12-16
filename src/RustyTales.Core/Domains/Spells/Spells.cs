@@ -179,6 +179,41 @@ public sealed class Spells(CampaignRunner runner)
 
                 break;
             }
+            case "direction":
+            {
+                string raw = string.IsNullOrWhiteSpace(targetToken) ? "facing" : targetToken.Trim();
+                string[] parts = raw.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                string dirWord = parts[0].ToLowerInvariant();
+                string? extraArg = parts.Length > 1 ? parts[1] : null;
+                Facing? resolvedDir = dirWord switch
+                {
+                    "n" or "north" => Facing.North,
+                    "e" or "east" => Facing.East,
+                    "s" or "south" => Facing.South,
+                    "w" or "west" => Facing.West,
+                    "facing" or "forward" or "ahead" => State.Facing,
+                    "back" or "behind" => Facings.Turn(State.Facing, 2),
+                    "left" => Facings.Turn(State.Facing, -1),
+                    "right" => Facings.Turn(State.Facing, 1),
+                    _ => null,
+                };
+                if (resolvedDir is not Facing dir)
+                {
+                    facts.Add(new RefusedFact($"{spell.Name} needs a direction (north, east, south, west, facing, back, left, or right), not '{parts[0]}'."));
+                    return;
+                }
+
+                worldTarget = new WorldSpellTarget(WorldTargetKind.Direction, Facings.Name(dir), Key: extraArg, DoorDirection: dir);
+                recordedTargetName = extraArg is not null ? $"{Facings.Name(dir)} ({extraArg})" : Facings.Name(dir);
+                break;
+            }
+            case "argument":
+            {
+                string arg = targetToken?.Trim() ?? string.Empty;
+                worldTarget = new WorldSpellTarget(WorldTargetKind.Argument, arg, Key: arg.Length > 0 ? arg : null);
+                recordedTargetName = arg.Length > 0 ? arg : null;
+                break;
+            }
             case "object":
             case "door":
             case "actor":
@@ -326,6 +361,12 @@ public sealed class Spells(CampaignRunner runner)
         }
 
         runner.ApplyFieldUtilities(field, dice, facts);
+
+        if (field.TryGetProperty("event", out _))
+        {
+            Definition chained = Rules.Reference(spell, "$.field.event");
+            runner.Chain.Run(chained, dice, facts);
+        }
     }
 
     /// <summary>

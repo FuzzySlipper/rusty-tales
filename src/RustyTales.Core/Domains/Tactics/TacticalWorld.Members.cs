@@ -347,6 +347,11 @@ internal sealed partial class TacticalWorld
 
     private void HandleMemberDamaged(TacticalBody struck, BodyPlacement placement, Actor hitActor, Actor? by, decimal damageDealt)
     {
+        if (damageDealt > 0)
+        {
+            StateOf(hitActor).LastHitMs = NowMs;
+        }
+
         string monster = hitActor.Member is null ? placement.Members.First(entry => entry.Id == hitActor.Id).Monster.QualifiedId : "";
         _context.Raise(TacticsHooks.MemberDamaged, new MemberDamagedRaised(Area.QualifiedId, struck.Id, hitActor.Id, hitActor.Member is not null, monster, by?.Body.Id ?? "", by?.Id ?? "", damageDealt, NowMs));
 

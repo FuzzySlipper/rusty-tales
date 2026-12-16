@@ -661,6 +661,7 @@ internal static partial class SessionProjection
                 projection[slice.Key] = slice.Project(slices);
             }
             EnrichPanelIcons(runner.Rules, projection, imageUrl);
+            EnrichFormationProjection(runner, session.Rules!, state, projection, imageUrl);
             projection["strandedHere"] = new JsonArray(runner.Tavern.StrandedHere().Select((entry, idx) => (JsonNode)new JsonObject
             {
                 ["number"] = idx + 1,
@@ -1825,6 +1826,9 @@ internal static partial class SessionProjection
             ["layoutPreset"] = SkinLayout.ResolvePreset(skin),
             ["rightStack"] = SkinLayout.ResolveRightStack(skin),
             ["rightMapSide"] = SkinLayout.ResolveRightMapSide(skin),
+            ["showControls"] = SkinLayout.ResolveShowControls(skin),
+            ["showHotbar"] = SkinLayout.ResolveShowHotbar(skin),
+            ["showPortraits"] = SkinLayout.ResolveShowPortraits(skin),
             ["hasSounds"] = skin.Json.TryGetProperty("sounds", out _),
         };
     }
@@ -2169,9 +2173,22 @@ internal static partial class SessionProjection
                 }
             }
 
+            if (obj["backdrop"] is JsonValue backdropVal && backdropVal.TryGetValue(out string? backdropStr) && !string.IsNullOrWhiteSpace(backdropStr))
+            {
+                string qualified = backdropStr.Contains(':', StringComparison.Ordinal) || string.IsNullOrEmpty(panelModule)
+                    ? backdropStr
+                    : $"{panelModule}:{backdropStr}";
+                if (rules.Find(DefinitionTypes.Asset, qualified, out _) is Definition asset
+                    && Media.Problem("picture", asset) is null
+                    && Picture(rules, asset, imageUrl) is JsonObject pic)
+                {
+                    obj["backdropPicture"] = pic;
+                }
+            }
+
             foreach (KeyValuePair<string, JsonNode?> kv in obj.ToList())
             {
-                if (kv.Key != "iconPicture")
+                if (kv.Key is not ("iconPicture" or "backdropPicture"))
                 {
                     ResolvePanelActionIcons(rules, kv.Value, panelModule, imageUrl, ref hasDynamicIcon);
                 }
@@ -2210,6 +2227,71 @@ internal static partial class SessionProjection
             foreach (JsonNode? item in arr)
             {
                 CollectScriptIconPictures(rules, item, iconMap, imageUrl);
+            }
+        }
+    }
+
+    private static void EnrichFormationProjection(
+        CampaignRunner runner,
+        RuleSet rules,
+        CampaignState state,
+        JsonObject projection,
+        Func<Definition, string?> imageUrl)
+    {
+        if (projection["formation"] is not JsonObject formation
+            || formation["positions"] is not JsonArray positions)
+        {
+            return;
+        }
+
+        string? askSpeaker = runner.Asking.AskPrompt()?.Speaker;
+        foreach (JsonNode? entry in positions)
+        {
+            if (entry is not JsonObject posObj)
+            {
+                continue;
+            }
+
+            string? memberName = posObj["member"] is JsonValue mv && mv.TryGetValue(out string? s) ? s : null;
+            if (string.IsNullOrEmpty(memberName))
+            {
+                posObj["portrait"] = null;
+                continue;
+            }
+
+            Character? character = state.Party.FirstOrDefault(m => string.Equals(m.Name, memberName, StringComparison.Ordinal));
+            if (character is null)
+            {
+                posObj["portrait"] = null;
+                continue;
+            }
+
+            bool speaking = askSpeaker is not null
+                && string.Equals(askSpeaker, character.Name, StringComparison.OrdinalIgnoreCase);
+            bool acting = posObj["action"] is JsonObject;
+            ResolvedPortrait? resolved = PortraitResolver.Resolve(rules, character, speaking: speaking, acting: acting);
+            Definition? activePortrait = resolved?.Asset ?? character.Portrait;
+            posObj["portrait"] = activePortrait is Definition portrait ? Picture(rules, portrait, imageUrl) : null;
+            if (resolved is not null)
+            {
+                posObj["portrait_state"] = resolved.State;
+            }
+
+            if (posObj["conditions"] is JsonArray conds)
+            {
+                foreach (JsonNode? condNode in conds)
+                {
+                    if (condNode is JsonObject condObj
+                        && condObj["icon"] is JsonValue iconVal
+                        && iconVal.TryGetValue(out string? iconId)
+                        && !string.IsNullOrWhiteSpace(iconId)
+                        && rules.Find(DefinitionTypes.Asset, iconId, out _) is Definition iconAsset
+                        && Media.Problem("picture", iconAsset) is null
+                        && Picture(rules, iconAsset, imageUrl) is JsonObject iconPic)
+                    {
+                        condObj["iconPicture"] = iconPic;
+                    }
+                }
             }
         }
     }

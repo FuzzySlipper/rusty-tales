@@ -595,14 +595,217 @@ public sealed class SceneOperations(CampaignRunner runner)
                     string? direction = operation.TryGetProperty("direction", out JsonElement dirEl) && dirEl.ValueKind == JsonValueKind.String
                         ? dirEl.GetString()
                         : null;
+                    if (string.Equals(direction, "target", StringComparison.OrdinalIgnoreCase))
+                    {
+                        direction = worldTarget?.DoorDirection is Facing targetFacing
+                            ? Facings.Name(targetFacing)
+                            : "facing";
+                    }
+
                     int distance = operation.TryGetProperty("distance", out JsonElement distEl) && distEl.TryGetInt32(out int dv)
                         ? Math.Max(0, dv)
                         : string.Equals(direction, "here", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
                     string? tileToken = operation.TryGetProperty("tile", out JsonElement tileEl) && tileEl.ValueKind == JsonValueKind.String
                         ? tileEl.GetString()
                         : null;
+                    if (string.Equals(tileToken, "target", StringComparison.OrdinalIgnoreCase))
+                    {
+                        tileToken = !string.IsNullOrWhiteSpace(worldTarget?.Key)
+                            ? worldTarget.Key
+                            : operation.TryGetProperty("default_tile", out JsonElement defTileEl) && defTileEl.ValueKind == JsonValueKind.String
+                                ? defTileEl.GetString()
+                                : null;
+                    }
+
                     bool clear = operation.TryGetProperty("clear", out JsonElement clearEl) && clearEl.ValueKind == JsonValueKind.True;
                     runner.Puzzles.ApplyTileRewrite(targetArea, atX, atY, direction, distance, tileToken, clear);
+                    break;
+                }
+                case "move_party":
+                {
+                    string dirToken = operation.TryGetProperty("direction", out JsonElement mpDirEl) && mpDirEl.ValueKind == JsonValueKind.String
+                        ? mpDirEl.GetString()!
+                        : "facing";
+                    Facing moveFacing = dirToken.ToLowerInvariant() switch
+                    {
+                        "north" => Facing.North,
+                        "east" => Facing.East,
+                        "south" => Facing.South,
+                        "west" => Facing.West,
+                        "back" => Facings.Turn(State.Facing, 2),
+                        "left" => Facings.Turn(State.Facing, -1),
+                        "right" => Facings.Turn(State.Facing, 1),
+                        "target" => worldTarget?.DoorDirection ?? State.Facing,
+                        _ => State.Facing,
+                    };
+                    int distance = operation.TryGetProperty("distance", out _)
+                        ? Math.Max(0, (int)decimal.Truncate(CampaignRunner.Located(owner, $"{path}.distance", () => evaluator.Evaluate(
+                            Rules.Expression(owner, $"{path}.distance"), CurrentScope()).Number)))
+                        : 1;
+                    bool requirePassable = !operation.TryGetProperty("require_passable", out JsonElement rpEl) || rpEl.GetBoolean();
+                    bool stepBack = !operation.TryGetProperty("step_back", out JsonElement sbEl) || sbEl.GetBoolean();
+                    string? failedText = operation.TryGetProperty("failed_text", out JsonElement ftEl) && ftEl.ValueKind == JsonValueKind.String
+                        ? ftEl.GetString()
+                        : null;
+
+                    (int dx, int dy) = Facings.Step(moveFacing);
+                    AreaMap map = runner.Grid.Map(State.Area);
+                    bool wraps = State.Area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
+                    Rules.AreaTilemaps.TryGetValue(State.Area, out ResolvedTilemap? tilemap);
+                    int minDist = stepBack ? 1 : distance;
+                    (int X, int Y)? chosen = null;
+                    for (int step = distance; step >= minDist && step >= 0; step--)
+                    {
+                        int tx = State.X + (dx * step);
+                        int ty = State.Y + (dy * step);
+                        if (wraps)
+                        {
+                            tx = ((tx % map.Width) + map.Width) % map.Width;
+                            ty = ((ty % map.Height) + map.Height) % map.Height;
+                        }
+                        else if (!map.Contains(tx, ty))
+                        {
+                            continue;
+                        }
+
+                        bool passable = true;
+                        if (requirePassable)
+                        {
+                            if (tilemap is not null)
+                            {
+                                passable = runner.Grid.IsTilemapCellPassableForFoot(State.Area, tilemap, tx, ty, out _);
+                            }
+                            else
+                            {
+                                // On edge-wall grids, a cell is reachable if at least one of its edges isn't a solid wall.
+                                passable = Enum.GetValues<Facing>().Any(f => map.EdgeOf(tx, ty, f) != Edge.Wall);
+                            }
+                        }
+
+                        if (passable)
+                        {
+                            chosen = (tx, ty);
+                            break;
+                        }
+                    }
+
+                    if (chosen is not (int destX, int destY))
+                    {
+                        facts.Add(failedText is not null ? new TextFact(failedText) : new RefusedFact("The path is blocked; the spell fails to find a destination."));
+                        break;
+                    }
+
+                    State.X = destX;
+                    State.Y = destY;
+                    State.Facing = moveFacing;
+                    facts.Add(new ArrivedFact(State.Area.Name, State.X, State.Y, State.Facing));
+                    runner.SyncTactics(dice, facts);
+                    break;
+                }
+                case "teleport_party":
+                {
+                    string? failedText = operation.TryGetProperty("failed_text", out JsonElement ftEl) && ftEl.ValueKind == JsonValueKind.String
+                        ? ftEl.GetString()
+                        : null;
+                    if (operation.TryGetProperty("destination", out JsonElement destEl) && destEl.ValueKind == JsonValueKind.String)
+                    {
+                        string destKind = destEl.GetString()!;
+                        if (destKind == "start")
+                        {
+                            Definition startArea = Rules.Reference(State.Campaign, "$.start.area");
+                            string startEntry = State.Campaign.Json.GetProperty("start").GetProperty("entry").GetString()!;
+                            runner.MovePartyToArea(startArea, startEntry, dice, facts);
+                            break;
+                        }
+
+                        string linkProp = destKind switch
+                        {
+                            "parent" => "parent",
+                            "up" => "level_up",
+                            "down" => "level_down",
+                            _ => string.Empty,
+                        };
+                        if (linkProp.Length == 0 || !State.Area.Json.TryGetProperty(linkProp, out JsonElement linkEl))
+                        {
+                            facts.Add(failedText is not null ? new TextFact(failedText) : new RefusedFact($"There is no {destKind} destination from {State.Area.Name}."));
+                            break;
+                        }
+
+                        Definition linkedArea = Rules.Reference(State.Area, $"$.{linkProp}.area");
+                        string linkedEntry = linkEl.GetProperty("entry").GetString()!;
+                        runner.MovePartyToArea(linkedArea, linkedEntry, dice, facts);
+                        break;
+                    }
+
+                    Definition targetArea = State.Area;
+                    string? areaToken = operation.TryGetProperty("area_expr", out _)
+                        ? CampaignRunner.Located(owner, $"{path}.area_expr", () => evaluator.Evaluate(
+                            Rules.Expression(owner, $"{path}.area_expr"), CurrentScope()).Text)
+                        : operation.TryGetProperty("area", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String
+                            ? aEl.GetString()
+                            : null;
+                    if (!string.IsNullOrWhiteSpace(areaToken))
+                    {
+                        Definition? resolved = Rules.Find(DefinitionTypes.Area, areaToken, out _);
+                        resolved ??= Rules.Find(DefinitionTypes.Area, $"{State.Campaign.Module}:{areaToken}", out _);
+                        resolved ??= Rules.Find(DefinitionTypes.Area, $"{owner.Module}:{areaToken}", out _);
+                        if (resolved is null)
+                        {
+                            facts.Add(failedText is not null ? new TextFact(failedText) : new RefusedFact($"Unknown destination area '{areaToken}'."));
+                            break;
+                        }
+
+                        targetArea = resolved;
+                    }
+
+                    string? entryName = operation.TryGetProperty("entry_expr", out _)
+                        ? CampaignRunner.Located(owner, $"{path}.entry_expr", () => evaluator.Evaluate(
+                            Rules.Expression(owner, $"{path}.entry_expr"), CurrentScope()).Text)
+                        : operation.TryGetProperty("entry", out JsonElement eEl) && eEl.ValueKind == JsonValueKind.String
+                            ? eEl.GetString()
+                            : null;
+                    if (string.Equals(entryName, "target", StringComparison.OrdinalIgnoreCase))
+                    {
+                        entryName = worldTarget?.Key;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(entryName))
+                    {
+                        if (!targetArea.Json.TryGetProperty("entries", out JsonElement entriesEl) || !entriesEl.TryGetProperty(entryName, out _))
+                        {
+                            facts.Add(failedText is not null ? new TextFact(failedText) : new RefusedFact($"Area '{targetArea.Name}' has no entry '{entryName}'."));
+                            break;
+                        }
+
+                        runner.MovePartyToArea(targetArea, entryName, dice, facts);
+                        if (operation.TryGetProperty("facing", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String
+                            && Facings.TryParse(fEl.GetString()!, out Facing parsedFacing))
+                        {
+                            State.Facing = parsedFacing;
+                        }
+
+                        break;
+                    }
+
+                    if (operation.TryGetProperty("at", out JsonElement tpAtEl) && tpAtEl.ValueKind == JsonValueKind.Array && tpAtEl.GetArrayLength() >= 2)
+                    {
+                        int tx = tpAtEl[0].GetInt32();
+                        int ty = tpAtEl[1].GetInt32();
+                        State.Area = targetArea;
+                        State.X = tx;
+                        State.Y = ty;
+                        if (operation.TryGetProperty("facing", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String
+                            && Facings.TryParse(fEl.GetString()!, out Facing parsedFacing))
+                        {
+                            State.Facing = parsedFacing;
+                        }
+
+                        facts.Add(new ArrivedFact(targetArea.Name, State.X, State.Y, State.Facing));
+                        runner.SyncTactics(dice, facts);
+                        break;
+                    }
+
+                    facts.Add(failedText is not null ? new TextFact(failedText) : new RefusedFact("Teleport destination is missing an entry, destination link, or coordinates."));
                     break;
                 }
                 case "set_lighting":

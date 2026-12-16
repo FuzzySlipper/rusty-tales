@@ -892,3 +892,123 @@ test('#11779 Continuous-3D radar minimap renders party arrow, landmarks, actors,
 
   ui.dispose();
 });
+
+test('#11787 & #11788 Widescreen HUD toggles (showControls, showHotbar, showPortraits, map_scale) and center_hud dock', async () => {
+  const { root } = createDomShim();
+  const { mountProductUi } = await import('../../src/ui/main.js');
+  let publish;
+  const ui = mountProductUi(root, {
+    intents: { claim: () => {} },
+    projection: { subscribe: (fn) => { publish = fn; return () => {}; } },
+    ui: { setCursorMode: () => {}, setScale: () => {} },
+  });
+
+  const baseView = {
+    screen: 'play',
+    seed: 11,
+    campaignName: 'Rifles',
+    layout: {
+      log_share: 0.25,
+      dock_share: 0.35,
+      side_width: 0.25,
+      text_scale: 1,
+      control_scale: 1,
+      portrait_scale: 1,
+      map_scale: 1.75,
+      ultrawide_from: 2.0,
+      tall_below: 0.85,
+    },
+    skin: {
+      layoutPreset: 'widescreen_bar',
+      showControls: false,
+      showHotbar: false,
+      showPortraits: false,
+      minimapShape: 'circle',
+      rightStack: 'status_top',
+      rightMapSide: 'right',
+    },
+    position: { name: 'Darkspire', x: 3, y: 4, facing: 'north' },
+    hotbar: { activeMember: 1, slots: [{ slot: 1, kind: 'action', id: 'shoot', label: 'Shoot' }] },
+    formation: {
+      formation: 'rifles:ring',
+      name: 'Ring',
+      positions: [
+        { at: [0, -1], label: 'front', member: 'Voss', member_index: 1, alive: true, hp: 12, hp_max: 20, hp_fraction: 0.6, portrait_state: 'hurt', portrait: { url: '/img/voss.png', width: 48, height: 48 } },
+      ],
+    },
+    panels: [
+      {
+        id: 'rifles:company',
+        module: 'rifles',
+        title: 'Company',
+        source: 'formation',
+        placement: 'hud',
+        dock: 'center_hud',
+        body: [
+          {
+            kind: 'grid',
+            cells: 'positions',
+            row: 'at.1',
+            col: 'at.0',
+            label: '{member}',
+            picture: 'portrait',
+            meter: 'hp_fraction',
+            tone: '{portrait_state}',
+            backdrop: 'rifles:ring_bg',
+            backdropPicture: { url: '/img/ring.png', width: 128, height: 128 },
+            compact: true,
+          },
+        ],
+      },
+      {
+        id: 'rifles:orders',
+        module: 'rifles',
+        title: 'Orders',
+        source: 'formation',
+        placement: 'hud',
+        dock: 'bottom_hotbar',
+        body: [{ kind: 'actions', actions: [{ label: 'Volley', command: 'act volley', key: 'V' }] }],
+      },
+    ],
+    party: [{ name: 'Voss', tracks: [{ id: 'hp', name: 'HP', current: 12, max: 20, vital: true }] }],
+  };
+
+  publish({ value: baseView });
+
+  const panelRoot = root.querySelector('[data-tales-panel]');
+  const frame = root.querySelector('.gb-frame');
+  const controlsEl = root.querySelector('.gb-controls');
+  const portraitsEl = root.querySelector('.gb-portraits');
+  const hotbarEl = root.querySelector('.gb-hotbar');
+  const centerHudEl = root.querySelector('.gb-center-hud');
+  const centerSlotEl = root.querySelector('.gb-center-hud-panel-slot');
+  const bottomHotbarDock = root.querySelector('.gb-bottom-hotbar-dock');
+
+  // #11787: map_scale CSS var, controls hidden, built-in hotbar hidden while bottom_hotbar module panel stays visible.
+  assert.equal(panelRoot.style.getPropertyValue('--gb-map-scale'), '1.75');
+  assert.equal(frame.dataset.showControls, 'false');
+  assert.equal(frame.dataset.showHotbar, 'false');
+  assert.equal(controlsEl.hidden, true);
+  assert.equal(hotbarEl.hidden, true);
+  assert.equal(bottomHotbarDock.hidden, false, 'bottom_hotbar module panel remains visible when built-in hotbar is suppressed');
+
+  // #11788: showPortraits: false hides built-in portraits, keeps centerHud visible with center_hud panel mounted inside centerSlotEl.
+  assert.equal(frame.dataset.showPortraits, 'false');
+  assert.equal(portraitsEl.hidden, true);
+  assert.equal(centerHudEl.hidden, false);
+  assert.equal(centerSlotEl.hidden, false);
+  assert.ok(centerSlotEl.querySelector('[data-panel="rifles:company"]'));
+
+  // Classic fallback: center_hud panel routes into controls HUD dock when preset is classic.
+  publish({
+    value: {
+      ...baseView,
+      skin: { ...baseView.skin, layoutPreset: 'classic' },
+    },
+  });
+  assert.equal(centerHudEl.hidden, true);
+  assert.equal(controlsEl.hidden, false);
+  assert.ok(controlsEl.querySelector('[data-panel="rifles:company"]'), 'center_hud falls back to controls dock in classic layout');
+
+  ui.dispose();
+});

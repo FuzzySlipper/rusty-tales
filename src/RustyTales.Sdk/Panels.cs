@@ -104,6 +104,15 @@ public static partial class Panels
             new("empty", new TextKind(), false, "The text of a place with no cell (default ·), reading {row} and {col}."),
             new("detail", new TextKind(), false, "A second, muted line for a cell."),
             new("tip", new TextKind(), false, "A cell's tooltip."),
+            new("picture", new TextKind(), false, "Optional path inside each cell to a picture object (for example \"portrait\") rendered as a miniature thumbnail inside occupied cells."),
+            new("meter", new TextOrObjectKind(
+            [
+                new("value", new TextKind(), true, "Path inside each cell to the meter's current value (for example \"hp\")."),
+                new("max", new TextKind(), false, "Optional path inside each cell to the meter's maximum (for example \"hp_max\"). Without max, value is treated as a 0..1 fraction."),
+            ]), false, "Optional slim vital progress bar pinned to the bottom edge of each occupied cell (either a 0..1 fraction path such as \"hp_fraction\", or { \"value\": \"hp\", \"max\": \"hp_max\" })."),
+            new("tone", new TextKind(), false, "Optional template or path evaluated per cell (for example \"{portrait_state}\" or \"{action.phase}\"), emitted as data-tone / data-phase attributes so built-in CSS micro-FX apply cleanly."),
+            new("backdrop", new TextKind(), false, "Optional picture asset ID rendered behind the grid (background: url(...) center / contain no-repeat), for ornamental bezels such as a circular directional formation ring."),
+            new("compact", new BooleanKind(), false, "If true, renders tight medallion cells (~48-52px square) suited for dock: \"center_hud\" without inflating HUD height (default false)."),
             Badges,
             new("pick", new TextKind(), false, "The name a picked cell's fields read as ({name.field}), as for a list; arrow keys move over the board and Enter picks and places. Only a cell whose label reads something can be picked."),
             RememberBy,
@@ -171,7 +180,7 @@ public static partial class Panels
             new("key", new TextKind(), false, "A key that opens and closes it (a letter, or a name such as F3, optionally Shift+). Without one it shows whenever its source and when hold, as a shop does."),
             new("placement", new EnumKind(["overlay", "hud"]), false, "Where the panel draws: \"overlay\" (default, a dialog over the view) or \"hud\" (non-blocking, docked beside play without pausing)."),
             new("pause", new BooleanKind(), false, "Whether an \"overlay\" panel pauses real-time play while open (default true). Set to false so real-time games keep running behind open screens. Ignored for \"hud\" panels, which never pause."),
-            new("dock", new EnumKind(["controls", "beside_log", "bottom_hotbar"]), false, "Where a \"hud\" panel docks: \"controls\" (default, inside the bottom-right controls box), \"beside_log\" (a dedicated panel beside a narrowed journal under the view), or \"bottom_hotbar\" (a compact horizontal hotbar strip under the centered party portraits in \"widescreen_bar\" layout, falling back to controls otherwise). Ignored for \"overlay\" panels."),
+            new("dock", new EnumKind(["controls", "beside_log", "bottom_hotbar", "center_hud"]), false, "Where a \"hud\" panel docks: \"controls\" (default, inside the bottom-right controls box), \"beside_log\" (a dedicated panel beside a narrowed journal under the view), \"bottom_hotbar\" (a compact horizontal hotbar strip under the center HUD in \"widescreen_bar\" layout), or \"center_hud\" (the primary bottom-center HUD cluster in \"widescreen_bar\", framed by hud_chrome and hud_center_cap above hud_divider and bottom_hotbar; falls back to controls in classic layout). Ignored for \"overlay\" panels."),
             new("body", new ListKind(Control), true, "Its controls, top to bottom."),
         ],
         """{ "type": "panel", "id": "vault_panel", "title": "Vault", "source": "vault", "body": [ { "kind": "text", "text": "{text}" }, { "kind": "list", "items": "stored", "label": "{name}", "actions": [ { "label": "Withdraw", "command": "withdraw {number}" } ], "empty": "The vault is empty." }, { "kind": "actions", "actions": [ { "label": "Leave", "command": "leave", "key": "Escape" } ] } ] }""");

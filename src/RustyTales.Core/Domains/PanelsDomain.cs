@@ -110,6 +110,24 @@ public sealed class PanelsDomain : ITalesDomain
                 string kind = control.GetProperty("kind").GetString()!;
                 if (kind == "grid")
                 {
+                    if (control.TryGetProperty("backdrop", out JsonElement backdropEl)
+                        && backdropEl.ValueKind == JsonValueKind.String
+                        && backdropEl.GetString() is string backdropId
+                        && !string.IsNullOrWhiteSpace(backdropId)
+                        && !backdropId.Contains('{', StringComparison.Ordinal))
+                    {
+                        string qualifiedBackdrop = backdropId.Contains(':', StringComparison.Ordinal) ? backdropId : $"{panel.Module}:{backdropId}";
+                        Definition? backdropAsset = rules.Find(DefinitionTypes.Asset, qualifiedBackdrop, out string? backdropProblem);
+                        if (backdropAsset is null)
+                        {
+                            diagnostics.Add(Problem(panel, "panel.icon", controlPath + ".backdrop", backdropProblem ?? $"No asset '{qualifiedBackdrop}' is loaded for grid backdrop."));
+                        }
+                        else if (Media.Problem("picture", backdropAsset) is string mediaProblem)
+                        {
+                            diagnostics.Add(Problem(panel, "panel.icon", controlPath + ".backdrop", $"Grid backdrop '{backdropAsset.QualifiedId}' cannot fill a picture slot: {mediaProblem}"));
+                        }
+                    }
+
                     if (!control.TryGetProperty("place", out JsonElement place))
                     {
                         continue;

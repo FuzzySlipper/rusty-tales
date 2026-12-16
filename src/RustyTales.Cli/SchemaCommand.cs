@@ -603,6 +603,7 @@ internal static class SchemaCommand
             IReadOnlyList<Field>? nested = field.Kind switch
             {
                 ObjectKind obj => obj.Fields,
+                TextOrObjectKind obj => obj.Fields,
                 ListKind { Item: ObjectKind obj } => obj.Fields,
                 MapKind { Value: ObjectKind obj } => obj.Fields,
                 _ => null,
@@ -619,6 +620,7 @@ internal static class SchemaCommand
         IReadOnlyList<Field>? nested = field.Kind switch
         {
             ObjectKind obj => obj.Fields,
+            TextOrObjectKind obj => obj.Fields,
             ListKind { Item: ObjectKind obj } => obj.Fields,
             MapKind { Value: ObjectKind obj } => obj.Fields,
             _ => null,

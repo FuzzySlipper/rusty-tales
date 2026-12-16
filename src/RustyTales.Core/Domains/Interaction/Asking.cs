@@ -319,30 +319,7 @@ public sealed class Asking(CampaignRunner runner)
         string? speakerId = ResolveSpeakerId(ask);
         SpeakerMemory? speakerMem = speakerId is not null ? Ask.GetOrCreateSpeaker(speakerId) : null;
         List<ResolvedTopic> allTopics = AllTopicsOf(ask);
-        ResolvedTopic? matchedTopic = null;
-        foreach (ResolvedTopic topic in allTopics)
-        {
-            if (!IsTopicEligible(topic, speakerMem))
-            {
-                continue;
-            }
-
-            bool keywordMatch = false;
-            foreach (JsonElement kw in topic.Json.GetProperty("keywords").EnumerateArray())
-            {
-                if (string.Equals(NormalizeKeyword(kw.GetString()!), query, StringComparison.OrdinalIgnoreCase))
-                {
-                    keywordMatch = true;
-                    break;
-                }
-            }
-
-            if (keywordMatch)
-            {
-                matchedTopic = topic;
-                break;
-            }
-        }
+        ResolvedTopic? matchedTopic = MatchTopic(allTopics, speakerMem, query);
 
         Definition areaBefore = State.Area;
         int factStart = facts.Count;
@@ -437,6 +414,80 @@ public sealed class Asking(CampaignRunner runner)
                 State.DiscoveredAskKeywords.Clear();
             }
         }
+    }
+
+    private ResolvedTopic? MatchTopic(List<ResolvedTopic> allTopics, SpeakerMemory? speakerMem, string query)
+    {
+        // 1. Exact keyword match (highest precedence).
+        foreach (ResolvedTopic topic in allTopics)
+        {
+            if (!IsTopicEligible(topic, speakerMem))
+            {
+                continue;
+            }
+
+            foreach (JsonElement kw in topic.Json.GetProperty("keywords").EnumerateArray())
+            {
+                if (string.Equals(NormalizeKeyword(kw.GetString()!), query, StringComparison.OrdinalIgnoreCase))
+                {
+                    return topic;
+                }
+            }
+        }
+
+        // 2. Full-topic prefix match (U4 strncasecmp(topic, input, strlen(topic)):
+        //    input starts with the full keyword, e.g. "name please" -> "name", "job hunting" -> "job",
+        //    while "nam" does not match "name"). Longest matching keyword wins.
+        ResolvedTopic? bestPrefix = null;
+        int bestPrefixLen = 0;
+        foreach (ResolvedTopic topic in allTopics)
+        {
+            if (!IsTopicEligible(topic, speakerMem))
+            {
+                continue;
+            }
+
+            foreach (JsonElement kwEl in topic.Json.GetProperty("keywords").EnumerateArray())
+            {
+                string kw = NormalizeKeyword(kwEl.GetString()!);
+                if (kw.Length > bestPrefixLen && query.StartsWith(kw, StringComparison.OrdinalIgnoreCase))
+                {
+                    bestPrefix = topic;
+                    bestPrefixLen = kw.Length;
+                }
+            }
+        }
+
+        if (bestPrefix is not null)
+        {
+            return bestPrefix;
+        }
+
+        // 3. 4+ character canonical first-word prefix shortcut (e.g. "heal" / "heal me" -> "health",
+        //    while 3-char "nam" stays unresolved).
+        int space = query.IndexOf(' ');
+        string firstWord = space > 0 ? query[..space] : query;
+        if (firstWord.Length >= 4)
+        {
+            foreach (ResolvedTopic topic in allTopics)
+            {
+                if (!IsTopicEligible(topic, speakerMem))
+                {
+                    continue;
+                }
+
+                foreach (JsonElement kwEl in topic.Json.GetProperty("keywords").EnumerateArray())
+                {
+                    string kw = NormalizeKeyword(kwEl.GetString()!);
+                    if (kw.Length > firstWord.Length && kw.StartsWith(firstWord, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return topic;
+                    }
+                }
+            }
+        }
+
+        return null;
     }
 
     internal void LeaveAsk(DiceRoller dice, List<PlayFact> facts)

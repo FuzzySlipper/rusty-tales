@@ -107,6 +107,11 @@ function createDomShim() {
       if (s === '[role="meter"]') return node.getAttribute('role') === 'meter';
       if (s === '[role="tab"]') return node.getAttribute('role') === 'tab';
       if (s === '[role="listitem"]') return node.getAttribute('role') === 'listitem';
+      if (s === '[role="grid"]') return node.getAttribute('role') === 'grid';
+      if (s === '[role="gridcell"]') return node.getAttribute('role') === 'gridcell';
+      if (s === 'div') return node.tagName === 'DIV';
+      if (s === 'span') return node.tagName === 'SPAN';
+      if (s === 'img') return node.tagName === 'IMG';
       return false;
     });
   }
@@ -637,4 +642,98 @@ test('status bar rounds continuous float coordinates to 1 decimal while keeping 
     status: 'Crypt',
   });
   assert.equal(where.textContent, 'Crypt [4, 7]');
+});
+
+test('#11789 compact media grid renders cell picture, meter, tone, combat micro-FX attrs, and backdrop', () => {
+  const panels = createModulePanels(() => {}, { isOpen: () => false, refresh: () => {} });
+  const centerDock = shim.document.createElement('div');
+  const controlsDock = shim.document.createElement('div');
+  const besideDock = shim.document.createElement('aside');
+  const v = playView({
+    formation: {
+      formation: 'rifles:ring',
+      name: 'Ring',
+      positions: [
+        {
+          at: [0, -1],
+          label: 'front',
+          member: 'Voss',
+          alive: true,
+          hp: 6,
+          hp_max: 20,
+          hp_fraction: 0.3,
+          portrait_state: 'hurt',
+          portrait: { url: '/img/voss.png', width: 48, height: 48 },
+          action: { id: 'rifles:aim', name: 'Aim', phase: 'windup', progress: 0.5 },
+          hit_recent: true,
+          moving: true,
+        },
+        {
+          at: [1, 0],
+          label: 'right',
+          member: 'Kael',
+          alive: false,
+          hp: 0,
+          hp_max: 20,
+          hp_fraction: 0,
+          portrait_state: 'dead',
+          portrait: { url: '/img/kael.png', width: 48, height: 48 },
+          action: null,
+          hit_recent: false,
+          moving: false,
+        },
+      ],
+    },
+    panels: [
+      {
+        id: 'rifles:ring_panel',
+        module: 'rifles',
+        title: 'Formation',
+        source: 'formation',
+        placement: 'hud',
+        dock: 'center_hud',
+        body: [
+          {
+            kind: 'grid',
+            cells: 'positions',
+            row: 'at.1',
+            col: 'at.0',
+            label: '{member}',
+            picture: 'portrait',
+            meter: { value: 'hp', max: 'hp_max' },
+            tone: '{portrait_state}',
+            backdrop: 'rifles:ring_bg',
+            backdropPicture: { url: '/img/ring_bg.png', width: 128, height: 128 },
+            compact: true,
+          },
+        ],
+      },
+    ],
+  });
+
+  const shown = panels.renderHud(v, { controls: controlsDock, beside_log: besideDock, center_hud: centerDock });
+  assert.deepEqual(shown, { controls: false, beside_log: false, center_hud: true });
+
+  const gridEl = centerDock.querySelectorAll('div').find((d) => (d.getAttribute('class') ?? '').includes('gb-mp-grid'));
+  assert.ok(gridEl, 'expected grid element');
+  assert.ok(gridEl.getAttribute('class').includes('gb-mp-grid-compact'));
+  assert.ok(gridEl.getAttribute('class').includes('gb-mp-grid-has-backdrop'));
+  assert.equal(gridEl.style.backgroundImage, 'url("/img/ring_bg.png")');
+
+  const cells = centerDock.querySelectorAll('div').filter((d) => d.getAttribute('role') === 'gridcell');
+  const vossCell = cells.find((c) => c.getAttribute('data-tone') === 'hurt');
+  assert.ok(vossCell, 'expected Voss cell with data-tone="hurt"');
+  assert.equal(vossCell.getAttribute('data-phase'), 'windup');
+  assert.equal(vossCell.getAttribute('data-hit-recent'), 'true');
+  assert.equal(vossCell.getAttribute('data-moving'), 'true');
+  const thumbImg = vossCell.querySelectorAll('img')[0];
+  assert.ok(thumbImg && thumbImg.getAttribute('src') === '/img/voss.png');
+  const meterFill = vossCell.querySelectorAll('span').find((s) => s.getAttribute('class') === 'gb-mp-cell-meter-fill');
+  assert.ok(meterFill && meterFill.style.width === '30%');
+
+  const kaelCell = cells.find((c) => c.getAttribute('data-tone') === 'dead');
+  assert.ok(kaelCell, 'expected Kael cell with data-tone="dead"');
+  assert.equal(kaelCell.getAttribute('data-alive'), 'false');
+
+  panels.dispose();
 });

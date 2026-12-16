@@ -26,4 +26,5 @@ export function applyLayout(node, layout) {
   node.style.setProperty('--gb-log-text-scale', String(layout.log_text_scale ?? 1));
   node.style.setProperty('--gb-control-scale', String(layout.control_scale));
   node.style.setProperty('--gb-portrait-scale', String(layout.portrait_scale));
+  node.style.setProperty('--gb-map-scale', String(layout.map_scale ?? 1));
 }

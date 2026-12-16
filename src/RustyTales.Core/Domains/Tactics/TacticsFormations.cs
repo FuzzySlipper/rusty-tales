@@ -78,7 +78,7 @@ public static class TacticsFormations
         domain.ProjectionSlice(new ProjectionSlice("formation", context =>
         {
             CampaignContext campaign = CampaignContext.Of(context);
-            return PartyFormation.Of(campaign) is PartyFormation formation ? formation.Report(campaign, formation.State.Draft is not null).Json() : null;
+            return PartyFormation.Of(campaign) is PartyFormation formation ? formation.ProjectSlice(campaign) : null;
         }));
     }
 
@@ -780,6 +780,172 @@ public sealed class PartyFormation
             Coverage(context, positions),
             draft ? Moves() : [],
             State.Change is FormationChange change ? new FormationFact.Changing(change.Action, change.StartMs, change.Moves, change.Arrived.ToList()) : null);
+    }
+
+    /// <summary>
+    /// Enriched projection slice for module panels: extends <see cref="FormationFact.Json"/> with
+    /// top-level <c>exposed_any</c>/<c>exposed_sides</c> and per-position member vitals, tracks,
+    /// conditions, portrait state, active timed action, re-form motion, and recent-hit flag.
+    /// </summary>
+    public JsonObject ProjectSlice(CampaignContext context)
+    {
+        const long HitRecentWindowMs = 350;
+        FormationFact fact = Report(context, State.Draft is not null);
+        JsonObject json = fact.Json();
+
+        List<string> exposedSides = fact.Coverage
+            .Where(approach => approach.Exposed)
+            .Select(approach => approach.Name)
+            .ToList();
+        json["exposed_any"] = exposedSides.Count > 0;
+        json["exposed_sides"] = new JsonArray(exposedSides.Select(side => (JsonNode)side).ToArray());
+
+        TacticalBody? partyBody = RpgScriptReads.FindPartyBody(context);
+        long nowMs = context.State.Find(TacticsDomain.Section) is TacticsState tactics
+            ? tactics.Now(context.Campaign.Clock)
+            : context.Campaign.Clock.ElapsedMs;
+        HashSet<string> movingMembers = State.Change is FormationChange activeChange
+            ? activeChange.Moves
+                .Select(move => move.Member)
+                .Where(name => !activeChange.Arrived.Contains(name))
+                .ToHashSet(StringComparer.Ordinal)
+            : [];
+
+        if (json["positions"] is JsonArray positionsArray)
+        {
+            for (int i = 0; i < positionsArray.Count && i < Shape.Positions.Count; i++)
+            {
+                if (positionsArray[i] is not JsonObject posObj)
+                {
+                    continue;
+                }
+
+                FormationPosition shapePos = Shape.Positions[i];
+                posObj["vital"] = shapePos.Vital;
+
+                string? memberName = posObj["member"] is JsonValue mv && mv.TryGetValue(out string? s) ? s : null;
+                int partyIdx = memberName is null ? -1 : -1;
+                Character? member = null;
+                if (memberName is not null)
+                {
+                    for (int p = 0; p < Party.Count; p++)
+                    {
+                        if (string.Equals(Party[p].Name, memberName, StringComparison.Ordinal))
+                        {
+                            partyIdx = p;
+                            member = Party[p];
+                            break;
+                        }
+                    }
+                }
+
+                if (member is null)
+                {
+                    posObj["member_index"] = null;
+                    posObj["alive"] = false;
+                    posObj["hp"] = null;
+                    posObj["hp_max"] = null;
+                    posObj["hp_fraction"] = 0.0;
+                    posObj["tracks"] = new JsonObject();
+                    posObj["portrait_state"] = null;
+                    posObj["conditions"] = new JsonArray();
+                    posObj["action"] = null;
+                    posObj["moving"] = false;
+                    posObj["hit_recent"] = false;
+                    continue;
+                }
+
+                bool alive = !DefeatedRule.Holds(_rules, member);
+                (decimal? hpCur, decimal? hpMax) = PortraitResolver.PrimaryVital(_rules, member);
+                double hpFraction = !alive
+                    ? 0.0
+                    : hpMax is decimal maxV && maxV > 0m && hpCur is decimal curV
+                        ? Math.Clamp((double)(curV / maxV), 0.0, 1.0)
+                        : 1.0;
+
+                JsonObject tracksObj = new();
+                foreach (SheetTrack track in CharacterSheet.Tracks(_rules, member))
+                {
+                    double? cur = track.Current is decimal tc ? (double)tc : null;
+                    double? max = track.Max is decimal tm ? (double)tm : null;
+                    double frac = max is > 0 && cur is double cVal ? Math.Clamp(cVal / max.Value, 0.0, 1.0) : 0.0;
+                    tracksObj[track.Track.Id] = new JsonObject
+                    {
+                        ["id"] = track.Track.QualifiedId,
+                        ["name"] = track.Track.Name,
+                        ["current"] = cur,
+                        ["max"] = max,
+                        ["fraction"] = frac,
+                    };
+                }
+
+                JsonArray condsArr = new();
+                foreach (Definition cond in member.Conditions)
+                {
+                    JsonObject condObj = new()
+                    {
+                        ["id"] = cond.QualifiedId,
+                        ["name"] = cond.Name,
+                    };
+                    if (_rules.ConditionIcons.TryGetValue(cond, out Definition? iconDef))
+                    {
+                        condObj["icon"] = iconDef.QualifiedId;
+                    }
+
+                    condsArr.Add(condObj);
+                }
+
+                ActorState? actorState = partyBody is not null && partyBody.Actors.TryGetValue(member.Name, out ActorState? foundActor)
+                    ? foundActor
+                    : null;
+                RunningAction? running = actorState?.Action;
+                JsonObject? actionObj = null;
+                if (running is not null)
+                {
+                    Definition? actionDef = _rules.Find(TacticsActionTypes.TimedAction, running.Action, out _);
+                    long phaseDuration = running.Holding && running.Phase == 0
+                        ? (running.FullChargeMs > 0 ? running.FullChargeMs : running.MaxHoldMs)
+                        : running.Durations[running.Phase];
+                    double progress = phaseDuration > 0
+                        ? Math.Clamp((double)Math.Max(0, nowMs - running.PhaseStartMs) / phaseDuration, 0.0, 1.0)
+                        : 1.0;
+                    actionObj = new JsonObject
+                    {
+                        ["id"] = running.Action,
+                        ["name"] = actionDef?.Name ?? running.Action,
+                        ["phase"] = running.PhaseName,
+                        ["progress"] = progress,
+                    };
+                }
+
+                bool hitRecent = actorState?.LastHitMs is long lastHit
+                    && nowMs >= lastHit
+                    && nowMs - lastHit <= HitRecentWindowMs;
+                bool moving = movingMembers.Contains(member.Name);
+
+                ResolvedPortrait? resolvedPortrait = PortraitResolver.Resolve(
+                    _rules,
+                    member,
+                    defeated: !alive,
+                    vitalCurrent: hpCur,
+                    vitalMax: hpMax,
+                    acting: running is not null);
+
+                posObj["member_index"] = partyIdx + 1;
+                posObj["alive"] = alive;
+                posObj["hp"] = hpCur is decimal hpVal ? (double)hpVal : null;
+                posObj["hp_max"] = hpMax is decimal hpMaxVal ? (double)hpMaxVal : null;
+                posObj["hp_fraction"] = hpFraction;
+                posObj["tracks"] = tracksObj;
+                posObj["portrait_state"] = resolvedPortrait?.State ?? (alive ? "normal" : "dead");
+                posObj["conditions"] = condsArr;
+                posObj["action"] = actionObj;
+                posObj["moving"] = moving;
+                posObj["hit_recent"] = hitRecent;
+            }
+        }
+
+        return json;
     }
 }
 

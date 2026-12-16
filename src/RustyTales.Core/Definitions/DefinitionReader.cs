@@ -537,6 +537,20 @@ public static partial class DefinitionReader
                 case ObjectKind obj:
                     ReadObject(value, obj.Fields, path, "an entry");
                     break;
+                case TextOrObjectKind textOrObj:
+                    if (value.ValueKind == JsonValueKind.String)
+                    {
+                        break;
+                    }
+
+                    if (value.ValueKind == JsonValueKind.Object)
+                    {
+                        ReadObject(value, textOrObj.Fields, path, "an entry");
+                        break;
+                    }
+
+                    Error("definition.field-type", path, $"Expected {textOrObj.Describe()}, but this is {Show(value)}.");
+                    break;
                 case ModifierKind modifier:
                     ReadModifier(value, modifier, path);
                     break;

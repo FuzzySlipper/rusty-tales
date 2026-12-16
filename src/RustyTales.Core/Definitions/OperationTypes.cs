@@ -523,13 +523,41 @@ public static class OperationTypes
         "Mutates one tilemap cell at runtime (by explicit [x, y] or party-relative direction), updating passability, sight blocking, on_step effects, terrainMap, combat projection, and rendering, and persisting across saves.",
         [
             new("at", new ListKind(new IntegerKind(), 2), false, "Explicit target cell [x, y]. Mutually exclusive with direction."),
-            new("direction", new EnumKind(["north", "east", "south", "west", "facing", "back", "left", "right", "here"]), false, "Optional direction relative to the party's current cell."),
+            new("direction", new EnumKind(["north", "east", "south", "west", "facing", "back", "left", "right", "here", "target"]), false, "Optional direction relative to the party's current cell (\"target\" uses the cast spell's direction argument when available, else facing)."),
             new("distance", new IntegerKind(), false, "Optional step distance along direction (whole number >= 0; defaults to 1, or 0 for \"here\")."),
             new("area", new ReferenceKind("area"), false, "Optional target area (defaults to the current area)."),
-            new("tile", new TextKind(), false, "Target tileset glyph (1-character string) or tile name (case-insensitive). Required unless clear is true."),
+            new("tile", new TextKind(), false, "Target tileset glyph (1-character string), tile name (case-insensitive), or \"target\" (uses the spell's secondary argument, falling back to default_tile). Required unless clear is true."),
+            new("default_tile", new TextKind(), false, "Optional fallback tile glyph/name used when tile is \"target\" and no secondary argument was supplied."),
             new("clear", new BooleanKind(), false, "If true, clears any runtime tile override on this cell and restores its original authored tile."),
         ],
         """{ "op": "set_tile", "direction": "north", "tile": "." }""");
+
+    public static DefinitionType MoveParty { get; } = new(
+        "move_party",
+        "Moves/blinks the party in a direction by distance cells, optionally requiring a passable destination and stepping back from distance toward 1 until a walkable cell is found.",
+        [
+            new("direction", new EnumKind(["north", "east", "south", "west", "facing", "back", "left", "right", "target"]), false, "Direction to move (defaults to \"facing\"; \"target\" uses a field spell's direction argument when present, else facing)."),
+            new("distance", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Number of cells to jump (defaults to \"1\")."),
+            new("require_passable", new BooleanKind(), false, "If true (the default), refuses impassable or out-of-bounds cells."),
+            new("step_back", new BooleanKind(), false, "If true (the default) and the full distance is blocked, tries distance - 1 down to 1 until a passable cell is found."),
+            new("failed_text", new TextKind(), false, "Optional text printed when no valid destination cell is found."),
+        ],
+        """{ "op": "move_party", "direction": "target", "distance": "3", "require_passable": true, "step_back": true }""");
+
+    public static DefinitionType TeleportParty { get; } = new(
+        "teleport_party",
+        "Teleports the party to a named area/entry, coordinates in the current area, or a declarative area link (\"parent\", \"up\", \"down\", or \"start\"). Supports dynamic string expressions for area_expr and entry_expr (and \"target\" to use a field spell's argument).",
+        [
+            new("destination", new EnumKind(["parent", "up", "down", "start"]), false, "Optional shorthand destination: \"parent\" (area.parent), \"up\" (area.level_up), \"down\" (area.level_down), or \"start\" (campaign.start)."),
+            new("area", new TextKind(), false, "Optional target area ID (module:id or local id; defaults to current area when omitted)."),
+            new("area_expr", new ExpressionKind(ExprType.Text, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional string expression evaluating to a target area ID."),
+            new("entry", new TextKind(), false, "Optional entry point name in the target area (or \"target\" to read the field spell's argument)."),
+            new("entry_expr", new ExpressionKind(ExprType.Text, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional string expression evaluating to an entry point name (for example \"'moongate_' + campaign.var.phase\")."),
+            new("at", new ListKind(new IntegerKind(), 2), false, "Optional explicit [x, y] cell coordinates (alternative to entry)."),
+            new("facing", new EnumKind(["north", "east", "south", "west"]), false, "Optional facing after teleporting."),
+            new("failed_text", new TextKind(), false, "Optional text printed if the destination link or entry does not exist."),
+        ],
+        """{ "op": "teleport_party", "destination": "parent", "failed_text": "There is nowhere to exit to from here." }""");
 
     /// <summary>Campaign-safe non-combat operations auto-projected into TypeScript's <c>InlineOp</c> union.</summary>
     public static IReadOnlyList<DefinitionType> CampaignSafe { get; } =
@@ -539,10 +567,10 @@ public static class OperationTypes
         SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState,
         MoveObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem,
         GrantVision, RevealArea, GiveItem, TakeItem, GiveCurrency, TakeCurrency, SetVariable, SetTransport,
-        MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile,
+        MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty,
     ];
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

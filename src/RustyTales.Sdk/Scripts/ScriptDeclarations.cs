@@ -264,6 +264,7 @@ public static class ScriptDeclarations
             ListKind list => $"Array<{Kind(list.Item, types)}>",
             MapKind map => $"Record<string, {Kind(map.Value, types)}>",
             ObjectKind shape => "{ " + string.Concat(shape.Fields.Select(field => $"{field.Name}{(field.Required ? "" : "?")}: {Kind(field.Kind, types)}; ")) + "}",
+            TextOrObjectKind shape => "string | { " + string.Concat(shape.Fields.Select(field => $"{field.Name}{(field.Required ? "" : "?")}: {Kind(field.Kind, types)}; ")) + "}",
             _ => "unknown",
         };
     }

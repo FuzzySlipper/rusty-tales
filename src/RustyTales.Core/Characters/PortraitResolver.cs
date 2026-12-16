@@ -244,17 +244,23 @@ public static class PortraitResolver
         }
     }
 
-    private static (decimal? Current, decimal? Max) PrimaryVital(RuleSet rules, Character character)
+    public static (decimal? Current, decimal? Max) PrimaryVital(RuleSet rules, Character character)
     {
         HashSet<Definition> fought = rules.OfType(DefinitionTypes.Combat)
             .Select(combat => rules.Reference(combat, "$.track"))
             .ToHashSet();
-        foreach (var track in CharacterSheet.Tracks(rules, character))
+        List<SheetTrack> tracks = CharacterSheet.Tracks(rules, character);
+        foreach (SheetTrack track in tracks)
         {
             if (fought.Contains(track.Track))
             {
                 return (track.Current, track.Max);
             }
+        }
+
+        if (fought.Count == 0 && tracks.Count > 0)
+        {
+            return (tracks[0].Current, tracks[0].Max);
         }
 
         return (null, null);

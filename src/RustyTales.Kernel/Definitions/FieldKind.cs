@@ -90,6 +90,15 @@ public sealed record ObjectKind(IReadOnlyList<Field> Fields) : FieldKind
     }
 }
 
+/// <summary>A value that may be either text (a shorthand path or ID) or an object matching <paramref name="Fields"/>.</summary>
+public sealed record TextOrObjectKind(IReadOnlyList<Field> Fields) : FieldKind
+{
+    public override string Describe()
+    {
+        return "text or object { " + string.Join(", ", Fields.Select(field => field.Required ? field.Name : field.Name + "?")) + " }";
+    }
+}
+
 /// <summary>
 /// An object whose <paramref name="Tag"/> field names its shape among
 /// <paramref name="Shapes"/>, such as a generator layer (<c>"step"</c>) or a

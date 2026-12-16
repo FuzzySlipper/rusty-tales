@@ -153,29 +153,45 @@ export function createModulePanels(send, ui, dragDrop = null) {
       const root = scope(source, state.names);
       const draw = { panel, state, play, refresh, onInput: [], view, dragDrop };
       const titleText = template(panel.title, root).text;
-      return element('section', { class: `gb-hud-module-panel${slot === 'bottom_hotbar' ? ' gb-hud-hotbar-panel' : ''}`, 'data-panel': panel.id },
+      const slotPanelClass = slot === 'bottom_hotbar'
+        ? ' gb-hud-hotbar-panel'
+        : slot === 'center_hud'
+          ? ' gb-hud-center-panel'
+          : '';
+      const slotBodyClass = slot === 'bottom_hotbar'
+        ? ' gb-mp-hotbar'
+        : slot === 'center_hud'
+          ? ' gb-mp-center-hud'
+          : '';
+      return element('section', { class: `gb-hud-module-panel${slotPanelClass}`, 'data-panel': panel.id },
         titleText && slot !== 'bottom_hotbar' ? element('h3', { class: 'gb-hud-module-title' }, titleText) : '',
-        element('div', { class: `gb-mp gb-mp-hud${slot === 'bottom_hotbar' ? ' gb-mp-hotbar' : ''}` }, ...controls(panel.body, root, draw, `hud:${panel.id}`)));
+        element('div', { class: `gb-mp gb-mp-hud${slotBodyClass}` }, ...controls(panel.body, root, draw, `hud:${panel.id}`)));
     }));
     return true;
   };
 
   const renderHud = (view, containers) => {
     const active = hudPanels(view);
-    if (containers && !('controls' in containers) && !('beside_log' in containers) && !('bottom_hotbar' in containers)) {
+    if (containers && !('controls' in containers) && !('beside_log' in containers) && !('bottom_hotbar' in containers) && !('center_hud' in containers)) {
       return renderDockList(view, 'controls', active, containers);
     }
     const targets = containers ?? {};
     const besidePanels = active.filter((panel) => panel.dock === 'beside_log');
     const hotbarPanels = targets.bottom_hotbar ? active.filter((panel) => panel.dock === 'bottom_hotbar') : [];
+    const centerPanels = targets.center_hud ? active.filter((panel) => panel.dock === 'center_hud') : [];
     const controlsPanels = active.filter((panel) =>
-      panel.dock !== 'beside_log' && (!targets.bottom_hotbar || panel.dock !== 'bottom_hotbar'));
+      panel.dock !== 'beside_log'
+      && (!targets.bottom_hotbar || panel.dock !== 'bottom_hotbar')
+      && (!targets.center_hud || panel.dock !== 'center_hud'));
     const result = {
       controls: renderDockList(view, 'controls', controlsPanels, targets.controls),
       beside_log: renderDockList(view, 'beside_log', besidePanels, targets.beside_log),
     };
     if ('bottom_hotbar' in targets) {
       result.bottom_hotbar = renderDockList(view, 'bottom_hotbar', hotbarPanels, targets.bottom_hotbar);
+    }
+    if ('center_hud' in targets) {
+      result.center_hud = renderDockList(view, 'center_hud', centerPanels, targets.center_hud);
     }
     return result;
   };
@@ -615,6 +631,57 @@ function extent(control, placed, from) {
     : { rows: [Math.min(...rows), Math.max(...rows)], cols: [Math.min(...cols), Math.max(...cols)] };
 }
 
+function resolveCellPicture(spec, here, view) {
+  if (!spec) {
+    return null;
+  }
+  const raw = read(spec, here);
+  if (raw && typeof raw === 'object' && raw.url) {
+    return raw;
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    return view?.panelIcons?.[raw.trim()] ?? null;
+  }
+  return null;
+}
+
+function resolveCellMeter(spec, here) {
+  if (!spec) {
+    return null;
+  }
+  if (typeof spec === 'string') {
+    const raw = read(spec, here);
+    if (raw === undefined || raw === null) {
+      return null;
+    }
+    return Math.max(0, Math.min(1, number(raw)));
+  }
+  if (typeof spec === 'object') {
+    const valRaw = spec.value ? read(spec.value, here) : undefined;
+    if (valRaw === undefined || valRaw === null) {
+      return null;
+    }
+    const value = number(valRaw);
+    const max = spec.max ? number(read(spec.max, here)) : 1;
+    return max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
+  }
+  return null;
+}
+
+function resolveCellTone(spec, here) {
+  if (typeof spec !== 'string' || !spec.trim()) {
+    return '';
+  }
+  if (spec.includes('{')) {
+    return template(spec, here).text.trim();
+  }
+  const raw = read(spec, here);
+  if (raw !== undefined && raw !== null && raw !== '') {
+    return String(raw).trim();
+  }
+  return '';
+}
+
 function grid(control, from, draw, path) {
   const cells = read(control.cells, from);
   const placed = (Array.isArray(cells) ? cells : [])
@@ -624,8 +691,20 @@ function grid(control, from, draw, path) {
   const span = extent(control, placed, from);
   const cols = span.cols[1] - span.cols[0] + 1;
   const picked = control.pick ? readHeld(draw, control, from, control.pick) : undefined;
-  const board = element('div', { class: 'gb-mp-grid', role: 'grid', 'aria-label': control.pick ?? control.cells });
-  board.style.gridTemplateColumns = `${control.rows_label ? 'auto ' : ''}repeat(${Math.max(cols, 0)}, minmax(4.5em, 1fr))`;
+  const compact = Boolean(control.compact);
+  const backdropPic = control.backdropPicture && control.backdropPicture.url
+    ? control.backdropPicture
+    : (typeof control.backdrop === 'string' && control.backdrop ? (draw.view?.panelIcons?.[control.backdrop] ?? null) : null);
+  const board = element('div', {
+    class: `gb-mp-grid${compact ? ' gb-mp-grid-compact' : ''}${backdropPic ? ' gb-mp-grid-has-backdrop' : ''}`,
+    role: 'grid',
+    'aria-label': control.pick ?? control.cells,
+  });
+  board.style.gridTemplateColumns = `${control.rows_label ? 'auto ' : ''}repeat(${Math.max(cols, 0)}, ${compact ? 'minmax(3em, auto)' : 'minmax(4.5em, 1fr)'})`;
+  if (backdropPic?.url) {
+    board.style.backgroundImage = `url("${backdropPic.url}")`;
+    board.dataset.gbSampling = backdropPic.sampling === 'linear' ? 'linear' : 'nearest';
+  }
   if (control.cols_label) {
     if (control.rows_label) {
       board.append(element('span', {}));
@@ -644,8 +723,11 @@ function grid(control, from, draw, path) {
       const here = child(from, cell);
       const label = data ? template(control.label, here).text : '';
       const detail = data && control.detail ? template(control.detail, here).text : '';
+      const cellPic = data && control.picture ? resolveCellPicture(control.picture, here, draw.view) : null;
+      const cellMeter = data && control.meter ? resolveCellMeter(control.meter, here) : null;
+      const cellTone = data && control.tone ? resolveCellTone(control.tone, here) : '';
       const isPicked = picked !== undefined && picked.row === r && picked.col === c;
-      const filled = Boolean(data && label);
+      const filled = Boolean(data && (label || cellPic));
       const confirmKey = `${path}.c${r}.${c}`;
       const press = pressCell(control, here, { picked, cell, filled, confirming: draw.state.confirming, key: confirmKey });
       const placing = press.kind === 'send' || press.kind === 'ask';
@@ -653,15 +735,46 @@ function grid(control, from, draw, path) {
       const tip = asking
         ? `${press.question} Press again to confirm.`
         : placing ? `${press.label}: ${press.command}` : control.tip && data ? template(control.tip, here).text : '';
+      let meterNode = '';
+      if (cellMeter !== null) {
+        const fillNode = element('span', { class: 'gb-mp-cell-meter-fill' });
+        fillNode.style.width = `${Math.round(cellMeter * 1000) / 10}%`;
+        meterNode = element('span', {
+          class: 'gb-mp-cell-meter',
+          role: 'meter',
+          'aria-valuemin': '0',
+          'aria-valuemax': '1',
+          'aria-valuenow': String(Math.round(cellMeter * 100) / 100),
+        }, fillNode);
+      }
+      const labelText = label || (data ? '' : template(control.empty ?? '·', here).text);
       const content = [
-        element('span', {}, label || (data ? '' : template(control.empty ?? '·', here).text)),
+        cellPic ? element('span', { class: 'gb-mp-cell-thumb' }, ...picture(cellPic, label || '', compact ? 40 : 48)) : '',
+        labelText || !cellPic ? element('span', { class: 'gb-mp-cell-label' }, labelText) : '',
         asking ? element('small', { class: 'gb-mp-ask' }, `${press.question} Press again to confirm.`) : '',
         ...(data ? badges(control, here) : []),
         detail ? element('small', {}, detail) : '',
+        meterNode,
       ];
-      const classes = `gb-mp-cell${data ? '' : ' gb-mp-empty'}${isPicked ? ' gb-mp-picked' : ''}${placing ? ' gb-mp-target' : ''}`;
+      const classes = `gb-mp-cell${data ? '' : ' gb-mp-empty'}${isPicked ? ' gb-mp-picked' : ''}${placing ? ' gb-mp-target' : ''}${cellPic ? ' gb-mp-has-picture' : ''}`;
+      const cellAttrs = { class: classes, role: 'gridcell', title: tip };
+      if (cellTone) {
+        cellAttrs['data-tone'] = cellTone;
+      }
+      if (data?.action?.phase) {
+        cellAttrs['data-phase'] = String(data.action.phase);
+      }
+      if (data?.hit_recent) {
+        cellAttrs['data-hit-recent'] = 'true';
+      }
+      if (data?.moving) {
+        cellAttrs['data-moving'] = 'true';
+      }
+      if (data && data.alive === false) {
+        cellAttrs['data-alive'] = 'false';
+      }
       if (!control.pick) {
-        board.append(element('div', { class: classes, role: 'gridcell', title: tip }, ...content));
+        board.append(element('div', cellAttrs, ...content));
         continue;
       }
       const node = button('', () => {
@@ -678,12 +791,10 @@ function grid(control, from, draw, path) {
         }
         draw.refresh();
       }, {
-        class: classes,
-        role: 'gridcell',
+        ...cellAttrs,
         'aria-selected': String(isPicked),
         'data-focus-key': confirmKey,
         'data-cell': '',
-        title: tip,
       });
       node.append(...content);
       board.append(node);
@@ -693,6 +804,9 @@ function grid(control, from, draw, path) {
     return board;
   }
   roving(board, '[data-cell]', cols);
+  if (compact) {
+    return element('div', { class: 'gb-mp-board gb-mp-board-compact' }, board);
+  }
   const hint = picked
     ? `Picked ${template(control.label, child(from, picked)).text}: choose where it goes, or pick it again to let go.`
     : 'Pick a cell (Enter or click), then the cell it goes to.';

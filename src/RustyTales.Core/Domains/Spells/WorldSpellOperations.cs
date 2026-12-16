@@ -20,6 +20,8 @@ internal enum WorldTargetKind
     Door,
     Actor,
     Item,
+    Direction,
+    Argument,
 }
 
 internal sealed record WorldSpellTarget(

@@ -233,6 +233,11 @@ export function mountProductUi(root, context) {
   const hudFlankRight = element('img', { class: 'gb-hud-ornament gb-hud-flank-right', alt: '', 'aria-hidden': 'true', hidden: '' });
   const hudDivider = element('img', { class: 'gb-hud-ornament gb-hud-divider', alt: '', 'aria-hidden': 'true', hidden: '' });
   const hudCenterCap = element('img', { class: 'gb-hud-ornament gb-hud-center-cap', alt: '', 'aria-hidden': 'true', hidden: '' });
+  const centerHudPanelSlot = element('div', {
+    class: 'gb-center-hud-panel-slot',
+    'data-rusty-ui-interactive': '',
+    hidden: true,
+  });
   const hotbarPanelSlot = element('div', { class: 'gb-hotbar-panel-slot' });
   const hotbarScroll = element('div', { class: 'gb-hotbar-scroll' }, hotbar.node, hotbarPanelSlot);
   const bottomHotbarDock = element('aside', {
@@ -244,7 +249,7 @@ export function mountProductUi(root, context) {
   const centerHud = element('div', {
     class: 'gb-panel gb-center-hud',
     hidden: true,
-  }, hudFlankLeft, hudFlankRight, hudCenterCap, hudDivider, bottomHotbarDock);
+  }, hudFlankLeft, hudFlankRight, hudCenterCap, centerHudPanelSlot, hudDivider, bottomHotbarDock);
   let mountedCenterHud = null;
   const syncCenterHudPlacement = (preset) => {
     const isWidescreen = preset === 'widescreen_bar';
@@ -253,12 +258,12 @@ export function mountProductUi(root, context) {
     }
     mountedCenterHud = isWidescreen;
     if (isWidescreen) {
-      centerHud.replaceChildren(hudFlankLeft, hudFlankRight, hudCenterCap, portraits.node, hudDivider, bottomHotbarDock);
+      centerHud.replaceChildren(hudFlankLeft, hudFlankRight, hudCenterCap, portraits.node, centerHudPanelSlot, hudDivider, bottomHotbarDock);
       side.replaceChildren(map.node, controls.node);
       centerHud.hidden = false;
     } else {
       side.replaceChildren(portraits.node, map.node, controls.node);
-      centerHud.replaceChildren(hudFlankLeft, hudFlankRight, hudCenterCap, hudDivider, bottomHotbarDock);
+      centerHud.replaceChildren(hudFlankLeft, hudFlankRight, hudCenterCap, centerHudPanelSlot, hudDivider, bottomHotbarDock);
       centerHud.hidden = true;
     }
   };
@@ -497,21 +502,36 @@ export function mountProductUi(root, context) {
       portraits.render(projection);
       map.render(projection);
       const preset = projection.skin?.layoutPreset ?? 'classic';
+      const showControls = projection.skin?.showControls !== false;
+      const showHotbar = projection.skin?.showHotbar !== false;
+      const showPortraits = projection.skin?.showPortraits !== false;
       syncCenterHudPlacement(preset);
       const hudState = overlay.renderHud(projection, {
         controls: controls.hudDock,
         beside_log: besideLogDock,
         bottom_hotbar: preset === 'widescreen_bar' ? hotbarPanelSlot : null,
+        center_hud: preset === 'widescreen_bar' ? centerHudPanelSlot : null,
       });
-      const hasInteractiveHotbar = hotbar.render(projection);
-      const showBottomHotbar = preset === 'widescreen_bar' && (hasInteractiveHotbar || Boolean(hudState?.bottom_hotbar));
+      const hasInteractiveHotbar = showHotbar ? hotbar.render(projection) : false;
+      if (!showHotbar) {
+        hotbar.node.hidden = true;
+      }
+      const isWidescreen = preset === 'widescreen_bar';
+      portraits.node.hidden = isWidescreen && !showPortraits;
+      controls.node.hidden = isWidescreen && !showControls;
+      const hasCenterTop = showPortraits || Boolean(hudState?.center_hud);
+      const showBottomHotbar = isWidescreen && (hasInteractiveHotbar || Boolean(hudState?.bottom_hotbar));
       bottomHotbarDock.hidden = !showBottomHotbar;
+      centerHud.hidden = !isWidescreen || (!hasCenterTop && !showBottomHotbar);
       frame.dataset.hasHotbar = showBottomHotbar ? 'true' : 'false';
+      frame.dataset.showControls = showControls ? 'true' : 'false';
+      frame.dataset.showHotbar = showHotbar ? 'true' : 'false';
+      frame.dataset.showPortraits = showPortraits ? 'true' : 'false';
       frame.dataset.minimapShape = projection.skin?.minimapShape ?? 'square';
       frame.dataset.rightStack = projection.skin?.rightStack ?? 'status_top';
       frame.dataset.rightMapSide = projection.skin?.rightMapSide ?? 'left';
       frame.dataset.hasMinimapBezel = projection.skin?.minimapBezel?.url ? 'true' : 'false';
-      applyHudOrnaments(projection.skin, showBottomHotbar);
+      applyHudOrnaments(projection.skin, hasCenterTop && showBottomHotbar);
       logRow.dataset.hasDock = hudState?.beside_log ? 'true' : 'false';
       controls.render(projection);
       combatOverlay.render(projection);

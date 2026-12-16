@@ -622,7 +622,7 @@ public static partial class DefinitionTypes
         new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression checked before the step effect runs (for example \"campaign.var.transport == 'foot'\")."),
         new("text", new TextKind(), false, "Optional narration emitted when the step effect triggers."),
         new("event", new ReferenceKind("event"), false, "Event chain to run on entering this tile (alternative to operations)."),
-        new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse", "alter_stat", "alter_level", "advance_time", "journal_entry", "set_tile", "check", "if"])), false, "Inline non-combat operations run on affected party member(s) when entering this tile (alternative to event; damage and heal need an explicit track)."),
+        new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse", "alter_stat", "alter_level", "advance_time", "journal_entry", "set_tile", "move_party", "teleport_party", "check", "if"])), false, "Inline non-combat operations run on affected party member(s) when entering this tile (alternative to event; damage and heal need an explicit track)."),
         new("member", new EnumKind(["party", "leader", "random"]), false, "Which active party member(s) receive inline operations: \"party\" (default), \"leader\" (first member), or \"random\" (one randomly chosen member)."),
         new("duration_days", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional campaign-day duration for any apply_condition operation in inline operations."),
         new("duration_steps", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional exploration-step duration for any apply_condition operation in inline operations."),
@@ -850,6 +850,21 @@ public static partial class DefinitionTypes
             new("automap", Domains.AutomapDomain.AreaAutomapFieldKind, false, "Optional continuous/3D automap raster grid, landmarks, sight radius, and live detection rules."),
             new("wrap", new BooleanKind(), false, "If true, stepping across a passable outer border edge wraps toroidally to the opposite edge of the map."),
             new("exits", AreaExitsFieldKind, false, "Optional seamless border exits (north/east/south/west) for multi-sector worlds, preserving the orthogonal coordinate across borders."),
+            new("parent", new ObjectKind(
+            [
+                new("area", new ReferenceKind("area"), true, "Parent/overworld area reached when escaping or exiting this dungeon/interior."),
+                new("entry", new TextKind(), true, "Named entry point in the parent area."),
+            ]), false, "Optional parent area link used by teleport_party with destination: \"parent\" (for example dungeon X-it / Escape spells)."),
+            new("level_up", new ObjectKind(
+            [
+                new("area", new ReferenceKind("area"), true, "Area one level above this dungeon level."),
+                new("entry", new TextKind(), true, "Named entry point in the upper area."),
+            ]), false, "Optional upward vertical dungeon link used by teleport_party with destination: \"up\" (for example Y-up / Ascend spells)."),
+            new("level_down", new ObjectKind(
+            [
+                new("area", new ReferenceKind("area"), true, "Area one level below this dungeon level."),
+                new("entry", new TextKind(), true, "Named entry point in the lower area."),
+            ]), false, "Optional downward vertical dungeon link used by teleport_party with destination: \"down\" (for example Z-down / Descend spells)."),
             new("tilemap", TilemapFieldKind, false, "Multi-layer 2D auto-tiled tilemap. Required when map is omitted; also renders the ground plane (and extruded blocks_sight boundaries) in first_person outdoor sectors."),
             new("roofs", AreaRoofsFieldKind, false, "Optional per-building overhead roof footprints cut away while the party stands inside them (visual-only; pairs with tilemap.roof_layer and never affects passability or witness/LOS)."),
             new("terrain", AreaTerrainFieldKind, false, "With \"renderer\": \"terrain\": the heightfield ground under the area's map, its grounds and its vegetation (see `tales schema renderers`), in metres."),
@@ -1395,8 +1410,11 @@ public static partial class DefinitionTypes
                 .Append(new Field("preset", new EnumKind(SkinLayout.Presets), false, "UI layout preset: \"classic\" (default Gold Box framed panels), \"full_viewport\" (full-screen 3D viewport with compact bottom FPS status bar and modal overlays), \"fps_bar\" (full-screen 3D viewport over a retro FPS bottom bar with live reactive leader portrait, big vital/track counters, and arms strip), or \"widescreen_bar\" (full-bleed viewport behind bottom-anchored cutout HUD clusters: left log/console, center horizontal party portraits over hotbar, right minimap/clock/controls)."))
                 .Append(new Field("right_stack", new EnumKind(SkinLayout.RightStacks), false, "Right-column stack order in widescreen_bar: \"status_top\" (default: status above map+controls), \"status_bottom\" (map+controls above status, pinning status flush bottom-right), or \"map_bottom_right\" (controls over status on the left of a full-height bottom-right minimap)."))
                 .Append(new Field("right_map_side", new EnumKind(SkinLayout.RightMapSides), false, "Horizontal position of the minimap relative to controls in widescreen_bar: \"left\" (default: map | controls) or \"right\" (controls | map, anchoring the minimap to the right edge)."))
+                .Append(new Field("show_controls", new BooleanKind(), false, "Whether to display the bottom-right .gb-controls box in widescreen_bar (default true). Set false for keyboard/order-driven crawlers so the minimap and status sit flush bottom-right."))
+                .Append(new Field("show_hotbar", new BooleanKind(), false, "Whether to display the built-in per-character [1]..[0] .gb-hotbar inside .gb-bottom-hotbar-dock (default true). Set false to render only active dock: \"bottom_hotbar\" module panels."))
+                .Append(new Field("show_portraits", new BooleanKind(), false, "Whether to display the default linear .gb-portraits strip inside .gb-center-hud in widescreen_bar (default true). Set false when replacing the center HUD with a dock: \"center_hud\" module panel."))
                 .ToList())), false,
-                "The panels' layout preset (\"classic\", \"full_viewport\", \"fps_bar\", or \"widescreen_bar\") or proportions object (with optional \"preset\", \"right_stack\", \"right_map_side\", and \"log_text_scale\"). Any proportions left out keep the Game's own; the player's own layout overrides them."),
+                "The panels' layout preset (\"classic\", \"full_viewport\", \"fps_bar\", or \"widescreen_bar\") or proportions object (with optional \"preset\", \"right_stack\", \"right_map_side\", \"show_controls\", \"show_hotbar\", \"show_portraits\", \"map_scale\", and \"log_text_scale\"). Any proportions left out keep the Game's own; the player's own layout overrides them."),
             new("sounds", SkinSoundsFieldKind, false, "Optional UI sound cues (click, menu_open, menu_close, buy, sell, page_turn, refuse) played on the UI audio bus while this skin is active."),
         ],
         """
