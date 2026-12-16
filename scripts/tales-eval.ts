@@ -373,6 +373,10 @@ function cmdBuildDataset(argv: string[]): void {
   let maxEscalateRatio = 0.18;
   let maxRecoveryRatio = 0.12;
   let shuffleSeed = 42;
+  let historyWindow = 3;
+  let lowMaxHpAugmentRate = 0.1;
+  let stripSaveLoad = true;
+  let stripRedundantLookMap = true;
   let jsonOut = false;
 
   for (let i = 0; i < argv.length; i++) {
@@ -385,6 +389,10 @@ function cmdBuildDataset(argv: string[]): void {
     else if (a === "--max-escalate-ratio") maxEscalateRatio = Number(argv[++i]);
     else if (a === "--max-recovery-ratio") maxRecoveryRatio = Number(argv[++i]);
     else if (a === "--shuffle-seed") shuffleSeed = Number(argv[++i]);
+    else if (a === "--history-window") historyWindow = Number(argv[++i]);
+    else if (a === "--low-max-hp-augment-rate") lowMaxHpAugmentRate = Number(argv[++i]);
+    else if (a === "--keep-save-load") stripSaveLoad = false;
+    else if (a === "--keep-look-map") stripRedundantLookMap = false;
     else if (a === "--json") jsonOut = true;
     else if (!a.startsWith("-")) inputs.push(a);
     else throw new Error(`Unknown build-dataset argument: ${a}`);
@@ -425,6 +433,10 @@ function cmdBuildDataset(argv: string[]): void {
     maxEscalateRatio: Number.isFinite(maxEscalateRatio) ? maxEscalateRatio : 0.18,
     maxRecoveryRatio: Number.isFinite(maxRecoveryRatio) ? maxRecoveryRatio : 0.12,
     shuffleSeed: Number.isFinite(shuffleSeed) ? shuffleSeed : 42,
+    historyWindow: Number.isFinite(historyWindow) ? historyWindow : 3,
+    lowMaxHpAugmentRate: Number.isFinite(lowMaxHpAugmentRate) ? lowMaxHpAugmentRate : 0.1,
+    stripSaveLoad,
+    stripRedundantLookMap,
   });
 
   const resolvedOut = path.resolve(outDir);

@@ -1627,6 +1627,20 @@ export default function talesHarness(pi: ExtensionAPI): void {
         ),
       }),
       async execute(_toolCallId, params) {
+        if (params.status === "done" && delegateSteps === 0) {
+          return {
+            isError: true,
+            content: [
+              {
+                type: "text",
+                text:
+                  "Cannot call delegate_finish(status=\"done\") before executing any game action (stepsExecuted=0). " +
+                  "Execute at least one action toward the directive first, or call delegate_finish(status=\"escalate\", reason=..., summary=...) if genuinely blocked.",
+              },
+            ],
+            details: { accepted: false, stepsExecuted: 0 },
+          };
+        }
         const traceBefore = captureTraceBefore(false);
         refreshPinnedLiveState();
         const status = params.status === "done" ? "done" : "escalated";

@@ -6,7 +6,9 @@ import {
   TRACE_SCHEMA_VERSION,
   type SessionRecorderEntry,
   type TraceRecord,
+  annotatePinnedStateHpPct,
   applyPlanAction,
+  augmentHealthyLowMaxHpPinnedState,
   buildDelegateDataset,
   buildDelegateTaskPrompt,
   buildStateFingerprint,
@@ -1223,4 +1225,109 @@ test("runMoveStepLoop stops immediately on inline on-map Damage taken even if st
   assert.equal(outcome.completed, 2);
   assert.equal(outcome.stoppedReason, "hazard_damage");
   assert.equal(outcome.lastParsed?.hazardDamage, true);
+});
+
+test("Delegate v3 upgrades: explicit HP%, save/look stripping, multi-turn history, 2-turn done, and low-max-HP augmentation", () => {
+  // 1. Explicit HP% in Party & Combatants and low-max-HP healthy check
+  const partyPinned = formatPinnedLiveState(
+    { screen: "play", position: { name: "Vault", x: 4, y: 2, facing: "south" } },
+    { party: [{ name: "Meriel", class: "Mage 1", tracks: ["HP 9/9", "SP 13/13"] }] },
+  )!;
+  assert.match(partyPinned, /Meriel \(Mage 1: HP 9\/9 \(100%\), SP 13\/13\)/);
+  assert.equal(inferSyntheticEscalationFromPinnedState(partyPinned, 40), null);
+
+  const hurtPinned = annotatePinnedStateHpPct(
+    "[LIVE GAME STATE]\nScreen: play\nParty: Meriel (Mage 1: HP 3/9)\n[/LIVE GAME STATE]",
+  )!;
+  assert.match(hurtPinned, /HP 3\/9 \(33%\)/);
+  assert.equal(inferSyntheticEscalationFromPinnedState(hurtPinned, 40)?.reason, "low_hp");
+
+  // 2. Low-max-HP augmentation preserves healthy >60% and never triggers low_hp
+  const aug = augmentHealthyLowMaxHpPinnedState(
+    "[LIVE GAME STATE]\nParty: Aldric (Fighter 1: HP 42/42 (100%))\n[/LIVE GAME STATE]",
+    1,
+  )!;
+  assert.match(aug, /HP \d+\/\d+ \((?:7\d|8\d|9\d|100)%\)/);
+  assert.equal(inferSyntheticEscalationFromPinnedState(aug, 40), null);
+
+  // 3. buildDelegateDataset v3 hygiene: strip save/look, build rolling history, 2-turn done
+  const mkStep = (
+    stepIndex: number,
+    toolName: string,
+    args: Record<string, unknown>,
+    x: number,
+    y: number,
+    delta = "Play: vault",
+  ): TraceRecord => ({
+    schemaVersion: TRACE_SCHEMA_VERSION,
+    type: "trace_step",
+    stepIndex,
+    ts: `2026-12-15T00:00:0${stepIndex}Z`,
+    role: "strategist",
+    sessionId: "test-v3",
+    branch: 0,
+    seqStart: stepIndex,
+    seqEnd: stepIndex,
+    seqs: [stepIndex],
+    pinned_state_packet: `[LIVE GAME STATE]\nScreen: play | Location: Vault [${x}, ${y}] facing north\nParty: Aldric (Fighter 1: HP 42/42)\n[/LIVE GAME STATE]`,
+    active_goal: "Explore the vault",
+    reasoning_or_plan: null,
+    tool_call: { name: toolName, args },
+    commands: [toolName === "tales_play" ? String(args.command ?? "") : toolName],
+    accepted: true,
+    refusedCount: 0,
+    wallBump: false,
+    outcome_delta: delta,
+    escalation_label: null,
+    screenBefore: "play",
+    screenAfter: "play",
+    areaBefore: "vault",
+    areaAfter: "vault",
+    posBefore: { x, y },
+    posAfter: { x, y: y - 1 },
+  });
+
+  const trace: TraceRecord[] = [
+    {
+      schemaVersion: TRACE_SCHEMA_VERSION,
+      type: "trace_header",
+      ts: "2026-12-15T00:00:00Z",
+      sessionId: "test-v3",
+      sessionLogPath: null,
+      campaign: "test-campaign",
+      seed: "1",
+      model: "deepseek/deepseek-flash",
+      harness: "pi-tales-harness",
+      mode: "solo",
+      gitCommit: "abc",
+    },
+    mkStep(1, "tales_play", { command: "save britain-prep" }, 4, 8),
+    mkStep(2, "tales_play", { command: "look" }, 4, 8),
+    mkStep(3, "tales_move_steps", { directions: ["north"] }, 4, 8, "Play: vault [4, 7] north"),
+    mkStep(4, "tales_move_steps", { directions: ["north"] }, 4, 7, "Play: vault [4, 6] north"),
+    mkStep(5, "tales_walk_to", { x: 4, y: 4 }, 4, 6, "Play: vault [4, 4] north"),
+    mkStep(6, "tales_play", { command: "search" }, 4, 4, "Found nothing."),
+  ];
+
+  const built = buildDelegateDataset([{ source: "mem", records: trace }], {
+    trainSeeds: ["1"],
+    evalSeeds: ["7"],
+    historyWindow: 3,
+    lowMaxHpAugmentRate: 0.3,
+  });
+
+  const targets = built.train.map((ex) => JSON.parse(ex.messages[ex.messages.length - 1].content));
+  // No save or pure look targets remain
+  for (const t of targets) {
+    if (t.tool === "tales_play") {
+      assert.doesNotMatch(String(t.args.command), /^(?:save|look|map)\b/i);
+    }
+  }
+  // At least one multi-turn step (messages.length >= 5) and synthetic done is 2-turn (messages.length === 5)
+  assert.ok(built.train.some((ex) => ex.kind === "step" && ex.messages.length >= 5));
+  const doneEx = built.train.find((ex) => ex.kind === "done");
+  assert.ok(doneEx, "expected synthetic done example after tales_walk_to");
+  assert.equal(doneEx!.messages.length, 5, "synthetic done must include preceding completing action");
+  // Every user/tool message with Party HP is annotated with (NN%)
+  assert.ok(built.train.every((ex) => !/HP 42\/42(?! \()/.test(ex.messages.map((m) => m.content).join("\n"))));
 });

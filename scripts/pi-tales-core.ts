@@ -484,6 +484,27 @@ export function detectSemanticBoundary(
   return null;
 }
 
+export function annotateHpTrackWithPct(text: string): string {
+  return text.replace(
+    /(\b(?:HP|Health|hit points)\s+(-?\d+)\/(\d+))(?!\s*\(\d+%\))/gi,
+    (_full, prefix: string, curRaw: string, maxRaw: string) => {
+      const cur = Number(curRaw);
+      const max = Number(maxRaw);
+      if (!Number.isFinite(cur) || !Number.isFinite(max) || max <= 0) return prefix;
+      const pct = Math.max(0, Math.min(100, Math.round((cur / max) * 100)));
+      return `${prefix} (${pct}%)`;
+    },
+  );
+}
+
+export function annotatePinnedStateHpPct(pinnedState: string | null | undefined): string | null {
+  if (!pinnedState || typeof pinnedState !== "string") return pinnedState ?? null;
+  return pinnedState
+    .split("\n")
+    .map((line) => (/^(?:Party|Combatants):\s/.test(line) ? annotateHpTrackWithPct(line) : line))
+    .join("\n");
+}
+
 export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState | null): string | null {
   if (!obs || typeof obs !== "object") return null;
 
@@ -532,7 +553,7 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
 
   if (screen !== "combat" && Array.isArray(j?.party) && j.party.length > 0) {
     const members = j.party.map((m: any) => {
-      const tracks = Array.isArray(m.tracks) ? m.tracks.join(", ") : "";
+      const tracks = Array.isArray(m.tracks) ? m.tracks.map((t: any) => annotateHpTrackWithPct(String(t))).join(", ") : "";
       const conds = Array.isArray(m.conditions) && m.conditions.length > 0 ? ` [${m.conditions.join(",")}]` : "";
       return `${m.name} (${m.class || "Lv1"}: ${tracks}${conds})`;
     });
@@ -565,9 +586,15 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
     const memberList = Array.isArray(f.members) ? f.members : [];
     const combatants = memberList
       .map((c: any) => {
-        const hp = c.value !== null && c.value !== undefined
-          ? `${trackLabel} ${c.value}${c.max !== null && c.max !== undefined ? `/${c.max}` : ""}`
-          : "";
+        let hp = "";
+        if (c.value !== null && c.value !== undefined) {
+          if (c.max !== null && c.max !== undefined && Number(c.max) > 0) {
+            const pct = Math.max(0, Math.min(100, Math.round((Number(c.value) / Number(c.max)) * 100)));
+            hp = `${trackLabel} ${c.value}/${c.max} (${pct}%)`;
+          } else {
+            hp = `${trackLabel} ${c.value}`;
+          }
+        }
         const posStr = c.position ? `[${c.position.x},${c.position.y}]` : "";
         const state = c.defeated ? "DEFEATED" : c.escaped ? "ESCAPED" : posStr;
         const turnMark = c.acting ? "*" : "";
@@ -2603,6 +2630,14 @@ export interface BuildDatasetOptions {
   maxDoneRatio?: number;
   maxRecoveryRatio?: number;
   shuffleSeed?: number;
+  /** Max rolling prior turns included in delegate step examples (default 3; 0 = 1-turn stateless). */
+  historyWindow?: number;
+  /** Strip save/load/stable commands from delegate targets & history (default true for delegate). */
+  stripSaveLoad?: boolean;
+  /** Strip pure look/map commands when [LIVE GAME STATE] is pinned (default true for delegate). */
+  stripRedundantLookMap?: boolean;
+  /** Fraction (0..0.3) of healthy train steps augmented with low-max-HP healthy values (e.g. 9/9 (100%)) to break raw-HP shortcuts (default 0.10 for delegate). */
+  lowMaxHpAugmentRate?: number;
 }
 
 export interface DatasetSplitStats {
@@ -2785,10 +2820,145 @@ function buildUserPromptFromStep(step: TraceStepRecord): string {
   if (step.active_goal) {
     parts.push(`Active Goal:\n${step.active_goal}`);
   }
-  if (step.pinned_state_packet) {
-    parts.push(step.pinned_state_packet);
+  const pinned = annotatePinnedStateHpPct(step.pinned_state_packet);
+  if (pinned) {
+    parts.push(pinned);
   }
   return parts.join("\n\n");
+}
+
+function isDisallowedDelegateCommand(
+  toolName: string,
+  args: Record<string, unknown>,
+  stripSaveLoad: boolean,
+  stripRedundantLookMap: boolean,
+  hasPinnedState: boolean,
+): boolean {
+  if (toolName !== "tales_play") return false;
+  const cmd = String(args?.command ?? "").trim();
+  if (!cmd) return true;
+  if (stripSaveLoad && /^(?:save|load|stable)\b/i.test(cmd)) return true;
+  if (stripRedundantLookMap && hasPinnedState && /^(?:look|l|map|m)$/i.test(cmd)) return true;
+  return false;
+}
+
+function stableHash32(text: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+const LOW_MAX_HP_HEALTHY_POOL: Array<[number, number]> = [
+  [8, 8],
+  [9, 9],
+  [10, 10],
+  [11, 11],
+  [12, 12],
+  [7, 9],
+  [8, 10],
+  [9, 11],
+  [10, 12],
+  [11, 14],
+];
+
+/**
+ * Rescales healthy Party HP values in a pinned state snapshot to low-max-HP healthy pairs
+ * (e.g. `HP 9/9 (100%)`, `HP 8/10 (80%)`) so small delegates learn to check the percentage
+ * rather than treating raw numbers like `9` as a shortcut for `low_hp`.
+ */
+export function augmentHealthyLowMaxHpPinnedState(pinnedState: string, seedHash: number): string | null {
+  if (!/^Party:\s/m.test(pinnedState)) return null;
+  let changed = false;
+  let memberIdx = 0;
+  const out = pinnedState
+    .split("\n")
+    .map((line) => {
+      if (!/^Party:\s/.test(line)) return line;
+      return line.replace(
+        /(\b(?:HP|Health|hit points)\s+)(-?\d+)\/(\d+)(\s*\(\d+%\))?/gi,
+        (full, label: string, curRaw: string, maxRaw: string) => {
+          const cur = Number(curRaw);
+          const max = Number(maxRaw);
+          if (!Number.isFinite(cur) || !Number.isFinite(max) || max <= 0) return full;
+          const pct = Math.round((cur / max) * 100);
+          // Only augment already-healthy party members (> 60% HP) so we never flip a low-HP state.
+          if (pct <= 60) return full;
+          const [newCur, newMax] =
+            LOW_MAX_HP_HEALTHY_POOL[(seedHash + memberIdx++) % LOW_MAX_HP_HEALTHY_POOL.length];
+          const newPct = Math.round((newCur / newMax) * 100);
+          changed = true;
+          return `${label}${newCur}/${newMax} (${newPct}%)`;
+        },
+      );
+    })
+    .join("\n");
+  return changed ? out : null;
+}
+
+function buildMultiTurnStepMessages(
+  systemPrompt: string,
+  steps: TraceStepRecord[],
+  targetIdx: number,
+  historyLen: number,
+  allowedTools: ReadonlySet<string>,
+  stripSaveLoad: boolean,
+  stripRedundantLookMap: boolean,
+  assistantPayload: Record<string, unknown>,
+): Array<{ role: "system" | "user" | "assistant"; content: string }> {
+  const target = steps[targetIdx];
+  const priorIndices: number[] = [];
+  for (let j = targetIdx - 1; j >= 0 && priorIndices.length < historyLen; j--) {
+    const prev = steps[j];
+    if (!prev.accepted) break;
+    if (!allowedTools.has(prev.tool_call.name) || prev.tool_call.name === "delegate_finish") break;
+    if (
+      isDisallowedDelegateCommand(
+        prev.tool_call.name,
+        prev.tool_call.args,
+        stripSaveLoad,
+        stripRedundantLookMap,
+        Boolean(prev.pinned_state_packet),
+      )
+    ) {
+      break;
+    }
+    if (prev.areaBefore && target.areaBefore && prev.areaBefore !== target.areaBefore) break;
+    if (prev.screenBefore && target.screenBefore && prev.screenBefore !== target.screenBefore) break;
+    priorIndices.unshift(j);
+  }
+
+  if (priorIndices.length === 0) {
+    return [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: buildUserPromptFromStep(target) },
+      { role: "assistant", content: JSON.stringify(assistantPayload) },
+    ];
+  }
+
+  const msgs: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
+    { role: "system", content: systemPrompt },
+    { role: "user", content: buildUserPromptFromStep(steps[priorIndices[0]]) },
+  ];
+
+  const targetPinned = annotatePinnedStateHpPct(target.pinned_state_packet);
+  for (let k = 0; k < priorIndices.length; k++) {
+    const idx = priorIndices[k];
+    const st = steps[idx];
+    msgs.push({
+      role: "assistant",
+      content: JSON.stringify({ tool: st.tool_call.name, args: st.tool_call.args }),
+    });
+    const delta = (st.outcome_delta || "OK").trim().slice(0, 500) || "OK";
+    const isLastPrior = k === priorIndices.length - 1;
+    const toolText = isLastPrior && targetPinned ? `${delta}\n\n${targetPinned}` : delta;
+    msgs.push({ role: "user", content: toolText });
+  }
+
+  msgs.push({ role: "assistant", content: JSON.stringify(assistantPayload) });
+  return msgs;
 }
 
 function toSeedSet(input: ReadonlySet<string> | string[] | undefined, defaults: string[]): Set<string> {
@@ -2813,6 +2983,13 @@ export function buildDelegateDataset(
   const maxDoneRatio = Math.max(0, Math.min(0.3, options?.maxDoneRatio ?? 0.1));
   const maxRecoveryRatio = Math.max(0, Math.min(0.5, options?.maxRecoveryRatio ?? 0.12));
   const shuffleSeed = options?.shuffleSeed ?? 42;
+  const historyWindow = Math.max(0, Math.min(6, Math.floor(options?.historyWindow ?? (track === "delegate" ? 3 : 0))));
+  const stripSaveLoad = options?.stripSaveLoad ?? track === "delegate";
+  const stripRedundantLookMap = options?.stripRedundantLookMap ?? track === "delegate";
+  const lowMaxHpAugmentRate = Math.max(
+    0,
+    Math.min(0.3, options?.lowMaxHpAugmentRate ?? (track === "delegate" ? 0.1 : 0)),
+  );
 
   // Enforce disjoint train and eval seed sets up front so leakage is impossible.
   for (const s of trainSeeds) {
@@ -2951,7 +3128,16 @@ export function buildDelegateDataset(
       // Skip emitting a normal `step` when a hard escalation boundary fired on this exact state
       // so the delegate sees clean, non-contradictory labels.
       const isDelegateFinish = st.tool_call.name === "delegate_finish";
-      if (allowedTools.has(st.tool_call.name) && st.accepted && (!syntheticEsc || isDelegateFinish)) {
+      const isDisallowedCmd =
+        track === "delegate" &&
+        isDisallowedDelegateCommand(
+          st.tool_call.name,
+          st.tool_call.args,
+          stripSaveLoad,
+          stripRedundantLookMap,
+          Boolean(st.pinned_state_packet),
+        );
+      if (allowedTools.has(st.tool_call.name) && st.accepted && !isDisallowedCmd && (!syntheticEsc || isDelegateFinish)) {
         const assistantPayload: Record<string, unknown> = {
           tool: st.tool_call.name,
           args: st.tool_call.args,
@@ -2963,6 +3149,22 @@ export function buildDelegateDataset(
         const escReason = isRealEscalate
           ? String((st.tool_call.args as any)?.reason || st.escalation_label || "delegate_escalated")
           : null;
+
+        const stepHash = stableHash32(`${input.source}:${st.stepIndex}:${shuffleSeed}`);
+        // Mix 0-turn fresh start (~25%) with 1..historyWindow multi-turn rolling windows (~75%)
+        // so the delegate masters both turn-0 cold directives and live multi-turn continuations.
+        const chosenHistory =
+          kind === "step" && historyWindow > 0 ? stepHash % (historyWindow + 1) : 0;
+        const stepMessages = buildMultiTurnStepMessages(
+          systemPrompt,
+          steps,
+          i,
+          chosenHistory,
+          allowedTools,
+          stripSaveLoad,
+          stripRedundantLookMap,
+          assistantPayload,
+        );
 
         pushUnique(split, kind, {
           track,
@@ -2978,23 +3180,72 @@ export function buildDelegateDataset(
           seqs: st.seqs,
           accepted: true,
           escalation_label: st.escalation_label,
-          messages: [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: userPrompt },
-            { role: "assistant", content: JSON.stringify(assistantPayload) },
-          ],
+          messages: stepMessages,
         });
+
+        // 2a. Healthy low-max-HP augmentation (train split only): rescale healthy Party HP to
+        // low-max-HP full/high pairs (e.g. `HP 9/9 (100%)`) on a slice of normal steps so the
+        // delegate learns to evaluate HP% rather than memorizing raw numbers like `9` as `low_hp`.
+        if (
+          split === "train" &&
+          track === "delegate" &&
+          kind === "step" &&
+          lowMaxHpAugmentRate > 0 &&
+          st.pinned_state_packet &&
+          (stepHash % 1000) / 1000 < lowMaxHpAugmentRate
+        ) {
+          const annotated = annotatePinnedStateHpPct(st.pinned_state_packet)!;
+          const augPinned = augmentHealthyLowMaxHpPinnedState(annotated, stepHash);
+          if (augPinned) {
+            const augPrompt = [st.active_goal ? `Active Goal:\n${st.active_goal}` : null, augPinned]
+              .filter(Boolean)
+              .join("\n\n");
+            pushUnique(split, "step", {
+              track,
+              kind: "step",
+              campaign,
+              seed,
+              sourceTrace: input.source,
+              synthetic: true,
+              tool: st.tool_call.name,
+              escalationReason: null,
+              sessionId: st.sessionId,
+              stepIndex: st.stepIndex,
+              seqs: st.seqs,
+              accepted: true,
+              escalation_label: st.escalation_label,
+              messages: [
+                { role: "system", content: systemPrompt },
+                { role: "user", content: augPrompt },
+                { role: "assistant", content: JSON.stringify(assistantPayload) },
+              ],
+            });
+          }
+        }
       }
 
       // 2b. Synthetic `delegate_finish(status="done")` examples when a bounded sub-goal just completed
-      // (combat victory or `tales_walk_to` arrival), using an explicit bounded directive so it never
-      // collides with the overarching campaign `step` prompt.
+      // (combat victory or `tales_walk_to` arrival). Always wrapped as a 2-turn conversation showing
+      // the completing action + tool result BEFORE `delegate_finish("done")` so the model never learns
+      // to hallucinate `done` at 0 steps.
       if (track === "delegate" && !syntheticEsc && i > 0 && st.pinned_state_packet) {
         const prev = steps[i - 1];
+        const prevAllowed =
+          allowedTools.has(prev.tool_call.name) &&
+          prev.tool_call.name !== "delegate_finish" &&
+          !isDisallowedDelegateCommand(
+            prev.tool_call.name,
+            prev.tool_call.args,
+            stripSaveLoad,
+            stripRedundantLookMap,
+            Boolean(prev.pinned_state_packet),
+          );
         const combatJustWon =
+          prevAllowed &&
           prev.screenBefore === "combat" &&
           (st.screenBefore === "play" || /Combat:\s*ended|Victory!|You are victorious/i.test(prev.outcome_delta || ""));
         const walkJustArrived =
+          prevAllowed &&
           !combatJustWon &&
           prev.tool_call.name === "tales_walk_to" &&
           prev.accepted &&
@@ -3016,6 +3267,22 @@ export function buildDelegateDataset(
               summary: doneSummary,
             },
           };
+          const prevPinned = annotatePinnedStateHpPct(prev.pinned_state_packet);
+          const afterPinned = annotatePinnedStateHpPct(st.pinned_state_packet)!;
+          const prevDelta = (prev.outcome_delta || "OK").trim().slice(0, 500) || "OK";
+          const doneMessages: Array<{ role: "system" | "user" | "assistant"; content: string }> = prevPinned
+            ? [
+                { role: "system", content: systemPrompt },
+                { role: "user", content: `Active Goal:\n${doneDirective}\n\n${prevPinned}` },
+                { role: "assistant", content: JSON.stringify({ tool: prev.tool_call.name, args: prev.tool_call.args }) },
+                { role: "user", content: `${prevDelta}\n\n${afterPinned}` },
+                { role: "assistant", content: JSON.stringify(donePayload) },
+              ]
+            : [
+                { role: "system", content: systemPrompt },
+                { role: "user", content: `Active Goal:\n${doneDirective}\n\n${afterPinned}` },
+                { role: "assistant", content: JSON.stringify(donePayload) },
+              ];
           pushUnique(split, "done", {
             track,
             kind: "done",
@@ -3030,11 +3297,7 @@ export function buildDelegateDataset(
             seqs: [],
             accepted: true,
             escalation_label: "delegate_done",
-            messages: [
-              { role: "system", content: systemPrompt },
-              { role: "user", content: `Active Goal:\n${doneDirective}\n\n${st.pinned_state_packet}` },
-              { role: "assistant", content: JSON.stringify(donePayload) },
-            ],
+            messages: doneMessages,
           });
         }
       }
@@ -3046,10 +3309,19 @@ export function buildDelegateDataset(
         i + 1 < steps.length
       ) {
         const next = steps[i + 1];
+        const nextDisallowed =
+          track === "delegate" &&
+          isDisallowedDelegateCommand(
+            next.tool_call.name,
+            next.tool_call.args,
+            stripSaveLoad,
+            stripRedundantLookMap,
+            Boolean(next.pinned_state_packet),
+          );
         const sameCall =
           st.tool_call.name === next.tool_call.name &&
           JSON.stringify(st.tool_call.args) === JSON.stringify(next.tool_call.args);
-        if (allowedTools.has(next.tool_call.name) && next.accepted && !sameCall) {
+        if (allowedTools.has(next.tool_call.name) && next.accepted && !sameCall && !nextDisallowed) {
           const badAssistant = JSON.stringify({
             tool: st.tool_call.name,
             args: st.tool_call.args,
@@ -3058,9 +3330,10 @@ export function buildDelegateDataset(
             tool: next.tool_call.name,
             args: next.tool_call.args,
           });
+          const nextPinned = annotatePinnedStateHpPct(next.pinned_state_packet);
           const feedbackParts = [
             `Tool result (REFUSED):\n${st.outcome_delta.slice(0, 600)}`,
-            next.pinned_state_packet ? `Updated state:\n${next.pinned_state_packet}` : null,
+            nextPinned ? `Updated state:\n${nextPinned}` : null,
             "Do not repeat the refused command. Emit ONE valid corrective JSON tool call.",
           ].filter(Boolean);
 
