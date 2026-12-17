@@ -729,7 +729,19 @@ public sealed class GridExploration(CampaignRunner runner)
             }
         }
 
-        runner.Chain.Run(Rules.Reference(State.Area, $"$.cells[{index}].event"), dice, facts);
+        (int previousX, int previousY) = (runner.TriggerCellX, runner.TriggerCellY);
+        runner.TriggerCellX = State.X;
+        runner.TriggerCellY = State.Y;
+        try
+        {
+            runner.Chain.Run(Rules.Reference(State.Area, $"$.cells[{index}].event"), dice, facts);
+        }
+        finally
+        {
+            runner.TriggerCellX = previousX;
+            runner.TriggerCellY = previousY;
+        }
+
         return true;
     }
 

@@ -289,6 +289,12 @@ public sealed partial class CampaignRunner
     private int _areaEnteredDepth;
     private bool _inTurnHook;
 
+    /// <summary>The area cell currently triggering a cell event, or -1 when outside one; published to campaign.event handlers.</summary>
+    internal int TriggerCellX { get; set; } = -1;
+
+    /// <summary>The area cell currently triggering a cell event, or -1 when outside one; published to campaign.event handlers.</summary>
+    internal int TriggerCellY { get; set; } = -1;
+
     /// <summary>Whether the active area (or campaign default) opts into per-action exploration turns (ticking area actors on every world-mutating action rather than only on movement steps).</summary>
     internal bool IsPerActionTurnMode()
     {

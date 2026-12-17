@@ -373,6 +373,34 @@ public sealed class ScriptErgonomicsTests
     }
 
     [Fact]
+    public void Campaign_event_carries_the_triggering_cell_for_cell_events()
+    {
+        using TempModules scratch = new();
+        WriteScaffold(
+            scratch,
+            "cell-camp",
+            campJs: """
+                on("campaign.event", (ev, state) => {
+                    say("event=" + ev.event + " x=" + ev.x + " y=" + ev.y);
+                });
+                """,
+            extraCampDefs: """
+              ,
+              { "type": "event", "id": "cell_ping", "kind": "branch", "branches": [] }
+            """,
+            extraAreaFields: """
+                ,
+                "cells": [{ "at": [1, 0], "interact": true, "event": "cell_ping" }]
+                """);
+
+        ModuleSet set = LoadSet(scratch, "cell-camp");
+        CampaignRunner runner = StartCampaign(set, "cell-camp:main");
+
+        List<PlayFact> facts = runner.Execute("interact east", DeterministicRandom.Shared);
+        Assert.Contains(facts.OfType<ScriptSaidFact>(), f => f.Text == "event=cell-camp:cell_ping x=1 y=0");
+    }
+
+    [Fact]
     public void Combat_ended_spell_field_cast_and_script_state_hud_functions_work()
     {
         using TempModules scratch = new();

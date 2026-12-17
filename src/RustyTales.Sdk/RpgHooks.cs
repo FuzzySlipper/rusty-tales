@@ -17,8 +17,10 @@ public static class RpgHooks
         [
             new("event", ExprType.Text, "The event (module:id).", "event"),
             new("kind", ExprType.Text, "Its kind: text, menu, combat, set, branch, ..."),
+            new("x", ExprType.Number, "The triggering area cell's column, or -1 when the event was not triggered by a cell."),
+            new("y", ExprType.Number, "The triggering area cell's row, or -1 when the event was not triggered by a cell."),
         ],
-        raised => [("event", ScriptArg.Of(raised.Event)), ("kind", ScriptArg.Of(raised.Kind))]);
+        raised => [("event", ScriptArg.Of(raised.Event)), ("kind", ScriptArg.Of(raised.Kind)), ("x", ScriptArg.Of(raised.X)), ("y", ScriptArg.Of(raised.Y))]);
 
     /// <summary>Asked before the campaign's wipe policy runs when the whole party falls; returning "area/entry" restores and respawns the party there instead.</summary>
     public static HookPoint<PartyDefeatQuery, PartyDefeatAnswer> PartyDefeat { get; } = new(
@@ -458,8 +460,8 @@ public static class RpgHooks
     ];
 }
 
-/// <summary>An authored campaign event (module:id) of <paramref name="Kind"/> begins.</summary>
-public sealed record CampaignEventRaised(string Event, string Kind);
+/// <summary>An authored campaign event (module:id) of <paramref name="Kind"/> begins; <paramref name="X"/> and <paramref name="Y"/> are the triggering area cell, or -1 when it was not triggered by a cell.</summary>
+public sealed record CampaignEventRaised(string Event, string Kind, int X = -1, int Y = -1);
 
 /// <summary>The whole party fell in <paramref name="Area"/> (module:id) at <paramref name="NowMs"/>.</summary>
 public sealed record PartyDefeatQuery(string Area, long NowMs);

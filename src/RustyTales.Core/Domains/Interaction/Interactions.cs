@@ -306,7 +306,18 @@ public sealed class Interactions(CampaignRunner runner)
                     Definition evt = hasCellInteract
                         ? Rules.Reference(area, $"$.cells[{cellIndex}].event")
                         : prefab!.DefaultEvent!;
-                    runner.Chain.Run(evt, dice, facts);
+                    (int previousX, int previousY) = (runner.TriggerCellX, runner.TriggerCellY);
+                    runner.TriggerCellX = cx;
+                    runner.TriggerCellY = cy;
+                    try
+                    {
+                        runner.Chain.Run(evt, dice, facts);
+                    }
+                    finally
+                    {
+                        runner.TriggerCellX = previousX;
+                        runner.TriggerCellY = previousY;
+                    }
                 }
             }
         }

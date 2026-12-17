@@ -89,7 +89,7 @@ public sealed class EventChain(CampaignRunner runner)
         Present(evt, facts);
         string kind = evt.Json.GetProperty("kind").GetString()!;
         CampaignContext context = new(runner, dice, facts);
-        context.Raise(RpgHooks.CampaignEvent, new CampaignEventRaised(evt.QualifiedId, kind));
+        context.Raise(RpgHooks.CampaignEvent, new CampaignEventRaised(evt.QualifiedId, kind, runner.TriggerCellX, runner.TriggerCellY));
         if (Rules.Domains.FindKind("event", kind) is { Run: { } run })
         {
             return (Definition?)run(context, evt);
