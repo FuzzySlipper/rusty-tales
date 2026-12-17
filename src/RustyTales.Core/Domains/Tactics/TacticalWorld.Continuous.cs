@@ -63,7 +63,7 @@ internal sealed partial class TacticalWorld
     /// </summary>
     internal bool IsHostile(TacticalBody from, TacticalBody to)
     {
-        if (from == to)
+        if (from == to || IsBodyDown(from) || IsBodyDown(to))
         {
             return false;
         }
@@ -78,7 +78,7 @@ internal sealed partial class TacticalWorld
         // Provoked individual bodies or provoked faction pairs are hostile to the other side.
         if (from.Provoked || to.Provoked)
         {
-            if (PlacementOf(from).Party || PlacementOf(to).Party)
+            if (IsPartyAllied(from) || IsPartyAllied(to))
             {
                 return true;
             }
@@ -113,7 +113,7 @@ internal sealed partial class TacticalWorld
         }
 
         BodyPlacement struckPlacement = PlacementOf(struck);
-        if (struckPlacement.Party)
+        if (struckPlacement.Party || struckPlacement.CompanionPartyIndex.HasValue)
         {
             return;
         }
@@ -160,7 +160,7 @@ internal sealed partial class TacticalWorld
             }
 
             BodyPlacement allyPlacement = PlacementOf(ally);
-            if (allyPlacement.Party)
+            if (allyPlacement.Party || allyPlacement.CompanionPartyIndex.HasValue)
             {
                 continue;
             }
@@ -1341,7 +1341,7 @@ internal sealed partial class TacticalWorld
 
         if (Acting(body))
         {
-            if (state.Do is "chase" or "retreat" or "hold_range")
+            if (state.Do is "chase" or "retreat" or "hold_range" or "follow_party")
             {
                 TryAct(body, state, target);
             }
@@ -1427,7 +1427,293 @@ internal sealed partial class TacticalWorld
             case "return_home":
                 DoContinuousReturnHome(body, placement, behavior, state, mind);
                 break;
+            case "follow_party":
+                DoContinuousFollowParty(body, placement, state, target, stepSeconds);
+                break;
         }
+    }
+
+    private static readonly BehaviorState DefaultCompanionState = new(
+        Name: "follow",
+        Do: "follow_party",
+        Act: null,
+        Min: 2,
+        Max: 6,
+        Distance: 3,
+        To: [],
+        SpeedScale: 1.0,
+        SlotOffset: null,
+        FollowMin: 0.6,
+        CatchupDist: 3.5,
+        MaxLeash: 14.0,
+        Separation: 0.75);
+
+    /// <summary>Built-in default fireteam AI for party-backed companions when no explicit <c>default_behavior</c> is authored.</summary>
+    private void ThinkDefaultCompanion(TacticalBody body)
+    {
+        BehaviorMind mind = body.Mind ??= new BehaviorMind { State = "follow", SinceMs = NowMs, NextMs = NowMs };
+        if (NowMs < mind.NextMs)
+        {
+            return;
+        }
+
+        mind.NextMs = NowMs + 200;
+        SpatialVec3 selfPos = WorldPosOf(body);
+        List<(BehaviorFoe Foe, double Dist)> found = [];
+        foreach (TacticalBody other in _bodies.Values)
+        {
+            if (!IsHostile(body, other))
+            {
+                continue;
+            }
+
+            SpatialVec3 otherPos = WorldPosOf(other);
+            double dist = Math.Sqrt(Math.Pow(otherPos.X - selfPos.X, 2) + Math.Pow(otherPos.Y - selfPos.Y, 2) + Math.Pow(otherPos.Z - selfPos.Z, 2));
+            if (dist <= 14.0 && SeesContinuous(body, other).Seen)
+            {
+                BodyPlacement op = PlacementOf(other);
+                found.Add((new BehaviorFoe(other.Id, op.Name, op.Faction, other.X, other.Y, Math.Max(0, (int)Math.Round(dist))), dist));
+            }
+        }
+
+        List<BehaviorFoe> foes = found.OrderBy(f => f.Dist).ThenBy(f => f.Foe.Body, StringComparer.Ordinal).Select(f => f.Foe).ToList();
+        PrioritizeSquadFocus(body, foes);
+        TacticalBody? target = null;
+        if (foes.Count > 0)
+        {
+            BehaviorFoe pick = foes[0];
+            mind.Target = pick.Body;
+            mind.Seen = (pick.X, pick.Y);
+            mind.SeenMs = NowMs;
+            target = Body(pick.Body);
+        }
+
+        DoContinuousFollowParty(body, PlacementOf(body), DefaultCompanionState, target, stepSeconds: 0.2);
+    }
+
+    private void UpdateFormationHeading(SpatialVec3 leaderPos, double leaderYaw)
+    {
+        if (!_state.FormationYaw.HasValue)
+        {
+            _state.FormationYaw = ContinuousAreaConfig.NormalizeYaw(leaderYaw);
+            _state.FormationAnchor = (leaderPos.X, leaderPos.Y);
+            return;
+        }
+
+        if (_state.FormationAnchor is not (double ax, double ay))
+        {
+            _state.FormationAnchor = (leaderPos.X, leaderPos.Y);
+            return;
+        }
+
+        // Hysteresis deadzone: only rotate the fireteam's trailing formation heading once the leader
+        // actually moves >= 0.45u, so spinning the mouse or turning around in place lets the player
+        // look directly at their squad behind them instead of orbiting in lockstep.
+        double dx = leaderPos.X - ax;
+        double dy = leaderPos.Y - ay;
+        double moved = Math.Sqrt((dx * dx) + (dy * dy));
+        if (moved < 0.45)
+        {
+            return;
+        }
+
+        double currentYaw = _state.FormationYaw.Value;
+        double delta = ((leaderYaw - currentYaw + 540.0) % 360.0) - 180.0;
+        double blend = Math.Clamp(moved / 1.5, 0.35, 1.0);
+        _state.FormationYaw = ContinuousAreaConfig.NormalizeYaw(currentYaw + (delta * blend));
+        _state.FormationAnchor = (leaderPos.X, leaderPos.Y);
+    }
+
+    private void DoContinuousFollowParty(
+        TacticalBody body,
+        BodyPlacement placement,
+        BehaviorState state,
+        TacticalBody? target,
+        double stepSeconds)
+    {
+        if (Setup.Party is not BodyPlacement partyPlacement || Body(partyPlacement.Id) is not TacticalBody leader)
+        {
+            return;
+        }
+
+        SpatialVec3 leaderPos = WorldPosOf(leader);
+        double leaderYaw = YawOf(leader);
+        UpdateFormationHeading(leaderPos, leaderYaw);
+        double formYaw = _state.FormationYaw ?? leaderYaw;
+
+        SpatialVec3 selfPos = WorldPosOf(body);
+        double dxLeader = leaderPos.X - selfPos.X;
+        double dyLeader = leaderPos.Y - selfPos.Y;
+        double distToLeader = Math.Sqrt((dxLeader * dxLeader) + (dyLeader * dyLeader));
+
+        string stance = _state.SquadStance;
+
+        // 1. Opportunistic attack on visible hostile target.
+        bool acted = false;
+        if (target is not null && !IsBodyDown(target))
+        {
+            SpatialVec3 tPos = WorldPosOf(target);
+            FaceContinuous(body, new WorldPoint(Area.QualifiedId, tPos.X, tPos.Y, tPos.Z));
+            acted = TryAct(body, state, target);
+        }
+
+        // 2. Hold stance: stay put and cover sightlines (never relocate or leash-warp).
+        if (string.Equals(stance, "hold", StringComparison.Ordinal))
+        {
+            if (target is null)
+            {
+                SetBodyWorldPose(body, selfPos.X, selfPos.Y, selfPos.Z, formYaw);
+            }
+
+            return;
+        }
+
+        // 3. Max-leash regrouping when stuck far behind a closed door or geometry.
+        double rad = formYaw * (Math.PI / 180.0);
+        double fwdX = Math.Sin(rad);
+        double fwdY = -Math.Cos(rad);
+        double rightX = Math.Cos(rad);
+        double rightY = Math.Sin(rad);
+        (double lateral, double back) = state.SlotOffset ?? placement.CompanionSlot ?? (0.0, 1.8);
+        double slotX = leaderPos.X + (rightX * lateral) - (fwdX * back);
+        double slotY = leaderPos.Y + (rightY * lateral) - (fwdY * back);
+
+        if (state.MaxLeash > 0 && distToLeader > state.MaxLeash)
+        {
+            SpatialVec3 regroup = FindPassableRegroupPoint(leaderPos, fwdX, fwdY, rightX, rightY, lateral, back, placement);
+            SetBodyWorldPose(body, regroup.X, regroup.Y, regroup.Z, formYaw);
+            body.NavContinuation = default;
+            return;
+        }
+
+        // 4. Aggressive engage / focus stance: close on visible hostile while staying inside leash.
+        if (target is not null
+            && !IsBodyDown(target)
+            && !acted
+            && stance is "engage" or "focus"
+            && (state.MaxLeash <= 0 || distToLeader < state.MaxLeash * 0.85))
+        {
+            SpatialVec3 tPos = WorldPosOf(target);
+            double distToTarget = Distance3D(body, target);
+            double combatStop = Math.Max(2.2, placement.Radius + PlacementOf(target).Radius + 1.0);
+            if (distToTarget > combatStop)
+            {
+                StepContinuousBody(body, new WorldPoint(Area.QualifiedId, tPos.X, tPos.Y, tPos.Z), toward: true, stepSeconds: stepSeconds, speedScale: state.SpeedScale, avoidHazards: true);
+                FaceContinuous(body, new WorldPoint(Area.QualifiedId, tPos.X, tPos.Y, tPos.Z));
+                return;
+            }
+        }
+
+        // 5. Personal-space separation from other allies and extra doorway clearance from the leader.
+        double sepX = 0.0;
+        double sepY = 0.0;
+        double baseSep = Math.Max(0.2, state.Separation);
+        double leaderClearance = Math.Max(baseSep, placement.Radius + partyPlacement.Radius + 0.3);
+        foreach (TacticalBody other in _bodies.Values)
+        {
+            if (other == body || IsBodyDown(other) || !IsPartyAllied(other))
+            {
+                continue;
+            }
+
+            SpatialVec3 oPos = WorldPosOf(other);
+            double ox = selfPos.X - oPos.X;
+            double oy = selfPos.Y - oPos.Y;
+            double d = Math.Sqrt((ox * ox) + (oy * oy));
+            double minSep = other == leader ? leaderClearance : baseSep;
+            if (d < minSep)
+            {
+                double push = (minSep - d) / Math.Max(0.1, minSep);
+                if (d > 1e-4)
+                {
+                    sepX += (ox / d) * push * 1.35;
+                    sepY += (oy / d) * push * 1.35;
+                }
+                else
+                {
+                    // Deterministic tie-breaker when overlapping exact coordinates.
+                    double angle = (StringComparer.Ordinal.GetHashCode(body.Id) & 7) * (Math.PI / 4.0);
+                    sepX += Math.Cos(angle) * 0.8;
+                    sepY += Math.Sin(angle) * 0.8;
+                }
+            }
+        }
+
+        double toSlotX = slotX - selfPos.X;
+        double toSlotY = slotY - selfPos.Y;
+        double distToSlot = Math.Sqrt((toSlotX * toSlotX) + (toSlotY * toSlotY));
+        double sepLen = Math.Sqrt((sepX * sepX) + (sepY * sepY));
+        double followMin = Math.Max(0.15, state.FollowMin);
+
+        if (distToSlot <= followMin && sepLen < 0.05)
+        {
+            if (target is null)
+            {
+                SetBodyWorldPose(body, selfPos.X, selfPos.Y, selfPos.Z, formYaw);
+            }
+
+            return;
+        }
+
+        double goalX = distToSlot > followMin ? slotX + sepX : selfPos.X + (sepX * 1.5);
+        double goalY = distToSlot > followMin ? slotY + sepY : selfPos.Y + (sepY * 1.5);
+        double goalZ = _context.Runner.Grid.GroundAt(Area, goalX, goalY);
+        double speedScale = state.SpeedScale;
+        if (state.CatchupDist > 0 && distToSlot >= state.CatchupDist)
+        {
+            speedScale = Math.Max(speedScale, 1.0) * 1.45;
+        }
+
+        StepContinuousBody(body, new WorldPoint(Area.QualifiedId, goalX, goalY, goalZ), toward: true, stepSeconds: stepSeconds, speedScale: speedScale, avoidHazards: true);
+        if (target is not null && !IsBodyDown(target))
+        {
+            SpatialVec3 tPos = WorldPosOf(target);
+            FaceContinuous(body, new WorldPoint(Area.QualifiedId, tPos.X, tPos.Y, tPos.Z));
+        }
+    }
+
+    private SpatialVec3 FindPassableRegroupPoint(
+        SpatialVec3 leaderPos,
+        double fwdX,
+        double fwdY,
+        double rightX,
+        double rightY,
+        double lateral,
+        double back,
+        BodyPlacement placement)
+    {
+        ContinuousAreaConfig areaCfg = _context.Runner.Continuous.ConfigOf(Area);
+        double margin = Math.Max(0.35, placement.Radius);
+        (double Lat, double Back)[] probes =
+        [
+            (lateral, back),
+            (lateral * 0.5, Math.Max(0.9, back * 0.6)),
+            (0.0, 1.2),
+            (-lateral, back),
+            (0.9, 0.0),
+            (-0.9, 0.0),
+            (0.0, 0.0),
+        ];
+
+        WorldPoint leaderEye = new(Area.QualifiedId, leaderPos.X, leaderPos.Y, leaderPos.Z + (placement.Height * 0.5));
+        foreach ((double lat, double bk) in probes)
+        {
+            double px = Math.Clamp(leaderPos.X + (rightX * lat) - (fwdX * bk), areaCfg.BoundsMin.X + margin, areaCfg.BoundsMax.X - margin);
+            double py = Math.Clamp(leaderPos.Y + (rightY * lat) - (fwdY * bk), areaCfg.BoundsMin.Y + margin, areaCfg.BoundsMax.Y - margin);
+            double pz = _context.Runner.Grid.GroundAt(Area, px, py);
+            if (IsHazardousOrFluidSurface(areaCfg, px, py, pz))
+            {
+                continue;
+            }
+
+            WorldPoint probeEye = new(Area.QualifiedId, px, py, pz + (placement.Height * 0.5));
+            if (_context.Runner.SpatialBackend is null || _context.Runner.World.InSight(leaderEye, probeEye))
+            {
+                return new SpatialVec3(px, py, pz);
+            }
+        }
+
+        return leaderPos;
     }
 
     private void DoContinuousReturnHome(TacticalBody body, BodyPlacement placement, TacticalBehavior behavior, BehaviorState state, BehaviorMind mind)

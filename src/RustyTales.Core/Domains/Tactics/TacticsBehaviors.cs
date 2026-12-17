@@ -20,18 +20,18 @@ internal static class TacticsBehaviors
     internal const int DefaultMin = 2;
 
     /// <summary>What a state does.</summary>
-    public static readonly string[] Kinds = ["patrol", "wander", "alert", "chase", "search", "retreat", "hold_range", "return_home"];
+    public static readonly string[] Kinds = ["patrol", "wander", "alert", "chase", "search", "retreat", "hold_range", "return_home", "follow_party"];
 
     /// <summary>What a body knows as it thinks, read by guards and scores as behavior.&lt;name&gt;.</summary>
-    public static readonly string[] Values = ["foes_seen", "distance", "home_distance", "state_ms", "since_seen_ms", "at_last_seen", "heard", "since_heard_ms"];
+    public static readonly string[] Values = ["foes_seen", "distance", "home_distance", "dist_to_leader", "squad_stance", "state_ms", "since_seen_ms", "at_last_seen", "heard", "since_heard_ms"];
 
     private const Roots Reads = Roots.Behavior | Roots.Campaign | Roots.Area;
 
-    private const string WhatItKnows = "behavior.foes_seen (how many foes it sees), behavior.distance (steps to the foe it is after, or to where it last saw or heard one; -1: none), behavior.home_distance (distance in world units or steps from its spawn position), behavior.state_ms (how long it has been in this state), behavior.since_seen_ms (since it last saw or heard a foe; -1: never), behavior.at_last_seen (1 when it stands where it last saw or heard one), behavior.heard (1 when a loud timed_action was heard since its last think, else 0), behavior.since_heard_ms (since it last heard a loud timed_action; -1: never) and its parameters";
+    private const string WhatItKnows = "behavior.foes_seen (how many foes it sees), behavior.distance (steps to the foe it is after, or to where it last saw or heard one; -1: none), behavior.home_distance (distance in world units or steps from its spawn position), behavior.dist_to_leader (distance in world units or steps from the active party leader; -1: none), behavior.squad_stance (text: current squad stance 'follow', 'hold', 'engage', or 'focus'), behavior.state_ms (how long it has been in this state), behavior.since_seen_ms (since it last saw or heard a foe; -1: never), behavior.at_last_seen (1 when it stands where it last saw or heard one), behavior.heard (1 when a loud timed_action was heard since its last think, else 0), behavior.since_heard_ms (since it last heard a loud timed_action; -1: never) and its parameters";
 
     public static DefinitionType Type { get; } = new(
         "tactical_behavior",
-        "How a body that isn't the party acts on its own in a tactical area: named states, each doing one thing, and the transitions between them. patrol walks the body's route or continuous waypoints; wander strolls deterministically around its spawn pos within radius (pausing naturally and avoiding fluid/hazard surfaces); alert stands and faces the foe it noticed; chase goes after its target and uses act when the target is in reach; search goes to where it last saw a foe and then wanders; retreat backs away from the threat until it is distance steps off; hold_range keeps its target between min and max steps away and uses act from there; return_home breaks off pursuit, walks back to its spawn position, and clears provocation on arrival. A foe is a body of another faction (not neutral) within sight steps that it can see. Every think_ms of game time the body looks, takes the transition of its state whose guard holds with the highest score (the first listed on a tie), and does its state's thing. Guards and scores read " + WhatItKnows + ". Put the behavior on a body in an area's tactics (behavior).",
+        "How a body that isn't the party acts on its own in a tactical area: named states, each doing one thing, and the transitions between them. patrol walks the body's route or continuous waypoints; wander strolls deterministically around its spawn pos within radius (pausing naturally and avoiding fluid/hazard surfaces); alert stands and faces the foe it noticed; chase goes after its target and uses act when the target is in reach; search goes to where it last saw a foe and then wanders; retreat backs away from the threat until it is distance steps off; hold_range keeps its target between min and max steps away and uses act from there; return_home breaks off pursuit, walks back to its spawn position, and clears provocation on arrival; follow_party moves in loose fireteam formation behind the party leader with hysteresis, personal-space separation, optional catchup sprint and max_leash regrouping. A foe is a body of another faction (not neutral) within sight steps that it can see. Every think_ms of game time the body looks, takes the transition of its state whose guard holds with the highest score (the first listed on a tie), and does its state's thing. Guards and scores read " + WhatItKnows + ". Put the behavior on a body in an area's tactics (behavior).",
         [
             new("name", new TextKind(), true, "What the behavior is called."),
             new("think_ms", new IntegerKind(), false, "How often the body thinks, in game milliseconds (default 200)."),
@@ -44,7 +44,7 @@ internal static class TacticsBehaviors
             new("states", new MapKind(new TextKind(), new ObjectKind(
             [
                 new("do", new EnumKind(Kinds), true, "What the body does in this state."),
-                new("act", new ReferenceKind(TacticsActionTypes.TimedAction.Name), false, "chase, retreat and hold_range: one of the body's actions it uses on its target when it can (the action's target shape decides what it reaches)."),
+                new("act", new ReferenceKind(TacticsActionTypes.TimedAction.Name), false, "chase, retreat, hold_range and follow_party: one of the body's actions it uses on its target when it can (the action's target shape decides what it reaches)."),
                 new("min", new IntegerKind(), false, "hold_range: the nearest it lets its target come, in steps (default 2)."),
                 new("max", new IntegerKind(), false, "hold_range: the farthest it lets its target get, in steps (default min + 2)."),
                 new("distance", new IntegerKind(), false, "retreat: how many steps from the threat it backs away to (default 3); wander: alias for radius."),
@@ -53,6 +53,11 @@ internal static class TacticsBehaviors
                 new("pause_min_ms", new IntegerKind(), false, "wander / patrol: minimum idle pause in ms upon reaching a wander point or waypoint (default 1200 for wander, 0 for patrol)."),
                 new("pause_max_ms", new IntegerKind(), false, "wander / patrol: maximum idle pause in ms upon reaching a wander point or waypoint (default 3500 for wander, 0 for patrol)."),
                 new("speed_scale", new NumberKind(), false, "Optional continuous movement speed multiplier (> 0; defaults to 0.6 for wander, 0.75 for patrol, 1.0 otherwise)."),
+                new("slot_offset", new ListKind(new NumberKind(), 2), false, "follow_party: optional [lateral, back] offset in world units relative to the leader's formation heading (e.g. [-1.1, 1.4] left-rear, [1.1, 1.4] right-rear)."),
+                new("follow_min", new NumberKind(), false, "follow_party: minimum comfortable distance to the formation slot before halting (default 0.6)."),
+                new("catchup_dist", new NumberKind(), false, "follow_party: distance to slot at which the follower sprints to catch up (default 3.5; 0 disables boost)."),
+                new("max_leash", new NumberKind(), false, "follow_party: maximum distance from the leader before deterministically regrouping behind the leader (default 14.0; 0 disables regroup)."),
+                new("separation", new NumberKind(), false, "follow_party: minimum personal-space radius from allied followers and the leader (default 0.75)."),
                 new("to", new ListKind(new ObjectKind(
                 [
                     new("state", new TextKind(), true, "The state it moves to."),
@@ -117,7 +122,7 @@ internal static class TacticsBehaviors
             string kind = state.Value.GetProperty("do").GetString()!;
             foreach ((string field, string[] kinds) in new[]
             {
-                ("act", new[] { "chase", "retreat", "hold_range" }),
+                ("act", new[] { "chase", "retreat", "hold_range", "follow_party" }),
                 ("min", ["hold_range"]),
                 ("max", ["hold_range"]),
                 ("distance", ["retreat", "wander"]),
@@ -125,7 +130,12 @@ internal static class TacticsBehaviors
                 ("leash", ["chase", "hold_range", "search"]),
                 ("pause_min_ms", ["wander", "patrol"]),
                 ("pause_max_ms", ["wander", "patrol"]),
-                ("speed_scale", ["wander", "patrol", "chase", "search", "retreat", "hold_range", "return_home"]),
+                ("speed_scale", ["wander", "patrol", "chase", "search", "retreat", "hold_range", "return_home", "follow_party"]),
+                ("slot_offset", ["follow_party"]),
+                ("follow_min", ["follow_party"]),
+                ("catchup_dist", ["follow_party"]),
+                ("max_leash", ["follow_party"]),
+                ("separation", ["follow_party"]),
             })
             {
                 if (state.Value.TryGetProperty(field, out _) && !kinds.Contains(kind))
@@ -142,9 +152,12 @@ internal static class TacticsBehaviors
                 }
             }
 
-            if (state.Value.TryGetProperty("radius", out JsonElement radEl) && radEl.GetDouble() < 0)
+            foreach (string field in new[] { "radius", "follow_min", "catchup_dist", "max_leash", "separation" })
             {
-                report($"{path}.radius", "radius must be 0 or more.");
+                if (state.Value.TryGetProperty(field, out JsonElement numEl) && numEl.GetDouble() < 0)
+                {
+                    report($"{path}.{field}", $"{field} must be 0 or more.");
+                }
             }
 
             if (state.Value.TryGetProperty("leash", out JsonElement stateLeash) && stateLeash.GetDouble() <= 0)
@@ -242,6 +255,15 @@ internal sealed record TacticalBehavior(Definition Definition, int ThinkMs, int 
             double defaultSpeedScale = kind == "wander" ? 0.6 : kind == "patrol" ? 0.75 : 1.0;
             double speedScale = state.Value.TryGetProperty("speed_scale", out JsonElement spdVal) ? spdVal.GetDouble() : defaultSpeedScale;
             double? stateLeash = state.Value.TryGetProperty("leash", out JsonElement leashVal) ? leashVal.GetDouble() : null;
+            (double Lateral, double Back)? slotOffset = state.Value.TryGetProperty("slot_offset", out JsonElement slotEl)
+                && slotEl.ValueKind == JsonValueKind.Array
+                && slotEl.GetArrayLength() == 2
+                ? (slotEl[0].GetDouble(), slotEl[1].GetDouble())
+                : null;
+            double followMin = state.Value.TryGetProperty("follow_min", out JsonElement fmVal) ? fmVal.GetDouble() : 0.6;
+            double catchupDist = state.Value.TryGetProperty("catchup_dist", out JsonElement cdVal) ? cdVal.GetDouble() : 3.5;
+            double maxLeash = state.Value.TryGetProperty("max_leash", out JsonElement mlVal) ? mlVal.GetDouble() : 14.0;
+            double separation = state.Value.TryGetProperty("separation", out JsonElement sepVal) ? sepVal.GetDouble() : 0.75;
 
             states[state.Name] = new BehaviorState(
                 state.Name,
@@ -255,7 +277,12 @@ internal sealed record TacticalBehavior(Definition Definition, int ThinkMs, int 
                 pauseMinMs,
                 pauseMaxMs,
                 speedScale,
-                stateLeash);
+                stateLeash,
+                slotOffset,
+                followMin,
+                catchupDist,
+                maxLeash,
+                separation);
         }
 
         double? topLeash = json.TryGetProperty("leash", out JsonElement topLeashVal) ? topLeashVal.GetDouble() : null;
@@ -287,7 +314,12 @@ internal sealed record BehaviorState(
     int PauseMinMs = 1200,
     int PauseMaxMs = 3500,
     double SpeedScale = 1.0,
-    double? Leash = null);
+    double? Leash = null,
+    (double Lateral, double Back)? SlotOffset = null,
+    double FollowMin = 0.6,
+    double CatchupDist = 3.5,
+    double MaxLeash = 14.0,
+    double Separation = 0.75);
 
 /// <summary>A transition, the <paramref name="Index"/>th of its state's to list.</summary>
 internal sealed record BehaviorTransition(int Index, string State, bool HasWhen, bool HasScore);

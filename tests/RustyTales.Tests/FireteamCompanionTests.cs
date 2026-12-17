@@ -1,0 +1,460 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using Rusty.Engine.Testing;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
+using RustyTales.Core.Domains.Tactics;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
+using RustyTales.Game;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
+using RustyTales.Presentation.Spatial;
+using RustyTales.Sdk;
+
+namespace RustyTales.Tests;
+
+public sealed class FireteamCompanionTests
+{
+    [Fact]
+    public void FollowParty_FormationSteering_HysteresisOnTurnInPlace_Separation_LeashRegroup_AndSquadStanceGuards()
+    {
+        using TempModules scratch = new();
+        string campDir = WriteFireteamFixture(scratch, withEnemy: false);
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.ToString())));
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = StartCampaign(set, 42, new EngineSpatialBackend(engine.Spatial));
+            try
+            {
+                string areaId = runner.State.Area.QualifiedId;
+                TacticsState tState = TacticsDomain.StateOf(runner.State.Domains);
+
+                // Companions spawn automatically for non-pointman party members (indices 1 and 2).
+                Assert.True(tState.Areas.TryGetValue(areaId, out SortedDictionary<string, TacticalBody>? bodies));
+                Assert.True(bodies!.ContainsKey("party_member_1"));
+                Assert.True(bodies.ContainsKey("party_member_2"));
+
+                // Advance leader east (yaw 90) so formation heading settles along +X and squad trails behind.
+                runner.Execute("move forward 1200ms", DeterministicRandom.Shared);
+                runner.Execute("wait 1000ms", DeterministicRandom.Shared);
+
+                ContinuousPoseState poseAfterWalk = ContinuousWorldDomain.StateOf(runner.State.Domains);
+                TacticalBody c1 = bodies["party_member_1"];
+                TacticalBody c2 = bodies["party_member_2"];
+
+                // Followers should trail behind leader (X < leader.X) and maintain personal separation from each other & leader.
+                Assert.True(c1.WorldX!.Value < poseAfterWalk.X, $"Expected c1 behind leader: c1.X={c1.WorldX:F2}, leader.X={poseAfterWalk.X:F2}");
+                Assert.True(c2.WorldX!.Value < poseAfterWalk.X, $"Expected c2 behind leader: c2.X={c2.WorldX:F2}, leader.X={poseAfterWalk.X:F2}");
+                double sepBetweenFollowers = Math.Sqrt(Math.Pow(c1.WorldX!.Value - c2.WorldX!.Value, 2) + Math.Pow(c1.WorldY!.Value - c2.WorldY!.Value, 2));
+                Assert.True(sepBetweenFollowers >= 0.55, $"Followers stacked too closely: sep={sepBetweenFollowers:F2}u");
+
+                // Hysteresis check: turning 180° in place to look back at the squad MUST NOT spin them behind the new facing!
+                (double c1xBeforeTurn, double c1yBeforeTurn) = (c1.WorldX!.Value, c1.WorldY!.Value);
+                runner.Execute("turn 180", DeterministicRandom.Shared);
+                runner.Execute("wait 600ms", DeterministicRandom.Shared);
+                double driftAfterTurnInPlace = Math.Sqrt(Math.Pow(c1.WorldX!.Value - c1xBeforeTurn, 2) + Math.Pow(c1.WorldY!.Value - c1yBeforeTurn, 2));
+                Assert.True(driftAfterTurnInPlace < 0.75, $"Squad orbited when player turned around in place (drift={driftAfterTurnInPlace:F2}u)");
+
+                // Squad hold stance keeps followers stationary even when leader walks away!
+                List<PlayFact> holdFacts = runner.Execute("squad hold", DeterministicRandom.Shared);
+                Assert.Contains(holdFacts, f => f is TextFact tf && tf.Text.Contains("hold", StringComparison.OrdinalIgnoreCase));
+                Assert.Equal("hold", tState.SquadStance);
+                (double holdX, double holdY) = (c1.WorldX!.Value, c1.WorldY!.Value);
+                runner.Execute("turn 180", DeterministicRandom.Shared);
+                runner.Execute("move forward 1200ms", DeterministicRandom.Shared);
+                runner.Execute("wait 600ms", DeterministicRandom.Shared);
+                double holdDrift = Math.Sqrt(Math.Pow(c1.WorldX!.Value - holdX, 2) + Math.Pow(c1.WorldY!.Value - holdY, 2));
+                Assert.True(holdDrift < 0.25, $"Companion moved while in squad hold stance (drift={holdDrift:F2}u)");
+
+                // Return to follow stance & teleport leader beyond max_leash (10u) -> deterministic leash regroup near leader!
+                runner.Execute("squad follow", DeterministicRandom.Shared);
+                Assert.Equal("follow", tState.SquadStance);
+                runner.Execute("goto 24 6", DeterministicRandom.Shared);
+                runner.Execute("wait 400ms", DeterministicRandom.Shared);
+                ContinuousPoseState farPose = ContinuousWorldDomain.StateOf(runner.State.Domains);
+                double distAfterRegroup = Math.Sqrt(Math.Pow(c1.WorldX!.Value - farPose.X, 2) + Math.Pow(c1.WorldY!.Value - farPose.Y, 2));
+                Assert.True(distAfterRegroup <= 3.5, $"Expected max_leash regroup near leader, got dist={distAfterRegroup:F2}u");
+            }
+            finally
+            {
+                runner.DisposeSpatial();
+            }
+        });
+    }
+
+    [Fact]
+    public void Companions_PartyBackedBodies_DamageHealSync_WeaponBackedCombat_DownedRevive_LeadSwap_AndSaveLoad()
+    {
+        using TempModules scratch = new();
+        string campDir = WriteFireteamFixture(scratch, withEnemy: true);
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.ToString())));
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = StartCampaign(set, 77, new EngineSpatialBackend(engine.Spatial));
+            try
+            {
+                string areaId = runner.State.Area.QualifiedId;
+                TacticsState tState = TacticsDomain.StateOf(runner.State.Domains);
+                SortedDictionary<string, TacticalBody> bodies = tState.Areas[areaId];
+
+                // 1. Companion combat: issue `squad focus imp_1` and step time -> companions fight using their real equipped weapons!
+                List<PlayFact> focusFacts = runner.Execute("squad focus imp_1", DeterministicRandom.Shared);
+                Assert.Equal("focus", tState.SquadStance);
+                Assert.Equal("imp_1", tState.SquadFocusTarget);
+
+                List<PlayFact> combatFacts = runner.Execute("wait 1200ms", DeterministicRandom.Shared);
+                Assert.Contains(combatFacts, f => f is ActionPhaseFact apf && apf.Body is "party_member_1" or "party_member_2");
+                Assert.Contains(combatFacts, f => f is BodyHitFact bhf && bhf.Struck == "imp_1");
+
+                // 2. Pointman swap (`lead 2`): camera moves to party_member_1's 3D pose, old leader spawns as party_member_0 at old pose!
+                ContinuousPoseState poseBefore = ContinuousWorldDomain.StateOf(runner.State.Domains);
+                (double oldX, double oldY) = (poseBefore.X, poseBefore.Y);
+                TacticalBody comp1Before = bodies["party_member_1"];
+                (double c1X, double c1Y) = (comp1Before.WorldX!.Value, comp1Before.WorldY!.Value);
+
+                List<PlayFact> leadFacts = runner.Execute("lead 2", DeterministicRandom.Shared);
+                Assert.DoesNotContain(leadFacts, f => f is RefusedFact);
+                Assert.Equal(1, tState.ActiveLeaderIndex);
+                Assert.Equal(runner.State.Party[1], TacticsDomain.ActiveLeader(runner.State));
+                Assert.False(bodies.ContainsKey("party_member_1"));
+                Assert.True(bodies.ContainsKey("party_member_0"));
+
+                ContinuousPoseState poseAfter = ContinuousWorldDomain.StateOf(runner.State.Domains);
+                Assert.InRange(poseAfter.X, c1X - 0.05, c1X + 0.05);
+                Assert.InRange(poseAfter.Y, c1Y - 0.05, c1Y + 0.05);
+                Assert.InRange(bodies["party_member_0"].WorldX!.Value, oldX - 0.05, oldX + 0.05);
+                Assert.InRange(bodies["party_member_0"].WorldY!.Value, oldY - 0.05, oldY + 0.05);
+
+                // 3. Downed companion + [E] revive: down party[0] (now party_member_0); party stays alive and reticle offers Revive!
+                Character fallen = runner.State.Party[0];
+                fallen.Tracks["hp"].Current = 0m;
+                Assert.True(DefeatedRule.Holds(runner.Rules, fallen));
+                Assert.False(runner.State.Ended);
+                Assert.True(bodies.ContainsKey("party_member_0"));
+
+                // Look toward party_member_0 and verify WorldInteraction offers "Revive <Name>" and `use` revives them!
+                double dx = bodies["party_member_0"].WorldX!.Value - poseAfter.X;
+                double dy = bodies["party_member_0"].WorldY!.Value - poseAfter.Y;
+                poseAfter.Yaw = ContinuousAreaConfig.NormalizeYaw(Math.Atan2(dx, -dy) * (180.0 / Math.PI));
+                poseAfter.Pitch = 0;
+
+                WorldInteraction.Evaluation evalDown = WorldInteraction.Evaluate(runner);
+                WorldTargetSummary reviveTarget = Assert.Single(evalDown.Candidates, c => c.Id == "party_member_0");
+                Assert.Equal("companion", reviveTarget.Kind);
+                Assert.Contains("Revive", reviveTarget.Label, StringComparison.OrdinalIgnoreCase);
+
+                List<PlayFact> reviveFacts = runner.Execute("use party_member_0", DeterministicRandom.Shared);
+                Assert.Contains(reviveFacts, f => f is WorldInteractionFact { TargetId: "party_member_0", Verb: "revive" });
+                Assert.False(DefeatedRule.Holds(runner.Rules, fallen));
+                Assert.True(fallen.Tracks["hp"].Current > 0m);
+
+                // 4. Save / Load round-trip preserves activeLeaderIndex, squadStance, and companion 3D positions!
+                runner.Execute("squad hold", DeterministicRandom.Shared);
+                string savedJson = SaveFile.ToJson(runner.State, set);
+                List<ModuleDiagnostic> problems = [];
+                CampaignState? reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "ft_save.json", set, problems);
+                Assert.NotNull(reloaded);
+                Assert.Empty(problems);
+                TacticsState restored = TacticsDomain.StateOf(reloaded!.Domains);
+                Assert.Equal(1, restored.ActiveLeaderIndex);
+                Assert.Equal("hold", restored.SquadStance);
+                Assert.True(restored.Areas[areaId].ContainsKey("party_member_0"));
+                Assert.True(restored.Areas[areaId].ContainsKey("party_member_2"));
+                Assert.InRange(restored.Areas[areaId]["party_member_0"].WorldX!.Value, oldX - 0.05, oldX + 0.05);
+            }
+            finally
+            {
+                runner.DisposeSpatial();
+            }
+        });
+    }
+
+    private static CampaignRunner StartCampaign(ModuleSet set, ulong seed, ISpatialBackend? spatial = null)
+    {
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        List<Character> party = CampaignRunner.StartingParty(rules, campaign)!;
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, party, seed))
+        {
+            SpatialBackend = spatial,
+        };
+        runner.Begin(DeterministicRandom.Shared);
+        return runner;
+    }
+
+    private static string WriteFireteamFixture(TempModules scratch, bool withEnemy)
+    {
+        WriteModule(scratch, "ft-rules", "ruleset",
+            """
+            [
+              { "type": "attribute", "id": "aim", "name": "Aim", "min": 1, "max": 20, "default": 12 },
+              { "type": "track", "id": "hp", "name": "HP", "min": 0, "max": "100", "from_levels": true },
+              { "type": "track", "id": "armor", "name": "Armor", "min": 0, "max": "100" },
+              { "type": "currency", "id": "credits", "name": "Credits" },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["aim"], "method": "roll", "attribute_roll": "12" },
+              { "type": "class", "id": "trooper", "name": "Trooper", "levels": [{ "xp": 0, "hp": "100" }] },
+              { "type": "combat", "id": "ft_combat", "name": "Fireteam Combat", "round_seconds": 6, "budget": [{ "id": "act", "per_turn": 1 }], "track": "hp", "initiative": "1d20", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "defeated": "self.hp <= 0" },
+              { "type": "item", "id": "pistol", "name": "Sidearm", "kind": "weapon", "tags": ["pistol"], "cost": 10, "currency": "credits", "weight": 1 },
+              { "type": "item", "id": "shotgun", "name": "Combat Shotgun", "kind": "weapon", "tags": ["shotgun"], "cost": 25, "currency": "credits", "weight": 2 },
+              { "type": "item", "id": "plasma", "name": "Plasma Rifle", "kind": "weapon", "tags": ["plasma"], "cost": 50, "currency": "credits", "weight": 3 },
+              {
+                "type": "timed_action",
+                "id": "pistol_fire",
+                "name": "Pistol Shot",
+                "uses": "pistol",
+                "windup_ms": "50",
+                "commit_ms": "50",
+                "effect_ms": "50",
+                "recovery_ms": "150",
+                "target": { "shape": "line", "range": 14, "sight": true },
+                "hit": [{ "op": "damage", "track": "hp", "amount": "12" }]
+              },
+              {
+                "type": "timed_action",
+                "id": "shotgun_fire",
+                "name": "Shotgun Blast",
+                "uses": "shotgun",
+                "windup_ms": "50",
+                "commit_ms": "50",
+                "effect_ms": "50",
+                "recovery_ms": "200",
+                "target": { "shape": "line", "range": 12, "sight": true },
+                "hit": [{ "op": "damage", "track": "hp", "amount": "24" }]
+              },
+              {
+                "type": "timed_action",
+                "id": "plasma_fire",
+                "name": "Plasma Bolt",
+                "uses": "plasma",
+                "windup_ms": "50",
+                "commit_ms": "50",
+                "effect_ms": "50",
+                "recovery_ms": "200",
+                "target": { "shape": "line", "range": 16, "sight": true },
+                "hit": [{ "op": "damage", "track": "hp", "amount": "20" }]
+              },
+              {
+                "type": "timed_action",
+                "id": "imp_claw",
+                "name": "Claw",
+                "windup_ms": "150",
+                "commit_ms": "50",
+                "effect_ms": "50",
+                "recovery_ms": "300",
+                "target": { "shape": "line", "range": 10, "sight": true },
+                "hit": [{ "op": "damage", "track": "hp", "amount": "15" }]
+              },
+              {
+                "type": "monster",
+                "id": "imp",
+                "name": "Imp",
+                "tracks": { "hp": "60" },
+                "actions": [],
+                "xp": 50
+              },
+              {
+                "type": "body",
+                "id": "marine_body",
+                "name": "Trooper",
+                "faction": "party",
+                "step_ms": 220,
+                "move_speed": 6.0,
+                "radius": 0.4,
+                "height": 1.8,
+                "actions": ["pistol_fire", "shotgun_fire", "plasma_fire"]
+              },
+              {
+                "type": "body",
+                "id": "imp_body",
+                "name": "Imp",
+                "faction": "demons",
+                "step_ms": 300,
+                "move_speed": 3.5,
+                "radius": 0.45,
+                "height": 1.8,
+                "actions": ["imp_claw"]
+              },
+              {
+                "type": "tactical_behavior",
+                "id": "fireteam_ai",
+                "name": "Fireteam AI",
+                "think_ms": 150,
+                "sight": 16,
+                "view": "around",
+                "start": "follow",
+                "states": {
+                  "follow": {
+                    "do": "follow_party",
+                    "follow_min": 0.5,
+                    "catchup_dist": 3.0,
+                    "max_leash": 10.0,
+                    "separation": 0.85,
+                    "to": [
+                      { "state": "hold_post", "when": "behavior.squad_stance == 'hold'" }
+                    ]
+                  },
+                  "hold_post": {
+                    "do": "follow_party",
+                    "to": [
+                      { "state": "follow", "when": "behavior.squad_stance != 'hold' and behavior.dist_to_leader >= 0" }
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "tactical_behavior",
+                "id": "imp_ai",
+                "name": "Imp AI",
+                "think_ms": 250,
+                "sight": 16,
+                "view": "around",
+                "start": "chase",
+                "states": {
+                  "chase": {
+                    "do": "chase",
+                    "act": "imp_claw"
+                  }
+                }
+              }
+            ]
+            """);
+
+        scratch.Module("ft-art", "assets");
+
+        string enemyBodyJson = withEnemy
+            ? """
+                  ,
+                  {
+                    "id": "imp_1",
+                    "body": "ft-rules:imp_body",
+                    "pos": [12.0, 6.0, 0.0],
+                    "yaw": 270,
+                    "behavior": "ft-rules:imp_ai",
+                    "members": [{ "monster": "ft-rules:imp", "count": 1 }]
+                  }
+            """
+            : "";
+
+        string campDir = WriteModule(scratch, "ft-camp", "campaign",
+            $$"""
+            [
+              {
+                "type": "npc",
+                "id": "alpha",
+                "character": {
+                  "name": "Alpha",
+                  "creation": "ft-rules:standard",
+                  "levels": [{ "class": "ft-rules:trooper", "gain": 100 }],
+                  "experience": 0,
+                  "attributes": { "aim": 14 },
+                  "tracks": { "hp": { "current": 100, "max": 100 }, "armor": { "current": 50, "max": 100 } },
+                  "balances": { "credits": 0 },
+                  "equipment": ["ft-rules:pistol"],
+                  "pack": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "npc",
+                "id": "bravo",
+                "character": {
+                  "name": "Bravo",
+                  "creation": "ft-rules:standard",
+                  "levels": [{ "class": "ft-rules:trooper", "gain": 100 }],
+                  "experience": 0,
+                  "attributes": { "aim": 14 },
+                  "tracks": { "hp": { "current": 100, "max": 100 }, "armor": { "current": 50, "max": 100 } },
+                  "balances": { "credits": 0 },
+                  "equipment": ["ft-rules:shotgun"],
+                  "pack": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "npc",
+                "id": "charlie",
+                "character": {
+                  "name": "Charlie",
+                  "creation": "ft-rules:standard",
+                  "levels": [{ "class": "ft-rules:trooper", "gain": 100 }],
+                  "experience": 0,
+                  "attributes": { "aim": 14 },
+                  "tracks": { "hp": { "current": 100, "max": 100 }, "armor": { "current": 50, "max": 100 } },
+                  "balances": { "credits": 0 },
+                  "equipment": ["ft-rules:plasma"],
+                  "pack": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "area",
+                "id": "hangar",
+                "name": "Hangar Deck",
+                "clock": { "mode": "real_time" },
+                "continuous": {
+                  "bounds": { "min": [0, 0, -1], "max": [30, 14, 6] },
+                  "walk_speed": 6.0,
+                  "eye_height": 1.4,
+                  "controls": "fps",
+                  "geometry": { "floor_z": 0.0 },
+                  "reticle": { "reach": 4.0, "cone_angle": 45, "elevation_tolerance": 55, "scan_radius": 14 }
+                },
+                "entries": {
+                  "start": { "at": [6, 6], "facing": "east", "pos": [6.0, 6.0, 0.0], "yaw": 90, "pitch": 0 }
+                }
+              },
+              {
+                "type": "tactics",
+                "id": "hangar_tactics",
+                "area": "hangar",
+                "companions": {
+                  "enabled": true,
+                  "default_behavior": "ft-rules:fireteam_ai",
+                  "body": "ft-rules:marine_body",
+                  "slots": [[-1.1, 1.5], [1.1, 1.5], [0.0, 2.5]]
+                },
+                "factions": {
+                  "party": { "hostile_to": ["demons"] },
+                  "demons": { "hostile_to": ["party"] }
+                },
+                "bodies": [
+                  { "id": "party", "body": "ft-rules:marine_body", "party": true }{{enemyBodyJson}}
+                ]
+              },
+              {
+                "type": "campaign",
+                "id": "ft_camp",
+                "name": "Fireteam Test",
+                "start": { "area": "hangar", "entry": "start" },
+                "clock": { "step_ms": 50, "mode": "real_time" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["alpha", "bravo", "charlie"]
+              }
+            ]
+            """,
+            requires: ["ft-rules", "ft-art"]);
+
+        return campDir;
+    }
+
+    private static string WriteModule(TempModules scratch, string id, string kind, string definitionsJson, string[]? requires = null)
+    {
+        string reqJson = requires is { Length: > 0 }
+            ? string.Join(", ", requires.Select(r => TempModules.Require(r, "*")))
+            : "";
+        string dir = scratch.Module(id, kind, requires: reqJson);
+        scratch.Write($"{id}/defs.json", definitionsJson);
+        return dir;
+    }
+}

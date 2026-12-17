@@ -66,8 +66,9 @@ internal sealed partial class TacticalWorld
 
     /// <summary>Whether <paramref name="body"/> stops <paramref name="what"/> (sight or shots) crossing its cell.</summary>
     private bool Stops(TacticalBody body, string what) =>
-        !PlacementOf(body).Body.Json.TryGetProperty("blocks", out System.Text.Json.JsonElement blocks)
-        || blocks.EnumerateArray().Any(entry => entry.GetString() == what);
+        !IsBodyDown(body)
+        && (!PlacementOf(body).Body.Json.TryGetProperty("blocks", out System.Text.Json.JsonElement blocks)
+            || blocks.EnumerateArray().Any(entry => entry.GetString() == what));
 
     /// <summary>The cells the spatial world's line from (x, y) toward (toX, toY) crosses, and whether something that blocks sight stopped it.</summary>
     private (List<(int X, int Y)> Cells, bool Blocked) Line(int x, int y, int toX, int toY)

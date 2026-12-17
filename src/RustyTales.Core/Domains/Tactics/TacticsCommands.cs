@@ -29,6 +29,8 @@ internal static partial class TacticsCommands
         new WaitTurnCommand(),
         new EndMoveCommand(),
         new LootCorpseCommand(),
+        new LeadCommand(),
+        new SquadCommand(),
     ];
 
     /// <summary>An order to one body: a motion and its direction word.</summary>
@@ -603,6 +605,169 @@ internal static partial class TacticsCommands
             {
                 context.Emit(new RefusedFact(why));
             }
+        }
+    }
+
+    /// <summary><c>lead &lt;1..N|name&gt;</c> (or <c>party lead &lt;1..N|name&gt;</c>): switches the active pointman in the party.</summary>
+    private sealed class LeadCommand : Command<string>
+    {
+        public override string Verb => "lead";
+
+        public override IReadOnlyList<string> Syntax => ["lead <1..N|name>", "party lead <1..N|name>"];
+
+        public override string Description => "Switches the active pointman to the chosen party member (moving camera & controls to their 3D companion body when companions are enabled).";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string payload)
+        {
+            if (words.Count >= 2 && words[0].Equals("lead", StringComparison.OrdinalIgnoreCase))
+            {
+                payload = string.Join(' ', words.Skip(1));
+                return true;
+            }
+
+            if (words.Count >= 3
+                && words[0].Equals("party", StringComparison.OrdinalIgnoreCase)
+                && words[1].Equals("lead", StringComparison.OrdinalIgnoreCase))
+            {
+                payload = string.Join(' ', words.Skip(2));
+                return true;
+            }
+
+            payload = "";
+            return false;
+        }
+
+        public override void Run(DomainContext context, string payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            IReadOnlyList<Characters.Character> party = campaign.Campaign.Party;
+            if (party.Count == 0)
+            {
+                context.Emit(new RefusedFact("there is no active party."));
+                return;
+            }
+
+            int targetIndex = -1;
+            if (int.TryParse(payload, out int num))
+            {
+                targetIndex = num - 1;
+            }
+            else
+            {
+                for (int i = 0; i < party.Count; i++)
+                {
+                    if (party[i].Name.Equals(payload, StringComparison.OrdinalIgnoreCase))
+                    {
+                        targetIndex = i;
+                        break;
+                    }
+                }
+            }
+
+            if (targetIndex < 0 || targetIndex >= party.Count)
+            {
+                context.Emit(new RefusedFact($"there is no party member '{payload}' (1..{party.Count})."));
+                return;
+            }
+
+            if (World(context) is TacticalWorld world)
+            {
+                if (world.SwapLeader(targetIndex) is string why)
+                {
+                    context.Emit(new RefusedFact(why));
+                }
+
+                return;
+            }
+
+            if (Combat.DefeatedRule.Holds(campaign.Rules, party[targetIndex]))
+            {
+                context.Emit(new RefusedFact($"{party[targetIndex].Name} is down and cannot take point."));
+                return;
+            }
+
+            TacticsDomain.StateOf(campaign.State).ActiveLeaderIndex = targetIndex;
+            HotbarDomain.StateOf(campaign.State).ActiveMember = targetIndex + 1;
+            context.Emit(new TextFact($"Switched pointman to {party[targetIndex].Name}."));
+        }
+    }
+
+    /// <summary><c>squad [follow|hold|engage|focus] [target]</c>: sets the ruleset-agnostic fireteam stance or focus target.</summary>
+    private sealed class SquadCommand : Command<(string? Stance, string? Target)>
+    {
+        public override string Verb => "squad";
+
+        public override IReadOnlyList<string> Syntax => ["squad", "squad <follow|hold|engage|focus> [target]"];
+
+        public override string Description => "Sets the fireteam's stance (follow, hold, engage, or focus) for companion and allied follow_party behaviors.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string? Stance, string? Target) payload)
+        {
+            if (words.Count >= 1 && words[0].Equals("squad", StringComparison.OrdinalIgnoreCase))
+            {
+                string? stance = words.Count >= 2 ? words[1].ToLowerInvariant() : null;
+                string? target = words.Count >= 3 ? string.Join(' ', words.Skip(2)) : null;
+                payload = (stance, target);
+                return true;
+            }
+
+            payload = default;
+            return false;
+        }
+
+        public override void Run(DomainContext context, (string? Stance, string? Target) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            TacticsState state = TacticsDomain.StateOf(campaign.State);
+
+            if (payload.Stance is null)
+            {
+                string leaderName = TacticsDomain.ActiveLeader(campaign.Campaign)?.Name ?? "none";
+                string focusNote = !string.IsNullOrWhiteSpace(state.SquadFocusTarget) ? $", focus={state.SquadFocusTarget}" : "";
+                context.Emit(new TextFact($"Squad stance: {state.SquadStance}{focusNote} (pointman: {leaderName})."));
+                return;
+            }
+
+            if (payload.Stance is not ("follow" or "hold" or "engage" or "focus"))
+            {
+                context.Emit(new RefusedFact($"unknown squad stance '{payload.Stance}'. Use: follow, hold, engage, or focus."));
+                return;
+            }
+
+            state.SquadStance = payload.Stance;
+            if (payload.Stance == "focus")
+            {
+                TacticalWorld? world = World(context);
+                if (!string.IsNullOrWhiteSpace(payload.Target))
+                {
+                    if (world is not null && world.Body(payload.Target) is TacticalBody explicitBody)
+                    {
+                        state.SquadFocusTarget = explicitBody.Id;
+                        context.Emit(new TextFact($"Squad stance: focus on {world.PlacementOf(explicitBody).Name} ({explicitBody.Id})."));
+                        return;
+                    }
+
+                    state.SquadFocusTarget = payload.Target;
+                    context.Emit(new TextFact($"Squad stance: focus on {payload.Target}."));
+                    return;
+                }
+
+                TacticalBody? crosshair = world?.FindCrosshairHostile();
+                state.SquadFocusTarget = crosshair?.Id;
+                if (crosshair is not null && world is not null)
+                {
+                    context.Emit(new TextFact($"Squad stance: focus on {world.PlacementOf(crosshair).Name} ({crosshair.Id})."));
+                }
+                else
+                {
+                    context.Emit(new TextFact("Squad stance: focus (no hostile in sight)."));
+                }
+
+                return;
+            }
+
+            state.SquadFocusTarget = null;
+            context.Emit(new TextFact($"Squad stance: {state.SquadStance}."));
         }
     }
 }

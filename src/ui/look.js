@@ -194,6 +194,57 @@ export const BASE_LOOK = `
   padding: .08em 0; font-family: var(--gb-mono-font); font-size: .78em; font-weight: 800;
   text-align: center; line-height: 1.15; opacity: .38;
 }
+.gb-fpsbar-squad {
+  display: flex; align-items: center; gap: .4em;
+  padding: .16em .38em;
+  border: 1px solid color-mix(in srgb, var(--gb-border) 68%, transparent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--gb-inset) 90%, #000);
+}
+.gb-fpsbar-squad[hidden] { display: none; }
+.gb-fpsbar-squad-tiles { display: flex; align-items: center; gap: .25em; }
+.gb-fpsbar-squad-tile {
+  position: relative; width: 42px; padding: 2px;
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  border: 1px solid color-mix(in srgb, var(--gb-border) 70%, transparent);
+  border-radius: 3px; background: var(--gb-inset);
+}
+.gb-fpsbar-squad-tile.is-leader {
+  border-color: var(--gb-accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--gb-accent) 65%, transparent);
+}
+.gb-fpsbar-squad-tile.is-down { filter: grayscale(1) brightness(.6); opacity: .75; }
+.gb-fpsbar-squad-key {
+  position: absolute; top: 1px; left: 2px; z-index: 1;
+  font-family: var(--gb-mono-font); font-size: .56em; font-weight: 800;
+  color: var(--gb-ink); text-shadow: 0 1px 2px #000;
+}
+.gb-fpsbar-squad-avatar {
+  width: 34px; height: 34px; display: grid; place-items: center; overflow: hidden;
+}
+.gb-fpsbar-squad-face { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+.gb-fpsbar-squad-initial { font-size: 1em; font-weight: 800; color: var(--gb-accent); }
+.gb-fpsbar-squad-bars { width: 100%; display: flex; flex-direction: column; gap: 1px; }
+.gb-fpsbar-microbar {
+  display: block; width: 100%; height: 3px; border-radius: 1px; overflow: hidden;
+  background: rgba(0, 0, 0, .65);
+}
+.gb-fpsbar-microbar-fill { display: block; height: 100%; }
+.gb-fpsbar-microbar-hp .gb-fpsbar-microbar-fill { background: var(--gb-good, #52c96d); }
+.gb-fpsbar-microbar-sec .gb-fpsbar-microbar-fill { background: #5da6e8; }
+.gb-fpsbar-stances {
+  display: grid; grid-template-columns: repeat(2, auto); gap: 2px;
+}
+.gb-fpsbar-stance {
+  padding: .12em .3em; font-family: var(--gb-mono-font); font-size: .62em; font-weight: 800;
+  letter-spacing: .04em; opacity: .65;
+  border: 1px solid color-mix(in srgb, var(--gb-border) 60%, transparent);
+  border-radius: 2px; background: var(--gb-inset); color: var(--gb-muted);
+}
+.gb-fpsbar-stance.is-active {
+  opacity: 1; color: var(--gb-accent); border-color: var(--gb-accent);
+  background: color-mix(in srgb, var(--gb-accent) 18%, var(--gb-inset));
+}
 .gb-fpsbar-arm.is-owned { opacity: .88; color: var(--gb-text); }
 .gb-fpsbar-arm.is-equipped { opacity: 1; color: var(--gb-accent); border-color: var(--gb-accent); box-shadow: inset 0 0 6px color-mix(in srgb, var(--gb-accent) 35%, transparent); }
 /* Widescreen bottom-bar preset (MMX-style full-bleed cutout HUD, #11746):

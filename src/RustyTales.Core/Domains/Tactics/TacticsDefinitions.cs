@@ -21,6 +21,15 @@ public static class TacticsTypes
         new("allies", new ListKind(new TextKind()), false, "Allied factions that answer proximity provocation when this faction is attacked."),
     ]);
 
+    /// <summary>Schema for <c>tactics.companions</c> and <c>area.continuous.companions</c>.</summary>
+    public static ObjectKind CompanionsFieldKind { get; } = new(
+    [
+        new("enabled", new BooleanKind(), false, "When true in continuous-3D areas, non-pointman party members spawn as physical 3D companion bodies backed by their real Character state."),
+        new("default_behavior", new ReferenceKind(TacticsBehaviors.Type.Name), false, "Optional default tactical_behavior for companion bodies (defaults to built-in follow_party formation behavior)."),
+        new("body", new ReferenceKind("body"), false, "Optional body definition for companion bodies (defaults to the area's party body)."),
+        new("slots", new ListKind(new ListKind(new NumberKind(), 2)), false, "Optional [lateral, back] formation slot offsets in world units for companion bodies (defaults to [[-1.1, 1.4], [1.1, 1.4], [0, 2.3]])."),
+    ]);
+
     private static readonly ObjectKind SpawnerFieldKind = new(
     [
         new("id", new TextKind(), true, "Unique spawner ID within this tactics area."),
@@ -129,6 +138,7 @@ public static class TacticsTypes
             new("respawn_days", new NumberKind(), false, "Optional fictional campaign days after area entry before defeated bodies and seeded spawners respawn."),
             new("turn_movement_ms", new IntegerKind(), false, "Optional party movement-budget duration in ms at the end of each turn-based round (default 2000)."),
             new("spawns", new ListKind(SpawnerFieldKind), false, "Optional deterministic seeded per-area encounter spawners re-rolled on respawn."),
+            new("companions", CompanionsFieldKind, false, "Optional party-member-backed 3D companion bodies configuration for continuous areas."),
         ],
         """{ "type": "tactics", "id": "crypt", "area": "crypt", "bodies": [ { "id": "party", "body": "party", "party": true }, { "id": "skel", "body": "skeleton", "at": [3, 1], "facing": "west", "route": [[3, 1], [2, 1]] } ] }""");
 
@@ -249,6 +259,30 @@ public sealed record BodyPainRule(
     IDefinition? Condition,
     int? DurationMs);
 
+/// <summary>Party-member-backed 3D companion body configuration for a continuous tactical area.</summary>
+public sealed record TacticsCompanionsConfig(
+    bool Enabled,
+    IDefinition? DefaultBehavior,
+    IDefinition? Body,
+    IReadOnlyList<(double Lateral, double Back)> Slots)
+{
+    public static readonly IReadOnlyList<(double Lateral, double Back)> DefaultSlots =
+    [
+        (-1.1, 1.4),
+        (1.1, 1.4),
+        (0.0, 2.3),
+    ];
+
+    public (double Lateral, double Back) SlotFor(int ordinal)
+    {
+        IReadOnlyList<(double Lateral, double Back)> list = Slots.Count > 0 ? Slots : DefaultSlots;
+        int idx = Math.Max(0, ordinal) % list.Count;
+        int row = Math.Max(0, ordinal) / list.Count;
+        (double lat, double back) = list[idx];
+        return (lat, back + (row * 1.4));
+    }
+}
+
 /// <summary>One body the tactics of an area place, with its body definition read.</summary>
 public sealed record BodyPlacement(
     string Id,
@@ -284,7 +318,9 @@ public sealed record BodyPlacement(
     IDefinition? InteractEvent = null,
     string? InteractLabel = null,
     double? InteractReach = null,
-    bool Corpse = true)
+    bool Corpse = true,
+    int? CompanionPartyIndex = null,
+    (double Lateral, double Back)? CompanionSlot = null)
 {
     /// <summary>The members a body that isn't the party names; none for the party body and for a body that acts as itself.</summary>
     public IReadOnlyList<MemberPlacement> Members { get; } = Members ?? [];
@@ -310,7 +346,8 @@ public sealed class TacticsArea
         int corpseTtlMs,
         decimal respawnDays,
         int turnMovementMs,
-        IReadOnlyList<EncounterSpawner> spawners)
+        IReadOnlyList<EncounterSpawner> spawners,
+        TacticsCompanionsConfig? companions)
     {
         _definitions = definitions;
         Definition = definition;
@@ -322,6 +359,25 @@ public sealed class TacticsArea
         RespawnDays = respawnDays;
         TurnMovementMs = turnMovementMs;
         Spawners = spawners;
+        Companions = companions;
+    }
+
+    public const string CompanionBodyPrefix = "party_member_";
+
+    public static string CompanionBodyId(int partyIndex) => $"{CompanionBodyPrefix}{partyIndex}";
+
+    public static bool TryParseCompanionBodyId(string bodyId, out int partyIndex)
+    {
+        if (bodyId.StartsWith(CompanionBodyPrefix, StringComparison.Ordinal)
+            && int.TryParse(bodyId.AsSpan(CompanionBodyPrefix.Length), out int idx)
+            && idx >= 0)
+        {
+            partyIndex = idx;
+            return true;
+        }
+
+        partyIndex = -1;
+        return false;
     }
 
     public IDefinition Definition { get; }
@@ -341,6 +397,8 @@ public sealed class TacticsArea
     public int TurnMovementMs { get; }
 
     public IReadOnlyList<EncounterSpawner> Spawners { get; }
+
+    public TacticsCompanionsConfig? Companions { get; }
 
     public BodyPlacement? Party => Placements.FirstOrDefault(placement => placement.Party);
 
@@ -393,12 +451,17 @@ public sealed class TacticsArea
         return string.Equals(faction, "neutral", StringComparison.Ordinal) ? "neutral" : "hostile";
     }
 
-    /// <summary>Resolves an authored, spawner-rolled, or runtime <c>spawn_body</c> placement for <paramref name="bodyId"/>.</summary>
-    public BodyPlacement? ResolvePlacement(string bodyId, TacticsState? state)
+    /// <summary>Resolves an authored, companion, spawner-rolled, or runtime <c>spawn_body</c> placement for <paramref name="bodyId"/>.</summary>
+    public BodyPlacement? ResolvePlacement(string bodyId, TacticsState? state, IReadOnlyList<Characters.Character>? party = null)
     {
         if (Placement(bodyId) is BodyPlacement authored)
         {
             return authored;
+        }
+
+        if (Companions is { Enabled: true } comp && TryParseCompanionBodyId(bodyId, out int partyIndex))
+        {
+            return BuildCompanionPlacement(bodyId, partyIndex, comp, state, party);
         }
 
         if (state is null)
@@ -425,6 +488,59 @@ public sealed class TacticsArea
         }
 
         return BuildSpawnPlacement(bodyId, spawner, new SpatialVec3(rec.X, rec.Y, rec.Z), rec.Yaw);
+    }
+
+    private BodyPlacement? BuildCompanionPlacement(string id, int partyIndex, TacticsCompanionsConfig comp, TacticsState? state, IReadOnlyList<Characters.Character>? party)
+    {
+        IDefinition? body = comp.Body ?? Party?.Body;
+        if (body is null)
+        {
+            return null;
+        }
+
+        int stepMs = body.Json.GetProperty("step_ms").GetInt32();
+        string faction = Party?.Faction
+            ?? (body.Json.TryGetProperty("faction", out JsonElement facEl) ? facEl.GetString()! : "party");
+        string name = party is not null && partyIndex >= 0 && partyIndex < party.Count
+            ? party[partyIndex].Name
+            : $"Companion {partyIndex + 1}";
+        int leaderIdx = state?.ActiveLeaderIndex ?? 0;
+        int ordinal = partyIndex > leaderIdx ? partyIndex - 1 : partyIndex;
+        (double Lateral, double Back) slot = comp.SlotFor(ordinal);
+
+        return new BodyPlacement(
+            id,
+            name,
+            body,
+            body.Json.TryGetProperty("size", out JsonElement size) ? size.GetInt32() : 1,
+            faction,
+            stepMs,
+            body.Json.TryGetProperty("turn_ms", out JsonElement turn) ? turn.GetInt32() : stepMs / 2,
+            body.Json.TryGetProperty("dodge_ms", out JsonElement dodge) ? dodge.GetInt32() : null,
+            Party: false,
+            Player: true,
+            At: null,
+            Facing: Facing.North,
+            Route: [],
+            Behavior: comp.DefaultBehavior,
+            Members: [],
+            OnDefeat: null,
+            Formation: null,
+            Pos: null,
+            Yaw: null,
+            MoveSpeed: body.Json.TryGetProperty("move_speed", out JsonElement msEl) ? msEl.GetDouble() : 0,
+            Flying: body.Json.TryGetProperty("flying", out JsonElement flyEl) && flyEl.GetBoolean(),
+            Radius: body.Json.TryGetProperty("radius", out JsonElement radEl) ? radEl.GetDouble() : 0.45,
+            Height: body.Json.TryGetProperty("height", out JsonElement hEl) ? hEl.GetDouble() : 1.8,
+            CorpseTtlMs: null,
+            AggroRadius: 0,
+            Waypoints: [],
+            InteractEvent: null,
+            InteractLabel: null,
+            InteractReach: null,
+            Corpse: true,
+            CompanionPartyIndex: partyIndex,
+            CompanionSlot: slot);
     }
 
     private BodyPlacement? BuildDynamicPlacement(string id, DynamicBodyRecord dyn)
@@ -682,7 +798,42 @@ public sealed class TacticsArea
             }
         }
 
-        return new TacticsArea(definitions, tactics, area, placements, factions, provocationRadius, corpseTtlMs, respawnDays, turnMovementMs, spawners);
+        TacticsCompanionsConfig? companions = ReadCompanions(definitions, tactics, "$.companions")
+            ?? (area.Json.TryGetProperty("continuous", out JsonElement contEl) && contEl.ValueKind == JsonValueKind.Object
+                ? ReadCompanions(definitions, area, "$.continuous.companions", contEl)
+                : null);
+
+        return new TacticsArea(definitions, tactics, area, placements, factions, provocationRadius, corpseTtlMs, respawnDays, turnMovementMs, spawners, companions);
+    }
+
+    private static TacticsCompanionsConfig? ReadCompanions(IDefinitionLookup definitions, IDefinition owner, string path, JsonElement? parentOverride = null)
+    {
+        JsonElement parent = parentOverride ?? owner.Json;
+        if (!parent.TryGetProperty("companions", out JsonElement compEl) || compEl.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        bool enabled = compEl.TryGetProperty("enabled", out JsonElement enEl) && enEl.GetBoolean();
+        IDefinition? defaultBehavior = compEl.TryGetProperty("default_behavior", out _)
+            ? definitions.Reference(owner, $"{path}.default_behavior")
+            : null;
+        IDefinition? body = compEl.TryGetProperty("body", out _)
+            ? definitions.Reference(owner, $"{path}.body")
+            : null;
+        List<(double Lateral, double Back)> slots = [];
+        if (compEl.TryGetProperty("slots", out JsonElement slotsEl) && slotsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in slotsEl.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.Array && item.GetArrayLength() == 2)
+                {
+                    slots.Add((item[0].GetDouble(), item[1].GetDouble()));
+                }
+            }
+        }
+
+        return new TacticsCompanionsConfig(enabled, defaultBehavior, body, slots);
     }
 
     private static List<SpatialVec3> ReadWaypoints(JsonElement owner)

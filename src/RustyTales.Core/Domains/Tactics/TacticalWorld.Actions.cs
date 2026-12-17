@@ -32,13 +32,25 @@ internal sealed partial class TacticalWorld
 
     internal bool IsActorDown(Actor actor) => Down(actor);
 
-    /// <summary>The actors of <paramref name="body"/>, in order: the party's members for the party body, a body's own members, else the body itself.</summary>
+    /// <summary>The actors of <paramref name="body"/>, in order: the party's members for the party body (or active pointman when companions are enabled), a companion's Character, a body's own members, else the body itself.</summary>
     public IReadOnlyList<Actor> ActorsOf(TacticalBody body)
     {
         BodyPlacement placement = PlacementOf(body);
         if (placement.Party)
         {
+            if (CompanionsActive && Campaign.Party.Count > 0)
+            {
+                Character leader = Campaign.Party[ActiveLeaderIndex];
+                return [new Actor(body, leader.Name, leader.Name, leader)];
+            }
+
             return Campaign.Party.Select(member => new Actor(body, member.Name, member.Name, member)).ToList();
+        }
+
+        if (placement.CompanionPartyIndex is int compIdx && compIdx >= 0 && compIdx < Campaign.Party.Count)
+        {
+            Character comp = Campaign.Party[compIdx];
+            return [new Actor(body, comp.Name, comp.Name, comp)];
         }
 
         if (placement.Members.Count > 0)
@@ -77,12 +89,24 @@ internal sealed partial class TacticalWorld
         List<Actor> orderable = actors.Where(actor => PlacementOf(actor.Body).Player).ToList();
         if (word is null)
         {
+            if (CompanionsActive && Setup.Party is BodyPlacement partyPlace && Body(partyPlace.Id) is TacticalBody partyBody)
+            {
+                IReadOnlyList<Actor> leaderActors = ActorsOf(partyBody);
+                if (leaderActors.Count == 1)
+                {
+                    return (leaderActors[0], null);
+                }
+            }
+
             return orderable.Count == 1
                 ? (orderable[0], null)
                 : (null, "name who acts: " + string.Join(", ", orderable.Select(actor => actor.Member is null ? actor.Id : actor.Name)) + ".");
         }
 
-        List<Actor> members = actors.Where(actor => actor.Member is not null).ToList();
+        List<Actor> members = actors
+            .Where(actor => actor.Member is not null)
+            .OrderBy(actor => Campaign.Party.IndexOf(actor.Member!))
+            .ToList();
         Actor? found = int.TryParse(word, out int number)
             ? (number >= 1 && number <= members.Count ? members[number - 1] : null)
             : members.FirstOrDefault(actor => actor.Name.Equals(word, StringComparison.OrdinalIgnoreCase))

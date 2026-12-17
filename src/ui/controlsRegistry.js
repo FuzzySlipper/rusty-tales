@@ -190,6 +190,72 @@ export const STANDARD_CONTROLS = [
     modes: ['party_multi'],
   },
 
+  // Squad & Fireteam (multi-member FPS / companion continuous-3D)
+  {
+    id: 'lead_1',
+    category: 'Squad',
+    label: 'Take point: Member 1',
+    defaultKey: 'F1',
+    modes: ['fps_party_multi'],
+    command: 'lead 1',
+  },
+  {
+    id: 'lead_2',
+    category: 'Squad',
+    label: 'Take point: Member 2',
+    defaultKey: 'F2',
+    modes: ['fps_party_multi'],
+    command: 'lead 2',
+  },
+  {
+    id: 'lead_3',
+    category: 'Squad',
+    label: 'Take point: Member 3',
+    defaultKey: 'F3',
+    modes: ['fps_party_multi'],
+    command: 'lead 3',
+  },
+  {
+    id: 'lead_4',
+    category: 'Squad',
+    label: 'Take point: Member 4',
+    defaultKey: 'F4',
+    modes: ['fps_party_multi'],
+    command: 'lead 4',
+  },
+  {
+    id: 'squad_follow',
+    category: 'Squad',
+    label: 'Squad: Follow formation',
+    defaultKey: 'KeyZ',
+    modes: ['fps_party_multi'],
+    command: 'squad follow',
+  },
+  {
+    id: 'squad_hold',
+    category: 'Squad',
+    label: 'Squad: Hold position',
+    defaultKey: 'KeyX',
+    modes: ['fps_party_multi'],
+    command: 'squad hold',
+  },
+  {
+    id: 'squad_engage',
+    category: 'Squad',
+    label: 'Squad: Engage hostiles',
+    defaultKey: 'KeyC',
+    modes: ['fps_party_multi'],
+    command: 'squad engage',
+  },
+  {
+    id: 'squad_focus',
+    category: 'Squad',
+    label: 'Squad: Focus crosshair target',
+    defaultKey: 'KeyV',
+    modes: ['fps_party_multi'],
+    command: 'squad focus',
+  },
+
   // Interface & Panels
   {
     id: 'inventory',
@@ -290,7 +356,8 @@ export function controlContextOf(view) {
   const fps = continuous && view?.camera?.controls === 'fps';
   const realtime = view?.clock?.mode === 'real_time' || view?.clock?.mode === 'superhot';
   const partyCount = Array.isArray(view?.party) ? view.party.length : 0;
-  return { inPlay, continuous, fps, realtime, partyCount };
+  const companionsEnabled = Boolean(view?.squad?.companionsEnabled);
+  return { inPlay, continuous, fps, realtime, partyCount, companionsEnabled };
 }
 
 function defaultVisibleInContext(ctrl, ctx) {
@@ -311,6 +378,7 @@ function defaultVisibleInContext(ctrl, ctx) {
     if (mode === 'realtime' && ctx.realtime) return true;
     if (mode === 'realtime_non_continuous' && ctx.realtime && !ctx.continuous) return true;
     if (mode === 'party_multi' && !ctx.fps && ctx.partyCount > 1) return true;
+    if (mode === 'fps_party_multi' && ctx.partyCount > 1 && (ctx.fps || ctx.companionsEnabled)) return true;
   }
 
   return false;

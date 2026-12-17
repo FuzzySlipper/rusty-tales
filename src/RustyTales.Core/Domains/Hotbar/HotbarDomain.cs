@@ -606,7 +606,8 @@ public sealed class HotbarDomain : ITalesDomain
 
     private static void ExecuteLegacyContinuousHotbar(CampaignRunner runner, int slot, List<PlayFact> facts)
     {
-        Character leader = runner.State.Party[0];
+        int leaderIndex = Tactics.TacticsDomain.ActiveLeaderIndex(runner.State);
+        Character leader = runner.State.Party[leaderIndex];
         string? targetItemId = null;
 
         if (ContinuousAreaConfig.IsContinuous(runner.State.Area))
@@ -645,7 +646,7 @@ public sealed class HotbarDomain : ITalesDomain
             return;
         }
 
-        runner.Equipment.Equip(1, targetItemId, facts);
+        runner.Equipment.Equip(leaderIndex + 1, targetItemId, facts);
     }
 
     private sealed class HotbarCommand : Command<IReadOnlyList<string>>

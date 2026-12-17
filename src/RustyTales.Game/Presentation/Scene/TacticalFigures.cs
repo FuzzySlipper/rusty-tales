@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Text.Json;
 using Rusty.Engine;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Domains.Tactics;
@@ -211,7 +212,7 @@ public sealed class TacticalFigures : IDisposable
 
         foreach (TacticalBody body in bodies.Values)
         {
-            if (setup.ResolvePlacement(body.Id, state) is not BodyPlacement placement || placement.Party || _bodies.ContainsKey(body.Id))
+            if (setup.ResolvePlacement(body.Id, state, runner.State.Party) is not BodyPlacement placement || placement.Party || _bodies.ContainsKey(body.Id))
             {
                 continue;
             }
@@ -284,6 +285,31 @@ public sealed class TacticalFigures : IDisposable
             drawn.HasLastGround = true;
             drawn.Facing = new Vector3(MathF.Sin(shown.Yaw), 0f, MathF.Cos(shown.Yaw));
             drawn.Figure.Place(new FigurePose(shown.Ground, shown.Yaw, FaceRight(drawn.Figure, shown.Yaw)));
+
+            // Sync downed/revived visual clip for party-backed 3D companion bodies.
+            if (setup.ResolvePlacement(body.Id, state, runner.State.Party) is { CompanionPartyIndex: int compIdx }
+                && compIdx >= 0
+                && compIdx < runner.State.Party.Count)
+            {
+                bool compDown = Core.Combat.DefeatedRule.Holds(rules, runner.State.Party[compIdx]);
+                if (compDown && !drawn.Dead)
+                {
+                    drawn.Dead = true;
+                    drawn.Standing = null;
+                    string? deathClip = drawn.Figure.HasAnimation("death") ? "death"
+                        : drawn.Figure.HasAnimation("die") ? "die"
+                        : null;
+                    if (deathClip is not null)
+                    {
+                        drawn.Figure.Play(deathClip, loop: false);
+                    }
+                }
+                else if (!compDown && drawn.Dead)
+                {
+                    drawn.Dead = false;
+                    drawn.Stand("idle");
+                }
+            }
         }
 
         foreach (PlayFact fact in news)
@@ -733,6 +759,15 @@ public sealed class TacticalFigures : IDisposable
     private IFigure Figure(AreaScene scene, BodyPlacement placement)
     {
         GameAreaContext ctx = scene.Game();
+        if (placement.CompanionPartyIndex is int compIdx
+            && compIdx >= 0
+            && compIdx < ctx.Runner.State.Party.Count
+            && CharacterFigure.Dress(ctx.Rules, ctx.Runner.State.Party[compIdx]) is FigureDress dress
+            && _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(ctx.Rules, ctx.Set, dress.Sheet, dress.Params, FigureBillboard.Upright)) is IFigure companionFigure)
+        {
+            return companionFigure;
+        }
+
         if (ctx.Rules.Figures.TryGetValue((Definition)placement.Body, out Definition? sheet)
             && _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(ctx.Rules, ctx.Set, sheet, NoWardrobe, FigureBillboard.Upright)) is IFigure figure)
         {

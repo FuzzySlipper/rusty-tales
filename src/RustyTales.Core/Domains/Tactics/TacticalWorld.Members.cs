@@ -416,13 +416,44 @@ internal sealed partial class TacticalWorld
         _context.Emit(new MemberDownFact(Area.QualifiedId, body.Id, placement.Name, actor.Id, actor.Name, NowMs));
         string monster = actor.Member is null ? placement.Members.First(entry => entry.Id == actor.Id).Monster.QualifiedId : "";
         _context.Raise(TacticsHooks.MemberDown, new MemberDownRaised(Area.QualifiedId, body.Id, actor.Id, actor.Member is not null, monster, by?.Body.Id ?? "", by?.Id ?? "", NowMs));
-        bool vitalDown = placement.Party
+        bool isCompanion = placement.CompanionPartyIndex.HasValue;
+        bool vitalDown = (placement.Party || isCompanion)
             && actor.Member is Character fallen
             && PartyFormation.PositionOf(_context.Runner, fallen)?.Vital == true;
+        if (isCompanion)
+        {
+            // Downed companions remain in the world on their downed frame for revival; only wipe if the whole party is down.
+            if ((vitalDown || Campaign.Party.All(m => DefeatedRule.Holds(_context.Rules, m))) && !Campaign.Ended)
+            {
+                _context.DefeatParty();
+            }
+
+            return;
+        }
+
         if ((vitalDown || ActorsOf(body).All(Down)) && _bodies.ContainsKey(body.Id) && !Campaign.Ended)
         {
             if (placement.Party)
             {
+                if (!vitalDown && CompanionsActive)
+                {
+                    int nextStanding = -1;
+                    for (int i = 0; i < Campaign.Party.Count; i++)
+                    {
+                        if (!DefeatedRule.Holds(_context.Rules, Campaign.Party[i]))
+                        {
+                            nextStanding = i;
+                            break;
+                        }
+                    }
+
+                    if (nextStanding >= 0)
+                    {
+                        SwapLeader(nextStanding);
+                        return;
+                    }
+                }
+
                 _context.DefeatParty();
             }
             else

@@ -151,7 +151,7 @@ internal sealed class ExpressionChecker(
                 throw new ExpressionException($"'{path.Name}' is not a parameter of this behavior. {known} Declare it in the behavior's \"parameters\".", path.Column);
             }
 
-            return ExprType.Number;
+            return path.Name == "squad_stance" ? ExprType.Text : ExprType.Number;
         }
 
         if (root is Roots.Campaign or Roots.Area)

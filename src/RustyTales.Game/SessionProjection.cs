@@ -393,6 +393,15 @@ internal static partial class SessionProjection
                 ["selectedCell"] = worldCam.SelectedCell is { } sc ? new JsonArray(sc.X, sc.Y) : null,
             };
             projection["viewmodel"] = Viewmodel(runner, state, imageUrl);
+            TacticsState? squadTacticsState = TacticsDomain.Find(state.Domains);
+            TacticsArea? squadTacticsSetup = TacticsArea.Find(runner.Rules, state.Area.QualifiedId);
+            projection["squad"] = new JsonObject
+            {
+                ["activeLeader"] = TacticsDomain.ActiveLeaderIndex(state),
+                ["stance"] = squadTacticsState?.SquadStance ?? "follow",
+                ["focusTarget"] = squadTacticsState?.SquadFocusTarget,
+                ["companionsEnabled"] = squadTacticsSetup?.Companions?.Enabled == true,
+            };
             projection["floorItems"] = new JsonArray(runner.Puzzles.FloorItemsInArea(state.Area)
                 .Where(stack => !runner.Grid.IsDarkAtParty()
                     && runner.Lighting.IsCellVisible(stack.X, stack.Y, lighting)
@@ -1983,7 +1992,7 @@ internal static partial class SessionProjection
             }
         }
 
-        if (partyActions.Count > 0 && state.Party.FirstOrDefault() is Character leader)
+        if (partyActions.Count > 0 && TacticsDomain.ActiveLeader(state) is Character leader)
         {
             string? MatchFor(IEnumerable<ItemCopy> items)
             {
@@ -2043,7 +2052,7 @@ internal static partial class SessionProjection
         }
 
         RuleSet rules = runner.Rules;
-        Character? leader = state.Party.FirstOrDefault();
+        Character? leader = TacticsDomain.ActiveLeader(state);
         for (int i = 0; i < configured.Count; i++)
         {
             string token = configured[i];
@@ -2084,7 +2093,7 @@ internal static partial class SessionProjection
     private static JsonObject? Viewmodel(CampaignRunner runner, CampaignState state, Func<Definition, string?> imageUrl)
     {
         RuleSet rules = runner.Rules;
-        Character? leader = state.Party.FirstOrDefault();
+        Character? leader = TacticsDomain.ActiveLeader(state);
         if (leader is null)
         {
             return null;

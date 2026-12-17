@@ -912,6 +912,20 @@ export function mountProductUi(root, context) {
         send({ action: 'play', command: 'superhot toggle' });
         return;
       }
+      if (!ev.ctrlKey && bound?.command && (bound.id.startsWith('lead_') || bound.id.startsWith('squad_'))) {
+        const partyLen = lastView?.party?.length ?? 0;
+        if (bound.id.startsWith('lead_')) {
+          const idx = Number(bound.id.slice(5));
+          if (idx >= 1 && idx <= partyLen) {
+            ev.preventDefault();
+            send({ action: 'play', command: bound.command });
+          }
+          return;
+        }
+        ev.preventDefault();
+        send({ action: 'play', command: bound.command });
+        return;
+      }
       if (bound?.id === 'mouselook') {
         ev.preventDefault();
         if (isPointerLocked()) {
@@ -984,9 +998,27 @@ export function mountProductUi(root, context) {
         || Object.values(bindings).some((c) => String(c).toLowerCase() === 'keyi');
       if (invOverridden || isFpsControls()) {
         ev.preventDefault();
-        send({ action: 'inventory', member: typeof lastView?.packs?.open === 'number' ? null : 0 });
+        const activeLeader = Math.max(0, Number(lastView?.squad?.activeLeader ?? 0));
+        send({ action: 'inventory', member: typeof lastView?.packs?.open === 'number' ? null : activeLeader });
         return;
       }
+    }
+
+    // Companion-enabled non-FPS continuous areas also honor squad/lead controls.
+    if (!ev.ctrlKey && lastView?.screen === 'play' && open === null && !overlay.hasModulePanel() && !busyInteraction && !isFpsControls()
+      && bound?.command && (bound.id.startsWith('lead_') || bound.id.startsWith('squad_'))) {
+      const partyLen = lastView?.party?.length ?? 0;
+      if (bound.id.startsWith('lead_')) {
+        const idx = Number(bound.id.slice(5));
+        if (idx >= 1 && idx <= partyLen) {
+          ev.preventDefault();
+          send({ action: 'play', command: bound.command });
+        }
+        return;
+      }
+      ev.preventDefault();
+      send({ action: 'play', command: bound.command });
+      return;
     }
 
     if (!ev.ctrlKey && playingScreen && !busyInteraction && !isFpsControls()) {

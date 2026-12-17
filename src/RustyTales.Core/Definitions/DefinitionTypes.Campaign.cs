@@ -797,6 +797,7 @@ public static partial class DefinitionTypes
         new("sprint_speed", new NumberKind(), false, "Optional explicit horizontal sprint speed in world units per second (overrides walk_speed * sprint_scale when > 0)."),
         new("primary_action", new TextKind(), false, "Optional fallback timed_action ID triggered by FPS primary fire (click/Ctrl) when no party-body timed_action matches the leader's currently equipped weapon's uses tag (or to disambiguate when multiple actions share that tag)."),
         new("hotbar_items", new ListKind(new TextKind()), false, "Optional ordered list of up to 9 item IDs/tags bound to FPS hotkeys 1-9 (`hotbar <n>`)."),
+        new("companions", Domains.Tactics.TacticsTypes.CompanionsFieldKind, false, "Optional party-member-backed 3D companion bodies configuration for this continuous area."),
     ]);
 
     internal static readonly ObjectKind AskTopicFieldKind = new(

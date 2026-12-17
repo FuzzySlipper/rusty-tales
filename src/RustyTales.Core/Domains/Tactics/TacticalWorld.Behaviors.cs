@@ -38,8 +38,23 @@ internal sealed partial class TacticalWorld
 
         foreach (TacticalBody body in _bodies.Values.ToList())
         {
-            if (!_bodies.ContainsKey(body.Id) || BehaviorOf(body) is not TacticalBehavior behavior)
+            if (!_bodies.ContainsKey(body.Id))
             {
+                continue;
+            }
+
+            if (IsBodyDown(body))
+            {
+                continue;
+            }
+
+            if (BehaviorOf(body) is not TacticalBehavior behavior)
+            {
+                if (IsContinuous && PlacementOf(body).CompanionPartyIndex.HasValue)
+                {
+                    ThinkDefaultCompanion(body);
+                }
+
                 continue;
             }
 
@@ -196,7 +211,9 @@ internal sealed partial class TacticalWorld
                 }
             }
 
-            return found.OrderBy(f => f.Dist).ThenBy(f => f.Foe.Body, StringComparer.Ordinal).Select(f => f.Foe).ToList();
+            List<BehaviorFoe> ordered = found.OrderBy(f => f.Dist).ThenBy(f => f.Foe.Body, StringComparer.Ordinal).Select(f => f.Foe).ToList();
+            PrioritizeSquadFocus(body, ordered);
+            return ordered;
         }
 
         (int aheadX, int aheadY) = Facings.Step(body.Facing);
@@ -220,7 +237,40 @@ internal sealed partial class TacticalWorld
             }
         }
 
-        return foes.OrderBy(foe => foe.Distance).ThenBy(foe => foe.Body, StringComparer.Ordinal).ToList();
+        List<BehaviorFoe> gridOrdered = foes.OrderBy(foe => foe.Distance).ThenBy(foe => foe.Body, StringComparer.Ordinal).ToList();
+        PrioritizeSquadFocus(body, gridOrdered);
+        return gridOrdered;
+    }
+
+    private void PrioritizeSquadFocus(TacticalBody body, List<BehaviorFoe> foes)
+    {
+        if (foes.Count <= 1
+            || !string.Equals(_state.SquadStance, "focus", StringComparison.Ordinal)
+            || string.IsNullOrWhiteSpace(_state.SquadFocusTarget)
+            || !IsPartyAllied(body))
+        {
+            return;
+        }
+
+        int focusIdx = foes.FindIndex(f => string.Equals(f.Body, _state.SquadFocusTarget, StringComparison.Ordinal));
+        if (focusIdx > 0)
+        {
+            BehaviorFoe focused = foes[focusIdx];
+            foes.RemoveAt(focusIdx);
+            foes.Insert(0, focused);
+        }
+    }
+
+    internal bool IsPartyAllied(TacticalBody body)
+    {
+        BodyPlacement p = PlacementOf(body);
+        if (p.Party || p.CompanionPartyIndex.HasValue)
+        {
+            return true;
+        }
+
+        string partyFaction = Setup.Party?.Faction ?? "party";
+        return string.Equals(p.Faction, partyFaction, StringComparison.Ordinal);
     }
 
     private void Decide(TacticalBody body, TacticalBehavior behavior, BehaviorMind mind, List<BehaviorFoe> foes)
@@ -307,6 +357,8 @@ internal sealed partial class TacticalWorld
             ["foes_seen"] = Value.Of(foes.Count),
             ["distance"] = Value.Of(distValue),
             ["home_distance"] = Value.Of((decimal)Math.Round(HomeDistance(body), 3)),
+            ["dist_to_leader"] = Value.Of((decimal)Math.Round(LeaderDistance(body), 3)),
+            ["squad_stance"] = Value.Of(_state.SquadStance),
             ["state_ms"] = Value.Of(NowMs - mind.SinceMs),
             ["since_seen_ms"] = Value.Of(mind.SeenMs is long seen ? NowMs - seen : -1),
             ["at_last_seen"] = Value.Of(mind.Seen == (body.X, body.Y) ? 1 : 0),
@@ -319,6 +371,24 @@ internal sealed partial class TacticalWorld
         }
 
         return values;
+    }
+
+    /// <summary>Distance in world units (continuous) or grid steps from <paramref name="body"/> to the active party leader body, or -1 if none.</summary>
+    internal double LeaderDistance(TacticalBody body)
+    {
+        if (Setup.Party is not BodyPlacement partyPlacement || Body(partyPlacement.Id) is not TacticalBody leader)
+        {
+            return -1;
+        }
+
+        if (IsContinuous)
+        {
+            SpatialVec3 a = WorldPosOf(body);
+            SpatialVec3 b = WorldPosOf(leader);
+            return Math.Sqrt(Math.Pow(a.X - b.X, 2) + Math.Pow(a.Y - b.Y, 2));
+        }
+
+        return Steps(body, (leader.X, leader.Y));
     }
 
     /// <summary>Horizontal distance in world units (continuous) or grid steps from <paramref name="body"/> to its spawn position.</summary>
@@ -423,7 +493,7 @@ internal sealed partial class TacticalWorld
         if (Acting(body))
         {
             // While one member acts the body holds still, but another may join in.
-            if (state.Do is "chase" or "retreat" or "hold_range")
+            if (state.Do is "chase" or "retreat" or "hold_range" or "follow_party")
             {
                 TryAct(body, state, target);
             }
@@ -503,32 +573,127 @@ internal sealed partial class TacticalWorld
             case "return_home":
                 DoReturnHome(body, behavior, state, mind);
                 break;
+            case "follow_party":
+                if (Setup.Party is BodyPlacement pPlace && Body(pPlace.Id) is TacticalBody pLeader)
+                {
+                    if (target is not null)
+                    {
+                        TryAct(body, state, target);
+                    }
+
+                    if (!string.Equals(_state.SquadStance, "hold", StringComparison.Ordinal))
+                    {
+                        int minSteps = Math.Max(1, (int)Math.Round(state.FollowMin));
+                        if (Steps(body, (pLeader.X, pLeader.Y)) > minSteps)
+                        {
+                            StepToward(body, (pLeader.X, pLeader.Y));
+                        }
+                    }
+                    else if (goal is not null)
+                    {
+                        Face(body, goal);
+                    }
+                }
+
+                break;
         }
     }
 
     /// <summary>Whether the body's actor is in the middle of an action.</summary>
     private bool Acting(TacticalBody body) => body.Actors.Values.Any(actor => actor.Action is not null);
 
-    /// <summary>Starts the state's act on <paramref name="target"/> by the first of the body's standing members that can; whether one did.</summary>
+    /// <summary>Whether every member of <paramref name="body"/> is down (used for downed companion bodies lingering in play).</summary>
+    internal bool IsBodyDown(TacticalBody body)
+    {
+        IReadOnlyList<Actor> actors = ActorsOf(body);
+        return actors.Count > 0 && actors.All(Down);
+    }
+
+    /// <summary>Starts the state's act (or for party-backed companions, their equipped weapon's matching action) on <paramref name="target"/>; whether one started.</summary>
     private bool TryAct(TacticalBody body, BehaviorState state, TacticalBody? target)
     {
-        if (state.Act is not string act || target is null || ActionsOf(body).FirstOrDefault(action => action.Id == act) is not TimedAction action)
+        if (target is null)
         {
             return false;
         }
+
+        IReadOnlyList<TimedAction> available = ActionsOf(body);
+        TimedAction? explicitAction = state.Act is string act
+            ? available.FirstOrDefault(action => action.Id == act)
+            : null;
 
         // Its standing members not already acting, in the order its placement lists them, each
         // try in turn until one starts (one cooling down lets the next act); with formations as boards, only
         // those the reach cast allows.
         foreach (Actor actor in ActorsOf(body).Where(actor => !Down(actor) && body.Actors.GetValueOrDefault(actor.Id)?.Action is null))
         {
-            if (StartAction(actor, action, at: target.Id) is null)
+            if (explicitAction is not null && StartAction(actor, explicitAction, at: target.Id) is null)
             {
                 return true;
+            }
+
+            // Party-backed companions without an explicit ready state.act automatically fire the timed_action
+            // matching their real equipped weapon (so each squadmate fights with their own loadout).
+            if (actor.Member is Characters.Character companion && available.Count > 0)
+            {
+                foreach (TimedAction weaponAct in ResolveCompanionActions(companion, available))
+                {
+                    if (explicitAction is not null && weaponAct.Id == explicitAction.Id)
+                    {
+                        continue;
+                    }
+
+                    if (StartAction(actor, weaponAct, at: target.Id) is null)
+                    {
+                        return true;
+                    }
+                }
             }
         }
 
         return false;
+    }
+
+    private IEnumerable<TimedAction> ResolveCompanionActions(Characters.Character companion, IReadOnlyList<TimedAction> available)
+    {
+        // Prefer actions matching an equipped weapon's tag, then any other equipped item's tag, then tagless actions.
+        HashSet<string> yielded = new(StringComparer.Ordinal);
+        foreach (Characters.ItemCopy copy in companion.Equipment.Copies)
+        {
+            bool isWeapon = copy.Item.Json.TryGetProperty("kind", out System.Text.Json.JsonElement kEl)
+                && string.Equals(kEl.GetString(), "weapon", StringComparison.Ordinal);
+            if (!isWeapon)
+            {
+                continue;
+            }
+
+            foreach (TimedAction act in available)
+            {
+                if (act.Uses is string tag && _context.Rules.HasTag(copy.Item, tag) && yielded.Add(act.Id))
+                {
+                    yield return act;
+                }
+            }
+        }
+
+        foreach (Characters.ItemCopy copy in companion.Equipment.Copies)
+        {
+            foreach (TimedAction act in available)
+            {
+                if (act.Uses is string tag && _context.Rules.HasTag(copy.Item, tag) && yielded.Add(act.Id))
+                {
+                    yield return act;
+                }
+            }
+        }
+
+        foreach (TimedAction act in available)
+        {
+            if (act.Uses is null && yielded.Add(act.Id))
+            {
+                yield return act;
+            }
+        }
     }
 
     /// <summary>Turns <paramref name="body"/> toward <paramref name="goal"/> along the axis it is farther along.</summary>

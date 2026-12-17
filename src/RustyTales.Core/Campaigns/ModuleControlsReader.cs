@@ -56,6 +56,14 @@ public static class ModuleControlsReader
         "character_sheet",
         "map",
         "workbench",
+        "lead_1",
+        "lead_2",
+        "lead_3",
+        "lead_4",
+        "squad_follow",
+        "squad_hold",
+        "squad_engage",
+        "squad_focus",
     };
 
     /// <summary>Reads <c>campaign.controls</c> from a validated campaign definition.</summary>

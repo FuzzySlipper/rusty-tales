@@ -46,7 +46,8 @@ public static class WorldInteraction
         bool IsAutoDoor,
         bool IsTacticalNpc = false,
         IDefinition? TacticalInteractEvent = null,
-        AreaEdge? MapDoorEdge = null);
+        AreaEdge? MapDoorEdge = null,
+        int? DownedCompanionIndex = null);
 
     public sealed record Evaluation(
         WorldTargetSummary? Focused,
@@ -337,7 +338,7 @@ public static class WorldInteraction
 
     internal static bool EvalInteractableWhen(CampaignRunner runner, Definition area, string path)
     {
-        Creature? leader = runner.State.Party.Count > 0 ? runner.State.Party[0].ToCreature() : null;
+        Creature? leader = TacticsDomain.ActiveLeader(runner.State)?.ToCreature();
         Evaluator evaluator = new(runner.Rules, null);
         CompiledExpression expr = runner.Rules.Expression(area, path);
         if (leader is null)
@@ -453,7 +454,9 @@ public static class WorldInteraction
                     }
                     else
                     {
-                        int mIdx = memberMode == "random" ? (int)(dice.Roll(1, runner.State.Party.Count) - 1) : 0;
+                        int mIdx = memberMode == "random"
+                            ? (int)(dice.Roll(1, runner.State.Party.Count) - 1)
+                            : TacticsDomain.ActiveLeaderIndex(runner.State);
                         runner.Operations.Apply(area, $"{path}.operations", opsEl, runner.State.Party[mIdx], mIdx + 1, dice, facts, null);
                     }
                 }
@@ -798,6 +801,37 @@ public static class WorldInteraction
                 }
             }
 
+            return;
+        }
+
+        // 1d. Downed party-backed 3D companion body: revive via `use` / `revive`.
+        if (target.DownedCompanionIndex is int compIdx && compIdx >= 0 && compIdx < runner.State.Party.Count)
+        {
+            if (verb is not ("use" or "revive" or "open"))
+            {
+                facts.Add(new RefusedFact($"try `use` to revive {target.Name}."));
+                return;
+            }
+
+            Character downed = runner.State.Party[compIdx];
+            Definition primaryTrack = runner.Rules.OfType(DefinitionTypes.Track).First();
+            if (downed.Tracks.TryGetValue(primaryTrack.Id, out TrackValue? track))
+            {
+                decimal max = track.Max ?? 10m;
+                decimal revived = Math.Max(1m, Math.Ceiling(max * 0.25m));
+                if (track.Current < revived)
+                {
+                    track.Current = Math.Min(max, revived);
+                }
+            }
+
+            if (runner.State.Domains.Find(TacticsDomain.Section) is TacticsState tState)
+            {
+                tState.VisualVersion++;
+            }
+
+            facts.Add(new WorldInteractionFact(area.QualifiedId, target.Id, downed.Name, "companion", "revive", $"Revived {downed.Name}."));
+            facts.Add(new TextFact($"Revived {downed.Name}."));
             return;
         }
 
@@ -1321,10 +1355,47 @@ public static class WorldInteraction
                 string partyFaction = tacticsArea.Party?.Faction ?? "party";
                 foreach (TacticalBody body in areaBodies.Values)
                 {
-                    if (tacticsArea.ResolvePlacement(body.Id, tactics) is not BodyPlacement placement
-                        || placement.Party
-                        || placement.InteractEvent is null
-                        || body.Provoked)
+                    if (tacticsArea.ResolvePlacement(body.Id, tactics, runner.State.Party) is not BodyPlacement placement
+                        || placement.Party)
+                    {
+                        continue;
+                    }
+
+                    // Auto-discover downed party-backed 3D companions so the leader can revive them with [E]/use.
+                    if (placement.CompanionPartyIndex is int compIdx
+                        && compIdx >= 0
+                        && compIdx < runner.State.Party.Count
+                        && DefeatedRule.Holds(runner.Rules, runner.State.Party[compIdx]))
+                    {
+                        Character fallen = runner.State.Party[compIdx];
+                        double cx = body.WorldX ?? (body.X + 0.5);
+                        double cy = body.WorldY ?? (body.Y + 0.5);
+                        double cz = (body.WorldZ ?? runner.Grid.GroundAt(area, cx, cy)) + 0.45;
+                        result.Add(new Candidate(
+                            body.Id,
+                            fallen.Name,
+                            "companion",
+                            cx, cy, cz,
+                            Math.Max(0.45, placement.Radius),
+                            reticle.Reach,
+                            RequiresSight: true,
+                            Label: $"Revive {fallen.Name}",
+                            Description: $"{fallen.Name} is down.",
+                            DoorId: null,
+                            SwitchId: null,
+                            Locked: false,
+                            Trapped: false,
+                            Opened: false,
+                            Once: false,
+                            AuthoredIndex: null,
+                            Json: default,
+                            IsCorpse: false,
+                            IsAutoDoor: false,
+                            DownedCompanionIndex: compIdx));
+                        continue;
+                    }
+
+                    if (placement.InteractEvent is null || body.Provoked)
                     {
                         continue;
                     }

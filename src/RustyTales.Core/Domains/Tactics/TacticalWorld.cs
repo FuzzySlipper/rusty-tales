@@ -83,9 +83,15 @@ internal sealed partial class TacticalWorld
 
     public TacticalBody? Body(string id) => _bodies.GetValueOrDefault(id);
 
-    public BodyPlacement PlacementOf(TacticalBody body) => Setup.ResolvePlacement(body.Id, _state)!;
+    public BodyPlacement PlacementOf(TacticalBody body) => Setup.ResolvePlacement(body.Id, _state, Campaign.Party)!;
 
     public IEnumerable<TacticalBody> Bodies => _bodies.Values;
+
+    /// <summary>0-based index into <see cref="CampaignState.Party"/> of the active pointman.</summary>
+    internal int ActiveLeaderIndex => Campaign.Party.Count == 0 ? 0 : Math.Clamp(_state.ActiveLeaderIndex, 0, Campaign.Party.Count - 1);
+
+    /// <summary>Whether non-pointman party members spawn as physical 3D companion bodies in this area.</summary>
+    internal bool CompanionsActive => IsContinuous && Setup.Companions is { Enabled: true } && PartyHere;
 
     /// <summary>
     /// Starts a step (or dodge) of <paramref name="body"/> toward <paramref name="direction"/>
@@ -658,6 +664,11 @@ internal sealed partial class TacticalWorld
         if (IsContinuous && ContinuousWorldDomain.ActivePose(Campaign) is WorldPose cPose)
         {
             body.SetWorldPose(cPose.Point.X, cPose.Point.Y, cPose.Point.Z, cPose.Yaw);
+            if (CompanionsActive)
+            {
+                SyncCompanions(body);
+            }
+
             return;
         }
 
@@ -672,6 +683,203 @@ internal sealed partial class TacticalWorld
         {
             body.Facing = Campaign.Facing;
         }
+    }
+
+    /// <summary>Maintains one physical 3D companion body (<c>party_member_&lt;i&gt;</c>) per non-pointman party member.</summary>
+    private void SyncCompanions(TacticalBody leaderBody)
+    {
+        if (Campaign.Party.Count == 0 || Setup.Companions is not { Enabled: true } comp)
+        {
+            return;
+        }
+
+        int leaderIdx = ActiveLeaderIndex;
+        _state.ActiveLeaderIndex = leaderIdx;
+
+        // Remove stale companion body for the active leader or any member removed from the party.
+        foreach (string id in _bodies.Keys.ToList())
+        {
+            if (TacticsArea.TryParseCompanionBodyId(id, out int idx) && (idx == leaderIdx || idx >= Campaign.Party.Count))
+            {
+                _bodies.Remove(id);
+            }
+        }
+
+        SpatialVec3 leaderPos = WorldPosOf(leaderBody);
+        double leaderYaw = YawOf(leaderBody);
+        double rad = leaderYaw * (Math.PI / 180.0);
+        double fwdX = Math.Sin(rad);
+        double fwdY = -Math.Cos(rad);
+        double rightX = Math.Cos(rad);
+        double rightY = Math.Sin(rad);
+
+        for (int i = 0; i < Campaign.Party.Count; i++)
+        {
+            if (i == leaderIdx)
+            {
+                continue;
+            }
+
+            string compId = TacticsArea.CompanionBodyId(i);
+            if (_bodies.ContainsKey(compId))
+            {
+                continue;
+            }
+
+            if (Setup.ResolvePlacement(compId, _state, Campaign.Party) is not BodyPlacement placement)
+            {
+                continue;
+            }
+
+            (double lat, double back) = placement.CompanionSlot ?? comp.SlotFor(i > leaderIdx ? i - 1 : i);
+            SpatialVec3 spawnPos = FindPassableRegroupPoint(leaderPos, fwdX, fwdY, rightX, rightY, lat, back, placement);
+            TacticalBody compBody = new(compId) { Slots = [_layout.Slots[0].Id] };
+            compBody.SetWorldPose(spawnPos.X, spawnPos.Y, spawnPos.Z, leaderYaw);
+            _bodies[compId] = compBody;
+            _state.VisualVersion++;
+        }
+    }
+
+    /// <summary>
+    /// Swaps the active pointman to <paramref name="targetIndex"/> (0-based into <see cref="CampaignState.Party"/>).
+    /// In continuous-3D areas with companions enabled, moves camera/player control to the chosen squadmate's
+    /// 3D pose while transitioning the previous pointman into a physical companion body at the old camera pose.
+    /// Returns a refusal reason, or null on success.
+    /// </summary>
+    public string? SwapLeader(int targetIndex, bool allowDowned = false)
+    {
+        if (Campaign.Party.Count == 0)
+        {
+            return "there is no active party.";
+        }
+
+        if (targetIndex < 0 || targetIndex >= Campaign.Party.Count)
+        {
+            return $"party member {targetIndex + 1} does not exist (1..{Campaign.Party.Count}).";
+        }
+
+        Characters.Character nextLeader = Campaign.Party[targetIndex];
+        if (!allowDowned && Combat.DefeatedRule.Holds(_context.Rules, nextLeader))
+        {
+            return $"{nextLeader.Name} is down and cannot take point.";
+        }
+
+        int oldIndex = ActiveLeaderIndex;
+        if (oldIndex == targetIndex)
+        {
+            _context.Emit(new TextFact($"{nextLeader.Name} is already on point."));
+            return null;
+        }
+
+        TacticalBody? partyBody = Setup.Party is BodyPlacement pPlace ? Body(pPlace.Id) : null;
+        WorldPose? oldPose = ContinuousWorldDomain.ActivePose(Campaign);
+        SpatialVec3 oldPos = oldPose is WorldPose wp
+            ? new SpatialVec3(wp.Point.X, wp.Point.Y, wp.Point.Z)
+            : partyBody is not null
+                ? WorldPosOf(partyBody)
+                : new SpatialVec3(Campaign.X + 0.5, Campaign.Y + 0.5, 0.0);
+        double oldYaw = oldPose?.Yaw ?? (partyBody is not null ? YawOf(partyBody) : (int)Campaign.Facing * 90.0);
+
+        SpatialVec3 newPos = oldPos;
+        double newYaw = oldYaw;
+        string targetCompId = TacticsArea.CompanionBodyId(targetIndex);
+        if (CompanionsActive && _bodies.TryGetValue(targetCompId, out TacticalBody? targetBody))
+        {
+            newPos = WorldPosOf(targetBody);
+            newYaw = YawOf(targetBody);
+            _bodies.Remove(targetCompId);
+        }
+
+        _state.ActiveLeaderIndex = targetIndex;
+
+        // Keep hotbar active member synced with the new pointman.
+        HotbarDomain.StateOf(Campaign.Domains).ActiveMember = targetIndex + 1;
+
+        if (CompanionsActive)
+        {
+            ContinuousPoseState contPose = ContinuousWorldDomain.StateOf(Campaign.Domains);
+            contPose.X = newPos.X;
+            contPose.Y = newPos.Y;
+            contPose.Z = newPos.Z;
+            contPose.Yaw = ContinuousAreaConfig.NormalizeYaw(newYaw);
+            Campaign.X = (int)Math.Floor(newPos.X);
+            Campaign.Y = (int)Math.Floor(newPos.Y);
+            Campaign.Facing = ContinuousAreaConfig.NearestFacing(contPose.Yaw);
+
+            partyBody?.SetWorldPose(newPos.X, newPos.Y, newPos.Z, contPose.Yaw);
+            _state.FormationYaw = contPose.Yaw;
+            _state.FormationAnchor = (newPos.X, newPos.Y);
+
+            string oldCompId = TacticsArea.CompanionBodyId(oldIndex);
+            TacticalBody oldAsCompanion = new(oldCompId) { Slots = [_layout.Slots[0].Id] };
+            oldAsCompanion.SetWorldPose(oldPos.X, oldPos.Y, oldPos.Z, oldYaw);
+            _bodies[oldCompId] = oldAsCompanion;
+            _state.VisualVersion++;
+        }
+
+        _context.Emit(new TextFact($"Switched pointman to {nextLeader.Name}."));
+        return null;
+    }
+
+    /// <summary>Finds the visible hostile body closest to the active pointman's crosshair (for <c>squad focus</c>).</summary>
+    public TacticalBody? FindCrosshairHostile()
+    {
+        if (Setup.Party is not BodyPlacement partyPlacement || Body(partyPlacement.Id) is not TacticalBody leader)
+        {
+            return null;
+        }
+
+        SpatialVec3 origin = WorldPosOf(leader);
+        double yawRad = YawOf(leader) * (Math.PI / 180.0);
+        double fwdX = Math.Sin(yawRad);
+        double fwdY = -Math.Cos(yawRad);
+
+        TacticalBody? best = null;
+        double bestScore = double.PositiveInfinity;
+        foreach (TacticalBody other in _bodies.Values)
+        {
+            if (other == leader || !IsHostile(leader, other))
+            {
+                continue;
+            }
+
+            if (IsContinuous)
+            {
+                if (!SeesContinuous(leader, other).Seen)
+                {
+                    continue;
+                }
+
+                SpatialVec3 oPos = WorldPosOf(other);
+                double dx = oPos.X - origin.X;
+                double dy = oPos.Y - origin.Y;
+                double dist = Math.Sqrt((dx * dx) + (dy * dy));
+                if (dist > 32.0)
+                {
+                    continue;
+                }
+
+                double dot = dist > 1e-4 ? Math.Clamp(((dx * fwdX) + (dy * fwdY)) / dist, -1.0, 1.0) : 1.0;
+                double angleDeg = Math.Acos(dot) * (180.0 / Math.PI);
+                double score = angleDeg + (dist * 0.6);
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    best = other;
+                }
+            }
+            else if (Sees(leader, other).Seen)
+            {
+                double score = Steps(leader, (other.X, other.Y));
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    best = other;
+                }
+            }
+        }
+
+        return best;
     }
 
     /// <summary>

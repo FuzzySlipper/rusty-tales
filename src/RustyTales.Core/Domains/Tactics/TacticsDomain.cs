@@ -126,6 +126,22 @@ public sealed class TacticsDomain : ITalesDomain
 
     public static TacticsState StateOf(DomainState state) => state.Get(Section);
 
+    /// <summary>0-based index into <see cref="CampaignState.Party"/> of the active pointman (defaults to 0).</summary>
+    public static int ActiveLeaderIndex(CampaignState state)
+    {
+        if (state.Party.Count == 0)
+        {
+            return 0;
+        }
+
+        int raw = Find(state.Domains)?.ActiveLeaderIndex ?? 0;
+        return Math.Clamp(raw, 0, state.Party.Count - 1);
+    }
+
+    /// <summary>Active pointman <see cref="Characters.Character"/> (defaults to <c>state.Party[0]</c>).</summary>
+    public static Characters.Character? ActiveLeader(CampaignState state) =>
+        state.Party.Count > 0 ? state.Party[ActiveLeaderIndex(state)] : null;
+
     /// <summary>
     /// Keeps tactical areas in step with where the party stands: drops any party body left
     /// in an area the party left, and opens the current area so its bodies, party body and
@@ -232,7 +248,7 @@ public sealed class TacticsDomain : ITalesDomain
         }
 
         RunningAction? holding = null;
-        string? leaderName = state.Party.FirstOrDefault()?.Name;
+        string? leaderName = ActiveLeader(state)?.Name;
         if (leaderName is not null
             && partyBody.Actors.TryGetValue(leaderName, out ActorState? leaderState)
             && leaderState.Action is { Holding: true, Phase: 0 } leaderHolding)

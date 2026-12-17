@@ -124,6 +124,21 @@ public sealed partial class TacticsState
     public SortedDictionary<string, SortedDictionary<string, DynamicBodyRecord>> DynamicBodies { get; } = new(StringComparer.Ordinal);
 
     public long NextDynamicBody { get; set; } = 1;
+
+    /// <summary>0-based index into <see cref="CampaignState.Party"/> of the active pointman (default 0).</summary>
+    public int ActiveLeaderIndex { get; set; }
+
+    /// <summary>Ruleset-agnostic fireteam stance: <c>follow</c>, <c>hold</c>, <c>engage</c>, or <c>focus</c>.</summary>
+    public string SquadStance { get; set; } = "follow";
+
+    /// <summary>Optional tactical body ID prioritized by allies under <c>squad focus</c>.</summary>
+    public string? SquadFocusTarget { get; set; }
+
+    /// <summary>Hysteresis-damped formation heading (degrees) shared by <c>follow_party</c> followers.</summary>
+    public double? FormationYaw { get; set; }
+
+    /// <summary>Transient anchor (X, Y) where <see cref="FormationYaw"/> was last updated.</summary>
+    internal (double X, double Y)? FormationAnchor { get; set; }
 }
 
 public sealed partial class TacticsSection
@@ -342,6 +357,26 @@ public sealed partial class TacticsSection
         {
             writer.WriteNumber("next_dynamic_body", state.NextDynamicBody);
         }
+
+        if (state.ActiveLeaderIndex > 0)
+        {
+            writer.WriteNumber("active_leader", state.ActiveLeaderIndex);
+        }
+
+        if (!string.Equals(state.SquadStance, "follow", StringComparison.Ordinal))
+        {
+            writer.WriteString("squad_stance", state.SquadStance);
+        }
+
+        if (!string.IsNullOrWhiteSpace(state.SquadFocusTarget))
+        {
+            writer.WriteString("squad_focus_target", state.SquadFocusTarget);
+        }
+
+        if (state.FormationYaw is double fYaw)
+        {
+            writer.WriteNumber("formation_yaw", fYaw);
+        }
     }
 
     private static void ReadRespawnBeforeAreas(JsonElement json, TacticsState state)
@@ -460,6 +495,30 @@ public sealed partial class TacticsSection
         if (json.TryGetProperty("next_dynamic_body", out JsonElement ndbEl) && ndbEl.TryGetInt64(out long ndb) && ndb >= 1)
         {
             state.NextDynamicBody = ndb;
+        }
+
+        if (json.TryGetProperty("active_leader", out JsonElement alEl) && alEl.TryGetInt32(out int al) && al >= 0)
+        {
+            state.ActiveLeaderIndex = al;
+        }
+
+        if (json.TryGetProperty("squad_stance", out JsonElement ssEl) && ssEl.ValueKind == JsonValueKind.String)
+        {
+            string stance = ssEl.GetString()!;
+            if (stance is "follow" or "hold" or "engage" or "focus")
+            {
+                state.SquadStance = stance;
+            }
+        }
+
+        if (json.TryGetProperty("squad_focus_target", out JsonElement sfEl) && sfEl.ValueKind == JsonValueKind.String)
+        {
+            state.SquadFocusTarget = sfEl.GetString();
+        }
+
+        if (json.TryGetProperty("formation_yaw", out JsonElement fyEl) && fyEl.ValueKind == JsonValueKind.Number)
+        {
+            state.FormationYaw = ContinuousAreaConfig.NormalizeYaw(fyEl.GetDouble());
         }
 
         if (json.TryGetProperty("dynamic_bodies", out JsonElement dbEl) && dbEl.ValueKind == JsonValueKind.Object)
