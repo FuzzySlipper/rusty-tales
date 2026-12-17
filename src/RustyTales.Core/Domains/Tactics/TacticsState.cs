@@ -188,6 +188,9 @@ public sealed class TacticalBody(string id)
 
     internal ulong NavSequence { get; set; }
 
+    /// <summary>Transient stop/resume hysteresis flag so settled follow_party companions stay rock-steady (#11878).</summary>
+    internal bool FollowSettled { get; set; }
+
     /// <summary>Sets continuous 3D world coordinates and keeps integer cell/facing synced.</summary>
     public void SetWorldPose(double x, double y, double z, double yaw)
     {

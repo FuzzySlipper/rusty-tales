@@ -153,6 +153,65 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
         return new VoxelSurfaceMaterials(catalog, materials);
     }
 
+    /// <summary>
+    /// Creates a standard 0..1 UV-mapped PBR <see cref="Material"/> for dedicated animated door slab meshes
+    /// from the named <paramref name="doorSurface"/> in <paramref name="surfaceSet"/> (#11874).
+    /// </summary>
+    public static Material? CreateDoorMaterial(
+        IEngineContext engine,
+        SceneArt art,
+        RuleSet rules,
+        ModuleSet set,
+        Definition surfaceSet,
+        string doorSurface)
+    {
+        if (!surfaceSet.Json.TryGetProperty("surfaces", out JsonElement surfacesEl)
+            || !surfacesEl.TryGetProperty(doorSurface, out JsonElement entry))
+        {
+            return null;
+        }
+
+        Definition texture = rules.Reference(surfaceSet, $"$.surfaces.{doorSurface}.texture");
+        RenderResource? resource = art.TextureFor(set, texture);
+        if (resource is null)
+        {
+            return null;
+        }
+
+        RenderResource? normalResource = null;
+        if (entry.TryGetProperty("normal", out _)
+            && rules.TryReference(surfaceSet, $"$.surfaces.{doorSurface}.normal") is Definition normalDef)
+        {
+            normalResource = art.LinearRepeatingTextureFor(set, normalDef);
+        }
+
+        Vector3 tint = Color(entry, "color", Vector3.One);
+        float roughness = entry.TryGetProperty("roughness", out JsonElement rEl) ? rEl.GetSingle() : 0.85f;
+        Vector3 glow = Color(entry, "glow", Vector3.Zero);
+        float normalScale = entry.TryGetProperty("normal_scale", out JsonElement nsEl)
+            ? Math.Max(0f, nsEl.GetSingle())
+            : entry.TryGetProperty("bump_strength", out JsonElement bsEl)
+                ? Math.Max(0f, bsEl.GetSingle())
+                : 1f;
+
+        RenderResourceReference normalMap = normalResource is RenderResource nr ? new RenderResourceReference(nr) : default;
+        MaterialRequest request = new(
+            new Color(tint.X, tint.Y, tint.Z, 1f),
+            new RenderResourceReference(resource),
+            roughness,
+            new Color(1f, 1f, 1f, 1f),
+            glow,
+            glow == Vector3.Zero ? 0f : 1f,
+            false,
+            MaterialAlphaMode.Opaque,
+            0.5f,
+            0f,
+            normalMap,
+            normalScale);
+
+        return engine.Graphics.CreateMaterial(request);
+    }
+
     public void Dispose()
     {
         foreach (Material material in _materials.Values)

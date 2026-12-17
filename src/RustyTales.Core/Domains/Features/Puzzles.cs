@@ -8,6 +8,7 @@ using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
 
@@ -57,21 +58,52 @@ public sealed class Puzzles(CampaignRunner runner)
         }
     }
 
-    private static void AddFloorItemToState(CampaignState state, Definition area, int x, int y, ItemCopy copy, int count = 1)
+    private static bool SameItemState(ItemCopy a, ItemCopy b)
+    {
+        if (a.State.Count != b.State.Count)
+        {
+            return false;
+        }
+
+        foreach ((string k, Value v) in a.State)
+        {
+            if (!b.State.TryGetValue(k, out Value other) || !Equals(v, other))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static void AddFloorItemToState(
+        CampaignState state,
+        Definition area,
+        int x,
+        int y,
+        ItemCopy copy,
+        int count = 1,
+        double? worldX = null,
+        double? worldY = null,
+        double? worldZ = null)
     {
         if (count <= 0)
         {
             return;
         }
 
-        FloorItem? existing = state.FloorItems.FirstOrDefault(s =>
-            s.Area == area
-            && s.X == x
-            && s.Y == y
-            && s.Copy.Item == copy.Item
-            && s.Copy.Identified == copy.Identified
-            && s.Copy.Cursed == copy.Cursed
-            && s.Copy.Charges == copy.Charges);
+        FloorItem? existing = worldX is null
+            ? state.FloorItems.FirstOrDefault(s =>
+                s.Area == area
+                && s.WorldX is null
+                && s.X == x
+                && s.Y == y
+                && s.Copy.Item == copy.Item
+                && s.Copy.Identified == copy.Identified
+                && s.Copy.Cursed == copy.Cursed
+                && s.Copy.Charges == copy.Charges
+                && SameItemState(s.Copy, copy))
+            : null;
         if (existing is not null)
         {
             existing.Count += count;
@@ -83,6 +115,9 @@ public sealed class Puzzles(CampaignRunner runner)
             Area = area,
             X = x,
             Y = y,
+            WorldX = worldX,
+            WorldY = worldY,
+            WorldZ = worldZ,
             Copy = copy,
             Count = count,
         });
@@ -204,6 +239,61 @@ public sealed class Puzzles(CampaignRunner runner)
         return false;
     }
 
+    /// <summary>
+    /// Computes a collision-clamped landing point in front of the party in a continuous 3D area
+    /// so dropped/tossed items land visibly in front of the player without clipping into walls (#11876).
+    /// </summary>
+    internal (int CellX, int CellY, double WorldX, double WorldY, double WorldZ) ComputeContinuousDropPoint(Definition area)
+    {
+        ContinuousAreaConfig config = runner.Continuous.ConfigOf(area);
+        WorldPose pose = ContinuousWorldDomain.ActivePose(State)
+            ?? new WorldPose(new WorldPoint(area.QualifiedId, State.X + 0.5, State.Y + 0.5, runner.Grid.GroundAt(area, State.X + 0.5, State.Y + 0.5)), (int)State.Facing * 90.0, 0.0);
+
+        double yawRad = pose.Yaw * (Math.PI / 180.0);
+        double fwdX = Math.Sin(yawRad);
+        double fwdY = -Math.Cos(yawRad);
+        double desiredDist = Math.Clamp(config.BodyRadius + 0.9, 0.75, 1.65);
+        double castZ = pose.Point.Z + Math.Max(0.35, config.EyeHeight * 0.65);
+        double landDist = desiredDist;
+
+        if (runner.SpatialBackend is not null)
+        {
+            ISpatialSession session = runner.Continuous.SyncPlaceCollision(area, out _);
+            SpatialVec3 fromEng = new(pose.Point.X, castZ, pose.Point.Y);
+            SpatialVec3 toEng = new(pose.Point.X + (fwdX * desiredDist), castZ, pose.Point.Y + (fwdY * desiredDist));
+            SpatialSegmentHit hit = session.CastSegment(fromEng, toEng);
+            if (hit.Hit)
+            {
+                double hitDist = Math.Clamp(hit.Distance, 0.0, desiredDist);
+                landDist = Math.Max(0.18, hitDist - 0.22);
+            }
+        }
+
+        double landX = Math.Clamp(pose.Point.X + (fwdX * landDist), config.BoundsMin.X + 0.1, config.BoundsMax.X - 0.1);
+        double landY = Math.Clamp(pose.Point.Y + (fwdY * landDist), config.BoundsMin.Y + 0.1, config.BoundsMax.Y - 0.1);
+        double landZ = runner.Grid.GroundAt(area, landX, landY);
+        AreaMap? map = area.Json.TryGetProperty("map", out _) ? runner.Grid.Map(area) : null;
+        int cx = map is not null ? Math.Clamp((int)Math.Floor(landX), 0, map.Width - 1) : (int)Math.Floor(landX);
+        int cy = map is not null ? Math.Clamp((int)Math.Floor(landY), 0, map.Height - 1) : (int)Math.Floor(landY);
+        return (cx, cy, Math.Round(landX, 4), Math.Round(landY, 4), Math.Round(landZ, 4));
+    }
+
+    /// <summary>Drops <paramref name="copy"/> into the current area (tossing forward with wall/floor clamping in continuous 3D areas).</summary>
+    internal FloorItem DropCopyIntoWorld(ItemCopy copy, string actorName, List<PlayFact> facts)
+    {
+        if (ContinuousAreaConfig.IsContinuous(State.Area))
+        {
+            (int cx, int cy, double wx, double wy, double wz) = ComputeContinuousDropPoint(State.Area);
+            AddFloorItemToState(State, State.Area, cx, cy, copy, 1, wx, wy, wz);
+            facts.Add(new TextFact($"{actorName} tosses {copy.DisplayName} onto the ground."));
+            return State.FloorItems[^1];
+        }
+
+        AddFloorItemToState(State, State.Area, State.X, State.Y, copy);
+        facts.Add(new TextFact($"{actorName} drops {copy.DisplayName} onto the floor."));
+        return State.FloorItems[^1];
+    }
+
     internal void DropItem(int? member, string itemOrPlace, DiceRoller dice, List<PlayFact> facts)
     {
         if (!TryTakePackCopy(member, itemOrPlace, "drop", facts, out Character actor, out Pack pack, out int cellIndex, out ItemCopy copy))
@@ -212,9 +302,57 @@ public sealed class Puzzles(CampaignRunner runner)
         }
 
         pack.RemoveAt(cellIndex);
-        AddFloorItemToState(State, State.Area, State.X, State.Y, copy);
-        facts.Add(new TextFact($"{actor.Name} drops {copy.DisplayName} onto the floor."));
+        DropCopyIntoWorld(copy, actor.Name, facts);
         SyncWeightedTriggers(State.Area, dice, facts);
+    }
+
+    /// <summary>Picks up one copy from a specific <see cref="FloorItem"/> stack (used by continuous 3D <see cref="WorldInteraction"/>, #11876).</summary>
+    internal bool TakeSpecificFloorItem(FloorItem chosen, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (chosen.Count <= 0 || !State.FloorItems.Contains(chosen))
+        {
+            facts.Add(new RefusedFact("that item is no longer there."));
+            return false;
+        }
+
+        Character? recipient;
+        Pack targetPack;
+        if (runner.Packs.Shared)
+        {
+            if (State.Inventory.FreeCell(runner.Packs.Spaces) < 0)
+            {
+                facts.Add(new RefusedFact("the party pack is full."));
+                return false;
+            }
+
+            targetPack = State.Inventory;
+            recipient = State.Party.Count > 0 ? State.Party[0] : null;
+        }
+        else
+        {
+            recipient = State.Party.FirstOrDefault(c => c.Pack.FreeCell(runner.Packs.Spaces) >= 0);
+            if (recipient is null)
+            {
+                facts.Add(new RefusedFact("every party member's pack is full."));
+                return false;
+            }
+
+            targetPack = recipient.Pack;
+        }
+
+        ItemCopy pickedCopy = chosen.Copy;
+        if (runner.Packs.WeightRefusal(runner, recipient, pickedCopy.TotalWeight) is string overweight)
+        {
+            facts.Add(new RefusedFact(overweight));
+            return false;
+        }
+
+        RemoveFloorItem(chosen, 1);
+        targetPack.Add(pickedCopy);
+        string who = runner.Packs.Shared ? (recipient?.Name ?? "The party") : recipient!.Name;
+        facts.Add(new TextFact($"{who} picks up {pickedCopy.DisplayName}."));
+        SyncWeightedTriggers(State.Area, dice, facts);
+        return true;
     }
 
     internal void TakeItem(int? member, string? itemToken, DiceRoller dice, List<PlayFact> facts)
@@ -325,6 +463,14 @@ public sealed class Puzzles(CampaignRunner runner)
         if (PreventingCondition(actor) is Definition preventing)
         {
             facts.Add(new RefusedFact($"{actor.Name} cannot act while {preventing.Name.ToLowerInvariant()}."));
+            return;
+        }
+
+        if (ContinuousAreaConfig.IsContinuous(State.Area) && string.IsNullOrWhiteSpace(directionToken))
+        {
+            pack.RemoveAt(cellIndex);
+            DropCopyIntoWorld(copy, actor.Name, facts);
+            SyncWeightedTriggers(State.Area, dice, facts);
             return;
         }
 

@@ -211,6 +211,11 @@ public sealed class Continuous3DTacticsTests
                 // Defeat guard_a and let its corpse expire via clock deadline (corpse_ttl_ms = 5000ms).
                 for (int shot = 0; shot < 8 && bodies.ContainsKey("guard_a"); shot++)
                 {
+                    if (bodies.TryGetValue("guard_a", out TacticalBody? gA) && gA.WorldX is double gx && gA.WorldY is double gy)
+                    {
+                        pose.Yaw = (Math.Atan2(gx - pose.X, -(gy - pose.Y)) * (180.0 / Math.PI) + 360.0) % 360.0;
+                    }
+
                     runner.Execute("act heavy_bolt Brom at guard_a", DeterministicRandom.Shared);
                     runner.Execute("wait 1100ms", DeterministicRandom.Shared);
                 }

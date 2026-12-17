@@ -125,6 +125,19 @@ public static class AreaBuildKey
         string roofsKey = cutawayRoofs.Count > 0 ? string.Join(',', cutawayRoofs) : "";
         return $"{AreaIdentity(set, runner, area)}@{string.Join(',', state.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', state.FoundIllusions.Order(StringComparer.Ordinal))}@{string.Join(',', state.OpenedDoors.Order(StringComparer.Ordinal))}@{edgeOverridesKey}@{tileOverridesKey}@{string.Join(',', state.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', state.ClosedCells.Order(StringComparer.Ordinal))}@{pitsKey}@{overridesKey}@{passabilityKey}@{roofsKey}";
     }
+
+    /// <summary>
+    /// Static voxel build key for <see cref="VoxelAreaRenderer"/>: omits <see cref="CampaignState.OpenedDoors"/>
+    /// because map doors are rendered as dedicated animated 3D slabs rather than baked static voxels (#11874).
+    /// </summary>
+    public static string OfStaticVoxels(ModuleSet set, CampaignRunner runner, Definition area)
+    {
+        CampaignState state = runner.State;
+        string edgeOverridesKey = state.EdgeOverrides.Count > 0
+            ? string.Join(',', state.EdgeOverrides.OrderBy(entry => entry.Key, StringComparer.Ordinal).Select(entry => $"{entry.Key}={EdgeNames.Name(entry.Value)}"))
+            : "";
+        return $"{AreaIdentity(set, runner, area)}@{string.Join(',', state.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', state.FoundIllusions.Order(StringComparer.Ordinal))}@{edgeOverridesKey}@{string.Join(',', state.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', state.ClosedCells.Order(StringComparer.Ordinal))}";
+    }
 }
 
 /// <summary>Convenience adapters allowing RPG/Game renderers to call <see cref="SceneArt"/> with <see cref="RuleSet"/> and <see cref="ModuleSet"/>.</summary>

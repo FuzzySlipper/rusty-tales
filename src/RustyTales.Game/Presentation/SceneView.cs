@@ -553,7 +553,7 @@ internal sealed class SceneView : IDisposable
                     Vector3 continuousEye = new((float)cPose.Point.X, (float)(cPose.Point.Z + eyeHeight), (float)cPose.Point.Y);
                     double glideSeconds = string.Equals(session.EffectiveMovementMode, "step", StringComparison.OrdinalIgnoreCase)
                         ? 0.16
-                        : state.Clock.StepMs / 1000.0;
+                        : 0.0;
                     SetContinuousCamera(state.Area.QualifiedId, continuousEye, cPose.Yaw, cPose.Pitch, glideSeconds);
                     (Vector3 fpEye, double fpYaw, _) = CameraAt(_worldSeconds);
                     _formationView.Sync(GameAreaScene.Create(rules, session.Set, runner, state.Area, AreaViewMode.FirstPerson, dark, lighting), news, eyeHeight, fpEye, fpYaw, Gliding);
@@ -720,6 +720,8 @@ internal sealed class SceneView : IDisposable
         _frames.Published();
 
         // Timed moves start from what was shown before this publish, so they start after it.
+        _areaRenderer?.StartTweens();
+        _prefabs.StartTweens();
         _tactical.StartTweens();
         StartLeaderTween();
         _combat.ReleaseRetired();
@@ -909,6 +911,23 @@ internal sealed class SceneView : IDisposable
             && Math.Abs(glide.ToPitch - targetPitch) < 1e-4;
         if (sameTarget)
         {
+            return;
+        }
+
+        if (trackSeconds <= 1e-4)
+        {
+            // Direct continuous FPS tracking: Engine's CameraInterpolation.Pose smooths fixed steps without extra SceneView glide lag (#11873).
+            _glide = new CameraGlide(
+                targetEye,
+                targetEye,
+                targetYaw,
+                targetYaw,
+                targetPitch,
+                targetPitch,
+                _worldSeconds,
+                0.0,
+                Linear: true,
+                Key: null);
             return;
         }
 
@@ -2000,16 +2019,25 @@ internal sealed class SceneView : IDisposable
                 stack.Y,
                 slot,
                 isClassicOverhead,
-                GroundUnder);
+                GroundUnder,
+                stack.WorldX,
+                stack.WorldY,
+                stack.WorldZ);
 
             Appearance? meshAppearance = placed.WorldMeshAsset is Definition meshAsset
                 ? ResolveFloorItemMesh(set, meshAsset)
                 : null;
-            Appearance appearance = meshAppearance ?? _floorItemAppearance;
+            Appearance? iconBillboard = meshAppearance is null
+                && FloorItemPlacement.ResolveItemIconAsset(rules, stack.Copy.Item) is Definition iconAsset
+                    ? ResolveInteractableBillboard(rules, set, iconAsset, height: 0.36f, overhead: isTopDownView)
+                    : null;
+            Appearance appearance = meshAppearance ?? iconBillboard ?? _floorItemAppearance;
             Vector3 scale = meshAppearance is not null
                 ? new Vector3(placed.Scale, placed.Scale, placed.Scale)
-                : new Vector3(0.14f, 0.06f, 0.14f);
-            float y = meshAppearance is not null || !placed.OnTabletop
+                : iconBillboard is not null
+                    ? Vector3.One
+                    : new Vector3(0.14f, 0.06f, 0.14f);
+            float y = meshAppearance is not null || iconBillboard is not null || !placed.OnTabletop
                 ? placed.Y
                 : placed.Y + 0.03f;
             Transform placement = new(

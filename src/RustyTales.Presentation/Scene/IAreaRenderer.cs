@@ -30,6 +30,11 @@ public interface IAreaRenderer : IDisposable
     /// <summary>Advances anything the area animates between steps; true when the step's published appearances changed.</summary>
     bool Tick(PlaybackFrames frames);
 
+    /// <summary>Starts any Engine tweens queued during <see cref="Show"/> once appearances have been published.</summary>
+    void StartTweens()
+    {
+    }
+
     /// <summary>Takes everything it shows out of use: another kind draws the area now, or no area shows.</summary>
     void Leave();
 

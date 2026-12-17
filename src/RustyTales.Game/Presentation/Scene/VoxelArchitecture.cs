@@ -1,4 +1,5 @@
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
 
 namespace RustyTales.Presentation.Scene;
 
@@ -8,6 +9,20 @@ namespace RustyTales.Presentation.Scene;
 /// underside). Each distinct block is one voxel material slot.
 /// </summary>
 public readonly record struct VoxelBlock(string Sides, string? Top = null, string? Bottom = null);
+
+/// <summary>One logical <c>area.map</c> doorway in a voxel area, rendered as a dedicated 3D slab mesh (#11874).</summary>
+public readonly record struct VoxelDoorSpec(
+    AreaEdge Edge,
+    string EdgeKey,
+    string? DoorId,
+    float HingeX,
+    float HingeY,
+    float HingeZ,
+    float Width,
+    float Height,
+    float Thickness,
+    bool RunsAlongX,
+    bool IsOpen);
 
 /// <summary>
 /// Builds an area's voxels from its map and its voxel profiles. Voxel
@@ -79,13 +94,9 @@ public static class VoxelArchitecture
                         Edge written = authored.EdgeOf(cx, cy, facing);
                         if (edge == Edge.Door || (written == Edge.Door && edge == Edge.Open))
                         {
-                            // A door stands to door_height over the floor with wall above it; opened, only the lintel stays.
+                            // A door opening is a static arch (lintel + flanking posts); the door slab itself
+                            // is rendered as a separate animated 3D mesh in VoxelAreaRenderer (#11874).
                             int lintel = Math.Min(ground + voxels.DoorHeight, cell.Ceiling);
-                            if (edge == Edge.Door)
-                            {
-                                Column(built, x, z, ground, lintel, new VoxelBlock(voxels.DoorSurface));
-                            }
-
                             Column(built, x, z, lintel, wallTop, wall);
                         }
                         else if (edge != Edge.Open)
@@ -98,6 +109,93 @@ public static class VoxelArchitecture
         }
 
         return built;
+    }
+
+    /// <summary>
+    /// Returns every visible map doorway (authored <c>Edge.Door</c> or discovered <c>Edge.Secret</c>)
+    /// in <paramref name="area"/> with its hinge pivot, slab dimensions (in cell units), orientation, and open state.
+    /// Undiscovered secret doors are omitted so they continue to look like solid wall until found.
+    /// </summary>
+    public static List<VoxelDoorSpec> DoorsOf(AreaVoxels voxels, AreaMap playerMap, AreaMap authored, Definition area, CampaignState state)
+    {
+        List<VoxelDoorSpec> doors = [];
+        HashSet<AreaEdge> seen = [];
+        float wFrac = (float)voxels.WallThickness / voxels.Resolution;
+        float clearW = Math.Max(0.15f, 1.0f - (2f * wFrac));
+        float slabThick = Math.Max(0.06f, wFrac * 0.9f);
+
+        // Optional lookup of authored area.doors[] IDs by canonical edge key.
+        Dictionary<string, string> doorIdsByEdge = new(StringComparer.Ordinal);
+        if (area.Json.TryGetProperty("doors", out System.Text.Json.JsonElement doorsEl) && doorsEl.ValueKind == System.Text.Json.JsonValueKind.Array)
+        {
+            foreach (System.Text.Json.JsonElement d in doorsEl.EnumerateArray())
+            {
+                if (d.TryGetProperty("id", out System.Text.Json.JsonElement idEl) && idEl.ValueKind == System.Text.Json.JsonValueKind.String
+                    && d.TryGetProperty("at", out System.Text.Json.JsonElement atEl) && atEl.ValueKind == System.Text.Json.JsonValueKind.Array && atEl.GetArrayLength() == 2
+                    && d.TryGetProperty("facing", out System.Text.Json.JsonElement sideEl) && sideEl.ValueKind == System.Text.Json.JsonValueKind.String
+                    && Facings.TryParse(sideEl.GetString()!, out Facing side))
+                {
+                    AreaEdge authoredEdge = new AreaEdge(atEl[0].GetInt32(), atEl[1].GetInt32(), side).Canonical;
+                    doorIdsByEdge[state.EdgeKey(area, authoredEdge)] = idEl.GetString()!;
+                }
+            }
+        }
+
+        void Consider(int cx, int cy, Facing side)
+        {
+            AreaEdge canonical = new AreaEdge(cx, cy, side).Canonical;
+            if (!seen.Add(canonical))
+            {
+                return;
+            }
+
+            Edge written = authored.EdgeOf(cx, cy, side);
+            Edge known = playerMap.EdgeOf(cx, cy, side);
+            string edgeKey = state.EdgeKey(area, canonical);
+            bool isKnownDoor = known == Edge.Door
+                || (written == Edge.Door && known == Edge.Open)
+                || (written == Edge.Secret && state.FoundSecrets.Contains(edgeKey));
+            if (!isKnownDoor)
+            {
+                return;
+            }
+
+            bool isOpen = state.OpenedDoors.Contains(edgeKey) || known == Edge.Open;
+            VoxelProfile cell = voxels.At(cx, cy);
+            float floorH = (float)cell.Floor / voxels.Resolution;
+            float ceilH = (float)cell.Ceiling / voxels.Resolution;
+            float doorH = Math.Max(0.2f, Math.Min((float)voxels.DoorHeight / voxels.Resolution, ceilH - floorH));
+
+            bool runsAlongX = side is Facing.North or Facing.South;
+            float hingeX = side switch
+            {
+                Facing.North or Facing.South => cx + wFrac,
+                Facing.West => cx,
+                _ => cx + 1f,
+            };
+            float hingeZ = side switch
+            {
+                Facing.North => cy,
+                Facing.South => cy + 1f,
+                _ => cy + wFrac,
+            };
+
+            doorIdsByEdge.TryGetValue(edgeKey, out string? doorId);
+            doors.Add(new VoxelDoorSpec(canonical, edgeKey, doorId, hingeX, floorH, hingeZ, clearW, doorH, slabThick, runsAlongX, isOpen));
+        }
+
+        for (int cy = 0; cy < playerMap.Height; cy++)
+        {
+            for (int cx = 0; cx < playerMap.Width; cx++)
+            {
+                if (cy == 0) Consider(cx, cy, Facing.North);
+                if (cx == 0) Consider(cx, cy, Facing.West);
+                Consider(cx, cy, Facing.South);
+                Consider(cx, cy, Facing.East);
+            }
+        }
+
+        return doors;
     }
 
     private static void Column(Dictionary<(int X, int Y, int Z), VoxelBlock> built, int x, int z, int from, int to, VoxelBlock block)

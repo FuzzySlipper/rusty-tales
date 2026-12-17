@@ -484,6 +484,39 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             && pose.PendingLeapScale is null && pose.Grounded && !pose.Flying;
         if (idle)
         {
+            double stepSecondsIdle = tick.StepMs / 1000.0;
+            bool hasResidualHorizontalVelocity = pose.Continuation.HasData
+                && (Math.Abs(pose.Continuation.VelocityX) > 0.02f || Math.Abs(pose.Continuation.VelocityZ) > 0.02f);
+            if (hasResidualHorizontalVelocity)
+            {
+                // Run a zero-intent braking step so grounded friction/braking settles momentum cleanly (#11873).
+                StepOnce(
+                    runner,
+                    forward: 0.0,
+                    strafe: 0.0,
+                    turnDeltaDegrees: 0.0,
+                    pitchDeltaDegrees: 0.0,
+                    vertical: 0.0,
+                    jumpPressed: false,
+                    jumpHeld: false,
+                    stepSeconds: stepSecondsIdle,
+                    dice: context.Dice,
+                    facts: campaign.FactSink,
+                    emitMovedFact: true,
+                    speedMultiplier: 1.0);
+                if (Math.Abs(pose.Continuation.VelocityX) <= 0.08f && Math.Abs(pose.Continuation.VelocityZ) <= 0.08f)
+                {
+                    pose.Continuation = pose.Continuation with { VelocityX = 0f, VelocityZ = 0f, HostState = null };
+                }
+
+                return;
+            }
+
+            if (pose.Continuation.HasData && pose.Continuation.HostState is not null)
+            {
+                pose.Continuation = pose.Continuation with { VelocityX = 0f, VelocityZ = 0f, HostState = null };
+            }
+
             TickIdleHazardsAndPickups(runner, runner.State.Area, config, pose, tick.StepMs, context.Dice, campaign.FactSink);
             return;
         }

@@ -1279,10 +1279,20 @@ public sealed class HotbarDomain : ITalesDomain
                 return Refuse(facts, problem ?? $"Unknown item '{p.SourceId}'.");
             }
 
-            ItemCopy? removed = RemoveOneItem(runner, itemDef, p.SourceMember);
+            ItemCopy? removed = TryRemoveFromExplicitSlot(runner, itemDef, p.SourceMember, p.SourceSlot)
+                ?? RemoveOneItem(runner, itemDef, p.SourceMember);
             if (removed is null)
             {
                 return Refuse(facts, $"The party is not carrying {itemDef.Name}.");
+            }
+
+            string actorName = p.SourceMember >= 1 && p.SourceMember <= runner.State.Party.Count
+                ? runner.State.Party[p.SourceMember - 1].Name
+                : (runner.State.Party.Count > 0 ? runner.State.Party[0].Name : "The party");
+            if (ContinuousAreaConfig.IsContinuous(runner.State.Area))
+            {
+                runner.Puzzles.DropCopyIntoWorld(removed, actorName, facts);
+                return "world_ground";
             }
 
             runner.State.Features.FloorItems.Add(new FloorItem
@@ -1295,6 +1305,46 @@ public sealed class HotbarDomain : ITalesDomain
             });
             facts.Add(new TextFact($"Dropped {removed.DisplayName} at [{x}, {y}]."));
             return "world_ground";
+        }
+
+        private static ItemCopy? TryRemoveFromExplicitSlot(CampaignRunner runner, Definition itemDef, int preferredMember, string? sourceSlot)
+        {
+            if (string.IsNullOrWhiteSpace(sourceSlot))
+            {
+                return null;
+            }
+
+            Pack? pack = runner.Packs.Shared
+                ? runner.State.Inventory
+                : (preferredMember >= 1 && preferredMember <= runner.State.Party.Count
+                    ? runner.State.Party[preferredMember - 1].Pack
+                    : null);
+            if (pack is not null
+                && runner.Packs.TryParseCell(sourceSlot, out int cellIdx, out _)
+                && cellIdx >= 0
+                && cellIdx < pack.CopyCells.Count
+                && pack.CopyCells[cellIdx] is ItemCopy copy
+                && copy.Item == itemDef)
+            {
+                pack.RemoveAt(cellIdx);
+                return copy;
+            }
+
+            if (preferredMember >= 1 && preferredMember <= runner.State.Party.Count)
+            {
+                Character ch = runner.State.Party[preferredMember - 1];
+                for (int idx = 0; idx < ch.Equipment.Copies.Count; idx++)
+                {
+                    if (ch.Equipment.Copies[idx].Item == itemDef)
+                    {
+                        ItemCopy eqCopy = ch.Equipment.CopyAt(idx);
+                        ch.Equipment.RemoveAt(idx);
+                        return eqCopy;
+                    }
+                }
+            }
+
+            return null;
         }
 
         private static bool TryTakeFromPack(Pack pack, Definition itemDef, out ItemCopy? taken)

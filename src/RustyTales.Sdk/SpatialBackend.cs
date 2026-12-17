@@ -51,7 +51,10 @@ public sealed record SpatialSessionOptions(
     float JumpSpeed = 6.5f,
     float Gravity = 18f,
     float AirControl = 0.35f,
-    float MaxSpeed = 6f);
+    float MaxSpeed = 6f,
+    float? GroundAcceleration = null,
+    float? GroundBraking = null,
+    float? GroundFriction = null);
 
 /// <summary>One fixed-step character movement command solved by <see cref="ISpatialSession.ProposeCharacterStep"/>.</summary>
 public sealed record SpatialStepCommand(

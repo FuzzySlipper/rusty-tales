@@ -163,6 +163,12 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
             CharacterControllerConfig engine = spatial.DefaultCharacterControllerConfig();
             float scale = options.Height / Math.Max(0.1f, engine.Shape.StandingHeight);
             float L(float v) => v * scale;
+            float walkBasis = Math.Max(options.WalkSpeed, options.StrafeSpeed);
+            float speedRatio = walkBasis / Math.Max(0.1f, engine.Ground.ForwardSpeed);
+            float groundAccel = options.GroundAcceleration ?? Math.Max(engine.Ground.Acceleration * speedRatio, walkBasis * 8f);
+            float groundBraking = options.GroundBraking ?? Math.Max(engine.Ground.Braking * speedRatio, walkBasis * 10f);
+            float groundFriction = options.GroundFriction ?? Math.Max(engine.Ground.Friction, 8f);
+            float stopSpeed = Math.Max(engine.Ground.StopSpeed * speedRatio, walkBasis * 0.2f);
 
             CharacterControllerConfig controller = engine with
             {
@@ -172,10 +178,10 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
                     ForwardSpeed = (float)(options.WalkSpeed * command.SpeedScale),
                     BackwardSpeed = (float)(options.WalkSpeed * command.SpeedScale),
                     StrafeSpeed = (float)(options.StrafeSpeed * command.SpeedScale),
-                    Acceleration = L(engine.Ground.Acceleration),
-                    Braking = L(engine.Ground.Braking),
-                    Friction = L(engine.Ground.Friction),
-                    StopSpeed = L(engine.Ground.StopSpeed),
+                    Acceleration = groundAccel,
+                    Braking = groundBraking,
+                    Friction = groundFriction,
+                    StopSpeed = stopSpeed,
                 },
                 Air = engine.Air with
                 {

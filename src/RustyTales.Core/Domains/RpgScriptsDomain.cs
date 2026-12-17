@@ -192,6 +192,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(OperationTypes.AttachObject, ApplyAttachObject));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.DetachObject, ApplyDetachObject));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.SetObjectState, ApplyBoardSetObjectState));
+        domain.ScriptOperation(new ScriptOperation(OperationTypes.TweenObject, ApplyTweenObject));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.MoveActor, ApplyMoveActor));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.PushParty, ApplyPushParty));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.SetActorState, ApplySetActorState));
@@ -590,6 +591,68 @@ public sealed class RpgScriptsDomain : ITalesDomain
         string? addTag = json.TryGetProperty("add_tag", out JsonElement atEl) && atEl.ValueKind == JsonValueKind.String ? atEl.GetString() : null;
         string? remTag = json.TryGetProperty("remove_tag", out JsonElement rtEl) && rtEl.ValueKind == JsonValueKind.String ? rtEl.GetString() : null;
         Refused(campaign.Runner.Board.SetState(area, id, key, val, sprite, blocking, addTag, remTag, kind, name, movable));
+    }
+
+    private static void ApplyTweenObject(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = ResolveScriptArea(campaign, json);
+        string id = Text(json, "id");
+        string key = BoardObjects.KeyOf(area.QualifiedId, id);
+        FeatureState features = campaign.Campaign.Features;
+
+        bool reset = json.TryGetProperty("reset", out JsonElement resetEl) && resetEl.ValueKind == JsonValueKind.True;
+        double duration = json.TryGetProperty("duration", out JsonElement durEl) && durEl.ValueKind == JsonValueKind.Number
+            ? Math.Max(0.0, durEl.GetDouble())
+            : 0.3;
+        string easing = json.TryGetProperty("easing", out JsonElement easeEl) && easeEl.ValueKind == JsonValueKind.String
+            ? easeEl.GetString()!
+            : "quad_out";
+        if (reset)
+        {
+            features.ObjectTransforms[key] = new WorldTransformOverride
+            {
+                Relative = true,
+                Duration = duration,
+                Easing = easing,
+                Sequence = ++features.NextTransformSeq,
+            };
+            return;
+        }
+
+        WorldTransformOverride tr = features.ObjectTransforms.TryGetValue(key, out WorldTransformOverride? existing)
+            ? existing
+            : new WorldTransformOverride();
+        if (json.TryGetProperty("position", out JsonElement posEl) && posEl.ValueKind == JsonValueKind.Array && posEl.GetArrayLength() == 3)
+        {
+            tr.PosX = posEl[0].GetDouble();
+            tr.PosY = posEl[1].GetDouble();
+            tr.PosZ = posEl[2].GetDouble();
+        }
+
+        if (json.TryGetProperty("rotation", out JsonElement rotEl) && rotEl.ValueKind == JsonValueKind.Array && rotEl.GetArrayLength() == 3)
+        {
+            tr.RotPitch = rotEl[0].GetDouble();
+            tr.RotYaw = rotEl[1].GetDouble();
+            tr.RotRoll = rotEl[2].GetDouble();
+        }
+
+        if (json.TryGetProperty("scale", out JsonElement scEl) && scEl.ValueKind == JsonValueKind.Array && scEl.GetArrayLength() == 3)
+        {
+            tr.ScaleX = scEl[0].GetDouble();
+            tr.ScaleY = scEl[1].GetDouble();
+            tr.ScaleZ = scEl[2].GetDouble();
+        }
+
+        if (json.TryGetProperty("relative", out JsonElement relEl) && relEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            tr.Relative = relEl.GetBoolean();
+        }
+
+        tr.Duration = duration;
+        tr.Easing = easing;
+        tr.Sequence = ++features.NextTransformSeq;
+        features.ObjectTransforms[key] = tr;
     }
 
     private static void ApplyMoveActor(DomainContext context, JsonElement json)

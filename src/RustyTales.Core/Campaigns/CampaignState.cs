@@ -14,7 +14,7 @@ public sealed record ViewPresentation(string Mode, string Text, Definition? Pict
 /// <summary>A character left stranded or fallen at a dungeon cell after a non-fatal party wipe, awaiting recovery by a rescue party.</summary>
 public sealed record StrandedCharacter(Character Character, Definition Area, int X, int Y);
 
-/// <summary>An item stack resting on a dungeon floor cell (persisted across saves).</summary>
+/// <summary>An item stack resting on a dungeon floor cell or continuous 3D world point (persisted across saves).</summary>
 public sealed class FloorItem
 {
     public required Definition Area { get; init; }
@@ -22,6 +22,13 @@ public sealed class FloorItem
     public int X { get; set; }
 
     public int Y { get; set; }
+
+    /// <summary>Optional continuous 3D world coordinates (Tales axes: X east, Y south, Z up); null uses cell center.</summary>
+    public double? WorldX { get; set; }
+
+    public double? WorldY { get; set; }
+
+    public double? WorldZ { get; set; }
 
     public required ItemCopy Copy { get; init; }
 

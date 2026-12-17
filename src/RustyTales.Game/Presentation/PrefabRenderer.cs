@@ -30,6 +30,7 @@ public sealed class PrefabRenderer : IDisposable
     private readonly Func<ModuleSet, Definition, RenderResource?> _linearRepeatingTextureFor;
 
     private readonly Dictionary<int, LivePrefab> _live = [];
+    private readonly List<(ulong ObjectId, Transform From, Transform To, double Duration, string Easing)> _pendingTweens = [];
     private readonly List<IDisposable> _retired = [];
     private readonly HashSet<ulong> _activeDecals = [];
     private readonly HashSet<(int Sx, int Sy)> _residentSectors = [];
@@ -83,6 +84,22 @@ public sealed class PrefabRenderer : IDisposable
     public int ActiveLightCount => _live.Values.Sum(p => p.Visible ? p.Lights.Count : 0);
 
     public int ActiveEmitterCount => _live.Values.Sum(p => p.Visible ? p.Emitters.Count : 0);
+
+    /// <summary>Starts any Engine <see cref="ITweenService"/> animations queued by <c>tween_object</c> for cell prefabs.</summary>
+    public void StartTweens()
+    {
+        if (_pendingTweens.Count == 0)
+        {
+            return;
+        }
+
+        foreach ((ulong objectId, Transform from, Transform to, double duration, string easing) in _pendingTweens)
+        {
+            SceneTweens.StartTransformTween(_engine, objectId, from, to, duration, easing);
+        }
+
+        _pendingTweens.Clear();
+    }
 
     /// <summary>Evaluates every cell prefab in <paramref name="area"/> and emits its active state's appearance facts.</summary>
     public void Sync(
@@ -298,7 +315,23 @@ public sealed class PrefabRenderer : IDisposable
             _live[instanceKey] = current;
         }
 
-        current.UpdateAndEmit(_engine, visible, _elapsedSeconds, facts, _activeDecals);
+        WorldTransformOverride? trOverride = null;
+        Dictionary<string, WorldTransformOverride> transforms = runner.State.Features.ObjectTransforms;
+        if (transforms.Count > 0 && _areaKey is string areaId)
+        {
+            transforms.TryGetValue(BoardObjects.KeyOf(areaId, $"cell:{resolved.X},{resolved.Y}"), out trOverride);
+            if (trOverride is null)
+            {
+                transforms.TryGetValue(BoardObjects.KeyOf(areaId, resolved.Prefab.Id), out trOverride);
+            }
+
+            if (trOverride is null)
+            {
+                transforms.TryGetValue(BoardObjects.KeyOf(areaId, resolved.Prefab.QualifiedId), out trOverride);
+            }
+        }
+
+        current.UpdateAndEmit(_engine, visible, _elapsedSeconds, facts, _activeDecals, trOverride, _pendingTweens);
     }
 
     private void EvictMissing(HashSet<int> present)
@@ -936,12 +969,39 @@ public sealed class PrefabRenderer : IDisposable
 
         public List<LightSlot> Lights { get; } = lights;
 
-        public void UpdateAndEmit(IEngineContext engine, bool visible, double elapsed, List<AppearanceFact> facts, HashSet<ulong> activeDecals)
+        private readonly Transform _baseVisualTransform = visualTransform;
+        private Transform _currentVisualTransform = visualTransform;
+        private ulong _lastTransformSeq;
+
+        public void UpdateAndEmit(
+            IEngineContext engine,
+            bool visible,
+            double elapsed,
+            List<AppearanceFact> facts,
+            HashSet<ulong> activeDecals,
+            WorldTransformOverride? transformOverride = null,
+            List<(ulong ObjectId, Transform From, Transform To, double Duration, string Easing)>? pendingTweens = null)
         {
             Visible = visible;
             if (visual is not null)
             {
-                facts.Add(new AppearanceFact(visualObjectId, false, 0, visualTransform, visual, visible, RenderLayer.Scene));
+                Transform target = transformOverride is not null
+                    ? SceneTweens.ComposeOverride(
+                        _baseVisualTransform,
+                        transformOverride.PosX is double px && transformOverride.PosY is double py && transformOverride.PosZ is double pz ? (px, py, pz) : null,
+                        transformOverride.RotPitch is double rp && transformOverride.RotYaw is double ry && transformOverride.RotRoll is double rr ? (rp, ry, rr) : null,
+                        transformOverride.ScaleX is double sx && transformOverride.ScaleY is double sy && transformOverride.ScaleZ is double sz ? (sx, sy, sz) : null,
+                        transformOverride.Relative)
+                    : _baseVisualTransform;
+                ulong seq = transformOverride?.Sequence ?? 0;
+                if (seq != _lastTransformSeq && transformOverride is not null && pendingTweens is not null && transformOverride.Duration > 1e-4)
+                {
+                    pendingTweens.Add((visualObjectId, _currentVisualTransform, target, transformOverride.Duration, transformOverride.Easing));
+                }
+
+                _lastTransformSeq = seq;
+                _currentVisualTransform = target;
+                facts.Add(new AppearanceFact(visualObjectId, false, 0, target, visual, visible, RenderLayer.Scene));
             }
 
             foreach (EmitterSlot e in Emitters)

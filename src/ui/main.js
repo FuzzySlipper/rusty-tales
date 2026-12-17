@@ -166,6 +166,8 @@ export function mountProductUi(root, context) {
   const fpsLockHint = element('div', { class: 'gb-fps-lock-hint', hidden: true }, 'Click viewport for mouselook · Esc to unlock');
   const reticlePrompt = element('div', { class: 'gb-reticle-prompt', hidden: true, 'aria-live': 'polite' });
   let reticlePromptKey = '';
+  const isInventoryOpen = (view) => typeof view?.packs?.open === 'number';
+
   const syncReticlePrompt = (projection) => {
     const wi = projection?.world_interaction;
     const focused = wi?.focused ?? null;
@@ -174,7 +176,7 @@ export function mountProductUi(root, context) {
       && !projection?.ended
       && open === null
       && !overlay?.hasModulePanel?.()
-      && !projection?.inventory?.open
+      && !isInventoryOpen(projection)
       && focused !== null;
     if (!show) {
       if (!reticlePrompt.hidden) {
@@ -628,7 +630,7 @@ export function mountProductUi(root, context) {
       frame.dataset.fullscreenPanel = overlay.hasFullscreenPanel() ? 'true' : 'false';
       spellbook.render(projection, open);
       syncOverlayPause();
-      if (open !== null || overlay.hasModulePanel() || projection.inventory?.open || projection.ended) {
+      if (open !== null || overlay.hasModulePanel() || isInventoryOpen(projection) || projection.ended) {
         releasePointerLock();
       }
       syncPointerLockUi();
@@ -704,7 +706,7 @@ export function mountProductUi(root, context) {
   const isContinuousRealTime = () =>
     open === null
     && !overlay.hasModulePanel()
-    && !lastView?.inventory?.open
+    && !isInventoryOpen(lastView)
     && lastView?.screen === 'play'
     && lastView?.position?.continuous === true
     && isRealTimeClock();
@@ -716,7 +718,7 @@ export function mountProductUi(root, context) {
     lastView?.screen === 'play'
     && lastView?.camera?.projection === 'orthographic'
     && !lastView?.ended
-    && !lastView?.inventory?.open
+    && !isInventoryOpen(lastView)
     && open === null
     && !overlay.hasModulePanel();
 

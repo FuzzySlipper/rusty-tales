@@ -244,6 +244,10 @@ internal sealed class GameSession(ModuleLibrary library)
     {
         Notes.Clear();
         VerboseJournalPicked = verbose;
+        if (Runner is not null)
+        {
+            Runner.VerboseFeedbackOverride = verbose;
+        }
     }
 
     /// <summary>Player's override for continuous 3D movement mode ("free" or "step"; null uses area/campaign default).</summary>
@@ -2041,6 +2045,7 @@ internal sealed class GameSession(ModuleLibrary library)
             Runner = new CampaignRunner(rules, CampaignRunner.NewState(rules, campaign, Party, Seed))
             {
                 SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+                VerboseFeedbackOverride = VerboseJournalPicked,
             };
             // The Game is the ordinary player-facing host, so party actors
             // wait for a visible choice. Core still owns every rule and
@@ -2501,6 +2506,7 @@ internal sealed class GameSession(ModuleLibrary library)
         Runner = new CampaignRunner(set.Rules!, state)
         {
             SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            VerboseFeedbackOverride = VerboseJournalPicked,
         };
         Runner.DefaultCombatControl = CombatControlMode.Manual;
         ApplyAllModuleOptions();
@@ -2567,7 +2573,10 @@ internal sealed class GameSession(ModuleLibrary library)
                 Set = set;
                 Campaign = state.Campaign;
                 Seed = state.Seed;
-                Runner = new CampaignRunner(set.Rules!, state);
+                Runner = new CampaignRunner(set.Rules!, state)
+                {
+                    VerboseFeedbackOverride = VerboseJournalPicked,
+                };
                 if (state.PendingCombat is not null)
                 {
                     Runner.Fights.ObserveCombat(DeterministicRandom.Shared);

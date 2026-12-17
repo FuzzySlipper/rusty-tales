@@ -94,7 +94,10 @@ public sealed record ContinuousAreaConfig(
     double SprintScale = 1.6,
     double SprintSpeed = 0.0,
     string? PrimaryAction = null,
-    IReadOnlyList<string>? HotbarItems = null)
+    IReadOnlyList<string>? HotbarItems = null,
+    double? GroundAcceleration = null,
+    double? GroundBraking = null,
+    double? GroundFriction = null)
 {
     public double BodyCenterHeight => BodyHeight * 0.5;
 
@@ -221,7 +224,10 @@ public sealed record ContinuousAreaConfig(
         JumpSpeed: (float)JumpSpeed,
         Gravity: (float)Gravity,
         AirControl: (float)AirControl,
-        MaxSpeed: (float)Math.Max(WalkSpeed, StrafeSpeed) * 1.25f);
+        MaxSpeed: (float)Math.Max(WalkSpeed, StrafeSpeed) * 1.25f,
+        GroundAcceleration: GroundAcceleration is double ga ? (float)ga : null,
+        GroundBraking: GroundBraking is double gb ? (float)gb : null,
+        GroundFriction: GroundFriction is double gf ? (float)gf : null);
 
     /// <summary>Returns integer grid dimensions covering a continuous area's horizontal bounds.</summary>
     public static (int Width, int Height) GridExtentOf(JsonElement continuous)
@@ -373,12 +379,23 @@ public sealed record ContinuousAreaConfig(
             }
         }
 
+        double? groundAccel = cont.TryGetProperty("ground_acceleration", out JsonElement gaEl) && gaEl.ValueKind == JsonValueKind.Number && gaEl.GetDouble() > 0
+            ? gaEl.GetDouble()
+            : null;
+        double? groundBraking = cont.TryGetProperty("ground_braking", out JsonElement gbEl) && gbEl.ValueKind == JsonValueKind.Number && gbEl.GetDouble() > 0
+            ? gbEl.GetDouble()
+            : null;
+        double? groundFriction = cont.TryGetProperty("ground_friction", out JsonElement gfEl) && gfEl.ValueKind == JsonValueKind.Number && gfEl.GetDouble() >= 0
+            ? gfEl.GetDouble()
+            : null;
+
         return new ContinuousAreaConfig(
             min, max, eyeHeight, bodyRadius, bodyHeight,
             walkSpeed, strafeSpeed, turnSpeed, pitchSpeed, pitchMin, pitchMax,
             maxSlope, stepHeight, jumpSpeed, gravity, airControl, indoor,
             flight, fall, surfaces, geometry, reticle,
-            controls, fov, sprintScale, sprintSpeed, primaryAction, hotbar);
+            controls, fov, sprintScale, sprintSpeed, primaryAction, hotbar,
+            groundAccel, groundBraking, groundFriction);
     }
 
     /// <summary>Resolves a continuous arrival <see cref="WorldPose"/> from an area's named entry.</summary>
@@ -470,7 +487,7 @@ public sealed record ContinuousAreaConfig(
         List<SpatialTriangle> triangles = [];
         List<SpatialCollisionPart> parts = [];
 
-        void AddPart(string? surfaceId, Action<List<SpatialVec3>, List<SpatialTriangle>> emit)
+        void AddPartWithId(string? surfaceId, ulong partId, Action<List<SpatialVec3>, List<SpatialTriangle>> emit)
         {
             uint vStart = (uint)vertices.Count;
             uint tStart = (uint)triangles.Count;
@@ -479,9 +496,12 @@ public sealed record ContinuousAreaConfig(
             uint tCount = (uint)triangles.Count - tStart;
             if (vCount > 0 && tCount > 0)
             {
-                parts.Add(new SpatialCollisionPart(vStart, vCount, tStart, tCount, surfaceId));
+                parts.Add(new SpatialCollisionPart(vStart, vCount, tStart, tCount, surfaceId, partId));
             }
         }
+
+        void AddPart(string? surfaceId, Action<List<SpatialVec3>, List<SpatialTriangle>> emit) =>
+            AddPartWithId(surfaceId, 0, emit);
 
         // 1. Optional Terrain heightfield ground mesh when paired with renderer: "terrain".
         if (runner is not null && area.Json.TryGetProperty("terrain", out _))
@@ -520,7 +540,7 @@ public sealed record ContinuousAreaConfig(
             && area.Json.TryGetProperty("map", out _)
             && wantsMapOrVoxels)
         {
-            hasMapOrVoxelGeometry = EmitMapAndVoxelsCollision(area, rules, runner, AddPart);
+            hasMapOrVoxelGeometry = EmitMapAndVoxelsCollision(area, rules, runner, AddPartWithId);
         }
 
         // 3. Inline geometry: flat floor plane, solid axis-aligned boxes, and sloped wedge ramps.
@@ -699,12 +719,155 @@ public sealed record ContinuousAreaConfig(
         tris.Add(new SpatialTriangle(i, i + 1, i + 2));
     }
 
+    /// <summary>Stable non-zero collision part ID for one canonical <c>area.map</c> door edge (used by incremental <see cref="ISpatialSession.ApplyCollisionResidency"/> updates, #11874).</summary>
+    public static ulong MapDoorPartId(AreaEdge edge)
+    {
+        AreaEdge c = edge.Canonical;
+        return 0x4000_0000UL
+            | ((ulong)(uint)(c.Y & 0xFFFF) << 18)
+            | ((ulong)(uint)(c.X & 0x3FFF) << 4)
+            | (ulong)(uint)((int)c.Facing & 0xF);
+    }
+
+    /// <summary>
+    /// Builds an incremental <see cref="SpatialCollisionResidency"/> toggling ONLY map doors whose
+    /// opened state changed between <paramref name="previousOpened"/> and the runner's current <c>OpenedDoors</c>,
+    /// avoiding a full-area <c>ReplaceCollision</c> rebuild hitch (#11874).
+    /// </summary>
+    public SpatialCollisionResidency? BuildMapDoorResidencyUpdate(
+        Definition area,
+        RuleSet rules,
+        CampaignRunner runner,
+        IReadOnlySet<string> previousOpened,
+        out HashSet<string> currentOpened)
+    {
+        string prefix = $"{area.QualifiedId}|";
+        HashSet<string> openedNow = runner.State.OpenedDoors
+            .Where(k => k.Contains(prefix, StringComparison.Ordinal))
+            .ToHashSet(StringComparer.Ordinal);
+        currentOpened = openedNow;
+        if (openedNow.SetEquals(previousOpened))
+        {
+            return null;
+        }
+
+        if (!area.Json.TryGetProperty("map", out JsonElement mapEl) || mapEl.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        AreaMap? map = runner.Grid.Map(area);
+        if (map is null)
+        {
+            return null;
+        }
+
+        AreaVoxels? voxels = null;
+        if (area.Json.TryGetProperty("voxels", out _)
+            && rules.References.TryGetValue((area, "$.voxels.surfaces"), out Definition? surfDef))
+        {
+            voxels = AreaVoxels.Read(area, surfDef.QualifiedId, map.Width, map.Height);
+        }
+
+        double defaultCeil = voxels is not null ? 1.0 : 2.0;
+        double halfWall = voxels is not null
+            ? Math.Clamp(((double)voxels.WallThickness / voxels.Resolution) * 0.5, 0.03, 0.25)
+            : 0.08;
+        double minFloor = 0.0;
+        double maxCeil = Math.Max(defaultCeil, BodyHeight + 1.0);
+        if (voxels is not null)
+        {
+            for (int y = 0; y < map.Height; y++)
+            {
+                for (int x = 0; x < map.Width; x++)
+                {
+                    VoxelProfile p = voxels.At(x, y);
+                    double fz = (double)p.Floor / voxels.Resolution;
+                    double cz = (double)p.Ceiling / voxels.Resolution;
+                    if (fz < minFloor) minFloor = fz;
+                    if (cz > maxCeil) maxCeil = cz;
+                }
+            }
+        }
+
+        List<SpatialVec3> verts = [];
+        List<SpatialTriangle> tris = [];
+        List<SpatialCollisionPart> upserts = [];
+        List<ulong> removes = [];
+
+        void CheckDoorEdge(int cx, int cy, Facing dir, Edge edge)
+        {
+            AreaEdge canonical = new AreaEdge(cx, cy, dir).Canonical;
+            string edgeKey = runner.State.EdgeKey(area, canonical);
+            bool isDoor = edge == Edge.Door || (edge == Edge.Secret && runner.State.FoundSecrets.Contains(edgeKey));
+            if (!isDoor)
+            {
+                return;
+            }
+
+            bool wasOpen = previousOpened.Contains(edgeKey);
+            bool isOpen = openedNow.Contains(edgeKey);
+            if (wasOpen == isOpen)
+            {
+                return;
+            }
+
+            ulong partId = MapDoorPartId(canonical);
+            if (isOpen)
+            {
+                removes.Add(partId);
+            }
+            else
+            {
+                double cellFloor = voxels is not null ? (double)voxels.At(cx, cy).Floor / voxels.Resolution : 0.0;
+                double cellCeil = voxels is not null ? (double)voxels.At(cx, cy).Ceiling / voxels.Resolution : defaultCeil;
+                double doorTop = voxels is not null
+                    ? Math.Min(cellCeil, cellFloor + ((double)voxels.DoorHeight / voxels.Resolution))
+                    : cellCeil;
+                (double x0, double x1, double y0, double y1) = EdgeColliderBounds(cx, cy, dir, halfWall);
+                uint vStart = (uint)verts.Count;
+                uint tStart = (uint)tris.Count;
+                string? surf = voxels?.DoorSurface;
+                EmitBox(verts, tris, new ContinuousBox(
+                    new SpatialVec3(x0, y0, minFloor - 0.5),
+                    new SpatialVec3(x1, y1, doorTop),
+                    surf, null));
+                upserts.Add(new SpatialCollisionPart(vStart, (uint)verts.Count - vStart, tStart, (uint)tris.Count - tStart, surf, partId));
+            }
+        }
+
+        for (int y = 0; y < map.Height; y++)
+        {
+            for (int x = 0; x < map.Width; x++)
+            {
+                if (y == 0) CheckDoorEdge(x, y, Facing.North, map.EdgeOf(x, y, Facing.North));
+                if (x == 0) CheckDoorEdge(x, y, Facing.West, map.EdgeOf(x, y, Facing.West));
+                CheckDoorEdge(x, y, Facing.South, map.EdgeOf(x, y, Facing.South));
+                CheckDoorEdge(x, y, Facing.East, map.EdgeOf(x, y, Facing.East));
+            }
+        }
+
+        return upserts.Count > 0 || removes.Count > 0
+            ? new SpatialCollisionResidency(verts, tris, upserts, removes)
+            : null;
+    }
+
+    private static (double X0, double X1, double Y0, double Y1) EdgeColliderBounds(int cx, int cy, Facing dir, double halfWall) => dir switch
+    {
+        Facing.North => (cx, cx + 1, cy - halfWall, cy + halfWall),
+        Facing.South => (cx, cx + 1, cy + 1 - halfWall, cy + 1 + halfWall),
+        Facing.West => (cx - halfWall, cx + halfWall, cy, cy + 1),
+        _ => (cx + 1 - halfWall, cx + 1 + halfWall, cy, cy + 1),
+    };
+
     private bool EmitMapAndVoxelsCollision(
         Definition area,
         RuleSet rules,
         CampaignRunner? runner,
-        Action<string?, Action<List<SpatialVec3>, List<SpatialTriangle>>> addPart)
+        Action<string?, ulong, Action<List<SpatialVec3>, List<SpatialTriangle>>> addPartWithId)
     {
+        void addPart(string? surfaceId, Action<List<SpatialVec3>, List<SpatialTriangle>> emit) =>
+            addPartWithId(surfaceId, 0, emit);
         if (!area.Json.TryGetProperty("map", out JsonElement mapEl) || mapEl.ValueKind != JsonValueKind.Array)
         {
             return false;
@@ -913,38 +1076,34 @@ public sealed record ContinuousAreaConfig(
                 ? Math.Min(cellCeil, cellFloor + ((double)voxels.DoorHeight / voxels.Resolution))
                 : cellCeil;
 
-            double x0, x1, y0, y1;
-            switch (dir)
-            {
-                case Facing.North:
-                    x0 = cx; x1 = cx + 1; y0 = cy - halfWall; y1 = cy + halfWall;
-                    break;
-                case Facing.South:
-                    x0 = cx; x1 = cx + 1; y0 = cy + 1 - halfWall; y1 = cy + 1 + halfWall;
-                    break;
-                case Facing.West:
-                    x0 = cx - halfWall; x1 = cx + halfWall; y0 = cy; y1 = cy + 1;
-                    break;
-                default: // East
-                    x0 = cx + 1 - halfWall; x1 = cx + 1 + halfWall; y0 = cy; y1 = cy + 1;
-                    break;
-            }
-
+            (double x0, double x1, double y0, double y1) = EdgeColliderBounds(cx, cy, dir, halfWall);
             string? surf = isDoor ? voxels?.DoorSurface : voxels?.At(cx, cy).WallSurface;
-            if (!openDoor)
+            if (isDoor)
+            {
+                // Always keep doorway lintel as a static part so toggling the door slab never rebuilds static walls (#11874).
+                if (doorTop < cellCeil - 0.05 && doorTop >= cellFloor + BodyHeight + 0.05)
+                {
+                    addPart(voxels?.At(cx, cy).WallSurface, (v, t) => EmitBox(v, t, new ContinuousBox(
+                        new SpatialVec3(x0, y0, doorTop),
+                        new SpatialVec3(x1, y1, maxCeil),
+                        voxels?.At(cx, cy).WallSurface, null)));
+                }
+
+                if (!openDoor)
+                {
+                    ulong doorPartId = MapDoorPartId(new AreaEdge(cx, cy, dir));
+                    addPartWithId(surf, doorPartId, (v, t) => EmitBox(v, t, new ContinuousBox(
+                        new SpatialVec3(x0, y0, minFloor - 0.5),
+                        new SpatialVec3(x1, y1, doorTop),
+                        surf, null)));
+                }
+            }
+            else
             {
                 addPart(surf, (v, t) => EmitBox(v, t, new ContinuousBox(
                     new SpatialVec3(x0, y0, minFloor - 0.5),
                     new SpatialVec3(x1, y1, maxCeil),
                     surf, null)));
-            }
-            else if (doorTop < cellCeil - 0.05 && doorTop >= cellFloor + BodyHeight + 0.05)
-            {
-                // Keep header lintel above an opened doorway when it clears the continuous capsule height.
-                addPart(voxels?.At(cx, cy).WallSurface, (v, t) => EmitBox(v, t, new ContinuousBox(
-                    new SpatialVec3(x0, y0, doorTop),
-                    new SpatialVec3(x1, y1, maxCeil),
-                    voxels?.At(cx, cy).WallSurface, null)));
             }
         }
 

@@ -47,7 +47,8 @@ public static class WorldInteraction
         bool IsTacticalNpc = false,
         IDefinition? TacticalInteractEvent = null,
         AreaEdge? MapDoorEdge = null,
-        int? DownedCompanionIndex = null);
+        int? DownedCompanionIndex = null,
+        FloorItem? FloorPickup = null);
 
     public sealed record Evaluation(
         WorldTargetSummary? Focused,
@@ -742,13 +743,21 @@ public static class WorldInteraction
             if (pick is null)
             {
                 // Before failing on a distant/occluded contextual candidate behind a doorway,
-                // check if an adjacent closed area.map door lies directly in front of the party.
+                // check if an adjacent closed area.map door lies directly in front of the party's look direction.
                 if (area.Json.TryGetProperty("map", out _)
                     && verb is "open" or "use" or "pick"
-                    && HasAdjacentClosedMapDoor(runner, area))
+                    && TryAdjacentClosedMapDoorFacing(runner, area, pose.Yaw, out Facing doorFacing))
                 {
-                    runner.Doors.Open(verb == "use" ? "open" : verb, null, dice, facts);
+                    runner.Doors.Open(verb == "use" ? "open" : verb, Facings.Name(doorFacing), dice, facts);
                     runner.Continuous.SyncPlaceCollision(area, out _);
+                    return;
+                }
+
+                // Default interactive play: empty-space unqualified `use` (`E`) is a silent no-op and never
+                // surfaces distant/occluded targets behind walls. Verbose mode (--verbose / journal.verbose)
+                // restores diagnostic refusals for CLI and AI playtesters (#11875).
+                if (!runner.VerboseFeedback)
+                {
                     return;
                 }
 
@@ -757,13 +766,6 @@ public static class WorldInteraction
 
             if (pick is null)
             {
-                if (area.Json.TryGetProperty("map", out _) && verb is "open" or "use" or "pick")
-                {
-                    runner.Doors.Open(verb == "use" ? "open" : verb, null, dice, facts);
-                    runner.Continuous.SyncPlaceCollision(area, out _);
-                    return;
-                }
-
                 facts.Add(new RefusedFact($"there is nothing in reticle focus to {verb}."));
                 return;
             }
@@ -801,6 +803,19 @@ public static class WorldInteraction
                 }
             }
 
+            return;
+        }
+
+        // 1e. Floor item pickups dropped/tossed into continuous 3D world (#11876).
+        if (target.FloorPickup is FloorItem floorStack)
+        {
+            if (verb is not ("use" or "take" or "open" or "pick"))
+            {
+                facts.Add(new RefusedFact($"try `use` to pick up {target.Name}."));
+                return;
+            }
+
+            runner.Puzzles.TakeSpecificFloorItem(floorStack, dice, facts);
             return;
         }
 
@@ -1440,6 +1455,40 @@ public static class WorldInteraction
             }
         }
 
+        // 6. Dropped/tossed continuous 3D floor item stacks (#11876).
+        IReadOnlyList<FloorItem> floorItems = runner.Puzzles.FloorItemsInArea(area);
+        for (int fi = 0; fi < floorItems.Count; fi++)
+        {
+            FloorItem stack = floorItems[fi];
+            double fx = stack.WorldX ?? (stack.X + 0.5);
+            double fy = stack.WorldY ?? (stack.Y + 0.5);
+            double fz = (stack.WorldZ ?? runner.Grid.GroundAt(area, fx, fy)) + 0.18;
+            string itemLabel = stack.Count > 1
+                ? $"Take {stack.Copy.DisplayName} x{stack.Count}"
+                : $"Take {stack.Copy.DisplayName}";
+            result.Add(new Candidate(
+                $"floor_item_{fi}",
+                stack.Copy.DisplayName,
+                "pickup",
+                fx, fy, fz,
+                Radius: 0.35,
+                Reach: reticle.Reach,
+                RequiresSight: true,
+                Label: itemLabel,
+                Description: null,
+                DoorId: null,
+                SwitchId: null,
+                Locked: false,
+                Trapped: false,
+                Opened: false,
+                Once: false,
+                AuthoredIndex: null,
+                Json: default,
+                IsCorpse: false,
+                IsAutoDoor: false,
+                FloorPickup: stack));
+        }
+
         return result;
     }
 
@@ -1510,7 +1559,9 @@ public static class WorldInteraction
         double elevDeg = Math.Atan2(dz, Math.Max(0.05, hDist)) * (180.0 / Math.PI);
         double pitchDelta = Math.Abs(elevDeg - pitch);
 
-        bool inCone = effDist <= 0.4 || (yawDelta <= reticle.ConeAngle && pitchDelta <= reticle.ElevationTolerance);
+        bool inCone = hDist < 0.15
+            || (effDist <= 0.4 && yawDelta <= 85.0)
+            || (yawDelta <= reticle.ConeAngle && pitchDelta <= reticle.ElevationTolerance);
         bool inReach = effDist <= c.Reach;
         double surfaceMargin = SurfaceMarginFor(c.Kind, hasDoor: c.DoorId is not null || c.MapDoorEdge is not null, hasSwitch: c.SwitchId is not null, c.Radius);
         bool inSight = !c.RequiresSight || HasLineOfSight(session, eye, new SpatialVec3(c.X, c.Y, c.Z), c.Radius, surfaceMargin);
@@ -1847,12 +1898,19 @@ public static class WorldInteraction
         }
     }
 
-    private static bool HasAdjacentClosedMapDoor(CampaignRunner runner, Definition area)
+    private static bool TryAdjacentClosedMapDoorFacing(CampaignRunner runner, Definition area, double yawDegrees, out Facing facing)
     {
+        double norm = ((yawDegrees % 360.0) + 360.0) % 360.0;
+        facing = norm switch
+        {
+            >= 45.0 and < 135.0 => Facing.East,
+            >= 135.0 and < 225.0 => Facing.South,
+            >= 225.0 and < 315.0 => Facing.West,
+            _ => Facing.North,
+        };
         AreaMap map = runner.Grid.Map(area);
         int x = runner.State.X;
         int y = runner.State.Y;
-        Facing facing = runner.State.Facing;
         if (!map.ContainsEdge(x, y, facing))
         {
             return false;

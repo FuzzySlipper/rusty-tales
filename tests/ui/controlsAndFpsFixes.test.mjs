@@ -584,3 +584,40 @@ test('#11864 Overhead board hover tooltip shows occupant name, coordinates, and 
 
   mounted.dispose?.();
 });
+
+test('#11872 Opening Inventory (packs.open) immediately unlocks FPS pointer lock and closing restores click-to-lock', async () => {
+  const { root } = createDomShim();
+  const { mountProductUi } = await import('../../src/ui/main.js');
+  const sent = [];
+  let rawPublish = null;
+  const publish = (value) => rawPublish({ value });
+  const mounted = mountProductUi(root, {
+    intents: { claim: (_intent, payload) => sent.push(payload.data) },
+    projection: { subscribe: (cb) => { rawPublish = cb; return () => {}; } },
+    ui: { setCursorMode: () => {}, setScale: () => {} },
+  });
+
+  // 1. Start in FPS play and acquire pointer lock via viewport click.
+  publish(makeFpsProjection({ packs: { open: null, spaces: 12, members: [] } }));
+  const viewSurface = root.querySelector('.gb-view-surface');
+  assert.ok(viewSurface, 'viewSurface should exist');
+  viewSurface.dispatchEvent({ type: 'mousedown', button: 0 });
+  assert.equal(document.pointerLockElement, viewSurface, 'Clicking viewport in FPS mode should acquire pointer lock');
+
+  // 2. Open Inventory via projection.packs.open = 0 (without legacy projection.inventory.open).
+  publish(makeFpsProjection({ packs: { open: 0, spaces: 12, members: [] } }));
+  assert.equal(document.pointerLockElement, null, 'Opening Inventory (packs.open = 0) must release FPS pointer lock');
+
+  // While Inventory is open, clicking viewSurface must NOT re-acquire pointer lock or fire primary weapon.
+  sent.length = 0;
+  viewSurface.dispatchEvent({ type: 'mousedown', button: 0 });
+  assert.equal(document.pointerLockElement, null, 'Viewport clicks must not re-lock pointer while Inventory is open');
+  assert.equal(sent.filter((c) => c.action === 'play').length, 0, 'Viewport clicks must not fire weapon while Inventory is open');
+
+  // 3. Close Inventory (packs.open = null) -> clicking viewport cleanly re-acquires pointer lock.
+  publish(makeFpsProjection({ packs: { open: null, spaces: 12, members: [] } }));
+  viewSurface.dispatchEvent({ type: 'mousedown', button: 0 });
+  assert.equal(document.pointerLockElement, viewSurface, 'Closing Inventory must restore click-to-lock FPS play');
+
+  mounted.dispose?.();
+});

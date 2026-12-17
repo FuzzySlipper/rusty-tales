@@ -97,6 +97,7 @@ public sealed class AreaVoxels
         int wallThickness,
         int doorHeight,
         string doorSurface,
+        string doorMotion,
         VoxelProfile[,] cells)
     {
         Surfaces = surfaces;
@@ -106,6 +107,7 @@ public sealed class AreaVoxels
         WallThickness = wallThickness;
         DoorHeight = doorHeight;
         DoorSurface = doorSurface;
+        DoorMotion = doorMotion;
         _cells = cells;
     }
 
@@ -128,6 +130,9 @@ public sealed class AreaVoxels
     public int DoorHeight { get; }
 
     public string DoorSurface { get; }
+
+    /// <summary>How voxel map doors animate when opened: <c>"swing"</c> (hinged 90 deg, default), <c>"slide"</c> (recess into jamb), or <c>"none"</c>.</summary>
+    public string DoorMotion { get; }
 
     public int Width => _cells.GetLength(0);
 
@@ -158,6 +163,7 @@ public sealed class AreaVoxels
         string floor = voxels.GetProperty("floors").GetString()!;
         string ceilingSurface = Text(voxels, "ceilings") ?? wall;
         string door = Text(voxels, "doors") ?? wall;
+        string doorMotion = Text(voxels, "door_motion") ?? "swing";
         VoxelProfile basic = new(VoxelShape.Open, 0, ceiling, Facing.North, 0, VoxelCorner.NorthEast, wall, floor, ceilingSurface);
 
         Dictionary<char, VoxelProfile> profiles = [];
@@ -190,6 +196,7 @@ public sealed class AreaVoxels
             Integer(voxels, "wall_thickness", 1),
             Integer(voxels, "door_height", Math.Max(1, ceiling * 3 / 4)),
             door,
+            doorMotion,
             cells);
     }
 

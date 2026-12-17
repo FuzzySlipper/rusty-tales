@@ -47,6 +47,22 @@ public static class FloorItemPlacement
         return (null, 1f);
     }
 
+    /// <summary>Resolves an item's optional 2D <c>icon</c> asset (from its item <c>figure</c> binding) for 3D billboard fallback rendering when no <c>world_mesh</c> is authored (#11876).</summary>
+    public static Definition? ResolveItemIconAsset(RuleSet rules, Definition item)
+    {
+        if (rules.ItemIcons.TryGetValue(item, out Definition? fromFigure))
+        {
+            return fromFigure;
+        }
+
+        if (rules.Icons.TryGetValue(item, out Definition? fromIcons))
+        {
+            return fromIcons;
+        }
+
+        return null;
+    }
+
     /// <summary>
     /// Queries active <c>area.objects[]</c> and <c>cell.prefab</c> at (<paramref name="cellX"/>, <paramref name="cellY"/>)
     /// for a tabletop <c>surface_y</c> and optional <c>surface_slots</c>. Returns null when no tabletop surface sits on this cell.
@@ -116,9 +132,20 @@ public static class FloorItemPlacement
         int cellY,
         int slotIndex,
         bool isClassicOverhead,
-        Func<float, float, float> groundAt)
+        Func<float, float, float> groundAt,
+        double? explicitWorldX = null,
+        double? explicitWorldY = null,
+        double? explicitWorldZ = null)
     {
         (Definition? meshAsset, float worldScale) = ResolveItemWorldMesh(rules, item);
+        if (explicitWorldX is double wx && explicitWorldY is double wy)
+        {
+            float px = (float)wx;
+            float pz = (float)wy;
+            float py = explicitWorldZ is double wz ? (float)wz : groundAt(px, pz);
+            return new FloorItemWorldPlacement(px, py, pz, worldScale, meshAsset, OnTabletop: false);
+        }
+
         TabletopSurface? tabletop = ResolveTabletopSurface(runner, area, cellX, cellY);
 
         float offsetX;

@@ -175,6 +175,16 @@ public sealed partial class CampaignRunner
     /// <summary>How this campaign's party carries what it isn't wearing (reflects any runtime <c>set_pack_capacity</c> override).</summary>
     public PackRules Packs => PackRules.Of(_state.Campaign, _state.Domains);
 
+    /// <summary>Optional runtime override for verbose interaction/journal refusal diagnostics (null uses <c>campaign.journal.verbose</c>, default false).</summary>
+    public bool? VerboseFeedbackOverride { get; set; }
+
+    /// <summary>Whether empty-space interactive commands emit verbose diagnostic refusals (for CLI/agent playtesters or <c>journal.verbose: true</c>).</summary>
+    public bool VerboseFeedback => VerboseFeedbackOverride
+        ?? (_state.Campaign.Json.TryGetProperty("journal", out JsonElement journalEl)
+            && journalEl.ValueKind == JsonValueKind.Object
+            && journalEl.TryGetProperty("verbose", out JsonElement verboseEl)
+            && verboseEl.ValueKind == JsonValueKind.True);
+
     /// <summary>Clones the campaign's authored <c>starting_party</c> NPCs into a fresh party, or null when the campaign uses party creation.</summary>
     public static List<Character>? StartingParty(RuleSet rules, Definition campaign)
     {

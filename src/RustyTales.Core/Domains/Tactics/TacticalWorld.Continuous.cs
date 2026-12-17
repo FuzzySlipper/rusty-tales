@@ -1190,7 +1190,20 @@ internal sealed partial class TacticalWorld
         BodyPlacement placement = PlacementOf(body);
         ContinuousAreaConfig areaCfg = _context.Runner.Continuous.ConfigOf(Area);
         SpatialVec3 fromPos = WorldPosOf(body);
-        double speed = placement.EffectiveMoveSpeed * Math.Max(0.05, speedScale);
+        double speed = placement.EffectiveMoveSpeed * Math.Max(0.01, speedScale);
+        if (toward)
+        {
+            double directDist = Math.Sqrt(
+                ((targetPoint.X - fromPos.X) * (targetPoint.X - fromPos.X))
+                + ((targetPoint.Y - fromPos.Y) * (targetPoint.Y - fromPos.Y)));
+            if (directDist < 1e-4)
+            {
+                return false;
+            }
+
+            // Clamp speed to exact arrival distance so fast bodies never overshoot and oscillate past their goal (#11878).
+            speed = Math.Min(speed, directDist / stepSeconds);
+        }
 
         if (_context.Runner.SpatialBackend is null)
         {
@@ -1653,9 +1666,16 @@ internal sealed partial class TacticalWorld
         double distToSlot = Math.Sqrt((toSlotX * toSlotX) + (toSlotY * toSlotY));
         double sepLen = Math.Sqrt((sepX * sepX) + (sepY * sepY));
         double followMin = Math.Max(0.15, state.FollowMin);
+        double resumeDist = followMin + 0.45;
+        const double resumeSep = 0.25;
 
-        if (distToSlot <= followMin && sepLen < 0.05)
+        bool settledNow = body.FollowSettled
+            ? (distToSlot <= resumeDist && sepLen <= resumeSep)
+            : (distToSlot <= followMin && sepLen < 0.05);
+        if (settledNow)
         {
+            body.FollowSettled = true;
+            body.NavContinuation = default;
             if (target is null)
             {
                 SetBodyWorldPose(body, selfPos.X, selfPos.Y, selfPos.Z, formYaw);
@@ -1664,14 +1684,20 @@ internal sealed partial class TacticalWorld
             return;
         }
 
+        body.FollowSettled = false;
+
         double goalX = distToSlot > followMin ? slotX + sepX : selfPos.X + (sepX * 1.5);
         double goalY = distToSlot > followMin ? slotY + sepY : selfPos.Y + (sepY * 1.5);
         double goalZ = _context.Runner.Grid.GroundAt(Area, goalX, goalY);
+        double distToGoal = Math.Sqrt(((goalX - selfPos.X) * (goalX - selfPos.X)) + ((goalY - selfPos.Y) * (goalY - selfPos.Y)));
         double speedScale = state.SpeedScale;
         if (state.CatchupDist > 0 && distToSlot >= state.CatchupDist)
         {
             speedScale = Math.Max(speedScale, 1.0) * 1.45;
         }
+
+        double maxStep = Math.Max(0.05, placement.EffectiveMoveSpeed * stepSeconds);
+        speedScale = Math.Min(speedScale, distToGoal / maxStep);
 
         StepContinuousBody(body, new WorldPoint(Area.QualifiedId, goalX, goalY, goalZ), toward: true, stepSeconds: stepSeconds, speedScale: speedScale, avoidHazards: true);
         if (target is not null && !IsBodyDown(target))

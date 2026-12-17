@@ -25,15 +25,15 @@ namespace RustyTales.Cli;
 internal static class PlayCommand
 {
     private const string Usage =
-        "Usage: tales play --campaign <path> [--party <file>,...] [--seed <n>] [--new-game <id>=<value>]... [--script <file>] [--save <save>] [--combat-control auto|manual] [--trace] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
-        + "       tales play --campaign <path> --load <save> [--script <file>] [--save <save>] [--trace] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
+        "Usage: tales play --campaign <path> [--party <file>,...] [--seed <n>] [--new-game <id>=<value>]... [--script <file>] [--save <save>] [--combat-control auto|manual] [--trace] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
+        + "       tales play --campaign <path> --load <save> [--script <file>] [--save <save>] [--trace] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
         + "Omit --party only for campaigns that declare starting_party. A save is a file, or with --store a save slot in that Engine persistence root (the Game's is .runtime/persistence under rusty dev).";
 
     private sealed record ScriptLine(string Text, int Number);
 
     public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--campaign", "--modules", "--extension", "--party", "--seed", "--new-game", "--script", "--save", "--load", "--store", "--combat-control"], ["--trace", "--fail-on-refusal"]);
+        (Arguments parsed, string? error) = Arguments.Parse(args, ["--campaign", "--modules", "--extension", "--party", "--seed", "--new-game", "--script", "--save", "--load", "--store", "--combat-control"], ["--trace", "--verbose", "--fail-on-refusal"]);
         bool loading = parsed.Single("--load") is not null;
         if (error is null && (parsed.Positionals.Count != 0 || parsed.Single("--campaign") is null || (loading && parsed.Single("--party") is not null)))
         {
@@ -142,6 +142,10 @@ internal static class PlayCommand
         CampaignRunner runner = new(rules, state);
         runner.DefaultCombatControl = control;
         runner.CollectCombatBehaviorTraces = parsed.Has("--trace");
+        if (parsed.Has("--verbose"))
+        {
+            runner.VerboseFeedbackOverride = true;
+        }
         bool invalidScript = false;
 
         void ExecuteScript()

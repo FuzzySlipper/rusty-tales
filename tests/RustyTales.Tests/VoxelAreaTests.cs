@@ -51,11 +51,16 @@ public sealed class VoxelAreaTests
 
         Dictionary<(int X, int Y, int Z), VoxelBlock> built = VoxelArchitecture.Build(voxels, map, runner.Grid.Map(area), sky: false);
 
-        // The bone gate on cell (5, 1)'s east edge stands as planks to door_height, stone above it.
+        // The bone gate on cell (5, 1)'s east edge builds an open static arch (lintel at y >= door_height)
+        // in the static voxel world, while DoorsOf exposes the closed animated door slab separately (#11874).
         (int X, int Z) gate = ((6 * 8) - 1, (1 * 8) + 4);
-        Assert.Equal(new VoxelBlock("planks"), built[(gate.X, 0, gate.Z)]);
-        Assert.Equal(new VoxelBlock("planks"), built[(gate.X, 5, gate.Z)]);
+        Assert.False(built.ContainsKey((gate.X, 0, gate.Z)));
+        Assert.False(built.ContainsKey((gate.X, 5, gate.Z)));
         Assert.Equal(new VoxelBlock("stone"), built[(gate.X, 6, gate.Z)]);
+        VoxelDoorSpec closedGate = Assert.Single(
+            VoxelArchitecture.DoorsOf(voxels, map, runner.Grid.Map(area), area, runner.State),
+            d => d.Edge == new AreaEdge(5, 1, Facing.East).Canonical);
+        Assert.False(closedGate.IsOpen);
 
         // Solid rock fills its cell to the roof; the corridor's ceiling is at 9 and the hall's at 14.
         Assert.Equal(new VoxelBlock("stone"), built[(3, 4, 3)]);
@@ -70,11 +75,15 @@ public sealed class VoxelAreaTests
         Assert.Equal(new VoxelBlock("stone"), built[((2 * 8) + 1, 4, 1)]);
         Assert.False(built.ContainsKey(((2 * 8) + 6, 4, 6)));
 
-        // Opened, the gate is an arch: the planks go and the lintel stays.
+        // Opened, the static voxel arch is unchanged and DoorsOf reports the slab as open.
         runner.State.OpenedDoors.Add(runner.State.EdgeKey(area, new AreaEdge(5, 1, Facing.East)));
         Dictionary<(int X, int Y, int Z), VoxelBlock> opened = VoxelArchitecture.Build(voxels, runner.Grid.PlayerMap(area), runner.Grid.Map(area), sky: false);
         Assert.False(opened.ContainsKey((gate.X, 0, gate.Z)));
         Assert.Equal(new VoxelBlock("stone"), opened[(gate.X, 6, gate.Z)]);
+        VoxelDoorSpec openGate = Assert.Single(
+            VoxelArchitecture.DoorsOf(voxels, runner.Grid.PlayerMap(area), runner.Grid.Map(area), area, runner.State),
+            d => d.Edge == new AreaEdge(5, 1, Facing.East).Canonical);
+        Assert.True(openGate.IsOpen);
     }
 
     [Theory]

@@ -444,6 +444,22 @@ public static class OperationTypes
         ],
         """{ "op": "set_object_visibility", "action": "hide" }""");
 
+    public static DefinitionType TweenObject { get; } = new(
+        "tween_object",
+        "Animates the 3D transform (position, rotation, scale) of any world object, cell prefab, or voxel map door over a duration using Engine ITweenService. Target by object ID, prefab ID, cell coordinate (\"cell:x,y\"), door ID, or canonical edge key.",
+        [
+            new("id", new TextKind(), true, "Target entity ID (area object ID, spawned object ID, prefab ID, \"cell:x,y\", or map door ID / edge key)."),
+            new("area", new TextKind(), false, "Optional target area ID (defaults to current area)."),
+            new("position", new ListKind(new NumberKind(), 3), false, "Target [x, y, z] position (relative offset by default, or world position when relative: false; Tales axes: X east, Y south, Z up)."),
+            new("rotation", new ListKind(new NumberKind(), 3), false, "Target [pitch, yaw, roll] rotation in degrees."),
+            new("scale", new ListKind(new NumberKind(), 3), false, "Target [sx, sy, sz] scale multiplier."),
+            new("relative", new BooleanKind(), false, "If true (default), applies position/rotation/scale relative to the entity's authored rest transform; false sets absolute world transform."),
+            new("duration", new NumberKind(), false, "Animation duration in seconds (>= 0; default 0.3, 0 snaps immediately)."),
+            new("easing", new EnumKind(["linear", "quad_in", "quad_out", "quad_in_out", "cubic_in", "cubic_out", "cubic_in_out"]), false, "Tween easing curve (default \"quad_out\")."),
+            new("reset", new BooleanKind(), false, "If true, animates back to the entity's authored rest transform and clears the override."),
+        ],
+        """{ "op": "tween_object", "id": "gate_door", "rotation": [0, 90, 0], "duration": 0.35, "easing": "quad_out" }""");
+
     public static DefinitionType TransferItem { get; } = new(
         "transfer_item",
         "Two-way item transfer between party pack, map container objects (\"object:<id>\"), and map actors (\"actor:<id>\" or targeted spell creature), preserving per-copy state and enforcing ownership/container rules.",

@@ -426,6 +426,37 @@ public sealed class DynamicWorldObject
     public Dictionary<string, string> Values { get; } = new(StringComparer.Ordinal);
 }
 
+/// <summary>Generic persisted transform &amp; tween target for any rendered world entity (door, prop, object, prefab), driven by <c>tween_object</c>.</summary>
+public sealed class WorldTransformOverride
+{
+    public double? PosX { get; set; }
+
+    public double? PosY { get; set; }
+
+    public double? PosZ { get; set; }
+
+    public double? RotPitch { get; set; }
+
+    public double? RotYaw { get; set; }
+
+    public double? RotRoll { get; set; }
+
+    public double? ScaleX { get; set; }
+
+    public double? ScaleY { get; set; }
+
+    public double? ScaleZ { get; set; }
+
+    public bool Relative { get; set; } = true;
+
+    public double Duration { get; set; } = 0.3;
+
+    public string Easing { get; set; } = "quad_out";
+
+    /// <summary>Monotonic sequence incremented on every <c>tween_object</c> call so presentation triggers a fresh Engine tween.</summary>
+    public ulong Sequence { get; set; }
+}
+
 /// <summary>A board object currently attached/carried by the party at a fixed grid offset from the party's cell.</summary>
 public sealed class AttachedBoardObject
 {
@@ -532,6 +563,12 @@ public sealed class FeatureState
 
     /// <summary>Runtime overrides for area objects, keyed by "module:area@objectId".</summary>
     public Dictionary<string, WorldObjectState> ObjectStates { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Generic TS-controlled scene transform &amp; tween overrides, keyed by "module:area@targetId".</summary>
+    public Dictionary<string, WorldTransformOverride> ObjectTransforms { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Monotonic counter for <see cref="WorldTransformOverride.Sequence"/>.</summary>
+    public ulong NextTransformSeq { get; set; }
 
     /// <summary>Runtime-spawned grid board objects, keyed by "module:area@objectId".</summary>
     public Dictionary<string, DynamicWorldObject> DynamicObjects { get; } = new(StringComparer.Ordinal);
@@ -644,7 +681,7 @@ public sealed class FeatureState
 public sealed class FeaturesSection : StateSection<FeatureState>
 {
     private static readonly string[] Fields =
-        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "object_states", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "actor_conditions", "actor_taken_items", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
+        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "object_states", "object_transforms", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "actor_conditions", "actor_taken_items", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
 
     public override string Id => "features";
 
@@ -662,6 +699,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         WriteEdgeOverrides(writer, state.EdgeOverrides);
         WriteDoorTraps(writer, state.DoorTraps);
         WriteObjectStates(writer, state.ObjectStates);
+        WriteObjectTransforms(writer, state.ObjectTransforms);
         WriteDynamicObjects(writer, state.DynamicObjects);
         WriteAttachedObjects(writer, state.AttachedObjects);
         if (state.NextDynamicObjectSeq > 0)
@@ -685,6 +723,15 @@ public sealed class FeaturesSection : StateSection<FeatureState>
                 writer.WriteString("area", stack.Area.QualifiedId);
                 writer.WriteNumber("x", stack.X);
                 writer.WriteNumber("y", stack.Y);
+                if (stack.WorldX is double wx && stack.WorldY is double wy && stack.WorldZ is double wz)
+                {
+                    writer.WriteStartArray("world_pos");
+                    writer.WriteNumberValue(wx);
+                    writer.WriteNumberValue(wy);
+                    writer.WriteNumberValue(wz);
+                    writer.WriteEndArray();
+                }
+
                 writer.WritePropertyName("item");
                 CharacterFile.WriteItemCopy(writer, stack.Copy);
                 writer.WriteNumber("count", stack.Count);
@@ -767,6 +814,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         ReadEdgeOverrides(json, state.EdgeOverrides, rules, context);
         ReadDoorTraps(json, state.DoorTraps, context);
         ReadObjectStates(json, state.ObjectStates, rules, context);
+        ReadObjectTransforms(json, state.ObjectTransforms, context);
         ReadDynamicObjects(json, state.DynamicObjects, context);
         ReadAttachedObjects(json, state.AttachedObjects, context);
         if (json.TryGetProperty("next_object_seq", out JsonElement seqEl) && seqEl.ValueKind == JsonValueKind.Number && seqEl.TryGetInt32(out int seq) && seq >= 0)
@@ -1812,8 +1860,118 @@ public sealed class FeaturesSection : StateSection<FeatureState>
 
             if (CharacterFile.ReadItemCopy(itemJson, $"{at}.item", rules, Drop, Drop) is ItemCopy copy && !dropped)
             {
-                destination.Add(new FloorItem { Area = area, X = x, Y = y, Copy = copy, Count = count });
+                FloorItem item = new() { Area = area, X = x, Y = y, Copy = copy, Count = count };
+                if (entry.TryGetProperty("world_pos", out JsonElement wpEl) && wpEl.ValueKind == JsonValueKind.Array && wpEl.GetArrayLength() == 3)
+                {
+                    item.WorldX = wpEl[0].GetDouble();
+                    item.WorldY = wpEl[1].GetDouble();
+                    item.WorldZ = wpEl[2].GetDouble();
+                }
+
+                destination.Add(item);
             }
+        }
+    }
+
+    private static void WriteObjectTransforms(Utf8JsonWriter writer, Dictionary<string, WorldTransformOverride> transforms)
+    {
+        if (transforms.Count == 0)
+        {
+            return;
+        }
+
+        writer.WriteStartObject("object_transforms");
+        foreach ((string key, WorldTransformOverride tr) in transforms.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            writer.WriteStartObject(key);
+            if (tr.PosX is double px && tr.PosY is double py && tr.PosZ is double pz)
+            {
+                writer.WriteStartArray("position");
+                writer.WriteNumberValue(px);
+                writer.WriteNumberValue(py);
+                writer.WriteNumberValue(pz);
+                writer.WriteEndArray();
+            }
+
+            if (tr.RotPitch is double rp && tr.RotYaw is double ry && tr.RotRoll is double rr)
+            {
+                writer.WriteStartArray("rotation");
+                writer.WriteNumberValue(rp);
+                writer.WriteNumberValue(ry);
+                writer.WriteNumberValue(rr);
+                writer.WriteEndArray();
+            }
+
+            if (tr.ScaleX is double sx && tr.ScaleY is double sy && tr.ScaleZ is double sz)
+            {
+                writer.WriteStartArray("scale");
+                writer.WriteNumberValue(sx);
+                writer.WriteNumberValue(sy);
+                writer.WriteNumberValue(sz);
+                writer.WriteEndArray();
+            }
+
+            writer.WriteBoolean("relative", tr.Relative);
+            writer.WriteNumber("duration", tr.Duration);
+            writer.WriteString("easing", tr.Easing);
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void ReadObjectTransforms(JsonElement json, Dictionary<string, WorldTransformOverride> transforms, StateReadContext context)
+    {
+        if (!json.TryGetProperty("object_transforms", out JsonElement element) || element.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        foreach (JsonProperty prop in element.EnumerateObject())
+        {
+            if (prop.Value.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            WorldTransformOverride tr = new();
+            if (prop.Value.TryGetProperty("position", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.Array && pEl.GetArrayLength() == 3)
+            {
+                tr.PosX = pEl[0].GetDouble();
+                tr.PosY = pEl[1].GetDouble();
+                tr.PosZ = pEl[2].GetDouble();
+            }
+
+            if (prop.Value.TryGetProperty("rotation", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.Array && rEl.GetArrayLength() == 3)
+            {
+                tr.RotPitch = rEl[0].GetDouble();
+                tr.RotYaw = rEl[1].GetDouble();
+                tr.RotRoll = rEl[2].GetDouble();
+            }
+
+            if (prop.Value.TryGetProperty("scale", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.Array && sEl.GetArrayLength() == 3)
+            {
+                tr.ScaleX = sEl[0].GetDouble();
+                tr.ScaleY = sEl[1].GetDouble();
+                tr.ScaleZ = sEl[2].GetDouble();
+            }
+
+            if (prop.Value.TryGetProperty("relative", out JsonElement relEl) && relEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                tr.Relative = relEl.GetBoolean();
+            }
+
+            if (prop.Value.TryGetProperty("duration", out JsonElement durEl) && durEl.ValueKind == JsonValueKind.Number)
+            {
+                tr.Duration = Math.Max(0.0, durEl.GetDouble());
+            }
+
+            if (prop.Value.TryGetProperty("easing", out JsonElement easeEl) && easeEl.ValueKind == JsonValueKind.String)
+            {
+                tr.Easing = easeEl.GetString()!;
+            }
+
+            transforms[prop.Name] = tr;
         }
     }
 }

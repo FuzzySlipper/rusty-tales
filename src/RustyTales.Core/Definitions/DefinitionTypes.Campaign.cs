@@ -502,6 +502,7 @@ public static partial class DefinitionTypes
         new("eye_height", new NumberKind(), false, "The first-person eye above the floor, in metres. Defaults to half a cell."),
         new("wall_thickness", new IntegerKind(), false, "Voxels an edge wall on the map reaches into each cell it bounds. Defaults to 1."),
         new("door_height", new IntegerKind(), false, "Voxels a door stands; wall fills above it. Defaults to three quarters of the ceiling. An opened door stands as an arch."),
+        new("door_motion", new EnumKind(["swing", "slide", "none"]), false, "How voxel map doors animate when opened: \"swing\" (default: hinged 90° swing into the jamb), \"slide\" (slides into the adjacent wall pocket), or \"none\" (hides when open). Doors can also be driven directly from TypeScript via tween_object."),
         new("profiles", new MapKind(new TextKind(), AreaVoxelProfileFieldKind), false, "Cell profiles by the one character that marks them in \"cells\": raised or sunken floors, slopes, diagonals, solid rock and other surfaces."),
         new("cells", new ListKind(new TextKind()), false, "A row of characters for each row of the map, one for each cell: a profile's character, or '.' for a plain cell. Without it every cell is plain."),
     ]);
@@ -773,6 +774,9 @@ public static partial class DefinitionTypes
         new("body_height", new NumberKind(), false, "Character collision capsule total height in world units (default 1.8)."),
         new("walk_speed", new NumberKind(), false, "Forward/back walk speed in world units per second (default 5.0)."),
         new("strafe_speed", new NumberKind(), false, "Strafe speed in world units per second (default 4.5)."),
+        new("ground_acceleration", new NumberKind(), false, "Optional grounded horizontal acceleration in world units per second squared (omit for crisp FPS default proportional to walk_speed)."),
+        new("ground_braking", new NumberKind(), false, "Optional grounded horizontal braking deceleration in world units per second squared when reversing or releasing movement keys (omit for crisp FPS default proportional to walk_speed)."),
+        new("ground_friction", new NumberKind(), false, "Optional grounded horizontal friction coefficient (omit for crisp FPS default)."),
         new("turn_speed", new NumberKind(), false, "Yaw turn rate in degrees per second when holding turn_left/turn_right (default 120.0)."),
         new("pitch_speed", new NumberKind(), false, "Pitch look rate in degrees per second when holding look_up/look_down (default 90.0)."),
         new("pitch_min", new NumberKind(), false, "Minimum downward pitch angle in degrees (default -70.0)."),

@@ -18,9 +18,16 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
     private Definition? _sessionArea;
     private ISpatialSession? _session;
     private long _syncedPlaceRevision;
-    private string? _syncedMapDoorKey;
+    private string? _syncedMapStaticKey;
+    private HashSet<string> _syncedOpenedDoors = new(StringComparer.Ordinal);
     private bool _navBuilt;
     private bool _navAvailable;
+
+    /// <summary>Diagnostics counter: number of full-area <c>ReplaceCollision</c> uploads for the current session.</summary>
+    public int FullCollisionRebuildCount { get; private set; }
+
+    /// <summary>Diagnostics counter: number of incremental per-door <c>ApplyCollisionResidency</c> updates for the current session.</summary>
+    public int DoorResidencyUpdateCount { get; private set; }
 
     public ContinuousAreaConfig ConfigOf(Definition area)
     {
@@ -56,7 +63,10 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         _session = null;
         _sessionArea = null;
         _syncedPlaceRevision = 0;
-        _syncedMapDoorKey = MapDoorStateKey(area);
+        _syncedMapStaticKey = MapStaticEdgeKey(area);
+        _syncedOpenedDoors = AreaOpenedDoors(area);
+        FullCollisionRebuildCount = 0;
+        DoorResidencyUpdateCount = 0;
         _navBuilt = false;
         _navAvailable = false;
 
@@ -68,6 +78,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         ISpatialSession session = backend.OpenSession(config.ToSessionOptions());
         SpatialCollisionMesh mesh = config.BuildCollisionMesh(area, runner.Rules, runner);
         session.ReplaceCollision(mesh);
+        FullCollisionRebuildCount++;
         if (PlaceMeshDomain.Find(runner.State.Domains)?.FindArea(area.QualifiedId) is PlaceMeshAreaState areaState)
         {
             areaState.DirtyCollisionDoors.Clear();
@@ -88,13 +99,23 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
             && !area.Json.TryGetProperty("terrain", out _)
             && (area.Json.TryGetProperty("voxels", out _) || ConfigOf(area).Geometry is null))
         {
-            string doorKey = MapDoorStateKey(area);
-            if (!string.Equals(doorKey, _syncedMapDoorKey, StringComparison.Ordinal))
+            string staticKey = MapStaticEdgeKey(area);
+            ContinuousAreaConfig config = ConfigOf(area);
+            if (!string.Equals(staticKey, _syncedMapStaticKey, StringComparison.Ordinal))
             {
-                _syncedMapDoorKey = doorKey;
-                ContinuousAreaConfig config = ConfigOf(area);
+                _syncedMapStaticKey = staticKey;
+                _syncedOpenedDoors = AreaOpenedDoors(area);
                 SpatialCollisionMesh mesh = config.BuildCollisionMesh(area, runner.Rules, runner);
                 session.ReplaceCollision(mesh);
+                FullCollisionRebuildCount++;
+                _navBuilt = false;
+            }
+            else if (config.BuildMapDoorResidencyUpdate(area, runner.Rules, runner, _syncedOpenedDoors, out HashSet<string> nextOpened) is SpatialCollisionResidency doorUpdate)
+            {
+                // Toggle ONLY the opened/closed door's collision part via residency update (zero full-area rebuild hitch, #11874).
+                _syncedOpenedDoors = nextOpened;
+                session.ApplyCollisionResidency(doorUpdate);
+                DoorResidencyUpdateCount++;
                 _navBuilt = false;
             }
         }
@@ -103,15 +124,22 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         return session;
     }
 
-    private string MapDoorStateKey(Definition area)
+    private string MapStaticEdgeKey(Definition area)
     {
         string prefix = $"{area.QualifiedId}|";
-        IEnumerable<string> keys = runner.State.OpenedDoors
-            .Concat(runner.State.FoundSecrets.Select(k => "s:" + k))
+        IEnumerable<string> keys = runner.State.FoundSecrets.Select(k => "s:" + k)
             .Concat(runner.State.FoundIllusions.Select(k => "i:" + k))
             .Where(k => k.Contains(prefix, StringComparison.Ordinal))
             .Order(StringComparer.Ordinal);
         return string.Join(',', keys);
+    }
+
+    private HashSet<string> AreaOpenedDoors(Definition area)
+    {
+        string prefix = $"{area.QualifiedId}|";
+        return runner.State.OpenedDoors
+            .Where(k => k.Contains(prefix, StringComparison.Ordinal))
+            .ToHashSet(StringComparer.Ordinal);
     }
 
     /// <summary>Lazily builds Engine collision-derived ground navigation for <paramref name="area"/> once per session.</summary>

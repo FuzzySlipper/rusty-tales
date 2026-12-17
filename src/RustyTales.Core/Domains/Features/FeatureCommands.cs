@@ -29,6 +29,7 @@ internal static class FeatureCommands
         new MapCommand(),
         new EyeCommand(),
         new ClickCommand(),
+        new VerboseCommand(),
     ];
 
     /// <summary>The words as one command, as the area-object parser reads it.</summary>
@@ -421,6 +422,58 @@ internal static class FeatureCommands
         {
             CampaignContext campaign = CampaignContext.Of(context);
             campaign.Runner.Board.ClickCell(payload.X, payload.Y, context.Dice, campaign.FactSink);
+        }
+    }
+
+    private sealed class VerboseCommand : Command<string?>
+    {
+        public override string Verb => "verbose";
+
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
+
+        public override IReadOnlyList<string> Syntax => ["verbose [on|off|toggle|default]"];
+
+        public override string Description => "Inspects or toggles verbose diagnostic feedback (for example empty-space 3D `use` refusals for CLI/agent playtesters).";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string? payload)
+        {
+            if (words.Count is 1 or 2)
+            {
+                payload = words.Count == 2 ? words[1].Trim().ToLowerInvariant() : null;
+                return true;
+            }
+
+            payload = null;
+            return false;
+        }
+
+        public override void Run(DomainContext context, string? mode)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignRunner runner = campaign.Runner;
+            switch (mode)
+            {
+                case null or "status":
+                    campaign.FactSink.Add(new TextFact($"Verbose feedback: {(runner.VerboseFeedback ? "on" : "off")}."));
+                    return;
+                case "on" or "true" or "1":
+                    runner.VerboseFeedbackOverride = true;
+                    break;
+                case "off" or "false" or "0":
+                    runner.VerboseFeedbackOverride = false;
+                    break;
+                case "toggle":
+                    runner.VerboseFeedbackOverride = !runner.VerboseFeedback;
+                    break;
+                case "default":
+                    runner.VerboseFeedbackOverride = null;
+                    break;
+                default:
+                    campaign.FactSink.Add(new RefusedFact("Usage: verbose [on|off|toggle|default]."));
+                    return;
+            }
+
+            campaign.FactSink.Add(new TextFact($"Verbose feedback: {(runner.VerboseFeedback ? "on" : "off")}."));
         }
     }
 }
