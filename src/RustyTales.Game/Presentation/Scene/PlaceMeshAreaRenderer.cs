@@ -2,6 +2,8 @@ using System.Numerics;
 using Rusty.Engine;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
+using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Presentation.Scene;
 
@@ -16,25 +18,37 @@ public sealed class PlaceMeshOverlay : IDisposable
 
     private readonly IEngineContext _engine;
     private readonly SceneArt _art;
+    private readonly SceneEye _eye;
     private readonly IdBlock _partIds;
     private readonly List<IDisposable> _retired = [];
     private string? _areaKey;
     private CompiledPlaceMesh? _compiled;
+    private SectorManifest? _sectorManifest;
+    private (int Sx, int Sy)? _focusSector;
     private readonly List<Material> _materials = [];
     private readonly List<DrawnPart> _parts = [];
+    private readonly Dictionary<(int Sx, int Sy), LoadedSector> _sectors = [];
+    private ulong _nextSectorObjectOffset;
 
     public PlaceMeshOverlay(SceneServices services)
     {
         _engine = services.Engine;
         _art = services.Art;
-        _partIds = services.Ids.Objects.Reserve(4096);
+        _eye = services.Eye;
+        _partIds = services.Ids.Objects.Reserve(16_384);
     }
 
-    public int DrawnPartCount => _parts.Count;
+    public int DrawnPartCount => _parts.Count + _sectors.Values.Sum(s => s.Parts.Count);
 
-    public int VisiblePartCount => _parts.Count(p => !p.Hidden);
+    public int VisiblePartCount => _parts.Count(p => !p.Hidden) + _sectors.Values.Sum(s => s.Parts.Count(p => !p.Hidden));
 
     public int MaterialCount => _materials.Count;
+
+    public int ResidentSectorCount => _sectors.Count;
+
+    public int TotalSectorCount => _sectorManifest?.Sectors.Count ?? 0;
+
+    public (int Sx, int Sy)? FocusSector => _focusSector;
 
     public void Show(AreaScene scene, SceneFacts facts)
     {
@@ -60,13 +74,25 @@ public sealed class PlaceMeshOverlay : IDisposable
 
         PlaceMeshAreaState? areaState = PlaceMeshDomain.Find(ctx.Runner.State.Domains)?.FindArea(ctx.Area.QualifiedId);
         (HashSet<string>? activeRoofs, double cameraYaw, int partyStory) = ResolveCutawayContext(ctx);
-        SyncDynamicParts(_compiled, areaState, activeRoofs, cameraYaw, partyStory);
 
+        if (_sectorManifest is SectorManifest manifest)
+        {
+            UpdateSectorRing(ctx, manifest, areaState, activeRoofs, cameraYaw, partyStory);
+            foreach (LoadedSector sector in _sectors.Values)
+            {
+                SyncPartList(_compiled, sector.Parts, areaState, activeRoofs, cameraYaw, partyStory);
+                foreach (DrawnPart part in sector.Parts)
+                {
+                    facts.Appearances.Add(new AppearanceFact(part.ObjectId, false, 0, Identity, part.Appearance, Visible: !part.Hidden, RenderLayer.Scene));
+                }
+            }
+        }
+
+        SyncPartList(_compiled, _parts, areaState, activeRoofs, cameraYaw, partyStory);
         for (int i = 0; i < _parts.Count; i++)
         {
             DrawnPart part = _parts[i];
-            ulong objectId = _partIds[(ulong)i];
-            facts.Appearances.Add(new AppearanceFact(objectId, false, 0, Identity, part.Appearance, Visible: !part.Hidden, RenderLayer.Scene));
+            facts.Appearances.Add(new AppearanceFact(part.ObjectId, false, 0, Identity, part.Appearance, Visible: !part.Hidden, RenderLayer.Scene));
         }
     }
 
@@ -79,6 +105,12 @@ public sealed class PlaceMeshOverlay : IDisposable
         }
 
         _parts.Clear();
+        foreach (LoadedSector sector in _sectors.Values)
+        {
+            RetireSector(sector);
+        }
+
+        _sectors.Clear();
         foreach (Material mat in _materials)
         {
             _retired.Add(mat);
@@ -86,7 +118,10 @@ public sealed class PlaceMeshOverlay : IDisposable
 
         _materials.Clear();
         _compiled = null;
+        _sectorManifest = null;
+        _focusSector = null;
         _areaKey = null;
+        _nextSectorObjectOffset = 0;
     }
 
     public void ReleaseRetired() => AreaMaterials.Release(_retired);
@@ -101,21 +136,134 @@ public sealed class PlaceMeshOverlay : IDisposable
     {
         CompiledPlaceMesh mesh = PlaceMeshDomain.MeshOf(ctx.Runner, ctx.Area);
         _compiled = mesh;
+        _sectorManifest = PlaceMeshSectors.ManifestOf(ctx.Rules, ctx.Area);
 
         foreach (PlaceMeshMaterialDef matDef in mesh.Materials)
         {
             _materials.Add(BuildMaterial(ctx, matDef));
         }
 
+        // When a sector manifest is configured for place_mesh streaming, sector .prmesh slices
+        // supersede any monolithic root mesh so geometry is loaded on demand around the focus ring.
+        bool streamFromSectors = _sectorManifest is not null
+            && ctx.Area.Json.TryGetProperty("place_mesh", out System.Text.Json.JsonElement pmEl)
+            && pmEl.TryGetProperty("sectors_manifest", out _);
+        if (streamFromSectors)
+        {
+            return;
+        }
+
         PlaceMeshAreaState? areaState = PlaceMeshDomain.Find(ctx.Runner.State.Domains)?.FindArea(ctx.Area.QualifiedId);
         (HashSet<string>? activeRoofs, double cameraYaw, int partyStory) = ResolveCutawayContext(ctx);
-        foreach (CompiledPlaceMeshPart part in mesh.Parts)
+        for (int i = 0; i < mesh.Parts.Count; i++)
         {
+            CompiledPlaceMeshPart part = mesh.Parts[i];
             double offset = mesh.DoorOffsetFactor(part, areaState);
             bool hidden = mesh.IsPartHidden(part, areaState, activeRoofs, cameraYaw, partyStory);
             int? matOverride = mesh.SwitchMaterialOverride(part, areaState);
-            _parts.Add(BuildPart(part, offset, hidden, matOverride));
+            _parts.Add(BuildPart(part, offset, hidden, matOverride, _partIds[(ulong)i]));
         }
+    }
+
+    private void UpdateSectorRing(
+        GameAreaContext ctx,
+        SectorManifest manifest,
+        PlaceMeshAreaState? areaState,
+        IReadOnlySet<string>? activeRoofs,
+        double cameraYaw,
+        int partyStory)
+    {
+        if (_compiled is null)
+        {
+            return;
+        }
+
+        (int focusSx, int focusSy) = ResolveFocusSector(ctx, manifest);
+        _focusSector = (focusSx, focusSy);
+
+        // 1. Evict any resident sectors outside the hysteresis ring to prevent boundary thrashing.
+        List<(int Sx, int Sy)> toEvict = [];
+        foreach ((int sx, int sy) in _sectors.Keys)
+        {
+            if (SectorManifest.RingDistance(sx, sy, focusSx, focusSy) > manifest.HysteresisRadius)
+            {
+                toEvict.Add((sx, sy));
+            }
+        }
+
+        foreach ((int sx, int sy) key in toEvict)
+        {
+            RetireSector(_sectors[key]);
+            _sectors.Remove(key);
+        }
+
+        // 2. Load any manifest sectors inside the active ring that are not yet resident.
+        ModuleSource? loadTimeSource = ctx.Set.LoadOrder.FirstOrDefault(m => m.Manifest.Id == ctx.Area.Module)?.Manifest.Source
+            ?? (ctx.Rules.ModuleRules.ModuleSources.TryGetValue(ctx.Area.Module, out ModuleSource? fallbackSrc) ? fallbackSrc : null);
+        ModuleSource? source = ReaderModuleSource.Wrap(_art.Library, loadTimeSource);
+        if (source is null)
+        {
+            return;
+        }
+
+        foreach (SectorEntry entry in manifest.InActiveRing(focusSx, focusSy))
+        {
+            (int Sx, int Sy) key = (entry.Sx, entry.Sy);
+            if (_sectors.ContainsKey(key))
+            {
+                continue;
+            }
+
+            IReadOnlyList<CompiledPlaceMeshPart> sectorParts = PlaceMeshSectors.LoadSectorParts(_compiled, source, ctx.Area, entry);
+            List<DrawnPart> drawnParts = new(sectorParts.Count);
+            foreach (CompiledPlaceMeshPart part in sectorParts)
+            {
+                double offset = _compiled.DoorOffsetFactor(part, areaState);
+                bool hidden = _compiled.IsPartHidden(part, areaState, activeRoofs, cameraYaw, partyStory);
+                int? matOverride = _compiled.SwitchMaterialOverride(part, areaState);
+                ulong objectId = AllocateSectorObjectId();
+                drawnParts.Add(BuildPart(part, offset, hidden, matOverride, objectId));
+            }
+
+            _sectors[key] = new LoadedSector(entry, drawnParts);
+        }
+    }
+
+    private (int Sx, int Sy) ResolveFocusSector(GameAreaContext ctx, SectorManifest manifest)
+    {
+        if (ContinuousWorldDomain.ActivePose(ctx.Runner.State) is WorldPose pose)
+        {
+            return manifest.SectorOf(pose.Point.X, pose.Point.Y);
+        }
+
+        Vector3 eye = _eye.Position;
+        if (!float.IsNaN(eye.X) && !float.IsNaN(eye.Z) && (eye.X != 0f || eye.Z != 0f))
+        {
+            return manifest.SectorOf(eye.X, eye.Z);
+        }
+
+        return manifest.SectorOf(ctx.Runner.State.X + 0.5, ctx.Runner.State.Y + 0.5);
+    }
+
+    private ulong AllocateSectorObjectId()
+    {
+        // Reserve the upper 12,288 IDs of _partIds for streamed sector parts, cycling cleanly.
+        const ulong BaseOffset = 4096;
+        const ulong PoolSize = 12_288;
+        ulong id = _partIds[BaseOffset + (_nextSectorObjectOffset % PoolSize)];
+        _nextSectorObjectOffset++;
+        return id;
+    }
+
+    private void RetireSector(LoadedSector sector)
+    {
+        foreach (DrawnPart part in sector.Parts)
+        {
+            _retired.Add(part.Appearance);
+            _retired.Add(part.Mesh);
+        }
+
+        sector.Parts.Clear();
     }
 
     private static (HashSet<string>? ActiveRoofs, double CameraYaw, int PartyStory) ResolveCutawayContext(GameAreaContext ctx)
@@ -133,16 +281,17 @@ public sealed class PlaceMeshOverlay : IDisposable
         return (activeRoofs, cam.Yaw, partyStory);
     }
 
-    private void SyncDynamicParts(
+    private void SyncPartList(
         CompiledPlaceMesh mesh,
+        List<DrawnPart> parts,
         PlaceMeshAreaState? areaState,
         IReadOnlySet<string>? activeRoofs,
         double cameraYaw,
         int partyStory)
     {
-        for (int i = 0; i < _parts.Count; i++)
+        for (int i = 0; i < parts.Count; i++)
         {
-            DrawnPart drawn = _parts[i];
+            DrawnPart drawn = parts[i];
             CompiledPlaceMeshPart part = drawn.Part;
             if (part.DoorId is null && part.SwitchId is null && part.CutawayRoofId is null)
             {
@@ -158,16 +307,16 @@ public sealed class PlaceMeshOverlay : IDisposable
             {
                 if (nextHidden != drawn.Hidden)
                 {
-                    _parts[i] = drawn with { Hidden = nextHidden };
+                    parts[i] = drawn with { Hidden = nextHidden };
                 }
 
                 continue;
             }
 
-            DrawnPart replaced = BuildPart(part, nextOffset, nextHidden, nextMat);
+            DrawnPart replaced = BuildPart(part, nextOffset, nextHidden, nextMat, drawn.ObjectId);
             _retired.Add(drawn.Appearance);
             _retired.Add(drawn.Mesh);
-            _parts[i] = replaced;
+            parts[i] = replaced;
         }
     }
 
@@ -229,7 +378,7 @@ public sealed class PlaceMeshOverlay : IDisposable
         });
     }
 
-    private DrawnPart BuildPart(CompiledPlaceMeshPart part, double offsetFactor, bool hidden, int? materialOverride)
+    private DrawnPart BuildPart(CompiledPlaceMeshPart part, double offsetFactor, bool hidden, int? materialOverride, ulong objectId)
     {
         Vector3[] positions = part.DisplacedPositions(offsetFactor);
         int matLimit = Math.Max(0, _materials.Count - 1);
@@ -259,7 +408,7 @@ public sealed class PlaceMeshOverlay : IDisposable
         try
         {
             Appearance appearance = _engine.Graphics.CreateMeshAppearance(resource);
-            return new DrawnPart(part, offsetFactor, hidden, materialOverride, resource, appearance);
+            return new DrawnPart(part, offsetFactor, hidden, materialOverride, resource, appearance, objectId);
         }
         catch
         {
@@ -274,7 +423,12 @@ public sealed class PlaceMeshOverlay : IDisposable
         bool Hidden,
         int? MaterialOverride,
         MeshResource Mesh,
-        Appearance Appearance);
+        Appearance Appearance,
+        ulong ObjectId);
+
+    private sealed record LoadedSector(
+        SectorEntry Entry,
+        List<DrawnPart> Parts);
 }
 
 /// <summary>
@@ -297,6 +451,8 @@ public sealed class PlaceMeshAreaRenderer : IAreaRenderer
     public string Kind => PlaceMeshDomain.Kind;
 
     public PlaceMeshOverlay Overlay => _overlay;
+
+    public TerrainAreaRenderer? Terrain => _terrain;
 
     public AreaLayout Show(AreaScene scene, SceneFacts facts)
     {

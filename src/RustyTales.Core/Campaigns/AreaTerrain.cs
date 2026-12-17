@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using RustyTales.Core.Definitions;
@@ -53,8 +54,10 @@ public sealed record TerrainGrowth(
 /// </summary>
 public sealed class AreaTerrain
 {
-    private readonly float[] _heights;
-    private readonly int[] _grounds;
+    private readonly float[]? _heights;
+    private readonly int[]? _grounds;
+    private readonly PagedTerrainGrid<float>? _pagedHeights;
+    private readonly PagedTerrainGrid<byte>? _pagedGrounds;
 
     private AreaTerrain(
         string surfaces,
@@ -64,10 +67,12 @@ public sealed class AreaTerrain
         int height,
         int samplesX,
         int samplesZ,
-        float[] heights,
+        float[]? heights,
+        PagedTerrainGrid<float>? pagedHeights,
         int groundsX,
         int groundsZ,
-        int[] grounds,
+        int[]? grounds,
+        PagedTerrainGrid<byte>? pagedGrounds,
         double sharpness,
         bool bilinearGroundBlend,
         double triplanarSharpness,
@@ -82,9 +87,11 @@ public sealed class AreaTerrain
         SamplesX = samplesX;
         SamplesZ = samplesZ;
         _heights = heights;
+        _pagedHeights = pagedHeights;
         GroundsX = groundsX;
         GroundsZ = groundsZ;
         _grounds = grounds;
+        _pagedGrounds = pagedGrounds;
         Sharpness = sharpness;
         BilinearGroundBlend = bilinearGroundBlend;
         TriplanarSharpness = triplanarSharpness;
@@ -136,6 +143,23 @@ public sealed class AreaTerrain
     /// <summary>The eye above the ground, in cells.</summary>
     public double EyeHeightInCells => EyeHeight / CellSize;
 
+    /// <summary>Whether this terrain reads heights or ground classes from a paged tile grid.</summary>
+    public bool IsPaged => _pagedHeights is not null || _pagedGrounds is not null;
+
+    /// <summary>Number of height pages currently resident in the LRU cache (0 for single-image terrains).</summary>
+    public int LoadedHeightPageCount => _pagedHeights?.LoadedPageCount ?? 0;
+
+    /// <summary>Number of ground-map pages currently resident in the LRU cache (0 for single-image terrains).</summary>
+    public int LoadedGroundPageCount => _pagedGrounds?.LoadedPageCount ?? 0;
+
+    /// <summary>Total height pages decoded since this terrain opened (0 for single-image terrains).</summary>
+    public int HeightPageLoads => _pagedHeights?.TotalLoads ?? 0;
+
+    /// <summary>Total ground-map pages decoded since this terrain opened (0 for single-image terrains).</summary>
+    public int GroundPageLoads => _pagedGrounds?.TotalLoads ?? 0;
+
+    private bool HasGroundMap => (_grounds is not null && _grounds.Length > 0) || _pagedGrounds is not null;
+
     /// <summary>
     /// The ground's height in metres at (<paramref name="x"/>, <paramref name="z"/>)
     /// metres east and south of the map's north-west corner, between the
@@ -162,14 +186,14 @@ public sealed class AreaTerrain
     /// <summary>The ground (its index in <see cref="Grounds"/>) at (<paramref name="x"/>, <paramref name="z"/>) in metres: the nearest pixel of the ground map, or the first ground without one.</summary>
     public int GroundIndexAt(double x, double z)
     {
-        if (_grounds.Length == 0)
+        if (!HasGroundMap)
         {
             return 0;
         }
 
         int gx = Math.Clamp((int)Math.Round(x / (Width * CellSize) * (GroundsX - 1)), 0, GroundsX - 1);
         int gz = Math.Clamp((int)Math.Round(z / (Height * CellSize) * (GroundsZ - 1)), 0, GroundsZ - 1);
-        return _grounds[(gz * GroundsX) + gx];
+        return SampleGround(gx, gz);
     }
 
     /// <summary>
@@ -179,7 +203,7 @@ public sealed class AreaTerrain
     /// </summary>
     public void SampleGroundWeights(double x, double z, Span<(int Index, float Weight)> weights, out int count)
     {
-        if (_grounds.Length == 0)
+        if (!HasGroundMap)
         {
             weights[0] = (0, 1f);
             count = 1;
@@ -203,13 +227,13 @@ public sealed class AreaTerrain
         float v = (float)(fz - z0);
 
         count = 0;
-        AccumulateWeight(weights, ref count, _grounds[(z0 * GroundsX) + x0], (1f - u) * (1f - v));
-        AccumulateWeight(weights, ref count, _grounds[(z0 * GroundsX) + x1], u * (1f - v));
-        AccumulateWeight(weights, ref count, _grounds[(z1 * GroundsX) + x0], (1f - u) * v);
-        AccumulateWeight(weights, ref count, _grounds[(z1 * GroundsX) + x1], u * v);
+        AccumulateWeight(weights, ref count, SampleGround(x0, z0), (1f - u) * (1f - v));
+        AccumulateWeight(weights, ref count, SampleGround(x1, z0), u * (1f - v));
+        AccumulateWeight(weights, ref count, SampleGround(x0, z1), (1f - u) * v);
+        AccumulateWeight(weights, ref count, SampleGround(x1, z1), u * v);
         if (count == 0)
         {
-            weights[0] = (_grounds[(z0 * GroundsX) + x0], 1f);
+            weights[0] = (SampleGround(x0, z0), 1f);
             count = 1;
         }
     }
@@ -233,7 +257,11 @@ public sealed class AreaTerrain
         weights[count++] = (groundIndex, weight);
     }
 
-    private double Sample(int x, int z) => _heights[(z * SamplesX) + x];
+    private double Sample(int x, int z) =>
+        _pagedHeights is not null ? _pagedHeights.Sample(x, z) : _heights![(z * SamplesX) + x];
+
+    private int SampleGround(int gx, int gz) =>
+        _pagedGrounds is not null ? _pagedGrounds.Sample(gx, gz) : _grounds![(gz * GroundsX) + gx];
 
     private static double Lerp(double a, double b, double t) => a + ((b - a) * t);
 
@@ -241,24 +269,24 @@ public sealed class AreaTerrain
     /// Reads <paramref name="area"/>'s checked <c>terrain</c> block over its
     /// <c>size</c>, or else over its map as <paramref name="runner"/> holds it.
     /// </summary>
-    public static AreaTerrain Of(RuleSet rules, CampaignRunner runner, Definition area)
+    public static AreaTerrain Of(RuleSet rules, CampaignRunner runner, Definition area, ModuleSource? source = null)
     {
         if (area.Json.GetProperty("terrain").TryGetProperty("size", out _))
         {
-            return Read(rules, area, 0, 0);
+            return Read(rules, area, 0, 0, source);
         }
 
         AreaMap map = runner.Grid.PlayerMap(area);
-        return Read(rules, area, map.Width, map.Height);
+        return Read(rules, area, map.Width, map.Height, source);
     }
 
     /// <summary>
     /// Reads <paramref name="area"/>'s checked <c>terrain</c> block over its
     /// <c>size</c>, or else a <paramref name="width"/> by <paramref name="height"/>
     /// map, with its height and ground maps as they were decoded when its
-    /// module loaded.
+    /// module loaded (or paged on demand from <paramref name="source"/>).
     /// </summary>
-    public static AreaTerrain Read(RuleSet rules, Definition area, int width, int height)
+    public static AreaTerrain Read(RuleSet rules, Definition area, int width, int height, ModuleSource? source = null)
     {
         JsonElement terrain = area.Json.GetProperty("terrain");
         if (terrain.TryGetProperty("size", out JsonElement size))
@@ -267,15 +295,46 @@ public sealed class AreaTerrain
             height = size[1].GetInt32();
         }
 
+        source ??= rules.ModuleRules.ModuleSources.GetValueOrDefault(area.Module);
+
         double cellSize = Number(terrain, "cell_size", 4);
         JsonElement heights = terrain.GetProperty("heights");
         double low = Number(heights, "low", 0);
         double high = Number(heights, "high", 0);
-        PngRgba heightMap = Image(rules, rules.Reference(area, "$.terrain.heights.image"));
-        float[] levels = new float[heightMap.Width * heightMap.Height];
-        for (int index = 0; index < levels.Length; index++)
+        int samplesX;
+        int samplesZ;
+        float[]? levels = null;
+        PagedTerrainGrid<float>? pagedHeights = null;
+        if (heights.TryGetProperty("pages", out JsonElement heightPages))
         {
-            levels[index] = (float)(low + ((high - low) * Level(heightMap.Pixels, index)));
+            if (source is null)
+            {
+                throw new InvalidOperationException($"Paged terrain heights on '{area.QualifiedId}' require a ModuleSource for module '{area.Module}'.");
+            }
+
+            pagedHeights = CreatePagedGrid(heightPages, source, png =>
+            {
+                float[] data = new float[png.Width * png.Height];
+                for (int index = 0; index < data.Length; index++)
+                {
+                    data[index] = (float)(low + ((high - low) * Level(png.Pixels, index)));
+                }
+
+                return data;
+            });
+            samplesX = pagedHeights.TotalWidth;
+            samplesZ = pagedHeights.TotalHeight;
+        }
+        else
+        {
+            PngRgba heightMap = Image(rules, rules.Reference(area, "$.terrain.heights.image"));
+            samplesX = heightMap.Width;
+            samplesZ = heightMap.Height;
+            levels = new float[samplesX * samplesZ];
+            for (int index = 0; index < levels.Length; index++)
+            {
+                levels[index] = (float)(low + ((high - low) * Level(heightMap.Pixels, index)));
+            }
         }
 
         List<TerrainGround> grounds = [];
@@ -307,8 +366,29 @@ public sealed class AreaTerrain
 
         int groundsX = 0;
         int groundsZ = 0;
-        int[] groundIndices = [];
-        if (terrain.TryGetProperty("ground_map", out _))
+        int[]? groundIndices = null;
+        PagedTerrainGrid<byte>? pagedGrounds = null;
+        if (terrain.TryGetProperty("ground_map_pages", out JsonElement groundPages))
+        {
+            if (source is null)
+            {
+                throw new InvalidOperationException($"Paged terrain ground_map_pages on '{area.QualifiedId}' require a ModuleSource for module '{area.Module}'.");
+            }
+
+            pagedGrounds = CreatePagedGrid(groundPages, source, png =>
+            {
+                byte[] data = new byte[png.Width * png.Height];
+                for (int index = 0; index < data.Length; index++)
+                {
+                    data[index] = (byte)Nearest(grounds, png.Pixels, index);
+                }
+
+                return data;
+            });
+            groundsX = pagedGrounds.TotalWidth;
+            groundsZ = pagedGrounds.TotalHeight;
+        }
+        else if (terrain.TryGetProperty("ground_map", out _))
         {
             PngRgba groundMap = Image(rules, rules.Reference(area, "$.terrain.ground_map"));
             groundsX = groundMap.Width;
@@ -350,17 +430,31 @@ public sealed class AreaTerrain
             Number(terrain, "eye_height", 1.6),
             width,
             height,
-            heightMap.Width,
-            heightMap.Height,
+            samplesX,
+            samplesZ,
             levels,
+            pagedHeights,
             groundsX,
             groundsZ,
             groundIndices,
+            pagedGrounds,
             Number(terrain, "sharpness", 4),
             bilinearBlend,
             triplanarSharpness,
             grounds,
             vegetation);
+    }
+
+    private static PagedTerrainGrid<T> CreatePagedGrid<T>(JsonElement pages, ModuleSource source, Func<PngRgba, T[]> decode)
+    {
+        int tileSize = pages.GetProperty("tile_size").GetInt32();
+        JsonElement grid = pages.GetProperty("grid");
+        int gridX = grid[0].GetInt32();
+        int gridY = grid[1].GetInt32();
+        int apron = pages.TryGetProperty("apron", out JsonElement apronEl) ? apronEl.GetInt32() : 0;
+        int cachePages = pages.TryGetProperty("cache_pages", out JsonElement cacheEl) ? cacheEl.GetInt32() : 64;
+        string pattern = pages.GetProperty("pattern").GetString()!;
+        return new PagedTerrainGrid<T>(source, pattern, tileSize, gridX, gridY, apron, cachePages, decode);
     }
 
     /// <summary>A height map pixel's level from 0 to 1: its red channel, with green as finer steps of 1/256; a grey pixel's level is its value / 255.</summary>
@@ -411,6 +505,18 @@ public sealed class AreaTerrain
         else
         {
             mask = grounds.Count >= 64 ? ulong.MaxValue : (1UL << grounds.Count) - 1;
+        }
+
+        if (json.TryGetProperty("exclude_grounds", out JsonElement excluded))
+        {
+            foreach (JsonElement ground in excluded.EnumerateArray())
+            {
+                int found = grounds.FindIndex(candidate => candidate.Id == ground.GetString());
+                if (found >= 0)
+                {
+                    mask &= ~(1UL << found);
+                }
+            }
         }
 
         double scaleMin = 1;
@@ -478,4 +584,144 @@ public sealed class AreaTerrain
 
     private static double Number(JsonElement json, string field, double fallback) =>
         json.TryGetProperty(field, out JsonElement value) ? value.GetDouble() : fallback;
+
+    /// <summary>
+    /// Thread-safe LRU cache over a 2D grid of PNG terrain pages (<c>heights.pages</c> or <c>ground_map_pages</c>).
+    /// Worker threads sample concurrently via lock-free dictionary lookups; only page misses take the load lock.
+    /// </summary>
+    private sealed class PagedTerrainGrid<T>
+    {
+        private readonly ModuleSource _source;
+        private readonly string _pattern;
+        private readonly int _tileSize;
+        private readonly int _gridX;
+        private readonly int _gridY;
+        private readonly int _apron;
+        private readonly int _maxPages;
+        private readonly Func<PngRgba, T[]> _decode;
+        private readonly ConcurrentDictionary<(int Px, int Py), PageEntry> _pages = new();
+        private readonly Lock _loadLock = new();
+        private long _clock;
+        private int _totalLoads;
+
+        public PagedTerrainGrid(
+            ModuleSource source,
+            string pattern,
+            int tileSize,
+            int gridX,
+            int gridY,
+            int apron,
+            int maxPages,
+            Func<PngRgba, T[]> decode)
+        {
+            _source = source;
+            _pattern = pattern;
+            _tileSize = tileSize;
+            _gridX = gridX;
+            _gridY = gridY;
+            _apron = apron;
+            _maxPages = Math.Max(1, maxPages);
+            _decode = decode;
+        }
+
+        public int TotalWidth => _gridX * _tileSize;
+
+        public int TotalHeight => _gridY * _tileSize;
+
+        public int LoadedPageCount => _pages.Count;
+
+        public int TotalLoads => Volatile.Read(ref _totalLoads);
+
+        public T Sample(int x, int z)
+        {
+            int px = Math.Clamp(x / _tileSize, 0, _gridX - 1);
+            int py = Math.Clamp(z / _tileSize, 0, _gridY - 1);
+            PageEntry page = GetPage(px, py);
+            int lx = Math.Clamp((x - (px * _tileSize)) + page.OffsetX, 0, page.Width - 1);
+            int lz = Math.Clamp((z - (py * _tileSize)) + page.OffsetY, 0, page.Height - 1);
+            return page.Data[(lz * page.Width) + lx];
+        }
+
+        private PageEntry GetPage(int px, int py)
+        {
+            (int Px, int Py) key = (px, py);
+            if (_pages.TryGetValue(key, out PageEntry? existing))
+            {
+                long tick = Volatile.Read(ref _clock);
+                if (Volatile.Read(ref existing.LastUse) != tick)
+                {
+                    Volatile.Write(ref existing.LastUse, Interlocked.Increment(ref _clock));
+                }
+
+                return existing;
+            }
+
+            lock (_loadLock)
+            {
+                if (_pages.TryGetValue(key, out existing))
+                {
+                    Volatile.Write(ref existing.LastUse, Interlocked.Increment(ref _clock));
+                    return existing;
+                }
+
+                string rel = _pattern
+                    .Replace("{x}", px.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+                    .Replace("{y}", py.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+                byte[] bytes = _source.Read(rel);
+                PngRgba png = PngRgba.Decode(bytes);
+                T[] data = _decode(png);
+                int offsetX = _apron > 0 && png.Width >= _tileSize + (2 * _apron) ? _apron : 0;
+                int offsetY = _apron > 0 && png.Height >= _tileSize + (2 * _apron) ? _apron : 0;
+                PageEntry created = new(data, png.Width, png.Height, offsetX, offsetY, Interlocked.Increment(ref _clock));
+                _pages[key] = created;
+                Interlocked.Increment(ref _totalLoads);
+
+                while (_pages.Count > _maxPages)
+                {
+                    (int Px, int Py) oldestKey = default;
+                    long oldestUse = long.MaxValue;
+                    bool found = false;
+                    foreach (KeyValuePair<(int Px, int Py), PageEntry> pair in _pages)
+                    {
+                        if (pair.Key == key)
+                        {
+                            continue;
+                        }
+
+                        long use = Volatile.Read(ref pair.Value.LastUse);
+                        if (!found || use < oldestUse)
+                        {
+                            oldestKey = pair.Key;
+                            oldestUse = use;
+                            found = true;
+                        }
+                    }
+
+                    if (!found)
+                    {
+                        break;
+                    }
+
+                    _pages.TryRemove(oldestKey, out _);
+                }
+
+                return created;
+            }
+        }
+
+        private sealed class PageEntry(T[] data, int width, int height, int offsetX, int offsetY, long lastUse)
+        {
+            public T[] Data { get; } = data;
+
+            public int Width { get; } = width;
+
+            public int Height { get; } = height;
+
+            public int OffsetX { get; } = offsetX;
+
+            public int OffsetY { get; } = offsetY;
+
+            public long LastUse = lastUse;
+        }
+    }
 }

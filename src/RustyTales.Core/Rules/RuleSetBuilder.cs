@@ -26,6 +26,11 @@ public sealed partial class RuleSetBuilder
         foreach (LoadedModule module in modules)
         {
             _manifests[module.Manifest.Id] = module.Manifest;
+            if (module.Manifest.Source is DirectoryModuleSource)
+            {
+                _rules.ModuleSources[module.Manifest.Id] = module.Manifest.Source;
+            }
+
             HashSet<string> visible = [module.Manifest.Id];
             visible.UnionWith(module.Requires.Select(requirement => requirement.Id));
             _rules.VisibleModules[module.Manifest.Id] = visible;
@@ -62,6 +67,16 @@ public sealed partial class RuleSetBuilder
             foreach (((Definition Area, string Path) key, Domains.PlaceMeshBinary bin) in seedAssetsFrom.PlaceMeshes)
             {
                 builder._rules.PlaceMeshes[key] = bin;
+            }
+
+            foreach ((Definition areaKey, Domains.SectorManifest manifest) in seedAssetsFrom.SectorManifests)
+            {
+                builder._rules.SectorManifests[areaKey] = manifest;
+            }
+
+            foreach ((string modId, ModuleSource modSource) in seedAssetsFrom.ModuleSources)
+            {
+                builder._rules.ModuleSources[modId] = modSource;
             }
 
             foreach (((Definition Owner, string Path) key, List<IReadOnlyList<string>> layers) in seedAssetsFrom.TilemapLayerFiles)

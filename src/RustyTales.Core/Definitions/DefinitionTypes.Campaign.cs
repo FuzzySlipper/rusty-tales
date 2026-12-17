@@ -506,6 +506,15 @@ public static partial class DefinitionTypes
         new("cells", new ListKind(new TextKind()), false, "A row of characters for each row of the map, one for each cell: a profile's character, or '.' for a plain cell. Without it every cell is plain."),
     ]);
 
+    internal static readonly ObjectKind TerrainPageGridFieldKind = new(
+    [
+        new("tile_size", new IntegerKind(), true, "Logical sample width and height of each page tile in pixels (for example 512)."),
+        new("grid", new ListKind(new IntegerKind(), 2), true, "Page grid dimensions [pages_x, pages_y] across west-to-east and north-to-south (for example [8, 8])."),
+        new("pattern", new TextKind(), true, "Module-relative PNG path template containing {x} and {y} placeholders (for example \"terrain/heights/h_{x}_{y}.png\")."),
+        new("apron", new IntegerKind(), false, "Optional overlapping border pixel count on each page (>= 0; defaults to 0). Supports tile_size x tile_size (apron 0), (tile_size + apron) trailing-overlap, or (tile_size + 2 * apron) symmetric-apron PNG tiles."),
+        new("cache_pages", new IntegerKind(), false, "Optional maximum number of decoded pages kept in the thread-safe LRU cache (default 64)."),
+    ]);
+
     internal static readonly ObjectKind AreaTerrainFieldKind = new(
     [
         new("surfaces", new ReferenceKind("surface_set"), true, "The surface set the grounds are textured from."),
@@ -514,7 +523,8 @@ public static partial class DefinitionTypes
         new("eye_height", new NumberKind(), false, "The first-person eye above the ground, in metres. Defaults to 1.6."),
         new("heights", new ObjectKind(
         [
-            new("image", new ReferenceKind("asset", "map"), true, "The height map: an image stretched over the whole map, its first column on the map's west edge and its last on the east, its rows north to south. A pixel's level is its red channel, with green as finer steps of 1/256, so a grey image's level is its value / 255."),
+            new("image", new ReferenceKind("asset", "map"), false, "Single-image height map stretched over the whole map, its first column on the west edge and last on the east, rows north to south. A pixel's level is its red channel, with green as finer steps of 1/256. Give either image or pages."),
+            new("pages", TerrainPageGridFieldKind, false, "Paged height map tile grid decoded on demand with an LRU cache (alternative to image for continent-scale terrains). Give either image or pages."),
             new("low", new NumberKind(), false, "The height in metres of level 0 (black). Defaults to 0."),
             new("high", new NumberKind(), true, "The height in metres of level 1 (white)."),
         ]), true, "The ground's height over the map."),
@@ -522,12 +532,13 @@ public static partial class DefinitionTypes
         [
             new("id", new TextKind(), true, "The ground's name, which vegetation names to grow on it."),
             new("surface", new TextKind(), true, "The surface of the surface set it is drawn with."),
-            new("key", new TextKind(), false, "#rgb or #rrggbb marking it on the ground map; each pixel is the ground whose key is nearest its colour. Needed with a ground_map."),
+            new("key", new TextKind(), false, "#rgb or #rrggbb marking it on the ground map; each pixel is the ground whose key is nearest its colour. Needed with a ground_map or ground_map_pages."),
             new("projection", new EnumKind(["planar", "triplanar"]), false, "Optional UV projection override: \"planar\" (default) or \"triplanar\" for steep cliff faces without vertical UV streaking."),
             new("triplanar_sharpness", new NumberKind(), false, "Optional triplanar blend exponent (>= 1; defaults to 4 when projection is \"triplanar\")."),
             new("bump_strength", new NumberKind(), false, "Optional normal/bump modulation strength (>= 0; defaults to 1)."),
-        ])), true, "The grounds covering the terrain, at most 32. Without a ground_map the first covers it all."),
+        ])), true, "The grounds covering the terrain, at most 32. Without a ground_map or ground_map_pages the first covers it all."),
         new("ground_map", new ReferenceKind("asset", "map"), false, "Which ground lies where: an image stretched over the map as the height map is, coloured with the grounds' keys. Grounds blend where they meet."),
+        new("ground_map_pages", TerrainPageGridFieldKind, false, "Paged ground map tile grid decoded on demand with an LRU cache (alternative to ground_map for continent-scale terrains)."),
         new("sharpness", new NumberKind(), false, "How sharply grounds meet, 1 or more: 1 blends them across a whole sample, higher narrows each edge. Defaults to 4."),
         new("triplanar_slope", new NumberKind(), false, "Optional normal.y slope threshold (0..1, e.g. 0.75) enabling triplanar cliff projection across steep terrain faces without stretching planar ground textures."),
         new("blend", new EnumKind(["nearest", "bilinear"]), false, "How ground_map pixels convert into terrain layer weights: \"nearest\" (default) picks the closest pixel per sample, while \"bilinear\" samples the 4 surrounding ground_map pixels with bilinear weights for smooth, organic ground transitions on large outdoor heightfields."),
@@ -538,6 +549,7 @@ public static partial class DefinitionTypes
             new("height", new NumberKind(), true, "How tall a copy stands at scale 1, in metres; its width follows the picture."),
             new("density", new NumberKind(), false, "Copies scattered to the square metre over its grounds. Defaults to 0: only the placed copies."),
             new("grounds", new ListKind(new TextKind()), false, "The grounds it grows on. Defaults to all of them."),
+            new("exclude_grounds", new ListKind(new TextKind()), false, "Optional ground IDs this vegetation layer must never grow on, subtracted from grounds (or from all grounds when grounds is omitted) — ideal for keeping trees off roads and water."),
             new("slope_limit", new NumberKind(), false, "The steepest ground it grows on, in degrees. Defaults to 35."),
             new("scale", new ListKind(new NumberKind(), 2), false, "[smallest, largest] scale of a scattered copy. Defaults to [1, 1]."),
             new("reach", new NumberKind(), false, "Metres from the party it is drawn to, fading out over the last quarter. Defaults to 120."),
@@ -852,6 +864,7 @@ public static partial class DefinitionTypes
             new("map", new ListKind(new TextKind()), false, "The edge-wall grid as " + Campaigns.AreaMap.FormatDescription + " Optional when tilemap, continuous, place_mesh, or generate is provided."),
             new("continuous", ContinuousAreaFieldKind, false, "Optional continuous 3D spatial world settings (Engine ISpatialService collision, free-look yaw/pitch camera, held movement, slopes, gravity, falling, surfaces, and flight)."),
             new("place_mesh", Domains.PlaceMeshDomain.AreaPlaceMeshFieldKind, false, "Optional multi-part 3D place mesh (static/door/switch geometry, repeat UVs, alpha cutout/emissive materials, placed objects over terrain heightfields, stationary lights, and 3D trigger volumes)."),
+            new("sectors", new TextKind(), false, "Optional module-relative spatial streaming manifest path (for example \"sectors/manifest.json\") for ring-based streaming of place meshes, cell prefabs, and proximity-pooled actor figures."),
             new("interactables", Domains.WorldInteractionDomain.AreaInteractablesFieldKind, false, "Optional 3D world-space interactables (fixtures, surfaces, 3D doors, locked/trapped containers, perception-gated secrets, and world NPCs) targeted by the 3D reticle."),
             new("automap", Domains.AutomapDomain.AreaAutomapFieldKind, false, "Optional continuous/3D automap raster grid, landmarks, sight radius, and live detection rules."),
             new("wrap", new BooleanKind(), false, "If true, stepping across a passable outer border edge wraps toroidally to the opposite edge of the map."),

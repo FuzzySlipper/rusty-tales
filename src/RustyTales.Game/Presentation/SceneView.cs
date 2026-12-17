@@ -218,6 +218,37 @@ internal sealed class SceneView : IDisposable
 
     internal TacticalFigures Tactical => _tactical;
 
+    /// <summary>Live spatial streaming and GPU pooling counters for the active area (used by debug telemetry and checks).</summary>
+    internal SceneStreamingStats StreamingStats
+    {
+        get
+        {
+            PlaceMeshOverlay? overlay = _areaRenderer switch
+            {
+                PlaceMeshAreaRenderer pm => pm.Overlay,
+                TerrainAreaRenderer tr => tr.PlaceMesh,
+                _ => null,
+            };
+            AreaTerrain? terrain = _areaRenderer switch
+            {
+                TerrainAreaRenderer tr => tr.Terrain,
+                PlaceMeshAreaRenderer pm => pm.Terrain?.Terrain,
+                _ => null,
+            };
+            return new SceneStreamingStats(
+                ResidentPlaceMeshSectors: overlay?.ResidentSectorCount ?? 0,
+                TotalPlaceMeshSectors: overlay?.TotalSectorCount ?? 0,
+                DrawnPlaceMeshParts: overlay?.DrawnPartCount ?? 0,
+                VisiblePlaceMeshParts: overlay?.VisiblePartCount ?? 0,
+                ResidentPrefabSectors: _prefabs.ResidentSectorCount,
+                ActivePrefabInstances: _prefabs.ActiveInstanceCount,
+                ActiveActorFigures: _actors.Count,
+                ActiveTacticalFigures: _tactical.ActiveFigureCount,
+                LoadedTerrainHeightPages: terrain?.LoadedHeightPageCount ?? 0,
+                LoadedTerrainGroundPages: terrain?.LoadedGroundPageCount ?? 0);
+        }
+    }
+
     internal FormationViewFigures FormationView => _formationView;
 
     internal PrefabRenderer Prefabs => _prefabs;
@@ -378,10 +409,13 @@ internal sealed class SceneView : IDisposable
                 AreaLayout layout = ShowArea(areaScene, scene);
                 _overheadLayout = isOverhead ? layout : null;
                 ShowProps(rules, session.Set, runner, state.Area, scene, dark, lighting, isOverhead);
-                _prefabs.Sync(rules, session.Set, runner, state.Area, dark, lighting, isClassicOverhead, facts, isClassicOverhead && isTilemap ? null : Floor);
+                (float focusX, float focusY) = ContinuousWorldDomain.ActivePose(state) is WorldPose focusPose
+                    ? ((float)focusPose.Point.X, (float)focusPose.Point.Y)
+                    : (state.X + 0.5f, state.Y + 0.5f);
+                _prefabs.Sync(rules, session.Set, runner, state.Area, dark, lighting, isClassicOverhead, facts, isClassicOverhead && isTilemap ? null : Floor, (focusX, focusY));
                 ShowPlates(runner, state.Area, facts, dark, isClassicOverhead, lighting);
                 ShowFloorItems(rules, session.Set, runner, state.Area, facts, dark, isClassicOverhead, isOverhead, lighting);
-                ShowActors(rules, session.Set, runner, state, scene, dark, lighting);
+                ShowActors(rules, session.Set, runner, state, scene, dark, lighting, focusX, focusY);
 
                 // The party's own timed move (a real-time area's step, turn or push) carries the camera over its length.
                 float facingRadians = (int)state.Facing * MathF.PI / 2f;
@@ -1474,6 +1508,12 @@ internal sealed class SceneView : IDisposable
             return;
         }
 
+        // Large / sectored worlds defer GPU figure instantiation to ShowActors' proximity ring.
+        if (FigureStreamingRing.Resolve(rules, area, actors.GetArrayLength()).Enabled)
+        {
+            return;
+        }
+
         int index = 0;
         foreach (JsonElement actor in actors.EnumerateArray())
         {
@@ -1535,19 +1575,51 @@ internal sealed class SceneView : IDisposable
         return (MathF.Cos(angle) * 0.27f, MathF.Sin(angle) * 0.27f, 0.52f);
     }
 
-    private void ShowActors(RuleSet rules, ModuleSet set, CampaignRunner runner, CampaignState state, SceneFacts facts, bool dark, AreaLighting lighting)
+    private void ShowActors(RuleSet rules, ModuleSet set, CampaignRunner runner, CampaignState state, SceneFacts facts, bool dark, AreaLighting lighting, float focusX, float focusY)
     {
         Definition area = state.Area;
         Dictionary<string, ActiveActor> active = runner.Actors.InArea(area)
             .ToDictionary(actor => actor.Id, StringComparer.Ordinal);
         bool overheadArea = _isClassicOverhead;
+        FigureStreamingRing ring = FigureStreamingRing.Resolve(rules, area, active.Count);
+
+        if (ring.Enabled)
+        {
+            for (int i = _actors.Count - 1; i >= 0; i--)
+            {
+                ActorVisual existing = _actors[i];
+                if (!active.TryGetValue(existing.Id, out ActiveActor? live)
+                    || ring.ExceedsEvict(live.X + 0.5f, live.Y + 0.5f, focusX, focusY))
+                {
+                    existing.Figure.Retire(_retired);
+                    _actors.RemoveAt(i);
+                }
+            }
+        }
+
+        HashSet<string> residentIds = new(_actors.Count, StringComparer.Ordinal);
+        for (int i = 0; i < _actors.Count; i++)
+        {
+            residentIds.Add(_actors[i].Id);
+        }
+
         foreach (ActiveActor dynActor in active.Values)
         {
-            if (!_actors.Any(existing => existing.Id == dynActor.Id)
-                && AreaFigure(rules, set, dynActor.Sprite, overheadArea) is IFigure dynFigure)
+            if (residentIds.Contains(dynActor.Id))
+            {
+                continue;
+            }
+
+            if (ring.Enabled && !ring.WithinActive(dynActor.X + 0.5f, dynActor.Y + 0.5f, focusX, focusY))
+            {
+                continue;
+            }
+
+            if (AreaFigure(rules, set, dynActor.Sprite, overheadArea) is IFigure dynFigure)
             {
                 dynFigure.Play("idle");
                 _actors.Add(new ActorVisual(dynActor.Id, dynActor.Sprite, dynFigure, overheadArea));
+                residentIds.Add(dynActor.Id);
             }
         }
 
@@ -2010,3 +2082,15 @@ internal sealed class SceneView : IDisposable
     /// <summary>An area actor: the figure it shows now, and the asset it was made from (an actor can change look).</summary>
     private sealed record ActorVisual(string Id, Definition Sprite, IFigure Figure, bool Overhead);
 }
+
+internal readonly record struct SceneStreamingStats(
+    int ResidentPlaceMeshSectors,
+    int TotalPlaceMeshSectors,
+    int DrawnPlaceMeshParts,
+    int VisiblePlaceMeshParts,
+    int ResidentPrefabSectors,
+    int ActivePrefabInstances,
+    int ActiveActorFigures,
+    int ActiveTacticalFigures,
+    int LoadedTerrainHeightPages,
+    int LoadedTerrainGroundPages);

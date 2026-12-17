@@ -32,6 +32,11 @@ public sealed class PrefabRenderer : IDisposable
     private readonly Dictionary<int, LivePrefab> _live = [];
     private readonly List<IDisposable> _retired = [];
     private readonly HashSet<ulong> _activeDecals = [];
+    private readonly HashSet<(int Sx, int Sy)> _residentSectors = [];
+    private readonly Dictionary<(int Sx, int Sy), List<int>> _inlineBuckets = [];
+    private readonly Dictionary<(int Sx, int Sy), IReadOnlyList<SectorCellPrefab>> _sectorCellCache = [];
+    private bool _inlineBucketsBuilt;
+    private bool _hasInlinePrefabs;
     private string? _areaKey;
     private double _elapsedSeconds;
     private ulong _nextObjectOffset;
@@ -70,6 +75,8 @@ public sealed class PrefabRenderer : IDisposable
 
     public int ActiveInstanceCount => _live.Count;
 
+    public int ResidentSectorCount => _residentSectors.Count;
+
     public string? ActiveStateForCell(int cellIndex) =>
         _live.TryGetValue(cellIndex, out LivePrefab? p) ? p.StateId : null;
 
@@ -87,7 +94,8 @@ public sealed class PrefabRenderer : IDisposable
         AreaLighting lighting,
         bool overhead,
         List<AppearanceFact> facts,
-        Func<int, int, float>? floor = null)
+        Func<int, int, float>? floor = null,
+        (float X, float Y)? focus = null)
     {
         _floor = floor;
         string areaId = area.QualifiedId;
@@ -95,6 +103,13 @@ public sealed class PrefabRenderer : IDisposable
         {
             Clear();
             _areaKey = areaId;
+        }
+
+        SectorManifest? manifest = PlaceMeshSectors.ManifestOf(rules, area);
+        if (manifest is not null && focus is (float fx, float fy))
+        {
+            SyncSectored(rules, set, runner, area, manifest, fx, fy, dark, lighting, overhead, facts);
+            return;
         }
 
         if (!area.Json.TryGetProperty("cells", out JsonElement cells))
@@ -113,24 +128,181 @@ public sealed class PrefabRenderer : IDisposable
             }
 
             present.Add(cellIndex);
-            bool visible = !dark && resolved.Visible && runner.Lighting.IsCellVisible(resolved.X, resolved.Y, lighting);
-            string sig = $"{resolved.Prefab.QualifiedId}|{resolved.StateId}|{resolved.Sprite?.QualifiedId}|{resolved.MeshFile}|{resolved.Animation}|{resolved.TintHex}|{resolved.Scale:F3}|{resolved.OffsetX:F3},{resolved.OffsetY:F3},{resolved.OffsetZ:F3}|{resolved.Facing}|{overhead}";
-
-            if (!_live.TryGetValue(cellIndex, out LivePrefab? current) || current.Signature != sig)
-            {
-                if (current is not null)
-                {
-                    current.Retire(_engine, _retired, _activeDecals);
-                    _live.Remove(cellIndex);
-                }
-
-                current = BuildInstance(rules, set, resolved, overhead, sig);
-                _live[cellIndex] = current;
-            }
-
-            current.UpdateAndEmit(_engine, visible, _elapsedSeconds, facts, _activeDecals);
+            SyncOne(rules, set, runner, resolved, cellIndex, dark, lighting, overhead, facts);
         }
 
+        EvictMissing(present);
+    }
+
+    private void SyncSectored(
+        RuleSet rules,
+        ModuleSet set,
+        CampaignRunner runner,
+        Definition area,
+        SectorManifest manifest,
+        float focusX,
+        float focusY,
+        bool dark,
+        AreaLighting lighting,
+        bool overhead,
+        List<AppearanceFact> facts)
+    {
+        if (!_inlineBucketsBuilt)
+        {
+            _inlineBucketsBuilt = true;
+            _hasInlinePrefabs = false;
+            if (area.Json.TryGetProperty("cells", out JsonElement cells))
+            {
+                int count = cells.GetArrayLength();
+                for (int i = 0; i < count; i++)
+                {
+                    JsonElement cell = cells[i];
+                    if (!cell.TryGetProperty("prefab", out _) || !cell.TryGetProperty("at", out JsonElement atEl) || atEl.GetArrayLength() < 2)
+                    {
+                        continue;
+                    }
+
+                    _hasInlinePrefabs = true;
+                    (int sx, int sy) = manifest.SectorOf(atEl[0].GetInt32() + 0.5, atEl[1].GetInt32() + 0.5);
+                    if (!_inlineBuckets.TryGetValue((sx, sy), out List<int>? bucket))
+                    {
+                        bucket = [];
+                        _inlineBuckets[(sx, sy)] = bucket;
+                    }
+
+                    bucket.Add(i);
+                }
+            }
+        }
+
+        (int focusSx, int focusSy) = manifest.SectorOf(focusX, focusY);
+
+        // Evict sectors outside hysteresis radius.
+        List<(int Sx, int Sy)> toEvict = [];
+        foreach ((int sx, int sy) in _residentSectors)
+        {
+            if (SectorManifest.RingDistance(sx, sy, focusSx, focusSy) > manifest.HysteresisRadius)
+            {
+                toEvict.Add((sx, sy));
+            }
+        }
+
+        foreach ((int sx, int sy) key in toEvict)
+        {
+            _residentSectors.Remove(key);
+            _sectorCellCache.Remove(key);
+        }
+
+        // Admit sectors inside active radius.
+        for (int dy = -manifest.ActiveRadius; dy <= manifest.ActiveRadius; dy++)
+        {
+            for (int dx = -manifest.ActiveRadius; dx <= manifest.ActiveRadius; dx++)
+            {
+                (int Sx, int Sy) key = (focusSx + dx, focusSy + dy);
+                if (_hasInlinePrefabs)
+                {
+                    if (_inlineBuckets.ContainsKey(key))
+                    {
+                        _residentSectors.Add(key);
+                    }
+                }
+                else if (manifest.Find(key.Sx, key.Sy) is SectorEntry entry && !string.IsNullOrWhiteSpace(entry.Cells))
+                {
+                    _residentSectors.Add(key);
+                }
+            }
+        }
+
+        HashSet<int> present = [];
+        if (_hasInlinePrefabs)
+        {
+            foreach ((int sx, int sy) key in _residentSectors)
+            {
+                if (!_inlineBuckets.TryGetValue(key, out List<int>? indices))
+                {
+                    continue;
+                }
+
+                foreach (int cellIndex in indices)
+                {
+                    ResolvedCellPrefab? resolved = runner.Prefabs.ResolveCellPrefab(area, cellIndex);
+                    if (resolved is null)
+                    {
+                        continue;
+                    }
+
+                    present.Add(cellIndex);
+                    SyncOne(rules, set, runner, resolved, cellIndex, dark, lighting, overhead, facts);
+                }
+            }
+        }
+        else
+        {
+            ModuleSource? loadTimeSource = set.LoadOrder.FirstOrDefault(m => m.Manifest.Id == area.Module)?.Manifest.Source
+                ?? (rules.ModuleRules.ModuleSources.TryGetValue(area.Module, out ModuleSource? fallbackSrc) ? fallbackSrc : null);
+            ModuleSource? source = ReaderModuleSource.Wrap(_library, loadTimeSource);
+            if (source is not null)
+            {
+                foreach ((int sx, int sy) key in _residentSectors)
+                {
+                    if (!_sectorCellCache.TryGetValue(key, out IReadOnlyList<SectorCellPrefab>? sectorCells))
+                    {
+                        SectorEntry? entry = manifest.Find(key.sx, key.sy);
+                        sectorCells = entry is not null ? PlaceMeshSectors.ReadSectorCells(source, entry) : [];
+                        _sectorCellCache[key] = sectorCells;
+                    }
+
+                    int sectorBase = ((key.sy & 0x3FF) << 20) | ((key.sx & 0x3FF) << 10);
+                    for (int i = 0; i < sectorCells.Count; i++)
+                    {
+                        int syntheticKey = sectorBase | (i & 0x3FF);
+                        ResolvedCellPrefab? resolved = runner.Prefabs.ResolveSectorPrefab(area, sectorCells[i], syntheticKey);
+                        if (resolved is null)
+                        {
+                            continue;
+                        }
+
+                        present.Add(syntheticKey);
+                        SyncOne(rules, set, runner, resolved, syntheticKey, dark, lighting, overhead, facts);
+                    }
+                }
+            }
+        }
+
+        EvictMissing(present);
+    }
+
+    private void SyncOne(
+        RuleSet rules,
+        ModuleSet set,
+        CampaignRunner runner,
+        ResolvedCellPrefab resolved,
+        int instanceKey,
+        bool dark,
+        AreaLighting lighting,
+        bool overhead,
+        List<AppearanceFact> facts)
+    {
+        bool visible = !dark && resolved.Visible && runner.Lighting.IsCellVisible(resolved.X, resolved.Y, lighting);
+        string sig = $"{resolved.Prefab.QualifiedId}|{resolved.StateId}|{resolved.Sprite?.QualifiedId}|{resolved.MeshFile}|{resolved.Animation}|{resolved.TintHex}|{resolved.Scale:F3}|{resolved.OffsetX:F3},{resolved.OffsetY:F3},{resolved.OffsetZ:F3}|{resolved.Facing}|{overhead}";
+
+        if (!_live.TryGetValue(instanceKey, out LivePrefab? current) || current.Signature != sig)
+        {
+            if (current is not null)
+            {
+                current.Retire(_engine, _retired, _activeDecals);
+                _live.Remove(instanceKey);
+            }
+
+            current = BuildInstance(rules, set, resolved, overhead, sig);
+            _live[instanceKey] = current;
+        }
+
+        current.UpdateAndEmit(_engine, visible, _elapsedSeconds, facts, _activeDecals);
+    }
+
+    private void EvictMissing(HashSet<int> present)
+    {
         List<int> removedCells = _live.Keys.Where(k => !present.Contains(k)).ToList();
         foreach (int k in removedCells)
         {
@@ -161,6 +333,11 @@ public sealed class PrefabRenderer : IDisposable
         }
 
         _live.Clear();
+        _residentSectors.Clear();
+        _inlineBuckets.Clear();
+        _sectorCellCache.Clear();
+        _inlineBucketsBuilt = false;
+        _hasInlinePrefabs = false;
         _areaKey = null;
     }
 

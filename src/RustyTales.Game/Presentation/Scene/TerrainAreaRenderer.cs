@@ -55,6 +55,8 @@ public sealed class TerrainAreaRenderer : IAreaRenderer
 
     public PlaceMeshOverlay? PlaceMesh => _placeMesh;
 
+    public AreaTerrain? Terrain => _terrain;
+
     public string Kind => TerrainDomain.Kind;
 
     public AreaLayout Show(AreaScene scene, SceneFacts facts)
@@ -126,7 +128,11 @@ public sealed class TerrainAreaRenderer : IAreaRenderer
     private void Open(GameAreaContext ctx)
     {
         Definition area = ctx.Area;
-        AreaTerrain terrain = AreaTerrain.Of(ctx.Rules, ctx.Runner, area);
+        RustyTales.Kernel.Modules.ModuleSource? loadTimeSource = ctx.Set.LoadOrder
+            .FirstOrDefault(m => string.Equals(m.Manifest.Id, area.Module, StringComparison.Ordinal))
+            ?.Manifest.Source;
+        RustyTales.Kernel.Modules.ModuleSource? moduleSource = ReaderModuleSource.Wrap(_art.Library, loadTimeSource);
+        AreaTerrain terrain = AreaTerrain.Of(ctx.Rules, ctx.Runner, area, moduleSource);
         _terrain = terrain;
         Definition surfaceSet = ctx.Rules.Reference(area, "$.terrain.surfaces");
 

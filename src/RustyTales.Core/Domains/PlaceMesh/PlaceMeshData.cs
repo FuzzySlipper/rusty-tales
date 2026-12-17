@@ -244,6 +244,46 @@ public sealed class CompiledPlaceMesh
         return Math.Clamp(fallback, 0, Math.Max(0, Materials.Count - 1));
     }
 
+    /// <summary>Converts a binary <see cref="PlaceMeshBinary"/> into drawable/collidable parts bound to this mesh's materials, doors, and switches.</summary>
+    public IReadOnlyList<CompiledPlaceMeshPart> BuildBinaryParts(
+        PlaceMeshBinary bin,
+        string prefix,
+        Matrix4x4 xform,
+        bool talesAxes,
+        Dictionary<int, PlaceBinaryCutawayDef> cutawaysByPartIndex,
+        ref ulong nextPartId)
+    {
+        Dictionary<string, int> materialById = new(StringComparer.Ordinal);
+        foreach (PlaceMeshMaterialDef m in Materials)
+        {
+            materialById[m.Id] = m.Index;
+        }
+
+        Dictionary<string, PlaceDoorDef> doors = new(Doors, StringComparer.Ordinal);
+        Dictionary<int, PlaceDoorDef> doorByIndex = [];
+        foreach (PlaceDoorDef d in Doors.Values)
+        {
+            if (d.PartIndex is int pi)
+            {
+                doorByIndex[pi] = d;
+            }
+        }
+
+        Dictionary<string, PlaceSwitchDef> switches = new(Switches, StringComparer.Ordinal);
+        Dictionary<int, PlaceSwitchDef> switchByIndex = [];
+        foreach (PlaceSwitchDef s in Switches.Values)
+        {
+            if (s.PartIndex is int pi)
+            {
+                switchByIndex[pi] = s;
+            }
+        }
+
+        List<CompiledPlaceMeshPart> output = new(bin.Parts.Count);
+        AppendBinaryMesh(bin, prefix, xform, talesAxes, materialById, doors, doorByIndex, switches, switchByIndex, cutawaysByPartIndex, output, ref nextPartId);
+        return output;
+    }
+
     public static bool HasPlaceMesh(Definition? area) =>
         area is not null && area.Json.TryGetProperty("place_mesh", out _);
 
@@ -1305,7 +1345,13 @@ public sealed class CompiledPlaceMesh
     /// <c>PRMESH02</c> binary document along with the door, switch, and cutaway <c>part_index</c>
     /// bindings needed by <c>place_mesh</c> JSON.
     /// </summary>
-    public PackedPlaceMeshBinary PackToBinary()
+    public PackedPlaceMeshBinary PackToBinary() => PackSubsetToBinary(Parts);
+
+    /// <summary>
+    /// Packs a subset of compiled parts (for example one spatial streaming sector) into a
+    /// compact <c>PRMESH02</c> binary document with local 0-based <c>part_index</c> cutaway bindings.
+    /// </summary>
+    public PackedPlaceMeshBinary PackSubsetToBinary(IReadOnlyList<CompiledPlaceMeshPart> subset)
     {
         List<Vector3> positions = [];
         List<Vector3> normals = [];
@@ -1377,7 +1423,7 @@ public sealed class CompiledPlaceMesh
             return assigned;
         }
 
-        foreach (CompiledPlaceMeshPart part in Parts)
+        foreach (CompiledPlaceMeshPart part in subset)
         {
             if (part.Positions.Length == 0 || part.Indices.Length == 0)
             {

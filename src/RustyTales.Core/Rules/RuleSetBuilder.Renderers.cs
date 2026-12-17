@@ -14,6 +14,7 @@ public sealed partial class RuleSetBuilder
         {
             CheckAreaRenderer(area);
             CheckPlaceMeshFiles(area);
+            CheckTerrainPageFiles(area);
         }
 
         foreach (Definition kit in _rules.OfType(Domains.MeshKitDomain.KitType))
@@ -524,12 +525,22 @@ public sealed partial class RuleSetBuilder
 
     private void CheckPlaceMeshFiles(Definition area)
     {
-        if (!_readFiles || !area.Json.TryGetProperty("place_mesh", out JsonElement pm))
+        if (!_readFiles)
         {
             return;
         }
 
         ModuleSource source = _manifests[area.Module].Source;
+        if (Domains.PlaceMeshSectors.ManifestPathOf(area, out string manifestJsonPath) is string manifestFile)
+        {
+            LoadSectorManifest(area, source, manifestJsonPath, manifestFile);
+        }
+
+        if (!area.Json.TryGetProperty("place_mesh", out JsonElement pm))
+        {
+            return;
+        }
+
         if (pm.TryGetProperty("mesh", out JsonElement rootMesh) && rootMesh.ValueKind == JsonValueKind.String)
         {
             LoadPlaceMeshBinary(area, source, "$.place_mesh.mesh", rootMesh.GetString()!);
@@ -546,6 +557,191 @@ public sealed partial class RuleSetBuilder
                 }
 
                 idx++;
+            }
+        }
+    }
+
+    private void LoadSectorManifest(Definition area, ModuleSource source, string path, string file)
+    {
+        if (file.Split('/').Any(part => part is "" or "." or "..") || file.Contains('\\', StringComparison.Ordinal) || file.Contains(':', StringComparison.Ordinal))
+        {
+            Error(area, "area.sectors", path, $"'{file}' must be a relative path inside the module, with forward slashes.");
+            return;
+        }
+
+        if (InSource(file))
+        {
+            Error(area, "area.sectors", path, SourceProblem(file));
+            return;
+        }
+
+        if (source.Excludes(file))
+        {
+            Error(area, "area.sectors", path, ExcludedProblem(file));
+            return;
+        }
+
+        if (!source.Contains(file))
+        {
+            Error(area, "area.sectors", path, $"There is no sector manifest file '{file}' in module '{area.Module}' ({source.PathOf(file)}).");
+            return;
+        }
+
+        byte[] bytes;
+        try
+        {
+            bytes = source.Read(file);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Error(area, "area.sectors", path, $"Can't read '{file}': {exception.Message}");
+            return;
+        }
+
+        Domains.SectorManifest? manifest = Domains.PlaceMeshSectors.ReadManifest(bytes, file, out string? manifestError);
+        if (manifest is null)
+        {
+            Error(area, "area.sectors", path, manifestError ?? $"Invalid sector manifest '{file}'.");
+            return;
+        }
+
+        // Apply optional area.place_mesh overrides when present.
+        int? sectorSizeOverride = null;
+        int? activeRadiusOverride = null;
+        int? hysteresisOverride = null;
+        if (area.Json.TryGetProperty("place_mesh", out JsonElement pm) && pm.ValueKind == JsonValueKind.Object)
+        {
+            if (pm.TryGetProperty("sector_size", out JsonElement ssEl) && ssEl.ValueKind == JsonValueKind.Number)
+            {
+                sectorSizeOverride = ssEl.GetInt32();
+                if (sectorSizeOverride <= 0)
+                {
+                    Error(area, "area.sectors", "$.place_mesh.sector_size", "sector_size must be > 0.");
+                }
+            }
+
+            if (pm.TryGetProperty("active_radius", out JsonElement arEl) && arEl.ValueKind == JsonValueKind.Number)
+            {
+                activeRadiusOverride = arEl.GetInt32();
+                if (activeRadiusOverride < 0)
+                {
+                    Error(area, "area.sectors", "$.place_mesh.active_radius", "active_radius must be >= 0.");
+                }
+            }
+
+            if (pm.TryGetProperty("hysteresis_radius", out JsonElement hrEl) && hrEl.ValueKind == JsonValueKind.Number)
+            {
+                hysteresisOverride = hrEl.GetInt32();
+                int minHyst = (activeRadiusOverride ?? manifest.ActiveRadius) + 1;
+                if (hysteresisOverride < minHyst)
+                {
+                    Error(area, "area.sectors", "$.place_mesh.hysteresis_radius", $"hysteresis_radius must be at least active_radius + 1 ({minHyst}).");
+                }
+            }
+        }
+
+        // Verify referenced sector payload files exist in the module (without decoding binary meshes eagerly).
+        foreach (Domains.SectorEntry entry in manifest.Sectors)
+        {
+            foreach (string? rel in new[] { entry.PrMesh, entry.Cutaways, entry.Cells })
+            {
+                if (string.IsNullOrWhiteSpace(rel))
+                {
+                    continue;
+                }
+
+                if (rel.Split('/').Any(part => part is "" or "." or "..") || rel.Contains('\\', StringComparison.Ordinal) || rel.Contains(':', StringComparison.Ordinal))
+                {
+                    Error(area, "area.sectors", path, $"Sector ({entry.Sx},{entry.Sy}) references invalid relative path '{rel}'.");
+                    return;
+                }
+
+                if (!source.Contains(rel))
+                {
+                    Error(area, "area.sectors", path, $"Sector ({entry.Sx},{entry.Sy}) references missing file '{rel}' in module '{area.Module}'.");
+                    return;
+                }
+            }
+        }
+
+        _rules.SectorManifests[area] = manifest.WithOverrides(sectorSizeOverride, activeRadiusOverride, hysteresisOverride);
+    }
+
+    private void CheckTerrainPageFiles(Definition area)
+    {
+        if (!_readFiles)
+        {
+            return;
+        }
+
+        if (!area.Json.TryGetProperty("terrain", out JsonElement terrain) || terrain.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        ModuleSource source = _manifests[area.Module].Source;
+
+        if (terrain.TryGetProperty("heights", out JsonElement heights)
+            && heights.ValueKind == JsonValueKind.Object
+            && heights.TryGetProperty("pages", out JsonElement heightPages)
+            && heightPages.ValueKind == JsonValueKind.Object)
+        {
+            CheckTerrainPageGridFiles(area, source, "$.terrain.heights.pages", heightPages);
+        }
+
+        if (terrain.TryGetProperty("ground_map_pages", out JsonElement groundPages)
+            && groundPages.ValueKind == JsonValueKind.Object)
+        {
+            CheckTerrainPageGridFiles(area, source, "$.terrain.ground_map_pages", groundPages);
+        }
+    }
+
+    private void CheckTerrainPageGridFiles(Definition area, ModuleSource source, string path, JsonElement pages)
+    {
+        if (!pages.TryGetProperty("pattern", out JsonElement patternEl) || patternEl.ValueKind != JsonValueKind.String
+            || !pages.TryGetProperty("grid", out JsonElement gridEl) || gridEl.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        string pattern = patternEl.GetString()!;
+        int gx = gridEl[0].GetInt32();
+        int gy = gridEl[1].GetInt32();
+        if (gx <= 0 || gy <= 0 || !pattern.Contains("{x}", StringComparison.Ordinal) || !pattern.Contains("{y}", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (pattern.Split('/').Any(part => part is "" or "." or "..") || pattern.Contains('\\', StringComparison.Ordinal) || pattern.Contains(':', StringComparison.Ordinal))
+        {
+            Error(area, "area.terrain", $"{path}.pattern", $"'{pattern}' must be a relative path inside the module, with forward slashes.");
+            return;
+        }
+
+        if (InSource(pattern))
+        {
+            Error(area, "area.terrain", $"{path}.pattern", SourceProblem(pattern));
+            return;
+        }
+
+        for (int py = 0; py < gy; py++)
+        {
+            for (int px = 0; px < gx; px++)
+            {
+                string file = pattern
+                    .Replace("{x}", px.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
+                    .Replace("{y}", py.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+                if (source.Excludes(file))
+                {
+                    Error(area, "area.terrain", $"{path}.pattern", ExcludedProblem(file));
+                    return;
+                }
+
+                if (!source.Contains(file))
+                {
+                    Error(area, "area.terrain", $"{path}.pattern", $"Missing terrain page ({px}, {py}) file '{file}' in module '{area.Module}' ({source.PathOf(file)}).");
+                    return;
+                }
             }
         }
     }

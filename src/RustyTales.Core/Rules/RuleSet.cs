@@ -240,6 +240,17 @@ public sealed class RuleSet : IDefinitionLookup
     public Dictionary<(Definition Area, string Path), Domains.PlaceMeshBinary> PlaceMeshes { get; } = [];
 
     /// <summary>
+    /// Parsed spatial streaming sector manifests (<c>place_mesh.sectors_manifest</c> or <c>area.sectors</c>),
+    /// keyed by area definition so renderers and prefab/actor streamers share one parsed index without eagerly decoding sector binaries.
+    /// </summary>
+    public Dictionary<Definition, Domains.SectorManifest> SectorManifests { get; } = [];
+
+    /// <summary>
+    /// Directory-backed module sources retained for on-demand streaming of paged terrain grids and sector files when no live <c>ModuleSet</c> bundle is passed.
+    /// </summary>
+    public Dictionary<string, Kernel.Modules.ModuleSource> ModuleSources { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// Decoded file-backed tilemap layer grids (<c>tilemap.layers_file</c>) loaded alongside module files,
     /// keyed by <c>(owner, jsonPath)</c> so <see cref="With"/> preserves them without re-reading disk.
     /// </summary>

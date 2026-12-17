@@ -124,13 +124,39 @@ public sealed class TerrainDomain : ITalesDomain
         }
 
         JsonElement heights = terrain.GetProperty("heights");
+        bool hasHeightImage = heights.TryGetProperty("image", out _);
+        bool hasHeightPages = heights.TryGetProperty("pages", out JsonElement heightPages);
+        if (!hasHeightImage && !hasHeightPages)
+        {
+            problem("$.terrain.heights", "terrain.heights needs either \"image\" (single height map asset) or \"pages\" (paged tile grid).");
+        }
+        else if (hasHeightImage && hasHeightPages)
+        {
+            problem("$.terrain.heights.pages", "Give either terrain.heights.image or terrain.heights.pages, not both.");
+        }
+        else if (hasHeightPages)
+        {
+            CheckPageGrid(heightPages, "$.terrain.heights.pages", problem);
+        }
+
         if (Number(heights, "low", 0) > heights.GetProperty("high").GetDouble())
         {
             problem("$.terrain.heights.high", "high is the height of a white pixel, and low a black one's; high can't be below low.");
         }
 
         HashSet<string> surfaces = surfaceSet.Json.GetProperty("surfaces").EnumerateObject().Select(surface => surface.Name).ToHashSet(StringComparer.Ordinal);
-        bool groundMap = terrain.TryGetProperty("ground_map", out _);
+        bool hasGroundImage = terrain.TryGetProperty("ground_map", out _);
+        bool hasGroundPages = terrain.TryGetProperty("ground_map_pages", out JsonElement groundPages);
+        if (hasGroundImage && hasGroundPages)
+        {
+            problem("$.terrain.ground_map_pages", "Give either terrain.ground_map or terrain.ground_map_pages, not both.");
+        }
+        else if (hasGroundPages)
+        {
+            CheckPageGrid(groundPages, "$.terrain.ground_map_pages", problem);
+        }
+
+        bool groundMap = hasGroundImage || hasGroundPages;
         List<string> grounds = [];
         int index = 0;
         foreach (JsonElement ground in terrain.GetProperty("grounds").EnumerateArray())
@@ -168,7 +194,7 @@ public sealed class TerrainDomain : ITalesDomain
             }
             else if (groundMap)
             {
-                problem(path, "With a ground_map, every ground needs the \"key\" colour that marks it there.");
+                problem(path, "With a ground_map or ground_map_pages, every ground needs the \"key\" colour that marks it there.");
             }
 
             index++;
@@ -233,6 +259,20 @@ public sealed class TerrainDomain : ITalesDomain
             }
         }
 
+        if (growth.TryGetProperty("exclude_grounds", out JsonElement excluded))
+        {
+            int position = 0;
+            foreach (JsonElement ground in excluded.EnumerateArray())
+            {
+                if (!grounds.Contains(ground.GetString()!))
+                {
+                    problem($"{path}.exclude_grounds[{position}]", $"'{ground.GetString()}' is not one of the terrain's grounds ({string.Join(", ", grounds)}).");
+                }
+
+                position++;
+            }
+        }
+
         if (growth.TryGetProperty("scale", out JsonElement scale) && (scale[0].GetDouble() <= 0 || scale[1].GetDouble() < scale[0].GetDouble()))
         {
             problem($"{path}.scale", "scale is [smallest, largest], both above 0 and the smallest first.");
@@ -268,6 +308,36 @@ public sealed class TerrainDomain : ITalesDomain
             }
 
             copy++;
+        }
+    }
+
+    private static void CheckPageGrid(JsonElement pages, string path, Action<string, string> problem)
+    {
+        if (pages.GetProperty("tile_size").GetInt32() <= 0)
+        {
+            problem($"{path}.tile_size", "tile_size must be a positive integer (for example 512).");
+        }
+
+        JsonElement grid = pages.GetProperty("grid");
+        if (grid[0].GetInt32() <= 0 || grid[1].GetInt32() <= 0)
+        {
+            problem($"{path}.grid", "grid is [pages_x, pages_y], both above 0.");
+        }
+
+        if (pages.TryGetProperty("apron", out JsonElement apron) && apron.GetInt32() < 0)
+        {
+            problem($"{path}.apron", "apron must be 0 or more.");
+        }
+
+        if (pages.TryGetProperty("cache_pages", out JsonElement cache) && cache.GetInt32() <= 0)
+        {
+            problem($"{path}.cache_pages", "cache_pages must be above 0.");
+        }
+
+        string pattern = pages.GetProperty("pattern").GetString()!;
+        if (!pattern.Contains("{x}", StringComparison.Ordinal) || !pattern.Contains("{y}", StringComparison.Ordinal))
+        {
+            problem($"{path}.pattern", $"'{pattern}' must contain both '{{x}}' and '{{y}}' placeholders.");
         }
     }
 

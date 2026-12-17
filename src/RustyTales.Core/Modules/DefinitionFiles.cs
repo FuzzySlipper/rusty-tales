@@ -99,6 +99,7 @@ internal static class DefinitionFiles
             && parts[0] != ManifestReader.SourceDirectory
             && parts[0] != ModuleNative.Directory
             && parts[0] != ModuleScripts.Directory
+            && !string.Equals(parts[0], "sectors", StringComparison.OrdinalIgnoreCase)
             && !parts[..^1].Any(part => part.StartsWith('.') || string.Equals(part, "parahuman", StringComparison.OrdinalIgnoreCase));
     }
 }

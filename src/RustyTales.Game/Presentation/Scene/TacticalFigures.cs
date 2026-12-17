@@ -3,11 +3,13 @@ using System.Text.Json;
 using Rusty.Engine;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Facts;
+using RustyTales.Sdk;
 
 namespace RustyTales.Presentation.Scene;
 
@@ -82,6 +84,9 @@ public sealed class TacticalFigures : IDisposable
     /// <summary>The figure drawing the body <paramref name="id"/>, if it shows.</summary>
     public IFigure? FigureOf(string id) => _bodies.TryGetValue(id, out Drawn? drawn) ? drawn.Figure : null;
 
+    /// <summary>How many tactical body GPU figures are currently resident.</summary>
+    public int ActiveFigureCount => _bodies.Count;
+
     /// <summary>The standing/walking clip currently held for <paramref name="id"/>, for checks.</summary>
     internal string? StandingOf(string id) => _bodies.TryGetValue(id, out Drawn? drawn) ? drawn.Standing : null;
 
@@ -142,59 +147,85 @@ public sealed class TacticalFigures : IDisposable
         SlotLayout layout = SlotLayout.For(rules, setup.Area, runner.State.Campaign);
         string? partyBody = setup.Party?.Id;
         long nowMs = runner.State.Clock.ElapsedMs;
+        FigureStreamingRing ring = FigureStreamingRing.Resolve(rules, ctx.Area, bodies.Count);
+        (float focusX, float focusY) = ResolveFocus(partyBody, bodies, runner, eye);
         SortedSet<string>? defeatedIds = state.Defeated.GetValueOrDefault(areaId);
         foreach ((string id, Drawn drawn) in _bodies.ToList())
         {
-            if (!bodies.ContainsKey(id))
+            if (bodies.TryGetValue(id, out TacticalBody? liveBody))
             {
-                if (defeatedIds is not null && defeatedIds.Contains(id))
+                if (ring.Enabled)
                 {
-                    if (!drawn.Dead)
+                    (float bx, float by) = BodyPosition(liveBody);
+                    if (ring.ExceedsEvict(bx, by, focusX, focusY))
                     {
-                        string? deathClip = drawn.Figure.HasAnimation("death") ? "death"
-                            : drawn.Figure.HasAnimation("die") ? "die"
-                            : null;
-                        if (deathClip is not null)
-                        {
-                            drawn.Dead = true;
-                            drawn.Standing = null;
-                            drawn.MotionKey = null;
-                            CancelBodyLunges(id);
-                            drawn.Figure.Play(deathClip, loop: false);
-                            if (!drawn.KeepCorpse)
-                            {
-                                float clipSeconds = MathF.Max(0.1f, drawn.Figure.AnimationDuration(deathClip) ?? 0.8f);
-                                drawn.DespawnAtMs = nowMs + Math.Max(100L, (long)Math.Ceiling(clipSeconds * 1000f));
-                                drawn.DespawnRemaining = clipSeconds;
-                            }
-
-                            continue;
-                        }
-                    }
-                    else
-                    {
-                        bool despawnDue = !drawn.KeepCorpse
-                            && ((drawn.DespawnAtMs is long despawnAt && nowMs >= despawnAt)
-                                || (drawn.DespawnRemaining is <= 0f));
-                        if (!despawnDue)
-                        {
-                            continue;
-                        }
+                        drawn.Figure.Retire(_retired);
+                        _bodies.Remove(id);
+                        CancelBodyLunges(id);
                     }
                 }
 
-                drawn.Figure.Retire(_retired);
-                _bodies.Remove(id);
-                CancelBodyLunges(id);
+                continue;
             }
+
+            if (defeatedIds is not null && defeatedIds.Contains(id))
+            {
+                if (!drawn.Dead)
+                {
+                    string? deathClip = drawn.Figure.HasAnimation("death") ? "death"
+                        : drawn.Figure.HasAnimation("die") ? "die"
+                        : null;
+                    if (deathClip is not null)
+                    {
+                        drawn.Dead = true;
+                        drawn.Standing = null;
+                        drawn.MotionKey = null;
+                        CancelBodyLunges(id);
+                        drawn.Figure.Play(deathClip, loop: false);
+                        if (!drawn.KeepCorpse)
+                        {
+                            float clipSeconds = MathF.Max(0.1f, drawn.Figure.AnimationDuration(deathClip) ?? 0.8f);
+                            drawn.DespawnAtMs = nowMs + Math.Max(100L, (long)Math.Ceiling(clipSeconds * 1000f));
+                            drawn.DespawnRemaining = clipSeconds;
+                        }
+
+                        continue;
+                    }
+                }
+                else
+                {
+                    bool despawnDue = !drawn.KeepCorpse
+                        && ((drawn.DespawnAtMs is long despawnAt && nowMs >= despawnAt)
+                            || (drawn.DespawnRemaining is <= 0f));
+                    if (!despawnDue)
+                    {
+                        continue;
+                    }
+                }
+            }
+
+            drawn.Figure.Retire(_retired);
+            _bodies.Remove(id);
+            CancelBodyLunges(id);
         }
 
         foreach (TacticalBody body in bodies.Values)
         {
-            if (setup.ResolvePlacement(body.Id, state) is BodyPlacement placement && !placement.Party && !_bodies.ContainsKey(body.Id))
+            if (setup.ResolvePlacement(body.Id, state) is not BodyPlacement placement || placement.Party || _bodies.ContainsKey(body.Id))
             {
-                _bodies[body.Id] = new Drawn(Figure(scene, placement)) { KeepCorpse = placement.Corpse };
+                continue;
             }
+
+            if (ring.Enabled)
+            {
+                (float bx, float by) = BodyPosition(body);
+                if (!ring.WithinActive(bx, by, focusX, focusY))
+                {
+                    continue;
+                }
+            }
+
+            _bodies[body.Id] = new Drawn(Figure(scene, placement)) { KeepCorpse = placement.Corpse };
         }
 
         Pose PoseOf(BodyPose pose)
@@ -911,6 +942,100 @@ public sealed class TacticalFigures : IDisposable
         public long PainUntilMs { get; set; }
     }
 
+    private static (float X, float Y) ResolveFocus(string? partyBody, SortedDictionary<string, TacticalBody> bodies, CampaignRunner runner, Vector3 eye)
+    {
+        if (partyBody is not null && bodies.TryGetValue(partyBody, out TacticalBody? pBody))
+        {
+            return BodyPosition(pBody);
+        }
+
+        if (ContinuousWorldDomain.ActivePose(runner.State) is WorldPose pose)
+        {
+            return ((float)pose.Point.X, (float)pose.Point.Y);
+        }
+
+        return (eye.X, eye.Z);
+    }
+
+    private static (float X, float Y) BodyPosition(TacticalBody body) =>
+        body.HasWorldPose
+            ? ((float)body.WorldX!.Value, (float)body.WorldY!.Value)
+            : (body.Pose.X + 0.5f, body.Pose.Y + 0.5f);
+
     /// <summary>A tween to start after the publish: a move from <paramref name="From"/> to <paramref name="To"/>, or a lunge layered over it by the action <paramref name="Owner"/>.</summary>
     private sealed record Pending(Drawn Body, Pose From, Pose To, float Seconds, float Elapsed, TweenEasing Easing, Vector3? Lunge, (string Body, string Actor)? Owner = null);
+}
+
+/// <summary>
+/// Proximity-ring GPU figure pooling policy shared by <see cref="TacticalFigures"/> and <c>SceneView.ShowActors</c>.
+/// Keeps Core CPU schedule/AI simulation running for every continent NPC while realizing GPU figures only inside
+/// <see cref="ActiveRadius"/> and retiring them beyond <see cref="EvictRadius"/>.
+/// </summary>
+internal readonly record struct FigureStreamingRing(bool Enabled, float ActiveRadius, float EvictRadius)
+{
+    public static FigureStreamingRing Disabled => new(false, float.PositiveInfinity, float.PositiveInfinity);
+
+    public bool WithinActive(float x, float y, float focusX, float focusY) =>
+        !Enabled || MathF.Max(MathF.Abs(x - focusX), MathF.Abs(y - focusY)) <= ActiveRadius;
+
+    public bool ExceedsEvict(float x, float y, float focusX, float focusY) =>
+        Enabled && MathF.Max(MathF.Abs(x - focusX), MathF.Abs(y - focusY)) > EvictRadius;
+
+    public static FigureStreamingRing Resolve(RuleSet rules, Definition area, int totalCount)
+    {
+        if (PlaceMeshSectors.ManifestOf(rules, area) is SectorManifest manifest)
+        {
+            float active = (manifest.ActiveRadius + 0.5f) * manifest.SectorSize;
+            float evict = (manifest.HysteresisRadius + 0.5f) * manifest.SectorSize;
+            return new FigureStreamingRing(true, active, MathF.Max(evict, active + manifest.SectorSize));
+        }
+
+        if (totalCount > 48 && AreaMaxExtent(area) > 128)
+        {
+            return new FigureStreamingRing(true, 128f, 192f);
+        }
+
+        return Disabled;
+    }
+
+    private static double AreaMaxExtent(Definition area)
+    {
+        if (area.Json.TryGetProperty("terrain", out JsonElement terrain)
+            && terrain.ValueKind == JsonValueKind.Object
+            && terrain.TryGetProperty("size", out JsonElement tSize)
+            && tSize.ValueKind == JsonValueKind.Array
+            && tSize.GetArrayLength() >= 2)
+        {
+            return Math.Max(tSize[0].GetDouble(), tSize[1].GetDouble());
+        }
+
+        if (area.Json.TryGetProperty("tilemap", out JsonElement tilemap)
+            && tilemap.ValueKind == JsonValueKind.Object
+            && tilemap.TryGetProperty("size", out JsonElement tmSize)
+            && tmSize.ValueKind == JsonValueKind.Array
+            && tmSize.GetArrayLength() >= 2)
+        {
+            return Math.Max(tmSize[0].GetDouble(), tmSize[1].GetDouble());
+        }
+
+        if (area.Json.TryGetProperty("continuous", out JsonElement cont)
+            && cont.ValueKind == JsonValueKind.Object
+            && cont.TryGetProperty("bounds", out JsonElement bounds)
+            && bounds.TryGetProperty("min", out JsonElement min)
+            && bounds.TryGetProperty("max", out JsonElement max))
+        {
+            return Math.Max(max[0].GetDouble() - min[0].GetDouble(), max[1].GetDouble() - min[1].GetDouble());
+        }
+
+        if (area.Json.TryGetProperty("map", out JsonElement map)
+            && map.ValueKind == JsonValueKind.Array
+            && map.GetArrayLength() > 0)
+        {
+            int rows = map.GetArrayLength();
+            int cols = map[0].GetString()?.Length ?? 0;
+            return Math.Max(rows, cols);
+        }
+
+        return 0;
+    }
 }

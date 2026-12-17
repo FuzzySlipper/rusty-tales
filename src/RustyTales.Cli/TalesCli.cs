@@ -31,8 +31,9 @@ internal static class TalesCli
           tales module stats <path> [--top <n>] [--modules <dir>]... [--extension <id>]... [--json]
               Reports module disk footprint, JSON line counts, .rusty-exclude hygiene, definition
               counts, largest files/areas, load+validate timing, and mega-module optimization hints.
-          tales place-mesh compile <module-path> [--area <id>] [--out-dir <rel>] [--write] [--modules <dir>]... [--json]
-              Compiles inline place_mesh.parts into compact binary PRMESH02 files (.prmesh) and
+          tales place-mesh compile <module-path> [--area <id>] [--out-dir <rel>] [--sector-size <cells>] [--active-radius <n>] [--hysteresis-radius <n>] [--write] [--modules <dir>]... [--json]
+              Compiles place_mesh geometry into compact binary PRMESH02 files (.prmesh), or slices
+              large worlds into spatial streaming sectors (sectors/manifest.json + per-sector .prmesh/.cutaways.json/.cells.json).
               prints the replacement mesh/door/switch/cutaway binding JSON.
           tales tilemap pack <module-path> [--area <id>] [--out-dir <rel>] [--uncompressed | --text] [--write] [--modules <dir>]... [--json]
               Packs inline tilemap.layers into compact RTMAP01 binary (.rtmap) or plain UTF-8 text

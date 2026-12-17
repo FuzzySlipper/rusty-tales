@@ -111,6 +111,68 @@ public sealed class Prefabs(CampaignRunner runner)
 
         // Resolve active state index on prefab.states (if any).
         int chosenStateIndex = ResolvePrefabStateIndex(prefab, placement);
+        return ResolvePrefabDetails(prefab, cellIndex, x, y, visible, anchor, facing, ox + ix, oy + iy, oz + iz, baseScale * instScale, chosenStateIndex);
+    }
+
+    /// <summary>Evaluates a streamed sector cell prefab (<c>s_&lt;sx&gt;_&lt;sy&gt;.cells.json</c>) into a live <see cref="ResolvedCellPrefab"/>.</summary>
+    public ResolvedCellPrefab? ResolveSectorPrefab(Definition area, SectorCellPrefab cell, int syntheticKey)
+    {
+        Definition? prefab = Rules.Find(DefinitionTypes.Prefab, cell.PrefabId, out _);
+        if (prefab is null)
+        {
+            return null;
+        }
+
+        JsonElement pJson = prefab.Json;
+        string anchor = cell.Anchor ?? (pJson.TryGetProperty("anchor", out JsonElement ancEl) ? ancEl.GetString()! : "floor");
+        (float ox, float oy, float oz) = ReadVec3(pJson, "offset");
+        float baseScale = pJson.TryGetProperty("scale", out JsonElement bsEl) ? (float)bsEl.GetDouble() : 1f;
+
+        int chosenStateIndex = -1;
+        if (!string.IsNullOrWhiteSpace(cell.StateId)
+            && pJson.TryGetProperty("states", out JsonElement statesEl)
+            && statesEl.ValueKind == JsonValueKind.Array)
+        {
+            for (int i = 0; i < statesEl.GetArrayLength(); i++)
+            {
+                if (string.Equals(statesEl[i].GetProperty("id").GetString(), cell.StateId, StringComparison.Ordinal))
+                {
+                    chosenStateIndex = i;
+                    break;
+                }
+            }
+        }
+
+        return ResolvePrefabDetails(
+            prefab,
+            syntheticKey,
+            cell.X,
+            cell.Y,
+            visible: true,
+            anchor,
+            cell.Facing,
+            ox + cell.OffsetX,
+            oy + cell.OffsetY,
+            oz + cell.OffsetZ,
+            baseScale * cell.Scale,
+            chosenStateIndex);
+    }
+
+    private ResolvedCellPrefab ResolvePrefabDetails(
+        Definition prefab,
+        int cellIndex,
+        int x,
+        int y,
+        bool visible,
+        string anchor,
+        string? facing,
+        float totalOx,
+        float totalOy,
+        float totalOz,
+        float totalScale,
+        int chosenStateIndex)
+    {
+        JsonElement pJson = prefab.Json;
         string stateId = "default";
         JsonElement? activeState = null;
         string? statePath = null;
@@ -221,10 +283,10 @@ public sealed class Prefabs(CampaignRunner runner)
             visible,
             anchor,
             facing,
-            ox + ix,
-            oy + iy,
-            oz + iz,
-            baseScale * instScale,
+            totalOx,
+            totalOy,
+            totalOz,
+            totalScale,
             sprite,
             meshFile,
             animation,
