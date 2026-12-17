@@ -42,15 +42,21 @@ import { registerPlaytestCompact } from "./pi-playtest-compact.ts";
 import {
   DEFAULT_DELEGATE_STOP_ON,
   MAX_MOVE_STEPS,
+  PORTER_MODE_INSTRUCTIONS,
   TRACE_SCHEMA_VERSION,
   type DelegateResult,
   type ParsedPlayOutput,
   type PlanState,
+  type PorterCandidate,
   type SemanticBoundary,
   type StateFingerprint,
   type TraceStepRecord,
   applyPlanAction,
   buildDelegateTaskPrompt,
+  buildPorterCombatCandidates,
+  buildPorterModeCriteria,
+  buildPorterPlayCandidates,
+  buildPorterStateText,
   buildStateFingerprint,
   compactFightObservation,
   detectSemanticBoundary,
@@ -256,6 +262,11 @@ export default function talesHarness(pi: ExtensionAPI): void {
   const delegateDirective = (process.env.TALES_DELEGATE_DIRECTIVE || "").trim();
   const runGoal = (process.env.TALES_HARNESS_GOAL || "").trim();
   const delegateModel = (process.env.TALES_DELEGATE_MODEL || "").trim();
+  const porterUrl = (process.env.TALES_PORTER_URL || "").trim().replace(/\/+$/, "");
+  const porterMinConf = Math.max(
+    0,
+    Math.min(0.95, Number.isFinite(Number(process.env.TALES_PORTER_MIN_CONF)) ? Number(process.env.TALES_PORTER_MIN_CONF) : 0.38),
+  );
   const delegateMode = process.env.TALES_HARNESS_DELEGATE_MODE === "1";
   const delegateResultFile = (process.env.TALES_DELEGATE_RESULT_FILE || "").trim();
   const delegateMaxSteps = Math.max(
@@ -1678,13 +1689,14 @@ export default function talesHarness(pi: ExtensionAPI): void {
     });
   }
 
-  if (!delegateMode && delegateModel) {
+  if (!delegateMode && (delegateModel || porterUrl)) {
+    const delegateLabel = porterUrl ? `Porter-Nemotron (${porterUrl})` : delegateModel;
     pi.registerTool({
       name: "tales_delegate",
       label: "Delegate bounded slice to fast tactical model",
       description:
         `Delegate a bounded tactical sub-goal (exploring a corridor, walking & clearing a routine fight, scanning an area) ` +
-        `to the fast local delegate model (\`${delegateModel}\`). The delegate runs with a strict step budget and automatic ` +
+        `to the fast local delegate (\`${delegateLabel}\`). The delegate runs with a strict step budget and automatic ` +
         `harness escalation guards (\`combat\`, \`npc_dialogue\`, \`menu\`, \`area_transition\`, \`low_hp\`, \`hazard_damage\`, ` +
         `\`human_interrupt\`) and returns a structured report to you when done or escalated.`,
       parameters: Type.Object({
@@ -1732,6 +1744,304 @@ export default function talesHarness(pi: ExtensionAPI): void {
           ? rawArea.slice(rawArea.indexOf(":") + 1)
           : String(rawArea || "");
         const startInterruptStamp = readInterruptStamp();
+
+        // Fast in-process Porter-Nemotron discrete-choice delegate loop (~130ms/step, 0% syntax refusals).
+        if (porterUrl) {
+          const callPorterDecide = async (
+            state: string,
+            question: string,
+            instructions: string,
+            criteria: Record<string, string>,
+          ): Promise<{ choice: string; confidence: number; probs: Record<string, number>; latency_ms: number }> => {
+            const resp = await fetch(`${porterUrl}/decide`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ state, question, instructions, criteria }),
+              signal: AbortSignal.timeout(30000),
+            });
+            if (!resp.ok) {
+              throw new Error(`Porter HTTP ${resp.status}: ${await resp.text()}`);
+            }
+            const data: any = await resp.json();
+            if (!data?.ok || !data?.choice) {
+              throw new Error(`Porter invalid response: ${JSON.stringify(data).slice(0, 200)}`);
+            }
+            return {
+              choice: String(data.choice),
+              confidence: Number(data.confidence ?? 0),
+              probs: (data.probs && typeof data.probs === "object" ? data.probs : {}) as Record<string, number>,
+              latency_ms: Number(data.latency_ms ?? 0),
+            };
+          };
+
+          const visitedTiles = new Set<string>();
+          const searchedTiles = new Set<string>();
+          const blockedDirsByTile = new Map<string, Set<string>>();
+          const recentHistory: string[] = [];
+          const observedActions: string[] = [];
+          let stepsTaken = 0;
+          let consecutiveRefusals = 0;
+          let totalPorterMs = 0;
+          let porterDecisions = 0;
+
+          const makePorterResult = (
+            status: DelegateResult["status"],
+            reason: string,
+            summary: string,
+            finalObs: any,
+          ): DelegateResult => {
+            const pos = finalObs?.position ?? finalObs?.journal?.location ?? null;
+            const area = pos?.name || pos?.area || undefined;
+            const coords = pos && typeof pos.x === "number" && typeof pos.y === "number" ? `[${pos.x},${pos.y}]` : undefined;
+            const avgMs = porterDecisions > 0 ? Math.round(totalPorterMs / porterDecisions) : 0;
+            const traceSuffix =
+              observedActions.length > 0
+                ? `\n[Porter: ${stepsTaken} step(s), ${porterDecisions} decisions (avg ${avgMs}ms): ${observedActions.slice(-8).join(" -> ")}]`
+                : "";
+            return {
+              status,
+              reason,
+              summary: `${summary}${traceSuffix}`,
+              stepsTaken,
+              area,
+              position: coords,
+              screen: finalObs?.screen,
+            };
+          };
+
+          let porterResult: DelegateResult | null = null;
+          let curObs: any = beforeObs;
+
+          try {
+            for (let iter = 0; iter < maxSteps + 6; iter += 1) {
+              if (stepsTaken >= maxSteps) {
+                porterResult = makePorterResult(
+                  "escalated",
+                  "step_limit",
+                  `Reached delegate step budget (${stepsTaken}/${maxSteps}).`,
+                  curObs,
+                );
+                break;
+              }
+
+              curObs = refreshPinnedLiveState() ?? bridge.observe("position,journal").observation ?? curObs;
+              const pos = curObs?.position ?? curObs?.journal?.location ?? null;
+              const tileKey =
+                pos && typeof pos.x === "number" && typeof pos.y === "number" ? `${pos.x},${pos.y}` : "?,?";
+              visitedTiles.add(tileKey);
+
+              // 1) Hard deterministic safety / stop_on guards
+              const interrupted = readInterruptStamp() !== startInterruptStamp;
+              const guard = evaluateDelegateGuard({
+                obs: curObs,
+                initialArea,
+                stopOn: stopOnList,
+                lowHpPct,
+                stepsTaken,
+                maxSteps,
+                consecutiveRefusals,
+                maxRefusals: 3,
+                interrupted,
+              });
+              if (guard.triggered) {
+                // On step 0, allow Porter to act if we started inside combat (when combat isn't in stop_on)
+                // or if low_hp / area / menu / npc_dialogue triggered honestly.
+                porterResult = makePorterResult(
+                  guard.reason === "campaign_ended" ? "done" : "escalated",
+                  guard.reason || "guard_triggered",
+                  guard.detail || `Escalated on ${guard.reason}.`,
+                  curObs,
+                );
+                break;
+              }
+
+              const pinned = formatPinnedLiveState(curObs, curObs?.journal, readPlanFile()) || "";
+              const stateText = buildPorterStateText(
+                directive,
+                pinned,
+                recentHistory,
+                stepsTaken,
+                maxSteps,
+                stopOnList,
+                lowHpPct,
+              );
+
+              // 2) After at least 1 step, ask Porter's decision_mode head whether we are done or should escalate
+              if (stepsTaken > 0) {
+                const modeCriteria = buildPorterModeCriteria(true);
+                const modeDec = await callPorterDecide(
+                  stateText,
+                  "decision_mode",
+                  PORTER_MODE_INSTRUCTIONS,
+                  modeCriteria,
+                );
+                totalPorterMs += modeDec.latency_ms;
+                porterDecisions += 1;
+
+                if (modeDec.choice !== "continue" && modeDec.confidence >= 0.62) {
+                  console.error(
+                    `[porter] step=${stepsTaken} mode=${modeDec.choice} (p=${modeDec.confidence.toFixed(2)}, ${modeDec.latency_ms}ms)`,
+                  );
+                  if (modeDec.choice === "done") {
+                    porterResult = makePorterResult(
+                      "done",
+                      "completed",
+                      `Porter completed directive (mode=done, p=${modeDec.confidence.toFixed(2)}).`,
+                      curObs,
+                    );
+                  } else {
+                    const escReason = modeDec.choice.replace(/^escalate_/, "");
+                    porterResult = makePorterResult(
+                      "escalated",
+                      escReason,
+                      `Porter escalated (${modeDec.choice}, p=${modeDec.confidence.toFixed(2)}).`,
+                      curObs,
+                    );
+                  }
+                  break;
+                }
+              }
+
+              // 3) Enumerate strictly legal, wall-masked candidates for current screen
+              const isCombat = curObs?.screen === "combat";
+              const candidates: PorterCandidate[] = isCombat
+                ? buildPorterCombatCandidates(curObs)
+                : buildPorterPlayCandidates(curObs, visitedTiles, searchedTiles, blockedDirsByTile, stopOnList);
+
+              if (candidates.length === 0) {
+                porterResult = makePorterResult(
+                  "escalated",
+                  "no_legal_actions",
+                  "No legal tactical candidates available in current state; escalating to Strategist.",
+                  curObs,
+                );
+                break;
+              }
+
+              let chosen = candidates[0];
+              let chosenConf = 1.0;
+              let chosenMs = 0;
+              if (candidates.length > 1) {
+                const crit: Record<string, string> = {};
+                for (const c of candidates) crit[c.id] = c.description;
+                const actInstructions = isCombat
+                  ? "Choose the best legal combat action right now to win efficiently and keep party safe."
+                  : "Choose the best legal exploration/tactical action right now to advance the Active Goal (prefer UNEXPLORED FOG or unvisited tiles over backtracking).";
+                const actDec = await callPorterDecide(
+                  stateText,
+                  isCombat ? "combat_action" : "play_action",
+                  actInstructions,
+                  crit,
+                );
+                totalPorterMs += actDec.latency_ms;
+                porterDecisions += 1;
+                chosenConf = actDec.confidence;
+                chosenMs = actDec.latency_ms;
+                const found = candidates.find((c) => c.id === actDec.choice);
+                if (found) chosen = found;
+
+                // Confidence-based uncertainty escalation (after at least 1 step so Strategist isn't bounced empty-handed)
+                if (stepsTaken > 0 && chosenConf < porterMinConf) {
+                  console.error(
+                    `[porter] step=${stepsTaken} LOW_CONF best=${chosen.id} (p=${chosenConf.toFixed(2)} < ${porterMinConf}) -> escalate`,
+                  );
+                  porterResult = makePorterResult(
+                    "escalated",
+                    "low_confidence",
+                    `Porter confidence (${chosenConf.toFixed(2)}) fell below threshold (${porterMinConf}) on '${chosen.id}'; escalating ambiguous decision to Strategist.`,
+                    curObs,
+                  );
+                  break;
+                }
+              }
+
+              // 4) Execute the chosen legal action directly via live bridge
+              let accepted = false;
+              let resultLine = "";
+              if (chosen.exec.kind === "play") {
+                const cmd = chosen.exec.command;
+                const res = bridge.play(cmd);
+                const parsed = parsePlayOutput(res.stdout, res.stderr, res.exitCode);
+                accepted = parsed.accepted;
+                resultLine = (parsed.lines[0] || parsed.refusal || res.stdout || "").trim().slice(0, 140);
+                console.error(
+                  `[porter] step=${stepsTaken + 1} play("${cmd}") p=${chosenConf.toFixed(2)} ${chosenMs}ms -> ${accepted ? "ok" : "REFUSED"} ${resultLine.slice(0, 80)}`,
+                );
+                if (cmd === "search") searchedTiles.add(tileKey);
+                if (!accepted) {
+                  consecutiveRefusals += 1;
+                  if (["north", "south", "east", "west"].includes(cmd) && isWallBumpText(resultLine)) {
+                    let bset = blockedDirsByTile.get(tileKey);
+                    if (!bset) {
+                      bset = new Set<string>();
+                      blockedDirsByTile.set(tileKey, bset);
+                    }
+                    bset.add(cmd);
+                    // Don't burn a step on a discovered ASCII wall; retry immediately with updated wall mask
+                    recentHistory.push(`Prev Action: ${cmd} | Blocked: ${resultLine}`);
+                    continue;
+                  }
+                } else {
+                  consecutiveRefusals = 0;
+                  stepsTaken += 1;
+                  observedActions.push(cmd);
+                }
+                recentHistory.push(`Prev Action: ${cmd}`);
+                if (resultLine) recentHistory.push(`Prev Result: ${resultLine}`);
+              } else if (chosen.exec.kind === "act") {
+                const res = bridge.act(chosen.exec.payload);
+                accepted = res.ok;
+                resultLine = (res.stdout || res.stderr || "").trim().slice(0, 140);
+                console.error(
+                  `[porter] step=${stepsTaken + 1} act(${chosen.id}) p=${chosenConf.toFixed(2)} ${chosenMs}ms -> ${accepted ? "ok" : "REFUSED"}`,
+                );
+                if (accepted) {
+                  consecutiveRefusals = 0;
+                  stepsTaken += 1;
+                  observedActions.push(chosen.id);
+                } else {
+                  consecutiveRefusals += 1;
+                }
+                recentHistory.push(`Prev Action: ${chosen.description}`);
+                if (resultLine) recentHistory.push(`Prev Result: ${resultLine}`);
+              }
+            }
+          } catch (err: any) {
+            porterResult = makePorterResult(
+              "error",
+              "porter_error",
+              `Porter execution error: ${err?.message || String(err)}`,
+              curObs,
+            );
+          }
+
+          if (!porterResult) {
+            porterResult = makePorterResult(
+              "escalated",
+              "step_limit",
+              `Reached Porter iteration ceiling (${stepsTaken}/${maxSteps}).`,
+              curObs,
+            );
+          }
+
+          refreshPinnedLiveState();
+          const reportText = formatDelegateReport(porterResult);
+          appendTraceStep(traceBefore, {
+            toolName: "tales_delegate",
+            toolArgs: { directive, max_steps: maxSteps, stop_on: stopOnList, low_hp_pct: lowHpPct, backend: "porter" },
+            mutatesGame: false,
+            commands: [],
+            accepted: porterResult.status !== "error",
+            refusedCount: 0,
+            wallBump: false,
+            outcomeDelta: reportText,
+            escalationLabel: porterResult.status === "done" ? "delegate_done" : porterResult.reason,
+          });
+          return {
+            content: [{ type: "text", text: reportText }],
+            details: porterResult,
+          };
+        }
 
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tales-delegate-"));
         const resultFile = path.join(tmpDir, "result.json");

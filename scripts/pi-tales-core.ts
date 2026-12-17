@@ -3414,3 +3414,343 @@ export function buildDelegateDataset(
 
   return { train, eval: evalSet, manifest };
 }
+
+// ---------------------------------------------------------------------------
+// Porter (Nemotron Decision-8B) discrete legal-candidate enumerators
+// ---------------------------------------------------------------------------
+
+export interface PorterCandidate {
+  id: string;
+  description: string;
+  exec:
+    | { kind: "play"; command: string }
+    | { kind: "act"; payload: Record<string, unknown> }
+    | { kind: "finish"; status: "done" | "escalate"; reason?: string; summary: string };
+}
+
+export const PORTER_MODE_INSTRUCTIONS =
+  "As Porter (autonomous tactical RPG delegate), decide whether to continue acting on the " +
+  "active goal, finish ('done'), or escalate back to the Strategist (and why).";
+
+export function buildPorterModeCriteria(allowDone: boolean): Record<string, string> {
+  const criteria: Record<string, string> = {
+    continue:
+      "Keep executing the assigned tactical goal autonomously right now—take the next routine movement, " +
+      "exploration, preparation, or combat action without interrupting the Strategist.",
+  };
+  if (allowDone) {
+    criteria.done =
+      "The assigned tactical sub-goal is cleanly completed (e.g. fight won and cleared, arrived at target, " +
+      "or objective achieved)—return control to the Strategist with status='done'.";
+  }
+  criteria.escalate_low_hp =
+    "A party member's Hit Points have dropped to or below the low-HP safety threshold (typically <=40% HP) " +
+    "or the party is in critical danger—escalate immediately to the Strategist for healing or retreat.";
+  criteria.escalate_dialogue_or_menu =
+    "An NPC conversation, topic prompt ('Ask ...'), shop/temple/choice menu, or interactive dialogue is open " +
+    "requiring strategic decision-making—escalate to the Strategist.";
+  criteria.escalate_area_or_end =
+    "The party has just transitioned into a new area/map, reached a major boundary, or the campaign has ended—" +
+    "escalate to the Strategist with the new area state.";
+  return criteria;
+}
+
+export function buildPorterStateText(
+  directive: string,
+  pinnedState: string,
+  recentHistory: string[],
+  stepIndex: number,
+  maxSteps: number,
+  stopOn: string[],
+  lowHpPct: number,
+): string {
+  const parts: string[] = [];
+  if (recentHistory.length > 0) {
+    parts.push(`[RECENT HISTORY]\n${recentHistory.slice(-6).join("\n")}\n[/RECENT HISTORY]`);
+  }
+  const stopStr = stopOn.length > 0 ? stopOn.join(", ") : "none";
+  parts.push(
+    `Active Goal (step ${stepIndex}/${maxSteps}, low_hp<=${lowHpPct}%, stop_on=[${stopStr}]):\n${directive}\n\n${pinnedState}`,
+  );
+  return parts.join("\n\n");
+}
+
+function classifyTerrainCharBlocked(ch: string, legend: Record<string, string> | null | undefined): boolean {
+  if (!ch || ch === " " || ch === "?") return false; // unknown/fog is allowed unless blocked by wall
+  if (ch === "@" || ch === "." || ch === "," || ch === "f" || ch === "r" || ch === "B" || ch === "D") return false;
+  const desc = String(legend?.[ch] || "").toLowerCase();
+  if (!desc) return ch === "#" || ch === "~";
+  if (desc.includes("door") || desc.includes("gate") || desc.includes("stair") || desc.includes("ladder") || desc.includes("exit")) {
+    return false;
+  }
+  return desc.includes("(blocked)") || desc.includes("wall") || desc.includes("moat") || desc.includes("water");
+}
+
+export function buildPorterCombatCandidates(obs: any): PorterCandidate[] {
+  const f = obs?.fight;
+  if (!f || typeof f !== "object") return [];
+
+  if (f.done) {
+    return [
+      {
+        id: "continue_after_combat",
+        description: "The fight is already over (all enemies defeated)—issue 'continue' to exit combat back to exploration.",
+        exec: { kind: "play", command: "continue" },
+      },
+    ];
+  }
+
+  const actorId = String(f.decision?.actorId || f.activeActorId || "");
+  const members: any[] = Array.isArray(f.members) ? f.members : [];
+  const memberById = new Map<string, any>();
+  for (const m of members) {
+    if (m?.id) memberById.set(String(m.id), m);
+  }
+  const activeMember = memberById.get(actorId);
+  const actorSide = activeMember?.side ?? 0;
+  const actorPos = activeMember?.position ?? null;
+  const actorHpPct =
+    activeMember && Number(activeMember.max) > 0
+      ? Math.round((Number(activeMember.value ?? 0) / Number(activeMember.max)) * 100)
+      : 100;
+
+  const livingEnemies = members
+    .filter((m) => m && !m.defeated && !m.escaped && m.side !== actorSide)
+    .sort((a, b) => {
+      const pa = Number(a.max) > 0 ? Number(a.value ?? 0) / Number(a.max) : 1;
+      const pb = Number(b.max) > 0 ? Number(b.value ?? 0) / Number(b.max) : 1;
+      return pa - pb;
+    });
+
+  const decisionActions: any[] = Array.isArray(f.decision?.actions) ? f.decision.actions : [];
+  const out: PorterCandidate[] = [];
+  const seenKeys = new Set<string>();
+
+  const pushUnique = (cand: PorterCandidate) => {
+    if (seenKeys.has(cand.id) || out.length >= 13) return;
+    seenKeys.add(cand.id);
+    out.push(cand);
+  };
+
+  for (const a of decisionActions) {
+    if (!a) continue;
+    const shortName = String(a.name || a.actionId || a.id || "Action");
+    const aid = String(a.actionId || "").toLowerCase();
+    const choiceId = String(a.id || a.actionId || "");
+
+    if (a.isMove && Array.isArray(a.freeMoves) && a.freeMoves.length > 0) {
+      const cells = a.freeMoves
+        .map((m: any) => m?.destination)
+        .filter((d: any) => d && typeof d.x === "number" && typeof d.y === "number");
+      if (cells.length > 0 && livingEnemies.length > 0) {
+        const enemyCoords = livingEnemies
+          .map((e) => e.position)
+          .filter((p) => p && typeof p.x === "number" && typeof p.y === "number");
+        if (enemyCoords.length > 0) {
+          const minEnemyDist = (c: { x: number; y: number }) =>
+            Math.min(...enemyCoords.map((e) => Math.abs(c.x - e.x) + Math.abs(c.y - e.y)));
+          const sortedAsc = [...cells].sort((c1, c2) => minEnemyDist(c1) - minEnemyDist(c2));
+          const bestAdv = sortedAsc[0];
+          const curDist = actorPos ? minEnemyDist(actorPos) : 99;
+          const advDist = minEnemyDist(bestAdv);
+          pushUnique({
+            id: `move_advance_${bestAdv.x}_${bestAdv.y}`,
+            description: `Move closer to nearest enemy (${livingEnemies[0].name}): move ${bestAdv.x},${bestAdv.y} (dist ${curDist} -> ${advDist}).`,
+            exec: { kind: "play", command: `move ${bestAdv.x},${bestAdv.y}` },
+          });
+          if (actorHpPct < 70 && sortedAsc.length > 1) {
+            const bestRet = sortedAsc[sortedAsc.length - 1];
+            if (bestRet.x !== bestAdv.x || bestRet.y !== bestAdv.y) {
+              pushUnique({
+                id: `move_retreat_${bestRet.x}_${bestRet.y}`,
+                description: `Retreat defensively away from enemies to [${bestRet.x},${bestRet.y}] (dist ${curDist} -> ${minEnemyDist(bestRet)}).`,
+                exec: { kind: "play", command: `move ${bestRet.x},${bestRet.y}` },
+              });
+            }
+          }
+        }
+      }
+      continue;
+    }
+
+    const rawTargets: any[] = Array.isArray(a.targets) ? a.targets : [];
+    if (rawTargets.length > 0) {
+      // Rank enemy targets by lowest HP% (focus-fire), ally targets by lowest HP% (heal injured first)
+      const normTargets = rawTargets
+        .map((t) => {
+          const tid = typeof t === "string" ? t : String(t?.id || t?.targetId || "");
+          const mem = memberById.get(tid);
+          const tname = mem?.name || (typeof t === "object" ? t?.name : "") || tid;
+          const pct = mem && Number(mem.max) > 0 ? Math.round((Number(mem.value ?? 0) / Number(mem.max)) * 100) : 100;
+          const hpInfo = mem && Number(mem.max) > 0 ? `HP ${mem.value}/${mem.max} (${pct}%)` : "";
+          return { tid, tname, pct, hpInfo, defeated: Boolean(mem?.defeated) };
+        })
+        .filter((t) => t.tid && !t.defeated)
+        .sort((t1, t2) => t1.pct - t2.pct);
+
+      const maxTargetsForAction = aid.includes("heal") || aid.includes("cure") || aid.includes("potion") ? 2 : 3;
+      for (const t of normTargets.slice(0, maxTargetsForAction)) {
+        const safeKey = `act_${shortName.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 22)}_${t.tid}`;
+        pushUnique({
+          id: safeKey,
+          description: `${shortName} -> ${t.tname}${t.hpInfo ? ` (${t.hpInfo})` : ""}.`,
+          exec: {
+            kind: "act",
+            payload: { action: "combat-action", actor: actorId, choice: choiceId, targets: [t.tid] },
+          },
+        });
+      }
+    } else if (choiceId) {
+      const safeKey = `act_${shortName.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 28)}`;
+      pushUnique({
+        id: safeKey,
+        description: `${shortName} (self/untargeted combat action).`,
+        exec: {
+          kind: "act",
+          payload: { action: "combat-action", actor: actorId, choice: choiceId, targets: [] },
+        },
+      });
+    }
+  }
+
+  if (actorId) {
+    pushUnique({
+      id: "end_turn",
+      description: "End the current character's combat turn (no further useful action or movement remains).",
+      exec: { kind: "act", payload: { action: "combat-end-turn", actor: actorId } },
+    });
+  }
+
+  return out;
+}
+
+export function buildPorterPlayCandidates(
+  obs: any,
+  visitedTiles: Set<string>,
+  searchedTiles: Set<string>,
+  blockedDirsByTile: Map<string, Set<string>>,
+  stopOn: string[],
+): PorterCandidate[] {
+  const pos = obs?.position ?? obs?.journal?.location ?? null;
+  const px = typeof pos?.x === "number" ? pos.x : null;
+  const py = typeof pos?.y === "number" ? pos.y : null;
+  const tileKey = px !== null && py !== null ? `${px},${py}` : "?,?";
+  const knownBlocked = blockedDirsByTile.get(tileKey) ?? new Set<string>();
+
+  const tm = obs?.terrainMap;
+  const rows: string[] | null = Array.isArray(tm?.rows) ? tm.rows : null;
+  const originX = typeof tm?.originX === "number" ? tm.originX : 0;
+  const originY = typeof tm?.originY === "number" ? tm.originY : 0;
+  const width = typeof tm?.width === "number" ? tm.width : (rows?.[0]?.length ?? 0);
+  const height = typeof tm?.height === "number" ? tm.height : (rows?.length ?? 0);
+  const wrap = Boolean(tm?.wrap);
+  const legend: Record<string, string> | null = tm?.legend && typeof tm.legend === "object" ? tm.legend : null;
+
+  const tileAt = (wx: number, wy: number): string | null => {
+    if (!rows || width <= 0 || height <= 0) return null;
+    let lx = wx - originX;
+    let ly = wy - originY;
+    if (wrap) {
+      lx = ((lx % width) + width) % width;
+      ly = ((ly % height) + height) % height;
+    } else if (lx < 0 || ly < 0 || lx >= width || ly >= height) {
+      return "#"; // out of bounds
+    }
+    return rows[ly]?.[lx] ?? " ";
+  };
+
+  const out: PorterCandidate[] = [];
+  const seen = new Set<string>();
+  const push = (c: PorterCandidate) => {
+    if (seen.has(c.id) || out.length >= 12) return;
+    seen.add(c.id);
+    out.push(c);
+  };
+
+  // 1) Wall-masked cardinal movement candidates with visited/fog annotations
+  const dirs: Array<{ dir: "north" | "south" | "east" | "west"; dx: number; dy: number }> = [
+    { dir: "north", dx: 0, dy: -1 },
+    { dir: "south", dx: 0, dy: 1 },
+    { dir: "east", dx: 1, dy: 0 },
+    { dir: "west", dx: -1, dy: 0 },
+  ];
+  for (const { dir, dx, dy } of dirs) {
+    if (knownBlocked.has(dir)) continue;
+    let note = "";
+    if (px !== null && py !== null) {
+      const nx = px + dx;
+      const ny = py + dy;
+      const ch = tileAt(nx, ny);
+      if (ch !== null && classifyTerrainCharBlocked(ch, legend)) {
+        continue;
+      }
+      const nextKey = `${nx},${ny}`;
+      const isFog = ch === " " || ch === "?";
+      const tileName = ch && legend?.[ch] ? ` (${legend[ch]})` : "";
+      if (isFog) {
+        note = ` to [${nx},${ny}] — UNEXPLORED FOG`;
+      } else if (!visitedTiles.has(nextKey)) {
+        note = ` to [${nx},${ny}]${tileName} — unvisited`;
+      } else {
+        note = ` to [${nx},${ny}]${tileName} — already visited`;
+      }
+    }
+    push({
+      id: `move_${dir}`,
+      description: `Move ${dir}${note}.`,
+      exec: { kind: "play", command: dir },
+    });
+  }
+
+  // 2) Floor items at party position
+  const floorItems: any[] = Array.isArray(obs?.floorItems) ? obs.floorItems : [];
+  for (const fi of floorItems.slice(0, 3)) {
+    if (fi?.atParty && fi?.itemId) {
+      push({
+        id: `take_${String(fi.itemId).replace(/[^a-z0-9_]+/gi, "_")}`,
+        description: `Pick up floor item ${fi.name || fi.itemId} (${fi.itemId}) on current tile.`,
+        exec: { kind: "play", command: `take ${fi.itemId}` },
+      });
+    }
+  }
+
+  // 3) Adjacent objects with available non-look verbs (open door, pull lever, interact, climb)
+  const objects: any[] = Array.isArray(obs?.objects) ? obs.objects : [];
+  for (const o of objects) {
+    if (!o?.adjacent || !Array.isArray(o.verbs)) continue;
+    const avail = o.verbs.filter(
+      (v: any) => v && v.available !== false && typeof v.command === "string" && !/^look\b/i.test(v.command.trim()),
+    );
+    for (const v of avail.slice(0, 2)) {
+      const cmd = String(v.command).trim();
+      const cid = `obj_${cmd.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 28)}`;
+      push({
+        id: cid,
+        description: `Use '${cmd}' on adjacent ${o.name || o.id}.`,
+        exec: { kind: "play", command: cmd },
+      });
+    }
+  }
+
+  // 4) Adjacent talkable actors
+  const actors: any[] = Array.isArray(obs?.actors) ? obs.actors : [];
+  for (const a of actors) {
+    if (!a?.adjacent || !a?.talkable || !a?.id) continue;
+    push({
+      id: `talk_${String(a.id).replace(/[^a-z0-9_]+/gi, "_")}`,
+      description: `Talk to adjacent NPC ${a.name || a.id} (will ${stopOn.includes("npc_dialogue") ? "open dialogue & escalate to Strategist" : "start dialogue"}).`,
+      exec: { kind: "play", command: `talk ${a.id}` },
+    });
+  }
+
+  // 5) Search current tile (once per tile)
+  if (!searchedTiles.has(tileKey)) {
+    push({
+      id: "search_here",
+      description: "Search the current tile for hidden doors, levers, traps, or treasure.",
+      exec: { kind: "play", command: "search" },
+    });
+  }
+
+  return out;
+}

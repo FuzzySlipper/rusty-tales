@@ -11,6 +11,9 @@ import {
   augmentHealthyLowMaxHpPinnedState,
   buildDelegateDataset,
   buildDelegateTaskPrompt,
+  buildPorterCombatCandidates,
+  buildPorterModeCriteria,
+  buildPorterPlayCandidates,
   buildStateFingerprint,
   classifyWakeAction,
   compactFightObservation,
@@ -1330,4 +1333,88 @@ test("Delegate v3 upgrades: explicit HP%, save/look stripping, multi-turn histor
   assert.equal(doneEx!.messages.length, 5, "synthetic done must include preceding completing action");
   // Every user/tool message with Party HP is annotated with (NN%)
   assert.ok(built.train.every((ex) => !/HP 42\/42(?! \()/.test(ex.messages.map((m) => m.content).join("\n"))));
+});
+
+test("Porter discrete candidate enumerators mask walls, rank focus-fire targets, and respect visited/searched state", () => {
+  const modeNoDone = buildPorterModeCriteria(false);
+  assert.equal("done" in modeNoDone, false);
+  assert.equal("continue" in modeNoDone, true);
+  const modeWithDone = buildPorterModeCriteria(true);
+  assert.equal("done" in modeWithDone, true);
+
+  // Play candidate masking: north=# wall, west=known blocked, east=unexplored fog, south=visited floor
+  const playObs = {
+    screen: "play",
+    position: { x: 1, y: 1, facing: "east" },
+    terrainMap: {
+      width: 3,
+      height: 3,
+      originX: 0,
+      originY: 0,
+      wrap: false,
+      rows: ["###", ".@ ", "..."],
+      legend: { "#": "Stone Wall (blocked)", ".": "Floor", "@": "Party" },
+    },
+    floorItems: [{ itemId: "gold_coin", name: "Gold Coin", x: 1, y: 1, atParty: true }],
+    objects: [{ id: "oak_door", name: "Oak Door", x: 2, y: 1, adjacent: true, verbs: [{ command: "open oak_door", available: true }, { command: "look oak_door", available: true }] }],
+    actors: [{ id: "guard", name: "Guard", x: 1, y: 2, adjacent: true, talkable: true }],
+  };
+  const visited = new Set(["1,1", "1,2"]);
+  const searched = new Set<string>();
+  const blocked = new Map([["1,1", new Set(["west"])]]);
+  const playCands = buildPorterPlayCandidates(playObs, visited, searched, blocked, ["npc_dialogue"]);
+  const playIds = playCands.map((c) => c.id);
+  assert.equal(playIds.includes("move_north"), false, "north wall should be masked");
+  assert.equal(playIds.includes("move_west"), false, "known blocked west should be masked");
+  assert.equal(playIds.includes("move_east"), true, "east fog should be allowed");
+  assert.match(playCands.find((c) => c.id === "move_east")!.description, /UNEXPLORED FOG/);
+  assert.match(playCands.find((c) => c.id === "move_south")!.description, /already visited/);
+  assert.equal(playIds.includes("take_gold_coin"), true);
+  assert.equal(playIds.includes("obj_open_oak_door"), true);
+  assert.equal(playIds.includes("talk_guard"), true);
+  assert.equal(playIds.includes("search_here"), true);
+
+  // Combat candidate builder: focus-fire sorts lowest HP% enemy first & includes move_advance + end_turn
+  const combatObs = {
+    screen: "combat",
+    fight: {
+      done: false,
+      activeActorId: "side-1-member-1",
+      members: [
+        { id: "side-1-member-1", name: "Wren", side: 0, value: 22, max: 22, position: { x: 1, y: 1 } },
+        { id: "side-2-member-1", name: "Goblin A", side: 1, value: 12, max: 12, position: { x: 5, y: 1 } },
+        { id: "side-2-member-2", name: "Goblin B", side: 1, value: 3, max: 12, position: { x: 4, y: 1 } },
+      ],
+      decision: {
+        actorId: "side-1-member-1",
+        actions: [
+          {
+            id: "side-1-member-1/use/0/attack",
+            name: "Cutlass",
+            actionId: "weapon_attack",
+            targets: [
+              { id: "side-2-member-1", name: "Goblin A" },
+              { id: "side-2-member-2", name: "Goblin B" },
+            ],
+          },
+          {
+            id: "side-1-member-1/move",
+            name: "Move",
+            actionId: "move_advance",
+            isMove: true,
+            freeMoves: [{ destination: { x: 2, y: 1 } }, { destination: { x: 0, y: 1 } }],
+          },
+        ],
+      },
+    },
+  };
+  const combatCands = buildPorterCombatCandidates(combatObs);
+  assert.equal(combatCands[0].id, "act_cutlass_side-2-member-2", "wounded Goblin B should rank first");
+  assert.ok(combatCands.some((c) => c.id === "move_advance_2_1"), "should synthesize move toward enemy");
+  assert.ok(combatCands.some((c) => c.id === "end_turn"));
+
+  // Finished combat emits only continue_after_combat
+  const doneCands = buildPorterCombatCandidates({ screen: "combat", fight: { done: true } });
+  assert.equal(doneCands.length, 1);
+  assert.equal(doneCands[0].id, "continue_after_combat");
 });

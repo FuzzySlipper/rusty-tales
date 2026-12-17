@@ -53,6 +53,8 @@ interface RunnerOptions {
   model: string;
   thinking: string;
   delegateModel: string;
+  porterUrl: string;
+  porterMinConf: string;
   maxThinkingChars: number;
   maxThinkingSec: number;
   maxSpiralRecoveries: number;
@@ -96,6 +98,8 @@ Options:
   --model <provider/id>         Pi model spec (e.g. deepseek/deepseek-flash, lemonade-24/Qwen4-35B-A3B-GGUF-UD-Q8_K_XL)
   --thinking <level>            Reasoning/thinking effort passed to pi (off, minimal, low, medium, high, xhigh, max)
   --delegate-model <prov/id>    Optional fast local tactical delegate model for \`tales_delegate\` (tiered dual-model routing)
+  --porter-url <http://...>     Optional Porter-Nemotron HTTP decision server URL for zero-subprocess \`tales_delegate\`
+  --porter-min-conf <0..1>      Minimum Porter top-1 confidence before escalating to Strategist (default: 0.38)
   --max-thinking-chars <n>      Cut runaway thinking turns exceeding <n> chars (default: 14000; 0 disables)
   --max-thinking-sec <n>        Cut runaway thinking turns exceeding <n> seconds (default: 180; 0 disables)
   --max-spiral-recoveries <n>   Max runaway thinking-spiral recoveries per run (default: 12)
@@ -127,6 +131,8 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
   let model = process.env.TALES_PI_MODEL || "";
   let thinking = process.env.TALES_PI_THINKING || "";
   let delegateModel = process.env.TALES_DELEGATE_MODEL || "";
+  let porterUrl = process.env.TALES_PORTER_URL || "";
+  let porterMinConf = process.env.TALES_PORTER_MIN_CONF || "";
   let maxThinkingChars = Number(process.env.TALES_MAX_THINKING_CHARS ?? 14000);
   let maxThinkingSec = Number(process.env.TALES_MAX_THINKING_SEC ?? 180);
   let maxSpiralRecoveries = Number(process.env.TALES_MAX_SPIRAL_RECOVERIES ?? 12);
@@ -176,6 +182,10 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
       thinking = takeValue(arg, i++);
     } else if (arg === "--delegate-model") {
       delegateModel = takeValue(arg, i++);
+    } else if (arg === "--porter-url") {
+      porterUrl = takeValue(arg, i++);
+    } else if (arg === "--porter-min-conf") {
+      porterMinConf = takeValue(arg, i++);
     } else if (arg === "--max-thinking-chars") {
       maxThinkingChars = Number(takeValue(arg, i++));
     } else if (arg === "--max-thinking-sec") {
@@ -246,6 +256,8 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
     model: model.trim(),
     thinking: thinking.trim(),
     delegateModel: delegateModel.trim(),
+    porterUrl: porterUrl.trim(),
+    porterMinConf: porterMinConf.trim(),
     maxThinkingChars: Number.isFinite(maxThinkingChars) && maxThinkingChars >= 0 ? Math.floor(maxThinkingChars) : 14000,
     maxThinkingSec: Number.isFinite(maxThinkingSec) && maxThinkingSec >= 0 ? Math.floor(maxThinkingSec) : 180,
     maxSpiralRecoveries: Number.isFinite(maxSpiralRecoveries) && maxSpiralRecoveries >= 0 ? Math.floor(maxSpiralRecoveries) : 12,
@@ -638,8 +650,9 @@ function buildSoloPrompt(opts: RunnerOptions): string {
     ? `\nExit interview (required when done, whether cleared or stuck):\nWrite a candid Markdown exit interview using \`write\` to:\n\`${opts.interviewPath}\`\nInclude: Outcome & Final State, What Worked Smoothly, Difficulties/Friction/Bugs, and Prioritized Suggestions (P0/P1/P2-P3).\n`
     : "";
 
-  const delegateBullet = opts.delegateModel
-    ? `- \`tales_delegate(directive, max_steps?, stop_on?, low_hp_pct?)\`: Offload bounded routine navigation/exploration or routine combat slices to the fast local delegate (\`${opts.delegateModel}\`); auto-escalates back to you on combat, NPC dialogue, menus, area transitions, hazards, or low HP.\n`
+  const soloDelegateLabel = opts.porterUrl ? `Porter-Nemotron (${opts.porterUrl})` : opts.delegateModel;
+  const delegateBullet = soloDelegateLabel
+    ? `- \`tales_delegate(directive, max_steps?, stop_on?, low_hp_pct?)\`: Offload bounded routine navigation/exploration or routine combat slices to the fast local tactical assistant (\`${soloDelegateLabel}\`); auto-escalates back to you on combat, NPC dialogue, menus, area transitions, hazards, low HP, or ambiguous choices.\n`
     : "";
 
   return `You are an independent blind playtester playing a live Rusty Tales campaign solo using the typed \`tales_*\` game tools (you have no shell/bash tool).
@@ -668,8 +681,9 @@ Start by calling \`tales_journal\` to inspect your starting quests, then begin p
 
 function buildSherpaSystemContext(opts: RunnerOptions): string {
   const extraGoal = opts.goal ? `\nAdditional companion guidance: ${opts.goal}\n` : "";
-  const delegateTip = opts.delegateModel
-    ? `- You also have \`tales_delegate\` backed by fast local model \`${opts.delegateModel}\`: use it for bounded dungeon/town traversal or exploration legs so you stay strategic, knowing it auto-escalates on human chat interrupts, NPC dialogue, menus, area transitions, combat, or low HP.\n`
+  const delegateLabel = opts.porterUrl ? `Porter-Nemotron (${opts.porterUrl})` : opts.delegateModel;
+  const delegateTip = delegateLabel
+    ? `- You also have \`tales_delegate\` backed by fast local tactical assistant \`${delegateLabel}\`: use it for bounded dungeon/town traversal, room exploration, or routine fights so you stay strategic, knowing it auto-escalates on human chat interrupts, NPC dialogue, menus, area transitions, combat, low HP, or ambiguous choices.\n`
     : "";
   return `You are seated at a live Rusty Tales co-op party table as companion seat \`${opts.seat}\` (PartyTable companion / Sherpa mode).
 
@@ -972,7 +986,7 @@ async function main(): Promise<void> {
   const interruptFile = path.join(runTmpDir, "interrupt.stamp");
   fs.writeFileSync(interruptFile, "0", "utf8");
 
-  const delegateTools = opts.delegateModel ? ["tales_delegate"] : [];
+  const delegateTools = opts.delegateModel || opts.porterUrl ? ["tales_delegate"] : [];
   const tools =
     opts.mode === "seat"
       ? [
@@ -1034,6 +1048,8 @@ async function main(): Promise<void> {
     ...(opts.goal ? { TALES_HARNESS_GOAL: opts.goal } : {}),
     ...(opts.traceOut ? { TALES_HARNESS_TRACE_FILE: path.resolve(opts.traceOut) } : {}),
     ...(opts.delegateModel ? { TALES_DELEGATE_MODEL: opts.delegateModel } : {}),
+    ...(opts.porterUrl ? { TALES_PORTER_URL: opts.porterUrl } : {}),
+    ...(opts.porterMinConf ? { TALES_PORTER_MIN_CONF: opts.porterMinConf } : {}),
   };
 
   const startedAtMs = Date.now();
@@ -1056,7 +1072,7 @@ async function main(): Promise<void> {
       campaign: startMeta.campaign,
       seed: startMeta.seed,
       model: opts.model,
-      delegateModel: opts.delegateModel || null,
+      delegateModel: opts.porterUrl ? `porter:${opts.porterUrl}` : opts.delegateModel || null,
       harness: harnessFlags,
       mode: opts.mode,
       seat: opts.seat || null,
@@ -1075,7 +1091,7 @@ async function main(): Promise<void> {
   try {
     await rpc.start(piArgs, piEnv, os.tmpdir());
     log(
-      `[tales-pi-agent] Pi RPC ready (mode=${opts.mode}, model=${opts.model}${opts.thinking ? `, thinking=${opts.thinking}` : ""}${opts.delegateModel ? `, delegate=${opts.delegateModel}` : ""})`,
+      `[tales-pi-agent] Pi RPC ready (mode=${opts.mode}, model=${opts.model}${opts.thinking ? `, thinking=${opts.thinking}` : ""}${opts.porterUrl ? `, porter=${opts.porterUrl}` : opts.delegateModel ? `, delegate=${opts.delegateModel}` : ""})`,
     );
 
     if (opts.mode === "solo") {
