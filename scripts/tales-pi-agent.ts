@@ -508,6 +508,9 @@ class PiRpcSession {
         });
         return;
       }
+      if (msg.type === "agent_end") {
+        this.suppressNextSettled = true;
+      }
       this.busy = false;
       this.flushSettledWaiters();
     }
@@ -540,6 +543,9 @@ class PiRpcSession {
       }
       return res;
     } catch (err) {
+      if (msg.type === "agent_end") {
+        this.suppressNextSettled = true;
+      }
       this.busy = false;
       this.flushSettledWaiters();
       throw err;
