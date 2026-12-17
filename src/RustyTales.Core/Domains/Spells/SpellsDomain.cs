@@ -139,7 +139,7 @@ public sealed class SpellsDomain : ITalesDomain
 
             CampaignContext campaign = CampaignContext.Of(context);
             int? only = null;
-            if (words.Count == 2 && int.TryParse(words[1], out int parsed))
+            if (words.Count == 2 && CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, words[1], out int parsed))
             {
                 only = parsed;
             }

@@ -640,6 +640,114 @@ public sealed class ScriptErgonomicsTests
         Assert.True(runner.State.Ended);
     }
 
+    [Fact]
+    public void Dialogue_topic_asked_and_search_multiword_object_behave_cleanly()
+    {
+        using TempModules scratch = new();
+        const string campJs = """
+            on("dialogue.topic_asked", (e, state) => {
+                set("n", Number(state.n) + 1);
+                say("asked=" + e.speaker + ":" + e.topic + " query=" + e.query + " table=" + e.table + " att=" + e.attitude + " first=" + e.first_time + " area=" + e.area);
+            });
+            command("open-talk", (words, state) => {
+                op({ op: "run_event", event: "wiz-ergo:warden_talk" });
+            });
+            command("go-glade", (words, state) => {
+                op({ op: "apply", operations: [{ op: "teleport_party", area: "wiz-ergo:glade", entry: "west" }] });
+            });
+            """;
+
+        WriteScaffold(
+            scratch,
+            "wiz-ergo",
+            campJs,
+            extraCampDefs: """
+                ,
+                {
+                  "type": "area",
+                  "id": "glade",
+                  "name": "Stone Glade",
+                  "map": [
+                    "+--+--+--+",
+                    "|        |",
+                    "+--+--+--+"
+                  ],
+                  "entries": { "west": { "at": [0, 0], "facing": "east" } },
+                  "objects": [
+                    {
+                      "id": "stones",
+                      "name": "Standing Stones",
+                      "at": [2, 0],
+                      "verbs": [
+                        { "verb": "search", "label": "Search the standing stones", "text": "Runes gleam in the moss." }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "topic-table",
+                  "id": "road_lore",
+                  "name": "Road Lore",
+                  "topics": [
+                    { "keywords": ["savant", "dark savant"], "attitude_delta": 2, "text": "The Savant passed east." }
+                  ]
+                },
+                {
+                  "type": "event",
+                  "id": "warden_talk",
+                  "kind": "ask",
+                  "speaker_id": "warden_janette",
+                  "speaker": "Jan-ette",
+                  "text": "What do you ask?",
+                  "topic_tables": ["wiz-ergo:road_lore"],
+                  "topics": [
+                    { "keywords": ["road"], "text": "Stay on the cobbles." }
+                  ]
+                }
+                """);
+
+        ModuleSet set = LoadSet(scratch, "wiz-ergo");
+        CampaignRunner runner = StartCampaign(set, "wiz-ergo:main");
+
+        // 1. dialogue.topic_asked fires for topic-table and local topics with accurate attitude & first_time.
+        runner.Execute("open-talk", DeterministicRandom.Shared);
+        List<PlayFact> ask1 = runner.Execute("ask dark savant", DeterministicRandom.Shared);
+        Assert.Contains(ask1.OfType<ScriptSaidFact>(),
+            f => f.Text == "asked=warden_janette:savant query=dark savant table=wiz-ergo:road_lore att=2 first=true area=wiz-ergo:room");
+
+        List<PlayFact> ask2 = runner.Execute("ask savant", DeterministicRandom.Shared);
+        Assert.Contains(ask2.OfType<ScriptSaidFact>(),
+            f => f.Text == "asked=warden_janette:savant query=savant table=wiz-ergo:road_lore att=4 first=false area=wiz-ergo:room");
+
+        List<PlayFact> askLocal = runner.Execute("ask road", DeterministicRandom.Shared);
+        Assert.Contains(askLocal.OfType<ScriptSaidFact>(),
+            f => f.Text == "asked=warden_janette:road query=road table= att=4 first=true area=wiz-ergo:room");
+        runner.Execute("bye", DeterministicRandom.Shared);
+
+        // 2. search <noun> supports multi-word objects and gives near-miss/missing refusals instead of direction errors.
+        runner.Execute("go-glade", DeterministicRandom.Shared);
+        List<PlayFact> searchFar = runner.Execute("search standing stones", DeterministicRandom.Shared);
+        RefusedFact farRefusal = Assert.Single(searchFar.OfType<RefusedFact>());
+        Assert.Contains("too far away", farRefusal.Reason, StringComparison.OrdinalIgnoreCase);
+
+        List<PlayFact> searchMissing = runner.Execute("search waystone", DeterministicRandom.Shared);
+        RefusedFact missingRefusal = Assert.Single(searchMissing.OfType<RefusedFact>());
+        Assert.Contains("nothing matching 'waystone'", missingRefusal.Reason, StringComparison.OrdinalIgnoreCase);
+
+        // Move adjacent to Standing Stones [2, 0] (from [0,0] -> east to [1,0]) and search it by multi-word name.
+        runner.Execute("east", DeterministicRandom.Shared);
+        List<PlayFact> searchNear = runner.Execute("search standing stones", DeterministicRandom.Shared);
+        Assert.Contains(searchNear.OfType<TextFact>(), f => f.Text.Contains("Runes gleam in the moss.", StringComparison.Ordinal));
+
+        // 3. spells [member] accepts member name as well as 1-based index.
+        List<PlayFact> spellsByName = runner.Execute("spells Hero", DeterministicRandom.Shared);
+        Assert.Contains(spellsByName.OfType<TextFact>(), f => f.Text.Contains("[1] Hero", StringComparison.Ordinal));
+
+        // 4. tales.d.ts automatically exposes dialogue.topic_asked.
+        string dts = ScriptDeclarations.Generate(BuiltIn, [], set.LoadOrder.Last().Manifest);
+        Assert.Contains("\"dialogue.topic_asked\"", dts);
+    }
+
     private static ModuleSet LoadSet(TempModules scratch, string campId)
     {
         ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, campId), [scratch.Root], domains: BuiltIn);

@@ -439,6 +439,30 @@ public static class RpgHooks
             ("y", ScriptArg.Of(raised.Y)),
         ]);
 
+    /// <summary>Raised whenever a player matches a keyword topic in a scene or topic-table dialogue.</summary>
+    public static EventPoint<DialogueTopicAskedRaised> DialogueTopicAsked { get; } = new(
+        "dialogue.topic_asked",
+        "Raised after a player asks a matched keyword topic during a scene or ask conversation (including topic-table entries), after attitude_delta and once-tracking are recorded and before any topic next event runs.",
+        [
+            new("speaker", ExprType.Text, "Resolved speaker ID (for example a roaming party ID, speaker_id, or speaker name; empty when unnamed)."),
+            new("topic", ExprType.Text, "Matched topic primary keyword (normalized lowercase)."),
+            new("query", ExprType.Text, "Raw keyword query entered by the player."),
+            new("table", ExprType.Text, "Qualified ID (module:id) of the topic-table that supplied the topic, or \"\" for a scene/event-local topic."),
+            new("area", ExprType.Text, "Current area qualified ID (module:id).", "area"),
+            new("attitude", ExprType.Number, "Speaker's persisted attitude after any attitude_delta on the topic."),
+            new("first_time", ExprType.Boolean, "True the first time this speaker was asked this topic."),
+        ],
+        raised =>
+        [
+            ("speaker", ScriptArg.Of(raised.Speaker)),
+            ("topic", ScriptArg.Of(raised.Topic)),
+            ("query", ScriptArg.Of(raised.Query)),
+            ("table", ScriptArg.Of(raised.Table)),
+            ("area", ScriptArg.Of(raised.Area)),
+            ("attitude", ScriptArg.Of(raised.Attitude)),
+            ("first_time", ScriptArg.Of(raised.FirstTime)),
+        ]);
+
     private static IReadOnlyList<ScriptField> RuleQuery(ScriptField own) =>
     [
         new("behavior", ExprType.Text, "The combat behavior (module:id).", "combat-behavior"),
@@ -609,3 +633,13 @@ public sealed record AreaEnteredRaised(
     string Entry,
     int X,
     int Y);
+
+/// <summary>Raised when a player asks a matched keyword topic in a scene or topic-table conversation.</summary>
+public sealed record DialogueTopicAskedRaised(
+    string Speaker,
+    string Topic,
+    string Query,
+    string Table,
+    string Area,
+    int Attitude,
+    bool FirstTime);

@@ -291,6 +291,19 @@ public sealed class SoloPlayPolishTests
             Assert.Equal("play", (string?)domainPayload!["action"]);
             Assert.Equal("load volley:musket", (string?)domainPayload["command"]);
 
+            Assert.True(ConsoleCommands.TryTranslate(session, "spells", out var spellsListPayload, out _));
+            Assert.Equal("play", (string?)spellsListPayload!["action"]);
+            Assert.Equal("spells", (string?)spellsListPayload["command"]);
+            Assert.True(ConsoleCommands.TryTranslate(session, "spells 1", out var spellsMemberPayload, out _));
+            Assert.Equal("play", (string?)spellsMemberPayload!["action"]);
+            Assert.Equal("spells 1", (string?)spellsMemberPayload["command"]);
+            Assert.True(ConsoleCommands.TryTranslate(session, "memorise", out var memListPayload, out _));
+            Assert.Equal("play", (string?)memListPayload!["action"]);
+            Assert.Equal("memorise", (string?)memListPayload["command"]);
+            Assert.True(ConsoleCommands.TryTranslate(session, "memorize", out var memUsPayload, out _));
+            Assert.Equal("play", (string?)memUsPayload!["action"]);
+            Assert.Equal("memorise", (string?)memUsPayload["command"]);
+
             Assert.True(debug.Event("guards").Succeeded);
             Assert.True(ConsoleCommands.TryTranslate(session, "auto all", out var payload, out _));
             Assert.Equal("combat-mode", (string?)payload!["action"]);

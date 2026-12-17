@@ -328,6 +328,9 @@ public sealed class Asking(CampaignRunner runner)
 
         if (matchedTopic is ResolvedTopic matched)
         {
+            bool firstTime = speakerMem is null
+                || matched.PrimaryKeyword.Length == 0
+                || !speakerMem.AskedTopics.Contains(matched.PrimaryKeyword);
             if (speakerMem is not null && matched.PrimaryKeyword.Length > 0)
             {
                 speakerMem.AskedTopics.Add(matched.PrimaryKeyword);
@@ -362,6 +365,17 @@ public sealed class Asking(CampaignRunner runner)
                     }
                 }
             }
+
+            string tableId = matched.Owner.Type == DefinitionTypes.TopicTable ? matched.Owner.QualifiedId : "";
+            runner.RaiseDialogueTopicAsked(
+                speakerId ?? "",
+                matched.PrimaryKeyword,
+                query,
+                tableId,
+                speakerMem?.Attitude ?? 0,
+                firstTime,
+                dice,
+                facts);
 
             if (matched.Json.TryGetProperty("next", out _))
             {

@@ -36,32 +36,40 @@ internal static class FeatureCommands
     private static bool TryMember(CampaignContext context, string token, out int member) =>
         CampaignRunner.TryResolveMemberToken(context.Campaign.Party, token, out member);
 
-    private sealed class SearchCommand : Command<string?>
+    private sealed class SearchCommand : Command<IReadOnlyList<string>>
     {
         public override string Verb => "search";
 
-        public override IReadOnlyList<string> Syntax => ["search", "search <direction>"];
+        public override IReadOnlyList<string> Syntax => ["search", "search <direction>", "search <object>"];
 
-        public override string Description => "Searches the walls around the party, or one side, for a secret door, with the area's search check; with none to find, interacts with what is there.";
+        public override string Description => "Searches the walls around the party, or one side, for a secret door, with the area's search check; with none to find, interacts with what is there, or searches a named area object.";
 
-        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string? payload)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out IReadOnlyList<string> payload)
         {
-            payload = words.Count == 2 ? words[1] : null;
-            return words.Count is 1 or 2;
+            payload = words;
+            return true;
         }
 
-        public override void Run(DomainContext context, string? direction)
+        public override void Run(DomainContext context, IReadOnlyList<string> words)
         {
             CampaignContext campaign = CampaignContext.Of(context);
-            // `search <direction>` searches walls; any other noun is an area
-            // object attempt (`search table`), mirroring open/pick/force.
-            if (direction is not null && !Facings.TryParse(direction.ToLowerInvariant(), out _) &&
-                campaign.Runner.AreaObjects.TryExecuteVerbNoun(
-                    $"search {direction}", campaign.Dice, campaign.FactSink, reportNearMiss: false))
+            // `search` or `search <direction>` searches walls; any other noun
+            // (including multi-word names like `search standing stones`) targets
+            // area objects with near-miss feedback rather than failing as an
+            // invalid compass direction.
+            if (words.Count >= 2 && !(words.Count == 2 && Facings.TryParse(words[1], out _)))
             {
+                if (!campaign.Runner.AreaObjects.TryExecuteVerbNoun(
+                    Line(words), campaign.Dice, campaign.FactSink, reportNearMiss: true))
+                {
+                    context.Emit(new RefusedFact($"there is nothing matching '{string.Join(' ', words.Skip(1))}' to search nearby."));
+                }
+
                 campaign.EnsureEmptyPartyWipeFallback();
                 return;
             }
+
+            string? direction = words.Count == 2 ? words[1] : null;
             campaign.Runner.Doors.Search(direction, campaign.Dice, campaign.FactSink);
             campaign.EnsureEmptyPartyWipeFallback();
         }

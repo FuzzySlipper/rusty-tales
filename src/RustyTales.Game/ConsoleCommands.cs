@@ -87,10 +87,17 @@ internal static class ConsoleCommands
                 return true;
             case "inventory" or "inv":
                 return TryInventory(session, words, out payload, out localNotice);
-            case "spells":
+            case "spells" when session.Screen != Screen.Play || words.Length >= 3:
                 return TrySpells(session, words, memorise: false, out payload, out localNotice);
-            case "memorise" or "memorize":
+            case "memorise" or "memorize" when session.Screen != Screen.Play || words.Length >= 3:
                 return TrySpells(session, words, memorise: true, out payload, out localNotice);
+            case "memorize" when session.Screen == Screen.Play:
+                payload = new JsonObject
+                {
+                    ["action"] = "play",
+                    ["command"] = words.Length == 1 ? "memorise" : $"memorise {string.Join(' ', words[1..])}",
+                };
+                return true;
             case "stable":
                 return TryStable(session, words, out payload, out localNotice);
             case "combatmode" or "combat-mode":

@@ -459,6 +459,27 @@ public sealed partial class CampaignRunner
         }
     }
 
+    /// <summary>Raises <see cref="RpgHooks.DialogueTopicAsked"/> after a matched keyword/topic dialogue reply.</summary>
+    internal void RaiseDialogueTopicAsked(
+        string speaker,
+        string topic,
+        string query,
+        string table,
+        int attitude,
+        bool firstTime,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        Context(dice, facts).Raise(RpgHooks.DialogueTopicAsked, new DialogueTopicAskedRaised(
+            speaker,
+            topic,
+            query,
+            table,
+            _state.Area.QualifiedId,
+            attitude,
+            firstTime));
+    }
+
     /// <summary>Runs a registered deterministic command invoked from a bounded script (<c>op({ op: "command", line })</c>), guarded against recursive script loops.</summary>
     internal void ExecuteNestedCommand(string line, DiceRoller dice, List<PlayFact> facts)
     {
