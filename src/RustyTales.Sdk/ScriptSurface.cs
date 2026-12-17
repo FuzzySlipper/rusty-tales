@@ -40,11 +40,15 @@ public sealed record ScriptOperation(DefinitionType Shape, Action<DomainContext,
 /// <param name="List">Whether the field is a list of <paramref name="Type"/>, or of <paramref name="Record"/>s (read-only in the script).</param>
 /// <param name="Record">For a field that is a record (or, with <paramref name="List"/>, a list of records): its shape, a named TypeScript interface.</param>
 /// <param name="Nullable">Whether the field or return value may be null.</param>
-public sealed record ScriptField(string Name, ExprType Type, string Description, string? Of = null, bool List = false, ScriptRecord? Record = null, bool Nullable = false, bool Scalar = false)
+public sealed record ScriptField(string Name, ExprType Type, string Description, string? Of = null, bool List = false, ScriptRecord? Record = null, bool Nullable = false, bool Scalar = false, bool Map = false)
 {
     /// <summary>A field holding one <paramref name="record"/>, or with <paramref name="list"/> a list of them.</summary>
     public static ScriptField RecordOf(string name, ScriptRecord record, string description, bool list = false, bool nullable = false) =>
         new(name, ExprType.Text, description, List: list, Record: record, Nullable: nullable);
+
+    /// <summary>A read-only key-value map of scalar values (<c>Readonly&lt;Record&lt;string, number | boolean | string&gt;&gt;</c>).</summary>
+    public static ScriptField ScalarMap(string name, string description) =>
+        new(name, ExprType.Text, description, Scalar: true, Map: true);
 }
 
 /// <summary>
@@ -81,4 +85,8 @@ public readonly record struct ScriptArg(Value? One, IReadOnlyList<Value>? Many, 
 
     /// <summary>A list of records, each as <see cref="Record"/> takes its fields.</summary>
     public static ScriptArg Records(IEnumerable<IReadOnlyList<(string Name, ScriptArg Value)>> records) => new(null, null, null, records.ToList());
+
+    /// <summary>A frozen key-value map of scalar values.</summary>
+    public static ScriptArg Map(IEnumerable<KeyValuePair<string, Value>> entries) =>
+        new(null, null, entries.Select(entry => (entry.Key, (ScriptArg)entry.Value)).ToList());
 }

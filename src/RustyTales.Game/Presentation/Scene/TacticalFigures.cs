@@ -110,17 +110,33 @@ public sealed class TacticalFigures : IDisposable
         RuleSet rules = ctx.Rules;
         CampaignRunner runner = ctx.Runner;
         string areaId = ctx.Area.QualifiedId;
-        TacticsState state = TacticsDomain.StateOf(runner.State.Domains);
-        if (TacticsArea.Find(rules, areaId) is not TacticsArea setup || !state.Areas.TryGetValue(areaId, out SortedDictionary<string, TacticalBody>? bodies))
-        {
-            Clear();
-            return;
-        }
-
         if (_areaId != areaId)
         {
             Clear();
             _areaId = areaId;
+        }
+
+        // Script-triggered one-shot FX (op({ op: "spawn_fx", ... })) work in every area, tactical or not.
+        foreach (PlayFact fact in news)
+        {
+            if (fact is ScriptFxCueFact fxFact && fxFact.AreaId == areaId
+                && rules.Find(DefinitionTypes.Fx, fxFact.FxId, out _) is Definition fxDef)
+            {
+                Vector3 anchor = fxFact.X.HasValue && fxFact.Y.HasValue
+                    ? new Vector3(
+                        (float)fxFact.X.Value,
+                        fxFact.Z.HasValue ? (float)fxFact.Z.Value : groundAt((float)fxFact.X.Value, (float)fxFact.Y.Value),
+                        (float)fxFact.Y.Value)
+                    : eye + (look * 0.6f);
+                _fx.Play(rules, ctx.Set, fxDef, anchor, MathF.Max(0.05f, (float)fxFact.DurationSec), MathF.Max(0f, (float)fxFact.DecalDurationSec));
+            }
+        }
+
+        TacticsState state = TacticsDomain.StateOf(runner.State.Domains);
+        if (TacticsArea.Find(rules, areaId) is not TacticsArea setup || !state.Areas.TryGetValue(areaId, out SortedDictionary<string, TacticalBody>? bodies))
+        {
+            ClearBodiesOnly();
+            return;
         }
 
         SlotLayout layout = SlotLayout.For(rules, setup.Area, runner.State.Campaign);
@@ -576,6 +592,27 @@ public sealed class TacticalFigures : IDisposable
         _shots.Clear();
         _pendingShots.Clear();
         _areaId = null;
+        Party = null;
+    }
+
+    private void ClearBodiesOnly()
+    {
+        foreach (Drawn drawn in _bodies.Values)
+        {
+            drawn.Figure.Retire(_retired);
+        }
+
+        foreach (List<TweenHandle> lunges in _lunges.Values)
+        {
+            CancelLunges(lunges);
+        }
+
+        _bodies.Clear();
+        _actorFx.Clear();
+        _lunges.Clear();
+        _pending.Clear();
+        _shots.Clear();
+        _pendingShots.Clear();
         Party = null;
     }
 

@@ -83,7 +83,12 @@ public static class ScriptDeclarations
         text.AppendLine();
         if (registry.InlineOperations.Count > 0)
         {
-            text.AppendLine("/** Campaign-safe inline data operations auto-projected from Core/domain OperationTypes for op({ op: \"apply\", ... }). */");
+            text.AppendLine("/**");
+            text.AppendLine(" * Campaign-safe inline data operations auto-projected from Core/domain OperationTypes for op({ op: \"apply\", ... }).");
+            text.AppendLine(" * NOTE: Expression-typed string fields (such as set_item_state.value, give_item.state[*], set_variable.value, amount, count)");
+            text.AppendLine(" * are evaluated by the Tales expression parser. Pass literal text single-quoted inside the JS string (e.g. \"'Fine'\")");
+            text.AppendLine(" * or wrap dynamic strings with expr_text(s).");
+            text.AppendLine(" */");
             List<string> inlineOps = registry.InlineOperations.Select(shape => TaggedShape("op", shape, types)).ToList();
             text.Append("type InlineOp = ").Append(string.Join("\n    | ", inlineOps)).AppendLine(";");
             text.AppendLine();
@@ -96,7 +101,11 @@ public static class ScriptDeclarations
             .ToList();
         if (inlineEventShapes.Count > 0)
         {
-            text.AppendLine("/** Campaign event kinds auto-projected from registered event kinds for op({ op: \"event\", ... }). */");
+            text.AppendLine("/**");
+            text.AppendLine(" * Campaign event kinds auto-projected from registered event kinds for op({ op: \"event\", ... }).");
+            text.AppendLine(" * NOTE: Expression-typed text fields (such as teleport.instance) evaluate as Tales expressions — wrap literal strings");
+            text.AppendLine(" * in single quotes (e.g. \"'r1_f0'\") or call expr_text(s).");
+            text.AppendLine(" */");
             List<string> inlineEvents = inlineEventShapes.Select(shape => TaggedShape("kind", shape, types)).ToList();
             text.Append("type InlineEvent = ").Append(string.Join("\n    | ", inlineEvents)).AppendLine(";");
             text.AppendLine();
@@ -131,12 +140,15 @@ public static class ScriptDeclarations
         text.AppendLine();
         text.AppendLine("/** Answers a hook point, before any C# hook and the domain's own rule; returning undefined passes the question on to them. One module answers a hook. A query (marked so) may only read: no set, after, say, op or roll. */");
         text.AppendLine("declare function hook<K extends keyof Hooks>(name: K, handler: Hooks[K]): void;");
-        text.AppendLine("/** Handles an event, after the domain raised it. */");
+        text.AppendLine("/** Handles an event, after the domain raised it, or a cross-module script signal (\"signal:<name>\"). */");
         text.AppendLine("declare function on<K extends keyof Events>(name: K, handler: (event: Events[K], state: State) => void): void;");
+        text.AppendLine("declare function on(name: `signal:${string}`, handler: (payload: Readonly<Record<string, number | boolean | string | null>>, state: State) => void): void;");
+        text.AppendLine("/** Emits a cross-module script signal (applied when the handler returns) to any loaded module listening with on(\"signal:<name>\", ...). */");
+        text.AppendLine("declare function emit(name: string, payload?: Record<string, number | boolean | string | null>): void;");
         text.AppendLine("/** Handles a timer set with after(). */");
         text.AppendLine("declare function timer(name: string, handler: (state: State) => void): void;");
-        text.AppendLine("/** A command line the game takes from the player, a panel, the console or `tales play`: the handler gets its words (the verb first) and the state; returning a text refuses it with that reason. */");
-        text.AppendLine("declare function command(verb: string, handler: (words: readonly string[], state: State) => string | void): void;");
+        text.AppendLine("/** A command line the game takes from the player, a panel, the console or `tales play`: the handler gets its words (the verb first) and the state; returning a text refuses it with that reason. Pass { hidden: true } for internal/test verbs. */");
+        text.AppendLine("declare function command(verb: string, handler: (words: readonly string[], state: State) => string | void, options?: { hidden?: boolean }): void;");
         text.AppendLine("/** Sets a state field when the handler returns. */");
         text.AppendLine("declare function set<K extends keyof State>(field: K, value: State[K]): void;");
         text.AppendLine("/** Calls the timer handler `name` once `ms` milliseconds of game time have passed (on the kernel clock, in a real-time area). */");
@@ -186,6 +198,17 @@ public static class ScriptDeclarations
 
     private static string FieldType(ScriptField field, HashSet<string> types)
     {
+        if (field.Map)
+        {
+            string valueType = field.Scalar
+                ? "number | boolean | string"
+                : field.Record is ScriptRecord mapRecord
+                    ? mapRecord.Name
+                    : ScriptValues.TypeName(field.Type);
+            string mapType = $"Readonly<Record<string, {valueType}>>";
+            return field.Nullable ? $"{mapType} | null" : mapType;
+        }
+
         string type = field.Scalar
             ? "number | boolean | string"
             : field.Record is ScriptRecord record
@@ -321,6 +344,8 @@ public static class ScriptDeclarations
         interface Object { }
         interface ObjectConstructor { keys(o: object): string[]; }
         type Record<K extends string | number | symbol, T> = { [P in K]: T; };
+        type Readonly<T> = { readonly [P in keyof T]: T[P]; };
+        type Partial<T> = { [P in keyof T]?: T[P]; };
         declare var Object: ObjectConstructor;
         interface Function { }
         interface CallableFunction extends Function { }

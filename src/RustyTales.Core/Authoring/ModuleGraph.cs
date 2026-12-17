@@ -510,6 +510,7 @@ public static class ModuleGraphBuilder
         List<GraphEventEdge> allEventEdges = [];
 
         Dictionary<string, (string TargetAreaId, string TargetEntry)> teleports = new(StringComparer.Ordinal);
+        Dictionary<string, string> generatorTeleports = new(StringComparer.Ordinal);
         Dictionary<string, List<string>> openEventsByDoorId = new(StringComparer.Ordinal);
         Dictionary<string, List<string>> itemSourcesByItemId = new(StringComparer.Ordinal);
         Dictionary<string, List<GraphEventTrigger>> triggersByEvent = eventDefs.ToDictionary(def => def.QualifiedId, _ => new List<GraphEventTrigger>(), StringComparer.Ordinal);
@@ -735,6 +736,10 @@ public static class ModuleGraphBuilder
                     {
                         teleports[evt.QualifiedId] = (destArea.QualifiedId, destEntry);
                     }
+                    else if (TryRef(rules, evt, "$.generator") is Definition destGen)
+                    {
+                        generatorTeleports[evt.QualifiedId] = destGen.QualifiedId;
+                    }
 
                     break;
                 }
@@ -868,6 +873,25 @@ public static class ModuleGraphBuilder
                 }
 
                 idx++;
+            }
+        }
+
+        Dictionary<string, Definition> generatorsById = rules.OfType(DefinitionTypes.Generator)
+            .ToDictionary(def => def.QualifiedId, StringComparer.Ordinal);
+        HashSet<string> reachableGenerators = new(StringComparer.Ordinal);
+        HashSet<string> expandedGenerators = new(StringComparer.Ordinal);
+
+        if (campaignDef is not null && TryRef(rules, campaignDef, "$.start.generator") is Definition startGen)
+        {
+            reachableGenerators.Add(startGen.QualifiedId);
+        }
+
+        // Modules with bounded scripts can teleport into any generator via inline op({ op: "event", event: { kind: "teleport", generator } }).
+        if (rules.Scripts.Modules.Count > 0)
+        {
+            foreach (string genId in generatorsById.Keys)
+            {
+                reachableGenerators.Add(genId);
             }
         }
 
@@ -1087,6 +1111,55 @@ public static class ModuleGraphBuilder
                         {
                             changed = true;
                         }
+                    }
+                }
+
+                if (generatorTeleports.TryGetValue(evtId, out string? destGenId) && generatorsById.ContainsKey(destGenId))
+                {
+                    if (reachableGenerators.Add(destGenId))
+                    {
+                        changed = true;
+                    }
+                }
+            }
+
+            // 3. Expand reachable procedural generators (and any fragments they stamp) to mark emitted events reachable.
+            foreach (string genId in reachableGenerators.ToList())
+            {
+                if (!expandedGenerators.Add(genId) || !generatorsById.TryGetValue(genId, out Definition? genDef))
+                {
+                    continue;
+                }
+
+                void MarkGeneratorEvents(Definition sourceDef, string triggerKind)
+                {
+                    foreach (ReferenceSite site in sourceDef.References)
+                    {
+                        if (site.Kind is ReferenceKind { DefinitionType: "event" }
+                            && TryRef(rules, sourceDef, site.JsonPath) is Definition genEvt
+                            && eventsById.ContainsKey(genEvt.QualifiedId))
+                        {
+                            if (reachableEvents.Add(genEvt.QualifiedId))
+                            {
+                                changed = true;
+                            }
+
+                            if (triggersByEvent.TryGetValue(genEvt.QualifiedId, out List<GraphEventTrigger>? genTriggers)
+                                && !genTriggers.Any(t => t.Kind == triggerKind && t.AreaId == sourceDef.QualifiedId))
+                            {
+                                genTriggers.Add(new GraphEventTrigger(triggerKind, sourceDef.QualifiedId, null, null, null, null, false));
+                            }
+                        }
+                    }
+                }
+
+                MarkGeneratorEvents(genDef, "generator");
+                foreach (ReferenceSite site in genDef.References)
+                {
+                    if (site.Kind is ReferenceKind { DefinitionType: "fragment" }
+                        && TryRef(rules, genDef, site.JsonPath) is Definition fragDef)
+                    {
+                        MarkGeneratorEvents(fragDef, "fragment");
                     }
                 }
             }

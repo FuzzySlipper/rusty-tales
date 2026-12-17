@@ -372,6 +372,33 @@ public sealed class SceneOperations(CampaignRunner runner)
 
                     break;
                 }
+                case "clear_conditions":
+                {
+                    (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
+                    HashSet<string>? keepTags = ReadStringSet(operation, "keep_tags");
+                    HashSet<string>? onlyTags = ReadStringSet(operation, "only_tags");
+                    List<Definition> active = affectedCreature.ActiveConditions.Definitions.ToList();
+                    foreach (Definition cond in active)
+                    {
+                        HashSet<string>? tags = Rules.Tags.GetValueOrDefault(cond);
+                        if (keepTags is not null && tags is not null && tags.Overlaps(keepTags))
+                        {
+                            continue;
+                        }
+
+                        if (onlyTags is not null && (tags is null || !tags.Overlaps(onlyTags)))
+                        {
+                            continue;
+                        }
+
+                        if (affectedCreature.ActiveConditions.Remove(cond) && !quietBasic)
+                        {
+                            facts.Add(new SceneConditionFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, cond.Name, false));
+                        }
+                    }
+
+                    break;
+                }
                 case "identify":
                 {
                     if (ResolveRecipient(operation).AffectedCharacter is Character affectedCharacter)
@@ -512,6 +539,65 @@ public sealed class SceneOperations(CampaignRunner runner)
                     if (count > 0)
                     {
                         facts.Add(new TextFact($"Consumed {count}x {itemDef.Name}."));
+                    }
+
+                    break;
+                }
+                case "clear_inventory":
+                {
+                    string scope = operation.TryGetProperty("scope", out JsonElement scEl) && scEl.ValueKind == JsonValueKind.String
+                        ? scEl.GetString()!.Trim().ToLowerInvariant()
+                        : "all";
+                    HashSet<string>? keepTags = ReadStringSet(operation, "keep_tags");
+                    HashSet<Definition>? keepItems = null;
+                    if (operation.TryGetProperty("keep_items", out JsonElement keepItemsEl) && keepItemsEl.ValueKind == JsonValueKind.Array)
+                    {
+                        keepItems = [];
+                        for (int ki = 0; ki < keepItemsEl.GetArrayLength(); ki++)
+                        {
+                            if (Rules.TryReference(owner, $"{path}.keep_items[{ki}]") is Definition keepDef)
+                            {
+                                keepItems.Add(keepDef);
+                            }
+                        }
+                    }
+
+                    bool ShouldKeep(ItemCopy copy)
+                    {
+                        if (keepItems is not null && keepItems.Contains(copy.Item))
+                        {
+                            return true;
+                        }
+
+                        if (keepTags is not null && Rules.Tags.TryGetValue(copy.Item, out HashSet<string>? itemTags) && itemTags.Overlaps(keepTags))
+                        {
+                            return true;
+                        }
+
+                        return false;
+                    }
+
+                    Character? recipient = ResolveRecipient(operation).AffectedCharacter;
+                    bool clearEquipment = scope is "equipment" or "all";
+                    bool clearPack = scope is "pack" or "all";
+                    if (clearEquipment && recipient is not null)
+                    {
+                        List<ItemCopy> keptEquip = recipient.Equipment.Copies.Where(ShouldKeep).ToList();
+                        recipient.Equipment.Clear();
+                        recipient.Equipment.AddCopies(keptEquip);
+                    }
+
+                    if (clearPack)
+                    {
+                        if (recipient is not null)
+                        {
+                            FilterPackInPlace(recipient.Pack, ShouldKeep);
+                        }
+
+                        if (runner.Packs.Shared)
+                        {
+                            FilterPackInPlace(State.Inventory, ShouldKeep);
+                        }
                     }
 
                     break;
@@ -1189,6 +1275,30 @@ public sealed class SceneOperations(CampaignRunner runner)
 
                     break;
                 }
+                case "set_stat":
+                {
+                    (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
+                    string stat = operation.GetProperty("stat").GetString()!;
+                    decimal targetValue = CampaignRunner.Located(owner, $"{path}.value", () => evaluator.Evaluate(
+                        Rules.Expression(owner, $"{path}.value"), CurrentScope()).Number);
+                    if (affectedCharacter is not null && CharacterMutations.ApplySetStat(Rules, affectedCharacter, stat, targetValue, out decimal delta, out decimal after))
+                    {
+                        CharacterMutations.ApplySetStatToCreature(Rules, affectedCreature, stat, targetValue, out _);
+                        if (delta != 0)
+                        {
+                            facts.Add(new SceneStatAlteredFact(affectedMember, affectedCharacter.Name, stat, delta, after)
+                            {
+                                Rolls = dice.Rolls.Skip(before).ToList(),
+                            });
+                        }
+                    }
+                    else if (affectedCharacter is null)
+                    {
+                        CharacterMutations.ApplySetStatToCreature(Rules, affectedCreature, stat, targetValue, out _);
+                    }
+
+                    break;
+                }
                 case "alter_level":
                 {
                     (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
@@ -1677,6 +1787,36 @@ public sealed class SceneOperations(CampaignRunner runner)
         }
 
         return remaining;
+    }
+
+    private static void FilterPackInPlace(Pack pack, Func<ItemCopy, bool> keep)
+    {
+        for (int i = pack.CopyCells.Count - 1; i >= 0; i--)
+        {
+            if (pack.CopyCells[i] is ItemCopy copy && !keep(copy))
+            {
+                pack.RemoveAt(i);
+            }
+        }
+    }
+
+    private static HashSet<string>? ReadStringSet(JsonElement element, string property)
+    {
+        if (!element.TryGetProperty(property, out JsonElement arr) || arr.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        HashSet<string> set = new(StringComparer.Ordinal);
+        foreach (JsonElement item in arr.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+            {
+                set.Add(item.GetString()!);
+            }
+        }
+
+        return set.Count > 0 ? set : null;
     }
 }
 

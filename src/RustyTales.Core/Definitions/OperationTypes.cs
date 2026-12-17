@@ -671,20 +671,51 @@ public static class OperationTypes
         ],
         """{ "op": "set_actor_state", "actor": "cocoon", "state": "adult" }""");
 
+    public static DefinitionType ClearConditions { get; } = new(
+        "clear_conditions",
+        "Removes active conditions from the recipient (optionally keeping conditions matching keep_tags or restricting removal to only_tags).",
+        [
+            new("keep_tags", new ListKind(new TextKind()), false, "Optional condition tags to preserve."),
+            new("only_tags", new ListKind(new TextKind()), false, "Optional condition tags restricting removal to conditions carrying at least one listed tag."),
+            To,
+        ],
+        """{ "op": "clear_conditions", "keep_tags": ["permanent"] }""");
+
+    public static DefinitionType SetStat { get; } = new(
+        "set_stat",
+        "Sets a character attribute (clamped to [min, max]), track maximum (max_<track>), numeric derived stat bonus, or age directly to an expression value.",
+        [
+            new("stat", new TextKind(), true, "Attribute ID, \"max_<track>\", numeric derived stat ID (sets its permanent bonus), or \"age\"."),
+            new("value", new ExpressionKind(ExprType.Number, ActionRoots), true, "Target numeric value expression."),
+            To,
+        ],
+        """{ "op": "set_stat", "stat": "attack", "value": "4" }""");
+
+    public static DefinitionType ClearInventory { get; } = new(
+        "clear_inventory",
+        "Clears carried pack items and/or equipped items, optionally keeping items matching keep_tags or keep_items (useful for roguelike/arena run resets).",
+        [
+            new("scope", new EnumKind(["pack", "equipment", "all"]), false, "What to clear: \"pack\", \"equipment\", or \"all\" (default \"all\")."),
+            new("keep_tags", new ListKind(new TextKind()), false, "Optional item tags to preserve (for example [\"soulbound\", \"key\"])."),
+            new("keep_items", new ListKind(new ReferenceKind("item")), false, "Optional item definitions (module:id) to preserve."),
+            To,
+        ],
+        """{ "op": "clear_inventory", "scope": "all", "keep_tags": ["soulbound"] }""");
+
     /// <summary>Campaign-safe non-combat operations auto-projected into TypeScript's <c>InlineOp</c> union.</summary>
     public static IReadOnlyList<DefinitionType> CampaignSafe { get; } =
     [
-        Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState,
-        AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If,
+        Damage, Heal, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState,
+        AlterStat, SetStat, AlterLevel, AdvanceTime, JournalEntry, Check, If,
         SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState,
         MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject,
         SetObjectVisibility, TransferItem, CopyItem, EnchantItem,
-        GrantVision, RevealArea, GiveItem, TakeItem, GiveCurrency, TakeCurrency, SetVariable, SetTransport,
+        GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, SetTransport,
         MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty,
         MoveActor, PushParty, SetActorState,
     ];
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty, MoveActor, PushParty, SetActorState];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, SetStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty, MoveActor, PushParty, SetActorState];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

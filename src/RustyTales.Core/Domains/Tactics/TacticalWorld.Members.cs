@@ -504,7 +504,18 @@ internal sealed partial class TacticalWorld
             }
         }
 
-        _context.Raise(TacticsHooks.BodyDefeated, new BodyDefeatedRaised(Area.QualifiedId, body.Id, placement.Faction, placement.Members.Select(member => member.Monster.QualifiedId).ToList(), NowMs));
+        SpatialVec3 defeatedPos = WorldPosOf(body);
+        _context.Raise(TacticsHooks.BodyDefeated, new BodyDefeatedRaised(
+            Area.QualifiedId,
+            body.Id,
+            placement.Faction,
+            placement.Members.Select(member => member.Monster.QualifiedId).ToList(),
+            NowMs,
+            defeatedPos.X,
+            defeatedPos.Y,
+            defeatedPos.Z,
+            body.X,
+            body.Y));
     }
 
     /// <summary>The <c>members</c> command: each body's members, their tracks and whether they are down.</summary>

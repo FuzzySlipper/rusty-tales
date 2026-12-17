@@ -64,6 +64,22 @@ public static class TacticsHooks
             ("now_ms", ScriptArg.Of(raised.NowMs)),
         ]);
 
+    /// <summary>Continuous 3D world position { x, y, z } in Tales coordinates (X east, Y south, Z up).</summary>
+    public static ScriptRecord Point3D { get; } = new(
+        "Point3D",
+        "Continuous 3D world position [x, y, z] in Tales coordinates (X east, Y south, Z up).",
+        [
+            new("x", ExprType.Number, "World X coordinate (east)."),
+            new("y", ExprType.Number, "World Y coordinate (south)."),
+            new("z", ExprType.Number, "World Z coordinate (elevation)."),
+        ]);
+
+    /// <summary>Builds a <see cref="Point3D"/> script argument rounded to 4 decimal places.</summary>
+    public static ScriptArg Point3DArg(double x, double y, double z) => ScriptArg.Record(
+        ("x", ScriptArg.Of((decimal)Math.Round(x, 4))),
+        ("y", ScriptArg.Of((decimal)Math.Round(y, 4))),
+        ("z", ScriptArg.Of((decimal)Math.Round(z, 4))));
+
     /// <summary>Raised when a tactical body's last member is down and the body is defeated.</summary>
     public static EventPoint<BodyDefeatedRaised> BodyDefeated { get; } = new(
         "tactics.body_defeated",
@@ -73,6 +89,8 @@ public static class TacticsHooks
             new("body", ExprType.Text, "The body's ID in the area's tactics."),
             new("faction", ExprType.Text, "The body's faction."),
             new("monsters", ExprType.Text, "Its members' monsters (module:id), one per member; empty for a body with no members.", "monster", List: true),
+            ScriptField.RecordOf("at", FormationHooks.Point, "Grid cell [x, y] where the body was defeated."),
+            ScriptField.RecordOf("pos", Point3D, "3D world position { x, y, z } where the body was defeated (cell center in grid areas)."),
             new("now_ms", ExprType.Number, "The game time, in milliseconds."),
         ],
         raised =>
@@ -81,6 +99,8 @@ public static class TacticsHooks
             ("body", ScriptArg.Of(raised.Body)),
             ("faction", ScriptArg.Of(raised.Faction)),
             ("monsters", ScriptArg.List(raised.Monsters)),
+            ("at", FormationHooks.Arg(new BoardPoint(raised.CellX, raised.CellY))),
+            ("pos", Point3DArg(raised.X, raised.Y, raised.Z)),
             ("now_ms", ScriptArg.Of(raised.NowMs)),
         ]);
 
@@ -445,8 +465,18 @@ public sealed record MemberDownRaised(string Area, string Body, string Member, b
 /// <summary>Member <paramref name="Member"/> of <paramref name="Body"/> took <paramref name="Damage"/> damage and survived at <paramref name="NowMs"/>.</summary>
 public sealed record MemberDamagedRaised(string Area, string Body, string Member, bool Party, string Monster, string By, string ByActor, decimal Damage, long NowMs);
 
-/// <summary>Body <paramref name="Body"/> of <paramref name="Faction"/> in <paramref name="Area"/> is defeated at <paramref name="NowMs"/>, with one monster per member.</summary>
-public sealed record BodyDefeatedRaised(string Area, string Body, string Faction, IReadOnlyList<string> Monsters, long NowMs);
+/// <summary>Body <paramref name="Body"/> of <paramref name="Faction"/> in <paramref name="Area"/> is defeated at <paramref name="NowMs"/>, with one monster per member and its last cell/world position.</summary>
+public sealed record BodyDefeatedRaised(
+    string Area,
+    string Body,
+    string Faction,
+    IReadOnlyList<string> Monsters,
+    long NowMs,
+    double X = 0,
+    double Y = 0,
+    double Z = 0,
+    int CellX = 0,
+    int CellY = 0);
 
 /// <summary>Body <paramref name="Body"/> completed a step or was halted at <paramref name="NowMs"/>.</summary>
 public sealed record BodyMovedRaised(string Area, string Body, bool Party, BoardPoint From, BoardPoint To, string Facing, bool Blocked, string? ContactBody, long NowMs);

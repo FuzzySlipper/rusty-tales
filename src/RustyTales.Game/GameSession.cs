@@ -626,7 +626,14 @@ internal sealed class GameSession(ModuleLibrary library)
         return "tactical";
     }
 
-    internal sealed record QueuedSound(Definition Sound, ModuleSet SourceSet, AudioBus? BusOverride = null);
+    internal sealed record QueuedSound(
+        Definition Sound,
+        ModuleSet SourceSet,
+        AudioBus? BusOverride = null,
+        float VolumeScale = 1f,
+        float PitchScale = 1f,
+        System.Numerics.Vector3? WorldPos = null,
+        float SpatialRange = 12f);
 
     private readonly List<QueuedSound> _sounds = [];
 
@@ -2675,7 +2682,7 @@ internal sealed class GameSession(ModuleLibrary library)
                 LastRefusal = refused.Reason;
             }
 
-            if (fact is BodyMotionFact or BodyCancelledFact or ActionPhaseFact or ActionInterruptedFact or ActionDoneFact or BodyHitFact)
+            if (fact is BodyMotionFact or BodyCancelledFact or ActionPhaseFact or ActionInterruptedFact or ActionDoneFact or BodyHitFact or ScriptFxCueFact)
             {
                 _sceneFacts.Add(fact);
             }
@@ -2683,6 +2690,24 @@ internal sealed class GameSession(ModuleLibrary library)
             if (fact is MediaFact { Sound: Definition sound } && Set is ModuleSet mediaSet)
             {
                 _sounds.Add(new QueuedSound(sound, mediaSet, AudioBus.Sfx));
+            }
+            else if (fact is ScriptSoundCueFact sc && Set is ModuleSet scSet && scSet.Rules is RuleSet scRules)
+            {
+                Definition? scDef = scRules.Find(DefinitionTypes.SoundBank, sc.SoundId, out _)
+                    ?? scRules.Find(DefinitionTypes.Asset, sc.SoundId, out _);
+                if (scDef is not null)
+                {
+                    AudioBus scBus = sc.Bus switch
+                    {
+                        "ui" => AudioBus.Ui,
+                        "ambient" => AudioBus.Ambient,
+                        _ => AudioBus.Sfx,
+                    };
+                    System.Numerics.Vector3? worldPos = sc.X.HasValue && sc.Y.HasValue
+                        ? new System.Numerics.Vector3((float)sc.X.Value, (float)(sc.Z ?? 0.5), (float)sc.Y.Value)
+                        : null;
+                    _sounds.Add(new QueuedSound(scDef, scSet, scBus, (float)sc.Volume, (float)sc.Pitch, worldPos, (float)sc.Range));
+                }
             }
             else
             {
@@ -2723,7 +2748,7 @@ internal sealed class GameSession(ModuleLibrary library)
             // readouts are shown by audio, scene, compass and minimap rather than prose log.
             // In default (non-verbose) journal mode, also silence low-level continuous Pose
             // diagnostics, bare periodic calendar ticks, and internal variable-change lines.
-            if (fact is MediaFact
+            if (fact is MediaFact or ScriptSoundCueFact or ScriptFxCueFact
                 || (quiet && fact is MovedFact or TurnedFact)
                 || (!VerboseJournal && fact is ContinuousMovedFact
                     or ClockPeriodicFact

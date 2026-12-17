@@ -9,10 +9,13 @@ using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
 
-/// <summary>The party's shared pack.</summary>
+/// <summary>The party's shared pack and any runtime capacity expansion.</summary>
 public sealed class PartyPack
 {
     public Pack Pack { get; } = new();
+
+    /// <summary>Optional runtime override for pack space capacity (persisted in saves).</summary>
+    public int? SpacesOverride { get; set; }
 }
 
 /// <summary>
@@ -49,6 +52,17 @@ public sealed class PackDomain : ITalesDomain
         ],
         """{ "type": "event", "id": "pay_toll", "kind": "take", "item": "classic:dagger", "next": "through", "on_refused": "gate" }""");
 
+    /// <summary><c>{ "op": "set_pack_capacity", "delta": 6, "max": 36 }</c>.</summary>
+    public static DefinitionType SetPackCapacityOp { get; } = new(
+        "set_pack_capacity",
+        "Sets or adjusts the live pack grid capacity (spaces), persisted across saves and reflected immediately in pack commands and UI projections.",
+        [
+            new("spaces", new IntegerKind(), false, "Explicit new pack space count (>= 1). Mutually exclusive with delta."),
+            new("delta", new IntegerKind(), false, "Signed adjustment added to current pack spaces (clamped to >= 1 and optional max)."),
+            new("max", new IntegerKind(), false, "Optional upper bound when applying delta (or spaces)."),
+        ],
+        """{ "op": "set_pack_capacity", "delta": 6, "max": 36 }""");
+
     public string Id => "pack";
 
     public string Description => "The party's shared pack in saves, the give and take event kinds, and the checks on a campaign's pack and on item counts.";
@@ -64,6 +78,7 @@ public sealed class PackDomain : ITalesDomain
         domain.Kind(new DefinitionKind("event", Give, ChangeItems));
         domain.Kind(new DefinitionKind("event", Take, ChangeItems));
         domain.StateSection(Section);
+        domain.ScriptOperation(new ScriptOperation(SetPackCapacityOp, ApplySetPackCapacity));
         domain.SetCheck("campaign.inventory", Check);
         domain.Fact("give", "Copies of an item given to the party.");
         domain.Fact("take", "Copies of an item taken from the party.");
@@ -73,6 +88,34 @@ public sealed class PackDomain : ITalesDomain
     {
         CampaignContext campaign = CampaignContext.Of(context);
         return campaign.Runner.Items.ChangeItems((Definition)evt, campaign.FactSink);
+    }
+
+    private static void ApplySetPackCapacity(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        PartyPack partyPack = StateOf(campaign.State);
+        int current = campaign.Runner.Packs.Spaces;
+        int explicitSpaces = 0;
+        int delta = 0;
+        bool hasSpaces = json.TryGetProperty("spaces", out JsonElement spacesEl) && spacesEl.TryGetInt32(out explicitSpaces);
+        bool hasDelta = json.TryGetProperty("delta", out JsonElement deltaEl) && deltaEl.TryGetInt32(out delta);
+        if (!hasSpaces && !hasDelta)
+        {
+            throw new Kernel.Scripts.ScriptValueException("set_pack_capacity requires either \"spaces\" or \"delta\"");
+        }
+
+        int next = hasSpaces ? explicitSpaces : current + delta;
+        if (json.TryGetProperty("max", out JsonElement maxEl) && maxEl.TryGetInt32(out int maxSpaces) && maxSpaces >= 1)
+        {
+            next = Math.Min(next, maxSpaces);
+        }
+
+        if (next < 1)
+        {
+            next = 1;
+        }
+
+        partyPack.SpacesOverride = next;
     }
 
     private static void Check(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
@@ -178,6 +221,10 @@ public sealed class PackSection : StateSection<PartyPack>
         }
 
         writer.WriteEndArray();
+        if (state.SpacesOverride is int spacesOverride)
+        {
+            writer.WriteNumber("spaces", spacesOverride);
+        }
     }
 
     public override PartyPack Read(JsonElement json, StateReadContext context)
@@ -189,9 +236,14 @@ public sealed class PackSection : StateSection<PartyPack>
             return state;
         }
 
-        foreach (JsonProperty property in json.EnumerateObject().Where(property => property.Name != "cells"))
+        foreach (JsonProperty property in json.EnumerateObject().Where(property => property.Name is not ("cells" or "spaces")))
         {
-            context.Dropped($"$.{property.Name}", $"'{property.Name}' is not a pack field. Fields: cells.");
+            context.Dropped($"$.{property.Name}", $"'{property.Name}' is not a pack field. Fields: cells, spaces.");
+        }
+
+        if (json.TryGetProperty("spaces", out JsonElement spacesEl) && spacesEl.TryGetInt32(out int savedSpaces) && savedSpaces >= 1)
+        {
+            state.SpacesOverride = savedSpaces;
         }
 
         RuleSet rules = CampaignContext.RulesOf(context.Definitions);

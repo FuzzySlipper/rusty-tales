@@ -110,6 +110,42 @@ public sealed class RpgScriptsDomain : ITalesDomain
         ],
         """{ "op": "event", "event": { "kind": "combat", "encounter": "world:arena_bout" } }""");
 
+    /// <summary><c>{ "op": "play_sound", "sound": "art:sfx_pot_shatter" }</c>.</summary>
+    public static DefinitionType PlaySoundOp { get; } = new(
+        "play_sound",
+        "Plays a one-shot sound or sound_bank definition (optionally spatialized at a 3D world position or grid cell).",
+        [
+            new("sound", new TextKind(), true, "Qualified or local ID of a sound or sound_bank definition."),
+            new("bus", new EnumKind(["sfx", "ui", "ambient"]), false, "Audio bus (default \"sfx\")."),
+            new("volume", new NumberKind(), false, "Optional volume multiplier (> 0; default 1)."),
+            new("pitch", new NumberKind(), false, "Optional pitch multiplier (> 0; default 1)."),
+            new("pos", new ObjectKind([
+                new("x", new NumberKind(), true, "World X coordinate (east)."),
+                new("y", new NumberKind(), true, "World Y coordinate (south)."),
+                new("z", new NumberKind(), false, "Optional world Z elevation (defaults to ground height)."),
+            ]), false, "Optional 3D world position for spatial playback."),
+            new("at", new ListKind(new NumberKind(), 2), false, "Optional [x, y] shorthand position for spatial playback."),
+            new("range", new NumberKind(), false, "Optional spatial attenuation max range in world units (default 12)."),
+        ],
+        """{ "op": "play_sound", "sound": "art:sfx_pot_shatter", "pos": { "x": 4.5, "y": 6.5, "z": 0.4 } }""");
+
+    /// <summary><c>{ "op": "spawn_fx", "fx": "art:fx_pot_shatter", "pos": { "x": 4.5, "y": 6.5 } }</c>.</summary>
+    public static DefinitionType SpawnFxOp { get; } = new(
+        "spawn_fx",
+        "Spawns a one-shot fx definition in the current area at a world position, grid cell, or the party's current position.",
+        [
+            new("fx", new ReferenceKind("fx"), true, "The fx definition (module:id)."),
+            new("pos", new ObjectKind([
+                new("x", new NumberKind(), true, "World X coordinate (east)."),
+                new("y", new NumberKind(), true, "World Y coordinate (south)."),
+                new("z", new NumberKind(), false, "Optional world Z elevation (defaults to ground height)."),
+            ]), false, "Optional 3D world position (defaults to party position when omitted)."),
+            new("at", new ListKind(new NumberKind(), 2), false, "Optional [x, y] grid/world shorthand position."),
+            new("duration", new NumberKind(), false, "Optional lifetime in seconds (> 0; default 1.0)."),
+            new("decal_duration", new NumberKind(), false, "Optional ground decal lifetime in seconds (>= 0; default 0)."),
+        ],
+        """{ "op": "spawn_fx", "fx": "art:fx_pot_shatter", "pos": { "x": 4.5, "y": 6.5, "z": 0.3 }, "duration": 0.8 }""");
+
     public string Id => "rpg-scripts";
 
     public string Description => "The RPG's hook and event points (authored campaign events, combat behavior guards and ranks), operations definitions, and the script operations that act on the game: set_variable, run_operations, run_event and start_action.";
@@ -139,6 +175,8 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(CommandOp, ApplyCommand));
         domain.ScriptOperation(new ScriptOperation(ApplyOp, ApplyInlineOperations));
         domain.ScriptOperation(new ScriptOperation(InlineEventOp, ApplyInlineEvent));
+        domain.ScriptOperation(new ScriptOperation(PlaySoundOp, ApplyPlaySound));
+        domain.ScriptOperation(new ScriptOperation(SpawnFxOp, ApplySpawnFx));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.SpawnObject, ApplySpawnObject));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.DestroyObject, ApplyDestroyObject));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.MoveObject, ApplyMoveObject));
@@ -309,6 +347,89 @@ public sealed class RpgScriptsDomain : ITalesDomain
         {
             campaign.Runner.Chain.Run(synthetic, campaign.Dice, campaign.FactSink);
         }
+    }
+
+    private static void ApplyPlaySound(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        string rawId = Text(json, "sound").Trim();
+        Definition soundDef = campaign.Rules.Find(DefinitionTypes.SoundBank, rawId, out _)
+            ?? campaign.Rules.Find(DefinitionTypes.Asset, rawId, out _)
+            ?? throw new ScriptValueException($"play_sound names \"{rawId}\", which isn't a loaded sound asset or sound_bank definition");
+        string bus = json.TryGetProperty("bus", out JsonElement busEl) && busEl.ValueKind == JsonValueKind.String
+            ? busEl.GetString()!.Trim().ToLowerInvariant()
+            : "sfx";
+        if (bus is not ("sfx" or "ui" or "ambient"))
+        {
+            throw new ScriptValueException($"play_sound bus must be \"sfx\", \"ui\", or \"ambient\" (got \"{bus}\")");
+        }
+
+        double volume = json.TryGetProperty("volume", out JsonElement volEl) && volEl.ValueKind == JsonValueKind.Number
+            ? volEl.GetDouble()
+            : 1.0;
+        double pitch = json.TryGetProperty("pitch", out JsonElement pitchEl) && pitchEl.ValueKind == JsonValueKind.Number
+            ? pitchEl.GetDouble()
+            : 1.0;
+        double range = json.TryGetProperty("range", out JsonElement rangeEl) && rangeEl.ValueKind == JsonValueKind.Number
+            ? Math.Max(0.5, rangeEl.GetDouble())
+            : 12.0;
+        if (volume <= 0)
+        {
+            throw new ScriptValueException("play_sound volume must be > 0");
+        }
+
+        if (pitch <= 0)
+        {
+            throw new ScriptValueException("play_sound pitch must be > 0");
+        }
+
+        (double? x, double? y, double? z) = ReadOptionalPosition(json);
+        campaign.Emit(new ScriptSoundCueFact(soundDef.QualifiedId, bus, volume, pitch, x, y, z, range));
+    }
+
+    private static void ApplySpawnFx(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        string rawId = Text(json, "fx").Trim();
+        Definition fxDef = campaign.Rules.Find(DefinitionTypes.Fx, rawId, out _)
+            ?? throw new ScriptValueException($"spawn_fx names \"{rawId}\", which isn't a loaded fx definition");
+        double duration = json.TryGetProperty("duration", out JsonElement durEl) && durEl.ValueKind == JsonValueKind.Number
+            ? durEl.GetDouble()
+            : 1.0;
+        double decalDuration = json.TryGetProperty("decal_duration", out JsonElement decEl) && decEl.ValueKind == JsonValueKind.Number
+            ? Math.Max(0.0, decEl.GetDouble())
+            : 0.0;
+        if (duration <= 0)
+        {
+            throw new ScriptValueException("spawn_fx duration must be > 0");
+        }
+
+        (double? x, double? y, double? z) = ReadOptionalPosition(json);
+        campaign.Emit(new ScriptFxCueFact(campaign.Campaign.Area.QualifiedId, fxDef.QualifiedId, x, y, z, duration, decalDuration));
+    }
+
+    private static (double? X, double? Y, double? Z) ReadOptionalPosition(JsonElement json)
+    {
+        if (json.TryGetProperty("pos", out JsonElement posEl) && posEl.ValueKind == JsonValueKind.Object)
+        {
+            double x = posEl.TryGetProperty("x", out JsonElement xEl) && xEl.ValueKind == JsonValueKind.Number
+                ? xEl.GetDouble()
+                : throw new ScriptValueException("pos.x must be a number");
+            double y = posEl.TryGetProperty("y", out JsonElement yEl) && yEl.ValueKind == JsonValueKind.Number
+                ? yEl.GetDouble()
+                : throw new ScriptValueException("pos.y must be a number");
+            double? z = posEl.TryGetProperty("z", out JsonElement zEl) && zEl.ValueKind == JsonValueKind.Number
+                ? zEl.GetDouble()
+                : null;
+            return (x, y, z);
+        }
+
+        if (json.TryGetProperty("at", out JsonElement atEl) && atEl.ValueKind == JsonValueKind.Array && atEl.GetArrayLength() == 2)
+        {
+            return (atEl[0].GetDouble(), atEl[1].GetDouble(), null);
+        }
+
+        return (null, null, null);
     }
 
     private static Definition ResolveScriptArea(CampaignContext campaign, JsonElement json)

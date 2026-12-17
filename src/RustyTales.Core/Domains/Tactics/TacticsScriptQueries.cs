@@ -41,13 +41,16 @@ internal static class TacticsScriptQueries
             ScriptField.RecordOf("positions", FormationSlot, "Board positions in declaration order.", list: true),
         ]);
 
-    public static ScriptRecord Point3D { get; } = new(
-        "Point3D",
-        "Continuous 3D world position [x, y, z] in Tales coordinates (X east, Y south, Z up).",
+    public static ScriptRecord OpenCell { get; } = new(
+        "OpenCell",
+        "One open, walkable cell in the current area suitable for runtime spawning or placement.",
         [
-            new("x", ExprType.Number, "World X coordinate (east)."),
-            new("y", ExprType.Number, "World Y coordinate (south)."),
-            new("z", ExprType.Number, "World Z coordinate (elevation)."),
+            new("cell_x", ExprType.Number, "Integer grid column X."),
+            new("cell_y", ExprType.Number, "Integer grid row Y."),
+            new("x", ExprType.Number, "World X coordinate at cell center (cell_x + 0.5)."),
+            new("y", ExprType.Number, "World Y coordinate at cell center (cell_y + 0.5)."),
+            new("z", ExprType.Number, "Ground elevation Z at cell center."),
+            new("distance", ExprType.Number, "Euclidean distance from the query origin (x, y)."),
         ]);
 
     public static ScriptRecord TacticalTrack { get; } = new(
@@ -83,7 +86,7 @@ internal static class TacticsScriptQueries
             new("faction", ExprType.Text, "Faction (party, ally, enemy, neutral)."),
             new("party", ExprType.Boolean, "True for the party's own body."),
             ScriptField.RecordOf("at", FormationHooks.Point, "Current grid cell [x, y]."),
-            ScriptField.RecordOf("pos", Point3D, "Continuous 3D world position { x, y, z }, or null outside continuous areas.", nullable: true),
+            ScriptField.RecordOf("pos", TacticsHooks.Point3D, "Continuous 3D world position { x, y, z }, or null outside continuous areas.", nullable: true),
             new("yaw", ExprType.Number, "Continuous yaw in degrees (0 north, 90 east), or null outside continuous areas.", Nullable: true),
             new("facing", ExprType.Text, "Current facing (north, east, south, west)."),
             new("distance", ExprType.Number, "Distance from the party body (world units in continuous areas, Manhattan cells on a grid)."),
@@ -102,7 +105,7 @@ internal static class TacticsScriptQueries
             new("area", ExprType.Text, "Current area qualified ID (module:id)."),
             new("now_ms", ExprType.Number, "Current game clock time in milliseconds."),
             ScriptField.RecordOf("party_at", FormationHooks.Point, "Party body's current grid cell [x, y]."),
-            ScriptField.RecordOf("party_pos", Point3D, "Party body's continuous 3D world position { x, y, z }, or null outside continuous areas.", nullable: true),
+            ScriptField.RecordOf("party_pos", TacticsHooks.Point3D, "Party body's continuous 3D world position { x, y, z }, or null outside continuous areas.", nullable: true),
             new("party_yaw", ExprType.Number, "Party body's continuous yaw in degrees, or null outside continuous areas.", Nullable: true),
             new("party_facing", ExprType.Text, "Party body's current facing (north, east, south, west)."),
             new("party_moving", ExprType.Boolean, "True while the party body is mid-step, dodge or turn."),
@@ -134,6 +137,21 @@ internal static class TacticsScriptQueries
             ],
             new ScriptField("light", ExprType.Number, "Illumination level in [0, 1]."),
             (context, args) => ScriptArg.Of((decimal)Math.Round(ComputeLightAt(CampaignContext.Of(context), (double)args[0].Number, (double)args[1].Number), 4))));
+
+        domain.ScriptQuery(new ScriptQuery(
+            "find_open_cells",
+            "Returns walkable, open cells in the current area whose centers fall within [min_dist, max_dist] of (x, y), sorted deterministically by (distance, cell_y, cell_x). Optionally require out-of-LOS from (x, y) (default false) and exclude cells occupied by standing bodies/actors/blocking objects (default true).",
+            [
+                ("x", ExprType.Number),
+                ("y", ExprType.Number),
+                ("min_dist", ExprType.Number),
+                ("max_dist", ExprType.Number),
+                ("require_out_of_los", ExprType.Boolean),
+                ("exclude_occupied", ExprType.Boolean),
+            ],
+            ScriptField.RecordOf("cells", OpenCell, "Matching open cells, sorted deterministically.", list: true),
+            (context, args) => QueryOpenCells(CampaignContext.Of(context), args),
+            OptionalCount: 2));
     }
 
     private static ScriptArg QueryFormation(CampaignContext campaign)
@@ -313,10 +331,191 @@ internal static class TacticsScriptQueries
             ("bodies", ScriptArg.Records(bodies)));
     }
 
-    private static ScriptArg Point3DArg(SpatialVec3 p) => ScriptArg.Record(
-        ("x", ScriptArg.Of((decimal)Math.Round(p.X, 4))),
-        ("y", ScriptArg.Of((decimal)Math.Round(p.Y, 4))),
-        ("z", ScriptArg.Of((decimal)Math.Round(p.Z, 4))));
+    private static ScriptArg Point3DArg(SpatialVec3 p) => TacticsHooks.Point3DArg(p.X, p.Y, p.Z);
+
+    private static ScriptArg QueryOpenCells(CampaignContext campaign, IReadOnlyList<Value> args)
+    {
+        double originX = (double)args[0].Number;
+        double originY = (double)args[1].Number;
+        double minDist = Math.Max(0.0, (double)args[2].Number);
+        double maxDist = Math.Max(minDist, (double)args[3].Number);
+        bool requireOutOfLos = args.Count >= 5 && args[4].Boolean;
+        bool excludeOccupied = args.Count < 6 || args[5].Boolean;
+
+        Definition area = campaign.Campaign.Area;
+        AreaMap map = campaign.Runner.Grid.Map(area);
+        ResolvedTilemap? tilemap = campaign.Rules.AreaTilemaps.GetValueOrDefault(area);
+        AreaVoxels? voxels = null;
+        if (area.Json.TryGetProperty("voxels", out _))
+        {
+            string surfId = area.Json.GetProperty("voxels").GetProperty("surfaces").GetString() ?? "";
+            voxels = AreaVoxels.Read(area, surfId, map.Width, map.Height);
+        }
+
+        HashSet<(int X, int Y)> occupied = [];
+        List<(double X, double Y)> occupiedWorld = [];
+        if (excludeOccupied)
+        {
+            occupied.Add((campaign.Campaign.X, campaign.Campaign.Y));
+            if (campaign.State.Find(TacticsDomain.Section) is TacticsState tactics
+                && TacticalWorld.OpenReadOnly(campaign, tactics.Now(campaign.Campaign.Clock)) is TacticalWorld world)
+            {
+                foreach (TacticalBody body in world.Bodies)
+                {
+                    occupied.Add((body.X, body.Y));
+                    SpatialVec3 bp = world.WorldPosOf(body);
+                    occupiedWorld.Add((bp.X, bp.Y));
+                }
+            }
+
+            foreach (ActiveActor actor in campaign.Runner.Actors.InArea(area))
+            {
+                if (!actor.Passable)
+                {
+                    occupied.Add((actor.X, actor.Y));
+                }
+            }
+
+            foreach (BoardObject obj in campaign.Runner.Board.AllInArea(area))
+            {
+                if (obj.Blocking)
+                {
+                    for (int oy = 0; oy < obj.Height; oy++)
+                    {
+                        for (int ox = 0; ox < obj.Width; ox++)
+                        {
+                            occupied.Add((obj.X + ox, obj.Y + oy));
+                        }
+                    }
+                }
+            }
+        }
+
+        int minCx = Math.Max(0, (int)Math.Floor(originX - maxDist) - 1);
+        int maxCx = Math.Min(map.Width - 1, (int)Math.Ceiling(originX + maxDist) + 1);
+        int minCy = Math.Max(0, (int)Math.Floor(originY - maxDist) - 1);
+        int maxCy = Math.Min(map.Height - 1, (int)Math.Ceiling(originY + maxDist) + 1);
+
+        double originGround = campaign.Runner.Grid.GroundAt(
+            area,
+            Math.Clamp((int)Math.Floor(originX), 0, Math.Max(0, map.Width - 1)),
+            Math.Clamp((int)Math.Floor(originY), 0, Math.Max(0, map.Height - 1)));
+        WorldPoint fromPoint = new(area.QualifiedId, originX, originY, originGround + 0.65);
+
+        List<(double Dist, int X, int Y, double Ground)> matches = [];
+        for (int cy = minCy; cy <= maxCy; cy++)
+        {
+            for (int cx = minCx; cx <= maxCx; cx++)
+            {
+                double wx = cx + 0.5;
+                double wy = cy + 0.5;
+                double dist = Math.Sqrt(((wx - originX) * (wx - originX)) + ((wy - originY) * (wy - originY)));
+                if (dist < minDist || dist > maxDist)
+                {
+                    continue;
+                }
+
+                if (voxels is not null && voxels.At(cx, cy).Shape == VoxelShape.Solid)
+                {
+                    continue;
+                }
+
+                if (tilemap is not null)
+                {
+                    if (!campaign.Runner.Grid.IsTilemapCellPassable(area, tilemap, cx, cy, out _))
+                    {
+                        continue;
+                    }
+                }
+                else
+                {
+                    // On an edge-wall map, solid/walled-off cells have all 4 edges walled (unless it's the party's own cell).
+                    bool hasOpenEdge = false;
+                    foreach (Facing f in Enum.GetValues<Facing>())
+                    {
+                        if (AreaMap.EffectiveEdge(campaign.Runner.Grid.EdgeFor(map, cx, cy, f), f) != Edge.Wall)
+                        {
+                            hasOpenEdge = true;
+                            break;
+                        }
+                    }
+
+                    if (!hasOpenEdge && !(cx == campaign.Campaign.X && cy == campaign.Campaign.Y))
+                    {
+                        continue;
+                    }
+                }
+
+                if (excludeOccupied)
+                {
+                    if (occupied.Contains((cx, cy)))
+                    {
+                        continue;
+                    }
+
+                    bool nearBody = false;
+                    foreach ((double bx, double by) in occupiedWorld)
+                    {
+                        double dx = wx - bx;
+                        double dy = wy - by;
+                        if ((dx * dx) + (dy * dy) < 0.25)
+                        {
+                            nearBody = true;
+                            break;
+                        }
+                    }
+
+                    if (nearBody)
+                    {
+                        continue;
+                    }
+                }
+
+                double ground = voxels is not null
+                    ? voxels.GroundAt((float)wx, (float)wy)
+                    : campaign.Runner.Grid.GroundAt(area, cx, cy);
+
+                if (requireOutOfLos)
+                {
+                    WorldPoint toPoint = new(area.QualifiedId, wx, wy, ground + 0.65);
+                    if (campaign.Runner.World.InSight(fromPoint, toPoint))
+                    {
+                        continue;
+                    }
+                }
+
+                matches.Add((dist, cx, cy, ground));
+            }
+        }
+
+        matches.Sort((a, b) =>
+        {
+            int cmp = a.Dist.CompareTo(b.Dist);
+            if (cmp != 0)
+            {
+                return cmp;
+            }
+
+            cmp = a.Y.CompareTo(b.Y);
+            return cmp != 0 ? cmp : a.X.CompareTo(b.X);
+        });
+
+        List<IReadOnlyList<(string Name, ScriptArg Value)>> records = new(matches.Count);
+        foreach ((double dist, int cx, int cy, double ground) in matches)
+        {
+            records.Add(
+            [
+                ("cell_x", ScriptArg.Of(cx)),
+                ("cell_y", ScriptArg.Of(cy)),
+                ("x", ScriptArg.Of((decimal)(cx + 0.5))),
+                ("y", ScriptArg.Of((decimal)(cy + 0.5))),
+                ("z", ScriptArg.Of((decimal)Math.Round(ground, 4))),
+                ("distance", ScriptArg.Of((decimal)Math.Round(dist, 3))),
+            ]);
+        }
+
+        return ScriptArg.Records(records);
+    }
 
     private static List<IReadOnlyList<(string Name, ScriptArg Value)>> ReadTracks(RuleSet rules, Evaluator evaluator, Creature creature)
     {

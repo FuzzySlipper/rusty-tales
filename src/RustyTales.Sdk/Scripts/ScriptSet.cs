@@ -23,9 +23,16 @@ namespace RustyTales.Sdk.Scripts;
 /// </summary>
 public sealed class ScriptSet
 {
+    /// <summary>Prefix for cross-module custom script signals (<c>on("signal:&lt;name&gt;", ...)</c> / <c>emit("&lt;name&gt;", payload)</c>).</summary>
+    public const string SignalPrefix = "signal:";
+
+    private const int MaxSignalDepth = 8;
+
     private readonly List<ModuleScriptsLoaded> _modules;
 
     private readonly DomainRegistry _registry;
+
+    private int _signalDepth;
 
     private ScriptSet(List<ModuleScriptsLoaded> modules, DomainRegistry registry)
     {
@@ -118,9 +125,20 @@ public sealed class ScriptSet
 
             foreach (string scriptEvent in handlers.Events.Keys)
             {
-                if (registry.EventPoints.All(registered => registered.Name != scriptEvent))
+                if (scriptEvent.StartsWith(SignalPrefix, StringComparison.Ordinal))
                 {
-                    problems.Add(new ModuleDiagnostic("script.unknown-event", $"The scripts handle event \"{scriptEvent}\", which no registered domain raises. Events: {Names(registry.EventPoints.Select(e => e.Name))} (`tales schema scripts`).", manifest.Id, manifest.Source.Location));
+                    if (scriptEvent.Length == SignalPrefix.Length)
+                    {
+                        problems.Add(new ModuleDiagnostic("script.unknown-event", "on(\"signal:...\", ...) needs a non-empty signal name after \"signal:\".", manifest.Id, manifest.Source.Location));
+                    }
+                    else
+                    {
+                        module.Signals.Add(scriptEvent);
+                    }
+                }
+                else if (registry.EventPoints.All(registered => registered.Name != scriptEvent))
+                {
+                    problems.Add(new ModuleDiagnostic("script.unknown-event", $"The scripts handle event \"{scriptEvent}\", which no registered domain raises. Events: {Names(registry.EventPoints.Select(e => e.Name))} (or \"signal:<name>\" for cross-module signals; `tales schema scripts`).", manifest.Id, manifest.Source.Location));
                 }
                 else
                 {
@@ -148,6 +166,10 @@ public sealed class ScriptSet
                 {
                     commandOwners[verb] = manifest.Id;
                     module.Commands.Add(verb);
+                    if (handlers.HiddenCommands.Contains(verb))
+                    {
+                        module.HiddenCommands.Add(verb);
+                    }
                 }
             }
 
@@ -245,6 +267,30 @@ public sealed class ScriptSet
         }
     }
 
+    /// <summary>Dispatches a cross-module script signal (<c>emit(name, payload)</c>) to every module listening with <c>on("signal:&lt;name&gt;", ...)</c>.</summary>
+    private void DispatchSignal(DomainContext context, string senderModule, string signalKey, IReadOnlyList<(string Name, ScriptArg Value)> payload)
+    {
+        if (_signalDepth >= MaxSignalDepth)
+        {
+            context.Emit(new ScriptFailedFact(senderModule, $"emit {signalKey}", $"signal dispatch exceeded max recursion depth ({MaxSignalDepth})"));
+            return;
+        }
+
+        _signalDepth++;
+        try
+        {
+            foreach (ModuleScriptsLoaded target in _modules.Where(candidate => candidate.Signals.Contains(signalKey)))
+            {
+                Call(context, target, $"on {signalKey}", handlers => handlers.Events[signalKey], (engine, handler, state) =>
+                    engine.Call(handler, JsValue.Undefined, [Fields(engine, payload), state]));
+            }
+        }
+        finally
+        {
+            _signalDepth--;
+        }
+    }
+
     /// <summary>
     /// Fires the timers due by <paramref name="untilMs"/>, earliest first (in the
     /// order they were set when two are due together), module by module. A
@@ -299,7 +345,7 @@ public sealed class ScriptSet
             InstallCall(engine, context, module, effects);
             if (readOnly is not null)
             {
-                InstallRefusing(engine, ["set", "after", "say", "op", "roll"], name => $"{name}() can't run here: {readOnly}, which may only read its state and input");
+                InstallRefusing(engine, ["set", "after", "say", "op", "emit", "roll"], name => $"{name}() can't run here: {readOnly}, which may only read its state and input");
             }
 
             module.Program.Run(engine);
@@ -409,6 +455,65 @@ public sealed class ScriptSet
                     context.Emit(new ScriptRefusedFact(module.Id, $"op {name}", refused.Message));
                 }
             }, true));
+            return JsValue.Undefined;
+        });
+        Function(engine, "emit", 1, args =>
+        {
+            string rawName = Text(args, 0, "emit's signal name").Trim();
+            string signalKey = rawName.StartsWith(SignalPrefix, StringComparison.Ordinal) ? rawName : SignalPrefix + rawName;
+            if (signalKey.Length == SignalPrefix.Length)
+            {
+                throw new ScriptValueException("emit(name, payload?) needs a non-empty signal name");
+            }
+
+            List<(string Name, ScriptArg Value)> payload = [];
+            JsValue rawPayload = Arg(args, 1);
+            if (!rawPayload.IsUndefined() && !rawPayload.IsNull())
+            {
+                if (!rawPayload.IsObject() || rawPayload.IsArray() || rawPayload.IsCallable())
+                {
+                    throw new ScriptValueException($"emit(\"{rawName}\", payload) expects a plain object payload of scalar values");
+                }
+
+                ObjectInstance obj = rawPayload.AsObject();
+                foreach (JsValue key in obj.GetOwnPropertyKeys(Types.String))
+                {
+                    if (!obj.GetOwnProperty(key).Enumerable)
+                    {
+                        continue;
+                    }
+
+                    string propName = key.AsString();
+                    JsValue field = obj.Get(key);
+                    if (field.IsUndefined())
+                    {
+                        continue;
+                    }
+
+                    if (field.IsNull())
+                    {
+                        payload.Add((propName, ScriptArg.Null));
+                    }
+                    else if (field.IsNumber())
+                    {
+                        payload.Add((propName, ScriptArg.Of(ScriptValues.Number(field.AsNumber(), $"emit payload.{propName}"))));
+                    }
+                    else if (field.IsBoolean())
+                    {
+                        payload.Add((propName, ScriptArg.Of(field.AsBoolean())));
+                    }
+                    else if (field.IsString())
+                    {
+                        payload.Add((propName, ScriptArg.Of(field.AsString())));
+                    }
+                    else
+                    {
+                        throw new ScriptValueException($"emit(\"{rawName}\", payload).{propName} must be a number, boolean, string, or null");
+                    }
+                }
+            }
+
+            effects.Add((() => DispatchSignal(context, module.Id, signalKey, payload), true));
             return JsValue.Undefined;
         });
         Function(engine, "roll", 1, args =>
@@ -603,7 +708,7 @@ public sealed class ScriptSet
     /// <summary>At load, the top level may only register handlers: the effect functions and live queries refuse.</summary>
     private static void InstallRefusing(Engine engine, DomainRegistry? registry = null)
     {
-        IEnumerable<string> names = ["set", "after", "say", "op", "roll", "read", "slice"];
+        IEnumerable<string> names = ["set", "after", "say", "op", "emit", "roll", "read", "slice"];
         if (registry is not null)
         {
             names = names.Concat(registry.ScriptQueries.Select(query => query.Name));
@@ -776,13 +881,40 @@ public sealed class ScriptSet
 
         public Dictionary<string, JsValue> Commands { get; } = new(StringComparer.Ordinal);
 
+        public HashSet<string> HiddenCommands { get; } = new(StringComparer.Ordinal);
+
         public static Handlers Install(Engine engine)
         {
             Handlers handlers = new();
             Register(engine, "hook", handlers.Hooks);
             Register(engine, "on", handlers.Events);
             Register(engine, "timer", handlers.Timers);
-            Register(engine, "command", handlers.Commands);
+            Function(engine, "command", 2, args =>
+            {
+                string key = Text(args, 0, "command's name");
+                JsValue handler = Arg(args, 1);
+                if (!handler.IsObject() || handler.AsObject() is not Jint.Native.Function.Function)
+                {
+                    throw new ScriptValueException($"command(\"{key}\", handler) needs a function as its handler");
+                }
+
+                if (!handlers.Commands.TryAdd(key, handler))
+                {
+                    throw new ScriptValueException($"command(\"{key}\", ...) is registered twice");
+                }
+
+                JsValue options = Arg(args, 2);
+                if (options.IsObject() && !options.IsArray() && !options.IsCallable())
+                {
+                    JsValue hidden = options.AsObject().Get("hidden");
+                    if (hidden.IsBoolean() && hidden.AsBoolean())
+                    {
+                        handlers.HiddenCommands.Add(key);
+                    }
+                }
+
+                return JsValue.Undefined;
+            });
             return handlers;
         }
 
@@ -821,8 +953,14 @@ public sealed class ModuleScriptsLoaded(string id, ScriptProgram program, Module
 
     public HashSet<string> Events { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Cross-module custom signal names (<c>"signal:&lt;name&gt;"</c>) its scripts listen to via <c>on(...)</c>.</summary>
+    public HashSet<string> Signals { get; } = new(StringComparer.Ordinal);
+
     public HashSet<string> Timers { get; } = new(StringComparer.Ordinal);
 
     /// <summary>The command verbs its scripts handle.</summary>
     public HashSet<string> Commands { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Subset of <see cref="Commands"/> registered with <c>{ hidden: true }</c> (callable, omitted from player-facing command lists).</summary>
+    public HashSet<string> HiddenCommands { get; } = new(StringComparer.Ordinal);
 }

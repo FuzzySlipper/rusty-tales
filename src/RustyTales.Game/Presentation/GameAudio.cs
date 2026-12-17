@@ -71,9 +71,14 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
 
             if (ResolveOneShot(queued.SourceSet, queued.Sound, defaultBus) is var (clip, bus, volume, pitch))
             {
+                float finalVolume = Math.Clamp(volume * queued.VolumeScale, 0f, 4f);
+                float finalPitch = Math.Clamp(pitch * queued.PitchScale, 0.25f, 4f);
+                AudioSourceDescriptor descriptor = queued.WorldPos is Vector3 worldPos
+                    ? SpatialOneShotSource(clip, bus, finalVolume, finalPitch, worldPos, queued.SpatialRange)
+                    : GlobalSource(clip, bus, finalVolume, finalPitch, looping: false);
                 AudioSignalHandle signal = engine.Audio.Emit(new AudioEmitRequest(
                     $"tales.sound.{++_signals}",
-                    GlobalSource(clip, bus, volume, pitch, looping: false)));
+                    descriptor));
                 _sounding[signal.Value] = clip;
             }
         }
@@ -524,6 +529,18 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
     private static AudioSourceDescriptor GlobalSource(AudioClip clip, AudioBus bus, float volume, float pitch, bool looping)
     {
         return new AudioSourceDescriptor(clip, bus, volume, pitch, looping, 0f, 1f, AudioRolloff.Linear, 0f, AudioEmitterKind.Global2d, Vector3.Zero, 0, Vector3.Zero, AudioAcoustics.Dry);
+    }
+
+    /// <summary>A 3D world-positioned one-shot sound with distance attenuation.</summary>
+    private static AudioSourceDescriptor SpatialOneShotSource(
+        AudioClip clip,
+        AudioBus bus,
+        float volume,
+        float pitch,
+        Vector3 position,
+        float maxDistance)
+    {
+        return new AudioSourceDescriptor(clip, bus, volume, pitch, false, 1f, MathF.Max(1f, maxDistance), AudioRolloff.Linear, 0f, AudioEmitterKind.World3d, position, 0, Vector3.Zero, AudioAcoustics.Dry);
     }
 
     /// <summary>A 3D world-positioned looping emitter with distance attenuation and acoustics.</summary>

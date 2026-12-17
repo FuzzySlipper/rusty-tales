@@ -127,7 +127,6 @@ public sealed partial class CampaignRunner
         _rules = rules.ModuleRules.With(Generation.GeneratedAreas.DefinitionsOf(state.Generated));
         _state = state;
         _clockArea = state.Area;
-        Packs = PackRules.Of(state.Campaign, state.Domains);
         int stepMs = StepMsOf(state.Campaign);
         if (state.Clock.StepMs != stepMs)
         {
@@ -147,8 +146,8 @@ public sealed partial class CampaignRunner
     /// </summary>
     public RuleSet Rules => _rules;
 
-    /// <summary>How this campaign's party carries what it isn't wearing.</summary>
-    public PackRules Packs { get; }
+    /// <summary>How this campaign's party carries what it isn't wearing (reflects any runtime <c>set_pack_capacity</c> override).</summary>
+    public PackRules Packs => PackRules.Of(_state.Campaign, _state.Domains);
 
     /// <summary>Clones the campaign's authored <c>starting_party</c> NPCs into a fresh party, or null when the campaign uses party creation.</summary>
     public static List<Character>? StartingParty(RuleSet rules, Definition campaign)

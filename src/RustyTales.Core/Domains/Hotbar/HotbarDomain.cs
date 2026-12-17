@@ -37,7 +37,25 @@ public sealed class HotbarState
     /// <summary>Per-member assigned Quick Spell qualified IDs, keyed by 1-based member index.</summary>
     public Dictionary<int, string> QuickSpells { get; } = [];
 
+    /// <summary>Optional runtime override for active hotbar slot count (1..12), persisted in saves.</summary>
+    public int? SlotCountOverride { get; set; }
+
     public bool SeededStartingHotbar { get; set; }
+
+    public int EffectiveSlotCount(Definition campaign)
+    {
+        if (SlotCountOverride is int overridden)
+        {
+            return Math.Clamp(overridden, 1, MaxSlot);
+        }
+
+        if (campaign.Json.TryGetProperty("hotbar_slots", out JsonElement slotsEl) && slotsEl.TryGetInt32(out int declared))
+        {
+            return Math.Clamp(declared, 1, MaxSlot);
+        }
+
+        return DefaultSlotCount;
+    }
 
     public Dictionary<int, HotbarSlot> SlotsForMember(int member)
     {
@@ -93,6 +111,16 @@ public sealed class HotbarDomain : ITalesDomain
         ],
         """{ "op": "quickspell_set", "member": 1, "spell": "rules:fire_bolt" }""");
 
+    public static DefinitionType HotbarCapacityOp { get; } = new(
+        "hotbar_capacity",
+        "Sets or adjusts the active hotbar slot count (1..12), persisted across saves and reflected immediately in the hotbar projection and UI.",
+        [
+            new("slots", new IntegerKind(), false, "Explicit hotbar slot count (1..12). Mutually exclusive with delta."),
+            new("delta", new IntegerKind(), false, "Signed adjustment added to current hotbar slot count (clamped to 1..max)."),
+            new("max", new IntegerKind(), false, "Optional upper cap (1..12; defaults to 12)."),
+        ],
+        """{ "op": "hotbar_capacity", "delta": 1, "max": 10 }""");
+
     public string Id => "hotbar";
 
     public string Description => "Persistent per-member and shared interactive hotbar bindings (items, spells, actions, commands) plus generalized UI drag-and-drop (`ui-drop` + `ui.drop` script hooks).";
@@ -112,6 +140,7 @@ public sealed class HotbarDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(HotbarBindOp, ApplyHotbarBindOp));
         domain.ScriptOperation(new ScriptOperation(HotbarClearOp, ApplyHotbarClearOp));
         domain.ScriptOperation(new ScriptOperation(QuickSpellSetOp, ApplyQuickSpellSetOp));
+        domain.ScriptOperation(new ScriptOperation(HotbarCapacityOp, ApplyHotbarCapacityOp));
 
         const string hotbarSliceType = "{ active_member: number; slot_count: number; has_bindings: boolean; shared: Array<{ slot: number; kind: string; id: string; label: string; count: number | null; charges: number | null; cost: number | null; available: boolean; equipped: boolean; reason: string | null }>; members: Array<{ member: number; name: string; quick_spell: { id: string; name: string } | null; slots: Array<{ slot: number; kind: string; id: string; label: string; count: number | null; charges: number | null; cost: number | null; available: boolean; equipped: boolean; reason: string | null }> }> }";
         domain.ProjectionSlice(new ProjectionSlice("hotbar", context => ProjectHotbar(CampaignContext.Of(context).Runner), hotbarSliceType));
@@ -235,6 +264,27 @@ public sealed class HotbarDomain : ITalesDomain
         hotbar.QuickSpells[member] = spellDef?.QualifiedId ?? raw;
     }
 
+    private static void ApplyHotbarCapacityOp(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        HotbarState hotbar = StateOf(campaign.Runner.State.Domains);
+        int current = hotbar.EffectiveSlotCount(campaign.Campaign.Campaign);
+        int explicitSlots = 0;
+        int delta = 0;
+        bool hasSlots = json.TryGetProperty("slots", out JsonElement slotsEl) && slotsEl.TryGetInt32(out explicitSlots);
+        bool hasDelta = json.TryGetProperty("delta", out JsonElement deltaEl) && deltaEl.TryGetInt32(out delta);
+        if (!hasSlots && !hasDelta)
+        {
+            throw new ScriptValueException("hotbar_capacity requires either \"slots\" or \"delta\"");
+        }
+
+        int cap = json.TryGetProperty("max", out JsonElement maxEl) && maxEl.TryGetInt32(out int maxSlots)
+            ? Math.Clamp(maxSlots, 1, HotbarState.MaxSlot)
+            : HotbarState.MaxSlot;
+        int next = hasSlots ? explicitSlots : current + delta;
+        hotbar.SlotCountOverride = Math.Clamp(next, 1, cap);
+    }
+
     private static JsonObject ProjectHotbar(CampaignRunner runner)
     {
         HotbarState hotbar = StateOf(runner.State.Domains);
@@ -285,7 +335,7 @@ public sealed class HotbarDomain : ITalesDomain
         return new JsonObject
         {
             ["active_member"] = activeMember,
-            ["slot_count"] = HotbarState.DefaultSlotCount,
+            ["slot_count"] = hotbar.EffectiveSlotCount(runner.State.Campaign),
             ["has_bindings"] = hotbar.HasAnyBindings(),
             ["shared"] = sharedArr,
             ["members"] = membersArr,
@@ -1322,12 +1372,17 @@ public sealed class HotbarSection : StateSection<HotbarState>
 
     public override void Write(Utf8JsonWriter writer, HotbarState state)
     {
-        if (state.ActiveMember == 1 && !state.HasAnyBindings() && !state.SeededStartingHotbar)
+        if (state.ActiveMember == 1 && !state.HasAnyBindings() && !state.SeededStartingHotbar && state.SlotCountOverride is null)
         {
             return;
         }
 
         writer.WriteNumber("active_member", state.ActiveMember);
+        if (state.SlotCountOverride is int slotCountOverride)
+        {
+            writer.WriteNumber("slot_count", slotCountOverride);
+        }
+
         if (state.SeededStartingHotbar)
         {
             writer.WriteBoolean("seeded", true);
@@ -1405,6 +1460,11 @@ public sealed class HotbarSection : StateSection<HotbarState>
         if (json.TryGetProperty("active_member", out JsonElement amEl) && amEl.TryGetInt32(out int am) && am >= 1)
         {
             state.ActiveMember = am;
+        }
+
+        if (json.TryGetProperty("slot_count", out JsonElement scEl) && scEl.TryGetInt32(out int sc) && sc is >= 1 and <= HotbarState.MaxSlot)
+        {
+            state.SlotCountOverride = sc;
         }
 
         if (json.TryGetProperty("seeded", out JsonElement seededEl) && seededEl.ValueKind == JsonValueKind.True)

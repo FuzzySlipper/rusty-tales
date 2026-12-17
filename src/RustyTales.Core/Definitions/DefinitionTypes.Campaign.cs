@@ -1085,6 +1085,7 @@ public static partial class DefinitionTypes
             new("actions", ActionsFieldKind, false, "Optional declarative exploration actions invoked via `act <id>` or `<id>` (and rendered as UI buttons) whenever their guard holds, running an authored event or scene."),
             new("codex", CodexFieldKind, false, "Optional declarative Codex / Quest Journal entries (with optional `done` and `steps` objective tracking) surfaced whenever their guard holds, inspectable via `journal`, `codex [category]`, and the Game's Codex/Journal drawer."),
             new("starting_party", new ListKind(new ReferenceKind("npc")), false, "Pre-authored NPC characters who start the campaign as the party. When present, single-player play in the Game skips party creation and `tales play` needs no `--party` files."),
+            new("hotbar_slots", new IntegerKind(), false, $"Optional initial hotbar slot count (1..{Domains.HotbarState.MaxSlot}; defaults to {Domains.HotbarState.DefaultSlotCount}). Can be expanded at runtime via the hotbar_capacity script op."),
             new("starting_hotbar", new ListKind(new ObjectKind(
             [
                 new("slot", new IntegerKind(), true, "1-based hotbar slot (1..12)."),

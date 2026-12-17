@@ -1,0 +1,473 @@
+using System.Text;
+using RustyTales.Core.Authoring;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
+using RustyTales.Sdk.Scripts;
+
+namespace RustyTales.Tests;
+
+public sealed class ScriptErgonomicsTests
+{
+    private static readonly DomainRegistry BuiltIn = TalesDomains.Build([]);
+
+    [Fact]
+    public void Declarations_include_readonly_signals_hidden_commands_and_expr_quoting_docs()
+    {
+        Assert.Contains("type Readonly<T> = { readonly [P in keyof T]: T[P]; };", ScriptDeclarations.Library, StringComparison.Ordinal);
+        Assert.Contains("type Partial<T> = { [P in keyof T]?: T[P]; };", ScriptDeclarations.Library, StringComparison.Ordinal);
+
+        using TempModules scratch = new();
+        WriteScaffold(scratch, "decl-camp", """command("noop", (words, state) => { set("n", state.n + 1); });""");
+        ModuleSet set = LoadSet(scratch, "decl-camp");
+        string dts = ScriptDeclarations.Generate(
+            BuiltIn,
+            set.Rules!.Definitions.Select(d => (d.Type.Name, d.QualifiedId)),
+            set.Root!);
+
+        Assert.Contains("declare function on(name: `signal:${string}`", dts, StringComparison.Ordinal);
+        Assert.Contains("declare function emit(name: string, payload?:", dts, StringComparison.Ordinal);
+        Assert.Contains("options?: { hidden?: boolean }", dts, StringComparison.Ordinal);
+        Assert.Contains("declare function expr_text(a1: string): string;", dts, StringComparison.Ordinal);
+        Assert.Contains("readonly slot: string | null;", dts, StringComparison.Ordinal);
+        Assert.Contains("readonly state: Readonly<Record<string, number | boolean | string>>;", dts, StringComparison.Ordinal);
+        Assert.Contains("interface OpenCell", dts, StringComparison.Ordinal);
+        Assert.Contains("declare function find_open_cells(", dts, StringComparison.Ordinal);
+        Assert.Contains("\"tactics.body_defeated\": { readonly area:", dts, StringComparison.Ordinal);
+        Assert.Contains("readonly pos: Point3D;", dts, StringComparison.Ordinal);
+        Assert.Contains("expr_text(s)", dts, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Cross_module_signals_and_hidden_commands_work_and_guard_recursion()
+    {
+        using TempModules scratch = new();
+        WriteScaffold(
+            scratch,
+            "sig-camp",
+            campJs: """
+                command("go-deep", (words, state) => {
+                    emit("ergo-rules:set_depth", { depth: 5, tag: "crypt" });
+                });
+                command("secret-reset", (words, state) => {
+                    set("n", state.n + 1);
+                    say("hidden ran");
+                }, { hidden: true });
+                command("loop-test", (words, state) => {
+                    emit("ping", { n: 0 });
+                });
+                """,
+            rulesJs: """
+                on("signal:ergo-rules:set_depth", (payload, state) => {
+                    set("depth", Number(payload.depth));
+                    set("tag", String(payload.tag));
+                    say("rules depth=" + payload.depth + " tag=" + payload.tag);
+                });
+                on("signal:ping", (payload, state) => {
+                    set("loops", state.loops + 1);
+                    emit("ping", { n: Number(payload.n) + 1 });
+                });
+                """);
+
+        ModuleSet set = LoadSet(scratch, "sig-camp");
+        ModuleScriptsLoaded campScripts = set.Rules!.Scripts.Modules.Single(m => m.Id == "sig-camp");
+        Assert.Contains("secret-reset", campScripts.Commands);
+        Assert.Contains("secret-reset", campScripts.HiddenCommands);
+        Assert.DoesNotContain("go-deep", campScripts.HiddenCommands);
+
+        CampaignRunner runner = StartCampaign(set, "sig-camp:main");
+        List<PlayFact> facts = runner.Execute("go-deep", DeterministicRandom.Shared);
+        Assert.Contains(facts.OfType<ScriptSaidFact>(), f => f.Module == "ergo-rules" && f.Text == "rules depth=5 tag=crypt");
+
+        List<PlayFact> hiddenFacts = runner.Execute("secret-reset", DeterministicRandom.Shared);
+        Assert.Contains(hiddenFacts.OfType<ScriptSaidFact>(), f => f.Text == "hidden ran");
+
+        List<PlayFact> loopFacts = runner.Execute("loop-test", DeterministicRandom.Shared);
+        Assert.Contains(loopFacts.OfType<ScriptFailedFact>(), f => f.Reason.Contains("max recursion depth", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Party_equipped_item_exposes_slot_and_state_map_and_expr_text_preserves_apostrophes()
+    {
+        using TempModules scratch = new();
+        WriteScaffold(scratch, "gear-camp", """
+            command("inspect-weapon", (words, state) => {
+                const hero = party()[0];
+                const weapon = hero.items.find(i => i.slot === "weapon");
+                if (!weapon) { say("no weapon"); return; }
+                say("slot=" + weapon.slot + " wear=" + weapon.state.wear + " prefix=" + weapon.state.prefix);
+            });
+            command("rename-weapon", (words, state) => {
+                op({
+                    op: "apply",
+                    do: { op: "set_item_state", slot: "weapon", state: "prefix", value: expr_text("King's") }
+                });
+                op({
+                    op: "apply",
+                    do: { op: "set_item_state", slot: "weapon", state: "wear", value: "9" }
+                });
+            });
+            """);
+
+        ModuleSet set = LoadSet(scratch, "gear-camp");
+        CampaignRunner runner = StartCampaign(set, "gear-camp:main");
+
+        List<PlayFact> initial = runner.Execute("inspect-weapon", DeterministicRandom.Shared);
+        Assert.Contains(initial.OfType<ScriptSaidFact>(), f => f.Text == "slot=weapon wear=0 prefix=");
+
+        runner.Execute("rename-weapon", DeterministicRandom.Shared);
+        List<PlayFact> updated = runner.Execute("inspect-weapon", DeterministicRandom.Shared);
+        Assert.Contains(updated.OfType<ScriptSaidFact>(), f => f.Text == "slot=weapon wear=9 prefix=King's");
+    }
+
+    [Fact]
+    public void Find_open_cells_and_body_defeated_pos_and_sound_fx_ops_work()
+    {
+        using TempModules scratch = new();
+        WriteScaffold(scratch, "tactics-camp", """
+            on("tactics.body_defeated", (ev, state) => {
+                say("defeated=" + ev.body + " cell=" + ev.at.x + "," + ev.at.y + " pos=" + ev.pos.x + "," + ev.pos.y + "," + ev.pos.z);
+                op({ op: "play_sound", sound: "ergo-art:sfx_break", pos: { x: ev.pos.x, y: ev.pos.y, z: ev.pos.z }, volume: 0.75 });
+                op({ op: "spawn_fx", fx: "ergo-art:fx_burst", pos: { x: ev.pos.x, y: ev.pos.y, z: ev.pos.z }, duration: 0.6 });
+            });
+            command("scan-cells", (words, state) => {
+                const all = find_open_cells(0.5, 0.5, 1, 5, false, true);
+                const hidden = find_open_cells(0.5, 0.5, 1, 5, true, true);
+                say("all=" + all.map(c => c.cell_x + "," + c.cell_y).join(";") + "|hidden=" + hidden.map(c => c.cell_x + "," + c.cell_y).join(";"));
+            });
+            command("smite-pot", (words, state) => {
+                const t = tactics();
+                const pot = t.bodies.find(b => b.id === "pot");
+                op({ op: "apply", creature: pot.members[0].id, do: { op: "damage", track: "hp", amount: "99" } });
+            });
+            """);
+
+        ModuleSet set = LoadSet(scratch, "tactics-camp");
+        CampaignRunner runner = StartCampaign(set, "tactics-camp:main");
+
+        List<PlayFact> scan = runner.Execute("scan-cells", DeterministicRandom.Shared);
+        string scanLine = scan.OfType<ScriptSaidFact>().Single().Text;
+        // Cell [2, 0] holds pot body (excluded); cell [0, 1] is behind horizontal wall (out of LOS from [0, 0]).
+        Assert.DoesNotContain("2,0", scanLine, StringComparison.Ordinal);
+        string hiddenPart = scanLine.Split("|hidden=")[1];
+        Assert.Contains("0,1", hiddenPart, StringComparison.Ordinal);
+
+        List<PlayFact> defeat = runner.Execute("smite-pot", DeterministicRandom.Shared);
+        Assert.Contains(defeat.OfType<ScriptSaidFact>(), f => f.Text == "defeated=pot cell=2,0 pos=2.5,0.5,0");
+        ScriptSoundCueFact sound = Assert.Single(defeat.OfType<ScriptSoundCueFact>());
+        Assert.Equal("ergo-art:sfx_break", sound.SoundId);
+        Assert.Equal(2.5, sound.X);
+        Assert.Equal(0.5, sound.Y);
+        Assert.Equal(0.75, sound.Volume);
+        ScriptFxCueFact fx = Assert.Single(defeat.OfType<ScriptFxCueFact>());
+        Assert.Equal("ergo-art:fx_burst", fx.FxId);
+        Assert.Equal(2.5, fx.X);
+        Assert.Equal(0.5, fx.Y);
+        Assert.Equal(0.6, fx.DurationSec);
+    }
+
+    [Fact]
+    public void Pack_and_hotbar_capacity_ops_update_projections_and_survive_save_reload()
+    {
+        using TempModules scratch = new();
+        WriteScaffold(scratch, "cap-camp", """
+            command("expand", (words, state) => {
+                op({ op: "set_pack_capacity", delta: 6, max: 36 });
+                op({ op: "hotbar_capacity", delta: 2, max: 10 });
+            });
+            command("read-caps", (words, state) => {
+                const p = slice("pack");
+                const h = slice("hotbar");
+                say("pack=" + p.spaces + " hotbar=" + h.slot_count);
+            });
+            """);
+
+        ModuleSet set = LoadSet(scratch, "cap-camp");
+        CampaignRunner runner = StartCampaign(set, "cap-camp:main");
+
+        List<PlayFact> before = runner.Execute("read-caps", DeterministicRandom.Shared);
+        Assert.Contains(before.OfType<ScriptSaidFact>(), f => f.Text == "pack=12 hotbar=6");
+
+        runner.Execute("expand", DeterministicRandom.Shared);
+        Assert.Equal(18, runner.Packs.Spaces);
+        List<PlayFact> after = runner.Execute("read-caps", DeterministicRandom.Shared);
+        Assert.Contains(after.OfType<ScriptSaidFact>(), f => f.Text == "pack=18 hotbar=8");
+
+        string saved = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> saveProblems = [];
+        CampaignState reloadedState = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "cap-save.json", set, saveProblems)!;
+        Assert.Empty(saveProblems);
+        CampaignRunner reloaded = new(set.Rules!, reloadedState);
+        Assert.Equal(18, reloaded.Packs.Spaces);
+        List<PlayFact> afterReload = reloaded.Execute("read-caps", DeterministicRandom.Shared);
+        Assert.Contains(afterReload.OfType<ScriptSaidFact>(), f => f.Text == "pack=18 hotbar=8");
+    }
+
+    [Fact]
+    public void Run_reset_ops_clear_conditions_set_stat_and_clear_inventory_with_keep_tags()
+    {
+        using TempModules scratch = new();
+        WriteScaffold(scratch, "reset-camp", """
+            command("buff-and-clutter", (words, state) => {
+                op({
+                    op: "apply",
+                    operations: [
+                        { op: "apply_condition", condition: "ergo-rules:poisoned" },
+                        { op: "apply_condition", condition: "ergo-rules:blessed_oath" },
+                        { op: "alter_stat", stat: "str", amount: "5" },
+                        { op: "alter_stat", stat: "max_hp", amount: "8" },
+                        { op: "give_item", item: "ergo-rules:junk_rock", count: "2" },
+                        { op: "give_item", item: "ergo-rules:soul_charm", count: "1" }
+                    ]
+                });
+            });
+            command("reset-run", (words, state) => {
+                op({
+                    op: "apply",
+                    operations: [
+                        { op: "clear_conditions", keep_tags: ["permanent"] },
+                        { op: "set_stat", stat: "str", value: "12" },
+                        { op: "set_stat", stat: "max_hp", value: "10" },
+                        { op: "clear_inventory", scope: "all", keep_tags: ["soulbound"] }
+                    ]
+                });
+            });
+            """);
+
+        ModuleSet set = LoadSet(scratch, "reset-camp");
+        CampaignRunner runner = StartCampaign(set, "reset-camp:main");
+
+        runner.Execute("buff-and-clutter", DeterministicRandom.Shared);
+        Character hero = runner.State.Party[0];
+        Assert.Equal(17m, hero.Attributes["str"]);
+        Assert.Equal(18m, hero.Tracks["hp"].Max);
+        Assert.Equal(2, hero.Conditions.Count);
+        Assert.Equal(3, runner.State.Inventory.Copies.Count());
+
+        runner.Execute("reset-run", DeterministicRandom.Shared);
+        Assert.Equal(12m, hero.Attributes["str"]);
+        Assert.Equal(10m, hero.Tracks["hp"].Max);
+        Assert.Single(hero.Conditions);
+        Assert.Equal("ergo-rules:blessed_oath", hero.Conditions[0].QualifiedId);
+        // Only the soulbound charm survives in pack; non-soulbound dagger was cleared from equipment.
+        Assert.Empty(hero.Equipment.Copies);
+        ItemCopy kept = Assert.Single(runner.State.Inventory.Copies);
+        Assert.Equal("ergo-rules:soul_charm", kept.Item.QualifiedId);
+    }
+
+    [Fact]
+    public void Module_graph_marks_generator_events_reachable_without_suppressing_true_orphans()
+    {
+        using TempModules scratch = new();
+        WriteScaffold(
+            scratch,
+            "gen-camp",
+            campJs: """command("noop", (words, state) => { set("n", state.n + 1); });""",
+            extraCampDefs: """
+              ,
+              { "type": "event", "id": "ev_gen_cell", "kind": "text", "text": "Cell event." },
+              { "type": "event", "id": "ev_gen_interact", "kind": "text", "text": "Interactable event." },
+              { "type": "event", "id": "ev_orphan", "kind": "text", "text": "Truly unreachable." },
+              {
+                "type": "generator",
+                "id": "floor_gen",
+                "size": [8, 8],
+                "terrain": { "rock": { "glyph": "#", "solid": true }, "floor": { "glyph": "." } },
+                "layers": [
+                  { "id": "rooms", "step": "rooms", "count": "1", "width": [4, 4], "height": [4, 4], "terrain": "floor", "feature": "room" },
+                  { "id": "entry", "step": "place", "feature": "entry" },
+                  { "id": "chest", "step": "place", "feature": "chest", "fields": { "event": "ev_gen_cell" } }
+                ],
+                "emit": {
+                  "view": "first_person",
+                  "entries": { "start": "entry" },
+                  "interactables": {
+                    "chest": { "name": "Chest", "kind": "chest", "event": "ev_gen_interact" }
+                  }
+                }
+              }
+            """);
+
+        ModuleSet set = LoadSet(scratch, "gen-camp");
+        ModuleGraph graph = ModuleGraphBuilder.Build(set);
+        List<GraphIssue> unreachable = graph.Issues.Where(i => i.Code == "unreachable_event").ToList();
+        GraphIssue only = Assert.Single(unreachable);
+        Assert.Equal("gen-camp:ev_orphan", only.EventId);
+    }
+
+    private static ModuleSet LoadSet(TempModules scratch, string campId)
+    {
+        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, campId), [scratch.Root], domains: BuiltIn);
+        Assert.True(set.Diagnostics.Count == 0, string.Join("\n", set.Diagnostics.Select(d => d.ToString())));
+        Assert.NotNull(set.Rules);
+        return set;
+    }
+
+    private static CampaignRunner StartCampaign(ModuleSet set, string campaignId)
+    {
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.Find(DefinitionTypes.Campaign, campaignId, out _)!;
+        List<ModuleDiagnostic> problems = [];
+        Character hero = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("Hero", "ergo-rules:delver", null, Attributes: new Dictionary<string, decimal> { ["str"] = 12 }),
+            new DiceRoller(DeterministicRandom.Shared, 7, "test.hero"),
+            problems)!;
+        Assert.Empty(problems);
+        hero.Equipment.AddCopies([ItemCopy.Default(rules.Find(DefinitionTypes.Item, "ergo-rules:dagger", out _)!)]);
+        CampaignState state = CampaignRunner.NewState(rules, campaign, [hero], seed: 7);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        return runner;
+    }
+
+    private static void WriteScaffold(TempModules scratch, string campId, string campJs, string? rulesJs = null, string extraCampDefs = "")
+    {
+        scratch.Write("ergo-art/module.json", """
+            { "format": 1, "id": "ergo-art", "kind": "assets", "version": "1.0.0", "title": "Ergo Art", "requires": [], "provenance": "Test" }
+            """);
+        File.WriteAllBytes(Path.Combine(scratch.Root, "ergo-art", "sfx_break.wav"), SilentWav());
+        scratch.Write("ergo-art/assets.json", """
+            [
+              { "type": "asset", "id": "sfx_break", "media": "audio", "file": "sfx_break.wav" },
+              { "type": "fx", "id": "fx_burst", "particles": [{ "rate": 10, "lifetime": [0.3, 0.5] }] }
+            ]
+            """);
+
+        string rulesScriptsBlock = rulesJs is null
+            ? ""
+            : """, "scripts": { "files": ["scripts/rules.ts"], "state": { "depth": 1, "tag": "none", "loops": 0 } }""";
+        scratch.Write("ergo-rules/module.json", $$"""
+            { "format": 1, "id": "ergo-rules", "kind": "ruleset", "version": "1.0.0", "title": "Ergo Rules", "requires": [], "provenance": "Test"{{rulesScriptsBlock}} }
+            """);
+        if (rulesJs is not null)
+        {
+            scratch.Write("ergo-rules/scripts/out/rules.js", rulesJs);
+        }
+
+        scratch.Write("ergo-rules/ruleset.json", """
+            [
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 30, "default": 12 },
+              { "type": "derived", "id": "ac", "name": "AC", "value": "10" },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "slot", "id": "weapon", "name": "Weapon", "kinds": ["weapon"], "count": 1 },
+              { "type": "item_state", "id": "wear", "value_type": "number", "initial": "0" },
+              { "type": "item_state", "id": "prefix", "value_type": "text", "initial": "''" },
+              { "type": "item", "id": "dagger", "name": "Dagger", "kind": "weapon", "cost": 1, "currency": "gold", "weight": 1, "tags": ["melee"], "state": { "wear": "0", "prefix": "''" } },
+              { "type": "item", "id": "junk_rock", "name": "Junk Rock", "kind": "gear", "cost": 1, "currency": "gold", "weight": 1, "tags": ["junk"] },
+              { "type": "item", "id": "soul_charm", "name": "Soul Charm", "kind": "gear", "cost": 1, "currency": "gold", "weight": 1, "tags": ["soulbound"] },
+              { "type": "condition", "id": "poisoned", "name": "Poisoned", "tags": ["ailment"] },
+              { "type": "condition", "id": "blessed_oath", "name": "Blessed Oath", "tags": ["permanent"] },
+              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
+              { "type": "class", "id": "delver", "name": "Delver", "actions": [{ "action": "strike" }], "levels": [{ "xp": 0, "hp": "10" }] },
+              {
+                "type": "action",
+                "id": "strike",
+                "name": "Strike",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "always": [{ "op": "damage", "track": "hp", "amount": "5" }]
+              },
+              {
+                "type": "combat",
+                "id": "std_combat",
+                "name": "Standard Combat",
+                "track": "hp",
+                "round_seconds": 6,
+                "budget": [{ "id": "action", "per_turn": 1 }],
+                "initiative": "self.str",
+                "initiative_by": "creature",
+                "initiative_order": "highest-first",
+                "initiative_each": "combat",
+                "defeated": "self.hp <= 0"
+              },
+              { "type": "monster", "id": "pot", "name": "Clay Pot", "xp": 1, "stats": { "str": 1 }, "tracks": { "hp": 1 }, "actions": [{ "action": "strike" }] },
+              { "type": "body", "id": "hero_body", "name": "Hero", "faction": "party", "step_ms": 200 },
+              { "type": "body", "id": "pot_body", "name": "Clay Pot", "faction": "dungeon", "step_ms": 999 }
+            ]
+            """);
+
+        scratch.Write($"{campId}/module.json", $$"""
+            {
+              "format": 1,
+              "id": "{{campId}}",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "{{campId}}",
+              "requires": [
+                { "id": "ergo-rules", "version": "1.0.0" },
+                { "id": "ergo-art", "version": "1.0.0" }
+              ],
+              "provenance": "Test",
+              "scripts": { "files": ["scripts/main.ts"], "state": { "n": 0 } }
+            }
+            """);
+        scratch.Write($"{campId}/scripts/out/main.js", campJs);
+        scratch.Write($"{campId}/campaign.json", $$"""
+            [
+              {
+                "type": "area",
+                "id": "room",
+                "name": "Test Room",
+                "map": [
+                  "+--+--+--+",
+                  "|        |",
+                  "+--+--+  +",
+                  "|        |",
+                  "+--+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "tactics",
+                "id": "room_tactics",
+                "area": "room",
+                "bodies": [
+                  { "id": "party", "body": "ergo-rules:hero_body", "party": true },
+                  { "id": "pot", "body": "ergo-rules:pot_body", "at": [2, 0], "members": [{ "monster": "ergo-rules:pot" }] }
+                ]
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Ergonomics Run",
+                "inventory": { "shared": true, "spaces": 12, "columns": 6 },
+                "hotbar_slots": 6,
+                "start": { "area": "room", "entry": "start" },
+                "party": { "min": 1, "max": 1 }
+              }{{extraCampDefs}}
+            ]
+            """);
+    }
+
+    private static byte[] SilentWav()
+    {
+        // Minimal valid 44-byte PCM WAV header + 2 silent samples (16-bit mono 22050 Hz).
+        using MemoryStream ms = new();
+        using BinaryWriter bw = new(ms, Encoding.ASCII, leaveOpen: true);
+        bw.Write(Encoding.ASCII.GetBytes("RIFF"));
+        bw.Write(40);
+        bw.Write(Encoding.ASCII.GetBytes("WAVE"));
+        bw.Write(Encoding.ASCII.GetBytes("fmt "));
+        bw.Write(16);
+        bw.Write((short)1);
+        bw.Write((short)1);
+        bw.Write(22050);
+        bw.Write(44100);
+        bw.Write((short)2);
+        bw.Write((short)16);
+        bw.Write(Encoding.ASCII.GetBytes("data"));
+        bw.Write(4);
+        bw.Write(0);
+        return ms.ToArray();
+    }
+}

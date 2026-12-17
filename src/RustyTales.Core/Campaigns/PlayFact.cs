@@ -53,6 +53,41 @@ public sealed record MediaFact(Definition? Picture, Definition? Sound, Definitio
     }.Where(part => part is not null));
 }
 
+/// <summary>One-shot sound or sound_bank triggered directly by a module script (<c>op({ op: "play_sound", ... })</c>).</summary>
+public sealed record ScriptSoundCueFact(
+    string SoundId,
+    string Bus,
+    double Volume,
+    double Pitch,
+    double? X,
+    double? Y,
+    double? Z,
+    double Range) : PlayFact
+{
+    public override string Kind => "sound_cue";
+
+    public override string Describe() => X.HasValue && Y.HasValue
+        ? $"[sound {SoundId} @{X.Value:0.##},{Y.Value:0.##}]"
+        : $"[sound {SoundId}]";
+}
+
+/// <summary>One-shot FX definition spawned directly in the active area by a module script (<c>op({ op: "spawn_fx", ... })</c>).</summary>
+public sealed record ScriptFxCueFact(
+    string AreaId,
+    string FxId,
+    double? X,
+    double? Y,
+    double? Z,
+    double DurationSec,
+    double DecalDurationSec) : PlayFact
+{
+    public override string Kind => "fx_cue";
+
+    public override string Describe() => X.HasValue && Y.HasValue
+        ? $"[fx {FxId} @{X.Value:0.##},{Y.Value:0.##}]"
+        : $"[fx {FxId}]";
+}
+
 /// <summary>One ruleset-selected unknown spell awarded to an active party member.</summary>
 public sealed record SpellRewardFact(
     int Member,

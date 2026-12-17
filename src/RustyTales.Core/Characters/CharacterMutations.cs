@@ -87,6 +87,128 @@ public static class CharacterMutations
     }
 
     /// <summary>
+    /// Sets an attribute (clamped to its [min, max]), a track maximum (<c>max_&lt;track&gt;</c>),
+    /// a numeric derived stat bonus, or character <c>age</c> directly to <paramref name="value"/>.
+    /// </summary>
+    public static bool ApplySetStat(RuleSet rules, Character character, string stat, decimal value, out decimal delta, out decimal after)
+    {
+        if (stat == "age")
+        {
+            int before = character.Age;
+            int nextAge = Math.Max(0, (int)decimal.Truncate(value));
+            character.Age = nextAge;
+            after = nextAge;
+            delta = nextAge - before;
+            return true;
+        }
+
+        if (rules.Stats.TryGetValue(stat, out Stat? definition) && definition.IsAttribute)
+        {
+            decimal min = definition.Definition.Json.GetProperty("min").GetDecimal();
+            decimal max = definition.Definition.Json.GetProperty("max").GetDecimal();
+            decimal before = character.Attributes.GetValueOrDefault(stat, min);
+            decimal next = Math.Clamp(value, min, max);
+            character.Attributes[stat] = next;
+            after = next;
+            delta = next - before;
+            return true;
+        }
+
+        if (rules.TryTrack(stat, out Definition? track, out bool maximum) && maximum && track is not null)
+        {
+            TrackValue tv = character.Tracks.TryGetValue(track.Id, out TrackValue? existing)
+                ? existing
+                : (character.Tracks[track.Id] = new TrackValue());
+            decimal before = tv.Max ?? new Evaluator(rules, null).TrackMax(character.ToCreature(), track);
+            decimal nextMax = Math.Max(1, value);
+            tv.Max = nextMax;
+            if (tv.Current is decimal current && current > nextMax)
+            {
+                tv.Current = nextMax;
+            }
+
+            after = nextMax;
+            delta = nextMax - before;
+            return true;
+        }
+
+        if (rules.Stats.TryGetValue(stat, out Stat? derived) && !derived.IsAttribute && derived.Type == ExprType.Number)
+        {
+            decimal beforeBonus = character.StatBonuses.GetValueOrDefault(stat);
+            if (value == 0)
+            {
+                character.StatBonuses.Remove(stat);
+            }
+            else
+            {
+                character.StatBonuses[stat] = value;
+            }
+
+            after = new Evaluator(rules, null).Stat(character.ToCreature(), stat).Number;
+            delta = value - beforeBonus;
+            return true;
+        }
+
+        delta = 0;
+        after = 0;
+        return false;
+    }
+
+    /// <summary>Applies <c>set_stat</c> immediately to an in-combat/tactical <see cref="Creature"/>.</summary>
+    public static bool ApplySetStatToCreature(RuleSet rules, Creature creature, string stat, decimal value, out decimal after)
+    {
+        if (stat == "age")
+        {
+            int nextAge = Math.Max(0, (int)decimal.Truncate(value));
+            creature.Age = nextAge;
+            after = nextAge;
+            return true;
+        }
+
+        if (rules.Stats.TryGetValue(stat, out Stat? definition) && definition.IsAttribute)
+        {
+            decimal min = definition.Definition.Json.GetProperty("min").GetDecimal();
+            decimal max = definition.Definition.Json.GetProperty("max").GetDecimal();
+            decimal next = Math.Clamp(value, min, max);
+            creature.Values[stat] = next;
+            after = next;
+            return true;
+        }
+
+        if (rules.TryTrack(stat, out Definition? track, out bool maximum) && maximum && track is not null)
+        {
+            TrackValue tv = creature.Track(track.Id);
+            decimal nextMax = Math.Max(1, value);
+            tv.Max = nextMax;
+            if (tv.Current is decimal current && current > nextMax)
+            {
+                tv.Current = nextMax;
+            }
+
+            after = nextMax;
+            return true;
+        }
+
+        if (rules.Stats.TryGetValue(stat, out Stat? derived) && !derived.IsAttribute && derived.Type == ExprType.Number)
+        {
+            if (value == 0)
+            {
+                creature.AdvancementBonuses.Remove(stat);
+            }
+            else
+            {
+                creature.AdvancementBonuses[stat] = value;
+            }
+
+            after = new Evaluator(rules, null).Stat(creature, stat).Number;
+            return true;
+        }
+
+        after = 0;
+        return false;
+    }
+
+    /// <summary>
     /// Applies <c>alter_stat</c> immediately to an in-combat <see cref="Creature"/>
     /// so subsequent checks and damage rolls reflect the change during the fight,
     /// returning both the resulting value and the actual clamped delta applied.

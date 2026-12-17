@@ -835,13 +835,13 @@ internal static class SchemaCommand
             "  hook(name, (query, state) => answer)   answers a hook point a domain declares, before any C# hook and the domain's",
             "                                         own rule; returning undefined passes the question on to them. One module",
             "                                         answers a hook. A query (an AI choosing, which may be asked again) may only read.",
-            "  on(name, (event, state) => { ... })    handles an event point a domain raises, after its C# handlers; every module's",
-            "                                         handler runs, in load order",
+            "  on(name, (event, state) => { ... })    handles an event point a domain raises, after its C# handlers, or a cross-module",
+            "                                         script signal (\"signal:<name>\"); every module's handler runs, in load order",
             "  timer(name, (state) => { ... })        handles a timer set with after()",
-            "  command(verb, (words, state) => ...)   registers a custom CLI/console/panel command verb; `words` holds the full",
-            "                                         tokenised line (verb first), and returning a string refuses the command",
-            "Inside a handler: state.<field> reads the module's state (read-only); set(field, value), after(ms, timer), say(text)",
-            "and op({ op: name, ... }) apply in order when the handler returns, and not at all if it fails; roll(sides) rolls",
+            "  command(verb, (words, state) => ..., options?) registers a custom CLI/console/panel command verb; `words` holds the full",
+            "                                         tokenised line (verb first), returning a string refuses it; `{ hidden: true }` hides internal/test verbs",
+            "Inside a handler: state.<field> reads the module's state (read-only); set(field, value), after(ms, timer), say(text),",
+            "emit(signal, payload?) and op({ op: name, ... }) apply in order when the handler returns, and not at all if it fails; roll(sides) rolls",
             "the game's seeded dice; read(\"root.member\") reads a value a domain exposes; slice(key) reads a frozen projection",
             "slice snapshot (typed in tales.d.ts as `<Key>Slice`); and domains' functions and queries are globals.",
             "",
@@ -976,7 +976,7 @@ internal static class SchemaCommand
         return TalesCli.Ok;
     }
 
-    private static object ScriptFieldJson(ScriptField field) => new { name = field.Name, type = field.Record?.Name ?? ScriptValues.TypeName(field.Type), of = field.Of, record = field.Record is not null, list = field.List, nullable = field.Nullable, description = field.Description };
+    private static object ScriptFieldJson(ScriptField field) => new { name = field.Name, type = field.Map ? "map" : field.Record?.Name ?? ScriptValues.TypeName(field.Type), of = field.Of, record = field.Record is not null, list = field.List, map = field.Map, nullable = field.Nullable, description = field.Description };
 
     private static string ScriptTypeText(ScriptField field)
     {

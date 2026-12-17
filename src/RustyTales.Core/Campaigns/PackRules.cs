@@ -234,7 +234,14 @@ public sealed record PackRules(
     public static PackRules Of(Definition campaign, Sdk.DomainState domains)
     {
         PackRules rules = Of(campaign);
-        return Domains.PackDomain.Find(domains) is null ? rules with { Shared = false } : rules;
+        if (Domains.PackDomain.Find(domains) is not Domains.PartyPack partyPack)
+        {
+            return rules with { Shared = false };
+        }
+
+        return partyPack.SpacesOverride is int spacesOverride && spacesOverride >= 1
+            ? rules with { Spaces = spacesOverride }
+            : rules;
     }
 
     /// <summary>The pack <paramref name="character"/> carries from: the party's when packs are shared, else their own.</summary>

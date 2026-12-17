@@ -41,11 +41,13 @@ internal static class RpgScriptReads
 
     public static ScriptRecord EquippedItem { get; } = new(
         "EquippedItem",
-        "One item equipped by a party member, with its tags and per-copy item_state values.",
+        "One item equipped by a party member, with its slot ID, tags, and per-copy item_state values.",
         [
             new("id", ExprType.Text, "Item qualified ID (module:id)."),
             new("name", ExprType.Text, "Item display name."),
+            new("slot", ExprType.Text, "Equipment slot ID holding this item (for example \"weapon\", \"armor\"), or null when unslotted.", Nullable: true),
             new("tags", ExprType.Text, "Tags declared on the item.", List: true),
+            ScriptField.ScalarMap("state", "Flat key-value map of per-copy item_state values carried by this copy (boolean, number, or string)."),
             ScriptField.RecordOf("states", ItemStateEntry, "Per-copy item_state entries carried by this copy.", list: true),
         ]);
 
@@ -122,9 +124,16 @@ internal static class RpgScriptReads
             (context, args) => QueryBoardGroups(CampaignContext.Of(context), args),
             OptionalCount: 2));
 
+        domain.ScriptFunction(new ScriptFunction(
+            "expr_text",
+            "Wraps a plain string as a valid Tales expression string literal (using single quotes, double quotes, or '+' concatenation) for expression-typed op/event fields like teleport.instance, give_item.state[*], and set_item_state.value.",
+            [ExprType.Text],
+            ExprType.Text,
+            args => Value.Of(QuoteExpressionText(args[0].Text))));
+
         const string itemCopyType = "{ id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[] }";
         string partyType = "{ index: number; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; spells: string[]; equipment: " + itemCopyType + "[]; pack: " + itemCopyType + "[] }[]";
-        string packType = "{ shared: boolean; items: " + itemCopyType + "[]; by_member: Record<string, " + itemCopyType + "[]> }";
+        string packType = "{ shared: boolean; spaces: number; items: " + itemCopyType + "[]; by_member: Record<string, " + itemCopyType + "[]> }";
         const string balancesType = "{ totals: Record<string, number>; by_member: Record<string, Record<string, number>> }";
 
         domain.ProjectionSlice(new ProjectionSlice("party", context => ProjectParty(CampaignContext.Of(context)), partyType));
@@ -306,6 +315,7 @@ internal static class RpgScriptReads
         return new JsonObject
         {
             ["shared"] = campaign.Runner.Packs.Shared,
+            ["spaces"] = campaign.Runner.Packs.Spaces,
             ["items"] = shared,
             ["by_member"] = byMember,
         };
@@ -479,8 +489,11 @@ internal static class RpgScriptReads
                 .ToList();
 
             List<IReadOnlyList<(string Name, ScriptArg Value)>> items = [];
-            foreach (ItemCopy copy in member.Equipment.Copies)
+            SlotPlacement?[] placements = EquipmentSlots.Place(campaign.Rules, member.Equipment);
+            for (int copyIndex = 0; copyIndex < member.Equipment.Copies.Count; copyIndex++)
             {
+                ItemCopy copy = member.Equipment.Copies[copyIndex];
+                SlotPlacement? placed = copyIndex < placements.Length ? placements[copyIndex] : null;
                 IReadOnlyList<string> tags = campaign.Rules.Tags.TryGetValue(copy.Item, out HashSet<string>? tagSet)
                     ? tagSet.Order(StringComparer.Ordinal).ToList()
                     : [];
@@ -499,7 +512,9 @@ internal static class RpgScriptReads
                 [
                     ("id", ScriptArg.Of(copy.Item.QualifiedId)),
                     ("name", ScriptArg.Of(copy.Item.Name)),
+                    ("slot", placed is not null ? ScriptArg.Of(placed.Slot.Id) : ScriptArg.Null),
                     ("tags", ScriptArg.List(tags)),
+                    ("state", ScriptArg.Map(copy.State)),
                     ("states", ScriptArg.Records(states)),
                 ]);
             }
@@ -555,5 +570,36 @@ internal static class RpgScriptReads
         }
 
         return false;
+    }
+
+    internal static string QuoteExpressionText(string text)
+    {
+        if (!text.Contains('\''))
+        {
+            return "'" + text + "'";
+        }
+
+        if (!text.Contains('"'))
+        {
+            return "\"" + text + "\"";
+        }
+
+        // Split on single quotes and join with double-quoted "'" literals.
+        string[] parts = text.Split('\'');
+        List<string> pieces = [];
+        for (int i = 0; i < parts.Length; i++)
+        {
+            if (parts[i].Length > 0)
+            {
+                pieces.Add("'" + parts[i] + "'");
+            }
+
+            if (i + 1 < parts.Length)
+            {
+                pieces.Add("\"'\"");
+            }
+        }
+
+        return pieces.Count == 0 ? "''" : string.Join(" + ", pieces);
     }
 }
