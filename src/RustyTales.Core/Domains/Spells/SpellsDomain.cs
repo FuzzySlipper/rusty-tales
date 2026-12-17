@@ -6,7 +6,9 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Core.Domains;
 
@@ -46,7 +48,50 @@ public sealed class SpellsDomain : ITalesDomain
         domain.Fact("spell_reward", "A spell reward teaches a member a spell, or explains why it can't.");
         domain.Fact("memorised", "A member's daily list of memorised copies, prepared at the next rest that prepares spells.");
         domain.ReadCheck("spell", null, "spell.item-costs", CheckSpellItemCosts);
+        domain.ReadCheck("spell", null, "spell.min-level", CheckSpellMinLevel);
+        domain.ReadCheck("item", null, "item.spellbook", CheckItemSpellbook);
         domain.SetCheck("event.spell-reward", Check);
+        domain.ScriptOperation(new ScriptOperation(OperationTypes.InscribeSpell, ApplyInscribeSpellScript));
+    }
+
+    private static void ApplyInscribeSpellScript(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (!json.TryGetProperty("spell", out JsonElement spellEl) || spellEl.ValueKind != JsonValueKind.String)
+        {
+            throw new ScriptValueException("inscribe_spell needs spell, as text");
+        }
+
+        string spellId = spellEl.GetString()!;
+        Definition spell = campaign.Rules.Find(DefinitionTypes.Spell, spellId, out string? problem)
+            ?? throw new ScriptValueException(problem ?? $"inscribe_spell names unknown spell '{spellId}'.");
+
+        Definition? bookItem = null;
+        if (json.TryGetProperty("item", out JsonElement itemEl) && itemEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(itemEl.GetString()))
+        {
+            string itemId = itemEl.GetString()!;
+            bookItem = campaign.Rules.Find(DefinitionTypes.Item, itemId, out string? itemProblem)
+                ?? throw new ScriptValueException(itemProblem ?? $"inscribe_spell names unknown item '{itemId}'.");
+        }
+
+        Character? recipient = campaign.Campaign.Party.FirstOrDefault();
+        if (json.TryGetProperty("member", out JsonElement memberEl) && memberEl.ValueKind == JsonValueKind.Number)
+        {
+            int idx = memberEl.GetInt32() - 1;
+            if (idx >= 0 && idx < campaign.Campaign.Party.Count)
+            {
+                recipient = campaign.Campaign.Party[idx];
+            }
+        }
+
+        if (!SpellAccess.TryInscribe(campaign.Rules, campaign.Campaign, recipient, bookItem, spell, out ItemCopy? updatedBook, out bool alreadyPresent, out string? error))
+        {
+            throw new ScriptRefusedException(error ?? $"Could not inscribe {spell.Name}.");
+        }
+
+        campaign.FactSink.Add(new TextFact(alreadyPresent
+            ? $"{spell.Name} is already inscribed in {updatedBook!.DisplayName}."
+            : $"Inscribed {spell.Name} into {updatedBook!.DisplayName}."));
     }
 
     private static IDefinition? RunReward(DomainContext context, IDefinition evt)
@@ -68,6 +113,23 @@ public sealed class SpellsDomain : ITalesDomain
             {
                 report($"$.item_costs[{i}].count", "A spell item_costs count must be at least 1.");
             }
+        }
+    }
+
+    private static void CheckSpellMinLevel(IDefinition definition, Action<string, string> report)
+    {
+        if (definition.Json.TryGetProperty("min_level", out JsonElement minEl) && minEl.ValueKind == JsonValueKind.Number && minEl.GetInt32() < 1)
+        {
+            report("$.min_level", "A spell min_level must be at least 1.");
+        }
+    }
+
+    private static void CheckItemSpellbook(IDefinition definition, Action<string, string> report)
+    {
+        bool isSpellbook = definition.Json.TryGetProperty("spellbook", out JsonElement sbEl) && sbEl.ValueKind == JsonValueKind.True;
+        if (definition.Json.TryGetProperty("spells", out JsonElement spellsEl) && spellsEl.ValueKind == JsonValueKind.Array && spellsEl.GetArrayLength() > 0 && !isSpellbook)
+        {
+            report("$.spells", "An item with \"spells\" must also set \"spellbook\": true.");
         }
     }
 
@@ -158,7 +220,7 @@ public sealed class SpellsDomain : ITalesDomain
 
                 Character c = campaign.Campaign.Party[i];
                 List<string> known = [];
-                foreach (Definition spell in c.Spells.OrderBy(spell => spell.Name, StringComparer.Ordinal))
+                foreach (Definition spell in SpellAccess.EffectiveSpells(campaign.Rules, campaign.Campaign, c).OrderBy(spell => spell.Name, StringComparer.Ordinal))
                 {
                     string cost = "";
                     if (spell.Json.TryGetProperty("cost", out JsonElement costEl) && costEl.ValueKind == JsonValueKind.Object)

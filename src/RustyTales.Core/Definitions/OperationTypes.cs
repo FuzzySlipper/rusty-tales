@@ -715,6 +715,16 @@ public static class OperationTypes
         ],
         """{ "op": "clear_inventory", "scope": "all", "keep_tags": ["soulbound"] }""");
 
+    public static DefinitionType InscribeSpell { get; } = new(
+        "inscribe_spell",
+        "Inscribes a spell into a carried physical spellbook item (spellbook: true) in the recipient's pack, equipment, or shared party inventory so the spell travels with the book and persists across saves.",
+        [
+            new("spell", new ReferenceKind("spell"), true, "The spell definition to inscribe into the spellbook."),
+            new("item", new ReferenceKind("item"), false, "Optional specific spellbook item ID; when omitted, inscribes into the first carried spellbook item."),
+            To,
+        ],
+        """{ "op": "inscribe_spell", "item": "rules:spellbook", "spell": "rules:fireball" }""");
+
     /// <summary>Campaign-safe non-combat operations auto-projected into TypeScript's <c>InlineOp</c> union.</summary>
     public static IReadOnlyList<DefinitionType> CampaignSafe { get; } =
     [
@@ -725,10 +735,10 @@ public static class OperationTypes
         SetObjectVisibility, TransferItem, CopyItem, EnchantItem,
         GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, SetTransport,
         MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty,
-        MoveActor, PushParty, SetActorState,
+        MoveActor, PushParty, SetActorState, InscribeSpell,
     ];
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, SetTrack, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, SetStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty, MoveActor, PushParty, SetActorState];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, SetTrack, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, SetStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty, MoveActor, PushParty, SetActorState, InscribeSpell];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

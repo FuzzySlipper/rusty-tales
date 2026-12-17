@@ -1163,6 +1163,21 @@ public static partial class DefinitionTypes
                 new("script_state", new TextKind(), false, "Optional script state field name on this module updated whenever the option changes."),
                 new("variable", new TextKind(), false, "Optional campaign variable ID updated whenever the option changes."),
             ])), false, "Optional declarative player options surfaced under the Options menu's Modules tab."),
+            new("controls", new ObjectKind(
+            [
+                new("hide", new ListKind(new TextKind()), false, "Standard control IDs (or \"*\" for all unrequested defaults) hidden from the Options → Controls menu because they don't apply to this campaign. Standard IDs: move_forward, move_back, strafe_left, strafe_right, turn_left, turn_right, turn_around, look_up, look_down, sprint, jump, fly_up, fly_down, interact, look, primary_action, mouselook, pause_clock, superhot_toggle, pass_time, cycle_member, inventory, spellbook, character_sheet, map, workbench."),
+                new("show", new ListKind(new TextKind()), false, "Optional standard control IDs force-shown in the Options → Controls menu even when auto-hidden by the current camera/clock mode."),
+                new("extra", new ListKind(new ObjectKind(
+                [
+                    new("id", new TextKind(), true, "Unique control identifier (lowercase letters, digits, underscores)."),
+                    new("label", new TextKind(), true, "Player-facing label shown in Options → Controls."),
+                    new("category", new TextKind(), false, "Optional group heading in Options → Controls (default \"Module\")."),
+                    new("default_key", new TextKind(), false, "Optional default KeyboardEvent.code (for example \"KeyZ\", \"KeyG\", \"F5\", or \"\" for unbound)."),
+                    new("command", new TextKind(), false, "Play command dispatched on key press (for example \"undo\" or \"act meditate\"). Give command or hold_input."),
+                    new("hold_input", new TextKind(), false, "Continuous held input name dispatched as `hold <name>` on keydown and `release <name>` on keyup (alternative to command)."),
+                    new("description", new TextKind(), false, "Optional short help text shown beneath the control label."),
+                ])), false, "Optional extra module-specific rebindable controls surfaced in Options → Controls."),
+            ]), false, "Optional customization of the Options → Controls keybinding menu: hide irrelevant standard controls, force-show standard controls, or register extra module-specific rebindable controls."),
             new("combat_presentation", new EnumKind(["tactical", "first_person", "side_view"]), false, "Default combat framing for this campaign (\"tactical\", \"first_person\" or \"side_view\"), overriding the combat definition's presentation when set."),
             new("combat_layout", new EnumKind(["open", "from_area"]), false, "Default battlefield layout source for encounters without explicit terrain/tilemap: \"open\" (default) or \"from_area\" (project local dungeon corridors/doorways or overhead tilemap slices onto the tactical field)."),
             new("fog_of_war", new EnumKind(["explored", "none"]), false, "Default map/minimap Fog of War mode for areas without an explicit fog_of_war field: \"explored\" (the default) or \"none\"."),

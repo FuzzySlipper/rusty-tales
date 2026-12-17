@@ -474,10 +474,17 @@ public sealed class HotbarDomain : ITalesDomain
                         }
                     }
 
-                    if (actor is not null && !actor.Spells.Contains(spellDef))
+                    if (actor is not null && !SpellAccess.HasSpell(rules, runner.State, actor, spellDef))
                     {
                         available = false;
-                        reason = $"{actor.Name} does not know {label}.";
+                        reason = SpellAccess.RulesetUsesSpellbooks(rules)
+                            ? $"{actor.Name} does not have {label} in a spellbook."
+                            : $"{actor.Name} does not know {label}.";
+                    }
+                    else if (actor is not null && SpellAccess.LevelProblem(rules, actor, spellDef) is string lvlProblem)
+                    {
+                        available = false;
+                        reason = lvlProblem;
                     }
                 }
 
@@ -990,9 +997,11 @@ public sealed class HotbarDomain : ITalesDomain
             }
 
             Character caster = runner.State.Party[member - 1];
-            if (!caster.Spells.Contains(spellDef))
+            if (!SpellAccess.HasSpell(runner.Rules, runner.State, caster, spellDef))
             {
-                facts.Add(new RefusedFact($"{caster.Name} does not know {spellDef.Name}."));
+                facts.Add(new RefusedFact(SpellAccess.RulesetUsesSpellbooks(runner.Rules)
+                    ? $"{caster.Name} does not have {spellDef.Name} in a spellbook."
+                    : $"{caster.Name} does not know {spellDef.Name}."));
                 return;
             }
 

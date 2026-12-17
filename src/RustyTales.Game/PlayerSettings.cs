@@ -35,6 +35,9 @@ internal static class PlayerSettings
             ["module_options"] = session.ModuleOptionValues.Count > 0
                 ? new JsonObject(session.ModuleOptionValues.Select(pair => KeyValuePair.Create(pair.Key, pair.Value?.DeepClone())))
                 : null,
+            ["keybinds"] = session.Keybinds.Count > 0
+                ? new JsonObject(session.Keybinds.Select(pair => KeyValuePair.Create(pair.Key, (JsonNode?)pair.Value)))
+                : null,
         };
         using ProductStateStore<byte[]> store = new(engine, Scope, new Utf8Codec());
         store.Save(Key, System.Text.Encoding.UTF8.GetBytes(settings.ToJsonString()));
@@ -119,6 +122,17 @@ internal static class PlayerSettings
                 foreach (JsonProperty entry in modOpts.EnumerateObject())
                 {
                     session.RestoreModuleOption(entry.Name, JsonNode.Parse(entry.Value.GetRawText()));
+                }
+            }
+
+            if (root.TryGetProperty("keybinds", out JsonElement keybinds) && keybinds.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty entry in keybinds.EnumerateObject())
+                {
+                    if (entry.Value.ValueKind == JsonValueKind.String)
+                    {
+                        session.RestoreKeybind(entry.Name, entry.Value.GetString()!);
+                    }
                 }
             }
         }

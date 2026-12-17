@@ -635,8 +635,54 @@ export const BASE_LOOK = `
   .gb-frame[data-layout-preset="widescreen_bar"] .gb-controls { max-height: 16.5vh; }
 }
 /* First-person weapon viewmodel, FPS reticle, mouselook hint & damage flash inside the 3D viewport surface. */
+.gb-view-surface:focus { outline: none; }
 .gb-view-surface[data-fps-cursor="unlocked"] { cursor: crosshair; }
 .gb-view-surface[data-fps-cursor="locked"] { cursor: none; }
+.gb-reticle-prompt {
+  position: absolute;
+  left: 50%;
+  top: 56%;
+  transform: translate(-50%, 0);
+  z-index: 4;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: .45em;
+  padding: .28em .72em;
+  border-radius: 999px;
+  font-family: var(--gb-body-font);
+  font-size: .82em;
+  font-weight: 600;
+  letter-spacing: .02em;
+  color: rgba(250, 246, 236, 0.96);
+  background: rgba(12, 11, 16, 0.78);
+  border: 1px solid color-mix(in srgb, var(--gb-accent) 60%, rgba(255, 255, 255, 0.25));
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.55);
+  white-space: nowrap;
+}
+.gb-reticle-prompt[hidden] { display: none; }
+.gb-reticle-prompt kbd {
+  display: inline-block;
+  min-width: 1.5em;
+  text-align: center;
+  padding: .08em .38em;
+  border-radius: 3px;
+  font-family: var(--gb-mono-font);
+  font-size: .86em;
+  font-weight: 700;
+  color: #141216;
+  background: var(--gb-accent);
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.3);
+}
+.gb-reticle-prompt.gb-reticle-prompt-far {
+  opacity: .72;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+.gb-reticle-prompt-sub {
+  font-size: .85em;
+  color: rgba(220, 214, 200, 0.78);
+  font-weight: 400;
+}
 .gb-fps-lock-hint {
   position: absolute;
   left: 50%;
@@ -856,6 +902,21 @@ export const BASE_LOOK = `
 .gb-opt-empty { margin: .3em 0; font-size: .88em; }
 .gb-controls-grid { display: grid; grid-template-columns: auto 1fr; gap: .28em .9em; font-size: .84em; align-items: baseline; padding: .45em .6em; border: 1px solid color-mix(in srgb, var(--gb-border) 40%, transparent); border-radius: 3px; background: color-mix(in srgb, var(--gb-inset) 60%, transparent); }
 .gb-ctrl-key { font-family: var(--gb-mono-font); font-size: .9em; color: var(--gb-accent); white-space: nowrap; }
+.gb-keybind-list { display: flex; flex-direction: column; gap: .55em; }
+.gb-keybind-group { display: flex; flex-direction: column; gap: .26em; padding: .45em .6em; border: 1px solid color-mix(in srgb, var(--gb-border) 40%, transparent); border-radius: 4px; background: color-mix(in srgb, var(--gb-inset) 55%, transparent); }
+.gb-keybind-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .45em; padding: .16em 0; border-bottom: 1px solid color-mix(in srgb, var(--gb-border) 18%, transparent); }
+.gb-keybind-row:last-child { border-bottom: 0; }
+.gb-keybind-meta { display: flex; flex-direction: column; min-width: 0; }
+.gb-keybind-label { font-size: .86em; color: var(--gb-text); }
+.gb-keybind-desc { font-size: .74em; color: var(--gb-muted); line-height: 1.3; }
+[data-tales-panel] .gb-keybind-btn { min-width: 6.4em; padding: .24em .62em; font-family: var(--gb-mono-font); font-size: .8em; font-weight: 700; text-align: center; background: color-mix(in srgb, var(--gb-inset) 85%, transparent); color: var(--gb-accent); border: 1px solid color-mix(in srgb, var(--gb-border) 60%, transparent); border-radius: 3px; cursor: pointer; }
+[data-tales-panel] .gb-keybind-btn:hover { border-color: var(--gb-accent); }
+[data-tales-panel] .gb-keybind-btn.gb-keybind-unbound { color: var(--gb-muted); font-style: italic; font-weight: 400; }
+[data-tales-panel] .gb-keybind-btn.gb-keybind-capturing { background: color-mix(in srgb, var(--gb-accent) 24%, var(--gb-inset)); border-color: var(--gb-accent); color: var(--gb-text); box-shadow: 0 0 0 2px color-mix(in srgb, var(--gb-accent) 35%, transparent); }
+[data-tales-panel] .gb-keybind-reset { padding: .2em .45em; font-size: .78em; color: var(--gb-muted); background: transparent; border: 1px solid color-mix(in srgb, var(--gb-border) 40%, transparent); border-radius: 3px; cursor: pointer; }
+[data-tales-panel] .gb-keybind-reset:hover { color: var(--gb-accent); border-color: var(--gb-accent); }
+.gb-keybind-status { font-size: .78em; color: var(--gb-accent); min-height: 1.2em; }
+.gb-keybind-footer { display: flex; align-items: center; justify-content: space-between; gap: .6em; flex-wrap: wrap; }
 .gb-mod-options { display: flex; flex-direction: column; gap: .7em; }
 .gb-mod-opt-group { display: flex; flex-direction: column; gap: .45em; padding: .5em .65em; border: 1px solid color-mix(in srgb, var(--gb-border) 40%, transparent); border-radius: 4px; background: color-mix(in srgb, var(--gb-inset) 50%, transparent); }
 .gb-slider-grid { display: grid; gap: .45em .9em; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15em), 1fr)); }

@@ -2534,6 +2534,11 @@ public sealed partial class CombatRunner
         Definition spell,
         IReadOnlyDictionary<string, decimal>? committedCosts = null)
     {
+        if (RustyTales.Core.Domains.SpellAccess.LevelProblem(_rules, caster.Name, caster.Creature, spell) is not null)
+        {
+            return false;
+        }
+
         if (!RustyTales.Core.Domains.SpellItemCosts.CanPayCombat(_rules, caster, _sides[caster.Side].Members, spell, out _))
         {
             return false;
@@ -2641,6 +2646,11 @@ public sealed partial class CombatRunner
         Definition spell,
         IReadOnlyDictionary<string, decimal> committedCosts)
     {
+        if (RustyTales.Core.Domains.SpellAccess.LevelProblem(_rules, actor.Name, actor.Creature, spell) is string levelReason)
+        {
+            return levelReason;
+        }
+
         if (!RustyTales.Core.Domains.SpellItemCosts.CanPayCombat(_rules, actor, _sides[actor.Side].Members, spell, out string? itemReason))
         {
             return itemReason!;

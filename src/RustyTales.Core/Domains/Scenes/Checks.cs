@@ -96,9 +96,17 @@ public sealed class SceneEvents(CampaignRunner runner)
             return false;
         }
 
-        if (!caster.Spells.Contains(spell))
+        if (!SpellAccess.HasSpell(Rules, State, caster, spell))
         {
-            facts.Add(new TextFact($"{caster.Name} does not know {spell.Name}."));
+            facts.Add(new TextFact(SpellAccess.RulesetUsesSpellbooks(Rules)
+                ? $"{caster.Name} does not have {spell.Name} in a spellbook."
+                : $"{caster.Name} does not know {spell.Name}."));
+            return false;
+        }
+
+        if (SpellAccess.LevelProblem(Rules, caster, spell) is string levelReason)
+        {
+            facts.Add(new TextFact(levelReason));
             return false;
         }
 
@@ -179,7 +187,7 @@ public sealed class SceneEvents(CampaignRunner runner)
             string suffix = "";
             if (requiredSpell is not null)
             {
-                if (!c.Spells.Contains(requiredSpell))
+                if (!SpellAccess.HasSpell(Rules, State, c, requiredSpell))
                 {
                     suffix = $" (does not know {requiredSpell.Name})";
                 }

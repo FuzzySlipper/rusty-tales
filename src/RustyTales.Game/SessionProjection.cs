@@ -56,6 +56,7 @@ internal static partial class SessionProjection
             ["movementModePicked"] = session.MovementModePicked,
             ["stepStride"] = session.EffectiveStepStride,
             ["turnStepDegrees"] = session.EffectiveTurnStepDegrees,
+            ["controls"] = ControlsProjection(session),
             ["moduleOptions"] = new JsonArray(session.ResolvedModuleOptions().Select(entry =>
             {
                 ModuleOption opt = entry.Option;
@@ -2677,10 +2678,10 @@ internal static partial class SessionProjection
                     .Select(item => (JsonNode)item.QualifiedId)
                     .ToArray())
                 : null,
-            ["spells"] = Spells(rules, character.Spells, imageUrl, character, fieldOffersById),
+            ["spells"] = Spells(rules, SpellAccess.EffectiveSpells(rules, runner?.State, character), imageUrl, character, fieldOffersById),
             ["quickSpellId"] = quickSpellId,
             ["quickSpellName"] = quickSpellName,
-            ["memorisable"] = Spells(rules, character.Spells.Where(spell => CharacterRules.NeedsPreparing(rules, character, spell)), imageUrl, character, fieldOffersById),
+            ["memorisable"] = Spells(rules, SpellAccess.EffectiveSpells(rules, runner?.State, character).Where(spell => CharacterRules.NeedsPreparing(rules, character, spell)), imageUrl, character, fieldOffersById),
             ["memorised"] = Spells(rules, CharacterRules.MemorisedPlan(rules, character), imageUrl, character, fieldOffersById),
             ["memorisedChosen"] = character.Memorised.Count > 0,
             ["prepared"] = Spells(rules, CharacterRules.PreparedLeft(rules, character), imageUrl, character, fieldOffersById),
@@ -3316,6 +3317,27 @@ internal static partial class SessionProjection
         }
 
         return null;
+    }
+
+    private static JsonObject ControlsProjection(GameSession session)
+    {
+        ResolvedControlsConfig config = session.ResolvedControls();
+        return new JsonObject
+        {
+            ["bindings"] = new JsonObject(session.Keybinds.Select(pair => KeyValuePair.Create(pair.Key, (JsonNode?)pair.Value))),
+            ["hide"] = Strings(config.Hide),
+            ["show"] = Strings(config.Show),
+            ["extra"] = new JsonArray(config.Extra.Select(item => (JsonNode)new JsonObject
+            {
+                ["id"] = item.Id,
+                ["label"] = item.Label,
+                ["category"] = item.Category,
+                ["defaultKey"] = item.DefaultKey,
+                ["command"] = item.Command,
+                ["holdInput"] = item.HoldInput,
+                ["description"] = item.Description,
+            }).ToArray()),
+        };
     }
 
     private static string Number(decimal? value) => value?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) ?? "-";

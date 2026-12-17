@@ -376,8 +376,9 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
             items.AddRange(sharedItems);
         }
 
-        // Known spells come first, so a caster casts while it can pay.
-        List<UseOption> spells = character.Spells
+        // Known spells (sheet + carried spellbook items) come first, so a caster casts while it can pay.
+        IReadOnlyList<Definition> effectiveSpells = Domains.SpellAccess.EffectiveCombatSpells(rules, character, items);
+        List<UseOption> spells = effectiveSpells
             .Where(spell => spell.Json.TryGetProperty("effect", out _))
             .SelectMany(spell => ReadUse(rules, spell, spell.Json.GetProperty("effect"), "$.effect", creature.Equipment)
                 .Select(use => use with { Name = spell.Name, Spell = spell }))
@@ -410,7 +411,7 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
             };
         }
         combatant.AddReactions(rules, creature.ClassLevels.Keys.Concat(creature.Features.Distinct()));
-        combatant.Preparing.UnionWith(character.Spells.Where(spell => CharacterRules.NeedsPreparing(rules, character, spell)));
+        combatant.Preparing.UnionWith(effectiveSpells.Where(spell => CharacterRules.NeedsPreparing(rules, character, spell)));
         combatant.Prepared.AddRange(CharacterRules.PreparedLeft(rules, character));
         return combatant;
     }
@@ -427,7 +428,8 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
             return;
         }
 
-        List<UseOption> rebuilt = character.Spells
+        IReadOnlyList<Definition> effectiveSpells = Domains.SpellAccess.EffectiveCombatSpells(rules, character, Items);
+        List<UseOption> rebuilt = effectiveSpells
             .Where(spell => spell.Json.TryGetProperty("effect", out _))
             .SelectMany(spell => ReadUse(rules, spell, spell.Json.GetProperty("effect"), "$.effect", Creature.Equipment)
                 .Select(use => use with { Name = spell.Name, Spell = spell }))

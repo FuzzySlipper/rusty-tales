@@ -277,6 +277,63 @@ internal sealed class GameSession(ModuleLibrary library)
         }
     }
 
+    /// <summary>Persisted player keybind overrides keyed by control ID (standard ID or <c>moduleId:extraId</c>; empty string means unbound).</summary>
+    public Dictionary<string, string> Keybinds { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Resolved control menu customization (<c>campaign.controls</c>) for the active campaign.</summary>
+    public ResolvedControlsConfig ResolvedControls() =>
+        ModuleControlsReader.Read(Campaign);
+
+    /// <summary>Sets or clears a player keybind override (empty string marks the control unbound; null restores its default).</summary>
+    public bool SetKeybind(string id, string? code)
+    {
+        Notes.Clear();
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            Notes.Add("Control ID must not be empty.");
+            return false;
+        }
+
+        string key = id.Trim();
+        if (code is null)
+        {
+            Keybinds.Remove(key);
+            return true;
+        }
+
+        string normalized = code.Trim();
+        if (normalized.Length > 48)
+        {
+            Notes.Add($"Key code '{normalized}' is invalid.");
+            return false;
+        }
+
+        Keybinds[key] = normalized;
+        return true;
+    }
+
+    /// <summary>Restores one keybind (when <paramref name="id"/> is provided) or all keybinds to their defaults.</summary>
+    public void ResetKeybinds(string? id = null)
+    {
+        Notes.Clear();
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            Keybinds.Clear();
+            return;
+        }
+
+        Keybinds.Remove(id.Trim());
+    }
+
+    /// <summary>Restores a raw persisted keybind without clearing notes.</summary>
+    internal void RestoreKeybind(string id, string code)
+    {
+        if (!string.IsNullOrWhiteSpace(id) && code.Length <= 48)
+        {
+            Keybinds[id.Trim()] = code.Trim();
+        }
+    }
+
     /// <summary>Persisted player values for declarative module options, keyed by <c>moduleId:optionId</c>.</summary>
     public Dictionary<string, JsonNode?> ModuleOptionValues { get; } = new(StringComparer.Ordinal);
 

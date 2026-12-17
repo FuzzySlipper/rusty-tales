@@ -92,6 +92,12 @@ internal static class GameCommands
 
         if (input.ValueKind == InputValueKind.Digital && intent == InventoryIntent)
         {
+            // When the player rebound the inventory key (or bound KeyI to something else), the DOM keybind dispatcher owns it.
+            if (IsInventoryIntentOverridden(session))
+            {
+                return false;
+            }
+
             if (IsPress(input) && session.Screen == Screen.Play && !session.OverlayOpen)
             {
                 session.ShowInventory(session.InventoryMember is null ? 0 : null);
@@ -104,6 +110,11 @@ internal static class GameCommands
         // While the inventory or a modal overlay covers the view, keys don't walk the party around unseen.
         if (input.ValueKind == InputValueKind.Digital && KeyCommands.TryGetValue(intent, out string? command))
         {
+            if (IsDigitalIntentOverridden(session, intent))
+            {
+                return false;
+            }
+
             if (IsPress(input) && session.Screen == Screen.Play && session.InventoryMember is null && !session.OverlayOpen)
             {
                 if (session.Runner is CampaignRunner runner)
@@ -740,6 +751,24 @@ internal static class GameCommands
                     }
 
                     break;
+                case "set-keybind":
+                    if (session.SetKeybind(
+                        Text(payload, "id"),
+                        payload.TryGetProperty("code", out JsonElement keyCodeEl) && keyCodeEl.ValueKind == JsonValueKind.String
+                            ? keyCodeEl.GetString()
+                            : null))
+                    {
+                        SaveSettings(session, engine);
+                    }
+
+                    break;
+                case "reset-keybinds":
+                    session.ResetKeybinds(
+                        payload.TryGetProperty("id", out JsonElement resetIdEl) && resetIdEl.ValueKind == JsonValueKind.String
+                            ? resetIdEl.GetString()
+                            : null);
+                    SaveSettings(session, engine);
+                    break;
                 case "module-preview":
                     session.Installer.PreviewFrom(Text(payload, "source"));
                     break;
@@ -1085,6 +1114,67 @@ internal static class GameCommands
         return ulong.TryParse(Text(payload, "seed"), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out ulong seed)
             ? seed
             : throw new PayloadException($"\"seed\" must be a whole number from 0 to {ulong.MaxValue}, written as text");
+    }
+
+    private static bool IsInventoryIntentOverridden(GameSession session)
+    {
+        if (session.Keybinds.ContainsKey("inventory"))
+        {
+            return true;
+        }
+
+        foreach (string bound in session.Keybinds.Values)
+        {
+            if (string.Equals(bound, "KeyI", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsDigitalIntentOverridden(GameSession session, string intent)
+    {
+        if (session.Keybinds.Count == 0)
+        {
+            return false;
+        }
+
+        (string ControlId, string[] DefaultCodes) mapping = intent switch
+        {
+            "party.forward" => ("move_forward", ["KeyW", "ArrowUp"]),
+            "party.back" => ("move_back", ["KeyS", "ArrowDown"]),
+            "party.left" => ("strafe_left", ["KeyA", "ArrowLeft"]),
+            "party.right" => ("strafe_right", ["KeyD", "ArrowRight"]),
+            "party.around" => ("turn_around", ["KeyX"]),
+            "party.look" => ("look", ["KeyL"]),
+            _ => (string.Empty, []),
+        };
+
+        if (mapping.ControlId.Length == 0)
+        {
+            return false;
+        }
+
+        if (session.Keybinds.ContainsKey(mapping.ControlId))
+        {
+            return true;
+        }
+
+        // Also yield to DOM dispatch if any custom binding now claims one of this intent's default keys.
+        foreach (string bound in session.Keybinds.Values)
+        {
+            foreach (string def in mapping.DefaultCodes)
+            {
+                if (string.Equals(bound, def, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static void Refuse(GameSession session, string note)

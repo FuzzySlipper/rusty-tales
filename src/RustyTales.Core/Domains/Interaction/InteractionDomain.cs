@@ -353,7 +353,7 @@ public sealed class InteractionDomain : ITalesDomain
                 for (int i = 0; i < campaign.Campaign.Party.Count; i++)
                 {
                     Characters.Character ch = campaign.Campaign.Party[i];
-                    if (ch.Spells.Contains(spell))
+                    if (SpellAccess.HasSpell(campaign.Rules, campaign.Campaign, ch, spell))
                     {
                         found = i + 1;
                         break;

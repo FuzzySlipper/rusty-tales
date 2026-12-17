@@ -512,7 +512,8 @@ public static class CharacterFile
         bool hasContents = copy.Contents.Count > 0;
         bool hasOwner = copy.Owner is not null;
         bool hasConditions = copy.Conditions.Count > 0;
-        if (changed is null && !hasContents && !hasOwner && !hasConditions)
+        bool hasSpells = copy.InscribedSpells is not null;
+        if (changed is null && !hasContents && !hasOwner && !hasConditions && !hasSpells)
         {
             writer.WriteStringValue(copy.Item.QualifiedId);
             return;
@@ -561,6 +562,11 @@ public static class CharacterFile
             copy.CopyConditionSet().WriteFields(writer, omitWhenEmpty: true);
         }
 
+        if (hasSpells)
+        {
+            WriteStrings(writer, "spells", copy.InscribedSpells!);
+        }
+
         writer.WriteEndObject();
     }
 
@@ -594,10 +600,10 @@ public static class CharacterFile
 
         foreach (JsonProperty property in entry.EnumerateObject())
         {
-            if (property.Name is not ("item" or "state" or "contents" or "owner")
+            if (property.Name is not ("item" or "state" or "contents" or "owner" or "spells")
                 && !Conditions.ConditionSet.JsonFields.Contains(property.Name))
             {
-                error($"{at}.{property.Name}", $"'{property.Name}' is not an item entry field. Fields: item, state, contents, owner, {string.Join(", ", Conditions.ConditionSet.JsonFields)}.");
+                error($"{at}.{property.Name}", $"'{property.Name}' is not an item entry field. Fields: item, state, contents, owner, spells, {string.Join(", ", Conditions.ConditionSet.JsonFields)}.");
             }
         }
 
@@ -685,6 +691,38 @@ public static class CharacterFile
             if (condSet.Count > 0)
             {
                 copy = copy.WithConditions(condSet);
+            }
+        }
+
+        if (entry.TryGetProperty("spells", out JsonElement spellsEl))
+        {
+            if (spellsEl.ValueKind != JsonValueKind.Array)
+            {
+                error($"{at}.spells", "\"spells\" must be an array of spell IDs.");
+            }
+            else
+            {
+                List<string> spellIds = [];
+                int sIdx = 0;
+                foreach (JsonElement sEl in spellsEl.EnumerateArray())
+                {
+                    if (sEl.ValueKind != JsonValueKind.String)
+                    {
+                        error($"{at}.spells[{sIdx}]", "Each inscribed spell entry must be a spell ID string.");
+                    }
+                    else if (rules.Find(DefinitionTypes.Spell, sEl.GetString()!, out string? spellProblem) is Definition resolvedSpell)
+                    {
+                        spellIds.Add(resolvedSpell.QualifiedId);
+                    }
+                    else
+                    {
+                        (gone ?? error)($"{at}.spells[{sIdx}]", spellProblem!);
+                    }
+
+                    sIdx++;
+                }
+
+                copy = copy.WithSpells(spellIds);
             }
         }
 

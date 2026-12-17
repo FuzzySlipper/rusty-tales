@@ -590,7 +590,7 @@ public sealed class AreaObjects(CampaignRunner runner)
 
         if (reqSpell is not null)
         {
-            Character? caster = State.Party.FirstOrDefault(member => member.Spells.Contains(reqSpell));
+            Character? caster = State.Party.FirstOrDefault(member => SpellAccess.HasSpell(Rules, State, member, reqSpell));
             if (caster is null)
             {
                 return (false, $"Requires spell {reqSpell.Name}");
@@ -1517,7 +1517,7 @@ public sealed class AreaObjects(CampaignRunner runner)
         {
             for (int i = 0; i < State.Party.Count; i++)
             {
-                if (State.Party[i].Spells.Contains(spell))
+                if (SpellAccess.HasSpell(Rules, State, State.Party[i], spell))
                 {
                     caster = State.Party[i];
                     memberNumber = i + 1;
@@ -1532,9 +1532,17 @@ public sealed class AreaObjects(CampaignRunner runner)
             }
         }
 
-        if (!caster.Spells.Contains(spell))
+        if (!SpellAccess.HasSpell(Rules, State, caster, spell))
         {
-            facts.Add(new RefusedFact($"{caster.Name} does not know {spell.Name}."));
+            facts.Add(new RefusedFact(SpellAccess.RulesetUsesSpellbooks(Rules)
+                ? $"{caster.Name} does not have {spell.Name} in a spellbook."
+                : $"{caster.Name} does not know {spell.Name}."));
+            return false;
+        }
+
+        if (SpellAccess.LevelProblem(Rules, caster, spell) is string levelReason)
+        {
+            facts.Add(new RefusedFact(levelReason));
             return false;
         }
 

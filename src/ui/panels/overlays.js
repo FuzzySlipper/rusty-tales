@@ -3,6 +3,7 @@ import { renderSpells, renderMemorised } from './members.js';
 import { invitation } from '../table.js';
 import { createModulePanels } from './modulePanels.js';
 import { renderContinuousRadarSvg } from './map.js';
+import { resolveControls, formatKeyCode } from '../controlsRegistry.js';
 
 /**
  * What covers the view for a while: the game menu or a member's sheet when the
@@ -229,6 +230,158 @@ export function createOverlay(send, ui, dragDrop = null) {
     if (modulesTabBadge) {
       modulesTabBadge.textContent = modOpts.length > 0 ? ` (${modOpts.length})` : '';
     }
+
+    syncControlsUi(view);
+  };
+
+  // Interactive Controls binding menu: shows mode-appropriate standard controls plus
+  // module `controls.extra` (minus `controls.hide`), with click-to-rebind and conflict handling.
+  const keybindList = element('div', { class: 'gb-keybind-list' });
+  const keybindStatus = element('div', { class: 'gb-keybind-status', 'aria-live': 'polite' }, '');
+  const keybindResetAll = button('Reset All Defaults', () => {
+    stopKeyCapture();
+    keybindStatus.textContent = 'Restored default controls.';
+    send({ action: 'reset-keybinds' });
+  }, { class: 'gb-btn-sm' });
+  const keybindFootnote = element('small', { class: 'gb-opt-desc' }, '');
+  let latestControlsView = null;
+  let controlsSignature = '';
+  let capturingControlId = null;
+
+  const stopKeyCapture = () => {
+    if (capturingControlId === null) {
+      return;
+    }
+    capturingControlId = null;
+    window.removeEventListener('keydown', onCaptureKeyDown, true);
+    if (latestControlsView) {
+      controlsSignature = '';
+      syncControlsUi(latestControlsView);
+    }
+  };
+
+  const onCaptureKeyDown = (ev) => {
+    if (capturingControlId === null) {
+      return;
+    }
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    const targetId = capturingControlId;
+    if (ev.code === 'Escape') {
+      keybindStatus.textContent = 'Rebind cancelled.';
+      stopKeyCapture();
+      return;
+    }
+    if (ev.code === 'Backspace' || ev.code === 'Delete') {
+      keybindStatus.textContent = 'Control unbound.';
+      stopKeyCapture();
+      send({ action: 'set-keybind', id: targetId, code: '' });
+      return;
+    }
+    const newCode = ev.code;
+    if (!newCode) {
+      return;
+    }
+    const visible = latestControlsView ? resolveControls(latestControlsView) : [];
+    const target = visible.find((item) => item.id === targetId);
+    const conflict = visible.find((item) => item.id !== targetId && item.code === newCode);
+    stopKeyCapture();
+    if (conflict) {
+      send({ action: 'set-keybind', id: conflict.id, code: '' });
+      keybindStatus.textContent = `Bound ${target?.label ?? targetId} to ${formatKeyCode(newCode)} (unbound ${conflict.label}).`;
+    } else {
+      keybindStatus.textContent = `Bound ${target?.label ?? targetId} to ${formatKeyCode(newCode)}.`;
+    }
+    send({ action: 'set-keybind', id: targetId, code: newCode });
+  };
+
+  const startKeyCapture = (controlId, label) => {
+    if (capturingControlId === controlId) {
+      stopKeyCapture();
+      return;
+    }
+    stopKeyCapture();
+    capturingControlId = controlId;
+    keybindStatus.textContent = `Press a key for "${label}" (Esc cancels, Backspace unbinds)…`;
+    window.addEventListener('keydown', onCaptureKeyDown, true);
+    if (latestControlsView) {
+      controlsSignature = '';
+      syncControlsUi(latestControlsView);
+    }
+  };
+
+  const syncControlsUi = (view) => {
+    latestControlsView = view;
+    const items = resolveControls(view);
+    const isFps = Boolean(view?.position?.continuous && view?.camera?.controls === 'fps');
+    const sig = JSON.stringify([
+      isFps,
+      capturingControlId,
+      items.map((item) => [item.id, item.category, item.label, item.code, item.isCustom, item.description ?? '']),
+    ]);
+    if (sig === controlsSignature) {
+      return;
+    }
+    controlsSignature = sig;
+
+    const groups = new Map();
+    for (const item of items) {
+      const cat = item.category || 'Controls';
+      if (!groups.has(cat)) {
+        groups.set(cat, []);
+      }
+      groups.get(cat).push(item);
+    }
+
+    const sections = [];
+    for (const [category, list] of groups.entries()) {
+      const rows = list.map((item) => {
+        const capturing = capturingControlId === item.id;
+        const badgeText = capturing
+          ? 'Press key…'
+          : item.code
+            ? (item.altKey && !item.isCustom ? `${formatKeyCode(item.code)} / ${formatKeyCode(item.altKey)}` : formatKeyCode(item.code))
+            : 'Unbound';
+        const bindBtn = button(badgeText, () => startKeyCapture(item.id, item.label), {
+          class: `gb-keybind-btn${capturing ? ' gb-keybind-capturing' : ''}${!capturing && !item.code ? ' gb-keybind-unbound' : ''}`,
+          'data-control-id': item.id,
+          'data-focus-key': `controls:bind:${item.id}`,
+          'aria-label': `Rebind ${item.label} (current: ${formatKeyCode(item.code)})`,
+        });
+        const resetBtn = item.isCustom
+          ? button('↺', () => {
+            stopKeyCapture();
+            keybindStatus.textContent = `Reset ${item.label} to default.`;
+            send({ action: 'reset-keybinds', id: item.id });
+          }, {
+            class: 'gb-keybind-reset',
+            title: `Reset to ${formatKeyCode(item.defaultKey)}`,
+            'aria-label': `Reset ${item.label} to default`,
+          })
+          : element('span', {});
+        const meta = element('div', { class: 'gb-keybind-meta' },
+          element('span', { class: 'gb-keybind-label' }, item.label),
+          ...(item.description ? [element('span', { class: 'gb-keybind-desc' }, item.description)] : []));
+        return element('div', { class: 'gb-keybind-row', 'data-control-row': item.id }, meta, bindBtn, resetBtn);
+      });
+      sections.push(
+        element('div', { class: 'gb-keybind-group' },
+          element('h4', { class: 'gb-opt-heading' }, category),
+          ...rows),
+      );
+    }
+
+    if (sections.length === 0) {
+      keybindList.replaceChildren(element('p', { class: 'gb-opt-desc gb-opt-empty' }, 'No rebindable controls are configured for this campaign.'));
+    } else {
+      keybindList.replaceChildren(...sections);
+    }
+
+    const hasCustom = Object.keys(view?.controls?.bindings ?? {}).length > 0;
+    keybindResetAll.disabled = !hasCustom;
+    keybindFootnote.textContent = isFps
+      ? 'Also: Left Click primary action · 1–9 weapon hotbar · Esc unlock mouselook / close menu.'
+      : 'Also: 1–9 choices & hotbar · F1–F6 select party member · Esc close menu.';
   };
 
   // The Engine's video options: a player's choice wins over what the campaign asks for, and
@@ -290,15 +443,11 @@ export function createOverlay(send, ui, dragDrop = null) {
     element('div', { class: 'gb-opt-row' },
       element('label', { class: 'gb-slider-field gb-slider-select' }, element('span', { class: 'gb-slider-label' }, 'Movement mode'), movementPick),
       movementHint),
-    element('h4', { class: 'gb-opt-heading' }, 'Keybinds'),
-    element('div', { class: 'gb-controls-grid' },
-      element('span', { class: 'gb-ctrl-key' }, 'W / S / ↑ / ↓'), element('span', {}, 'Move forward / back'),
-      element('span', { class: 'gb-ctrl-key' }, 'A / D'), element('span', {}, 'Strafe left / right'),
-      element('span', { class: 'gb-ctrl-key' }, 'Q / E / ← / →'), element('span', {}, 'Turn left / right'),
-      element('span', { class: 'gb-ctrl-key' }, 'PgUp / PgDn'), element('span', {}, 'Look up / down'),
-      element('span', { class: 'gb-ctrl-key' }, 'Space / Tab'), element('span', {}, 'Jump / Pause real-time clock'),
-      element('span', { class: 'gb-ctrl-key' }, 'I / B / M / C'), element('span', {}, 'Inventory / Spellbook / Map / Codex'),
-      element('span', { class: 'gb-ctrl-key' }, '1–9 · F9'), element('span', {}, 'Choices & hotbar · Workbench')));
+    element('div', { class: 'gb-keybind-footer' },
+      keybindStatus,
+      keybindResetAll),
+    keybindList,
+    keybindFootnote);
 
   const modulesTabPanel = element('div', { class: 'gb-opt-panel', role: 'tabpanel', 'data-opt-tab': 'modules', hidden: true },
     moduleOptionsBody);
@@ -313,6 +462,9 @@ export function createOverlay(send, ui, dragDrop = null) {
   let activeOptTab = 'game';
   const optTabButtons = [];
   const selectOptTab = (id) => {
+    if (id !== 'controls') {
+      stopKeyCapture();
+    }
     activeOptTab = id;
     for (const tab of optTabs) {
       const selected = tab.id === id;
@@ -775,6 +927,9 @@ export function createOverlay(send, ui, dragDrop = null) {
   };
 
   const render = (view, open) => {
+    if (open?.kind !== 'menu') {
+      stopKeyCapture();
+    }
     const anyPlayerPanel = modules.playerPanel(view);
     syncSettings(view);
     if (open?.kind === 'menu') {
@@ -876,7 +1031,9 @@ export function createOverlay(send, ui, dragDrop = null) {
     settings,
     hasModulePanel: () => modulePanelShowing,
     pausesPlay: () => modulePanelPauses,
+    isCapturingKeybind: () => capturingControlId !== null,
     dispose: () => {
+      stopKeyCapture();
       disposed = true;
       disposeVideoOptions?.();
       disposeVideoOptions = null;

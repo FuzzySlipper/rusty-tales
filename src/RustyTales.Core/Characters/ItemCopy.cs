@@ -26,13 +26,14 @@ public sealed record ItemCopy
 
     private readonly SortedDictionary<string, Value> _state;
 
-    /// <summary>A copy holding <paramref name="state"/>, optional nested <paramref name="contents"/>, optional <paramref name="owner"/>, and optional active <paramref name="conditions"/>; keys the item doesn't carry are dropped, and carried keys missing from it take the item's start values.</summary>
+    /// <summary>A copy holding <paramref name="state"/>, optional nested <paramref name="contents"/>, optional <paramref name="owner"/>, optional active <paramref name="conditions"/>, and optional per-copy inscribed <paramref name="inscribedSpells"/>; keys the item doesn't carry are dropped, and carried keys missing from it take the item's start values.</summary>
     public ItemCopy(
         Definition item,
         IReadOnlyDictionary<string, Value>? state = null,
         IReadOnlyList<ItemCopy?>? contents = null,
         string? owner = null,
-        IReadOnlyList<ActiveCondition>? conditions = null)
+        IReadOnlyList<ActiveCondition>? conditions = null,
+        IReadOnlyList<string>? inscribedSpells = null)
     {
         Item = item;
         _state = new SortedDictionary<string, Value>(StringComparer.Ordinal);
@@ -46,6 +47,13 @@ public sealed record ItemCopy
         Conditions = conditions is null || conditions.Count == 0
             ? EmptyConditions
             : conditions.Select(c => c.Copy()).ToArray();
+        InscribedSpells = inscribedSpells is null
+            ? null
+            : inscribedSpells
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Select(s => s.Trim())
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
     }
 
     public Definition Item { get; }
@@ -69,6 +77,69 @@ public sealed record ItemCopy
     /// <summary>Active systemic conditions carried by this item copy (empty for default copies).</summary>
     public IReadOnlyList<ActiveCondition> Conditions { get; }
 
+    /// <summary>
+    /// Per-copy inscribed spell IDs when this spellbook copy's spells were modified from its item definition's defaults;
+    /// null when this copy uses the item definition's declared <c>spells</c> list unchanged.
+    /// </summary>
+    public IReadOnlyList<string>? InscribedSpells { get; }
+
+    /// <summary>Whether this item definition is marked <c>spellbook: true</c>.</summary>
+    public bool IsSpellbook => Item.Json.TryGetProperty("spellbook", out JsonElement sbEl) && sbEl.ValueKind == JsonValueKind.True;
+
+    /// <summary>All spell definitions currently stored inside this spellbook copy (empty when not a spellbook).</summary>
+    public IReadOnlyList<Definition> ResolvedSpells(RuleSet rules)
+    {
+        if (!IsSpellbook)
+        {
+            return [];
+        }
+
+        List<Definition> result = [];
+        HashSet<Definition> seen = [];
+        if (InscribedSpells is not null)
+        {
+            foreach (string spellId in InscribedSpells)
+            {
+                if (rules.Find(DefinitionTypes.Spell, spellId, out _) is Definition spell && seen.Add(spell))
+                {
+                    result.Add(spell);
+                }
+            }
+
+            return result;
+        }
+
+        if (Item.Json.TryGetProperty("spells", out JsonElement spellsEl) && spellsEl.ValueKind == JsonValueKind.Array)
+        {
+            int count = spellsEl.GetArrayLength();
+            for (int i = 0; i < count; i++)
+            {
+                if (rules.TryReference(Item, $"$.spells[{i}]") is Definition spell && seen.Add(spell))
+                {
+                    result.Add(spell);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Returns a copy with <see cref="InscribedSpells"/> replaced, preserving identity, state, contents, owner, and conditions.</summary>
+    public ItemCopy WithSpells(IReadOnlyList<string>? spellIds) =>
+        new(Item, _state, Contents, Owner, Conditions, spellIds) { Identity = Identity };
+
+    /// <summary>Returns a copy with <paramref name="spell"/> inscribed into this spellbook (no-op if already present), preserving identity and state.</summary>
+    public ItemCopy WithInscribedSpell(RuleSet rules, Definition spell)
+    {
+        List<string> ids = ResolvedSpells(rules).Select(s => s.QualifiedId).ToList();
+        if (!ids.Contains(spell.QualifiedId, StringComparer.Ordinal))
+        {
+            ids.Add(spell.QualifiedId);
+        }
+
+        return WithSpells(ids);
+    }
+
     /// <summary>Builds a mutable <see cref="ConditionSet"/> snapshot of this copy's active conditions.</summary>
     public ConditionSet CopyConditionSet()
     {
@@ -81,13 +152,13 @@ public sealed record ItemCopy
         return set;
     }
 
-    /// <summary>Returns a copy with <see cref="Conditions"/> replaced from <paramref name="conditions"/>, preserving identity, state, contents, and owner.</summary>
+    /// <summary>Returns a copy with <see cref="Conditions"/> replaced from <paramref name="conditions"/>, preserving identity, state, contents, owner, and inscribed spells.</summary>
     public ItemCopy WithConditions(ConditionSet conditions) =>
-        new(Item, _state, Contents, Owner, conditions.Entries) { Identity = Identity };
+        new(Item, _state, Contents, Owner, conditions.Entries, InscribedSpells) { Identity = Identity };
 
-    /// <summary>Returns a copy with <see cref="Conditions"/> replaced, preserving identity, state, contents, and owner.</summary>
+    /// <summary>Returns a copy with <see cref="Conditions"/> replaced, preserving identity, state, contents, owner, and inscribed spells.</summary>
     public ItemCopy WithConditions(IReadOnlyList<ActiveCondition>? conditions) =>
-        new(Item, _state, Contents, Owner, conditions) { Identity = Identity };
+        new(Item, _state, Contents, Owner, conditions, InscribedSpells) { Identity = Identity };
 
     /// <summary>Whether this item definition declares a <c>container</c> block.</summary>
     public bool IsContainer => ContainerSpaces > 0;
@@ -179,13 +250,13 @@ public sealed record ItemCopy
         return -1;
     }
 
-    /// <summary>Returns a copy with <see cref="Contents"/> replaced, preserving identity, state, owner, and conditions.</summary>
+    /// <summary>Returns a copy with <see cref="Contents"/> replaced, preserving identity, state, owner, conditions, and inscribed spells.</summary>
     public ItemCopy WithContents(IReadOnlyList<ItemCopy?> contents) =>
-        new(Item, _state, contents, Owner, Conditions) { Identity = Identity };
+        new(Item, _state, contents, Owner, Conditions, InscribedSpells) { Identity = Identity };
 
-    /// <summary>Returns a copy with <see cref="Owner"/> replaced, preserving identity, state, contents, and conditions.</summary>
+    /// <summary>Returns a copy with <see cref="Owner"/> replaced, preserving identity, state, contents, conditions, and inscribed spells.</summary>
     public ItemCopy WithOwner(string? owner) =>
-        new(Item, _state, Contents, owner, Conditions) { Identity = Identity };
+        new(Item, _state, Contents, owner, Conditions, InscribedSpells) { Identity = Identity };
 
     /// <summary>Returns a copy with container slot <paramref name="cell"/> set to <paramref name="child"/> (null empties the slot).</summary>
     public ItemCopy PutInContainer(int cell, ItemCopy? child)
@@ -221,7 +292,7 @@ public sealed record ItemCopy
         }
 
         Dictionary<string, Value> state = new(_state, StringComparer.Ordinal) { [key] = value };
-        return new ItemCopy(Item, state, Contents, Owner, Conditions) { Identity = Identity };
+        return new ItemCopy(Item, state, Contents, Owner, Conditions, InscribedSpells) { Identity = Identity };
     }
 
     public ItemCopy WithIdentified(bool identified) => With(ItemStates.Identified, Value.Of(identified));
@@ -237,8 +308,8 @@ public sealed record ItemCopy
         return identified ? copy : copy.WithIdentified(false);
     }
 
-    /// <summary>Whether every key holds the item's start value, the container is empty, no owner is set, and no conditions are active, so the copy is written as its bare ID.</summary>
-    public bool IsDefault => Owner is null && Contents.Count == 0 && Conditions.Count == 0 && ItemStates.StartOf(Item).All(entry => _state[entry.Key] == entry.Value);
+    /// <summary>Whether every key holds the item's start value, the container is empty, no owner is set, no conditions are active, and no custom spellbook spells are inscribed, so the copy is written as its bare ID.</summary>
+    public bool IsDefault => Owner is null && Contents.Count == 0 && Conditions.Count == 0 && InscribedSpells is null && ItemStates.StartOf(Item).All(entry => _state[entry.Key] == entry.Value);
 
     public string DisplayName => Identified ? ItemProperties.FormatDisplayName(this) : ItemProperties.UnknownName(Item) ?? Item.Name;
 
@@ -250,9 +321,22 @@ public sealed record ItemCopy
             || other._state.Count != _state.Count
             || other.Contents.Count != Contents.Count
             || other.Conditions.Count != Conditions.Count
+            || (other.InscribedSpells is null) != (InscribedSpells is null)
+            || (InscribedSpells is not null && other.InscribedSpells!.Count != InscribedSpells.Count)
             || !_state.All(entry => other._state.TryGetValue(entry.Key, out Value value) && value == entry.Value))
         {
             return false;
+        }
+
+        if (InscribedSpells is not null)
+        {
+            for (int index = 0; index < InscribedSpells.Count; index++)
+            {
+                if (!string.Equals(InscribedSpells[index], other.InscribedSpells![index], StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
         }
 
         for (int index = 0; index < Contents.Count; index++)
@@ -293,6 +377,14 @@ public sealed record ItemCopy
         foreach (ActiveCondition cond in Conditions)
         {
             hash.Add(cond);
+        }
+
+        if (InscribedSpells is not null)
+        {
+            foreach (string spellId in InscribedSpells)
+            {
+                hash.Add(spellId, StringComparer.Ordinal);
+            }
         }
 
         return hash.ToHashCode();

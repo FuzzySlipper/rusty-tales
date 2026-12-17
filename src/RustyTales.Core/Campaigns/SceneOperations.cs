@@ -581,6 +581,43 @@ public sealed class SceneOperations(CampaignRunner runner)
 
                     break;
                 }
+                case "inscribe_spell":
+                {
+                    Definition? spellDef = Rules.TryReference(owner, $"{path}.spell");
+                    if (spellDef is null
+                        && operation.TryGetProperty("spell", out JsonElement spellEl)
+                        && spellEl.ValueKind == JsonValueKind.String)
+                    {
+                        spellDef = Rules.Find(DefinitionTypes.Spell, spellEl.GetString()!, out _);
+                    }
+
+                    if (spellDef is null)
+                    {
+                        facts.Add(new RefusedFact("inscribe_spell references an unknown spell."));
+                        break;
+                    }
+
+                    Definition? bookDef = Rules.TryReference(owner, $"{path}.item");
+                    if (bookDef is null
+                        && operation.TryGetProperty("item", out JsonElement itemEl)
+                        && itemEl.ValueKind == JsonValueKind.String
+                        && !string.IsNullOrWhiteSpace(itemEl.GetString()))
+                    {
+                        bookDef = Rules.Find(DefinitionTypes.Item, itemEl.GetString()!, out _);
+                    }
+
+                    Character? recipient = ResolveRecipient(operation).AffectedCharacter ?? State.Party.FirstOrDefault();
+                    if (!Domains.SpellAccess.TryInscribe(Rules, State, recipient, bookDef, spellDef, out ItemCopy? updatedBook, out bool alreadyPresent, out string? error))
+                    {
+                        facts.Add(new RefusedFact(error ?? $"Could not inscribe {spellDef.Name}."));
+                        break;
+                    }
+
+                    facts.Add(new TextFact(alreadyPresent
+                        ? $"{spellDef.Name} is already inscribed in {updatedBook!.DisplayName}."
+                        : $"Inscribed {spellDef.Name} into {updatedBook!.DisplayName}."));
+                    break;
+                }
                 case "clear_inventory":
                 {
                     string scope = operation.TryGetProperty("scope", out JsonElement scEl) && scEl.ValueKind == JsonValueKind.String

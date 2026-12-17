@@ -29,6 +29,7 @@ import { createInventory } from './panels/inventory.js';
 import { createWorkbench } from './panels/workbench.js';
 import { createTitle } from './screens/title.js';
 import { createParty } from './screens/party.js';
+import { buildActiveKeyMap, activeKeyCode, activeKeyLabel } from './controlsRegistry.js';
 
 const COMMAND_INTENT = 'tales.command';
 const COMMAND_CONTRACT = 'tales.command.v1';
@@ -66,7 +67,7 @@ export function mountProductUi(root, context) {
       render(lastView);
     }
   };
-  const workbench = createWorkbench(send);
+  const workbench = createWorkbench(send, () => (overlay?.isCapturingKeybind?.() ? '' : activeKeyCode(lastView, 'workbench')));
   const ui = {
     open: (what) => {
       const switched = open !== null && JSON.stringify(open) !== JSON.stringify(what);
@@ -91,6 +92,9 @@ export function mountProductUi(root, context) {
       if (switched) {
         playUiCue('page_turn');
       }
+      if (closing) {
+        clearButtonFocus();
+      }
       syncOverlayPause();
       rerender();
     },
@@ -102,6 +106,7 @@ export function mountProductUi(root, context) {
     },
     close: () => {
       open = null;
+      clearButtonFocus();
       syncOverlayPause();
       rerender();
     },
@@ -140,7 +145,7 @@ export function mountProductUi(root, context) {
   const status = createStatus(ui, send);
   const fpsBar = createFpsBar(ui, send);
   const log = createLog(send, ui);
-  const viewSurface = element('div', { class: 'gb-view-surface', 'data-drop-target': 'world', 'data-drop-accepts': 'item,spell,action,skill,panel_item' });
+  const viewSurface = element('div', { class: 'gb-view-surface', tabindex: '-1', 'data-drop-target': 'world', 'data-drop-accepts': 'item,spell,action,skill,panel_item' });
   const dragDrop = createDragDrop({
     root,
     viewSurface,
@@ -158,6 +163,47 @@ export function mountProductUi(root, context) {
   // The view panel is left clear: the Engine draws the world inside it.
   // In combat, combatOverlay projects an interactive tactical grid, unit hitboxes, and floating text over it.
   const fpsLockHint = element('div', { class: 'gb-fps-lock-hint', hidden: true }, 'Click viewport for mouselook · Esc to unlock');
+  const reticlePrompt = element('div', { class: 'gb-reticle-prompt', hidden: true, 'aria-live': 'polite' });
+  let reticlePromptKey = '';
+  const syncReticlePrompt = (projection) => {
+    const wi = projection?.world_interaction;
+    const focused = wi?.focused ?? null;
+    const show = projection?.screen === 'play'
+      && projection?.position?.continuous === true
+      && !projection?.ended
+      && open === null
+      && !overlay?.hasModulePanel?.()
+      && !projection?.inventory?.open
+      && focused !== null;
+    if (!show) {
+      if (!reticlePrompt.hidden) {
+        reticlePrompt.hidden = true;
+        reticlePromptKey = '';
+      }
+      return;
+    }
+    const keyBadge = activeKeyLabel(projection, 'interact');
+    const title = String(focused.label || focused.name || focused.id || 'Interact');
+    const inReach = focused.in_reach !== false;
+    const locked = Boolean(focused.locked);
+    const nextKey = `${keyBadge}|${title}|${inReach}|${locked}`;
+    if (nextKey !== reticlePromptKey) {
+      reticlePromptKey = nextKey;
+      reticlePrompt.classList.toggle('gb-reticle-prompt-far', !inReach);
+      const parts = [];
+      if (inReach && keyBadge && keyBadge !== 'Unbound') {
+        parts.push(element('kbd', {}, keyBadge));
+      }
+      parts.push(element('span', { class: 'gb-reticle-label' }, title));
+      if (locked) {
+        parts.push(element('span', { class: 'gb-reticle-prompt-sub' }, '(Locked)'));
+      } else if (!inReach) {
+        parts.push(element('span', { class: 'gb-reticle-prompt-sub' }, '(move closer)'));
+      }
+      reticlePrompt.replaceChildren(...parts);
+    }
+    reticlePrompt.hidden = false;
+  };
   const combatOverlay = createCombatOverlay(
     viewSurface,
     controls,
@@ -175,6 +221,7 @@ export function mountProductUi(root, context) {
   isoPickOverlay.append(isoPickPoly);
   isoPickOverlay.style.display = 'none';
   viewSurface.append(isoPickOverlay);
+  viewSurface.append(reticlePrompt);
   viewSurface.append(fpsLockHint);
   const unsubSelection = controls.onSelectionChange(() => combatOverlay.refresh());
   const gameOverOverlay = element('div', {
@@ -496,6 +543,9 @@ export function mountProductUi(root, context) {
     }
 
     if (playing) {
+      if (shownScreen !== 'play' && screen === 'play') {
+        clearButtonFocus();
+      }
       status.render(projection);
       fpsBar.render(projection);
       log.render(projection);
@@ -547,6 +597,7 @@ export function mountProductUi(root, context) {
         releasePointerLock();
       }
       syncPointerLockUi();
+      syncReticlePrompt(projection);
       const corners = screen === 'play' ? projection.camera?.selectedCellScreen : null;
       if (screen === 'play' && projection.camera?.projection === 'orthographic' && Array.isArray(corners) && corners.length === 4) {
         const pts = corners.map((pt) => `${(Number(pt[0]) * 1000).toFixed(1)},${(Number(pt[1]) * 1000).toFixed(1)}`).join(' ');
@@ -560,6 +611,8 @@ export function mountProductUi(root, context) {
     }
 
     isoPickOverlay.style.display = 'none';
+    reticlePrompt.hidden = true;
+    reticlePromptKey = '';
     gameOverOverlay.hidden = true;
     gameOverKey = '';
     const sheetState = shownScreen === screen
@@ -591,40 +644,17 @@ export function mountProductUi(root, context) {
     }
   };
 
-  const continuousKeyMap = {
-    KeyW: 'forward',
-    ArrowUp: 'forward',
-    KeyS: 'back',
-    ArrowDown: 'back',
-    KeyA: 'strafe_left',
-    KeyD: 'strafe_right',
-    KeyQ: 'turn_left',
-    ArrowLeft: 'turn_left',
-    KeyE: 'turn_right',
-    ArrowRight: 'turn_right',
-    PageUp: 'look_up',
-    PageDown: 'look_down',
-    Space: 'jump',
-    KeyR: 'fly_up',
-    KeyF: 'fly_down',
+  const heldContinuousKeys = new Map();
+
+  const clearButtonFocus = () => {
+    const active = document.activeElement;
+    if (active && active !== viewSurface && (active.tagName === 'BUTTON' || active.closest?.('button'))) {
+      active.blur?.();
+    }
+    if (lastView?.screen === 'play' && open === null && !overlay?.hasModulePanel?.()) {
+      viewSurface.focus?.({ preventScroll: true });
+    }
   };
-  const fpsHoldKeyMap = {
-    KeyW: 'forward',
-    ArrowUp: 'forward',
-    KeyS: 'back',
-    ArrowDown: 'back',
-    KeyA: 'strafe_left',
-    KeyD: 'strafe_right',
-    ArrowLeft: 'turn_left',
-    ArrowRight: 'turn_right',
-    ShiftLeft: 'sprint',
-    ShiftRight: 'sprint',
-    Space: 'jump',
-    KeyT: 'pass_time',
-    KeyR: 'fly_up',
-    KeyF: 'fly_down',
-  };
-  const heldContinuousKeys = new Set();
 
   const isRealTimeClock = () =>
     lastView?.clock?.mode === 'real_time' || lastView?.clock?.mode === 'superhot';
@@ -704,6 +734,7 @@ export function mountProductUi(root, context) {
     if (!isFpsControls()) {
       return;
     }
+    clearButtonFocus();
     fpsMouseLocked = true;
     applyCursorMode('pointer-lock');
     if (document.pointerLockElement !== viewSurface && typeof viewSurface.requestPointerLock === 'function') {
@@ -774,14 +805,21 @@ export function mountProductUi(root, context) {
   const onPointerLockChange = () => {
     const locked = document.pointerLockElement === viewSurface;
     fpsMouseLocked = locked;
-    if (!locked) {
+    if (locked) {
+      clearButtonFocus();
+    } else {
       endPrimaryFire(null);
     }
     applyCursorMode(locked ? 'pointer-lock' : (lastView?.cursorMode ?? 'unlocked'));
     syncPointerLockUi();
   };
 
+  let primaryFireKeyCode = null;
+
   const onKeyDown = (ev) => {
+    if (overlay?.isCapturingKeybind?.()) {
+      return;
+    }
     if (ev.repeat || ev.metaKey || ev.altKey) {
       return;
     }
@@ -796,7 +834,8 @@ export function mountProductUi(root, context) {
       return;
     }
     const tag = ev.target?.tagName;
-    if (ev.code === 'Escape' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && !ev.target?.isContentEditable) {
+    const isTextEntry = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || ev.target?.isContentEditable;
+    if (ev.code === 'Escape' && !isTextEntry) {
       if (open !== null) {
         ev.preventDefault();
         ui.close();
@@ -808,21 +847,31 @@ export function mountProductUi(root, context) {
         return;
       }
     }
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || ev.target?.isContentEditable) {
+    if (isTextEntry) {
       return;
     }
+    // In FPS / pointer-lock gameplay with no modal open, a previously clicked HUD <button> must NEVER
+    // swallow movement/use/action keys (#11858).
+    const activeFpsGameplay = isPointerLocked() || (isFpsControls() && open === null && !overlay.hasModulePanel());
+    if (tag === 'BUTTON' && !activeFpsGameplay) {
+      return;
+    }
+
+    const activeKeyMap = buildActiveKeyMap(lastView);
+    const bound = activeKeyMap.get(ev.code) ?? null;
+
     if (isFpsControls()) {
-      if (ev.code === 'KeyE') {
+      if (bound?.id === 'interact') {
         ev.preventDefault();
         send({ action: 'play', command: 'use' });
         return;
       }
-      if (ev.code === 'KeyP') {
+      if (bound?.id === 'superhot_toggle') {
         ev.preventDefault();
         send({ action: 'play', command: 'superhot toggle' });
         return;
       }
-      if (ev.code === 'KeyM') {
+      if (bound?.id === 'mouselook') {
         ev.preventDefault();
         if (isPointerLocked()) {
           releasePointerLock();
@@ -831,55 +880,94 @@ export function mountProductUi(root, context) {
         }
         return;
       }
-      if (ev.code === 'ControlLeft' || ev.code === 'ControlRight') {
+      if (bound?.id === 'primary_action') {
         ev.preventDefault();
+        primaryFireKeyCode = ev.code;
         beginPrimaryFire('key');
         return;
       }
-      if (/^Digit[1-9]$/.test(ev.code)) {
+      if (/^Digit[1-9]$/.test(ev.code) && !bound) {
         ev.preventDefault();
         send({ action: 'play', command: `hotbar ${ev.code.slice(5)}` });
         return;
       }
-      if (!ev.ctrlKey && fpsHoldKeyMap[ev.code]) {
+      if (!ev.ctrlKey && bound?.holdInput) {
         ev.preventDefault();
-        const input = fpsHoldKeyMap[ev.code];
         if (!heldContinuousKeys.has(ev.code)) {
-          heldContinuousKeys.add(ev.code);
+          heldContinuousKeys.set(ev.code, bound.holdInput);
+          send({ action: 'play', command: `hold ${bound.holdInput}` });
+        }
+        return;
+      }
+      // Keep ArrowLeft/ArrowRight turning in FPS when not overridden by another control.
+      if (!ev.ctrlKey && !bound && (ev.code === 'ArrowLeft' || ev.code === 'ArrowRight')) {
+        const input = ev.code === 'ArrowLeft' ? 'turn_left' : 'turn_right';
+        ev.preventDefault();
+        if (!heldContinuousKeys.has(ev.code)) {
+          heldContinuousKeys.set(ev.code, input);
           send({ action: 'play', command: `hold ${input}` });
         }
         return;
       }
     }
+
     if (ev.code === 'Escape' && open !== null) {
       ev.preventDefault();
       ui.close();
       return;
     }
+
     const isHotbarMode = () => Boolean(lastView?.hotbar)
       && (lastView?.skin?.layoutPreset === 'widescreen_bar' || Boolean(lastView?.hotbar?.has_bindings));
     const playingScreen = lastView?.screen === 'play' || lastView?.screen === 'combat';
     const busyInteraction = Boolean(lastView?.menu?.length || lastView?.ask || lastView?.prompt || lastView?.shop || lastView?.temple || lastView?.training || lastView?.tavern || lastView?.vault);
+
+    // Module-defined extra controls (campaign.controls.extra) work in any play mode when no overlay/modal is open.
+    if (!ev.ctrlKey && lastView?.screen === 'play' && open === null && !overlay.hasModulePanel() && !busyInteraction && bound?.isExtra) {
+      ev.preventDefault();
+      if (bound.holdInput) {
+        if (!heldContinuousKeys.has(ev.code)) {
+          heldContinuousKeys.set(ev.code, bound.holdInput);
+          send({ action: 'play', command: `hold ${bound.holdInput}` });
+        }
+      } else if (bound.command) {
+        send({ action: 'play', command: bound.command });
+      }
+      return;
+    }
+
+    // Rebound inventory key (when customized, GameCommands yields the static party.inventory digital intent).
+    if (!ev.ctrlKey && lastView?.screen === 'play' && open === null && !overlay.hasModulePanel() && bound?.id === 'inventory') {
+      const bindings = lastView?.controls?.bindings ?? {};
+      const invOverridden = Object.prototype.hasOwnProperty.call(bindings, 'inventory')
+        || Object.values(bindings).some((c) => String(c).toLowerCase() === 'keyi');
+      if (invOverridden || isFpsControls()) {
+        ev.preventDefault();
+        send({ action: 'inventory', member: typeof lastView?.packs?.open === 'number' ? null : 0 });
+        return;
+      }
+    }
+
     if (!ev.ctrlKey && playingScreen && !busyInteraction && !isFpsControls()) {
-      if (ev.code === 'KeyP' && isRealTimeClock() && open === null && !overlay.hasModulePanel() && typeof lastView?.packs?.open !== 'number') {
+      if (bound?.id === 'superhot_toggle' && isRealTimeClock() && open === null && !overlay.hasModulePanel() && typeof lastView?.packs?.open !== 'number') {
         ev.preventDefault();
         send({ action: 'play', command: 'superhot toggle' });
         return;
       }
-      if (ev.code === 'KeyB' && !overlay.hasModulePanel()) {
+      if (bound?.id === 'spellbook' && !overlay.hasModulePanel()) {
         ev.preventDefault();
         const activeIdx = Math.max(0, Number(lastView?.hotbar?.active_member ?? 1) - 1);
         ui.toggle({ kind: 'spellbook', member: activeIdx });
         return;
       }
-      if (ev.code === 'KeyC' && !overlay.hasModulePanel() && (lastView?.party?.length ?? 0) > 0) {
+      if (bound?.id === 'character_sheet' && !overlay.hasModulePanel() && (lastView?.party?.length ?? 0) > 0) {
         ev.preventDefault();
         const activeIdx = Math.max(0, Number(lastView?.hotbar?.active_member ?? 1) - 1);
         ui.toggle({ kind: 'member', index: activeIdx });
         return;
       }
       const fMatch = /^F([1-6])$/.exec(ev.code);
-      if (fMatch && isHotbarMode()) {
+      if (fMatch && isHotbarMode() && !bound) {
         const targetMember = Number(fMatch[1]);
         const partyLen = lastView?.party?.length ?? 0;
         if (targetMember >= 1 && targetMember <= partyLen) {
@@ -892,7 +980,7 @@ export function mountProductUi(root, context) {
           return;
         }
       }
-      if (ev.code === 'Tab' && isHotbarMode() && open === null && !overlay.hasModulePanel()) {
+      if (bound?.id === 'cycle_member' && isHotbarMode() && open === null && !overlay.hasModulePanel()) {
         const partyLen = lastView?.party?.length ?? 0;
         if (partyLen > 1) {
           ev.preventDefault();
@@ -906,7 +994,7 @@ export function mountProductUi(root, context) {
           return;
         }
       }
-      if (/^Digit[0-9]$/.test(ev.code) && isHotbarMode() && open === null && !overlay.hasModulePanel() && typeof lastView?.packs?.open !== 'number') {
+      if (/^Digit[0-9]$/.test(ev.code) && isHotbarMode() && open === null && !overlay.hasModulePanel() && typeof lastView?.packs?.open !== 'number' && !bound) {
         ev.preventDefault();
         const digit = Number(ev.code.slice(5));
         const slot = digit === 0 ? 10 : digit;
@@ -918,14 +1006,14 @@ export function mountProductUi(root, context) {
     if (ev.ctrlKey) {
       return;
     }
-    if (ev.code === 'KeyM' && lastView?.screen === 'play' && !isFpsControls() && !ev.ctrlKey && lastView?.continuousMap && !(ev.target && /^(INPUT|TEXTAREA|SELECT)$/i.test(ev.target.tagName ?? ''))) {
+    if (bound?.id === 'map' && lastView?.screen === 'play' && !isFpsControls() && lastView?.continuousMap) {
       ev.preventDefault();
       ui.toggle({ kind: 'map' });
       return;
     }
-    if (isContinuousRealTime() && !isFpsControls() && continuousKeyMap[ev.code]) {
+    if (isContinuousRealTime() && !isFpsControls() && bound?.holdInput) {
       ev.preventDefault();
-      const input = continuousKeyMap[ev.code];
+      const input = bound.holdInput;
       if (lastView?.movementMode === 'step') {
         if (input === 'forward' || input === 'back' || input === 'strafe_left' || input === 'strafe_right') {
           send({ action: 'play', command: `step ${input}` });
@@ -938,12 +1026,26 @@ export function mountProductUi(root, context) {
         }
       }
       if (!heldContinuousKeys.has(ev.code)) {
-        heldContinuousKeys.add(ev.code);
+        heldContinuousKeys.set(ev.code, input);
         send({ action: 'play', command: `hold ${input}` });
       }
       return;
     }
-    if (ev.code !== 'Space') {
+    // Non-continuous grid / overhead custom-rebound movement & look keys.
+    if (!isContinuousRealTime() && lastView?.screen === 'play' && open === null && !overlay.hasModulePanel() && typeof lastView?.packs?.open !== 'number' && bound?.gridCommand) {
+      const bindings = lastView?.controls?.bindings ?? {};
+      if (Object.keys(bindings).length > 0) {
+        ev.preventDefault();
+        send({ action: 'play', command: bound.gridCommand });
+        return;
+      }
+    }
+    if (bound?.id === 'interact' && !isFpsControls() && lastView?.screen === 'play' && open === null && !overlay.hasModulePanel()) {
+      ev.preventDefault();
+      send({ action: 'play', command: 'use' });
+      return;
+    }
+    if (bound?.id !== 'pause_clock') {
       return;
     }
     if (open !== null || overlay.hasModulePanel() || lastView?.screen !== 'play' || !isRealTimeClock()) {
@@ -953,27 +1055,26 @@ export function mountProductUi(root, context) {
     send({ action: 'pause' });
   };
   const onKeyUp = (ev) => {
-    if (ev.code === 'ControlLeft' || ev.code === 'ControlRight') {
+    if (primaryFireKeyCode !== null && ev.code === primaryFireKeyCode) {
+      primaryFireKeyCode = null;
+      endPrimaryFire('key');
+    } else if (ev.code === 'ControlLeft' || ev.code === 'ControlRight') {
       endPrimaryFire('key');
     }
-    if (!heldContinuousKeys.has(ev.code)) {
+    const input = heldContinuousKeys.get(ev.code);
+    if (!input) {
       return;
     }
     heldContinuousKeys.delete(ev.code);
-    const input = fpsHoldKeyMap[ev.code] || continuousKeyMap[ev.code];
-    if (input) {
-      send({ action: 'play', command: `release ${input}` });
-    }
+    send({ action: 'play', command: `release ${input}` });
   };
   const onBlur = () => {
+    primaryFireKeyCode = null;
     endPrimaryFire(null);
     releasePointerLock();
     if (heldContinuousKeys.size > 0) {
-      for (const code of Array.from(heldContinuousKeys)) {
-        const input = fpsHoldKeyMap[code] || continuousKeyMap[code];
-        if (input) {
-          send({ action: 'play', command: `release ${input}` });
-        }
+      for (const input of heldContinuousKeys.values()) {
+        send({ action: 'play', command: `release ${input}` });
       }
       heldContinuousKeys.clear();
     }
@@ -987,6 +1088,7 @@ export function mountProductUi(root, context) {
     if (ev.button !== 0) {
       return;
     }
+    clearButtonFocus();
     if (isFpsControls()) {
       if (!isPointerLocked()) {
         ev.preventDefault();

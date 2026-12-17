@@ -1,0 +1,405 @@
+// Focused UI regression tests for #11858 (FPS pointer-lock <button> focus trap,
+// [E] reticle interaction prompt, FPS keybinds in Options -> Controls) and the
+// standard rebindable Controls menu with module hide/show/extra customization.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+function createDomShim() {
+  class MockClassList {
+    constructor(node) { this.node = node; }
+    _list() { return (this.node.getAttribute('class') ?? '').split(/\s+/).filter(Boolean); }
+    _save(arr) { this.node.setAttribute('class', arr.join(' ')); }
+    add(...names) {
+      const cur = this._list();
+      for (const n of names) if (n && !cur.includes(n)) cur.push(n);
+      this._save(cur);
+    }
+    remove(...names) { this._save(this._list().filter((c) => !names.includes(c))); }
+    toggle(name, force) {
+      const has = this.contains(name);
+      const want = force === undefined ? !has : Boolean(force);
+      if (want) this.add(name); else this.remove(name);
+      return want;
+    }
+    contains(name) { return this._list().includes(name); }
+  }
+
+  let activeElement = null;
+  let pointerLockElement = null;
+
+  class MockNode {
+    constructor(tag) {
+      this.nodeType = 1;
+      this.tagName = tag.toUpperCase();
+      this.attributes = new Map();
+      this.children = [];
+      this.parentNode = null;
+      this.listeners = new Map();
+      const props = new Map();
+      this.style = {
+        setProperty: (k, v) => props.set(k, String(v)),
+        removeProperty: (k) => props.delete(k),
+        getPropertyValue: (k) => props.get(k) ?? '',
+      };
+      this.dataset = {};
+      this.disabled = false;
+      this.hidden = false;
+      this.value = '';
+      this.title = '';
+      this.textContent = '';
+      this.clientWidth = 1440;
+      this.clientHeight = 900;
+      this.offsetWidth = 100;
+      this.classList = new MockClassList(this);
+    }
+    setAttribute(name, value) {
+      this.attributes.set(name, String(value));
+      if (name === 'disabled') this.disabled = true;
+      if (name === 'hidden') this.hidden = true;
+      if (name === 'tabindex') this.tabIndex = Number(value);
+    }
+    removeAttribute(name) {
+      this.attributes.delete(name);
+      if (name === 'disabled') this.disabled = false;
+    }
+    getAttribute(name) { return this.attributes.has(name) ? this.attributes.get(name) : null; }
+    hasAttribute(name) { return this.attributes.has(name); }
+    focus() { activeElement = this; }
+    blur() { if (activeElement === this) activeElement = null; }
+    requestPointerLock() { pointerLockElement = this; return Promise.resolve(); }
+    append(...nodes) {
+      for (const c of nodes) {
+        if (c === null || c === undefined || c === '') continue;
+        if (typeof c === 'string') { this.textContent += c; continue; }
+        c.parentNode = this;
+        this.children.push(c);
+      }
+    }
+    replaceChildren(...nodes) {
+      this.children = [];
+      this.textContent = '';
+      this.append(...nodes);
+    }
+    remove() {
+      if (this.parentNode) {
+        this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
+        this.parentNode = null;
+      }
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    removeEventListener(type, fn) {
+      if (!this.listeners.has(type)) return;
+      this.listeners.set(type, this.listeners.get(type).filter((f) => f !== fn));
+    }
+    dispatchEvent(ev) {
+      ev.target ??= this;
+      ev.preventDefault ??= () => { ev.defaultPrevented = true; };
+      ev.stopImmediatePropagation ??= () => { ev._stopped = true; };
+      for (const fn of [...(this.listeners.get(ev.type) ?? [])]) {
+        if (ev._stopped) break;
+        fn(ev);
+      }
+    }
+    click() {
+      this.focus();
+      this.dispatchEvent({ type: 'click', target: this });
+    }
+    closest(selector) {
+      let cur = this;
+      while (cur) {
+        if (matches(cur, selector)) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    }
+    querySelectorAll(selector) {
+      const out = [];
+      const walk = (n) => {
+        for (const c of n.children) {
+          if (matches(c, selector)) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    }
+    querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
+    getElementsByTagName() { return []; }
+    contains(other) {
+      let cur = other;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    }
+    getBoundingClientRect() { return { left: 0, top: 0, width: 1440, height: 900, right: 1440, bottom: 900 }; }
+    allText() {
+      let out = this.textContent ?? '';
+      for (const c of this.children) out += (out && c.allText() ? ' ' : '') + c.allText();
+      return out.trim();
+    }
+  }
+
+  function matches(node, selector) {
+    if (selector.startsWith('.')) return node.classList.contains(selector.slice(1));
+    if (selector.startsWith('[')) {
+      const m = /^\[([^=\]]+)(?:="([^"]*)")?\]$/.exec(selector);
+      if (!m) return false;
+      return m[2] === undefined ? node.hasAttribute(m[1]) : node.getAttribute(m[1]) === m[2];
+    }
+    return node.tagName === selector.toUpperCase();
+  }
+
+  const winCaptureListeners = new Map();
+  const winBubbleListeners = new Map();
+  const docListeners = new Map();
+
+  const rootNode = new MockNode('div');
+  let nextRafId = 1;
+  const rafQueue = new Map();
+  const windowShim = {
+    innerWidth: 1440,
+    innerHeight: 900,
+    navigator: {},
+    addEventListener(type, fn, capture = false) {
+      const map = capture ? winCaptureListeners : winBubbleListeners;
+      if (!map.has(type)) map.set(type, []);
+      map.get(type).push(fn);
+    },
+    removeEventListener(type, fn, capture = false) {
+      const map = capture ? winCaptureListeners : winBubbleListeners;
+      if (!map.has(type)) return;
+      map.set(type, map.get(type).filter((f) => f !== fn));
+    },
+    dispatchEvent(ev) {
+      ev.preventDefault ??= () => { ev.defaultPrevented = true; };
+      ev.stopImmediatePropagation ??= () => { ev._stopped = true; };
+      for (const fn of [...(winCaptureListeners.get(ev.type) ?? [])]) {
+        if (ev._stopped) return;
+        fn(ev);
+      }
+      for (const fn of [...(winBubbleListeners.get(ev.type) ?? [])]) {
+        if (ev._stopped) return;
+        fn(ev);
+      }
+    },
+    requestAnimationFrame(cb) { const id = nextRafId++; rafQueue.set(id, cb); return id; },
+    cancelAnimationFrame(id) { rafQueue.delete(id); },
+  };
+
+  const documentShim = {
+    body: rootNode,
+    get activeElement() { return activeElement; },
+    set activeElement(v) { activeElement = v; },
+    get pointerLockElement() { return pointerLockElement; },
+    set pointerLockElement(v) { pointerLockElement = v; },
+    exitPointerLock() { pointerLockElement = null; },
+    createElement: (tag) => new MockNode(tag),
+    createElementNS: (_ns, tag) => new MockNode(tag),
+    createTextNode: (text) => text,
+    querySelectorAll: (sel) => rootNode.querySelectorAll(sel),
+    querySelector: (sel) => rootNode.querySelector(sel),
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      if (!docListeners.has(type)) return;
+      docListeners.set(type, docListeners.get(type).filter((f) => f !== fn));
+    },
+    dispatchEvent(ev) {
+      for (const fn of [...(docListeners.get(ev.type) ?? [])]) fn(ev);
+    },
+  };
+
+  globalThis.window = windowShim;
+  globalThis.document = documentShim;
+  globalThis.Node = MockNode;
+  globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  globalThis.MutationObserver = class { observe() {} disconnect() {} };
+  return { root: rootNode, windowShim, documentShim };
+}
+
+function makeFpsProjection(overrides = {}) {
+  return {
+    screen: 'play',
+    status: { area: 'E1M1 Hangar', campaign: 'Doom Cover' },
+    skin: { layoutPreset: 'fps_bar' },
+    position: { continuous: true, x: 10, y: 12, z: 0, yaw: 0 },
+    clock: { mode: 'real_time', paused: false },
+    camera: {
+      controls: 'fps',
+      primaryAction: 'shoot_pistol',
+      mouseSensitivity: 0.18,
+    },
+    party: [{ name: 'Marine', tracks: [{ id: 'hp', name: 'HP', current: 100, max: 100 }] }],
+    world_interaction: null,
+    controls: {
+      bindings: {},
+      hide: [],
+      show: [],
+      extra: [],
+    },
+    ...overrides,
+  };
+}
+
+test('#11858 FPS pointer-lock clears <button> focus trap so WASD and E work immediately after clicking Look button', async () => {
+  const { root, windowShim, documentShim } = createDomShim();
+  const { mountProductUi } = await import('../../src/ui/main.js');
+  const sent = [];
+  let rawPublish = null;
+  const publish = (value) => rawPublish({ value });
+  const mounted = mountProductUi(root, {
+    intents: { claim: (_intent, payload) => sent.push(payload.data) },
+    projection: { subscribe: (cb) => { rawPublish = cb; return () => {}; } },
+    ui: { setCursorMode: () => {}, setScale: () => {} },
+  });
+
+  publish(makeFpsProjection());
+  const viewSurface = root.querySelector('.gb-view-surface');
+  assert.equal(viewSurface.getAttribute('tabindex'), '-1', 'viewSurface should be focusable with tabindex=-1');
+
+  // Simulate clicking the HUD mouselook button (which leaves focus on a <button> before acquirePointerLock runs).
+  const mouselookBtn = root.querySelector('.gb-mouselook-btn');
+  assert.ok(mouselookBtn, 'Expected mouselook button in fps_bar');
+  mouselookBtn.click();
+
+  // Even if the browser kept document.activeElement on the button, acquirePointerLock blurred it / focused viewSurface.
+  assert.notEqual(documentShim.activeElement, mouselookBtn, 'acquirePointerLock must clear focus off <button>');
+
+  // Also test worst-case: a keydown event whose ev.target is STILL a <button> while pointer-locked must NOT be dropped!
+  sent.length = 0;
+  windowShim.dispatchEvent({ type: 'keydown', code: 'KeyW', target: mouselookBtn });
+  windowShim.dispatchEvent({ type: 'keydown', code: 'KeyE', target: mouselookBtn });
+  windowShim.dispatchEvent({ type: 'keyup', code: 'KeyW', target: mouselookBtn });
+
+  assert.deepEqual(
+    sent.filter((cmd) => cmd.action === 'play').map((cmd) => cmd.command),
+    ['hold forward', 'use', 'release forward'],
+    'WASD and E must fire even if ev.target is a HUD <button> during FPS/pointer-lock play',
+  );
+
+  mounted.dispose?.();
+});
+
+test('#11858 Reticle interaction prompt renders world_interaction.focused and updates dynamically with rebound interact key', async () => {
+  const { root } = createDomShim();
+  const { mountProductUi } = await import('../../src/ui/main.js');
+  let rawPublish = null;
+  const publish = (value) => rawPublish({ value });
+  const mounted = mountProductUi(root, {
+    intents: { claim: () => {} },
+    projection: { subscribe: (cb) => { rawPublish = cb; return () => {}; } },
+    ui: { setCursorMode: () => {}, setScale: () => {} },
+  });
+
+  publish(makeFpsProjection({
+    world_interaction: {
+      focused: { id: 'airlock_door', name: 'Airlock Door', label: 'Open Airlock', kind: 'door', in_reach: true, locked: false },
+    },
+  }));
+
+  const prompt = root.querySelector('.gb-reticle-prompt');
+  assert.ok(prompt, 'Reticle prompt element should exist inside viewport');
+  assert.equal(prompt.hidden, false, 'Reticle prompt must be visible when focused target exists');
+  assert.match(prompt.allText(), /E.*Open Airlock/);
+
+  // Rebind interact to KeyF -> prompt badge updates to F!
+  publish(makeFpsProjection({
+    controls: { bindings: { interact: 'KeyF' }, hide: [], show: [], extra: [] },
+    world_interaction: {
+      focused: { id: 'airlock_door', name: 'Airlock Door', label: 'Open Airlock', kind: 'door', in_reach: true, locked: true },
+    },
+  }));
+  assert.match(prompt.allText(), /F.*Open Airlock.*\(Locked\)/);
+
+  // Clear focus -> prompt hides cleanly.
+  publish(makeFpsProjection({ world_interaction: { focused: null } }));
+  assert.equal(prompt.hidden, true);
+
+  mounted.dispose?.();
+});
+
+test('Standard Controls menu adapts to FPS vs standard mode, honors module hide/show/extra, and supports live rebinding + conflict clearing', async () => {
+  const { root, windowShim } = createDomShim();
+  const { mountProductUi } = await import('../../src/ui/main.js');
+  const { resolveControls, formatKeyCode } = await import('../../src/ui/controlsRegistry.js');
+
+  assert.equal(formatKeyCode('KeyW'), 'W');
+  assert.equal(formatKeyCode('ShiftLeft'), 'Left Shift');
+  assert.equal(formatKeyCode(''), 'Unbound');
+
+  // 1. FPS mode auto-hides turn_left/turn_right and shows interact/primary_action/mouselook.
+  const fpsList = resolveControls(makeFpsProjection());
+  assert.ok(fpsList.some((c) => c.id === 'interact' && c.code === 'KeyE'));
+  assert.ok(fpsList.some((c) => c.id === 'primary_action'));
+  assert.ok(fpsList.some((c) => c.id === 'mouselook'));
+  assert.ok(!fpsList.some((c) => c.id === 'turn_left'), 'FPS mode should auto-hide turn_left');
+  assert.ok(!fpsList.some((c) => c.id === 'turn_right'), 'FPS mode should auto-hide turn_right');
+
+  // 2. Module hide/show/extra customization works cleanly.
+  const customView = makeFpsProjection({
+    controls: {
+      bindings: {},
+      hide: ['inventory', 'workbench'],
+      show: ['map'],
+      extra: [
+        { id: 'quick_medkit', label: 'Use Medkit', category: 'Doom', defaultKey: 'KeyH', command: 'use medkit', description: 'Heal immediately' },
+      ],
+    },
+  });
+  const customList = resolveControls(customView);
+  assert.ok(!customList.some((c) => c.id === 'inventory'), 'Module hide must omit inventory');
+  assert.ok(!customList.some((c) => c.id === 'workbench'), 'Module hide must omit workbench');
+  assert.ok(customList.some((c) => c.id === 'map'), 'Module show must include map');
+  assert.ok(customList.some((c) => c.id === 'quick_medkit' && c.code === 'KeyH' && c.category === 'Doom'));
+
+  // 3. Mount full UI, press module extra control KeyH -> dispatches its command!
+  const sent = [];
+  let rawPublish = null;
+  const publish = (value) => rawPublish({ value });
+  const mounted = mountProductUi(root, {
+    intents: { claim: (_intent, payload) => sent.push(payload.data) },
+    projection: { subscribe: (cb) => { rawPublish = cb; return () => {}; } },
+    ui: { setCursorMode: () => {}, setScale: () => {} },
+  });
+  publish(customView);
+
+  windowShim.dispatchEvent({ type: 'keydown', code: 'KeyH', target: root });
+  assert.ok(sent.some((c) => c.action === 'play' && c.command === 'use medkit'), 'Module extra control must dispatch its command');
+
+  // 4. Open Menu -> Options -> Controls, click Interact bind button, rebind to KeyW (conflict with move_forward!)
+  const menuBtn = root.querySelector('[data-focus-key="status:menu"]') ?? root.querySelectorAll('button').find((b) => /Menu/i.test(b.textContent));
+  assert.ok(menuBtn, 'Menu button should exist');
+  menuBtn.click();
+
+  const controlsTab = root.querySelector('[data-opt-tab="controls"]');
+  assert.ok(controlsTab, 'Controls tab should exist');
+  const interactBtn = root.querySelector('[data-control-id="interact"]');
+  assert.ok(interactBtn, 'Interact bind button should render in Controls tab');
+
+  sent.length = 0;
+  interactBtn.click();
+  // Capture KeyW -> should unbind move_forward (conflict) and bind interact to KeyW!
+  windowShim.dispatchEvent({ type: 'keydown', code: 'KeyW', target: interactBtn });
+  assert.deepEqual(
+    sent.filter((c) => c.action === 'set-keybind'),
+    [
+      { action: 'set-keybind', id: 'move_forward', code: '' },
+      { action: 'set-keybind', id: 'interact', code: 'KeyW' },
+    ],
+  );
+
+  // 5. Capture + Escape cancels without closing the menu or sending set-keybind!
+  sent.length = 0;
+  interactBtn.click();
+  windowShim.dispatchEvent({ type: 'keydown', code: 'Escape', target: interactBtn });
+  assert.equal(sent.filter((c) => c.action === 'set-keybind').length, 0);
+
+  mounted.dispose?.();
+});

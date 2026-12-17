@@ -20,11 +20,11 @@ public sealed class Spells(CampaignRunner runner)
 
     private RuleSet Rules => runner.Rules;
 
-    /// <summary>Lists out-of-combat field spells known by a character, with current castability and refusal reason.</summary>
+    /// <summary>Lists out-of-combat field spells known by a character (including carried spellbooks), with current castability and refusal reason.</summary>
     public IReadOnlyList<FieldSpellOffer> FieldSpellsOf(Character character)
     {
         List<FieldSpellOffer> offers = [];
-        foreach (Definition spell in character.Spells)
+        foreach (Definition spell in SpellAccess.EffectiveSpells(Rules, State, character))
         {
             if (!spell.Json.TryGetProperty("field", out JsonElement field))
             {
@@ -44,6 +44,11 @@ public sealed class Spells(CampaignRunner runner)
         if (runner.Grid.IsAntiMagicAtParty())
         {
             return "Magic fails here: this place is an anti-magic zone.";
+        }
+
+        if (SpellAccess.LevelProblem(Rules, character, spell) is string levelProblem)
+        {
+            return levelProblem;
         }
 
         if (CharacterRules.NeedsPreparing(Rules, character, spell)
@@ -103,12 +108,30 @@ public sealed class Spells(CampaignRunner runner)
             return;
         }
 
-        if (!caster.Spells.Contains(spell))
+        if (!SpellAccess.HasSpell(Rules, State, caster, spell))
         {
-            string known = caster.Spells.Count == 0
-                ? $"{caster.Name} knows no spells."
-                : $"{caster.Name}'s spells: {string.Join(", ", caster.Spells.Select(s => s.Id))}.";
-            facts.Add(new RefusedFact($"{caster.Name} does not know {spell.Name}. {known}"));
+            IReadOnlyList<Definition> available = SpellAccess.EffectiveSpells(Rules, State, caster);
+            if (SpellAccess.RulesetUsesSpellbooks(Rules))
+            {
+                string carried = available.Count == 0
+                    ? $"{caster.Name} carries no castable spells."
+                    : $"{caster.Name}'s spells: {string.Join(", ", available.Select(s => s.Id))}.";
+                facts.Add(new RefusedFact($"{caster.Name} does not have {spell.Name} in a spellbook. {carried}"));
+            }
+            else
+            {
+                string known = available.Count == 0
+                    ? $"{caster.Name} knows no spells."
+                    : $"{caster.Name}'s spells: {string.Join(", ", available.Select(s => s.Id))}.";
+                facts.Add(new RefusedFact($"{caster.Name} does not know {spell.Name}. {known}"));
+            }
+
+            return;
+        }
+
+        if (SpellAccess.LevelProblem(Rules, caster, spell) is string levelReason)
+        {
+            facts.Add(new RefusedFact(levelReason));
             return;
         }
 

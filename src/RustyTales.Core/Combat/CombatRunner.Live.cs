@@ -1524,6 +1524,11 @@ public sealed partial class CombatRunner
 
     private bool PreviewSpellAffordable(Combatant caster, Definition spell)
     {
+        if (RustyTales.Core.Domains.SpellAccess.LevelProblem(_rules, caster.Name, caster.Creature, spell) is not null)
+        {
+            return false;
+        }
+
         if (!RustyTales.Core.Domains.SpellItemCosts.CanPayCombat(_rules, caster, _sides[caster.Side].Members, spell, out _))
         {
             return false;

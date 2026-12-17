@@ -307,6 +307,8 @@ public sealed partial class RuleSetBuilder
             {
                 CheckAudioGainAndPitch(campaign, "campaign.audio", "$.atmosphere.ambient", campAmbient);
             }
+
+            CheckCampaignControls(campaign);
         }
 
         foreach (ModuleManifest module in _manifests.Values)
@@ -3248,6 +3250,76 @@ public sealed partial class RuleSetBuilder
             if (string.IsNullOrWhiteSpace(definition.Json.GetProperty(field).GetString()))
             {
                 Error(definition, "event.perception", $"$.{field}", $"{field} must be nonempty text.");
+            }
+        }
+    }
+
+    private void CheckCampaignControls(Definition campaign)
+    {
+        if (!campaign.Json.TryGetProperty("controls", out JsonElement controlsEl) || controlsEl.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        if (controlsEl.TryGetProperty("hide", out JsonElement hideEl) && hideEl.ValueKind == JsonValueKind.Array)
+        {
+            int idx = 0;
+            foreach (JsonElement item in hideEl.EnumerateArray())
+            {
+                string id = item.GetString()!.Trim();
+                if (id != "*" && !ModuleControlsReader.StandardControlIds.Contains(id))
+                {
+                    Error(campaign, "campaign.controls", $"$.controls.hide[{idx}]", $"'{id}' is not a standard control ID. Known IDs: {string.Join(", ", ModuleControlsReader.StandardControlIds.Order(StringComparer.Ordinal))}.");
+                }
+
+                idx++;
+            }
+        }
+
+        if (controlsEl.TryGetProperty("show", out JsonElement showEl) && showEl.ValueKind == JsonValueKind.Array)
+        {
+            int idx = 0;
+            foreach (JsonElement item in showEl.EnumerateArray())
+            {
+                string id = item.GetString()!.Trim();
+                if (!ModuleControlsReader.StandardControlIds.Contains(id))
+                {
+                    Error(campaign, "campaign.controls", $"$.controls.show[{idx}]", $"'{id}' is not a standard control ID. Known IDs: {string.Join(", ", ModuleControlsReader.StandardControlIds.Order(StringComparer.Ordinal))}.");
+                }
+
+                idx++;
+            }
+        }
+
+        if (controlsEl.TryGetProperty("extra", out JsonElement extraEl) && extraEl.ValueKind == JsonValueKind.Array)
+        {
+            HashSet<string> seen = new(StringComparer.Ordinal);
+            int idx = 0;
+            foreach (JsonElement item in extraEl.EnumerateArray())
+            {
+                string path = $"$.controls.extra[{idx}]";
+                string id = item.GetProperty("id").GetString()!.Trim();
+                if (id.Length == 0)
+                {
+                    Error(campaign, "campaign.controls", $"{path}.id", "Extra control id must not be blank.");
+                }
+                else if (ModuleControlsReader.StandardControlIds.Contains(id))
+                {
+                    Error(campaign, "campaign.controls", $"{path}.id", $"'{id}' is a reserved standard control ID; choose a module-specific ID.");
+                }
+                else if (!seen.Add(id))
+                {
+                    Error(campaign, "campaign.controls", $"{path}.id", $"Duplicate extra control ID '{id}'.");
+                }
+
+                bool hasCommand = item.TryGetProperty("command", out JsonElement cmdEl) && cmdEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(cmdEl.GetString());
+                bool hasHold = item.TryGetProperty("hold_input", out JsonElement holdEl) && holdEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(holdEl.GetString());
+                if (!hasCommand && !hasHold)
+                {
+                    Error(campaign, "campaign.controls", path, $"Extra control '{id}' must specify \"command\" or \"hold_input\".");
+                }
+
+                idx++;
             }
         }
     }

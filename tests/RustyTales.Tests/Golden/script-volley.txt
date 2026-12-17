@@ -193,6 +193,7 @@ Operations:
   { "op": "hotbar_clear", "slot": 1, "member": 1 }: Clears a persistent hotbar slot (1..12) for a party member or the shared party bar.
   { "op": "quickspell_set", "member": 1, "spell": "rules:fire_bolt" }: Assigns or clears a party member's persistent Quick Spell shown and toggled in the Spellbook drawer.
   { "op": "hotbar_capacity", "delta": 1, "max": 10 }: Sets or adjusts the active hotbar slot count (1..12), persisted across saves and reflected immediately in the hotbar projection and UI.
+  { "op": "inscribe_spell", "item": "rules:spellbook", "spell": "rules:fireball" }: Inscribes a spell into a carried physical spellbook item (spellbook: true) in the recipient's pack, equipment, or shared party inventory so the spell travels with the book and persists across saves.
   { "op": "step_body", "body": "party", "direction": "forward", "speed_ms": 150 }: Starts a grid-legal timed step for a tactical body on the game clock, obeying walls, doors and occupancy (refusing via script_refused if blocked).
   { "op": "interrupt_action", "actor": "Ada" }: Interrupts an actor's (or a whole body's) interruptible timed action in the current tactical area, as an order.
   { "op": "set_tactics_pacing", "mode": "turn" }: Switches live combat pacing between real-time and recovery-ordered turn-based rounds over the current tactical area.
