@@ -54,6 +54,7 @@ interface RunnerOptions {
   thinking: string;
   delegateModel: string;
   porterUrl: string;
+  porterModel: string;
   porterMinConf: string;
   maxThinkingChars: number;
   maxThinkingSec: number;
@@ -98,7 +99,8 @@ Options:
   --model <provider/id>         Pi model spec (e.g. deepseek/deepseek-flash, lemonade-24/Qwen4-35B-A3B-GGUF-UD-Q8_K_XL)
   --thinking <level>            Reasoning/thinking effort passed to pi (off, minimal, low, medium, high, xhigh, max)
   --delegate-model <prov/id>    Optional fast local tactical delegate model for \`tales_delegate\` (tiered dual-model routing)
-  --porter-url <http://...>     Optional Porter-Nemotron HTTP decision server URL for zero-subprocess \`tales_delegate\`
+  --porter-url <http://...>     Optional Porter decision server URL (or OpenAI/Lemonade base URL when paired with --porter-model)
+  --porter-model <model-id>     Optional OpenAI/Lemonade model ID (e.g. tales-porter-mini-1.7b-Q8_0) for direct GGUF Porter mode
   --porter-min-conf <0..1>      Minimum Porter top-1 confidence before escalating to Strategist (default: 0.38)
   --max-thinking-chars <n>      Cut runaway thinking turns exceeding <n> chars (default: 14000; 0 disables)
   --max-thinking-sec <n>        Cut runaway thinking turns exceeding <n> seconds (default: 180; 0 disables)
@@ -132,6 +134,7 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
   let thinking = process.env.TALES_PI_THINKING || "";
   let delegateModel = process.env.TALES_DELEGATE_MODEL || "";
   let porterUrl = process.env.TALES_PORTER_URL || "";
+  let porterModel = process.env.TALES_PORTER_MODEL || "";
   let porterMinConf = process.env.TALES_PORTER_MIN_CONF || "";
   let maxThinkingChars = Number(process.env.TALES_MAX_THINKING_CHARS ?? 14000);
   let maxThinkingSec = Number(process.env.TALES_MAX_THINKING_SEC ?? 180);
@@ -184,6 +187,8 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
       delegateModel = takeValue(arg, i++);
     } else if (arg === "--porter-url") {
       porterUrl = takeValue(arg, i++);
+    } else if (arg === "--porter-model") {
+      porterModel = takeValue(arg, i++);
     } else if (arg === "--porter-min-conf") {
       porterMinConf = takeValue(arg, i++);
     } else if (arg === "--max-thinking-chars") {
@@ -257,6 +262,7 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
     thinking: thinking.trim(),
     delegateModel: delegateModel.trim(),
     porterUrl: porterUrl.trim(),
+    porterModel: porterModel.trim(),
     porterMinConf: porterMinConf.trim(),
     maxThinkingChars: Number.isFinite(maxThinkingChars) && maxThinkingChars >= 0 ? Math.floor(maxThinkingChars) : 14000,
     maxThinkingSec: Number.isFinite(maxThinkingSec) && maxThinkingSec >= 0 ? Math.floor(maxThinkingSec) : 180,
@@ -1049,6 +1055,7 @@ async function main(): Promise<void> {
     ...(opts.traceOut ? { TALES_HARNESS_TRACE_FILE: path.resolve(opts.traceOut) } : {}),
     ...(opts.delegateModel ? { TALES_DELEGATE_MODEL: opts.delegateModel } : {}),
     ...(opts.porterUrl ? { TALES_PORTER_URL: opts.porterUrl } : {}),
+    ...(opts.porterModel ? { TALES_PORTER_MODEL: opts.porterModel } : {}),
     ...(opts.porterMinConf ? { TALES_PORTER_MIN_CONF: opts.porterMinConf } : {}),
   };
 
@@ -1072,7 +1079,11 @@ async function main(): Promise<void> {
       campaign: startMeta.campaign,
       seed: startMeta.seed,
       model: opts.model,
-      delegateModel: opts.porterUrl ? `porter:${opts.porterUrl}` : opts.delegateModel || null,
+      delegateModel: opts.porterUrl
+        ? opts.porterModel
+          ? `porter-mini:${opts.porterModel}@${opts.porterUrl}`
+          : `porter:${opts.porterUrl}`
+        : opts.delegateModel || null,
       harness: harnessFlags,
       mode: opts.mode,
       seat: opts.seat || null,

@@ -3455,6 +3455,76 @@ export function buildPorterModeCriteria(allowDone: boolean): Record<string, stri
   return criteria;
 }
 
+export const PORTER_MINI_SYSTEM_PROMPT =
+  "You are Porter-Mini, the Rusty Tales fast tactical RPG decision model.\n" +
+  "Given [GAME STATE], [DECISION], and numbered [OPTIONS], output ONLY ONE compact JSON object with the chosen option ID: {\"choice\":\"<exact option_id>\"}";
+
+export function buildPorterOpenAiMessages(
+  state: string,
+  question: string,
+  instructions: string,
+  criteria: Record<string, string>,
+): Array<{ role: "system" | "user"; content: string }> {
+  const options = Object.entries(criteria)
+    .map(([id, desc]) => `- ${id}: ${desc}`)
+    .join("\n");
+  return [
+    { role: "system", content: PORTER_MINI_SYSTEM_PROMPT },
+    {
+      role: "user",
+      content: `${state}\n\n[DECISION: ${question}]\n${instructions}\n\n[OPTIONS]\n${options}\n[/OPTIONS]`,
+    },
+  ];
+}
+
+export function parsePorterOpenAiResponse(
+  content: string,
+  logprobsContent: Array<{ token?: string; logprob?: number }> | null | undefined,
+  validChoices: string[],
+): { choice: string; confidence: number; valid: boolean } {
+  const trimmed = String(content || "").trim();
+  let parsedChoice = "";
+  try {
+    const obj = JSON.parse(trimmed);
+    if (obj && typeof obj.choice === "string") {
+      parsedChoice = obj.choice.trim();
+    }
+  } catch {
+    const m = trimmed.match(/"choice"\s*:\s*"([^"]+)"/);
+    if (m) parsedChoice = m[1].trim();
+  }
+
+  const valid = validChoices.includes(parsedChoice);
+  const finalChoice = valid ? parsedChoice : (validChoices[0] ?? "");
+
+  // Compute choice-value-only probability (skipping JSON wrapper tokens `{"`, `choice`, `":"`, `"}`)
+  let confidence = valid ? 0.65 : 0.0;
+  if (valid && Array.isArray(logprobsContent) && logprobsContent.length > 0) {
+    let prefixSoFar = "";
+    let sumLogProb = 0;
+    let choiceTokCount = 0;
+    const valueStart = trimmed.indexOf(`"${parsedChoice}"`);
+    const innerStart = valueStart >= 0 ? valueStart + 1 : -1;
+    const innerEnd = innerStart >= 0 ? innerStart + parsedChoice.length : -1;
+    for (const item of logprobsContent) {
+      const tok = typeof item?.token === "string" ? item.token : "";
+      const lp = typeof item?.logprob === "number" && Number.isFinite(item.logprob) ? item.logprob : null;
+      const tokStart = prefixSoFar.length;
+      const tokEnd = tokStart + tok.length;
+      prefixSoFar += tok;
+      if (innerStart >= 0 && lp !== null && tok.length > 0 && tokEnd > innerStart && tokStart < innerEnd) {
+        sumLogProb += lp;
+        choiceTokCount += 1;
+      }
+    }
+    if (choiceTokCount > 0) {
+      confidence = Math.max(0, Math.min(1, Math.exp(sumLogProb)));
+    }
+  }
+
+  return { choice: finalChoice, confidence: Math.round(confidence * 10000) / 10000, valid };
+}
+
 export function buildPorterStateText(
   directive: string,
   pinnedState: string,

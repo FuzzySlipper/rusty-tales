@@ -13,7 +13,9 @@ import {
   buildDelegateTaskPrompt,
   buildPorterCombatCandidates,
   buildPorterModeCriteria,
+  buildPorterOpenAiMessages,
   buildPorterPlayCandidates,
+  parsePorterOpenAiResponse,
   buildStateFingerprint,
   classifyWakeAction,
   compactFightObservation,
@@ -1427,4 +1429,35 @@ test("Porter discrete candidate enumerators mask walls, rank focus-fire targets,
   const doneCands = buildPorterCombatCandidates({ screen: "combat", fight: { done: true } });
   assert.equal(doneCands.length, 1);
   assert.equal(doneCands[0].id, "continue_after_combat");
+
+  // OpenAI/GGUF Porter-Mini prompt builder & choice-token-only logprob calibration
+  const msgs = buildPorterOpenAiMessages("Active Goal: Explore", "play_action", "Pick move.", {
+    move_east: "Move east.",
+    search_here: "Search tile.",
+  });
+  assert.equal(msgs.length, 2);
+  assert.match(msgs[0].content, /Porter-Mini/);
+  assert.match(msgs[1].content, /\[DECISION: play_action\]/);
+  assert.match(msgs[1].content, /- move_east: Move east\./);
+
+  const parsedOk = parsePorterOpenAiResponse(
+    '{"choice":"move_east"}',
+    [
+      { token: '{"', logprob: 0 },
+      { token: "choice", logprob: 0 },
+      { token: '":"', logprob: 0 },
+      { token: "move", logprob: Math.log(0.8) },
+      { token: "_east", logprob: Math.log(0.9) },
+      { token: '"}', logprob: 0 },
+    ],
+    ["move_east", "search_here"],
+  );
+  assert.equal(parsedOk.valid, true);
+  assert.equal(parsedOk.choice, "move_east");
+  assert.ok(Math.abs(parsedOk.confidence - 0.72) < 0.01, `expected ~0.72 choice-only conf, got ${parsedOk.confidence}`);
+
+  const parsedBad = parsePorterOpenAiResponse('{"choice":"bogus"}', [], ["move_east", "search_here"]);
+  assert.equal(parsedBad.valid, false);
+  assert.equal(parsedBad.choice, "move_east");
+  assert.equal(parsedBad.confidence, 0);
 });

@@ -55,6 +55,7 @@ import {
   buildDelegateTaskPrompt,
   buildPorterCombatCandidates,
   buildPorterModeCriteria,
+  buildPorterOpenAiMessages,
   buildPorterPlayCandidates,
   buildPorterStateText,
   buildStateFingerprint,
@@ -75,6 +76,7 @@ import {
   isWallBumpText,
   normalizeMoveDirection,
   parsePlayOutput,
+  parsePorterOpenAiResponse,
   planFogSafePath,
   planStaleObservePrunes,
   runMoveStepLoop,
@@ -264,6 +266,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
   const runGoal = (process.env.TALES_HARNESS_GOAL || "").trim();
   const delegateModel = (process.env.TALES_DELEGATE_MODEL || "").trim();
   const porterUrl = (process.env.TALES_PORTER_URL || "").trim().replace(/\/+$/, "");
+  const porterModel = (process.env.TALES_PORTER_MODEL || "").trim();
   const porterMinConf = Math.max(
     0,
     Math.min(0.95, Number.isFinite(Number(process.env.TALES_PORTER_MIN_CONF)) ? Number(process.env.TALES_PORTER_MIN_CONF) : 0.38),
@@ -1691,7 +1694,11 @@ export default function talesHarness(pi: ExtensionAPI): void {
   }
 
   if (!delegateMode && (delegateModel || porterUrl)) {
-    const delegateLabel = porterUrl ? `Porter-Nemotron (${porterUrl})` : delegateModel;
+    const delegateLabel = porterUrl
+      ? porterModel
+        ? `Porter-Mini (${porterModel} @ ${porterUrl})`
+        : `Porter-Nemotron (${porterUrl})`
+      : delegateModel;
     pi.registerTool({
       name: "tales_delegate",
       label: "Delegate bounded slice to fast tactical model",
@@ -1754,6 +1761,45 @@ export default function talesHarness(pi: ExtensionAPI): void {
             instructions: string,
             criteria: Record<string, string>,
           ): Promise<{ choice: string; confidence: number; probs: Record<string, number>; latency_ms: number }> => {
+            if (porterModel) {
+              const keys = Object.keys(criteria);
+              if (keys.length === 1) {
+                return { choice: keys[0], confidence: 1.0, probs: { [keys[0]]: 1.0 }, latency_ms: 0 };
+              }
+              const t0 = performance.now();
+              const endpoint = porterUrl.endsWith("/chat/completions")
+                ? porterUrl
+                : `${porterUrl}/chat/completions`;
+              const resp = await fetch(endpoint, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  model: porterModel,
+                  temperature: 0,
+                  max_tokens: 24,
+                  logprobs: true,
+                  top_logprobs: 5,
+                  chat_template_kwargs: { enable_thinking: false },
+                  messages: buildPorterOpenAiMessages(state, question, instructions, criteria),
+                }),
+                signal: AbortSignal.timeout(30000),
+              });
+              if (!resp.ok) {
+                throw new Error(`Porter OpenAI HTTP ${resp.status}: ${await resp.text()}`);
+              }
+              const data: any = await resp.json();
+              const latency_ms = Math.round((performance.now() - t0) * 10) / 10;
+              const ch = data?.choices?.[0];
+              const content = String(ch?.message?.content ?? "");
+              const logprobsContent = ch?.logprobs?.content;
+              const parsed = parsePorterOpenAiResponse(content, logprobsContent, keys);
+              return {
+                choice: parsed.choice,
+                confidence: parsed.confidence,
+                probs: { [parsed.choice]: parsed.confidence },
+                latency_ms,
+              };
+            }
             const resp = await fetch(`${porterUrl}/decide`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
