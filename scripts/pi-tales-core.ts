@@ -3486,7 +3486,10 @@ function classifyTerrainCharBlocked(ch: string, legend: Record<string, string> |
   return desc.includes("(blocked)") || desc.includes("wall") || desc.includes("moat") || desc.includes("water");
 }
 
-export function buildPorterCombatCandidates(obs: any): PorterCandidate[] {
+export function buildPorterCombatCandidates(
+  obs: any,
+  excludedIds?: ReadonlySet<string>,
+): PorterCandidate[] {
   const f = obs?.fight;
   if (!f || typeof f !== "object") return [];
 
@@ -3527,7 +3530,7 @@ export function buildPorterCombatCandidates(obs: any): PorterCandidate[] {
   const seenKeys = new Set<string>();
 
   const pushUnique = (cand: PorterCandidate) => {
-    if (seenKeys.has(cand.id) || out.length >= 13) return;
+    if (seenKeys.has(cand.id) || excludedIds?.has(cand.id) || out.length >= 13) return;
     seenKeys.add(cand.id);
     out.push(cand);
   };
@@ -3625,6 +3628,24 @@ export function buildPorterCombatCandidates(obs: any): PorterCandidate[] {
   }
 
   return out;
+}
+
+export function formatPorterCombatHandoff(obs: any): string {
+  const f = obs?.fight;
+  if (!f || obs?.screen !== "combat") return "";
+  const round = f.round ?? "?";
+  const members: any[] = Array.isArray(f.members) ? f.members : [];
+  const hasSideZero = members.some((m) => m && m.side === 0);
+  const partySide = hasSideZero ? 0 : 1;
+  const fmt = (m: any) => {
+    const pct = Number(m.max) > 0 ? Math.round((Number(m.value ?? 0) / Number(m.max)) * 100) : 0;
+    const conds = Array.isArray(m.conditions) && m.conditions.length > 0 ? `[${m.conditions.join(",")}]` : "";
+    const tag = m.defeated ? "DOWN" : `${m.value}/${m.max}(${pct}%)${conds}`;
+    return `${m.name || m.id}:${tag}`;
+  };
+  const partyStr = members.filter((m) => m && m.side === partySide).map(fmt).join(", ");
+  const foesStr = members.filter((m) => m && m.side !== partySide && !m.defeated && !m.escaped).map(fmt).join(", ");
+  return `Combat R${round} | party: ${partyStr || "none"} | foes: ${foesStr || "none"}`;
 }
 
 export function buildPorterPlayCandidates(

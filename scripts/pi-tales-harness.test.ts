@@ -30,6 +30,7 @@ import {
   formatJournalSummary,
   formatPinnedLiveState,
   formatPlanInline,
+  formatPorterCombatHandoff,
   formatPlanSummary,
   formatWakePrompt,
   inferSyntheticEscalationFromPinnedState,
@@ -1412,6 +1413,15 @@ test("Porter discrete candidate enumerators mask walls, rank focus-fire targets,
   assert.equal(combatCands[0].id, "act_cutlass_side-2-member-2", "wounded Goblin B should rank first");
   assert.ok(combatCands.some((c) => c.id === "move_advance_2_1"), "should synthesize move toward enemy");
   assert.ok(combatCands.some((c) => c.id === "end_turn"));
+
+  // Excluded IDs filter already-cast buffs / refused combat actions cleanly
+  const filteredCands = buildPorterCombatCandidates(combatObs, new Set(["act_cutlass_side-2-member-2"]));
+  assert.equal(filteredCands.some((c) => c.id === "act_cutlass_side-2-member-2"), false);
+
+  // Combat handoff snapshot summarizes round, party, and living foes for Strategist
+  const handoff = formatPorterCombatHandoff(combatObs);
+  assert.match(handoff, /Wren:22\/22\(100%\)/);
+  assert.match(handoff, /Goblin B:3\/12\(25%\)/);
 
   // Finished combat emits only continue_after_combat
   const doneCands = buildPorterCombatCandidates({ screen: "combat", fight: { done: true } });

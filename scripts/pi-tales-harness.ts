@@ -69,6 +69,7 @@ import {
   formatPinnedLiveState,
   formatPlanInline,
   formatPlanSummary,
+  formatPorterCombatHandoff,
   injectPinnedStateIntoMessages,
   isDisallowedCheatCommand,
   isWallBumpText,
@@ -1777,6 +1778,8 @@ export default function talesHarness(pi: ExtensionAPI): void {
           const visitedTiles = new Set<string>();
           const searchedTiles = new Set<string>();
           const blockedDirsByTile = new Map<string, Set<string>>();
+          const usedBuffIds = new Set<string>();
+          const refusedCombatTurnIds = new Map<string, Set<string>>();
           const recentHistory: string[] = [];
           const observedActions: string[] = [];
           let stepsTaken = 0;
@@ -1800,12 +1803,14 @@ export default function talesHarness(pi: ExtensionAPI): void {
               blockedDirsByTile.size > 0
                 ? ` | blocked: ${[...blockedDirsByTile.entries()].map(([k, s]) => `[${k}]:${[...s].join(",")}`).join("; ")}`
                 : "";
+            const combatHandoff = formatPorterCombatHandoff(finalObs);
+            const combatNote = combatHandoff ? ` | ${combatHandoff}` : "";
             const statsNote =
               porterDecisions > 0 ? ` [Porter: ${porterDecisions} decisions, avg ${avgMs}ms${blockedSummary}]` : "";
             return {
               status,
               reason,
-              summary: `${summary}${statsNote}`,
+              summary: `${summary}${combatNote}${statsNote}`,
               stepsExecuted: stepsTaken,
               maxSteps,
               commands: [...observedActions],
@@ -1921,8 +1926,14 @@ export default function talesHarness(pi: ExtensionAPI): void {
 
               // 3) Enumerate strictly legal, wall-masked candidates for current screen
               const isCombat = curObs?.screen === "combat";
+              const combatTurnKey = isCombat
+                ? `${curObs?.fight?.round ?? "?"}:${curObs?.fight?.decision?.actorId || curObs?.fight?.activeActorId || "?"}`
+                : "";
+              const excludedCombatIds = isCombat
+                ? new Set<string>([...usedBuffIds, ...(refusedCombatTurnIds.get(combatTurnKey) ?? [])])
+                : undefined;
               const candidates: PorterCandidate[] = isCombat
-                ? buildPorterCombatCandidates(curObs)
+                ? buildPorterCombatCandidates(curObs, excludedCombatIds)
                 : buildPorterPlayCandidates(curObs, visitedTiles, searchedTiles, blockedDirsByTile, stopOnList);
 
               if (candidates.length === 0) {
@@ -2019,7 +2030,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
                 if (resultLine) recentHistory.push(`Prev Result: ${resultLine}`);
               } else if (chosen.exec.kind === "act") {
                 const res = bridge.act(chosen.exec.payload);
-                accepted = res.ok;
+                accepted = res.ok && res.result?.accepted !== false;
                 const rawActOut = res.error || (res.result ? JSON.stringify(res.result) : "");
                 resultLine = rawActOut.trim().slice(0, 140);
                 console.error(
@@ -2029,8 +2040,21 @@ export default function talesHarness(pi: ExtensionAPI): void {
                   consecutiveRefusals = 0;
                   stepsTaken += 1;
                   observedActions.push(chosen.id);
+                  if (/\b(bless|shield|aid|ward|protect)\b/i.test(chosen.id)) {
+                    usedBuffIds.add(chosen.id);
+                  }
                 } else {
                   consecutiveRefusals += 1;
+                  if (combatTurnKey && chosen.id !== "end_turn") {
+                    let rset = refusedCombatTurnIds.get(combatTurnKey);
+                    if (!rset) {
+                      rset = new Set<string>();
+                      refusedCombatTurnIds.set(combatTurnKey, rset);
+                    }
+                    rset.add(chosen.id);
+                    recentHistory.push(`Prev Action: ${chosen.description} | Refused: ${resultLine}`);
+                    continue;
+                  }
                 }
                 recentHistory.push(`Prev Action: ${chosen.description}`);
                 if (resultLine) recentHistory.push(`Prev Result: ${resultLine}`);
