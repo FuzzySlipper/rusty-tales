@@ -331,6 +331,44 @@ public sealed class SceneOperations(CampaignRunner runner)
 
                     break;
                 }
+                case "set_track":
+                {
+                    (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
+                    Definition track = operation.TryGetProperty("track", out _)
+                        ? Rules.Reference(owner, $"{path}.track")
+                        : DefaultCombatTrack();
+                    decimal targetValue = CampaignRunner.Located(owner, $"{path}.value", () => evaluator.Evaluate(
+                        Rules.Expression(owner, $"{path}.value"), CurrentScope()).Number);
+                    decimal delta = CampaignRunner.Located(owner, path, () => TrackOperations.Set(evaluator, affectedCreature, track, targetValue));
+                    decimal now = affectedCreature.Track(track.Id).Current ?? 0;
+                    if (delta > 0 && !quietBasic)
+                    {
+                        facts.Add(new SceneHealFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, track, delta, now)
+                        {
+                            Rolls = dice.Rolls.Skip(before).ToList(),
+                        });
+                    }
+                    else if (delta < 0)
+                    {
+                        if (!quietBasic)
+                        {
+                            facts.Add(new SceneDamageFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, track, -delta, now, null)
+                            {
+                                Rolls = dice.Rolls.Skip(before).ToList(),
+                            });
+                        }
+
+                        if (affectedCharacter is not null
+                            && State.PendingCombat is null
+                            && Domains.Tactics.TacticsArea.Find(Rules, State.Area.QualifiedId) is null)
+                        {
+                            Sync(affectedCharacter, affectedCreature);
+                            damagedNonCombat = true;
+                        }
+                    }
+
+                    break;
+                }
                 case "apply_condition":
                 {
                     (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
@@ -901,6 +939,7 @@ public sealed class SceneOperations(CampaignRunner runner)
 
                     if (operation.TryGetProperty("at", out JsonElement tpAtEl) && tpAtEl.ValueKind == JsonValueKind.Array && tpAtEl.GetArrayLength() >= 2)
                     {
+                        Definition previousArea = State.Area;
                         int tx = tpAtEl[0].GetInt32();
                         int ty = tpAtEl[1].GetInt32();
                         State.Area = targetArea;
@@ -914,6 +953,11 @@ public sealed class SceneOperations(CampaignRunner runner)
 
                         facts.Add(new ArrivedFact(targetArea.Name, State.X, State.Y, State.Facing));
                         runner.SyncTactics(dice, facts);
+                        if (targetArea != previousArea)
+                        {
+                            runner.RaiseAreaEntered(previousArea.QualifiedId, "", dice, facts);
+                        }
+
                         break;
                     }
 
@@ -1038,7 +1082,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                     string dirText = operation.GetProperty("direction").GetString()!;
                     Facing slideDir = ResolveRelativeFacing(dirText, State.Facing);
                     int maxDist = operation.TryGetProperty("max_distance", out JsonElement mdEl) && mdEl.ValueKind == JsonValueKind.Number ? mdEl.GetInt32() : 0;
-                    runner.Board.Slide(targetArea, objId, slideDir, maxDist, facts, out string? slideErr);
+                    runner.Board.Slide(targetArea, objId, slideDir, maxDist, facts, out string? slideErr, dice);
                     if (slideErr is not null)
                     {
                         facts.Add(new RefusedFact(slideErr));
@@ -1132,7 +1176,10 @@ public sealed class SceneOperations(CampaignRunner runner)
                             ? oEl.GetString()
                             : null;
                     bool hasBoardMutation = operation.TryGetProperty("sprite", out _)
+                        || operation.TryGetProperty("kind", out _)
+                        || operation.TryGetProperty("name", out _)
                         || operation.TryGetProperty("blocking", out _)
+                        || operation.TryGetProperty("movable", out _)
                         || operation.TryGetProperty("add_tag", out _)
                         || operation.TryGetProperty("remove_tag", out _)
                         || operation.TryGetProperty("id", out _)
@@ -1155,10 +1202,13 @@ public sealed class SceneOperations(CampaignRunner runner)
                         }
 
                         string? spr = operation.TryGetProperty("sprite", out JsonElement sprEl) && sprEl.ValueKind == JsonValueKind.String ? sprEl.GetString() : null;
+                        string? objKind = operation.TryGetProperty("kind", out JsonElement kindEl) && kindEl.ValueKind == JsonValueKind.String ? kindEl.GetString() : null;
+                        string? objName = operation.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String ? nameEl.GetString() : null;
                         bool? blk = operation.TryGetProperty("blocking", out JsonElement blkEl) && blkEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? blkEl.GetBoolean() : null;
+                        bool? mov = operation.TryGetProperty("movable", out JsonElement movEl) && movEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? movEl.GetBoolean() : null;
                         string? addTag = operation.TryGetProperty("add_tag", out JsonElement atEl) && atEl.ValueKind == JsonValueKind.String ? atEl.GetString() : null;
                         string? remTag = operation.TryGetProperty("remove_tag", out JsonElement rtEl) && rtEl.ValueKind == JsonValueKind.String ? rtEl.GetString() : null;
-                        if (runner.Board.SetState(targetArea, explicitId, key, val, spr, blk, addTag, remTag) is string stErr)
+                        if (runner.Board.SetState(targetArea, explicitId, key, val, spr, blk, addTag, remTag, objKind, objName, mov) is string stErr)
                         {
                             facts.Add(new RefusedFact(stErr));
                         }

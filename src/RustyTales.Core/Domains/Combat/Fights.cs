@@ -642,6 +642,7 @@ public sealed class Fights(CampaignRunner runner)
                 runner.Actors.SnapScheduled(State.Area);
                 runner.SyncTactics(dice, facts);
                 facts.Add(new ArrivedFact(hubArea.Name, State.X, State.Y, State.Facing));
+                runner.RaiseAreaEntered(strandedArea.QualifiedId, hubEntry, dice, facts);
                 if (wipe.TryGetProperty("event", out _))
                 {
                     next = Rules.Reference(State.Campaign, "$.wipe.event");

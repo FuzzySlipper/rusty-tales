@@ -168,6 +168,8 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.EventPoint(RpgHooks.CombatEnded);
         domain.HookPoint(RpgHooks.SpellFieldCast);
         domain.EventPoint(RpgHooks.SpellCast);
+        domain.EventPoint(RpgHooks.BoardObjectSlid);
+        domain.EventPoint(RpgHooks.AreaEntered);
         domain.DefinitionType(Operations);
         domain.ScriptOperation(new ScriptOperation(SetVariable, ApplySetVariable));
         domain.ScriptOperation(new ScriptOperation(RunOperationsOp, (context, json) =>
@@ -544,7 +546,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         string id = Text(json, "id");
         Facing dir = ParseScriptDirection(Text(json, "direction"), campaign.Campaign.Facing);
         int maxDistance = json.TryGetProperty("max_distance", out JsonElement mdEl) && mdEl.ValueKind == JsonValueKind.Number ? mdEl.GetInt32() : 0;
-        campaign.Runner.Board.Slide(area, id, dir, maxDistance, campaign.FactSink, out string? error);
+        campaign.Runner.Board.Slide(area, id, dir, maxDistance, campaign.FactSink, out string? error, campaign.Dice);
         Refused(error);
     }
 
@@ -579,10 +581,13 @@ public sealed class RpgScriptsDomain : ITalesDomain
         }
 
         string? sprite = json.TryGetProperty("sprite", out JsonElement sprEl) && sprEl.ValueKind == JsonValueKind.String ? sprEl.GetString() : null;
+        string? kind = json.TryGetProperty("kind", out JsonElement kindEl) && kindEl.ValueKind == JsonValueKind.String ? kindEl.GetString() : null;
+        string? name = json.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String ? nameEl.GetString() : null;
         bool? blocking = json.TryGetProperty("blocking", out JsonElement blkEl) && blkEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? blkEl.GetBoolean() : null;
+        bool? movable = json.TryGetProperty("movable", out JsonElement movEl) && movEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? movEl.GetBoolean() : null;
         string? addTag = json.TryGetProperty("add_tag", out JsonElement atEl) && atEl.ValueKind == JsonValueKind.String ? atEl.GetString() : null;
         string? remTag = json.TryGetProperty("remove_tag", out JsonElement rtEl) && rtEl.ValueKind == JsonValueKind.String ? rtEl.GetString() : null;
-        Refused(campaign.Runner.Board.SetState(area, id, key, val, sprite, blocking, addTag, remTag));
+        Refused(campaign.Runner.Board.SetState(area, id, key, val, sprite, blocking, addTag, remTag, kind, name, movable));
     }
 
     private static void ApplyMoveActor(DomainContext context, JsonElement json)

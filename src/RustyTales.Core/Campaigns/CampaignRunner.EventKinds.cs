@@ -86,5 +86,7 @@ public sealed partial class CampaignRunner
         {
             Puzzles.SyncWeightedTriggers(_state.Area, dice, facts);
         }
+
+        RaiseAreaEntered(previousArea.QualifiedId, entryName, dice, facts);
     }
 }

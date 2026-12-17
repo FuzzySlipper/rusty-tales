@@ -405,9 +405,11 @@ public sealed class Interactions(CampaignRunner runner)
         int destY;
         Facing destFacing;
 
+        string targetEntryName = "";
         if (exitEl.TryGetProperty("entry", out JsonElement entryEl))
         {
-            JsonElement entry = targetArea.Json.GetProperty("entries").GetProperty(entryEl.GetString()!);
+            targetEntryName = entryEl.GetString()!;
+            JsonElement entry = targetArea.Json.GetProperty("entries").GetProperty(targetEntryName);
             destX = entry.GetProperty("at")[0].GetInt32();
             destY = entry.GetProperty("at")[1].GetInt32();
             Facings.TryParse(entry.GetProperty("facing").GetString()!, out destFacing);
@@ -466,6 +468,7 @@ public sealed class Interactions(CampaignRunner runner)
 
         facts.Add(new ArrivedFact(targetArea.Name, destX, destY, State.Facing));
         runner.SyncTactics(dice, facts);
+        runner.RaiseAreaEntered(area.QualifiedId, targetEntryName, dice, facts);
         runner.Grid.CompleteMovementStep(dice, facts);
         return true;
     }

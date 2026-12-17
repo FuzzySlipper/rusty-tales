@@ -102,4 +102,27 @@ internal static class TrackOperations
         value.Current = raised;
         return raised - current;
     }
+
+    public static decimal Set(Evaluator evaluator, Creature creature, Definition track, decimal targetValue)
+    {
+        TrackValue value = creature.Track(track.Id);
+        decimal current = value.Current ?? 0;
+        decimal clamped = targetValue;
+        if (evaluator.TrackMin(creature, track) is decimal floor && clamped < floor)
+        {
+            clamped = floor;
+        }
+
+        if (evaluator.KnownTrackMax(creature, track) is not null)
+        {
+            decimal cap = evaluator.TrackRestoreCap(creature, track);
+            if (clamped > cap)
+            {
+                clamped = cap;
+            }
+        }
+
+        value.Current = clamped;
+        return clamped - current;
+    }
 }

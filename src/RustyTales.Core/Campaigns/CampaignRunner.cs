@@ -285,6 +285,8 @@ public sealed partial class CampaignRunner
     }
 
     private int _nestedCommandDepth;
+    private int _boardSlideDepth;
+    private int _areaEnteredDepth;
     private bool _inTurnHook;
 
     /// <summary>Whether the active area (or campaign default) opts into per-action exploration turns (ticking area actors on every world-mutating action rather than only on movement steps).</summary>
@@ -391,6 +393,66 @@ public sealed partial class CampaignRunner
             distance));
     }
 
+    /// <summary>Raises <see cref="RpgHooks.BoardObjectSlid"/> after <see cref="Domains.BoardObjects.Slide"/> finishes.</summary>
+    internal void RaiseBoardObjectSlid(
+        Definition area,
+        string kind,
+        Facing direction,
+        Domains.ObjectSlideResult result,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        if (_boardSlideDepth >= 16)
+        {
+            return;
+        }
+
+        _boardSlideDepth++;
+        try
+        {
+            Context(dice, facts).Raise(RpgHooks.BoardObjectSlid, new BoardObjectSlidRaised(
+                area.QualifiedId,
+                result.Id,
+                kind,
+                Facings.Name(direction),
+                result.FromX,
+                result.FromY,
+                result.ToX,
+                result.ToY,
+                result.Distance,
+                result.StoppedBy,
+                result.BlockerId));
+        }
+        finally
+        {
+            _boardSlideDepth--;
+        }
+    }
+
+    /// <summary>Raises <see cref="RpgHooks.AreaEntered"/> when the party enters an area on start or transition.</summary>
+    internal void RaiseAreaEntered(string fromAreaId, string entry, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (_areaEnteredDepth >= 8)
+        {
+            return;
+        }
+
+        _areaEnteredDepth++;
+        try
+        {
+            Context(dice, facts).Raise(RpgHooks.AreaEntered, new AreaEnteredRaised(
+                _state.Area.QualifiedId,
+                fromAreaId,
+                entry,
+                _state.X,
+                _state.Y));
+        }
+        finally
+        {
+            _areaEnteredDepth--;
+        }
+    }
+
     /// <summary>Runs a registered deterministic command invoked from a bounded script (<c>op({ op: "command", line })</c>), guarded against recursive script loops.</summary>
     internal void ExecuteNestedCommand(string line, DiceRoller dice, List<PlayFact> facts)
     {
@@ -448,6 +510,12 @@ public sealed partial class CampaignRunner
         Lighting.RecordExploredCells();
         List<PlayFact> facts = [new ArrivedFact(_state.Area.Name, _state.X, _state.Y, _state.Facing)];
         SyncTactics(dice, facts);
+        string startEntry = _state.Campaign.Json.TryGetProperty("start", out JsonElement startEl)
+            && startEl.TryGetProperty("entry", out JsonElement startEntryEl)
+            && startEntryEl.ValueKind == JsonValueKind.String
+                ? startEntryEl.GetString()!
+                : "";
+        RaiseAreaEntered("", startEntry, dice, facts);
         if (_state.Campaign.Json.TryGetProperty("intro", out _))
         {
             Chain.Run(_rules.Reference(_state.Campaign, "$.intro"), dice, facts);

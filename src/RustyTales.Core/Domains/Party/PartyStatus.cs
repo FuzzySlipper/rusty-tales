@@ -110,6 +110,7 @@ public sealed class PartyStatus(CampaignRunner runner)
         runner.Actors.SnapScheduled(State.Area);
         runner.SyncTactics(dice, facts);
         facts.Add(new ArrivedFact(targetArea.Name, State.X, State.Y, State.Facing));
+        runner.RaiseAreaEntered(fallenArea.QualifiedId, entryName, dice, facts);
         RaiseDefeated(fallenArea, "respawned", dice, facts);
         return true;
     }
@@ -162,6 +163,7 @@ public sealed class PartyStatus(CampaignRunner runner)
         runner.Actors.SnapScheduled(State.Area);
         runner.SyncTactics(dice, facts);
         facts.Add(new ArrivedFact(hubArea.Name, State.X, State.Y, State.Facing));
+        runner.RaiseAreaEntered(strandedArea.QualifiedId, hubEntry, dice, facts);
         if (wipe.TryGetProperty("event", out _))
         {
             runner.Chain.Run(Rules.Reference(State.Campaign, "$.wipe.event"), dice, facts);

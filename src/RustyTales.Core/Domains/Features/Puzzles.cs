@@ -1159,13 +1159,17 @@ public sealed class Puzzles(CampaignRunner runner)
         State.Area = pit.TargetArea;
         State.X = pit.DestX;
         State.Y = pit.DestY;
-        if (pitJson.TryGetProperty("to_entry", out JsonElement entryEl)
-            && pit.TargetArea.Json.TryGetProperty("entries", out JsonElement entries)
-            && entries.TryGetProperty(entryEl.GetString()!, out JsonElement entryObj)
-            && entryObj.TryGetProperty("facing", out JsonElement facingEl)
-            && Facings.TryParse(facingEl.GetString()!, out Facing parsedFacing))
+        string pitEntryName = "";
+        if (pitJson.TryGetProperty("to_entry", out JsonElement entryEl))
         {
-            State.Facing = parsedFacing;
+            pitEntryName = entryEl.GetString()!;
+            if (pit.TargetArea.Json.TryGetProperty("entries", out JsonElement entries)
+                && entries.TryGetProperty(pitEntryName, out JsonElement entryObj)
+                && entryObj.TryGetProperty("facing", out JsonElement facingEl)
+                && Facings.TryParse(facingEl.GetString()!, out Facing parsedFacing))
+            {
+                State.Facing = parsedFacing;
+            }
         }
 
         if (pit.TargetArea != sourceArea)
@@ -1181,6 +1185,7 @@ public sealed class Puzzles(CampaignRunner runner)
         if (pit.TargetArea != sourceArea)
         {
             SyncWeightedTriggers(pit.TargetArea, dice, facts);
+            runner.RaiseAreaEntered(sourceArea.QualifiedId, pitEntryName, dice, facts);
         }
 
         return true;

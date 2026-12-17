@@ -5,6 +5,7 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Random;
 
 namespace RustyTales.Core.Domains;
 
@@ -172,13 +173,16 @@ public sealed class BoardObjects(CampaignRunner runner)
                     ?? (obj.TryGetProperty("blocking", out JsonElement blkEl) && blkEl.ValueKind is JsonValueKind.True or JsonValueKind.False
                         ? blkEl.GetBoolean()
                         : defaultBlock);
-                bool movable = !obj.TryGetProperty("movable", out JsonElement movEl) || movEl.ValueKind != JsonValueKind.False;
-                string kind = obj.TryGetProperty("kind", out JsonElement kindEl) && kindEl.ValueKind == JsonValueKind.String
-                    ? kindEl.GetString()!
-                    : id;
-                string name = obj.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String
-                    ? nameEl.GetString()!
-                    : id;
+                bool movable = state?.Movable
+                    ?? (!obj.TryGetProperty("movable", out JsonElement movEl) || movEl.ValueKind != JsonValueKind.False);
+                string kind = state?.Kind
+                    ?? (obj.TryGetProperty("kind", out JsonElement kindEl) && kindEl.ValueKind == JsonValueKind.String
+                        ? kindEl.GetString()!
+                        : id);
+                string name = state?.Name
+                    ?? (obj.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String
+                        ? nameEl.GetString()!
+                        : id);
 
                 string? sprite = state?.Sprite;
                 if (sprite is null && obj.TryGetProperty("sprite", out _))
@@ -948,7 +952,7 @@ public sealed class BoardObjects(CampaignRunner runner)
         return null;
     }
 
-    public ObjectSlideResult? Slide(Definition area, string id, Facing direction, int maxDistance, List<PlayFact> facts, out string? error)
+    public ObjectSlideResult? Slide(Definition area, string id, Facing direction, int maxDistance, List<PlayFact> facts, out string? error, DiceRoller? dice = null)
     {
         error = null;
         if (Find(area, id) is not BoardObject obj)
@@ -1009,6 +1013,11 @@ public sealed class BoardObjects(CampaignRunner runner)
 
         ObjectSlideResult result = new(id, fromX, fromY, curX, curY, moved, stoppedBy, blockerId);
         facts.Add(new BoardObjectFact("slide", id, obj.Kind, area.QualifiedId, curX, curY, fromX, fromY, moved, stoppedBy, blockerId));
+        if (dice is not null)
+        {
+            runner.RaiseBoardObjectSlid(area, obj.Kind, direction, result, dice, facts);
+        }
+
         return result;
     }
 
@@ -1083,7 +1092,10 @@ public sealed class BoardObjects(CampaignRunner runner)
         string? sprite,
         bool? blocking,
         string? addTag,
-        string? removeTag)
+        string? removeTag,
+        string? kind = null,
+        string? name = null,
+        bool? movable = null)
     {
         if (Find(area, id) is not BoardObject obj)
         {
@@ -1113,6 +1125,21 @@ public sealed class BoardObjects(CampaignRunner runner)
             if (blocking is bool blk)
             {
                 dyn.Blocking = blk;
+            }
+
+            if (movable is bool mov)
+            {
+                dyn.Movable = mov;
+            }
+
+            if (!string.IsNullOrWhiteSpace(kind))
+            {
+                dyn.Kind = kind;
+            }
+
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                dyn.Name = name;
             }
 
             if (!string.IsNullOrWhiteSpace(addTag) && !dyn.Tags.Contains(addTag, StringComparer.OrdinalIgnoreCase))
@@ -1149,6 +1176,21 @@ public sealed class BoardObjects(CampaignRunner runner)
         if (blocking is bool staticBlk)
         {
             st.Blocking = staticBlk;
+        }
+
+        if (movable is bool staticMov)
+        {
+            st.Movable = staticMov;
+        }
+
+        if (!string.IsNullOrWhiteSpace(kind))
+        {
+            st.Kind = kind;
+        }
+
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            st.Name = name;
         }
 
         if (!string.IsNullOrWhiteSpace(addTag))

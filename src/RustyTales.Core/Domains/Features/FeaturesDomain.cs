@@ -377,6 +377,15 @@ public sealed class WorldObjectState
     /// <summary>Optional runtime blocking override for static area objects.</summary>
     public bool? Blocking { get; set; }
 
+    /// <summary>Optional runtime movable override for static area objects.</summary>
+    public bool? Movable { get; set; }
+
+    /// <summary>Optional runtime kind override for static area objects.</summary>
+    public string? Kind { get; set; }
+
+    /// <summary>Optional runtime display name override for static area objects.</summary>
+    public string? Name { get; set; }
+
     /// <summary>Optional runtime sprite override (asset qualified ID) for static area objects.</summary>
     public string? Sprite { get; set; }
 
@@ -1022,6 +1031,21 @@ public sealed class FeaturesSection : StateSection<FeatureState>
                 writer.WriteBoolean("blocking", blocking);
             }
 
+            if (obj.Movable is bool movable)
+            {
+                writer.WriteBoolean("movable", movable);
+            }
+
+            if (obj.Kind is string kind)
+            {
+                writer.WriteString("kind", kind);
+            }
+
+            if (obj.Name is string name)
+            {
+                writer.WriteString("name", name);
+            }
+
             if (obj.Sprite is string sprite)
             {
                 writer.WriteString("sprite", sprite);
@@ -1337,6 +1361,21 @@ public sealed class FeaturesSection : StateSection<FeatureState>
             if (entry.Value.TryGetProperty("blocking", out JsonElement blkEl) && blkEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
             {
                 obj.Blocking = blkEl.GetBoolean();
+            }
+
+            if (entry.Value.TryGetProperty("movable", out JsonElement movEl) && movEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                obj.Movable = movEl.GetBoolean();
+            }
+
+            if (entry.Value.TryGetProperty("kind", out JsonElement kindEl) && kindEl.ValueKind == JsonValueKind.String)
+            {
+                obj.Kind = kindEl.GetString();
+            }
+
+            if (entry.Value.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String)
+            {
+                obj.Name = nameEl.GetString();
             }
 
             if (entry.Value.TryGetProperty("sprite", out JsonElement sprEl) && sprEl.ValueKind == JsonValueKind.String)

@@ -389,6 +389,54 @@ public static class RpgHooks
             ("handled_by_script", ScriptArg.Of(raised.HandledByScript)),
         ]);
 
+    /// <summary>Raised after a board object finishes sliding via <c>slide_object</c>.</summary>
+    public static EventPoint<BoardObjectSlidRaised> BoardObjectSlid { get; } = new(
+        "board.object_slid",
+        "Raised after a grid board object slides via slide_object (whether it moved 0 or more cells), exposing the start cell, resting cell, distance, what stopped it, and the blocking object or actor ID.",
+        [
+            new("area", ExprType.Text, "Area qualified ID (module:id) where the object slid.", "area"),
+            new("object", ExprType.Text, "The board object's ID."),
+            new("kind", ExprType.Text, "The board object's kind."),
+            new("direction", ExprType.Text, "Cardinal direction slid (north, east, south, west)."),
+            ScriptField.RecordOf("from", FormationHooks.Point, "Starting grid cell { x, y } before sliding."),
+            ScriptField.RecordOf("to", FormationHooks.Point, "Resting grid cell { x, y } after sliding."),
+            new("distance", ExprType.Number, "Number of grid cells moved (0 when immediately blocked)."),
+            new("stopped_by", ExprType.Text, "What stopped the slide: \"wall\", \"edge\", \"terrain\", \"object\", \"actor\", \"party\", or \"distance\"."),
+            new("blocker", ExprType.Text, "ID of the blocking board object or actor, or \"\" when stopped by a wall, edge, terrain, party, or max distance."),
+        ],
+        raised =>
+        [
+            ("area", ScriptArg.Of(raised.Area)),
+            ("object", ScriptArg.Of(raised.Object)),
+            ("kind", ScriptArg.Of(raised.Kind)),
+            ("direction", ScriptArg.Of(raised.Direction)),
+            ("from", FormationHooks.Arg(new BoardPoint(raised.FromX, raised.FromY))),
+            ("to", FormationHooks.Arg(new BoardPoint(raised.ToX, raised.ToY))),
+            ("distance", ScriptArg.Of(raised.Distance)),
+            ("stopped_by", ScriptArg.Of(raised.StoppedBy)),
+            ("blocker", ScriptArg.Of(raised.Blocker ?? "")),
+        ]);
+
+    /// <summary>Raised whenever the party enters an area (initial start, exits/doors, teleports, pits, travel, or wipe/respawn).</summary>
+    public static EventPoint<AreaEnteredRaised> AreaEntered { get; } = new(
+        "area.entered",
+        "Raised when the party enters an area on campaign start or area transition (exits, teleports, pits, travel, respawn, or wipe).",
+        [
+            new("area", ExprType.Text, "Entered area qualified ID (module:id).", "area"),
+            new("from_area", ExprType.Text, "Previous area qualified ID (module:id), or \"\" on initial campaign start."),
+            new("entry", ExprType.Text, "Named entry point used to enter the area, or \"\" when entered by edge or coordinates."),
+            new("x", ExprType.Number, "Party arrival grid X coordinate."),
+            new("y", ExprType.Number, "Party arrival grid Y coordinate."),
+        ],
+        raised =>
+        [
+            ("area", ScriptArg.Of(raised.Area)),
+            ("from_area", ScriptArg.Of(raised.FromArea)),
+            ("entry", ScriptArg.Of(raised.Entry)),
+            ("x", ScriptArg.Of(raised.X)),
+            ("y", ScriptArg.Of(raised.Y)),
+        ]);
+
     private static IReadOnlyList<ScriptField> RuleQuery(ScriptField own) =>
     [
         new("behavior", ExprType.Text, "The combat behavior (module:id).", "combat-behavior"),
@@ -537,3 +585,25 @@ public sealed record SpellCastRaised(
     int Y,
     string Facing,
     bool HandledByScript);
+
+/// <summary>Raised after a grid board object slides via <c>slide_object</c>.</summary>
+public sealed record BoardObjectSlidRaised(
+    string Area,
+    string Object,
+    string Kind,
+    string Direction,
+    int FromX,
+    int FromY,
+    int ToX,
+    int ToY,
+    int Distance,
+    string StoppedBy,
+    string? Blocker);
+
+/// <summary>Raised when the party enters an area on campaign start or area transition.</summary>
+public sealed record AreaEnteredRaised(
+    string Area,
+    string FromArea,
+    string Entry,
+    int X,
+    int Y);

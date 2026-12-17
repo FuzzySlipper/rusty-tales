@@ -40,6 +40,16 @@ public static class OperationTypes
         ],
         """{ "op": "heal", "amount": "1d8" }""");
 
+    public static DefinitionType SetTrack { get; } = new(
+        "set_track",
+        "Sets a track (hit points unless it names another) directly to an expression value, clamped to the track's floor and restore cap.",
+        [
+            new("value", new ExpressionKind(ExprType.Number, ActionRoots), true, "Target numeric value expression."),
+            OnTrack,
+            To,
+        ],
+        """{ "op": "set_track", "track": "hp", "value": "10" }""");
+
     public static DefinitionType ApplyCondition { get; } = new(
         "apply_condition",
         "Gives a creature a condition, optionally for a number of rounds. Applying one it already has restarts its duration.",
@@ -346,7 +356,10 @@ public static class OperationTypes
             new("state", new TextKind(), false, "Optional state key to set (for example \"lit\", \"burning\", \"locked\", \"owner\", or a custom key)."),
             new("value", new ExpressionKind(null, ActionRoots), false, "New boolean, numeric, or string value for \"state\" (omit to clear)."),
             new("sprite", new TextKind(), false, "Optional new asset qualified ID overriding the object's rendered sprite."),
+            new("kind", new TextKind(), false, "Optional new board object kind (mutates the object's kind in place without losing its ID or state)."),
+            new("name", new TextKind(), false, "Optional new display name for this board object."),
             new("blocking", new BooleanKind(), false, "Optional blocking override for this board object."),
+            new("movable", new BooleanKind(), false, "Optional movable override for this board object."),
             new("add_tag", new TextKind(), false, "Optional tag to add to this board object."),
             new("remove_tag", new TextKind(), false, "Optional tag to remove from this board object."),
         ],
@@ -705,7 +718,7 @@ public static class OperationTypes
     /// <summary>Campaign-safe non-combat operations auto-projected into TypeScript's <c>InlineOp</c> union.</summary>
     public static IReadOnlyList<DefinitionType> CampaignSafe { get; } =
     [
-        Damage, Heal, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState,
+        Damage, Heal, SetTrack, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState,
         AlterStat, SetStat, AlterLevel, AdvanceTime, JournalEntry, Check, If,
         SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState,
         MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject,
@@ -715,7 +728,7 @@ public static class OperationTypes
         MoveActor, PushParty, SetActorState,
     ];
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, SetStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty, MoveActor, PushParty, SetActorState];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, SetTrack, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, SetStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty, MoveActor, PushParty, SetActorState];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

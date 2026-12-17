@@ -868,6 +868,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
         facts.Add(new PlaceTravelFact(previousArea.QualifiedId, destArea.QualifiedId, entryName, days, currency, cost));
         facts.Add(new ArrivedFact(destArea.Name, state.X, state.Y, state.Facing));
         runner.SyncTactics(dice, facts);
+        runner.RaiseAreaEntered(previousArea.QualifiedId, entryName, dice, facts);
         return true;
     }
 

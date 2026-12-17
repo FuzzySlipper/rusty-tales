@@ -39,6 +39,7 @@ public sealed partial class CampaignRunner
 
         if (field.TryGetProperty("return_to_start", out JsonElement returnToStart) && returnToStart.GetBoolean())
         {
+            Definition previousArea = _state.Area;
             Definition startArea = _rules.Reference(_state.Campaign, "$.start.area");
             string startEntry = _state.Campaign.Json.GetProperty("start").GetProperty("entry").GetString()!;
             ClearPresentation();
@@ -55,6 +56,8 @@ public sealed partial class CampaignRunner
             {
                 Upkeep.DispelAntiMagicConditions(facts);
             }
+
+            RaiseAreaEntered(previousArea.QualifiedId, startEntry, dice, facts);
         }
     }
 }

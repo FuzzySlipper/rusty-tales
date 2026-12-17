@@ -439,6 +439,179 @@ public sealed class ScriptErgonomicsTests
         Assert.Equal("Yes", hudAfter.Single(h => h.Id == "ready_hud").Value);
     }
 
+    [Fact]
+    public void Board_object_slid_and_in_place_set_object_state_mutation_persist_across_save_load()
+    {
+        using TempModules scratch = new();
+        const string campJs = """
+            on("board.object_slid", (e, state) => {
+                say("slid=" + e.object + ":" + e.kind + " dir=" + e.direction + " from=" + e.from.x + "," + e.from.y + " to=" + e.to.x + "," + e.to.y + " dist=" + e.distance + " stop=" + e.stopped_by + " blocker=" + e.blocker);
+                if (e.stopped_by === "object" && e.blocker === "boulder") {
+                    op({ op: "set_object_state", id: e.object, kind: "sprout", name: "Warm Sprout", movable: false, state: "ripened", value: "yes" });
+                    op({ op: "set_object_state", id: "boulder", kind: "moss_stone", name: "Mossy Stone", movable: true });
+                }
+            });
+            command("fling-seed", (words, state) => {
+                op({ op: "spawn_object", id: "seed_1", kind: "seed", name: "Pine Seed", at: [0, 1], blocking: true, movable: true, state: { age: "1" } });
+                op({ op: "slide_object", id: "seed_1", direction: "east", max_distance: 10 });
+            });
+            command("inspect-board", (words, state) => {
+                const b = slice("board");
+                const objs = b.objects.map(o => o.id + ":" + o.kind + ":" + o.name + ":mov=" + o.movable + ":age=" + (o.state.age || "") + ":rip=" + (o.state.ripened || "")).join("|");
+                say(objs);
+            });
+            """;
+
+        WriteScaffold(
+            scratch,
+            "puz-board",
+            campJs,
+            extraAreaFields: """
+                ,
+                "board": { "objects_block": true },
+                "objects": [
+                  { "id": "boulder", "kind": "rock", "name": "Grey Rock", "at": [2, 1], "blocking": true, "movable": false }
+                ]
+                """);
+
+        ModuleSet set = LoadSet(scratch, "puz-board");
+        CampaignRunner runner = StartCampaign(set, "puz-board:main");
+
+        List<PlayFact> flingFacts = runner.Execute("fling-seed", DeterministicRandom.Shared);
+        Assert.Contains(flingFacts.OfType<ScriptSaidFact>(),
+            f => f.Text == "slid=seed_1:seed dir=east from=0,1 to=1,1 dist=1 stop=object blocker=boulder");
+
+        List<PlayFact> inspectBefore = runner.Execute("inspect-board", DeterministicRandom.Shared);
+        string beforeLine = inspectBefore.OfType<ScriptSaidFact>().Single().Text;
+        Assert.Contains("seed_1:sprout:Warm Sprout:mov=false:age=1:rip=yes", beforeLine);
+        Assert.Contains("boulder:moss_stone:Mossy Stone:mov=true:age=:rip=", beforeLine);
+
+        // Save and reload via SaveFile to verify kind/name/movable overrides persist on both static and dynamic objects.
+        byte[] saved = Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set));
+        List<ModuleDiagnostic> loadProblems = [];
+        CampaignState? reloaded = SaveFile.Read(saved, "test-slot", set, loadProblems);
+        Assert.NotNull(reloaded);
+        Assert.Empty(loadProblems);
+
+        CampaignRunner restoredRunner = new(set.Rules!, reloaded!);
+        List<PlayFact> inspectAfter = restoredRunner.Execute("inspect-board", DeterministicRandom.Shared);
+        Assert.Equal(beforeLine, inspectAfter.OfType<ScriptSaidFact>().Single().Text);
+    }
+
+    [Fact]
+    public void Area_entered_fires_on_start_and_transitions_and_declarations_include_new_primitives()
+    {
+        using TempModules scratch = new();
+        const string campJs = """
+            on("area.entered", (e, state) => {
+                const log = String(state.label || "");
+                const entry = e.from_area + "->" + e.area + "@" + e.entry + "(" + e.x + "," + e.y + ")";
+                set("label", log === "none" ? entry : log + ";" + entry);
+                set("n", Number(state.n) + 1);
+            });
+            command("warp", (words, state) => {
+                op({ op: "apply", operations: [{ op: "teleport_party", area: "puz-area:glade", entry: "west" }] });
+            });
+            command("log", (words, state) => {
+                say(state.n + "|" + state.label);
+            });
+            """;
+
+        WriteScaffold(
+            scratch,
+            "puz-area",
+            campJs,
+            extraCampDefs: """
+                ,
+                {
+                  "type": "area",
+                  "id": "glade",
+                  "name": "Sunlit Glade",
+                  "map": [
+                    "+--+--+",
+                    "|     |",
+                    "+--+--+"
+                  ],
+                  "entries": { "west": { "at": [1, 0], "facing": "east" } }
+                }
+                """);
+
+        ModuleSet set = LoadSet(scratch, "puz-area");
+        CampaignRunner runner = StartCampaign(set, "puz-area:main");
+
+        List<PlayFact> startLog = runner.Execute("log", DeterministicRandom.Shared);
+        Assert.Contains(startLog.OfType<ScriptSaidFact>(), f => f.Text == "1|->puz-area:room@start(0,0)");
+
+        runner.Execute("warp", DeterministicRandom.Shared);
+        List<PlayFact> afterWarp = runner.Execute("log", DeterministicRandom.Shared);
+        Assert.Contains(afterWarp.OfType<ScriptSaidFact>(),
+            f => f.Text == "2|->puz-area:room@start(0,0);puz-area:room->puz-area:glade@west(1,0)");
+
+        // Verify generated tales.d.ts automatically exposes the new event points, set_track, and set_object_state fields.
+        string dts = ScriptDeclarations.Generate(BuiltIn, [], set.LoadOrder.Last().Manifest);
+        Assert.Contains("\"board.object_slid\"", dts);
+        Assert.Contains("\"area.entered\"", dts);
+        Assert.Contains("op: \"set_track\"", dts);
+        Assert.Contains("movable?: boolean;", dts);
+    }
+
+    [Fact]
+    public void Set_track_clamps_to_bounds_and_triggers_party_defeat_at_zero()
+    {
+        using TempModules scratch = new();
+        const string campJs = """
+            on("party.defeated", (e, state) => {
+                set("ready", true);
+                say("defeated=" + e.outcome);
+            });
+            command("go-glade", (words, state) => {
+                op({ op: "apply", operations: [{ op: "teleport_party", area: "puz-track:glade", entry: "west" }] });
+            });
+            command("set-hp", (words, state) => {
+                op({ op: "apply", operations: [{ op: "set_track", track: "ergo-rules:hp", value: words[1] }] });
+            });
+            """;
+
+        WriteScaffold(
+            scratch,
+            "puz-track",
+            campJs,
+            extraCampDefs: """
+                ,
+                {
+                  "type": "area",
+                  "id": "glade",
+                  "name": "Quiet Glade",
+                  "map": [
+                    "+--+--+",
+                    "|     |",
+                    "+--+--+"
+                  ],
+                  "entries": { "west": { "at": [0, 0], "facing": "east" } }
+                }
+                """);
+        ModuleSet set = LoadSet(scratch, "puz-track");
+        CampaignRunner runner = StartCampaign(set, "puz-track:main");
+        Character hero = runner.State.Party[0];
+
+        // Move to non-tactical area so non-combat defeat checks apply cleanly.
+        runner.Execute("go-glade", DeterministicRandom.Shared);
+
+        // Lower directly
+        runner.Execute("set-hp 3", DeterministicRandom.Shared);
+        Assert.Equal(3m, hero.Tracks["hp"].Current);
+
+        // Clamp high to track maximum (10 on ergo-rules:delver)
+        runner.Execute("set-hp 999", DeterministicRandom.Shared);
+        Assert.Equal(hero.Tracks["hp"].Max, hero.Tracks["hp"].Current);
+
+        // Drop to 0 -> triggers non-combat party defeat
+        List<PlayFact> zero = runner.Execute("set-hp 0", DeterministicRandom.Shared);
+        Assert.Equal(0m, hero.Tracks["hp"].Current);
+        Assert.Contains(zero.OfType<ScriptSaidFact>(), f => f.Text == "defeated=ended");
+        Assert.True(runner.State.Ended);
+    }
+
     private static ModuleSet LoadSet(TempModules scratch, string campId)
     {
         ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, campId), [scratch.Root], domains: BuiltIn);

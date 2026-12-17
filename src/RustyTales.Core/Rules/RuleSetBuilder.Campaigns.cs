@@ -3049,7 +3049,7 @@ public sealed partial class RuleSetBuilder
             JsonElement operation = operations[index];
             string path = $"{operationsPath}[{index}]";
             string op = operation.GetProperty("op").GetString()!;
-            if (op is ("damage" or "heal") && !operation.TryGetProperty("track", out _))
+            if (op is ("damage" or "heal" or "set_track") && !operation.TryGetProperty("track", out _))
             {
                 Error(definition, rule, $"{path}.track", $"A non-combat {op} operation needs an explicit track; there is no combat track here.");
             }
