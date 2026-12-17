@@ -253,6 +253,7 @@ export function createModulePanels(send, ui, dragDrop = null) {
         .find((node) => keyMatches(node.getAttribute('data-key'), event));
       if (pressed) {
         event.preventDefault();
+        event.stopImmediatePropagation?.();
         if (!pressed.disabled) {
           pressed.click();
         }
@@ -260,6 +261,7 @@ export function createModulePanels(send, ui, dragDrop = null) {
       }
       if (event.key === 'Escape' && showing.key && opened.has(showing.id)) {
         event.preventDefault();
+        event.stopImmediatePropagation?.();
         opened.delete(showing.id);
         refresh();
         return;
@@ -270,6 +272,7 @@ export function createModulePanels(send, ui, dragDrop = null) {
         const at = buttons.findIndex((node) => node.getAttribute('aria-selected') === 'true');
         if (buttons.length > 1) {
           event.preventDefault();
+          event.stopImmediatePropagation?.();
           buttons[(at + (event.key === 'ArrowLeft' ? -1 : 1) + buttons.length) % buttons.length].click();
           return;
         }
@@ -281,6 +284,7 @@ export function createModulePanels(send, ui, dragDrop = null) {
           .find((node) => keyMatches(node.getAttribute('data-key'), event));
         if (pressed) {
           event.preventDefault();
+          event.stopImmediatePropagation?.();
           if (!pressed.disabled) {
             pressed.click();
           }
@@ -291,6 +295,7 @@ export function createModulePanels(send, ui, dragDrop = null) {
     const toggled = (view.panels ?? []).find((panel) => panel.key && keyMatches(panel.key, event) && (opened.has(panel.id) || shows(view, panel)));
     if (toggled) {
       event.preventDefault();
+      event.stopImmediatePropagation?.();
       if (opened.has(toggled.id)) {
         opened.delete(toggled.id);
         refresh();

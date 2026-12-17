@@ -160,9 +160,11 @@ export function createLog(send, ui) {
     if (lastView?.screen === 'play' || lastView?.screen === 'combat') {
       if (showing === 'log') {
         event.preventDefault();
+        event.stopImmediatePropagation?.();
         setPromptOpen(true, true);
       } else if (showing === 'chat') {
         event.preventDefault();
+        event.stopImmediatePropagation?.();
         if (!say.value) {
           say.value = '/';
         }

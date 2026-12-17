@@ -403,3 +403,51 @@ test('Standard Controls menu adapts to FPS vs standard mode, honors module hide/
 
   mounted.dispose?.();
 });
+
+test('#11859 Single KeyE / KeyP press with a matching HUD panel hotkey dispatches command exactly once (no double-toggle)', async () => {
+  const { root, windowShim } = createDomShim();
+  const { mountProductUi } = await import('../../src/ui/main.js');
+  const sent = [];
+  let rawPublish = null;
+  const publish = (value) => rawPublish({ value });
+  const mounted = mountProductUi(root, {
+    intents: { claim: (_intent, payload) => sent.push(payload.data) },
+    projection: { subscribe: (cb) => { rawPublish = cb; return () => {}; } },
+    ui: { setCursorMode: () => {}, setScale: () => {} },
+  });
+
+  publish(makeFpsProjection({
+    panels: [
+      {
+        id: 'e1m1_hud',
+        title: 'UAC Status Bar',
+        source: 'party',
+        placement: 'hud',
+        dock: 'bottom_hotbar',
+        body: [
+          {
+            kind: 'actions',
+            actions: [
+              { label: 'Use', command: 'use', key: 'E' },
+              { label: 'Superhot', command: 'superhot toggle', key: 'P' },
+              { label: 'Fist', command: 'hotbar 1', key: '1' },
+            ],
+          },
+        ],
+      },
+    ],
+  }));
+
+  sent.length = 0;
+  windowShim.dispatchEvent({ type: 'keydown', code: 'KeyE', key: 'e', target: root });
+  windowShim.dispatchEvent({ type: 'keydown', code: 'KeyP', key: 'p', target: root });
+  windowShim.dispatchEvent({ type: 'keydown', code: 'Digit1', key: '1', target: root });
+
+  assert.deepEqual(
+    sent.filter((c) => c.action === 'play').map((c) => c.command),
+    ['use', 'superhot toggle', 'hotbar 1'],
+    'HUD panel [data-key] hotkeys must stopImmediatePropagation so main.js does not dispatch the same command a second time',
+  );
+
+  mounted.dispose?.();
+});

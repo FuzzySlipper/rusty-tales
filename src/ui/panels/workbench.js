@@ -238,9 +238,11 @@ export function createWorkbench(send, getWorkbenchCode = () => 'F9') {
     const wbCode = getWorkbenchCode();
     if (wbCode && ev.code === wbCode) {
       ev.preventDefault();
+      ev.stopImmediatePropagation?.();
       toggle();
     } else if (ev.key === 'Escape' && isOpen) {
       ev.preventDefault();
+      ev.stopImmediatePropagation?.();
       close();
     }
   };
