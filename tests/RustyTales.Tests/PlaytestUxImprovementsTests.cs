@@ -332,6 +332,8 @@ public sealed class PlaytestUxImprovementsTests
         Assert.Equal(' ', gridTerrain.Rows[0][0]); // walled-off cell remains unexplored under fog of war
         Assert.NotNull(gridTerrain.EdgeMasks);
         Assert.Equal(' ', gridTerrain.EdgeMasks![0][0]); // unrevealed cell leaks zero edge info
+        Assert.Equal("Unexplored fog", gridTerrain.Legend[" "]);
+        Assert.Contains("passable edges", gridTerrain.Legend["."], StringComparison.Ordinal);
         int partyEdges = Convert.ToInt32(gridTerrain.EdgeMasks[1][0].ToString(), 16);
         Assert.True((partyEdges & 2) != 0, "east edge from [0,1] should be passable");
         Assert.True((partyEdges & 4) != 0, "south edge from [0,1] should be passable");

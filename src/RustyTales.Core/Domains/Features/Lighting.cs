@@ -680,6 +680,7 @@ public sealed class Lighting(CampaignRunner runner)
         List<string> doorMasks = new(winH);
         bool drewFloor = false;
         bool drewWall = false;
+        bool drewFog = false;
         bool sawDoor = false;
 
         for (int wy = 0; wy < winH; wy++)
@@ -697,6 +698,7 @@ public sealed class Lighting(CampaignRunner runner)
                     row[wx] = ' ';
                     emask[wx] = ' ';
                     dmask[wx] = ' ';
+                    drewFog = true;
                     continue;
                 }
 
@@ -750,12 +752,17 @@ public sealed class Lighting(CampaignRunner runner)
         };
         if (drewFloor)
         {
-            legend["."] = "Floor (wall/door edges in edgeMasks: N=1 E=2 S=4 W=8)";
+            legend["."] = "Floor (passable edges in edgeMasks: N=1 E=2 S=4 W=8)";
         }
 
         if (drewWall)
         {
             legend["#"] = "Solid wall (blocked)";
+        }
+
+        if (drewFog)
+        {
+            legend[" "] = "Unexplored fog";
         }
 
         return new PlayerTerrainMap(
@@ -791,6 +798,7 @@ public sealed class Lighting(CampaignRunner runner)
         (int originX, int originY, int winW, int winH) = ComputeMapWindow(tilemap.Width, tilemap.Height, State.X, State.Y);
         char[][] grid = new char[winH][];
         Dictionary<char, TileGlyph> seen = [];
+        bool drewFog = false;
 
         for (int wy = 0; wy < winH; wy++)
         {
@@ -803,6 +811,7 @@ public sealed class Lighting(CampaignRunner runner)
                 if (!revealed)
                 {
                     row[wx] = ' ';
+                    drewFog = true;
                     continue;
                 }
 
@@ -1025,6 +1034,11 @@ public sealed class Lighting(CampaignRunner runner)
             legend[floorItemGlyph.ToString()] = $"Floor item: {sample} (move onto cell and take)";
         }
 
+        if (drewFog)
+        {
+            legend[" "] = "Unexplored fog";
+        }
+
         return new PlayerTerrainMap(winW, winH, wrap, State.X, State.Y, State.Facing, rows, legend, originX, originY, tilemap.Width, tilemap.Height);
     }
 
@@ -1086,7 +1100,11 @@ public sealed class Lighting(CampaignRunner runner)
                 : glyph.Passable;
         }
 
-        // Map visible blocking actors by cell so sightlines and revealed BFS don't route through them.
+        // Map visible blocking actors & board objects by cell so sightlines and revealed BFS don't route through them.
+        HashSet<string> attachedIds = runner.Board.AttachedIdsIn(State.Area);
+        BoardObject? BlockingBoardObjectAt(int bx, int by) =>
+            IsRevealed(bx, by) ? runner.Board.BlockingAt(State.Area, bx, by, attachedIds) : null;
+
         Dictionary<(int X, int Y), ActiveActor> visibleActorsByCell = [];
         List<LocalNavLandmark> landmarks = [];
         foreach (ActiveActor actor in runner.Actors.InArea())
@@ -1195,6 +1213,12 @@ public sealed class Lighting(CampaignRunner runner)
                 continue;
             }
 
+            if (BlockingBoardObjectAt(nx, ny) is BoardObject adjBlocker)
+            {
+                exits.Add(new LocalNavExit(dirName, "object", false, 0, "object", adjBlocker.Name));
+                continue;
+            }
+
             passableStartDirs.Add(dir);
             string? nextLabel = visibleActorsByCell.TryGetValue((nx, ny), out ActiveActor? passActor)
                 ? passActor.Name
@@ -1245,6 +1269,12 @@ public sealed class Lighting(CampaignRunner runner)
                     break;
                 }
 
+                if (BlockingBoardObjectAt(tx, ty) is not null)
+                {
+                    endsAt = "object";
+                    break;
+                }
+
                 cx = tx;
                 cy = ty;
                 run++;
@@ -1282,6 +1312,11 @@ public sealed class Lighting(CampaignRunner runner)
                 }
 
                 if (visibleActorsByCell.TryGetValue((sx, sy), out ActiveActor? startActor) && !startActor.Passable)
+                {
+                    continue;
+                }
+
+                if (BlockingBoardObjectAt(sx, sy) is not null)
                 {
                     continue;
                 }
@@ -1340,6 +1375,11 @@ public sealed class Lighting(CampaignRunner runner)
                         continue;
                     }
 
+                    if (BlockingBoardObjectAt(nx, ny) is not null)
+                    {
+                        continue;
+                    }
+
                     seen.Add((nx, ny));
                     queue.Enqueue((nx, ny, firstDir, dist + 1));
                 }
@@ -1351,9 +1391,17 @@ public sealed class Lighting(CampaignRunner runner)
                 {
                     frontiers.Add(new LocalNavFrontier(Facings.Name(dir), found.Dist, found.Fx, found.Fy, found.Count));
                 }
-                else if (passableStartDirs.Contains(dir))
+            }
+
+            // Only tag explored dead-end directions when at least one fog frontier remains elsewhere.
+            if (frontiers.Count > 0)
+            {
+                foreach (Facing dir in Enum.GetValues<Facing>())
                 {
-                    deadEnds.Add(Facings.Name(dir));
+                    if (passableStartDirs.Contains(dir) && !bestByDir.ContainsKey(dir))
+                    {
+                        deadEnds.Add(Facings.Name(dir));
+                    }
                 }
             }
 

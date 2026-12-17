@@ -11,6 +11,7 @@ using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Core.Campaigns;
 
@@ -44,8 +45,23 @@ public sealed partial class CampaignRunner
         "help [command]",
     ];
 
-    /// <summary>The commands play understands for <paramref name="domains"/>, for help text and errors.</summary>
-    public static string CommandListFor(DomainRegistry domains)
+    /// <summary>Sorted custom command verbs registered by loaded module scripts.</summary>
+    public static IReadOnlyList<string> ScriptCommandVerbs(ScriptSet? scripts)
+    {
+        if (scripts is null || scripts.Modules.Count == 0)
+        {
+            return [];
+        }
+
+        return scripts.Modules
+            .SelectMany(module => module.Commands)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(verb => verb, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    /// <summary>The commands play understands for <paramref name="domains"/> (and optional module <paramref name="scripts"/>), for help text and errors.</summary>
+    public static string CommandListFor(DomainRegistry domains, ScriptSet? scripts = null)
     {
         List<string> entries = [];
         HashSet<string> seen = new(StringComparer.Ordinal);
@@ -65,6 +81,14 @@ public sealed partial class CampaignRunner
             if (seen.Add(syntax))
             {
                 entries.Add(syntax);
+            }
+        }
+
+        foreach (string verb in ScriptCommandVerbs(scripts))
+        {
+            if (seen.Add(verb))
+            {
+                entries.Add(verb);
             }
         }
 
@@ -850,9 +874,15 @@ public sealed partial class CampaignRunner
 
     private void ShowHelp(string? topic, List<PlayFact> facts)
     {
+        IReadOnlyList<string> scriptVerbs = ScriptCommandVerbs(_rules.Scripts);
         if (string.IsNullOrWhiteSpace(topic))
         {
             facts.Add(new TextFact($"Commands: {CommandListFor(_rules.Domains)}."));
+            if (scriptVerbs.Count > 0)
+            {
+                facts.Add(new TextFact($"Module commands: {string.Join(", ", scriptVerbs)}."));
+            }
+
             facts.Add(new TextFact("Type 'help <command>' for usage and details on a specific command."));
             return;
         }
@@ -870,7 +900,16 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        List<string> suggestions = ClosestVerbs(_rules.Domains, query);
+        ModuleScriptsLoaded? scriptOwner = _rules.Scripts?.Modules
+            .FirstOrDefault(m => m.Commands.Contains(query));
+        if (scriptOwner is not null)
+        {
+            facts.Add(new TextFact($"Usage: {query} [args...]"));
+            facts.Add(new TextFact($"Module script command registered by '{scriptOwner.Id}'."));
+            return;
+        }
+
+        List<string> suggestions = ClosestVerbs(_rules.Domains, _rules.Scripts, query);
         if (suggestions.Count > 0)
         {
             facts.Add(new RefusedFact($"No command named '{query}'. Did you mean: {string.Join(", ", suggestions)}? Type 'help' to list all commands."));
@@ -894,7 +933,7 @@ public sealed partial class CampaignRunner
             return $"'{command}' is not a valid '{verb}' command. Usage: {string.Join(" | ", syntaxes)}. Type 'help {verb}' for details.";
         }
 
-        List<string> suggestions = ClosestVerbs(_rules.Domains, verb);
+        List<string> suggestions = ClosestVerbs(_rules.Domains, _rules.Scripts, verb);
         if (suggestions.Count > 0)
         {
             return $"'{command}' is not a command. Did you mean: {string.Join(", ", suggestions)}? Type 'help' for all commands.";
@@ -951,14 +990,18 @@ public sealed partial class CampaignRunner
         return (syntaxes, descriptions);
     }
 
-    private static List<string> ClosestVerbs(DomainRegistry domains, string verb)
+    private static List<string> ClosestVerbs(DomainRegistry domains, ScriptSet? scripts, string verb)
     {
         if (string.IsNullOrWhiteSpace(verb))
         {
             return [];
         }
 
-        IReadOnlySet<string> allVerbs = HostVerbsFor(domains);
+        HashSet<string> allVerbs = new(HostVerbsFor(domains), StringComparer.OrdinalIgnoreCase);
+        foreach (string scriptVerb in ScriptCommandVerbs(scripts))
+        {
+            allVerbs.Add(scriptVerb);
+        }
         List<(int Bucket, int Distance, string Candidate)> matches = [];
         foreach (string candidate in allVerbs)
         {
