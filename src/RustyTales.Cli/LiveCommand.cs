@@ -42,7 +42,7 @@ internal static class LiveCommand
         Observe sections (--section):
           summary (default: compact screen-appropriate readout, trimmed combat paths)
           all     (full SessionProjection JSON)
-          Or comma-separated keys: screen,status,notes,pendingTurn,hud,journal,codex,position,map,terrainMap,log,menu,ask,actors,objects,floorItems,systemic,endedText,
+          Or comma-separated keys: screen,status,notes,pendingTurn,hud,journal,codex,position,map,terrainMap,localNav,log,menu,ask,actors,objects,floorItems,systemic,endedText,
           party,packs,inventory,shop,temple,tavern,vault,commands,fight,campaigns,table,hosting
 
         Play commands (`tales live play`):

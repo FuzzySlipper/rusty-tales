@@ -56,7 +56,7 @@ public sealed record AreaMapVisibility(
     public bool IsExplored(int x, int y) => !Enabled || ExploredCells.Contains((x, y)) || VisibleCells.Contains((x, y));
 }
 
-/// <summary>Player-filtered 2D terrain grid with glyph legend for tilemap areas.</summary>
+/// <summary>Player-filtered 2D terrain grid with glyph legend for tilemap areas and wall-edge areas.</summary>
 public sealed record PlayerTerrainMap(
     int Width,
     int Height,
@@ -69,7 +69,9 @@ public sealed record PlayerTerrainMap(
     int OriginX = 0,
     int OriginY = 0,
     int FullWidth = 0,
-    int FullHeight = 0)
+    int FullHeight = 0,
+    IReadOnlyList<string>? EdgeMasks = null,
+    IReadOnlyList<string>? DoorMasks = null)
 {
     /// <summary>Formats the terrain map with coordinate rulers and legend for console/CLI callers.</summary>
     public string FormatText()
@@ -97,6 +99,122 @@ public sealed record PlayerTerrainMap(
         }
 
         return sb.ToString();
+    }
+}
+
+/// <summary>One cardinal exit from the party's current cell, strictly computed from player-revealed terrain and edges.</summary>
+public sealed record LocalNavExit(
+    string Direction,
+    string Kind,
+    bool Passable,
+    int RunLength,
+    string EndsAt,
+    string? NextTile = null);
+
+/// <summary>Shortest revealed-only path direction from the party toward unexplored fog (zero peeking into unrevealed cells).</summary>
+public sealed record LocalNavFrontier(
+    string FirstStep,
+    int Distance,
+    int FrontierX,
+    int FrontierY,
+    int FrontierCount);
+
+/// <summary>A currently visible landmark (actor, interactive object, or floor item) with relative coordinates from the party.</summary>
+public sealed record LocalNavLandmark(
+    string Kind,
+    string Id,
+    string Name,
+    int X,
+    int Y,
+    int Dx,
+    int Dy,
+    int Distance,
+    string Bearing,
+    string? Hint = null);
+
+/// <summary>Unprivileged local spatial navigation summary derived strictly from player-revealed tiles and visible entities.</summary>
+public sealed record PlayerLocalNav(
+    IReadOnlyList<LocalNavExit> Exits,
+    IReadOnlyList<LocalNavFrontier> Frontiers,
+    IReadOnlyList<string> DeadEndDirections,
+    IReadOnlyList<LocalNavLandmark> Landmarks)
+{
+    public string FormatSummary()
+    {
+        List<string> lines = [];
+        List<string> exitParts = [];
+        foreach (LocalNavExit ex in Exits)
+        {
+            string tag = ex.Direction[..1].ToUpperInvariant();
+            string desc = ex.Kind switch
+            {
+                "open" when ex.RunLength > 0 => $"{tag}=open {ex.RunLength}->{ex.EndsAt}",
+                "door" => ex.NextTile is not null ? $"{tag}=door ({ex.NextTile})" : $"{tag}=door",
+                "fog" => $"{tag}=fog(?)",
+                "wall" => $"{tag}=wall",
+                "edge" => $"{tag}=edge",
+                _ => ex.NextTile is not null ? $"{tag}={ex.Kind} ({ex.NextTile})" : $"{tag}={ex.Kind}",
+            };
+            if (DeadEndDirections.Contains(ex.Direction, StringComparer.Ordinal))
+            {
+                desc += " [dead-end]";
+            }
+
+            exitParts.Add(desc);
+        }
+
+        lines.Add($"Exits: {string.Join(" | ", exitParts)}");
+        if (Frontiers.Count > 0)
+        {
+            string fStr = string.Join(
+                ", ",
+                Frontiers.Select(f => $"{f.FirstStep} ({f.Distance} step{(f.Distance == 1 ? "" : "s")} to [{f.FrontierX},{f.FrontierY}])"));
+            lines.Add($"Frontiers (revealed): {fStr}");
+        }
+
+        if (Landmarks.Count > 0)
+        {
+            string lStr = string.Join(
+                " · ",
+                Landmarks.Take(6).Select(l =>
+                {
+                    string vec = FormatDelta(l.Dx, l.Dy);
+                    string hint = string.IsNullOrEmpty(l.Hint) ? "" : $", {l.Hint}";
+                    return $"{l.Name} [{l.X},{l.Y}] ({vec}, d={l.Distance}{hint})";
+                }));
+            lines.Add($"Nearby: {lStr}");
+        }
+
+        return string.Join("\n", lines);
+    }
+
+    private static string FormatDelta(int dx, int dy)
+    {
+        if (dx == 0 && dy == 0)
+        {
+            return "here";
+        }
+
+        List<string> parts = [];
+        if (dy < 0)
+        {
+            parts.Add($"{-dy}N");
+        }
+        else if (dy > 0)
+        {
+            parts.Add($"{dy}S");
+        }
+
+        if (dx > 0)
+        {
+            parts.Add($"{dx}E");
+        }
+        else if (dx < 0)
+        {
+            parts.Add($"{-dx}W");
+        }
+
+        return string.Join(" ", parts);
     }
 }
 
@@ -537,14 +655,14 @@ public sealed class Lighting(CampaignRunner runner)
             sb.Append('\n');
         }
 
-        sb.Append($"Party: ({State.X}, {State.Y}) facing {Facings.Name(State.Facing)} · Legend: ^^/>>/vv/<< = you (N/E/S/W), --/| = wall, DD/D = door");
+        sb.Append($"Party: ({State.X}, {State.Y}) facing {Facings.Name(State.Facing)} · Legend: ^^/>>/vv/<< = you (N/E/S/W), --/| = wall, DD/D = door, ?? = unexplored fog");
         return sb.ToString();
     }
 
     /// <summary>
     /// Synthesizes a player-filtered <see cref="PlayerTerrainMap"/> for classic wall-edge grid areas
     /// (non-tilemap areas) so agent tools and <c>tales.observe</c> receive structured grid terrain data
-    /// alongside the edge-based ASCII <c>map</c>.
+    /// alongside the edge-based ASCII <c>map</c>, including strictly player-visible wall/door bitmasks.
     /// </summary>
     public PlayerTerrainMap? RenderPlayerGridTerrainMap(AreaMapVisibility? visibility = null)
     {
@@ -558,13 +676,18 @@ public sealed class Lighting(CampaignRunner runner)
         bool wrap = State.Area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.GetBoolean();
         (int originX, int originY, int winW, int winH) = ComputeMapWindow(map.Width, map.Height, State.X, State.Y);
         List<string> rows = new(winH);
+        List<string> edgeMasks = new(winH);
+        List<string> doorMasks = new(winH);
         bool drewFloor = false;
         bool drewWall = false;
+        bool sawDoor = false;
 
         for (int wy = 0; wy < winH; wy++)
         {
             int y = originY + wy;
             char[] row = new char[winW];
+            char[] emask = new char[winW];
+            char[] dmask = new char[winW];
             for (int wx = 0; wx < winW; wx++)
             {
                 int x = originX + wx;
@@ -572,8 +695,31 @@ public sealed class Lighting(CampaignRunner runner)
                 if (!revealed)
                 {
                     row[wx] = ' ';
+                    emask[wx] = ' ';
+                    dmask[wx] = ' ';
                     continue;
                 }
+
+                // Strictly player-visible edges: Open and Door only (undiscovered Secret, Illusory, and OneWay stay blocked).
+                int passBits = 0;
+                int doorBits = 0;
+                foreach (Facing dir in Enum.GetValues<Facing>())
+                {
+                    Edge raw = runner.Grid.EdgeFor(map, x, y, dir);
+                    if (raw is Edge.Open or Edge.Door)
+                    {
+                        int bit = 1 << (int)dir;
+                        passBits |= bit;
+                        if (raw == Edge.Door)
+                        {
+                            doorBits |= bit;
+                            sawDoor = true;
+                        }
+                    }
+                }
+
+                emask[wx] = "0123456789abcdef"[passBits];
+                dmask[wx] = "0123456789abcdef"[doorBits];
 
                 if (x == State.X && y == State.Y)
                 {
@@ -581,18 +727,7 @@ public sealed class Lighting(CampaignRunner runner)
                     continue;
                 }
 
-                bool allBlocked = true;
-                foreach (Facing dir in Enum.GetValues<Facing>())
-                {
-                    Edge eff = AreaMap.EffectiveEdge(runner.Grid.EdgeFor(map, x, y, dir), dir);
-                    if (eff is Edge.Open or Edge.Door)
-                    {
-                        allBlocked = false;
-                        break;
-                    }
-                }
-
-                if (allBlocked)
+                if (passBits == 0)
                 {
                     row[wx] = '#';
                     drewWall = true;
@@ -605,6 +740,8 @@ public sealed class Lighting(CampaignRunner runner)
             }
 
             rows.Add(new string(row));
+            edgeMasks.Add(new string(emask));
+            doorMasks.Add(new string(dmask));
         }
 
         Dictionary<string, string> legend = new(StringComparer.Ordinal)
@@ -613,7 +750,7 @@ public sealed class Lighting(CampaignRunner runner)
         };
         if (drewFloor)
         {
-            legend["."] = "Floor (see 'map' for wall/door edges)";
+            legend["."] = "Floor (wall/door edges in edgeMasks: N=1 E=2 S=4 W=8)";
         }
 
         if (drewWall)
@@ -621,7 +758,21 @@ public sealed class Lighting(CampaignRunner runner)
             legend["#"] = "Solid wall (blocked)";
         }
 
-        return new PlayerTerrainMap(winW, winH, wrap, State.X, State.Y, State.Facing, rows, legend, originX, originY, map.Width, map.Height);
+        return new PlayerTerrainMap(
+            winW,
+            winH,
+            wrap,
+            State.X,
+            State.Y,
+            State.Facing,
+            rows,
+            legend,
+            originX,
+            originY,
+            map.Width,
+            map.Height,
+            EdgeMasks: edgeMasks,
+            DoorMasks: sawDoor ? doorMasks : null);
     }
 
     /// <summary>
@@ -875,6 +1026,341 @@ public sealed class Lighting(CampaignRunner runner)
         }
 
         return new PlayerTerrainMap(winW, winH, wrap, State.X, State.Y, State.Facing, rows, legend, originX, originY, tilemap.Width, tilemap.Height);
+    }
+
+    /// <summary>
+    /// Computes an unprivileged local navigation summary (4-way exits &amp; sightlines, revealed-only fog frontiers,
+    /// explored dead-ends, and nearby visible landmarks) derived strictly from player-revealed tiles and edges.
+    /// Never peeks into unrevealed fog or reveals undiscovered secret/illusory/one-way passages.
+    /// </summary>
+    public PlayerLocalNav? EvaluateLocalNav(AreaMapVisibility? visibility = null, AreaLighting? lighting = null)
+    {
+        if (runner.Grid.IsDarkAtParty())
+        {
+            return null;
+        }
+
+        AreaLighting resolvedLight = lighting ?? EvaluateLighting();
+        AreaMapVisibility resolvedVis = visibility ?? EvaluateMapVisibility(State.Area, resolvedLight);
+        AreaMap map = runner.Grid.PlayerMap(State.Area);
+        Rules.AreaTilemaps.TryGetValue(State.Area, out ResolvedTilemap? tilemap);
+        bool wrap = State.Area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.GetBoolean();
+        (int originX, int originY, int winW, int winH) = ComputeMapWindow(map.Width, map.Height, State.X, State.Y);
+
+        bool IsRevealed(int x, int y) => !resolvedVis.Enabled || resolvedVis.IsExplored(x, y) || resolvedVis.IsVisible(x, y);
+
+        bool InWindow(int x, int y) => x >= originX && x < originX + winW && y >= originY && y < originY + winH;
+
+        bool TryStep(int x, int y, Facing dir, out int nx, out int ny)
+        {
+            (int dx, int dy) = Facings.Step(dir);
+            nx = x + dx;
+            ny = y + dy;
+            if (wrap)
+            {
+                nx = WrapCoord(nx, map.Width);
+                ny = WrapCoord(ny, map.Height);
+                return true;
+            }
+
+            return nx >= 0 && nx < map.Width && ny >= 0 && ny < map.Height;
+        }
+
+        bool IsRevealedTilePassable(int x, int y, out string? tileName)
+        {
+            tileName = null;
+            if (tilemap is null)
+            {
+                return true;
+            }
+
+            TileGlyph? glyph = TopTileGlyphAt(State.Area, tilemap, x, y);
+            if (glyph is null)
+            {
+                return true;
+            }
+
+            tileName = glyph.Name;
+            return glyph.PassableWhenPath is string path
+                ? runner.IsTrue(tilemap.Tileset.Definition, path)
+                : glyph.Passable;
+        }
+
+        // Map visible blocking actors by cell so sightlines and revealed BFS don't route through them.
+        Dictionary<(int X, int Y), ActiveActor> visibleActorsByCell = [];
+        List<LocalNavLandmark> landmarks = [];
+        foreach (ActiveActor actor in runner.Actors.InArea())
+        {
+            if (!IsCellVisible(actor.X, actor.Y, resolvedLight) || !resolvedVis.IsVisible(actor.X, actor.Y))
+            {
+                continue;
+            }
+
+            visibleActorsByCell.TryAdd((actor.X, actor.Y), actor);
+            int dx = actor.X - State.X;
+            int dy = actor.Y - State.Y;
+            int dist = Math.Abs(dx) + Math.Abs(dy);
+            string bearing = dist > 0 ? Facings.Name(runner.Grid.PrimaryDirectionTo(actor.X, actor.Y)) : "here";
+            string hint = actor.IsHostile ? "hostile" : actor.Event is not null ? "talk" : "actor";
+            landmarks.Add(new LocalNavLandmark("actor", actor.Id, actor.Name, actor.X, actor.Y, dx, dy, dist, bearing, hint));
+        }
+
+        Dictionary<(int X, int Y), ActiveAreaObject> visibleObjectsByCell = [];
+        foreach (ActiveAreaObject obj in runner.AreaObjects.VisibleObjects())
+        {
+            if (!IsCellVisible(obj.X, obj.Y, resolvedLight) || !resolvedVis.IsVisible(obj.X, obj.Y))
+            {
+                continue;
+            }
+
+            visibleObjectsByCell.TryAdd((obj.X, obj.Y), obj);
+            ActiveObjectVerb? primaryVerb = obj.Verbs.FirstOrDefault(v =>
+                v.Available && !v.Command.StartsWith("look", StringComparison.OrdinalIgnoreCase));
+            int dx = obj.X - State.X;
+            int dy = obj.Y - State.Y;
+            int dist = Math.Abs(dx) + Math.Abs(dy);
+            string bearing = dist > 0 ? Facings.Name(runner.Grid.PrimaryDirectionTo(obj.X, obj.Y)) : "here";
+            landmarks.Add(new LocalNavLandmark("object", obj.Id, obj.Name, obj.X, obj.Y, dx, dy, dist, bearing, primaryVerb?.Verb));
+        }
+
+        foreach (FloorItem stack in runner.Puzzles.FloorItemsInArea(State.Area))
+        {
+            if (!IsCellVisible(stack.X, stack.Y, resolvedLight) || !resolvedVis.IsVisible(stack.X, stack.Y))
+            {
+                continue;
+            }
+
+            int dx = stack.X - State.X;
+            int dy = stack.Y - State.Y;
+            int dist = Math.Abs(dx) + Math.Abs(dy);
+            string bearing = dist > 0 ? Facings.Name(runner.Grid.PrimaryDirectionTo(stack.X, stack.Y)) : "here";
+            string name = stack.Count > 1 ? $"{stack.Copy.DisplayName} x{stack.Count}" : stack.Copy.DisplayName;
+            landmarks.Add(new LocalNavLandmark("item", stack.Copy.Item.Id, name, stack.X, stack.Y, dx, dy, dist, bearing, "take"));
+        }
+
+        landmarks.Sort((a, b) =>
+        {
+            int c = a.Distance.CompareTo(b.Distance);
+            return c != 0 ? c : string.Compare(a.Id, b.Id, StringComparison.Ordinal);
+        });
+        if (landmarks.Count > 8)
+        {
+            landmarks.RemoveRange(8, landmarks.Count - 8);
+        }
+
+        // 1. Immediate 4-way exits + revealed-only sightline runs (never peeking into unrevealed fog).
+        List<LocalNavExit> exits = new(4);
+        HashSet<Facing> passableStartDirs = [];
+        const int MaxRaySteps = 12;
+        foreach (Facing dir in Enum.GetValues<Facing>())
+        {
+            string dirName = Facings.Name(dir);
+            if (!TryStep(State.X, State.Y, dir, out int nx, out int ny))
+            {
+                exits.Add(new LocalNavExit(dirName, "edge", false, 0, "edge"));
+                continue;
+            }
+
+            Edge rawEdge = runner.Grid.EdgeFor(map, State.X, State.Y, dir);
+            if (rawEdge == Edge.Door)
+            {
+                string? doorLabel = visibleObjectsByCell.TryGetValue((nx, ny), out ActiveAreaObject? dObj) ? dObj.Name : null;
+                exits.Add(new LocalNavExit(dirName, "door", true, 1, "door", doorLabel));
+                passableStartDirs.Add(dir);
+                continue;
+            }
+
+            if (rawEdge != Edge.Open)
+            {
+                exits.Add(new LocalNavExit(dirName, "wall", false, 0, "wall"));
+                continue;
+            }
+
+            if (!IsRevealed(nx, ny))
+            {
+                exits.Add(new LocalNavExit(dirName, "fog", true, 0, "fog"));
+                passableStartDirs.Add(dir);
+                continue;
+            }
+
+            if (!IsRevealedTilePassable(nx, ny, out string? firstTileName))
+            {
+                exits.Add(new LocalNavExit(dirName, "blocked", false, 0, "wall", firstTileName));
+                continue;
+            }
+
+            if (visibleActorsByCell.TryGetValue((nx, ny), out ActiveActor? adjActor) && !adjActor.Passable)
+            {
+                exits.Add(new LocalNavExit(dirName, "actor", false, 0, "actor", adjActor.Name));
+                continue;
+            }
+
+            passableStartDirs.Add(dir);
+            string? nextLabel = visibleActorsByCell.TryGetValue((nx, ny), out ActiveActor? passActor)
+                ? passActor.Name
+                : visibleObjectsByCell.TryGetValue((nx, ny), out ActiveAreaObject? adjObj)
+                    ? adjObj.Name
+                    : firstTileName;
+
+            int run = 1;
+            string endsAt = "open";
+            int cx = nx;
+            int cy = ny;
+            while (run < MaxRaySteps)
+            {
+                if (!TryStep(cx, cy, dir, out int tx, out int ty))
+                {
+                    endsAt = "edge";
+                    break;
+                }
+
+                Edge stepEdge = runner.Grid.EdgeFor(map, cx, cy, dir);
+                if (stepEdge == Edge.Door)
+                {
+                    endsAt = "door";
+                    break;
+                }
+
+                if (stepEdge != Edge.Open)
+                {
+                    endsAt = "wall";
+                    break;
+                }
+
+                if (!IsRevealed(tx, ty))
+                {
+                    endsAt = "fog";
+                    break;
+                }
+
+                if (!IsRevealedTilePassable(tx, ty, out _))
+                {
+                    endsAt = "wall";
+                    break;
+                }
+
+                if (visibleActorsByCell.TryGetValue((tx, ty), out ActiveActor? rayActor) && !rayActor.Passable)
+                {
+                    endsAt = "actor";
+                    break;
+                }
+
+                cx = tx;
+                cy = ty;
+                run++;
+            }
+
+            exits.Add(new LocalNavExit(dirName, "open", true, run, endsAt, nextLabel));
+        }
+
+        // 2. Revealed-only frontier BFS: strictly traverses ALREADY-REVEALED passable cells within the window,
+        //    finding which first cardinal steps reach unexplored fog without ever inspecting unrevealed cells.
+        List<LocalNavFrontier> frontiers = [];
+        List<string> deadEnds = [];
+        if (resolvedVis.Enabled && passableStartDirs.Count > 0)
+        {
+            Dictionary<Facing, (int Dist, int Fx, int Fy, int Count)> bestByDir = [];
+            Queue<(int X, int Y, Facing FirstDir, int Dist)> queue = new();
+            HashSet<(int X, int Y)> seen = [(State.X, State.Y)];
+
+            foreach (Facing dir in passableStartDirs)
+            {
+                if (!TryStep(State.X, State.Y, dir, out int sx, out int sy) || !InWindow(sx, sy))
+                {
+                    continue;
+                }
+
+                if (!IsRevealed(sx, sy))
+                {
+                    bestByDir[dir] = (1, sx, sy, 1);
+                    continue;
+                }
+
+                if (!IsRevealedTilePassable(sx, sy, out _))
+                {
+                    continue;
+                }
+
+                if (visibleActorsByCell.TryGetValue((sx, sy), out ActiveActor? startActor) && !startActor.Passable)
+                {
+                    continue;
+                }
+
+                if (seen.Add((sx, sy)))
+                {
+                    queue.Enqueue((sx, sy, dir, 1));
+                }
+            }
+
+            while (queue.Count > 0)
+            {
+                (int cx, int cy, Facing firstDir, int dist) = queue.Dequeue();
+                foreach (Facing dir in Enum.GetValues<Facing>())
+                {
+                    if (!TryStep(cx, cy, dir, out int nx, out int ny) || !InWindow(nx, ny))
+                    {
+                        continue;
+                    }
+
+                    Edge stepEdge = runner.Grid.EdgeFor(map, cx, cy, dir);
+                    if (stepEdge is not (Edge.Open or Edge.Door))
+                    {
+                        continue;
+                    }
+
+                    if (!IsRevealed(nx, ny))
+                    {
+                        int nextDist = dist + 1;
+                        if (bestByDir.TryGetValue(firstDir, out (int Dist, int Fx, int Fy, int Count) cur))
+                        {
+                            bestByDir[firstDir] = nextDist < cur.Dist
+                                ? (nextDist, nx, ny, cur.Count + 1)
+                                : (cur.Dist, cur.Fx, cur.Fy, cur.Count + 1);
+                        }
+                        else
+                        {
+                            bestByDir[firstDir] = (nextDist, nx, ny, 1);
+                        }
+
+                        continue;
+                    }
+
+                    if (seen.Contains((nx, ny)))
+                    {
+                        continue;
+                    }
+
+                    if (!IsRevealedTilePassable(nx, ny, out _))
+                    {
+                        continue;
+                    }
+
+                    if (visibleActorsByCell.TryGetValue((nx, ny), out ActiveActor? blk) && !blk.Passable)
+                    {
+                        continue;
+                    }
+
+                    seen.Add((nx, ny));
+                    queue.Enqueue((nx, ny, firstDir, dist + 1));
+                }
+            }
+
+            foreach (Facing dir in Enum.GetValues<Facing>())
+            {
+                if (bestByDir.TryGetValue(dir, out (int Dist, int Fx, int Fy, int Count) found))
+                {
+                    frontiers.Add(new LocalNavFrontier(Facings.Name(dir), found.Dist, found.Fx, found.Fy, found.Count));
+                }
+                else if (passableStartDirs.Contains(dir))
+                {
+                    deadEnds.Add(Facings.Name(dir));
+                }
+            }
+
+            frontiers.Sort((a, b) => a.Distance.CompareTo(b.Distance));
+        }
+
+        return new PlayerLocalNav(exits, frontiers, deadEnds, landmarks);
     }
 
     private static char PickConditionMapGlyph(Definition cond, HashSet<char> used)

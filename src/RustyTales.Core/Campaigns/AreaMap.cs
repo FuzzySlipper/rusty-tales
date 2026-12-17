@@ -733,7 +733,11 @@ public sealed class AreaMap : IGridTopology
                 text.Append(showVertical ? Vertical(VerticalEdge(x, y), playerView) : ' ');
                 if (x < x1)
                 {
-                    string marker = IsRevealed(x, y) && markers.TryGetValue((x, y), out string? found) ? found : "  ";
+                    string marker = !IsRevealed(x, y) && playerView && revealed is not null
+                        ? "??"
+                        : IsRevealed(x, y) && markers.TryGetValue((x, y), out string? found)
+                            ? found
+                            : "  ";
                     text.Append(marker.PadRight(2)[..2]);
                 }
             }

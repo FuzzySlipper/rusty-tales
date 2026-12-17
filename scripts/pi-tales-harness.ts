@@ -639,7 +639,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
     const sections =
       lastScreen === "combat"
         ? "position,journal,hud,fight"
-        : "position,journal,terrainMap,map,actors,objects,menu,ask,shop,tavern,temple,vault,training,fight";
+        : "position,journal,terrainMap,localNav,map,actors,objects,menu,ask,shop,tavern,temple,vault,training,fight";
     const res = bridge.observe(sections);
     if (!res.ok || !res.observation) return null;
     lastObsForPin = res.observation;
@@ -684,7 +684,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
     }
 
     if (areaChanged) {
-      const areaObs = bridge.observe("position,clock,tactics,terrainMap,map,actors,objects,menu,ask");
+      const areaObs = bridge.observe("position,clock,tactics,terrainMap,localNav,map,actors,objects,menu,ask");
       if (areaObs.ok && areaObs.observation) {
         updateTrackedState(areaObs.observation);
         extra.push(...formatAreaTransitionContext(areaObs.observation));
@@ -1889,7 +1889,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
               curObs =
                 refreshPinnedLiveState() ??
                 bridge.observe(
-                  "position,journal,terrainMap,map,actors,objects,menu,ask,shop,tavern,temple,vault,training,fight",
+                  "position,journal,terrainMap,localNav,map,actors,objects,menu,ask,shop,tavern,temple,vault,training,fight",
                 ).observation ??
                 curObs;
               const pos = curObs?.position ?? curObs?.journal?.location ?? null;
@@ -2024,7 +2024,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
                   porterResult = makePorterResult(
                     "escalated",
                     "low_confidence",
-                    `Porter confidence (${chosenConf.toFixed(2)}) fell below threshold (${effectiveMinConf.toFixed(2)} for ${candidates.length} choices) on '${chosen.id}'; escalating ambiguous decision to Strategist.`,
+                    `Porter confidence (${chosenConf.toFixed(2)}) fell below threshold (${effectiveMinConf.toFixed(2)} for ${candidates.length} choices) — escalating before executing '${chosen.id}'.`,
                     curObs,
                   );
                   break;

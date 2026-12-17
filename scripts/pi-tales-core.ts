@@ -742,6 +742,10 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
       lines.push(`Map:\n${obs.map.trim()}`);
     }
 
+    if (typeof obs.localNav?.summary === "string" && obs.localNav.summary.trim()) {
+      lines.push(obs.localNav.summary.trim());
+    }
+
     const actors = Array.isArray(obs.actors) ? obs.actors : [];
     if (actors.length > 0) {
       const parts = actors.map(
@@ -1402,6 +1406,18 @@ export function planFogSafePath(
     );
   }
 
+  const edgeMasks: string[] | null = Array.isArray(terrainMap?.edgeMasks) ? terrainMap.edgeMasks : null;
+  const edgeDirBit = (dir: string): number =>
+    dir === "north" ? 1 : dir === "east" ? 2 : dir === "south" ? 4 : dir === "west" ? 8 : 0;
+  const canCrossEdge = (x: number, y: number, dir: string): boolean => {
+    if (!edgeMasks) return true;
+    const ch = edgeMasks[y]?.[x];
+    if (!ch || ch === " ") return false;
+    const bits = Number.parseInt(ch, 16);
+    if (!Number.isFinite(bits)) return true;
+    return (bits & edgeDirBit(dir)) !== 0;
+  };
+
   const isTraversable = (x: number, y: number): boolean => {
     if (x === startX && y === startY) return true;
     const cell = cellAt(x, y);
@@ -1446,7 +1462,7 @@ export function planFogSafePath(
         truncated: false,
       };
     }
-    for (const { dx, dy } of CARDINAL_DELTAS) {
+    for (const { dir, dx, dy } of CARDINAL_DELTAS) {
       let nx = targetX + dx;
       let ny = targetY + dy;
       if (wrap && originX === 0 && originY === 0) {
@@ -1455,7 +1471,8 @@ export function planFogSafePath(
       } else if (nx < 0 || nx >= width || ny < 0 || ny >= height) {
         continue;
       }
-      if (isTraversable(nx, ny)) {
+      const oppDir = dir === "north" ? "south" : dir === "south" ? "north" : dir === "east" ? "west" : "east";
+      if (isTraversable(nx, ny) && canCrossEdge(nx, ny, oppDir)) {
         goalKeys.add(`${nx},${ny}`);
       }
     }
@@ -1491,6 +1508,7 @@ export function planFogSafePath(
     const curKey = `${cur.x},${cur.y}`;
 
     for (const { dir, dx, dy } of CARDINAL_DELTAS) {
+      if (!canCrossEdge(cur.x, cur.y, dir)) continue;
       let nx = cur.x + dx;
       let ny = cur.y + dy;
       if (wrap && originX === 0 && originY === 0) {
@@ -3733,12 +3751,46 @@ export function buildPorterPlayCandidates(
 
   const tm = obs?.terrainMap;
   const rows: string[] | null = Array.isArray(tm?.rows) ? tm.rows : null;
+  const edgeMasks: string[] | null = Array.isArray(tm?.edgeMasks) ? tm.edgeMasks : null;
+  const doorMasks: string[] | null = Array.isArray(tm?.doorMasks) ? tm.doorMasks : null;
   const originX = typeof tm?.originX === "number" ? tm.originX : 0;
   const originY = typeof tm?.originY === "number" ? tm.originY : 0;
   const width = typeof tm?.width === "number" ? tm.width : (rows?.[0]?.length ?? 0);
   const height = typeof tm?.height === "number" ? tm.height : (rows?.length ?? 0);
   const wrap = Boolean(tm?.wrap);
   const legend: Record<string, string> | null = tm?.legend && typeof tm.legend === "object" ? tm.legend : null;
+
+  const localNavExits = new Map<string, any>();
+  if (Array.isArray(obs?.localNav?.exits)) {
+    for (const ex of obs.localNav.exits) {
+      if (ex?.direction) localNavExits.set(String(ex.direction), ex);
+    }
+  }
+  const frontierByDir = new Map<string, any>();
+  if (Array.isArray(obs?.localNav?.frontiers)) {
+    for (const f of obs.localNav.frontiers) {
+      if (f?.firstStep) frontierByDir.set(String(f.firstStep), f);
+    }
+  }
+  const deadEndSet = new Set<string>(
+    Array.isArray(obs?.localNav?.deadEndDirections) ? obs.localNav.deadEndDirections.map(String) : [],
+  );
+
+  const maskBitAt = (masks: string[] | null, wx: number, wy: number, bit: number): boolean | null => {
+    if (!masks || width <= 0 || height <= 0) return null;
+    let lx = wx - originX;
+    let ly = wy - originY;
+    if (wrap) {
+      lx = ((lx % width) + width) % width;
+      ly = ((ly % height) + height) % height;
+    } else if (lx < 0 || ly < 0 || lx >= width || ly >= height) {
+      return false;
+    }
+    const ch = masks[ly]?.[lx];
+    if (!ch || ch === " ") return null;
+    const val = Number.parseInt(ch, 16);
+    return Number.isFinite(val) ? (val & bit) !== 0 : null;
+  };
 
   const tileAt = (wx: number, wy: number): string | null => {
     if (!rows || width <= 0 || height <= 0) return null;
@@ -3761,32 +3813,51 @@ export function buildPorterPlayCandidates(
     out.push(c);
   };
 
-  // 1) Wall-masked cardinal movement candidates with visited/fog annotations
-  const dirs: Array<{ dir: "north" | "south" | "east" | "west"; dx: number; dy: number }> = [
-    { dir: "north", dx: 0, dy: -1 },
-    { dir: "south", dx: 0, dy: 1 },
-    { dir: "east", dx: 1, dy: 0 },
-    { dir: "west", dx: -1, dy: 0 },
+  // 1) Wall- & edge-masked cardinal movement candidates with visited/fog/frontier/door annotations
+  const dirs: Array<{ dir: "north" | "south" | "east" | "west"; dx: number; dy: number; bit: number }> = [
+    { dir: "north", dx: 0, dy: -1, bit: 1 },
+    { dir: "east", dx: 1, dy: 0, bit: 2 },
+    { dir: "south", dx: 0, dy: 1, bit: 4 },
+    { dir: "west", dx: -1, dy: 0, bit: 8 },
   ];
-  for (const { dir, dx, dy } of dirs) {
+  for (const { dir, dx, dy, bit } of dirs) {
     if (knownBlocked.has(dir)) continue;
+    const navExit = localNavExits.get(dir);
+    if (navExit && navExit.passable === false) {
+      continue;
+    }
+    if (px !== null && py !== null && maskBitAt(edgeMasks, px, py, bit) === false) {
+      continue;
+    }
     let note = "";
+    const isDoor = navExit?.kind === "door" || (px !== null && py !== null && maskBitAt(doorMasks, px, py, bit) === true);
     if (px !== null && py !== null) {
       const nx = px + dx;
       const ny = py + dy;
       const ch = tileAt(nx, ny);
-      if (ch !== null && classifyTerrainCharBlocked(ch, legend)) {
+      if (!isDoor && ch !== null && classifyTerrainCharBlocked(ch, legend)) {
         continue;
       }
       const nextKey = `${nx},${ny}`;
-      const isFog = ch === " " || ch === "?";
+      const isFog = navExit?.kind === "fog" || ch === " " || ch === "?";
       const tileName = ch && legend?.[ch] ? ` (${legend[ch]})` : "";
-      if (isFog) {
+      if (isDoor) {
+        note = ` through DOOR to [${nx},${ny}]`;
+      } else if (isFog) {
         note = ` to [${nx},${ny}] — UNEXPLORED FOG`;
       } else if (!visitedTiles.has(nextKey)) {
         note = ` to [${nx},${ny}]${tileName} — unvisited`;
       } else {
         note = ` to [${nx},${ny}]${tileName} — already visited`;
+      }
+      if (navExit && navExit.kind === "open" && typeof navExit.runLength === "number" && navExit.runLength > 0) {
+        note += ` (sightline ${navExit.runLength}->${navExit.endsAt})`;
+      }
+      const frontier = frontierByDir.get(dir);
+      if (frontier) {
+        note += ` [FRONTIER: ${frontier.distance} step${frontier.distance === 1 ? "" : "s"} to fog]`;
+      } else if (deadEndSet.has(dir)) {
+        note += " [explored dead-end]";
       }
     }
     push({

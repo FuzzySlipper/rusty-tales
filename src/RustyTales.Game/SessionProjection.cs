@@ -278,11 +278,64 @@ internal static partial class SessionProjection
                     terrainObj["fullHeight"] = terrainMap.FullHeight;
                 }
 
+                if (terrainMap.EdgeMasks is not null)
+                {
+                    terrainObj["edgeMasks"] = new JsonArray(terrainMap.EdgeMasks.Select(r => (JsonNode)r).ToArray());
+                }
+
+                if (terrainMap.DoorMasks is not null)
+                {
+                    terrainObj["doorMasks"] = new JsonArray(terrainMap.DoorMasks.Select(r => (JsonNode)r).ToArray());
+                }
+
                 projection["terrainMap"] = terrainObj;
             }
             else
             {
                 projection["terrainMap"] = null;
+            }
+
+            if (runner.Lighting.EvaluateLocalNav(mapVisibility, lighting) is PlayerLocalNav localNav)
+            {
+                projection["localNav"] = new JsonObject
+                {
+                    ["summary"] = localNav.FormatSummary(),
+                    ["exits"] = new JsonArray(localNav.Exits.Select(e => (JsonNode)new JsonObject
+                    {
+                        ["direction"] = e.Direction,
+                        ["kind"] = e.Kind,
+                        ["passable"] = e.Passable,
+                        ["runLength"] = e.RunLength,
+                        ["endsAt"] = e.EndsAt,
+                        ["nextTile"] = e.NextTile,
+                    }).ToArray()),
+                    ["frontiers"] = new JsonArray(localNav.Frontiers.Select(f => (JsonNode)new JsonObject
+                    {
+                        ["firstStep"] = f.FirstStep,
+                        ["distance"] = f.Distance,
+                        ["x"] = f.FrontierX,
+                        ["y"] = f.FrontierY,
+                        ["count"] = f.FrontierCount,
+                    }).ToArray()),
+                    ["deadEndDirections"] = new JsonArray(localNav.DeadEndDirections.Select(d => (JsonNode)d).ToArray()),
+                    ["landmarks"] = new JsonArray(localNav.Landmarks.Select(l => (JsonNode)new JsonObject
+                    {
+                        ["kind"] = l.Kind,
+                        ["id"] = l.Id,
+                        ["name"] = l.Name,
+                        ["x"] = l.X,
+                        ["y"] = l.Y,
+                        ["dx"] = l.Dx,
+                        ["dy"] = l.Dy,
+                        ["distance"] = l.Distance,
+                        ["bearing"] = l.Bearing,
+                        ["hint"] = l.Hint,
+                    }).ToArray()),
+                };
+            }
+            else
+            {
+                projection["localNav"] = null;
             }
             ClockStatus clockStatus = runner.GetClockStatus(externalHold: session.OverlayOpen || session.InventoryMember is not null);
             projection["clock"] = new JsonObject

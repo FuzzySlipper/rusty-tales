@@ -302,9 +302,25 @@ public sealed class MapFogOfWarTests
         Assert.False(initial.IsVisible(2, 0));
         Assert.False(initial.IsExplored(2, 0));
         Assert.False(initial.IsExplored(3, 0));
-        // Unseen door/rooms are NOT leaked in the FoW-filtered player map.
+        // Unseen door/rooms are NOT leaked in the FoW-filtered player map, edgeMasks, or localNav.
         string initialMap = runner.Lighting.RenderPlayerMap(initial);
         Assert.DoesNotContain("D", initialMap, StringComparison.Ordinal);
+        Assert.Contains("??", initialMap, StringComparison.Ordinal);
+
+        PlayerTerrainMap? initialGrid = runner.Lighting.RenderPlayerGridTerrainMap(initial);
+        Assert.NotNull(initialGrid);
+        Assert.NotNull(initialGrid!.EdgeMasks);
+        Assert.Equal(' ', initialGrid.EdgeMasks![0][2]); // unrevealed cell (2,0) leaks zero edge bits
+        Assert.Null(initialGrid.DoorMasks); // unseen door at (2,0) east is NOT leaked
+
+        PlayerLocalNav? initialNav = runner.Lighting.EvaluateLocalNav(initial);
+        Assert.NotNull(initialNav);
+        LocalNavExit eastInitial = Assert.Single(initialNav!.Exits, e => e.Direction == "east");
+        Assert.Equal("open", eastInitial.Kind);
+        Assert.Equal("fog", eastInitial.EndsAt); // stops at fog without peeking at the unseen door!
+        LocalNavFrontier eastFrontier = Assert.Single(initialNav.Frontiers, f => f.FirstStep == "east");
+        Assert.Equal(2, eastFrontier.Distance);
+        Assert.Equal((2, 0), (eastFrontier.FrontierX, eastFrontier.FrontierY));
 
         // 2. Casting Light expands torch_radius to 4: (2,0) becomes visible, while (3,0) beyond closed door remains unseen!
         runner.Execute("cast 1 light", DeterministicRandom.Shared);

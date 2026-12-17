@@ -229,7 +229,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
         "uiScale", "layoutParts", "modules", "stable", "workbench", "table", "tableChat", "you", "waiting", "pendingTurn", "campaigns",
         "hosting", "cursorMode", "seed", "extensions", "campaignName", "rulesetId", "rulesetTitle", "importPolicy",
         "partySize", "races", "classes", "creation", "creations", "lifepath", "features", "draftScores", "items", "portraits", "party",
-        "fight", "position", "map", "mapFog", "terrainMap", "clock", "floorItems", "pits", "plates", "menu", "ask", "actors", "sky",
+        "fight", "position", "map", "mapFog", "terrainMap", "localNav", "clock", "floorItems", "pits", "plates", "menu", "ask", "actors", "sky",
         "interactions", "objects", "lighting", "recipes", "hud", "campaignActions", "codex", "journal",
         "commands", "elapsedDays", "elapsedSteps", "training", "reclassClasses", "tavern", "vault",
         "strandedHere", "shop", "temple", "inventory", "packs", "ended", "endedText", "log", "picture", "vignette", "music",
@@ -336,7 +336,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
                 Copy("campaignName", "rulesetTitle", "partySize", "party", "draftScores", "races", "classes", "hosting");
                 break;
             case Screen.Play:
-                Copy("position", "ended", "clock", "tactics", "hud", "map", "terrainMap", "menu", "ask", "actors", "objects", "shop", "temple", "tavern", "vault", "training", "campaignActions", "party");
+                Copy("position", "ended", "clock", "tactics", "hud", "map", "terrainMap", "localNav", "menu", "ask", "actors", "objects", "shop", "temple", "tavern", "vault", "training", "campaignActions", "party");
                 if (projection["endedText"] is JsonNode endedTextNode)
                 {
                     summary["endedText"] = endedTextNode.DeepClone();

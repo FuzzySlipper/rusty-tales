@@ -330,6 +330,25 @@ public sealed class PlaytestUxImprovementsTests
         Assert.Equal('@', gridTerrain.Rows[1][0]);
         Assert.Equal('.', gridTerrain.Rows[1][1]); // visible open floor
         Assert.Equal(' ', gridTerrain.Rows[0][0]); // walled-off cell remains unexplored under fog of war
+        Assert.NotNull(gridTerrain.EdgeMasks);
+        Assert.Equal(' ', gridTerrain.EdgeMasks![0][0]); // unrevealed cell leaks zero edge info
+        int partyEdges = Convert.ToInt32(gridTerrain.EdgeMasks[1][0].ToString(), 16);
+        Assert.True((partyEdges & 2) != 0, "east edge from [0,1] should be passable");
+        Assert.True((partyEdges & 4) != 0, "south edge from [0,1] should be passable");
+        Assert.True((partyEdges & 1) == 0, "north wall edge from [0,1] must be blocked");
+
+        // Unrevealed cells in FoW player map render as '??' (distinct from revealed open floor).
+        string fowMap = runner.Lighting.RenderPlayerMap();
+        Assert.Contains("??", fowMap, StringComparison.Ordinal);
+
+        // Unprivileged localNav exposes exact 4-way exits, sightlines, and visible landmarks without fog-cheating.
+        PlayerLocalNav? localNav = runner.Lighting.EvaluateLocalNav();
+        Assert.NotNull(localNav);
+        LocalNavExit northExit = Assert.Single(localNav!.Exits, e => e.Direction == "north");
+        Assert.False(northExit.Passable);
+        Assert.Equal("wall", northExit.Kind);
+        Assert.Contains(localNav.Landmarks, l => l.Id == "patrol" && l.Dx == 1 && l.Dy == 0 && l.Distance == 1);
+        Assert.Contains("Exits:", localNav.FormatSummary(), StringComparison.Ordinal);
 
         List<string> containers = new[] { "ux-rules", "ux-art", "ux-camp" }
             .Select(id => EngineContentTests.Pack(Path.Combine(scratch.Root, id), scratch))
@@ -348,8 +367,12 @@ public sealed class PlaytestUxImprovementsTests
             Assert.Equal(JsonValueKind.Object, root.GetProperty("terrainMap").ValueKind);
             Assert.Equal(4, root.GetProperty("terrainMap").GetProperty("width").GetInt32());
             Assert.Equal(3, root.GetProperty("terrainMap").GetProperty("height").GetInt32());
+            Assert.Equal(JsonValueKind.Array, root.GetProperty("terrainMap").GetProperty("edgeMasks").ValueKind);
+            Assert.Equal(JsonValueKind.Object, root.GetProperty("localNav").ValueKind);
+            Assert.Contains("Exits:", root.GetProperty("localNav").GetProperty("summary").GetString()!, StringComparison.Ordinal);
             Assert.Equal(JsonValueKind.String, root.GetProperty("map").ValueKind);
             Assert.Contains(">>", root.GetProperty("map").GetString()!, StringComparison.Ordinal);
+            Assert.Contains("??", root.GetProperty("map").GetString()!, StringComparison.Ordinal);
         });
     }
 

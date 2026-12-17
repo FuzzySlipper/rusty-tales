@@ -1460,4 +1460,51 @@ test("Porter discrete candidate enumerators mask walls, rank focus-fire targets,
   assert.equal(parsedBad.valid, false);
   assert.equal(parsedBad.choice, "move_east");
   assert.equal(parsedBad.confidence, 0);
+
+  // Wall-edge edgeMasks + localNav masking & frontier annotations (classic grid dungeons)
+  const edgeObs = {
+    screen: "play",
+    position: { x: 1, y: 1, facing: "east" },
+    terrainMap: {
+      width: 3,
+      height: 3,
+      originX: 0,
+      originY: 0,
+      wrap: false,
+      rows: ["...", ".@.", "..."],
+      // [1,1] has only east (2) and west (8) passable (0xa), north & south are thin wall edges!
+      edgeMasks: ["6ce", "2a8", "399"],
+      doorMasks: ["000", "020", "000"],
+      legend: { ".": "Floor", "@": "Party" },
+    },
+    localNav: {
+      summary: "Exits: N=wall | E=door | S=wall | W=open 1->wall [dead-end]\nFrontiers (revealed): east (2 steps to [2,1])",
+      exits: [
+        { direction: "north", kind: "wall", passable: false, runLength: 0, endsAt: "wall" },
+        { direction: "east", kind: "door", passable: true, runLength: 1, endsAt: "door" },
+        { direction: "south", kind: "wall", passable: false, runLength: 0, endsAt: "wall" },
+        { direction: "west", kind: "open", passable: true, runLength: 1, endsAt: "wall" },
+      ],
+      frontiers: [{ firstStep: "east", distance: 2, x: 2, y: 1, count: 1 }],
+      deadEndDirections: ["west"],
+      landmarks: [],
+    },
+  };
+  const edgeCands = buildPorterPlayCandidates(edgeObs, new Set(["1,1"]), new Set(), new Map(), []);
+  const edgeIds = edgeCands.map((c) => c.id);
+  assert.equal(edgeIds.includes("move_north"), false, "thin north wall edge should be masked");
+  assert.equal(edgeIds.includes("move_south"), false, "thin south wall edge should be masked");
+  assert.equal(edgeIds.includes("move_east"), true);
+  assert.match(edgeCands.find((c) => c.id === "move_east")!.description, /DOOR/);
+  assert.match(edgeCands.find((c) => c.id === "move_east")!.description, /FRONTIER: 2 steps to fog/);
+  assert.match(edgeCands.find((c) => c.id === "move_west")!.description, /explored dead-end/);
+
+  // planFogSafePath respects edgeMasks (must route around thin wall edge instead of stepping south directly)
+  const edgePath = planFogSafePath(edgeObs.terrainMap, [], 1, 2);
+  assert.equal(edgePath.ok, false, "unreachable when thin walls isolate [1,2] from [1,1]");
+
+  // formatPinnedLiveState includes localNav.summary directly
+  const pinnedWithNav = formatPinnedLiveState(edgeObs, null, null);
+  assert.match(pinnedWithNav, /Exits: N=wall \| E=door/);
+  assert.match(pinnedWithNav, /Frontiers \(revealed\): east/);
 });
