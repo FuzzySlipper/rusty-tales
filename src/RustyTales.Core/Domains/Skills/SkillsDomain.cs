@@ -966,11 +966,14 @@ public sealed class SkillsDomain : ITalesDomain
                 promosArr.Add((JsonNode?)p);
             }
 
+            string? className = c.Class?.Name;
             members.Add((JsonNode?)new JsonObject
             {
                 ["member"] = i + 1,
                 ["name"] = c.Name,
-                ["class"] = c.Class?.QualifiedId,
+                ["class"] = className,
+                ["class_name"] = className,
+                ["class_id"] = c.Class?.QualifiedId,
                 ["skill_points"] = c.SkillPoints,
                 ["skills"] = skillsArr,
                 ["promotions"] = promosArr,

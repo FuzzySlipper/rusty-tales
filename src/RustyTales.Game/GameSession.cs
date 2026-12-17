@@ -2729,7 +2729,9 @@ internal sealed class GameSession(ModuleLibrary library)
                     or ClockPeriodicFact
                     or VariableFact
                     or RustyTales.Sdk.Scripts.ScriptStateFact
-                    or RustyTales.Sdk.Scripts.ScriptTimerSetFact))
+                    or RustyTales.Sdk.Scripts.ScriptOperationFact
+                    or RustyTales.Sdk.Scripts.ScriptTimerSetFact
+                    or RustyTales.Sdk.Scripts.ScriptTimerFact))
             {
                 continue;
             }

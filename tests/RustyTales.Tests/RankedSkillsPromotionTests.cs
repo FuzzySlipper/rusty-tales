@@ -362,6 +362,14 @@ public sealed class RankedSkillsPromotionTests
         Assert.Equal("champion", roland.Class!.Id);
         Assert.Equal(["mm-rules:knight", "mm-rules:cavalier", "mm-rules:champion"], roland.PromotionHistory);
 
+        // #11830: skills projection slice exposes display class name ("Champion") alongside class_id ("mm-rules:champion").
+        CampaignContext skillsCtx = new(runner, null, []);
+        System.Text.Json.Nodes.JsonNode skillsSlice = rules.Domains.Slices.Single(s => s.Key == "skills").Project(skillsCtx)!;
+        System.Text.Json.Nodes.JsonObject rolandSkills = skillsSlice["members"]![0]!.AsObject();
+        Assert.Equal("Champion", rolandSkills["class"]!.GetValue<string>());
+        Assert.Equal("Champion", rolandSkills["class_name"]!.GetValue<string>());
+        Assert.Equal("mm-rules:champion", rolandSkills["class_id"]!.GetValue<string>());
+
         // Attempting to cross over to the exclusive Dark Path (black_knight) is permanently REFUSED!
         List<PlayFact> promoCross = runner.Execute("promote 1 black_knight", DeterministicRandom.Shared);
         Assert.Contains(promoCross, f => f is RefusedFact);

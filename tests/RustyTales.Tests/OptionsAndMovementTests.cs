@@ -113,7 +113,23 @@ public sealed class OptionsAndMovementTests
             Assert.DoesNotContain(session.Log, line => line.Contains("Pose ["));
             Assert.Equal(logBeforeMove, session.Log.Count);
 
-            // Turn verbose journal ON -> movement pose now appears in Journal.
+            // #11830: Scripted command calling set(...) + op(...) + say(...) shows say(...) and resulting
+            // gameplay facts in quiet Journal, while hiding raw script_operation JSON and script_state lines.
+            using (JsonDocument blessQuiet = JsonDocument.Parse("""{"action":"play","command":"blessing"}"""))
+            {
+                GameCommands.Run(session, engine, blessQuiet.RootElement);
+            }
+
+            Assert.Contains(session.Log, line => line.Contains("Blessing invoked.", StringComparison.Ordinal));
+            Assert.DoesNotContain(session.Log, line => line.Contains("{\"op\":", StringComparison.Ordinal));
+            Assert.DoesNotContain(session.Log, line => line.Contains("blessings is now", StringComparison.Ordinal));
+
+            // Headless CampaignRunner fact stream still includes ScriptOperationFact and ScriptStateFact.
+            var cliFacts = session.Runner!.Execute("blessing", DeterministicRandom.Shared);
+            Assert.Contains(cliFacts, f => f is RustyTales.Sdk.Scripts.ScriptOperationFact);
+            Assert.Contains(cliFacts, f => f is RustyTales.Sdk.Scripts.ScriptStateFact);
+
+            // Turn verbose journal ON -> movement pose, script_operation JSON, and script_state now appear in Journal.
             using (JsonDocument verboseOn = JsonDocument.Parse("""{"action":"verbose-journal","verbose":true}"""))
             {
                 GameCommands.Run(session, engine, verboseOn.RootElement);
@@ -126,6 +142,14 @@ public sealed class OptionsAndMovementTests
             }
 
             Assert.Contains(session.Log, line => line.Contains("Pose ["));
+
+            using (JsonDocument blessVerbose = JsonDocument.Parse("""{"action":"play","command":"blessing"}"""))
+            {
+                GameCommands.Run(session, engine, blessVerbose.RootElement);
+            }
+
+            Assert.Contains(session.Log, line => line.Contains("{\"op\":", StringComparison.Ordinal));
+            Assert.Contains(session.Log, line => line.Contains("blessings is now", StringComparison.Ordinal));
         });
     }
 
@@ -187,6 +211,10 @@ public sealed class OptionsAndMovementTests
                 { "id": "opts-art", "version": ">=0.1.0" }
               ],
               "provenance": "Test fixture.",
+              "scripts": {
+                "files": ["scripts/blessing.ts"],
+                "state": { "blessings": 0, "difficulty_scale": 1.0 }
+              },
               "options": [
                 {
                   "id": "music_style",
@@ -201,6 +229,20 @@ public sealed class OptionsAndMovementTests
                 }
               ]
             }
+            """);
+        scratch.Write("opts-camp/scripts/blessing.ts", """
+            command("blessing", (_words, state) => {
+              set("blessings", state.blessings + 1);
+              op({ op: "set_variable", variable: "opts-camp:hardcore_mode", value: true });
+              say("Blessing invoked.");
+            });
+            """);
+        scratch.Write("opts-camp/scripts/out/blessing.js", """
+            command("blessing", function (_words, state) {
+              set("blessings", state.blessings + 1);
+              op({ op: "set_variable", variable: "opts-camp:hardcore_mode", value: true });
+              say("Blessing invoked.");
+            });
             """);
 
         scratch.Write("opts-camp/world.json", """
