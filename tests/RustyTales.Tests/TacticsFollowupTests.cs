@@ -616,6 +616,10 @@ public sealed class TacticsFollowupTests
                 JsonElement tactics = doc.RootElement.GetProperty("tactics");
                 Assert.Equal(JsonValueKind.Object, tactics.ValueKind);
                 Assert.True(tactics.GetProperty("bodies").GetArrayLength() >= 2);
+                JsonElement nonParty = tactics.GetProperty("bodies").EnumerateArray().First(b => !b.GetProperty("party").GetBoolean());
+                Assert.True(nonParty.GetProperty("inSight").GetBoolean());
+                Assert.True(nonParty.GetProperty("distance").GetDouble() > 0);
+                Assert.False(string.IsNullOrWhiteSpace(nonParty.GetProperty("bearing").GetString()));
             }
 
             DebugCommandResult customObs = debug.Observe("custom_slice");

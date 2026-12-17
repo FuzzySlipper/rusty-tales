@@ -350,6 +350,15 @@ public sealed class TalesDebugModule : IDebugCommandModule
                     summary["floorItems"] = floorItems.DeepClone();
                 }
 
+                if (projection["world_interaction"] is JsonObject worldInteraction
+                    && (worldInteraction["focused"] is not null
+                        || (worldInteraction["candidates"] is JsonArray wiCandidates && wiCandidates.Count > 0)))
+                {
+                    summary["world_interaction"] = worldInteraction.DeepClone();
+                }
+
+                FilterVisibleTacticsSummary(summary);
+
                 if (BuildVisibleSystemicSummary(projection) is JsonObject systemicSummary)
                 {
                     summary["systemic"] = systemicSummary;
@@ -395,6 +404,96 @@ public sealed class TalesDebugModule : IDebugCommandModule
         }
 
         return summary;
+    }
+
+    private static void FilterVisibleTacticsSummary(JsonObject summary)
+    {
+        if (summary["tactics"] is not JsonObject tactics)
+        {
+            return;
+        }
+
+        HashSet<string> visibleIds = new(StringComparer.Ordinal);
+        bool hasSightMetadata = false;
+        if (tactics["bodies"] is JsonArray rawBodies)
+        {
+            JsonArray visibleBodies = [];
+            foreach (JsonNode? node in rawBodies)
+            {
+                if (node is not JsonObject body)
+                {
+                    continue;
+                }
+
+                bool isParty = body["party"]?.GetValue<bool>() == true;
+                bool? inSight = body["inSight"]?.GetValue<bool>();
+                if (inSight.HasValue)
+                {
+                    hasSightMetadata = true;
+                }
+
+                if (isParty || inSight != false)
+                {
+                    visibleBodies.Add(body.DeepClone());
+                    if (body["id"]?.GetValue<string>() is string id)
+                    {
+                        visibleIds.Add(id);
+                    }
+                }
+            }
+
+            tactics["bodies"] = visibleBodies;
+        }
+
+        if (tactics["projectiles"] is JsonArray rawProjectiles)
+        {
+            JsonArray visibleProjectiles = [];
+            foreach (JsonNode? node in rawProjectiles)
+            {
+                if (node is not JsonObject proj)
+                {
+                    continue;
+                }
+
+                bool inSight = proj["inSight"]?.GetValue<bool>() != false;
+                bool incoming = proj["incoming"]?.GetValue<bool>() == true;
+                if (inSight || incoming)
+                {
+                    visibleProjectiles.Add(proj.DeepClone());
+                }
+            }
+
+            if (visibleProjectiles.Count > 0)
+            {
+                tactics["projectiles"] = visibleProjectiles;
+            }
+            else
+            {
+                tactics.Remove("projectiles");
+            }
+        }
+
+        if (hasSightMetadata && summary["actors"] is JsonArray rawActors)
+        {
+            JsonArray visibleActors = [];
+            foreach (JsonNode? node in rawActors)
+            {
+                if (node is not JsonObject actor)
+                {
+                    continue;
+                }
+
+                bool isTactical = actor["tactical"]?.GetValue<bool>() == true;
+                bool isRadar = actor["radar"]?.GetValue<bool>() == true;
+                string? id = actor["id"]?.GetValue<string>();
+                if (!isTactical || isRadar || (id is not null && visibleIds.Contains(id)))
+                {
+                    visibleActors.Add(actor.DeepClone());
+                }
+            }
+
+            summary["actors"] = visibleActors;
+        }
     }
 
     private JsonObject? BuildVisibleSystemicSummary(JsonObject projection)

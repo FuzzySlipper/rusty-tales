@@ -1508,3 +1508,134 @@ test("Porter discrete candidate enumerators mask walls, rank focus-fire targets,
   assert.match(pinnedWithNav, /Exits: N=wall \| E=door/);
   assert.match(pinnedWithNav, /Frontiers \(revealed\): east/);
 });
+
+test("buildPorterPlayCandidates and formatPinnedLiveState support real-time Superhot tactics with LOS filtering", () => {
+  const doomObs = {
+    screen: "play",
+    position: { area: "doom-e1m1:hangar", name: "E1M1: Hangar", x: 57, y: 49, facing: "north", continuous: true },
+    clock: { mode: "real_time", superhot: true, paused: false },
+    localNav: {
+      summary: "Exits: N=open 5->fog | E=open 5->fog | S=wall | W=wall\nFrontiers (revealed): north (6 steps to [57,43])",
+      exits: [
+        { direction: "north", kind: "open", passable: true, runLength: 5, endsAt: "fog" },
+        { direction: "east", kind: "open", passable: true, runLength: 5, endsAt: "fog" },
+        { direction: "south", kind: "wall", passable: false, runLength: 0, endsAt: "wall" },
+        { direction: "west", kind: "wall", passable: false, runLength: 0, endsAt: "wall" },
+      ],
+      frontiers: [{ firstStep: "north", distance: 6, x: 57, y: 43, count: 1 }],
+      deadEndDirections: [],
+      landmarks: [],
+    },
+    tactics: {
+      area: "doom-e1m1:hangar",
+      bodies: [
+        { id: "party", name: "Marine", party: true, x: 57, y: 49, pos: [57, 49, 4], yaw: 0 },
+        {
+          id: "imp_1",
+          name: "Imp #1",
+          party: false,
+          hostile: true,
+          faction: "demons",
+          inSight: true,
+          distance: 8.5,
+          bearing: "ahead",
+          vital: 60,
+          vitalMax: 60,
+          pos: [57, 40.5, 4],
+          actors: [{ id: "imp_1", action: { id: "imp_fireball", phase: "windup" } }],
+        },
+        {
+          id: "barrel_1",
+          name: "Hazard Drum #1",
+          party: false,
+          hostile: false,
+          faction: "hazards",
+          inSight: true,
+          distance: 9.0,
+          bearing: "ahead",
+          pos: [59, 40.5, 4],
+        },
+        {
+          id: "off_axis_breacher",
+          name: "Former Breacher #4",
+          party: false,
+          hostile: true,
+          faction: "demons",
+          inSight: true,
+          distance: 18.0,
+          bearing: "left",
+          yawDelta: -82.4,
+          pos: [39, 49, 4],
+        },
+        {
+          id: "hidden_breacher",
+          name: "Hidden Breacher",
+          party: false,
+          hostile: true,
+          faction: "demons",
+          inSight: false,
+          distance: 35.0,
+          bearing: "west",
+          pos: [22, 49, 4],
+        },
+      ],
+      actions: [
+        {
+          id: "fire_pistol",
+          name: "Fire Pistol",
+          available: true,
+          ready_actors: ["Marine"],
+          ready_count: 1,
+          range: 24,
+          targets: ["imp_1", "barrel_1"],
+        },
+      ],
+      projectiles: [
+        { id: 1, body: "imp_1", source: "imp_fireball", hostile: true, incoming: true, inSight: true, distance: 5.2 },
+      ],
+    },
+    world_interaction: {
+      focused: { id: "door_north", name: "Blast Door", distance: 2.1, verbs: ["open"] },
+      candidates: [{ id: "door_north", name: "Blast Door", distance: 2.1, verbs: ["open"] }],
+    },
+    actors: [
+      { id: "imp_1", name: "Imp #1", tactical: true, hostile: true, distance: 8 },
+      { id: "hidden_breacher", name: "Hidden Breacher", tactical: true, hostile: true, distance: 35 },
+    ],
+  };
+
+  const cands = buildPorterPlayCandidates(doomObs, new Set(["57,49"]), new Set(), new Map(), []);
+  const ids = cands.map((c) => c.id);
+  assert.equal(ids.includes("act_fire_pistol_imp_1"), true, "visible hostile should produce targeted fire candidate");
+  assert.deepEqual(cands.find((c) => c.id === "act_fire_pistol_imp_1")!.exec, {
+    kind: "play",
+    command: "act fire_pistol Marine at imp_1",
+  });
+  assert.equal(ids.includes("act_fire_pistol_barrel_1"), true, "hazard barrel near visible hostile should be offered");
+  assert.equal(ids.includes("act_fire_pistol_off_axis_breacher"), false, "off-axis enemy not in action.targets must not produce illegal act");
+  assert.equal(ids.includes("aim_off_axis_breacher"), true, "off-axis visible hostile should produce turn aim candidate");
+  assert.deepEqual(cands.find((c) => c.id === "aim_off_axis_breacher")!.exec, {
+    kind: "play",
+    command: "turn -82.4",
+  });
+  assert.equal(ids.includes("act_fire_pistol_hidden_breacher"), false, "out-of-sight body must never be targetable");
+  const maskedCands = buildPorterPlayCandidates(
+    doomObs,
+    new Set(["57,49"]),
+    new Set(),
+    new Map(),
+    [],
+    new Set(["act fire_pistol marine at imp_1"]),
+  );
+  assert.equal(maskedCands.some((c) => c.id === "act_fire_pistol_imp_1"), false, "refused command should be masked at current pose");
+  assert.equal(ids.includes("dodge_left"), true, "incoming projectile should offer dodge");
+  assert.equal(ids.includes("wi_open_door_north"), true, "reachable world_interaction candidate should be offered");
+
+  const pinned = formatPinnedLiveState(doomObs, null, null)!;
+  assert.match(pinned, /Clock: real_time \| superhot=on/);
+  assert.match(pinned, /Visible Tactical Bodies:.*Imp #1\(imp_1, HOSTILE ahead d=8\.5u hp=60\/60 \[imp_fireball:windup\]\)/);
+  assert.doesNotMatch(pinned, /Hidden Breacher/);
+  assert.match(pinned, /Projectiles: imp_fireball\(from=imp_1 d=5\.2u INCOMING!\)/);
+  assert.match(pinned, /Ready Tactical Actions: Fire Pistol\(fire_pistol range=24u\)/);
+  assert.match(pinned, /World Interactions: Blast Door\(door_north d=2\.1u; open\)/);
+});

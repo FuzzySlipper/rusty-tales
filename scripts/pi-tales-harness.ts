@@ -639,7 +639,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
     const sections =
       lastScreen === "combat"
         ? "position,journal,hud,fight"
-        : "position,journal,terrainMap,localNav,map,actors,objects,menu,ask,shop,tavern,temple,vault,training,fight";
+        : "position,journal,clock,tactics,world_interaction,terrainMap,localNav,map,actors,objects,menu,ask,shop,tavern,temple,vault,training,fight";
     const res = bridge.observe(sections);
     if (!res.ok || !res.observation) return null;
     lastObsForPin = res.observation;
@@ -1869,6 +1869,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
           };
 
           const stopOnSet = new Set<string>(stopOnList);
+          const refusedPlayCmdsByPose = new Map<string, Set<string>>();
           let porterResult: DelegateResult | null = null;
           let curObs: any = beforeObs;
           let lastHazardDamage = false;
@@ -1889,9 +1890,21 @@ export default function talesHarness(pi: ExtensionAPI): void {
               curObs =
                 refreshPinnedLiveState() ??
                 bridge.observe(
-                  "position,journal,terrainMap,localNav,map,actors,objects,menu,ask,shop,tavern,temple,vault,training,fight",
+                  "position,journal,clock,tactics,world_interaction,terrainMap,localNav,map,actors,objects,menu,ask,shop,tavern,temple,vault,training,fight",
                 ).observation ??
                 curObs;
+              if (iter === 0 && curObs?.clock?.mode === "real_time" && curObs?.clock?.superhot === false) {
+                const shRes = bridge.play("superhot on");
+                if (shRes.ok) {
+                  console.error("[porter] auto-enabled Superhot active-time for real_time tactical area");
+                  curObs =
+                    refreshPinnedLiveState() ??
+                    bridge.observe(
+                      "position,journal,clock,tactics,world_interaction,terrainMap,localNav,map,actors,objects,menu,ask,shop,tavern,temple,vault,training,fight",
+                    ).observation ??
+                    curObs;
+                }
+              }
               const pos = curObs?.position ?? curObs?.journal?.location ?? null;
               const tileKey =
                 pos && typeof pos.x === "number" && typeof pos.y === "number" ? `${pos.x},${pos.y}` : "?,?";
@@ -1978,9 +1991,17 @@ export default function talesHarness(pi: ExtensionAPI): void {
               const excludedCombatIds = isCombat
                 ? new Set<string>([...usedBuffIds, ...(refusedCombatTurnIds.get(combatTurnKey) ?? [])])
                 : undefined;
+              const poseKey = `${tileKey}:${Math.round(Number(pos?.yaw ?? 0))}`;
               const candidates: PorterCandidate[] = isCombat
                 ? buildPorterCombatCandidates(curObs, excludedCombatIds)
-                : buildPorterPlayCandidates(curObs, visitedTiles, searchedTiles, blockedDirsByTile, stopOnList);
+                : buildPorterPlayCandidates(
+                    curObs,
+                    visitedTiles,
+                    searchedTiles,
+                    blockedDirsByTile,
+                    stopOnList,
+                    refusedPlayCmdsByPose.get(poseKey),
+                  );
 
               if (candidates.length === 0) {
                 porterResult = makePorterResult(
@@ -1998,9 +2019,15 @@ export default function talesHarness(pi: ExtensionAPI): void {
               if (candidates.length > 1) {
                 const crit: Record<string, string> = {};
                 for (const c of candidates) crit[c.id] = c.description;
+                const hasVisibleTacticalHostile =
+                  !isCombat &&
+                  Array.isArray(curObs?.tactics?.bodies) &&
+                  curObs.tactics.bodies.some((b: any) => b && !b.party && !b.defeated && b.hostile && b.inSight !== false);
                 const actInstructions = isCombat
                   ? "Choose the best legal combat action right now to win efficiently and keep party safe."
-                  : "Choose the best legal exploration/tactical action right now to advance the Active Goal (prefer UNEXPLORED FOG or unvisited tiles over backtracking).";
+                  : hasVisibleTacticalHostile
+                    ? "Choose the best legal tactical action right now: attack/shoot visible hostiles, dodge incoming projectiles/windups, interact with doors/pickups, or advance toward unexplored frontiers."
+                    : "Choose the best legal exploration/tactical action right now to advance the Active Goal (prefer UNEXPLORED FOG or unvisited tiles over backtracking).";
                 const actDec = await callPorterDecide(
                   stateText,
                   isCombat ? "combat_action" : "play_action",
@@ -2047,15 +2074,27 @@ export default function talesHarness(pi: ExtensionAPI): void {
                   lastHazardDamage = Boolean(parsed.hazardDamage);
                   if (parsed.area !== null) lastArea = parsed.area;
                   if (parsed.screen !== "other") lastScreen = parsed.screen;
-                  resultLine = res.output.trim().split("\n")[0]?.slice(0, 140) || "";
+                  const linesOut = res.output
+                    .trim()
+                    .split("\n")
+                    .map((s: string) => s.trim())
+                    .filter(Boolean);
+                  const cantLine = linesOut.find((s: string) => /^can'?t[:\s]|^refused[:\s]/i.test(s));
+                  resultLine = (cantLine || linesOut[0] || "").slice(0, 160);
                 }
                 console.error(
-                  `[porter] step=${stepsTaken + 1} play("${cmd}") p=${chosenConf.toFixed(2)} ${chosenMs}ms -> ${accepted ? "ok" : "REFUSED"} ${resultLine.slice(0, 80)}`,
+                  `[porter] step=${stepsTaken + 1} play("${cmd}") p=${chosenConf.toFixed(2)} ${chosenMs}ms -> ${accepted ? "ok" : "REFUSED"} ${resultLine.slice(0, 100)}`,
                 );
                 if (cmd === "search") searchedTiles.add(tileKey);
                 if (!accepted) {
                   consecutiveRefusals += 1;
                   const bumpSource = res.ok ? res.output : (res.error || res.output);
+                  let rset = refusedPlayCmdsByPose.get(poseKey);
+                  if (!rset) {
+                    rset = new Set<string>();
+                    refusedPlayCmdsByPose.set(poseKey, rset);
+                  }
+                  rset.add(cmd.trim().toLowerCase());
                   if (["north", "south", "east", "west"].includes(cmd) && isWallBumpText(bumpSource, cmd)) {
                     let bset = blockedDirsByTile.get(tileKey);
                     if (!bset) {

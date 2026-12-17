@@ -20,13 +20,22 @@ internal sealed partial class TacticalWorld
 {
     public bool IsContinuous => ContinuousAreaConfig.IsContinuous(Area);
 
-    internal SpatialVec3 WorldPosOf(TacticalBody body) =>
-        body.HasWorldPose
+    internal SpatialVec3 WorldPosOf(TacticalBody body)
+    {
+        if (PlacementOf(body).Party && ContinuousWorldDomain.ActivePose(Campaign) is WorldPose cp)
+        {
+            return new SpatialVec3(cp.Point.X, cp.Point.Y, cp.Point.Z);
+        }
+
+        return body.HasWorldPose
             ? new SpatialVec3(body.WorldX!.Value, body.WorldY!.Value, body.WorldZ!.Value)
             : new SpatialVec3(body.X + 0.5, body.Y + 0.5, 0.0);
+    }
 
     internal double YawOf(TacticalBody body) =>
-        body.Yaw ?? ((int)body.Facing * 90.0);
+        PlacementOf(body).Party && ContinuousWorldDomain.ActivePose(Campaign) is WorldPose cp
+            ? cp.Yaw
+            : (body.Yaw ?? ((int)body.Facing * 90.0));
 
     internal double PitchOf(TacticalBody body) =>
         PlacementOf(body).Party

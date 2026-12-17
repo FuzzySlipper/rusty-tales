@@ -742,38 +742,96 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
       lines.push(`Map:\n${obs.map.trim()}`);
     }
 
+    if (obs.clock && obs.clock.mode === "real_time") {
+      lines.push(
+        `Clock: real_time | superhot=${obs.clock.superhot ? "on" : "off"}${obs.clock.paused ? " (paused)" : ""}`,
+      );
+    }
+
     if (typeof obs.localNav?.summary === "string" && obs.localNav.summary.trim()) {
       lines.push(obs.localNav.summary.trim());
     }
 
-    const actors = Array.isArray(obs.actors) ? obs.actors : [];
-    if (actors.length > 0) {
+    const rawTacticsBodies: any[] = Array.isArray(obs.tactics?.bodies) ? obs.tactics.bodies : [];
+    const hasSightMeta = rawTacticsBodies.some((b: any) => b && typeof b.inSight === "boolean");
+    const visibleTacticsBodies = rawTacticsBodies.filter(
+      (b: any) => b && !b.party && !b.defeated && b.inSight !== false,
+    );
+    const visibleTacticsIds = new Set<string>(
+      visibleTacticsBodies.map((b: any) => String(b.id ?? "")).filter(Boolean),
+    );
+
+    const actors = (Array.isArray(obs.actors) ? obs.actors : []).filter((a: any) => {
+      if (!a) return false;
+      if (hasSightMeta && a.tactical && !a.radar && a.id && !visibleTacticsIds.has(String(a.id))) {
+        return false;
+      }
+      return true;
+    });
+    if (visibleTacticsBodies.length > 0 && pos) {
+      const px = typeof pos.x === "number" ? pos.x : 0;
+      const py = typeof pos.y === "number" ? pos.y : 0;
+      const nearby = visibleTacticsBodies
+        .map((b: any) => {
+          const bx = Array.isArray(b.pos) && typeof b.pos[0] === "number" ? b.pos[0] : Number(b.x ?? 0);
+          const by = Array.isArray(b.pos) && typeof b.pos[1] === "number" ? b.pos[1] : Number(b.y ?? 0);
+          const dist = typeof b.distance === "number" ? b.distance : Math.hypot(bx - px, by - py);
+          return { b, bx, by, dist };
+        })
+        .sort((a: any, c: any) => {
+          if (Boolean(a.b.hostile) !== Boolean(c.b.hostile)) return a.b.hostile ? -1 : 1;
+          return a.dist - c.dist;
+        });
+      const shown = nearby.slice(0, 10).map(({ b, dist }: any) => {
+        const tag = b.hostile ? "HOSTILE" : (b.faction || b.disposition || "neutral");
+        const bear = b.bearing ? ` ${b.bearing}` : "";
+        const hp = typeof b.vital === "number" && typeof b.vitalMax === "number" ? ` hp=${b.vital}/${b.vitalMax}` : "";
+        const windup = Array.isArray(b.actors)
+          ? b.actors.find((ac: any) => ac?.action?.id)?.action
+          : null;
+        const actTag = windup ? ` [${windup.id}:${windup.phase}]` : "";
+        return `${b.name}(${b.id}, ${tag}${bear} d=${dist.toFixed(1)}u${hp}${actTag})`;
+      });
+      const more = nearby.length > 10 ? ` (+${nearby.length - 10} more)` : "";
+      lines.push(`Visible Tactical Bodies: ${shown.join(" | ")}${more}`);
+    } else if (actors.length > 0) {
       const parts = actors.map(
         (a: any) =>
           `${a.name}(${a.id} [${a.x},${a.y}] d=${a.distance}${a.adjacent ? " adj" : ""}${a.hostile ? " hostile" : a.talkable ? " talk" : ""})`,
       );
       lines.push(`Actors: ${parts.join(" | ")}`);
-    } else if (Array.isArray(obs.tactics?.bodies) && obs.tactics.bodies.length > 0 && pos) {
-      const px = typeof pos.x === "number" ? pos.x : 0;
-      const py = typeof pos.y === "number" ? pos.y : 0;
-      const nearby = obs.tactics.bodies
-        .filter((b: any) => b && !b.party && !b.defeated)
-        .map((b: any) => {
-          const bx = Array.isArray(b.pos) && typeof b.pos[0] === "number" ? b.pos[0] : Number(b.x ?? 0);
-          const by = Array.isArray(b.pos) && typeof b.pos[1] === "number" ? b.pos[1] : Number(b.y ?? 0);
-          const dist = Math.hypot(bx - px, by - py);
-          return { b, bx, by, dist };
-        })
-        .sort((a: any, c: any) => a.dist - c.dist);
-      if (nearby.length > 0) {
-        const shown = nearby.slice(0, 12).map(({ b, bx, by, dist }: any) => {
-          const fac = b.faction ? ` ${b.faction}` : "";
-          const fly = b.flying ? " flying" : "";
-          return `${b.name}(${b.id},${fac}${fly} [${Math.round(bx)},${Math.round(by)}] d=${dist.toFixed(0)}u)`;
-        });
-        const more = nearby.length > 12 ? ` (+${nearby.length - 12} more)` : "";
-        lines.push(`Nearby Bodies: ${shown.join(" | ")}${more} — run 'targets' for doors/NPCs in reach`);
-      }
+    }
+
+    const projectiles: any[] = (Array.isArray(obs.tactics?.projectiles) ? obs.tactics.projectiles : []).filter(
+      (p: any) => p && (p.inSight !== false || p.incoming === true),
+    );
+    if (projectiles.length > 0) {
+      const pParts = projectiles.slice(0, 6).map(
+        (p: any) =>
+          `${p.source}(from=${p.body || "trap"} d=${typeof p.distance === "number" ? p.distance.toFixed(1) : "?"}u${p.incoming ? " INCOMING!" : ""})`,
+      );
+      lines.push(`Projectiles: ${pParts.join(" | ")}`);
+    }
+
+    const tacActions: any[] = Array.isArray(obs.tactics?.actions) ? obs.tactics.actions : [];
+    const readyTacActions = tacActions.filter((a: any) => a?.available && (a.ready_count ?? 1) > 0);
+    if (readyTacActions.length > 0) {
+      const aParts = readyTacActions.map(
+        (a: any) => `${a.name}(${a.id}${typeof a.range === "number" ? ` range=${a.range}u` : ""})`,
+      );
+      lines.push(`Ready Tactical Actions: ${aParts.join(" | ")}`);
+    }
+
+    const wiCandidates: any[] = Array.isArray(obs.world_interaction?.candidates)
+      ? obs.world_interaction.candidates
+      : [];
+    if (wiCandidates.length > 0) {
+      const wiParts = wiCandidates.slice(0, 6).map((c: any) => {
+        const verbs = Array.isArray(c.verbs) ? c.verbs.join("/") : (c.verb || "use");
+        const dStr = typeof c.distance === "number" ? ` d=${c.distance.toFixed(1)}u` : "";
+        return `${c.name || c.id}(${c.id}${dStr}; ${verbs})`;
+      });
+      lines.push(`World Interactions: ${wiParts.join(" | ")}`);
     }
 
     const objects = Array.isArray(obs.objects) ? obs.objects : [];
@@ -3742,6 +3800,7 @@ export function buildPorterPlayCandidates(
   searchedTiles: Set<string>,
   blockedDirsByTile: Map<string, Set<string>>,
   stopOn: string[],
+  refusedCommands?: Set<string>,
 ): PorterCandidate[] {
   const pos = obs?.position ?? obs?.journal?.location ?? null;
   const px = typeof pos?.x === "number" ? pos.x : null;
@@ -3809,9 +3868,137 @@ export function buildPorterPlayCandidates(
   const seen = new Set<string>();
   const push = (c: PorterCandidate) => {
     if (seen.has(c.id) || out.length >= 12) return;
+    if (refusedCommands && c.exec.kind === "play" && refusedCommands.has(c.exec.command.trim().toLowerCase())) {
+      return;
+    }
     seen.add(c.id);
     out.push(c);
   };
+
+  // 0) Real-time / Superhot tactical combat & world-interaction candidates (when in a tactics area)
+  const tacticsBodies: any[] = Array.isArray(obs?.tactics?.bodies) ? obs.tactics.bodies : [];
+  const visibleTacBodies = tacticsBodies
+    .filter((b: any) => b && !b.party && !b.defeated && b.inSight !== false)
+    .map((b: any) => {
+      const bx = Array.isArray(b.pos) && typeof b.pos[0] === "number" ? b.pos[0] : Number(b.x ?? 0);
+      const by = Array.isArray(b.pos) && typeof b.pos[1] === "number" ? b.pos[1] : Number(b.y ?? 0);
+      const dist =
+        typeof b.distance === "number"
+          ? b.distance
+          : (px !== null && py !== null ? Math.hypot(bx - px, by - py) : 999);
+      return { b, bx, by, dist };
+    })
+    .sort((a: any, c: any) => a.dist - c.dist);
+  const visibleHostiles = visibleTacBodies.filter(({ b }: any) => Boolean(b.hostile));
+  const incomingProjectiles: any[] = (Array.isArray(obs?.tactics?.projectiles) ? obs.tactics.projectiles : []).filter(
+    (p: any) => p && p.incoming === true,
+  );
+  const readyTacActions: any[] = (Array.isArray(obs?.tactics?.actions) ? obs.tactics.actions : []).filter(
+    (a: any) => a && a.available === true && (a.ready_count ?? 1) > 0 && typeof a.id === "string",
+  );
+
+  const aimedHostileIds = new Set<string>();
+  if (readyTacActions.length > 0 && visibleHostiles.length > 0) {
+    for (const act of readyTacActions.slice(0, 2)) {
+      const maxRange = typeof act.range === "number" && act.range > 0 ? act.range : 28;
+      const firstReady = Array.isArray(act.ready_actors) && typeof act.ready_actors[0] === "string"
+        ? act.ready_actors[0].trim()
+        : "";
+      const actorToken = firstReady && !/\s/.test(firstReady) ? firstReady : "1";
+      const hasExactTargets = Array.isArray(act.targets);
+      const exactTargets = hasExactTargets ? new Set<string>(act.targets.map((x: any) => String(x))) : null;
+      const inRangeHostiles = visibleHostiles.filter(({ b, dist }: any) =>
+        hasExactTargets ? exactTargets!.has(String(b.id)) : dist <= maxRange + 0.5,
+      );
+      for (const { b, dist } of inRangeHostiles.slice(0, 3)) {
+        aimedHostileIds.add(String(b.id));
+        const hpStr = typeof b.vital === "number" && typeof b.vitalMax === "number" ? `, HP ${b.vital}/${b.vitalMax}` : "";
+        const bearStr = b.bearing ? `, ${b.bearing}` : "";
+        const windup = Array.isArray(b.actors) ? b.actors.find((ac: any) => ac?.action?.id)?.action : null;
+        const windStr = windup ? ` [winding up ${windup.id}]` : "";
+        const cid = `act_${String(act.id).replace(/[^a-z0-9_]+/gi, "_")}_${String(b.id).replace(/[^a-z0-9_]+/gi, "_")}`.slice(0, 44);
+        push({
+          id: cid,
+          description: `Fire/use ${act.name || act.id} at lined-up HOSTILE ${b.name || b.id} (${b.id}${bearStr}, d=${dist.toFixed(1)}u${hpStr})${windStr}.`,
+          exec: { kind: "play", command: `act ${act.id} ${actorToken} at ${b.id}` },
+        });
+      }
+      // Also offer explosive hazard bodies (e.g. barrels) when lined up AND a visible hostile stands within splash distance (~4.5u).
+      const hazardsNearHostiles = visibleTacBodies.filter(({ b, bx, by, dist }: any) => {
+        if (b.hostile || b.faction !== "hazards") return false;
+        if (hasExactTargets ? !exactTargets!.has(String(b.id)) : dist > maxRange + 0.5) return false;
+        return visibleHostiles.some((h: any) => Math.hypot(h.bx - bx, h.by - by) <= 4.5);
+      });
+      for (const { b, dist } of hazardsNearHostiles.slice(0, 1)) {
+        const cid = `act_${String(act.id).replace(/[^a-z0-9_]+/gi, "_")}_${String(b.id).replace(/[^a-z0-9_]+/gi, "_")}`.slice(0, 44);
+        push({
+          id: cid,
+          description: `Shoot lined-up hazard ${b.name || b.id} (${b.id}, d=${dist.toFixed(1)}u) near hostile enemies for blast damage.`,
+          exec: { kind: "play", command: `act ${act.id} ${actorToken} at ${b.id}` },
+        });
+      }
+    }
+
+    // For visible hostiles within weapon range that are NOT yet lined up in crosshair (continuous 3D),
+    // offer an exact zero-time `turn <yawDelta>` aim candidate so the next beat can fire cleanly.
+    const bestRange = Math.max(...readyTacActions.map((a: any) => (typeof a.range === "number" && a.range > 0 ? a.range : 28)));
+    if (obs?.position?.continuous) {
+      const offAxisHostiles = visibleHostiles.filter(
+        ({ b, dist }: any) =>
+          !aimedHostileIds.has(String(b.id)) &&
+          dist <= bestRange + 0.5 &&
+          typeof b.yawDelta === "number" &&
+          Math.abs(b.yawDelta) >= 2.0,
+      );
+      for (const { b, dist } of offAxisHostiles.slice(0, 2)) {
+        const deg = Number(b.yawDelta).toFixed(1);
+        const cid = `aim_${String(b.id).replace(/[^a-z0-9_]+/gi, "_")}`.slice(0, 36);
+        push({
+          id: cid,
+          description: `Turn ${deg}° to aim crosshair at visible HOSTILE ${b.name || b.id} (${b.id}, ${b.bearing || "off-axis"}, d=${dist.toFixed(1)}u) so ${readyTacActions[0].name || readyTacActions[0].id} can shoot next.`,
+          exec: { kind: "play", command: `turn ${deg}` },
+        });
+      }
+    }
+  }
+
+  const enemyWindingUp = visibleHostiles.some(
+    ({ b }: any) => Array.isArray(b.actors) && b.actors.some((ac: any) => ac?.action?.phase === "windup"),
+  );
+  const closeHostile = visibleHostiles.some(({ dist }: any) => dist <= 4.5);
+  if (incomingProjectiles.length > 0 || enemyWindingUp || closeHostile) {
+    const threatReason = incomingProjectiles.length > 0
+      ? `incoming projectile (${incomingProjectiles[0].source} d=${incomingProjectiles[0].distance}u)`
+      : enemyWindingUp
+        ? "enemy attack windup"
+        : `close hostile (${visibleHostiles[0].b.name} d=${visibleHostiles[0].dist.toFixed(1)}u)`;
+    for (const ddir of ["left", "right", "back"] as const) {
+      push({
+        id: `dodge_${ddir}`,
+        description: `Dodge ${ddir} to evade ${threatReason}.`,
+        exec: { kind: "play", command: `dodge ${ddir}` },
+      });
+    }
+  }
+
+  // Continuous world_interaction candidates (doors, switches, pickups, corpses)
+  const wiCandidates: any[] = Array.isArray(obs?.world_interaction?.candidates)
+    ? obs.world_interaction.candidates
+    : [];
+  for (const c of wiCandidates.slice(0, 3)) {
+    if (!c?.id) continue;
+    const verbs: string[] = Array.isArray(c.verbs)
+      ? c.verbs.map((v: any) => String(v).toLowerCase()).filter((v: string) => v && v !== "look")
+      : (typeof c.verb === "string" && c.verb.toLowerCase() !== "look" ? [c.verb.toLowerCase()] : ["use"]);
+    const verb = verbs[0];
+    if (!verb) continue;
+    const cid = `wi_${verb}_${String(c.id).replace(/[^a-z0-9_]+/gi, "_")}`.slice(0, 40);
+    push({
+      id: cid,
+      description: `${verb[0].toUpperCase()}${verb.slice(1)} reachable ${c.name || c.id} (${c.id}${typeof c.distance === "number" ? `, d=${c.distance.toFixed(1)}u` : ""}).`,
+      exec: { kind: "play", command: `${verb} ${c.id}` },
+    });
+  }
 
   // 1) Wall- & edge-masked cardinal movement candidates with visited/fog/frontier/door annotations
   const dirs: Array<{ dir: "north" | "south" | "east" | "west"; dx: number; dy: number; bit: number }> = [

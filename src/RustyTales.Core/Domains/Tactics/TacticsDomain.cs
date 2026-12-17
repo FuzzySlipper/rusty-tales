@@ -711,6 +711,25 @@ public sealed class TacticsDomain : ITalesDomain
         TacticsState tacticsState = StateOf(context.State);
         TacticalWorld? readOnlyWorld = TacticalWorld.OpenReadOnly(context, tacticsState.Now(context.Campaign.Clock));
         ReadinessFact? readiness = readOnlyWorld?.Readiness(null);
+        TacticalBody? partyBody = setup.Party is BodyPlacement partyPlacementForSight
+            && bodies.TryGetValue(partyPlacementForSight.Id, out TacticalBody? pb)
+                ? pb
+                : null;
+        HashSet<string> vitalTrackIds = context.Rules.OfType(DefinitionTypes.Combat)
+            .Select(combat => context.Rules.Reference(combat, "$.track").QualifiedId)
+            .ToHashSet(StringComparer.Ordinal);
+        double partyYawDeg = partyBody is null
+            ? 0.0
+            : (readOnlyWorld is not null ? readOnlyWorld.YawOf(partyBody) : (partyBody.Yaw ?? (int)partyBody.Facing * 90.0));
+        SpatialVec3? partyWorldPos = partyBody is not null && readOnlyWorld is not null && readOnlyWorld.IsContinuous
+            ? readOnlyWorld.WorldPosOf(partyBody)
+            : null;
+        double partyYawRad = partyYawDeg * (Math.PI / 180.0);
+        double partyFwdX = Math.Sin(partyYawRad);
+        double partyFwdY = -Math.Cos(partyYawRad);
+        double partyRightX = Math.Cos(partyYawRad);
+        double partyRightY = Math.Sin(partyYawRad);
+
         JsonArray list = [];
         foreach (TacticalBody body in bodies.Values)
         {
@@ -734,6 +753,43 @@ public sealed class TacticsDomain : ITalesDomain
             {
                 entry["pos"] = new JsonArray(body.WorldX!.Value, body.WorldY!.Value, body.WorldZ!.Value);
                 entry["yaw"] = body.Yaw ?? 0.0;
+            }
+
+            if (!placement.Party && partyBody is not null && readOnlyWorld is not null)
+            {
+                bool inSight = readOnlyWorld.Sees(partyBody, body).Seen;
+                entry["inSight"] = inSight;
+                double dx = partyWorldPos is SpatialVec3 pwp && body.HasWorldPose
+                    ? body.WorldX!.Value - pwp.X
+                    : (partyBody.HasWorldPose && body.HasWorldPose
+                        ? body.WorldX!.Value - partyBody.WorldX!.Value
+                        : body.X - partyBody.X);
+                double dy = partyWorldPos is SpatialVec3 pwp2 && body.HasWorldPose
+                    ? body.WorldY!.Value - pwp2.Y
+                    : (partyBody.HasWorldPose && body.HasWorldPose
+                        ? body.WorldY!.Value - partyBody.WorldY!.Value
+                        : body.Y - partyBody.Y);
+                double dz = partyWorldPos is SpatialVec3 pwp3 && body.HasWorldPose
+                    ? body.WorldZ!.Value - pwp3.Z
+                    : (partyBody.HasWorldPose && body.HasWorldPose
+                        ? body.WorldZ!.Value - partyBody.WorldZ!.Value
+                        : 0.0);
+                double dist = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+                entry["distance"] = Math.Round(dist, 1);
+                entry["bearing"] = RelativeBearing(dx, dy, partyFwdX, partyFwdY, partyRightX, partyRightY);
+                if (dx * dx + dy * dy >= 0.01)
+                {
+                    double targetYaw = Math.Atan2(dx, -dy) * (180.0 / Math.PI);
+                    double deltaYaw = ((targetYaw - partyYawDeg + 540.0) % 360.0) - 180.0;
+                    entry["yawDelta"] = Math.Round(deltaYaw, 1);
+                }
+
+                (decimal curVital, decimal maxVital) = SumBodyVital(body, vitalTrackIds);
+                if (maxVital > 0m)
+                {
+                    entry["vital"] = curVital;
+                    entry["vitalMax"] = maxVital;
+                }
             }
 
             if (placement.Flying)
@@ -821,8 +877,7 @@ public sealed class TacticsDomain : ITalesDomain
 
         SlotLayout layout = SlotLayout.For(context.Definitions, setup.Area, context.Campaign.Campaign);
         JsonArray partyActions = [];
-        if (setup.Party is BodyPlacement partyPlacement
-            && bodies.TryGetValue(partyPlacement.Id, out TacticalBody? partyBody)
+        if (partyBody is not null
             && readOnlyWorld is not null
             && readiness is not null)
         {
@@ -877,6 +932,24 @@ public sealed class TacticsDomain : ITalesDomain
                 if (action.Target is TargetShape shape)
                 {
                     actionJson["target_shape"] = shape.Shape;
+                    if (shape.Range > 0)
+                    {
+                        actionJson["range"] = Math.Round(shape.Range, 2);
+                    }
+
+                    if (readyActors.Count > 0)
+                    {
+                        TacticalWorld.Actor? firstReadyActor = worldPartyActors.FirstOrDefault(a => readyActors.Contains(a.Name));
+                        if (firstReadyActor is not null)
+                        {
+                            List<string> reachableTargets = readOnlyWorld.Reaches(firstReadyActor, shape)
+                                .Where(reach => reach.Seen || !shape.Sight)
+                                .Select(reach => reach.Body.Id)
+                                .Distinct(StringComparer.Ordinal)
+                                .ToList();
+                            actionJson["targets"] = new JsonArray(reachableTargets.Select(id => (JsonNode)id).ToArray());
+                        }
+                    }
                 }
 
                 if (readyActors.Count == 0 && firstReason is not null)
@@ -897,6 +970,83 @@ public sealed class TacticsDomain : ITalesDomain
         if (partyActions.Count > 0)
         {
             result["actions"] = partyActions;
+        }
+
+        List<Projectile> areaProjectiles = tacticsState.Projectiles.Where(p => p.Area == areaId).ToList();
+        if (areaProjectiles.Count > 0)
+        {
+            JsonArray projArray = [];
+            foreach (Projectile proj in areaProjectiles)
+            {
+                double px = proj.Continuous ? proj.PosX : (proj.Next < proj.Path.Count ? proj.Path[proj.Next].X : proj.FromX);
+                double py = proj.Continuous ? proj.PosY : (proj.Next < proj.Path.Count ? proj.Path[proj.Next].Y : proj.FromY);
+                double pz = proj.Continuous ? proj.PosZ : 0.0;
+
+                bool hostileProj = proj.FromEvent;
+                if (proj.Body is string srcBodyId && setup.ResolvePlacement(srcBodyId, tacticsState) is BodyPlacement srcPlacement)
+                {
+                    bool srcProvoked = bodies.TryGetValue(srcBodyId, out TacticalBody? srcBody) && srcBody.Provoked;
+                    hostileProj = !srcPlacement.Party && setup.DispositionRelativeToParty(srcPlacement.Faction, srcProvoked, tacticsState) == "hostile";
+                }
+
+                double dist = 0.0;
+                bool inSight = true;
+                bool incoming = false;
+                if (partyBody is not null)
+                {
+                    double partyX = partyBody.HasWorldPose ? partyBody.WorldX!.Value : partyBody.X;
+                    double partyY = partyBody.HasWorldPose ? partyBody.WorldY!.Value : partyBody.Y;
+                    double partyZ = partyBody.HasWorldPose ? partyBody.WorldZ!.Value : 0.0;
+                    double dx = px - partyX;
+                    double dy = py - partyY;
+                    double dz = pz - partyZ;
+                    dist = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+
+                    if (proj.Continuous && partyBody.HasWorldPose)
+                    {
+                        inSight = context.Runner.World.InSight(
+                            new WorldPoint(areaId, partyX, partyY, partyZ + 1.2),
+                            new WorldPoint(areaId, px, py, pz));
+                        double toPartyX = -dx;
+                        double toPartyY = -dy;
+                        double horizLen = Math.Sqrt(toPartyX * toPartyX + toPartyY * toPartyY);
+                        double headingDot = horizLen > 1e-4 ? (proj.DirX * toPartyX + proj.DirY * toPartyY) / horizLen : 1.0;
+                        incoming = hostileProj && (proj.Aimed == partyBody.Id || (headingDot > 0.5 && dist <= 16.0));
+                    }
+                    else
+                    {
+                        SightLine trace = context.Runner.World.Trace(
+                            new WorldPoint(areaId, partyBody.X, partyBody.Y),
+                            new WorldPoint(areaId, (int)Math.Round(px), (int)Math.Round(py)));
+                        inSight = !trace.Blocked;
+                        incoming = hostileProj && (proj.Aimed == partyBody.Id || proj.Path.Skip(proj.Next).Any(cell => cell.X == partyBody.X && cell.Y == partyBody.Y));
+                    }
+                }
+
+                JsonObject projJson = new()
+                {
+                    ["id"] = proj.Id,
+                    ["source"] = proj.Source,
+                    ["hostile"] = hostileProj,
+                    ["incoming"] = incoming,
+                    ["inSight"] = inSight,
+                    ["distance"] = Math.Round(dist, 1),
+                    ["pos"] = new JsonArray(Math.Round(px, 2), Math.Round(py, 2), Math.Round(pz, 2)),
+                };
+                if (proj.Body is not null)
+                {
+                    projJson["body"] = proj.Body;
+                }
+
+                if (proj.Aimed is not null)
+                {
+                    projJson["aimed"] = proj.Aimed;
+                }
+
+                projArray.Add((JsonNode?)projJson);
+            }
+
+            result["projectiles"] = projArray;
         }
 
         if (tacticsState.Pacing.TurnBased
@@ -920,6 +1070,61 @@ public sealed class TacticsDomain : ITalesDomain
         }
 
         return result;
+    }
+
+    private static string RelativeBearing(double dx, double dy, double fwdX, double fwdY, double rightX, double rightY)
+    {
+        double dist2 = dx * dx + dy * dy;
+        if (dist2 < 0.01)
+        {
+            return "here";
+        }
+
+        double fwd = dx * fwdX + dy * fwdY;
+        double right = dx * rightX + dy * rightY;
+        if (Math.Abs(fwd) >= Math.Abs(right))
+        {
+            return fwd >= 0 ? "ahead" : "behind";
+        }
+
+        return right >= 0 ? "right" : "left";
+    }
+
+    private static (decimal Current, decimal Max) SumBodyVital(TacticalBody body, HashSet<string> vitalTrackIds)
+    {
+        decimal cur = 0m;
+        decimal max = 0m;
+        foreach (BodyMember member in body.Members.Values)
+        {
+            if (member.Defeated)
+            {
+                continue;
+            }
+
+            bool matched = false;
+            foreach (string trackId in vitalTrackIds)
+            {
+                if (member.State.Tracks.TryGetValue(trackId, out TrackValue? tv) && tv.Max is decimal m && m > 0m)
+                {
+                    cur += tv.Current ?? 0m;
+                    max += m;
+                    matched = true;
+                    break;
+                }
+            }
+
+            if (!matched && vitalTrackIds.Count == 0 && member.State.Tracks.Count > 0)
+            {
+                TrackValue first = member.State.Tracks.Values.First();
+                if (first.Max is decimal m && m > 0m)
+                {
+                    cur += first.Current ?? 0m;
+                    max += m;
+                }
+            }
+        }
+
+        return (cur, max);
     }
 
     private static void AppendActorRuntime(JsonObject actorEntry, ActorState actor)
