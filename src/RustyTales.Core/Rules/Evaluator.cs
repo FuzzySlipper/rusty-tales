@@ -82,7 +82,8 @@ public sealed record Scope(
     Func<string, bool>? IsAttached = null,
     Func<string, int, string?, int>? BoardGroupCount = null,
     Func<string, string?, int>? BoardLargestGroup = null,
-    Func<string, string?, string>? ActorBehaviorState = null);
+    Func<string, string?, string>? ActorBehaviorState = null,
+    Func<string, string, Value?>? ScriptState = null);
 
 /// <summary>
 /// Evaluates checked expressions against creatures. Dice need a
@@ -1134,6 +1135,26 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                     "actor_state" => Value.Of(found is { Type: ExprType.Number } n ? n.Number : 0m),
                     "actor_flag" => Value.Of(found is { Type: ExprType.Boolean } b && b.Boolean),
                     _ => Value.Of(found is { Type: ExprType.Text } t ? t.Text : ""),
+                };
+            }
+
+            if (call.Function is "script_state" or "script_number" or "script_flag")
+            {
+                Func<string, string, Value?> lookup = scope.ScriptState
+                    ?? throw new ExpressionException($"{call.Function}() needs a running campaign, but no script state lookup was given.", call.Column);
+                Value? found = lookup(Evaluate(call.Arguments[0]).Text, Evaluate(call.Arguments[1]).Text);
+                return call.Function switch
+                {
+                    "script_number" => Value.Of(found is { Type: ExprType.Number } n ? n.Number : 0m),
+                    "script_flag" => Value.Of(found is { Type: ExprType.Boolean } b && b.Boolean),
+                    _ => Value.Of(found is Value v
+                        ? v.Type switch
+                        {
+                            ExprType.Text => v.Text,
+                            ExprType.Boolean => v.Boolean ? "true" : "false",
+                            _ => v.Number.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        }
+                        : ""),
                 };
             }
 

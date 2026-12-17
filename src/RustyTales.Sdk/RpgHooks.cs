@@ -277,6 +277,118 @@ public static class RpgHooks
             ("distance", ScriptArg.Of(raised.Distance)),
         ]);
 
+    /// <summary>Asked when a player executes a verb on a reachable area object, before declarative verb rules run.</summary>
+    public static HookPoint<AreaObjectVerbQuery, AreaObjectVerbAnswer> AreaObjectVerb { get; } = new(
+        "area.object_verb",
+        "Asked when a player runs a verb (open, use, search, pull, unlock, etc.) on a reachable area object. Return true if the script handled the verb (skipping declarative verb rules/refusal), or false/null/undefined to fall through.",
+        [
+            new("area", ExprType.Text, "Current area qualified ID (module:id).", "area"),
+            new("object", ExprType.Text, "The area object's ID."),
+            new("name", ExprType.Text, "The area object's display name."),
+            new("kind", ExprType.Text, "The object's declared kind (empty string when unset)."),
+            new("tags", ExprType.Text, "Tags declared on the object.", List: true),
+            ScriptField.RecordOf("at", FormationHooks.Point, "Object's current grid cell [x, y]."),
+            new("verb", ExprType.Text, "Canonical lowercase verb (open, use, search, look, pull, ...)."),
+            new("item", ExprType.Text, "Optional item token or ID when the command named an item (use <item> on <obj>), or null.", Nullable: true),
+            new("spell", ExprType.Text, "Optional spell token when the command named a spell (cast <spell> at <obj>), or null.", Nullable: true),
+            ScriptField.ScalarMap("state", "Persisted key-value state entries on this object."),
+        ],
+        query =>
+        [
+            ("area", ScriptArg.Of(query.Area)),
+            ("object", ScriptArg.Of(query.Object)),
+            ("name", ScriptArg.Of(query.Name)),
+            ("kind", ScriptArg.Of(query.Kind)),
+            ("tags", ScriptArg.List(query.Tags)),
+            ("at", FormationHooks.Arg(new BoardPoint(query.X, query.Y))),
+            ("verb", ScriptArg.Of(query.Verb)),
+            ("item", query.Item is not null ? ScriptArg.Of(query.Item) : ScriptArg.Null),
+            ("spell", query.Spell is not null ? ScriptArg.Of(query.Spell) : ScriptArg.Null),
+            ("state", ScriptArg.Map(query.State.Select(kv => new KeyValuePair<string, Value>(kv.Key, Value.Of(kv.Value))))),
+        ],
+        ExprType.Boolean,
+        answer => new AreaObjectVerbAnswer(answer?.Boolean),
+        answerMayBeNull: true);
+
+    /// <summary>Raised when a turn-based combat finishes (win, lose, flee, or draw).</summary>
+    public static EventPoint<CombatEndedRaised> CombatEnded { get; } = new(
+        "combat.ended",
+        "Raised after a turn-based combat resolves (win, lose, flee, or draw), after spoils/XP are tallied and before on_win/on_flee/on_lose follow-up events run.",
+        [
+            new("area", ExprType.Text, "The area where combat occurred (module:id).", "area"),
+            new("encounter", ExprType.Text, "The encounter definition (module:id).", "encounter"),
+            new("outcome", ExprType.Text, "Outcome: \"win\", \"lose\", \"flee\", or \"draw\"."),
+            new("rounds", ExprType.Number, "Number of combat rounds elapsed."),
+            new("monsters", ExprType.Text, "Monster definition IDs (module:id) present on the enemy side.", "monster", List: true),
+            new("defeated_monsters", ExprType.Text, "Monster definition IDs (module:id) defeated during combat.", "monster", List: true),
+        ],
+        raised =>
+        [
+            ("area", ScriptArg.Of(raised.Area)),
+            ("encounter", ScriptArg.Of(raised.Encounter)),
+            ("outcome", ScriptArg.Of(raised.Outcome)),
+            ("rounds", ScriptArg.Of(raised.Rounds)),
+            ("monsters", ScriptArg.List(raised.Monsters)),
+            ("defeated_monsters", ScriptArg.List(raised.DefeatedMonsters)),
+        ]);
+
+    /// <summary>Asked when a party member casts a field spell (after verifying knowledge and paying costs).</summary>
+    public static HookPoint<SpellFieldCastQuery, SpellFieldCastAnswer> SpellFieldCast { get; } = new(
+        "spell.field_cast",
+        "Asked when a character casts a field-castable spell via `cast`, after costs are paid. Return true to handle the spell effect in TypeScript (skipping default field.text/field.operations), or false/null/undefined to run the spell's authored field block.",
+        [
+            new("caster", ExprType.Text, "Name of the party member casting the spell."),
+            new("spell", ExprType.Text, "Spell definition qualified ID (module:id).", "spell"),
+            new("target", ExprType.Text, "Resolved target label (ally name, direction, or empty string)."),
+            new("arg", ExprType.Text, "Raw trailing argument passed to `cast` (empty string when omitted)."),
+            new("area", ExprType.Text, "Current area qualified ID (module:id).", "area"),
+            new("x", ExprType.Number, "Party grid X coordinate."),
+            new("y", ExprType.Number, "Party grid Y coordinate."),
+            new("facing", ExprType.Text, "Party facing (north, east, south, west)."),
+        ],
+        query =>
+        [
+            ("caster", ScriptArg.Of(query.Caster)),
+            ("spell", ScriptArg.Of(query.Spell)),
+            ("target", ScriptArg.Of(query.Target)),
+            ("arg", ScriptArg.Of(query.Arg)),
+            ("area", ScriptArg.Of(query.Area)),
+            ("x", ScriptArg.Of(query.X)),
+            ("y", ScriptArg.Of(query.Y)),
+            ("facing", ScriptArg.Of(query.Facing)),
+        ],
+        ExprType.Boolean,
+        answer => new SpellFieldCastAnswer(answer?.Boolean),
+        answerMayBeNull: true);
+
+    /// <summary>Raised after any field spell cast finishes resolving.</summary>
+    public static EventPoint<SpellCastRaised> SpellCast { get; } = new(
+        "spell.cast",
+        "Raised after a party member finishes casting a field spell (whether resolved by spell.field_cast or authored field operations).",
+        [
+            new("caster", ExprType.Text, "Name of the party member who cast the spell."),
+            new("spell", ExprType.Text, "Spell definition qualified ID (module:id).", "spell"),
+            new("target", ExprType.Text, "Resolved target label (ally name, direction, or empty string)."),
+            new("arg", ExprType.Text, "Raw trailing argument passed to `cast` (empty string when omitted)."),
+            new("area", ExprType.Text, "Current area qualified ID (module:id).", "area"),
+            new("x", ExprType.Number, "Party grid X coordinate."),
+            new("y", ExprType.Number, "Party grid Y coordinate."),
+            new("facing", ExprType.Text, "Party facing (north, east, south, west)."),
+            new("handled_by_script", ExprType.Boolean, "True when a spell.field_cast hook handled the effect."),
+        ],
+        raised =>
+        [
+            ("caster", ScriptArg.Of(raised.Caster)),
+            ("spell", ScriptArg.Of(raised.Spell)),
+            ("target", ScriptArg.Of(raised.Target)),
+            ("arg", ScriptArg.Of(raised.Arg)),
+            ("area", ScriptArg.Of(raised.Area)),
+            ("x", ScriptArg.Of(raised.X)),
+            ("y", ScriptArg.Of(raised.Y)),
+            ("facing", ScriptArg.Of(raised.Facing)),
+            ("handled_by_script", ScriptArg.Of(raised.HandledByScript)),
+        ]);
+
     private static IReadOnlyList<ScriptField> RuleQuery(ScriptField own) =>
     [
         new("behavior", ExprType.Text, "The combat behavior (module:id).", "combat-behavior"),
@@ -373,3 +485,55 @@ public sealed record ActorTurnRaised(
     int PartyX,
     int PartyY,
     int Distance);
+
+/// <summary>Asked when a player invokes a verb on a reachable area object.</summary>
+public sealed record AreaObjectVerbQuery(
+    string Area,
+    string Object,
+    string Name,
+    string Kind,
+    IReadOnlyList<string> Tags,
+    int X,
+    int Y,
+    string Verb,
+    string? Item,
+    string? Spell,
+    IReadOnlyDictionary<string, string> State);
+
+/// <summary>True when a script handled the object verb; false/null falls through to declarative verb rules.</summary>
+public sealed record AreaObjectVerbAnswer(bool? Handled);
+
+/// <summary>Raised when a turn-based combat finishes.</summary>
+public sealed record CombatEndedRaised(
+    string Area,
+    string Encounter,
+    string Outcome,
+    int Rounds,
+    IReadOnlyList<string> Monsters,
+    IReadOnlyList<string> DefeatedMonsters);
+
+/// <summary>Asked when a party member casts a field spell.</summary>
+public sealed record SpellFieldCastQuery(
+    string Caster,
+    string Spell,
+    string Target,
+    string Arg,
+    string Area,
+    int X,
+    int Y,
+    string Facing);
+
+/// <summary>True when a script handled the field spell effect; false/null falls through to authored field ops.</summary>
+public sealed record SpellFieldCastAnswer(bool? Handled);
+
+/// <summary>Raised after any field spell cast finishes resolving.</summary>
+public sealed record SpellCastRaised(
+    string Caster,
+    string Spell,
+    string Target,
+    string Arg,
+    string Area,
+    int X,
+    int Y,
+    string Facing,
+    bool HandledByScript);

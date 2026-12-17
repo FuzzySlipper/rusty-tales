@@ -408,6 +408,7 @@ public static partial class DefinitionTypes
             new("give_count", new IntegerKind(), false, "Number of copies of give to grant (>= 1, defaults to 1)."),
             new("take", new ReferenceKind("item"), false, "Optional item to take from the party (when check is omitted)."),
             new("event", new ReferenceKind("event"), false, "Optional event (or lowered scene) to run (when check is omitted)."),
+            new("script", new BooleanKind(), false, "If true, marks this verb as handled by an area.object_verb script hook so it surfaces in UI/look hints without needing a per-object event."),
             new("on_success", AreaObjectOutcomeFieldKind, false, "Outcome run when check succeeds."),
             new("on_failure", AreaObjectOutcomeFieldKind, false, "Outcome run when check fails."),
         ])), false, "Declarative verb rules for interacting with this object via natural phrases."),

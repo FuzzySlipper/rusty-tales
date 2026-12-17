@@ -304,69 +304,84 @@ public sealed class Spells(CampaignRunner runner)
         facts.Add(new SpellCastFact(member, caster.Name, spell, recordedTargetMember, recordedTargetName, spent));
         runner.PartyStatus.RecordSpellSkillPractice(caster, spell, dice, facts);
 
-        if (field.TryGetProperty("text", out JsonElement textValue) && textValue.GetString() is string text && !string.IsNullOrWhiteSpace(text))
+        string targetLabel = recordedTargetName ?? "";
+        string rawArg = targetToken?.Trim() ?? "";
+        string facingName = Facings.Name(State.Facing);
+        Sdk.SpellFieldCastAnswer? hookAnswer = runner.Context(dice, facts).Ask(
+            Sdk.RpgHooks.SpellFieldCast,
+            new Sdk.SpellFieldCastQuery(caster.Name, spell.QualifiedId, targetLabel, rawArg, State.Area.QualifiedId, State.X, State.Y, facingName));
+        bool handledByScript = hookAnswer?.Handled == true;
+
+        if (!handledByScript)
         {
-            facts.Add(new TextFact(text));
-        }
-
-        if (field.TryGetProperty("operations", out JsonElement operations))
-        {
-            decimal? durationDays = null;
-            if (field.TryGetProperty("duration_days", out _))
+            if (field.TryGetProperty("text", out JsonElement textValue) && textValue.GetString() is string text && !string.IsNullOrWhiteSpace(text))
             {
-                Creature updatedCaster = caster.ToCreature();
-                durationDays = CampaignRunner.Located(spell, "$.field.duration_days", () =>
+                facts.Add(new TextFact(text));
+            }
+
+            if (field.TryGetProperty("operations", out JsonElement operations))
+            {
+                decimal? durationDays = null;
+                if (field.TryGetProperty("duration_days", out _))
                 {
-                    decimal days = evaluator.Evaluate(
-                        Rules.Expression(spell, "$.field.duration_days"),
-                        runner.Operations.Scope(updatedCaster)).Number;
-                    if (days < 0)
+                    Creature updatedCaster = caster.ToCreature();
+                    durationDays = CampaignRunner.Located(spell, "$.field.duration_days", () =>
                     {
-                        throw new ExpressionException("A field spell condition duration must be nonnegative fictional campaign days.", 0);
-                    }
+                        decimal days = evaluator.Evaluate(
+                            Rules.Expression(spell, "$.field.duration_days"),
+                            runner.Operations.Scope(updatedCaster)).Number;
+                        if (days < 0)
+                        {
+                            throw new ExpressionException("A field spell condition duration must be nonnegative fictional campaign days.", 0);
+                        }
 
-                    return days;
-                });
-            }
+                        return days;
+                    });
+                }
 
-            long? durationSteps = null;
-            if (field.TryGetProperty("duration_steps", out _))
-            {
-                Creature updatedCaster = caster.ToCreature();
-                durationSteps = CampaignRunner.Located(spell, "$.field.duration_steps", () =>
+                long? durationSteps = null;
+                if (field.TryGetProperty("duration_steps", out _))
                 {
-                    decimal steps = evaluator.Evaluate(
-                        Rules.Expression(spell, "$.field.duration_steps"),
-                        runner.Operations.Scope(updatedCaster)).Number;
-                    if (steps < 0)
+                    Creature updatedCaster = caster.ToCreature();
+                    durationSteps = CampaignRunner.Located(spell, "$.field.duration_steps", () =>
                     {
-                        throw new ExpressionException("A field spell step duration must be nonnegative.", 0);
-                    }
+                        decimal steps = evaluator.Evaluate(
+                            Rules.Expression(spell, "$.field.duration_steps"),
+                            runner.Operations.Scope(updatedCaster)).Number;
+                        if (steps < 0)
+                        {
+                            throw new ExpressionException("A field spell step duration must be nonnegative.", 0);
+                        }
 
-                    return (long)decimal.Truncate(steps);
-                });
-            }
+                        return (long)decimal.Truncate(steps);
+                    });
+                }
 
-            if (recipients.Count == 0)
-            {
-                runner.Operations.Apply(spell, "$.field.operations", operations, caster, member, dice, facts, durationDays, caster, member, durationSteps, worldTarget: worldTarget);
-            }
-            else
-            {
-                foreach ((Character recipient, int recipientMember) in recipients)
+                if (recipients.Count == 0)
                 {
-                    runner.Operations.Apply(spell, "$.field.operations", operations, recipient, recipientMember, dice, facts, durationDays, caster, member, durationSteps, worldTarget: worldTarget);
+                    runner.Operations.Apply(spell, "$.field.operations", operations, caster, member, dice, facts, durationDays, caster, member, durationSteps, worldTarget: worldTarget);
+                }
+                else
+                {
+                    foreach ((Character recipient, int recipientMember) in recipients)
+                    {
+                        runner.Operations.Apply(spell, "$.field.operations", operations, recipient, recipientMember, dice, facts, durationDays, caster, member, durationSteps, worldTarget: worldTarget);
+                    }
                 }
             }
+
+            runner.ApplyFieldUtilities(field, dice, facts);
+
+            if (field.TryGetProperty("event", out _))
+            {
+                Definition chained = Rules.Reference(spell, "$.field.event");
+                runner.Chain.Run(chained, dice, facts);
+            }
         }
 
-        runner.ApplyFieldUtilities(field, dice, facts);
-
-        if (field.TryGetProperty("event", out _))
-        {
-            Definition chained = Rules.Reference(spell, "$.field.event");
-            runner.Chain.Run(chained, dice, facts);
-        }
+        runner.Context(dice, facts).Raise(
+            Sdk.RpgHooks.SpellCast,
+            new Sdk.SpellCastRaised(caster.Name, spell.QualifiedId, targetLabel, rawArg, State.Area.QualifiedId, State.X, State.Y, facingName, handledByScript));
     }
 
     /// <summary>

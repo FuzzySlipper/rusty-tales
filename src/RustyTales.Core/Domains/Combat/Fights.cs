@@ -565,6 +565,23 @@ public sealed class Fights(CampaignRunner runner)
         _combat = null;
         _combatDice = null;
 
+        List<string> allMonsters = result.Sides.Count > 1
+            ? result.Sides[1].Members.Where(m => m.Creature.Monster is not null).Select(m => m.Creature.Monster!.QualifiedId).ToList()
+            : [];
+        List<string> defeatedMonsters = result.Sides.Count > 1
+            ? result.Sides[1].Members.Where(m => m.Defeated && !m.Escaped && m.Creature.Monster is not null).Select(m => m.Creature.Monster!.QualifiedId).ToList()
+            : [];
+        string outcomeText = outcome switch
+        {
+            FightOutcome.Won => "win",
+            FightOutcome.Lost => "lose",
+            FightOutcome.Fled => "flee",
+            _ => "draw",
+        };
+        runner.Context(dice, facts).Raise(
+            Sdk.RpgHooks.CombatEnded,
+            new Sdk.CombatEndedRaised(State.Area.QualifiedId, pending.Encounter.QualifiedId, outcomeText, result.Rounds, allMonsters, defeatedMonsters));
+
         if (outcome != FightOutcome.Lost && result.TriggerEventIds is { Count: > 0 } triggerEventIds)
         {
             List<Definition> queued = [];

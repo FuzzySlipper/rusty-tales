@@ -40,6 +40,12 @@ public sealed class ScriptErgonomicsTests
         Assert.Contains("readonly state: Readonly<Record<string, number | boolean | string>>;", dts, StringComparison.Ordinal);
         Assert.Contains("interface OpenCell", dts, StringComparison.Ordinal);
         Assert.Contains("declare function find_open_cells(", dts, StringComparison.Ordinal);
+        Assert.Contains("declare function area_objects(", dts, StringComparison.Ordinal);
+        Assert.Contains("interface AreaObjectInfo", dts, StringComparison.Ordinal);
+        Assert.Contains("\"area.object_verb\":", dts, StringComparison.Ordinal);
+        Assert.Contains("\"combat.ended\":", dts, StringComparison.Ordinal);
+        Assert.Contains("\"spell.field_cast\":", dts, StringComparison.Ordinal);
+        Assert.Contains("\"spell.cast\":", dts, StringComparison.Ordinal);
         Assert.Contains("\"tactics.body_defeated\": { readonly area:", dts, StringComparison.Ordinal);
         Assert.Contains("readonly pos: Point3D;", dts, StringComparison.Ordinal);
         Assert.Contains("expr_text(s)", dts, StringComparison.Ordinal);
@@ -302,6 +308,137 @@ public sealed class ScriptErgonomicsTests
         Assert.Equal("gen-camp:ev_orphan", only.EventId);
     }
 
+    [Fact]
+    public void Area_object_verb_hook_and_area_objects_query_handle_doors_without_per_object_events()
+    {
+        using TempModules scratch = new();
+        WriteScaffold(
+            scratch,
+            "obj-camp",
+            campJs: """
+                hook("area.object_verb", (q, state) => {
+                    if (q.tags.includes("door") && q.verb === "open") {
+                        const already = q.state.open === "true";
+                        if (already) {
+                            say("already open");
+                            return true;
+                        }
+                        op({ op: "set_object_state", id: q.object, state: "open", value: "true" });
+                        say("opened " + q.object + " at " + q.at.x + "," + q.at.y + " kind=" + q.kind);
+                        return true;
+                    }
+                    return undefined;
+                });
+                command("list-doors", (words, state) => {
+                    const doors = area_objects("door");
+                    say(doors.map(d => d.id + ":adj=" + d.adjacent + ":open=" + (d.state.open ?? "false")).join(";"));
+                });
+                """,
+            extraAreaFields: """
+                ,
+                "objects": [
+                  {
+                    "id": "cedar_door",
+                    "name": "Cedar Door",
+                    "kind": "door",
+                    "tags": ["door"],
+                    "at": [1, 0],
+                    "blocking": true,
+                    "verbs": [{ "verb": "open", "label": "Open: Cedar Door", "script": true }]
+                  },
+                  {
+                    "id": "far_chest",
+                    "name": "Far Chest",
+                    "kind": "chest",
+                    "tags": ["chest"],
+                    "at": [2, 1]
+                  }
+                ]
+                """);
+
+        ModuleSet set = LoadSet(scratch, "obj-camp");
+        CampaignRunner runner = StartCampaign(set, "obj-camp:main");
+
+        List<PlayFact> before = runner.Execute("list-doors", DeterministicRandom.Shared);
+        Assert.Contains(before.OfType<ScriptSaidFact>(), f => f.Text == "cedar_door:adj=true:open=false");
+
+        List<PlayFact> opened = runner.Execute("open cedar door", DeterministicRandom.Shared);
+        Assert.Contains(opened.OfType<ScriptSaidFact>(), f => f.Text == "opened cedar_door at 1,0 kind=door");
+
+        List<PlayFact> after = runner.Execute("list-doors", DeterministicRandom.Shared);
+        Assert.Contains(after.OfType<ScriptSaidFact>(), f => f.Text == "cedar_door:adj=true:open=true");
+
+        List<PlayFact> again = runner.Execute("open cedar door", DeterministicRandom.Shared);
+        Assert.Contains(again.OfType<ScriptSaidFact>(), f => f.Text == "already open");
+    }
+
+    [Fact]
+    public void Combat_ended_spell_field_cast_and_script_state_hud_functions_work()
+    {
+        using TempModules scratch = new();
+        WriteScaffold(
+            scratch,
+            "ult-camp",
+            campJs: """
+                on("combat.ended", (ev, state) => {
+                    set("n", state.n + 1);
+                    say("ended=" + ev.outcome + " enc=" + ev.encounter + " defeated=" + ev.defeated_monsters.join(","));
+                });
+                hook("spell.field_cast", (q, state) => {
+                    if (q.spell === "ergo-rules:gate_spell") {
+                        set("label", "Gate:" + (q.arg || "britain"));
+                        set("ready", true);
+                        say("script cast " + q.spell + " arg=" + q.arg + " by=" + q.caster);
+                        return true;
+                    }
+                    return undefined;
+                });
+                on("spell.cast", (ev, state) => {
+                    say("after_cast=" + ev.spell + " handled=" + ev.handled_by_script);
+                });
+                command("start-fight", (words, state) => {
+                    op({ op: "event", event: { kind: "combat", encounter: "ult-camp:pot_fight" } });
+                });
+                """,
+            extraCampDefs: """
+              ,
+              { "type": "encounter", "id": "pot_fight", "name": "Pot Fight", "monsters": [{ "monster": "ergo-rules:pot", "count": 1 }] }
+            """,
+            extraCampaignFields: """
+                ,
+                "hud": [
+                  { "id": "gate_lbl", "label": "Gate", "value": "script_state('ult-camp', 'label')", "slot": "top" },
+                  { "id": "wins", "label": "Wins", "value": "script_number('ult-camp', 'n')", "slot": "top" },
+                  { "id": "ready_hud", "label": "Ready", "value": "if script_flag('ult-camp', 'ready') then 'Yes' else 'No'", "slot": "top" }
+                ]
+                """);
+
+        ModuleSet set = LoadSet(scratch, "ult-camp");
+        CampaignRunner runner = StartCampaign(set, "ult-camp:main");
+        runner.State.Party[0].Spells.Add(set.Rules!.Find(DefinitionTypes.Spell, "ergo-rules:gate_spell", out _)!);
+
+        // Initial HUD reads declared default script state via script_state / script_number / script_flag.
+        IReadOnlyList<HudEntry> hudBefore = runner.EvaluateHud();
+        Assert.Equal("none", hudBefore.Single(h => h.Id == "gate_lbl").Value);
+        Assert.Equal("0", hudBefore.Single(h => h.Id == "wins").Value);
+        Assert.Equal("No", hudBefore.Single(h => h.Id == "ready_hud").Value);
+
+        // Cast field spell -> intercepted by spell.field_cast hook and followed by spell.cast event.
+        List<PlayFact> castFacts = runner.Execute("cast 1 gate_spell moonglow", DeterministicRandom.Shared);
+        Assert.Contains(castFacts.OfType<ScriptSaidFact>(), f => f.Text == "script cast ergo-rules:gate_spell arg=moonglow by=Hero");
+        Assert.Contains(castFacts.OfType<ScriptSaidFact>(), f => f.Text == "after_cast=ergo-rules:gate_spell handled=true");
+        Assert.DoesNotContain(castFacts.OfType<TextFact>(), f => f.Text.Contains("fallback text", StringComparison.Ordinal));
+
+        // Run a turn-based fight to completion -> combat.ended fires cleanly.
+        List<PlayFact> fightFacts = runner.Execute("start-fight", DeterministicRandom.Shared);
+        Assert.Contains(fightFacts.OfType<ScriptSaidFact>(), f => f.Text == "ended=win enc=ult-camp:pot_fight defeated=ergo-rules:pot");
+
+        IReadOnlyList<HudEntry> hudAfter = runner.EvaluateHud();
+        Assert.Equal("Gate:moonglow", hudAfter.Single(h => h.Id == "gate_lbl").Value);
+        Assert.Equal("1", hudAfter.Single(h => h.Id == "wins").Value);
+        Assert.Equal("Yes", hudAfter.Single(h => h.Id == "ready_hud").Value);
+    }
+
     private static ModuleSet LoadSet(TempModules scratch, string campId)
     {
         ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, campId), [scratch.Root], domains: BuiltIn);
@@ -329,7 +466,14 @@ public sealed class ScriptErgonomicsTests
         return runner;
     }
 
-    private static void WriteScaffold(TempModules scratch, string campId, string campJs, string? rulesJs = null, string extraCampDefs = "")
+    private static void WriteScaffold(
+        TempModules scratch,
+        string campId,
+        string campJs,
+        string? rulesJs = null,
+        string extraCampDefs = "",
+        string extraAreaFields = "",
+        string extraCampaignFields = "")
     {
         scratch.Write("ergo-art/module.json", """
             { "format": 1, "id": "ergo-art", "kind": "assets", "version": "1.0.0", "title": "Ergo Art", "requires": [], "provenance": "Test" }
@@ -392,7 +536,19 @@ public sealed class ScriptErgonomicsTests
               },
               { "type": "monster", "id": "pot", "name": "Clay Pot", "xp": 1, "stats": { "str": 1 }, "tracks": { "hp": 1 }, "actions": [{ "action": "strike" }] },
               { "type": "body", "id": "hero_body", "name": "Hero", "faction": "party", "step_ms": 200 },
-              { "type": "body", "id": "pot_body", "name": "Clay Pot", "faction": "dungeon", "step_ms": 999 }
+              { "type": "body", "id": "pot_body", "name": "Clay Pot", "faction": "dungeon", "step_ms": 999 },
+              {
+                "type": "spell",
+                "id": "gate_spell",
+                "name": "Gate Travel",
+                "lists": { "delver": 1 },
+                "range": "self",
+                "duration": "instant",
+                "area": "party",
+                "casting_time": "1 round",
+                "description": "Opens a moongate.",
+                "field": { "target": "argument", "script": true, "text": "fallback text" }
+              }
             ]
             """);
 
@@ -408,7 +564,7 @@ public sealed class ScriptErgonomicsTests
                 { "id": "ergo-art", "version": "1.0.0" }
               ],
               "provenance": "Test",
-              "scripts": { "files": ["scripts/main.ts"], "state": { "n": 0 } }
+              "scripts": { "files": ["scripts/main.ts"], "state": { "n": 0, "label": "none", "ready": false } }
             }
             """);
         scratch.Write($"{campId}/scripts/out/main.js", campJs);
@@ -425,7 +581,7 @@ public sealed class ScriptErgonomicsTests
                   "|        |",
                   "+--+--+--+"
                 ],
-                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }{{extraAreaFields}}
               },
               {
                 "type": "tactics",
@@ -443,7 +599,7 @@ public sealed class ScriptErgonomicsTests
                 "inventory": { "shared": true, "spaces": 12, "columns": 6 },
                 "hotbar_slots": 6,
                 "start": { "area": "room", "entry": "start" },
-                "party": { "min": 1, "max": 1 }
+                "party": { "min": 1, "max": 1 }{{extraCampaignFields}}
               }{{extraCampDefs}}
             ]
             """);

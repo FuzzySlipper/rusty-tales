@@ -1071,7 +1071,7 @@ public sealed partial class CampaignRunner
     internal CommandGate? OpenGate() => _rules.Domains.OpenGate(_state.Domains)?.Gate;
 
     /// <summary>The context registered domains run in for this command.</summary>
-    private CampaignContext Context(DiceRoller dice, List<PlayFact> facts) => new(this, dice, facts);
+    internal CampaignContext Context(DiceRoller dice, List<PlayFact> facts) => new(this, dice, facts);
 
     /// <summary>
     /// Evaluates a checked boolean expression of <paramref name="owner"/> (a

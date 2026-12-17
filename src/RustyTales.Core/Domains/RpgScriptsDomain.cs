@@ -164,6 +164,10 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.HookPoint(RpgHooks.ProgressionXpMultiplier);
         domain.EventPoint(RpgHooks.RestCompleted);
         domain.EventPoint(RpgHooks.TurnAfter);
+        domain.HookPoint(RpgHooks.AreaObjectVerb);
+        domain.EventPoint(RpgHooks.CombatEnded);
+        domain.HookPoint(RpgHooks.SpellFieldCast);
+        domain.EventPoint(RpgHooks.SpellCast);
         domain.DefinitionType(Operations);
         domain.ScriptOperation(new ScriptOperation(SetVariable, ApplySetVariable));
         domain.ScriptOperation(new ScriptOperation(RunOperationsOp, (context, json) =>

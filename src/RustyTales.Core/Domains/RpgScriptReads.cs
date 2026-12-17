@@ -81,6 +81,24 @@ internal static class RpgScriptReads
             new("tags", ExprType.Text, "Sorted tags present on objects in this group.", List: true),
         ]);
 
+    public static ScriptRecord AreaObjectInfo { get; } = new(
+        "AreaObjectInfo",
+        "One active static or runtime-spawned object in the current area, with its position, reachability, tags, and persisted state.",
+        [
+            new("id", ExprType.Text, "The object's ID."),
+            new("name", ExprType.Text, "Display name."),
+            new("kind", ExprType.Text, "Declared object kind (empty string when unset)."),
+            ScriptField.RecordOf("at", FormationHooks.Point, "Current grid cell [x, y]."),
+            new("width", ExprType.Number, "Footprint width in cells."),
+            new("height", ExprType.Number, "Footprint height in cells."),
+            new("blocking", ExprType.Boolean, "True when this object blocks movement."),
+            new("movable", ExprType.Boolean, "True when this object can be moved/pushed."),
+            new("distance", ExprType.Number, "Manhattan distance from the party's current cell."),
+            new("adjacent", ExprType.Boolean, "True when on the party's cell or orthogonally adjacent (distance <= 1)."),
+            new("tags", ExprType.Text, "Tags present on this object.", List: true),
+            ScriptField.ScalarMap("state", "Persisted key-value state entries on this object."),
+        ]);
+
     public static void Register(DomainRegistration domain)
     {
         domain.ScriptRoot(new ScriptRoot(
@@ -123,6 +141,14 @@ internal static class RpgScriptReads
             ScriptField.RecordOf("groups", BoardGroupInfo, "Connected board object groups sorted by size descending then position.", list: true),
             (context, args) => QueryBoardGroups(CampaignContext.Of(context), args),
             OptionalCount: 2));
+
+        domain.ScriptQuery(new ScriptQuery(
+            "area_objects",
+            "Returns active static and runtime-spawned objects in the current area (position, blocking, tags, persisted state, distance, adjacent). Pass optional filter matching object id, kind, or tag.",
+            [("filter", ExprType.Text)],
+            ScriptField.RecordOf("objects", AreaObjectInfo, "Matching active area objects, sorted by ID.", list: true),
+            (context, args) => QueryAreaObjects(CampaignContext.Of(context), args),
+            OptionalCount: 1));
 
         domain.ScriptFunction(new ScriptFunction(
             "expr_text",
@@ -201,6 +227,44 @@ internal static class RpgScriptReads
                 ("ids", ScriptArg.List(group.Ids)),
                 ("cells", ScriptArg.Records(cells)),
                 ("tags", ScriptArg.List(group.Tags)),
+            ]);
+        }
+
+        return ScriptArg.Records(records);
+    }
+
+    private static ScriptArg QueryAreaObjects(CampaignContext campaign, IReadOnlyList<Value> args)
+    {
+        string? filter = args.Count >= 1 && !string.IsNullOrWhiteSpace(args[0].Text) ? args[0].Text.Trim() : null;
+        int px = campaign.Campaign.X;
+        int py = campaign.Campaign.Y;
+        List<BoardObject> objects = campaign.Runner.Board.AllInArea(campaign.Campaign.Area);
+        List<IReadOnlyList<(string Name, ScriptArg Value)>> records = [];
+        foreach (BoardObject obj in objects.OrderBy(o => o.Id, StringComparer.Ordinal))
+        {
+            if (filter is not null
+                && !string.Equals(obj.Id, filter, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(obj.Kind, filter, StringComparison.OrdinalIgnoreCase)
+                && !obj.Tags.Any(t => string.Equals(t, filter, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            int dist = Math.Abs(obj.X - px) + Math.Abs(obj.Y - py);
+            records.Add(
+            [
+                ("id", ScriptArg.Of(obj.Id)),
+                ("name", ScriptArg.Of(obj.Name)),
+                ("kind", ScriptArg.Of(obj.Kind)),
+                ("at", FormationHooks.Arg(new BoardPoint(obj.X, obj.Y))),
+                ("width", ScriptArg.Of(obj.Width)),
+                ("height", ScriptArg.Of(obj.Height)),
+                ("blocking", ScriptArg.Of(obj.Blocking)),
+                ("movable", ScriptArg.Of(obj.Movable)),
+                ("distance", ScriptArg.Of(dist)),
+                ("adjacent", ScriptArg.Of(dist <= 1)),
+                ("tags", ScriptArg.List(obj.Tags)),
+                ("state", ScriptArg.Map(obj.State.Select(kv => new KeyValuePair<string, Value>(kv.Key, Value.Of(kv.Value))))),
             ]);
         }
 

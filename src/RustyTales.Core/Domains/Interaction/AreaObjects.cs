@@ -1213,6 +1213,33 @@ public sealed class AreaObjects(CampaignRunner runner)
 
     internal void ExecuteObjectVerb(AreaObjectEntry entry, ParsedVerbCommand parsed, DiceRoller dice, List<PlayFact> facts)
     {
+        BoardObject? boardObj = runner.Board.Find(State.Area, entry.Id);
+        string kind = boardObj?.Kind
+            ?? (entry.Json.TryGetProperty("kind", out JsonElement kindEl) && kindEl.ValueKind == JsonValueKind.String ? kindEl.GetString()! : "");
+        IReadOnlyList<string> tags = boardObj?.Tags
+            ?? (entry.Json.TryGetProperty("tags", out JsonElement tagsEl) && tagsEl.ValueKind == JsonValueKind.Array
+                ? tagsEl.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String).Select(t => t.GetString()!).ToList()
+                : []);
+        IReadOnlyDictionary<string, string> objState = boardObj?.State ?? new Dictionary<string, string>(StringComparer.Ordinal);
+        Sdk.AreaObjectVerbAnswer? hookAnswer = runner.Context(dice, facts).Ask(
+            Sdk.RpgHooks.AreaObjectVerb,
+            new Sdk.AreaObjectVerbQuery(
+                State.Area.QualifiedId,
+                entry.Id,
+                entry.Name,
+                kind,
+                tags,
+                entry.X,
+                entry.Y,
+                parsed.Verb,
+                parsed.ItemToken,
+                parsed.SpellToken,
+                objState));
+        if (hookAnswer?.Handled == true)
+        {
+            return;
+        }
+
         List<(int RuleIndex, JsonElement Rule, string Path)> verbMatches = [];
         if (entry.Json.TryGetProperty("verbs", out JsonElement verbs))
         {

@@ -515,6 +515,7 @@ public static partial class DefinitionTypes
                 new("locate_stranded", new BooleanKind(), false, "If true, reports the area and coordinates of any stranded or fallen characters waiting in the dungeon for rescue."),
                 new("return_to_start", new BooleanKind(), false, "If true, teleports the party back to the campaign's start area and entry point."),
                 new("text", new TextKind(), false, "Optional narration printed when the spell is cast outside combat."),
+                new("script", new BooleanKind(), false, "If true, documents that this field spell's effect is driven by a spell.field_cast script hook."),
             ]), false, "Out-of-combat casting via cast <member> <spell-id> [target]. Reuses the spell's cost, known list and preparation rules."),
             new("cost", new MapKind(new ReferenceKind("track"), Shared.SelfNumber), false, "What casting spends from the caster's tracks, for example { \"spells_1\": \"1\" } for a spell slot or { \"power_points\": \"3\" }. A spell is offered only while every track can pay; tracks are restored by rest events."),
             new("item_costs", new ListKind(new ObjectKind(

@@ -1652,7 +1652,42 @@ public sealed class SceneOperations(CampaignRunner runner)
             IsAttached: id => runner.Board.AttachedIdsIn(activeArea).Contains(id),
             BoardGroupCount: (filter, minSize, areaFilter) => runner.Board.GroupCount(ResolveBoardArea(activeArea, areaFilter), filter, minSize),
             BoardLargestGroup: (filter, areaFilter) => runner.Board.LargestGroup(ResolveBoardArea(activeArea, areaFilter), filter),
-            ActorBehaviorState: (actorId, areaFilter) => runner.Actors.BehaviorStateOf(ResolveBoardArea(activeArea, areaFilter), actorId));
+            ActorBehaviorState: (actorId, areaFilter) => runner.Actors.BehaviorStateOf(ResolveBoardArea(activeArea, areaFilter), actorId),
+            ScriptState: ResolveScriptState);
+    }
+
+    private Kernel.Expressions.Value? ResolveScriptState(string moduleId, string field)
+    {
+        Sdk.Scripts.ModuleScriptsLoaded? loaded = Rules.Scripts.Modules
+            .FirstOrDefault(m => string.Equals(m.Id, moduleId, StringComparison.Ordinal));
+        if (loaded is null)
+        {
+            return null;
+        }
+
+        Kernel.Expressions.Value? declaredStart = null;
+        foreach ((string name, Kernel.Expressions.Value start) in loaded.Declared.State)
+        {
+            if (string.Equals(name, field, StringComparison.Ordinal))
+            {
+                declaredStart = start;
+                break;
+            }
+        }
+
+        if (declaredStart is not Kernel.Expressions.Value startValue)
+        {
+            return null;
+        }
+
+        if (State.Domains.Find(Sdk.Scripts.ScriptsSection.Instance) is Sdk.Scripts.ScriptState scriptState
+            && scriptState.Of(loaded.Id).Fields.TryGetValue(field, out Kernel.Expressions.Value stored)
+            && stored.Type == startValue.Type)
+        {
+            return stored;
+        }
+
+        return startValue;
     }
 
     private Definition ResolveAreaTarget(JsonElement operation, Definition fallback)

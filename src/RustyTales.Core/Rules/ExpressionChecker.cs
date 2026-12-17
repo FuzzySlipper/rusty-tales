@@ -608,6 +608,28 @@ internal sealed class ExpressionChecker(
             };
         }
 
+        if (function.Name is "script_state" or "script_number" or "script_flag")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException($"{function.Name}() reads module script state, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count != 2)
+            {
+                throw new ExpressionException($"{function.Signature} takes 2 arguments, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            Expect(Check(call.Arguments[0]), ExprType.Text, call.Arguments[0].Column, $"{function.Name}()");
+            Expect(Check(call.Arguments[1]), ExprType.Text, call.Arguments[1].Column, $"{function.Name}()");
+            return function.Name switch
+            {
+                "script_number" => ExprType.Number,
+                "script_flag" => ExprType.Boolean,
+                _ => ExprType.Text,
+            };
+        }
+
         if (function.Name == "fault_count")
         {
             if (!roots.HasFlag(Roots.Campaign))
