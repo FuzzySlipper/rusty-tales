@@ -55,6 +55,72 @@ public sealed class Doors(CampaignRunner runner)
         }
 
         DoorInfo door = DoorAt(direction)!;
+        return OpenDoorInfo(door, method, dice, facts);
+    }
+
+    /// <summary>Opens a specific canonical <c>area.map</c> door edge (used by 3D continuous reticle targeting).</summary>
+    internal bool OpenEdge(AreaEdge rawEdge, string method, DiceRoller dice, List<PlayFact> facts)
+    {
+        AreaMap map = runner.Grid.Map(State.Area);
+        AreaEdge canonical = rawEdge.Canonical;
+        if (!map.ContainsEdge(canonical.X, canonical.Y, canonical.Facing))
+        {
+            facts.Add(new RefusedFact("there is no door there."));
+            return false;
+        }
+
+        Edge raw = runner.Grid.BaseEdgeFor(State.Area, map, canonical.X, canonical.Y, canonical.Facing);
+        if (raw != Edge.Door)
+        {
+            if (raw == Edge.Secret && State.FoundSecrets.Contains(State.EdgeKey(State.Area, canonical)))
+            {
+                if (ContinuousWorldDomain.IsActive(State) && State.OpenedDoors.Add(State.EdgeKey(State.Area, canonical)))
+                {
+                    facts.Add(new DoorFact(canonical.Facing, method, true));
+                }
+
+                return true;
+            }
+
+            facts.Add(new RefusedFact("there is no door there."));
+            return false;
+        }
+
+        DoorInfo door = DoorForEdge(canonical);
+        return OpenDoorInfo(door, method, dice, facts);
+    }
+
+    /// <summary>Returns optional descriptor metadata (id, locked, trapped) for a canonical map door edge.</summary>
+    internal (string? Id, bool Locked, bool Trapped) DescribeEdge(Definition area, AreaEdge rawEdge)
+    {
+        AreaEdge canonical = rawEdge.Canonical;
+        JsonElement descriptor = default;
+        if (area.Json.TryGetProperty("doors", out JsonElement doors))
+        {
+            foreach (JsonElement entry in doors.EnumerateArray())
+            {
+                JsonElement at = entry.GetProperty("at");
+                Facings.TryParse(entry.GetProperty("facing").GetString()!, out Facing facing);
+                if (new AreaEdge(at[0].GetInt32(), at[1].GetInt32(), facing).Canonical == canonical)
+                {
+                    descriptor = entry;
+                    break;
+                }
+            }
+        }
+
+        string edgeKey = State.EdgeKey(area, canonical);
+        string? id = descriptor.ValueKind == JsonValueKind.Object && descriptor.TryGetProperty("id", out JsonElement idEl)
+            ? idEl.GetString()
+            : null;
+        bool locked = IsDoorLocked(edgeKey, descriptor);
+        bool trapped = EffectiveDoorTrap(edgeKey, descriptor) is { Armed: true };
+        return (id, locked, trapped);
+    }
+
+    private bool OpenDoorInfo(DoorInfo door, string method, DiceRoller dice, List<PlayFact> facts)
+    {
+        Facing direction = door.Direction;
         string key = State.EdgeKey(State.Area, door.Edge);
         if (State.OpenedDoors.Contains(key))
         {
@@ -253,6 +319,12 @@ public sealed class Doors(CampaignRunner runner)
         }
 
         AreaEdge edge = new AreaEdge(State.X, State.Y, direction).Canonical;
+        return DoorForEdge(edge, direction);
+    }
+
+    private DoorInfo DoorForEdge(AreaEdge edge, Facing? directionOverride = null)
+    {
+        Facing dir = directionOverride ?? edge.Facing;
         if (State.Area.Json.TryGetProperty("doors", out JsonElement doors))
         {
             int index = 0;
@@ -262,14 +334,14 @@ public sealed class Doors(CampaignRunner runner)
                 Facings.TryParse(descriptor.GetProperty("facing").GetString()!, out Facing facing);
                 if (new AreaEdge(at[0].GetInt32(), at[1].GetInt32(), facing).Canonical == edge)
                 {
-                    return new DoorInfo(direction, index, edge, descriptor);
+                    return new DoorInfo(dir, index, edge, descriptor);
                 }
 
                 index++;
             }
         }
 
-        return new DoorInfo(direction, -1, edge, default);
+        return new DoorInfo(dir, -1, edge, default);
     }
 
     private DoorInfo? DoorById(string id) => DoorById(State.Area, id);

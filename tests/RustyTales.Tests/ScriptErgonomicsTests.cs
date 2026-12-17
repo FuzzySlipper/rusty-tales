@@ -269,6 +269,47 @@ public sealed class ScriptErgonomicsTests
     }
 
     [Fact]
+    public void Clear_inventory_with_leading_empty_pack_cells_does_not_throw_out_of_range()
+    {
+        using TempModules scratch = new();
+        WriteScaffold(scratch, "sparse-pack-camp", """
+            command("seed-pack", () => {
+                op({
+                    op: "apply",
+                    operations: [
+                        { op: "give_item", item: "ergo-rules:junk_rock", count: "3" }
+                    ]
+                });
+            });
+            command("wipe-pack", () => {
+                op({
+                    op: "apply",
+                    operations: [
+                        { op: "clear_inventory", scope: "pack" }
+                    ]
+                });
+            });
+            """);
+
+        ModuleSet set = LoadSet(scratch, "sparse-pack-camp");
+        CampaignRunner runner = StartCampaign(set, "sparse-pack-camp:main");
+        runner.Execute("seed-pack", DeterministicRandom.Shared);
+
+        // Vacate leading slots 0..1 so CopyCells is [null, null, rock]; RemoveAt(2) trims all 3 cells at once.
+        Pack pack = runner.State.Inventory;
+        pack.RemoveAt(0);
+        pack.RemoveAt(1);
+        Assert.Equal(3, pack.CopyCells.Count);
+        Assert.Null(pack.CopyCells[0]);
+        Assert.Null(pack.CopyCells[1]);
+        Assert.NotNull(pack.CopyCells[2]);
+
+        List<PlayFact> facts = runner.Execute("wipe-pack", DeterministicRandom.Shared);
+        Assert.DoesNotContain(facts, f => f is RefusedFact);
+        Assert.Empty(pack.CopyCells);
+    }
+
+    [Fact]
     public void Module_graph_marks_generator_events_reachable_without_suppressing_true_orphans()
     {
         using TempModules scratch = new();

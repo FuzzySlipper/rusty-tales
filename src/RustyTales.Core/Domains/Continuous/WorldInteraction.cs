@@ -45,13 +45,83 @@ public static class WorldInteraction
         bool IsCorpse,
         bool IsAutoDoor,
         bool IsTacticalNpc = false,
-        IDefinition? TacticalInteractEvent = null);
+        IDefinition? TacticalInteractEvent = null,
+        AreaEdge? MapDoorEdge = null);
 
     public sealed record Evaluation(
         WorldTargetSummary? Focused,
         WorldTargetSummary? Context,
         string? ContextReason,
         IReadOnlyList<WorldTargetSummary> Candidates);
+
+    public sealed record InteractableSpriteVisual(
+        string Id,
+        Definition Asset,
+        double X,
+        double Y,
+        double Z,
+        float Height);
+
+    /// <summary>
+    /// Returns active authored <c>area.interactables</c> with a declared <c>sprite</c> asset to render
+    /// as upright 3D billboards in continuous areas. Automatically hides collected/opened pickups and
+    /// once-interactables, undiscovered perception secrets, and non-pickup interactables whose <c>when</c> is false.
+    /// </summary>
+    public static IReadOnlyList<InteractableSpriteVisual> VisibleInteractableSprites(CampaignRunner runner, Definition area)
+    {
+        if (!area.Json.TryGetProperty("interactables", out JsonElement listEl) || listEl.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        WorldInteractionState state = WorldInteractionDomain.StateOf(runner.State.Domains);
+        List<InteractableSpriteVisual> result = [];
+        int idx = 0;
+        foreach (JsonElement item in listEl.EnumerateArray())
+        {
+            string path = $"$.interactables[{idx}]";
+            idx++;
+            if (!item.TryGetProperty("sprite", out _))
+            {
+                continue;
+            }
+
+            string id = item.GetProperty("id").GetString()!;
+            bool autoCollect = item.TryGetProperty("auto_collect", out JsonElement acEl) && acEl.GetBoolean();
+            bool once = item.TryGetProperty("once", out JsonElement onceEl) && onceEl.GetBoolean();
+            string kind = item.TryGetProperty("kind", out JsonElement kEl) ? kEl.GetString()! : "fixture";
+            bool opened = state.IsOpened(area.QualifiedId, id);
+            if (opened && (autoCollect || once || kind == "pickup"))
+            {
+                continue;
+            }
+
+            bool isSecret = item.TryGetProperty("perception", out _);
+            if (isSecret && !state.IsSecretDiscovered(area.QualifiedId, id))
+            {
+                continue;
+            }
+
+            // For auto_collect pickups, `when` gates collectibility (e.g. `self.hp < 100`), not visibility on the floor.
+            if (!autoCollect && item.TryGetProperty("when", out _) && !EvalInteractableWhen(runner, area, $"{path}.when"))
+            {
+                continue;
+            }
+
+            Definition asset = runner.Rules.Reference(area, $"{path}.sprite");
+            SpatialVec3 pos = ReadPos(item.GetProperty("pos"));
+            double baseHeight = item.TryGetProperty("height", out JsonElement hEl)
+                ? hEl.GetDouble()
+                : asset.Json.TryGetProperty("height", out JsonElement ahEl)
+                    ? ahEl.GetDouble()
+                    : 0.75;
+            double scale = item.TryGetProperty("scale", out JsonElement scEl) ? scEl.GetDouble() : 1.0;
+            float height = (float)Math.Max(0.05, baseHeight * scale);
+            result.Add(new InteractableSpriteVisual(id, asset, pos.X, pos.Y, pos.Z, height));
+        }
+
+        return result;
+    }
 
     /// <summary>Evaluates all currently discoverable 3D targets around the party's continuous pose.</summary>
     public static Evaluation Evaluate(CampaignRunner runner)
@@ -663,12 +733,29 @@ public static class WorldInteraction
         else
         {
             Evaluation eval = Evaluate(runner);
-            WorldTargetSummary? pick = eval.Focused ?? eval.Context;
+            WorldTargetSummary? pick = eval.Focused;
+            if (pick is null)
+            {
+                // Before failing on a distant/occluded contextual candidate behind a doorway,
+                // check if an adjacent closed area.map door lies directly in front of the party.
+                if (area.Json.TryGetProperty("map", out _)
+                    && verb is "open" or "use" or "pick"
+                    && HasAdjacentClosedMapDoor(runner, area))
+                {
+                    runner.Doors.Open(verb == "use" ? "open" : verb, null, dice, facts);
+                    runner.Continuous.SyncPlaceCollision(area, out _);
+                    return;
+                }
+
+                pick = eval.Context;
+            }
+
             if (pick is null)
             {
                 if (area.Json.TryGetProperty("map", out _) && verb is "open" or "use" or "pick")
                 {
                     runner.Doors.Open(verb == "use" ? "open" : verb, null, dice, facts);
+                    runner.Continuous.SyncPlaceCollision(area, out _);
                     return;
                 }
 
@@ -707,6 +794,22 @@ public static class WorldInteraction
                 {
                     facts.Add(new RefusedFact(refused));
                 }
+            }
+
+            return;
+        }
+
+        // 1c. Auto-discovered area.map edge doors (in voxels / edge_walls continuous areas).
+        if (target.MapDoorEdge is AreaEdge mapDoorEdge)
+        {
+            if (verb is "open" or "use" or "pick" or "force")
+            {
+                runner.Doors.OpenEdge(mapDoorEdge, verb == "use" ? "open" : verb, dice, facts);
+                runner.Continuous.SyncPlaceCollision(area, out _);
+            }
+            else
+            {
+                facts.Add(new RefusedFact($"cannot {verb} {target.Name}."));
             }
 
             return;
@@ -994,6 +1097,26 @@ public static class WorldInteraction
                 }
 
                 string id = item.GetProperty("id").GetString()!;
+                bool autoCollect = item.TryGetProperty("auto_collect", out JsonElement acEl) && acEl.GetBoolean();
+                bool opened = state.IsOpened(area.QualifiedId, id);
+                if (autoCollect)
+                {
+                    if (opened)
+                    {
+                        continue;
+                    }
+
+                    bool explicitPrompt = item.TryGetProperty("prompt", out JsonElement promptEl) && promptEl.GetBoolean();
+                    if (!explicitPrompt)
+                    {
+                        continue;
+                    }
+                }
+                else if (item.TryGetProperty("prompt", out JsonElement promptEl) && !promptEl.GetBoolean())
+                {
+                    continue;
+                }
+
                 bool isSecret = item.TryGetProperty("perception", out _);
                 if (isSecret && !includeUndiscoveredSecrets && !state.IsSecretDiscovered(area.QualifiedId, id))
                 {
@@ -1017,7 +1140,6 @@ public static class WorldInteraction
                 bool locked = authoredLocked && !state.IsUnlocked(area.QualifiedId, id);
                 bool hasTrap = item.TryGetProperty("trap", out _);
                 bool trapped = hasTrap && !state.IsTrapDisarmed(area.QualifiedId, id);
-                bool opened = state.IsOpened(area.QualifiedId, id);
                 bool once = item.TryGetProperty("once", out JsonElement onceEl) && onceEl.GetBoolean();
                 string label = item.TryGetProperty("label", out JsonElement lblEl) && !string.IsNullOrWhiteSpace(lblEl.GetString())
                     ? lblEl.GetString()!
@@ -1068,6 +1190,93 @@ public static class WorldInteraction
                     Json: default,
                     IsCorpse: false,
                     IsAutoDoor: true));
+            }
+        }
+
+        // Auto-discover closed area.map edge doors (voxels / edge_walls continuous areas) so the reticle
+        // focuses and labels them directly and occluded targets behind a closed door cannot shadow them.
+        if (area.Json.TryGetProperty("map", out _))
+        {
+            AreaMap map = runner.Grid.Map(area);
+            AreaVoxels? voxels = area.Json.TryGetProperty("voxels", out _)
+                ? AreaVoxels.Read(area, "", map.Width, map.Height)
+                : null;
+            HashSet<AreaEdge> seenEdges = [];
+            for (int cy = 0; cy < map.Height; cy++)
+            {
+                for (int cx = 0; cx < map.Width; cx++)
+                {
+                    Facing[] dirs = (cx == map.Width - 1, cy == map.Height - 1) switch
+                    {
+                        (true, true) => [Facing.North, Facing.West, Facing.South, Facing.East],
+                        (true, false) => [Facing.North, Facing.West, Facing.East],
+                        (false, true) => [Facing.North, Facing.West, Facing.South],
+                        _ => [Facing.North, Facing.West],
+                    };
+                    foreach (Facing dir in dirs)
+                    {
+                        AreaEdge canonical = new AreaEdge(cx, cy, dir).Canonical;
+                        if (!seenEdges.Add(canonical))
+                        {
+                            continue;
+                        }
+
+                        Edge edge = runner.Grid.BaseEdgeFor(area, map, canonical.X, canonical.Y, canonical.Facing);
+                        string edgeKey = runner.State.EdgeKey(area, canonical);
+                        bool isDoor = edge == Edge.Door
+                            || (edge == Edge.Secret && runner.State.FoundSecrets.Contains(edgeKey));
+                        if (!isDoor || runner.State.OpenedDoors.Contains(edgeKey))
+                        {
+                            continue;
+                        }
+
+                        (string? descId, bool doorLocked, bool doorTrapped) = runner.Doors.DescribeEdge(area, canonical);
+                        string id = descId ?? $"map_door_{canonical.X}_{canonical.Y}_{Facings.Name(canonical.Facing)}";
+                        if (boundDoors.Contains(id))
+                        {
+                            continue;
+                        }
+
+                        double floorZ = voxels is not null
+                            ? (double)voxels.At(canonical.X, canonical.Y).Floor / voxels.Resolution
+                            : 0.0;
+                        double doorHeight = voxels is not null
+                            ? (double)voxels.DoorHeight / voxels.Resolution
+                            : 1.8;
+                        double centerZ = floorZ + Math.Min(config.EyeHeight, doorHeight * 0.5);
+                        (double dx, double dy) = canonical.Facing switch
+                        {
+                            Facing.North => (canonical.X + 0.5, (double)canonical.Y),
+                            Facing.South => (canonical.X + 0.5, canonical.Y + 1.0),
+                            Facing.West => ((double)canonical.X, canonical.Y + 0.5),
+                            _ => (canonical.X + 1.0, canonical.Y + 0.5),
+                        };
+
+                        string name = descId is not null ? $"Door ({descId})" : "Door";
+                        string label = descId is not null ? $"Open {descId}" : "Open Door";
+                        result.Add(new Candidate(
+                            id,
+                            name,
+                            "door",
+                            dx, dy, centerZ,
+                            Radius: 0.5,
+                            Reach: reticle.Reach,
+                            RequiresSight: true,
+                            Label: label,
+                            Description: null,
+                            DoorId: descId,
+                            SwitchId: null,
+                            Locked: doorLocked,
+                            Trapped: doorTrapped,
+                            Opened: false,
+                            Once: false,
+                            AuthoredIndex: null,
+                            Json: default,
+                            IsCorpse: false,
+                            IsAutoDoor: true,
+                            MapDoorEdge: canonical));
+                    }
+                }
             }
         }
 
@@ -1253,7 +1462,10 @@ public static class WorldInteraction
             return true;
         }
 
-        SpatialSegmentHit hit = session.CastSegment(fromTales, toTales);
+        // Engine spatial queries use (X-east, Y-up, Z-south), whereas Tales 3D coords are (X-east, Y-south, Z-up).
+        SpatialVec3 fromEngine = new(fromTales.X, fromTales.Z, fromTales.Y);
+        SpatialVec3 toEngine = new(toTales.X, toTales.Z, toTales.Y);
+        SpatialSegmentHit hit = session.CastSegment(fromEngine, toEngine);
         if (!hit.Hit)
         {
             return true;
@@ -1530,6 +1742,25 @@ public static class WorldInteraction
                 runner.Chain.Run(runner.Rules.Reference(area, $"{basePath}.scene"), dice, facts);
             }
         }
+    }
+
+    private static bool HasAdjacentClosedMapDoor(CampaignRunner runner, Definition area)
+    {
+        AreaMap map = runner.Grid.Map(area);
+        int x = runner.State.X;
+        int y = runner.State.Y;
+        Facing facing = runner.State.Facing;
+        if (!map.ContainsEdge(x, y, facing))
+        {
+            return false;
+        }
+
+        Edge edge = runner.Grid.BaseEdgeFor(area, map, x, y, facing);
+        AreaEdge canonical = new AreaEdge(x, y, facing).Canonical;
+        string edgeKey = runner.State.EdgeKey(area, canonical);
+        bool isDoor = edge == Edge.Door
+            || (edge == Edge.Secret && runner.State.FoundSecrets.Contains(edgeKey));
+        return isDoor && !runner.State.OpenedDoors.Contains(edgeKey);
     }
 
     private static string DescribeUnreachable(WorldTargetSummary s) =>

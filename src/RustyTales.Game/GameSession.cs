@@ -24,6 +24,9 @@ internal enum Screen
     /// <summary>Pick a campaign or load a save.</summary>
     Title,
 
+    /// <summary>A campaign module's own full-viewport title screen (New Game / Continue / Load / Options).</summary>
+    CampaignTitle,
+
     /// <summary>Roll and equip a party for the opened campaign.</summary>
     Party,
 
@@ -33,6 +36,14 @@ internal enum Screen
     /// <summary>A fight the last command started, played back; continue returns to play.</summary>
     Combat,
 }
+
+/// <summary>Lightweight persisted summary of a saved slot for campaign-filtered Continue/Load menus.</summary>
+internal sealed record SaveSlotSummary(
+    string Slot,
+    string CampaignId,
+    string CampaignName,
+    string AreaName,
+    string SavedAtUtc);
 
 /// <summary>One message in local <see cref="PartyTable"/> chat (used for solo + external-agent companion play).</summary>
 internal sealed record TableChatMessage(ulong Sequence, uint Member, string From, string Text);
@@ -132,6 +143,38 @@ internal sealed class GameSession(ModuleLibrary library)
 
     /// <summary>True when the open campaign declares a pre-authored <c>starting_party</c>.</summary>
     public bool HasFixedStartingParty => Campaign is Definition campaign && campaign.Json.TryGetProperty("starting_party", out _);
+
+    /// <summary>True when the open campaign declares a module-owned <c>title_screen</c>.</summary>
+    public bool HasTitleScreen => CampaignTitleScreen.HasTitleScreen(Campaign);
+
+    /// <summary>Player-chosen values for <c>campaign.title_screen.new_game.options</c>, applied before <c>Runner.Begin</c>.</summary>
+    public Dictionary<string, JsonNode?> NewGameOptionValues { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Persisted index of recent save slots (newest first) for campaign-filtered Continue/Load menus.</summary>
+    public List<SaveSlotSummary> SaveIndex { get; } = [];
+
+    internal void RecordSaveSlot(SaveSlotSummary summary)
+    {
+        SaveIndex.RemoveAll(existing => string.Equals(existing.Slot, summary.Slot, StringComparison.OrdinalIgnoreCase));
+        SaveIndex.Insert(0, summary);
+        if (SaveIndex.Count > 32)
+        {
+            SaveIndex.RemoveRange(32, SaveIndex.Count - 32);
+        }
+    }
+
+    internal void RestoreSaveSlot(SaveSlotSummary summary)
+    {
+        if (string.IsNullOrWhiteSpace(summary.Slot) || string.IsNullOrWhiteSpace(summary.CampaignId))
+        {
+            return;
+        }
+
+        if (!SaveIndex.Any(existing => string.Equals(existing.Slot, summary.Slot, StringComparison.OrdinalIgnoreCase)))
+        {
+            SaveIndex.Add(summary);
+        }
+    }
 
     /// <summary>
     /// The party member (from 0) whose inventory covers the view, or null.
@@ -1317,7 +1360,8 @@ internal sealed class GameSession(ModuleLibrary library)
     }
 
     /// <param name="extensions">Extension IDs to add to the campaign's module set, from those it offers.</param>
-    public void Open(string bundle, ulong seed, IReadOnlyList<string>? extensions = null)
+    /// <param name="skipTitleScreen">If true, bypasses <see cref="Screen.CampaignTitle"/> and opens directly to <see cref="Screen.Party"/> (used by automated quickstart).</param>
+    public void Open(string bundle, ulong seed, IReadOnlyList<string>? extensions = null, bool skipTitleScreen = false)
     {
         Notes.Clear();
         if (Campaigns.FirstOrDefault(campaign =>
@@ -1349,6 +1393,7 @@ internal sealed class GameSession(ModuleLibrary library)
         _draftRolls = 0;
         _draftCreationId = null;
         _draftScores = null;
+        NewGameOptionValues.Clear();
         Party.Clear();
         if (CampaignRunner.StartingParty(set.Rules!, Campaign) is List<Character> fixedParty)
         {
@@ -1361,8 +1406,111 @@ internal sealed class GameSession(ModuleLibrary library)
         _completedCombatMetadata = null;
         _shownCombatFacts = 0;
         _shownCombatKey = null;
+        if (!skipTitleScreen && HasTitleScreen && Table is null)
+        {
+            Screen = Screen.CampaignTitle;
+            return;
+        }
+
         Screen = Screen.Party;
         RollDraftScores(creation: null, silent: true);
+    }
+
+    /// <summary>
+    /// Proceeds from <see cref="Screen.CampaignTitle"/> into a new game with optional pre-game option overrides,
+    /// seed override, and party creation mode (<c>"standard"</c> / <c>"custom"</c> vs <c>"skip"</c> / <c>"default"</c>).
+    /// </summary>
+    public void StartNewGame(
+        IEngineContext engine,
+        IReadOnlyDictionary<string, JsonNode?>? options = null,
+        string? partyChoice = null,
+        ulong? seedOverride = null)
+    {
+        Notes.Clear();
+        if (Screen != Screen.CampaignTitle || Rules is not RuleSet rules || Campaign is not Definition campaign)
+        {
+            return;
+        }
+
+        NewGameOptionValues.Clear();
+        if (options is not null)
+        {
+            foreach (KeyValuePair<string, JsonNode?> pair in options)
+            {
+                NewGameOptionValues[pair.Key] = pair.Value?.DeepClone();
+            }
+        }
+
+        if (seedOverride is ulong customSeed)
+        {
+            Seed = customSeed;
+        }
+
+        CampaignTitleScreenConfig? config = CampaignTitleScreen.Read(rules, campaign);
+        string declaredMode = config?.PartyMode ?? (HasFixedStartingParty ? "skip" : "standard");
+        bool usePartyForge = declaredMode switch
+        {
+            "standard" => true,
+            "skip" => false,
+            "choice" => string.Equals(partyChoice, "custom", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(partyChoice, "standard", StringComparison.OrdinalIgnoreCase),
+            _ => !HasFixedStartingParty,
+        };
+
+        Party.Clear();
+        if (!usePartyForge)
+        {
+            if (CampaignRunner.StartingParty(rules, campaign) is List<Character> fixedParty)
+            {
+                Party.AddRange(fixedParty);
+            }
+
+            Screen = Screen.Party;
+            Begin(engine);
+            return;
+        }
+
+        _rolls = 0;
+        _draftRolls = 0;
+        _draftCreationId = null;
+        _draftScores = null;
+        Screen = Screen.Party;
+        RollDraftScores(creation: null, silent: true);
+    }
+
+    /// <summary>Returns to the active campaign's <see cref="Screen.CampaignTitle"/> when declared, else quits to <see cref="Screen.Title"/>.</summary>
+    public void ReturnToCampaignTitle()
+    {
+        if (!HasTitleScreen || Set is null || Campaign is null || Rules is null)
+        {
+            Quit();
+            return;
+        }
+
+        Notes.Clear();
+        LastRefusal = null;
+        Recorder.EndSession(this);
+        _completedCombat = null;
+        _completedCombatMetadata = null;
+        _shownCombatFacts = 0;
+        _shownCombatKey = null;
+        _inventoryMember = null;
+        _pendingVideo = null;
+        _skipVideoRequested = false;
+        SetOverlayOpen(false);
+        Runner?.DisposeSpatial();
+        Runner = null;
+        Party.Clear();
+        if (CampaignRunner.StartingParty(Rules, Campaign) is List<Character> fixedParty)
+        {
+            Party.AddRange(fixedParty);
+        }
+
+        Log.Clear();
+        TableChat.Clear();
+        _sounds.Clear();
+        _sceneFacts.Clear();
+        Screen = Screen.CampaignTitle;
     }
 
     /// <summary>Raw rolled draft ability scores for the current roll-based creation method, or null.</summary>
@@ -1904,8 +2052,16 @@ internal sealed class GameSession(ModuleLibrary library)
             LastRefusal = null;
             Screen = Screen.Play;
             ApplyAllModuleOptions();
+            CampaignTitleScreen.ApplyNewGameState(Runner, NewGameOptionValues);
             Record(null, Runner.Begin(DeterministicRandom.Shared));
             ApplyAllModuleOptions();
+            List<PlayFact> newGameFacts = [];
+            CampaignTitleScreen.ApplyNewGameCommands(Runner, NewGameOptionValues, DeterministicRandom.Shared, newGameFacts);
+            if (newGameFacts.Count > 0)
+            {
+                Record(null, newGameFacts);
+            }
+
             SyncCombat(engine);
             Recorder.StartSession(this, initialPartyJson);
         }
@@ -2252,6 +2408,24 @@ internal sealed class GameSession(ModuleLibrary library)
             // Who sat where goes beside the save, so the game can be hosted again with the same people.
             using SeatSlots seats = new(engine);
             seats.Write(slot, Table?.ToJson().ToJsonString() ?? """{ "seats": [] }""");
+            if (Campaign is not null)
+            {
+                RecordSaveSlot(new SaveSlotSummary(
+                    slot,
+                    Campaign.Module,
+                    Campaign.Name,
+                    Runner.State.Area.Name,
+                    DateTimeOffset.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture)));
+                try
+                {
+                    PlayerSettings.Save(engine, this);
+                }
+                catch (Exception ex) when (ex is PersistenceStorageException or EngineCallException)
+                {
+                    // Best-effort save index persistence.
+                }
+            }
+
             Notes.Add($"Saved to {SaveSlots.Location(slot)}.");
         }
         catch (Exception exception) when (exception is PersistenceStorageException or EngineCallException)
@@ -2437,6 +2611,7 @@ internal sealed class GameSession(ModuleLibrary library)
 
             Screen = screen switch
             {
+                "campaigntitle" => Screen.CampaignTitle,
                 "party" => Screen.Party,
                 "play" => Screen.Play,
                 "combat" => Screen.Combat,
@@ -2575,6 +2750,7 @@ internal sealed class GameSession(ModuleLibrary library)
         Set = null;
         CampaignBundle = null;
         Campaign = null;
+        NewGameOptionValues.Clear();
         Party.Clear();
         Log.Clear();
         TableChat.Clear();

@@ -101,7 +101,7 @@ public static partial class DefinitionTypes
         ObjectKind emittedInteractable = new(
         [
             .. areaInteractable.Fields
-                .Where(field => field.Name != "pos")
+                .Where(field => field.Name is not ("pos" or "height"))
                 .Select(field => field.Name == "id" ? field with { Required = false } : field),
             new("height", new NumberKind(), false, "Optional height in world units above the cell's floor (default 0.5)."),
         ]);

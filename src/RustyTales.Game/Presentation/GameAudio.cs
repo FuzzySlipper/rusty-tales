@@ -113,7 +113,11 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
 
     private void UpdateMusic(GameSession session)
     {
-        Definition? music = session.Runner is CampaignRunner runner ? runner.State.Music : null;
+        Definition? music = session.Runner is CampaignRunner runner
+            ? runner.State.Music
+            : session.Screen == Screen.CampaignTitle && session.Rules is RuleSet rules
+                ? CampaignTitleScreen.Read(rules, session.Campaign)?.MusicAsset
+                : null;
         if (music == _playingMusic)
         {
             return;

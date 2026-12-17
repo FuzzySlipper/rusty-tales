@@ -390,6 +390,7 @@ export function createOverlay(send, ui, dragDrop = null) {
   let disposeVideoOptions = null;
   let modulePanelShowing = false;
   let modulePanelPauses = false;
+  let modulePanelFullscreen = false;
   const video = element('div', { class: 'gb-video-options' });
   import('@rusty-engine/video-options')
     .then(({ mountVideoOptions }) => {
@@ -526,6 +527,7 @@ export function createOverlay(send, ui, dragDrop = null) {
       ? [element('h3', {}, 'Playing together'), ...invitation(view.hosting), row(button('Leave the game', () => send({ action: 'leave' })))]
       : []));
   };
+  const leaveRow = element('div', { class: 'gb-row' });
   const saving = element('div', {},
     element('h3', {}, 'Save'),
     row(slot, button('Save', () => send({ action: 'save', slot: slot.value }))),
@@ -537,7 +539,19 @@ export function createOverlay(send, ui, dragDrop = null) {
       ui.workbench?.();
     }, { title: 'Open in-game Workbench debug surface (F9)' })),
     element('h3', {}, 'Leave'),
-    row(button('Quit to title', () => send({ action: 'quit' }))));
+    leaveRow);
+  let lastHasTitleScreen = null;
+  const syncLeaveButtons = (view) => {
+    const hasTs = Boolean(view?.hasTitleScreen);
+    if (hasTs === lastHasTitleScreen) {
+      return;
+    }
+    lastHasTitleScreen = hasTs;
+    leaveRow.replaceChildren(
+      ...(hasTs ? [button('Campaign title', () => send({ action: 'campaign-title' }))] : []),
+      button(hasTs ? 'All campaigns' : 'Quit to title', () => send({ action: 'quit' })),
+    );
+  };
 
   const frame = (heading, detail, ...body) => {
     const close = button('✕', () => ui.close(), { class: 'gb-close', 'aria-label': 'Close', 'data-focus-key': 'overlay:close' });
@@ -932,9 +946,12 @@ export function createOverlay(send, ui, dragDrop = null) {
     }
     const anyPlayerPanel = modules.playerPanel(view);
     syncSettings(view);
+    syncLeaveButtons(view);
     if (open?.kind === 'menu') {
       modulePanelShowing = false;
       modulePanelPauses = false;
+      modulePanelFullscreen = false;
+      node.classList.remove('gb-overlay-fullscreen');
       // The menu is the same nodes every time; leave it in place so its controls keep their state.
       // A pending live combat is a save boundary too. Keep the menu usable
       // over the fight so saving never requires resolving a player's choice.
@@ -970,6 +987,8 @@ export function createOverlay(send, ui, dragDrop = null) {
     const modulePanel = playerPanel ?? (showing === `panel:${automaticPanel?.id}` ? automaticPanel : null);
     modulePanelShowing = Boolean(modulePanel);
     modulePanelPauses = Boolean(modulePanel && modulePanel.pause !== false);
+    modulePanelFullscreen = Boolean(modulePanel && modulePanel.placement === 'fullscreen');
+    node.classList.toggle('gb-overlay-fullscreen', modulePanelFullscreen);
     // A module panel redraws only when what it reads or holds changed, so typing and focus survive other updates.
     if (modulePanel && showing === node.dataset.showing && !node.hidden && !modules.changed(view, modulePanel)) {
       return;
@@ -1030,6 +1049,7 @@ export function createOverlay(send, ui, dragDrop = null) {
     renderHud: (view, container) => modules.renderHud(view, container),
     settings,
     hasModulePanel: () => modulePanelShowing,
+    hasFullscreenPanel: () => modulePanelFullscreen,
     pausesPlay: () => modulePanelPauses,
     isCapturingKeybind: () => capturingControlId !== null,
     dispose: () => {

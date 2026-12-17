@@ -518,12 +518,37 @@ internal static class GameCommands
                     // A new campaign gets one seed; everything after replays from it.
                     ulong seed = payload.TryGetProperty("seed", out _) ? Seed(payload) : (ulong)DateTime.UtcNow.Ticks;
                     IReadOnlyList<string>? extensions = payload.TryGetProperty("extensions", out _) ? Texts(payload, "extensions") : null;
-                    session.Open(Text(payload, "campaign"), seed, extensions);
-                    // Campaigns with a fixed starting_party skip party creation in single-player play.
+                    bool skipTitle = payload.TryGetProperty("skipTitle", out JsonElement skipTitleEl) && skipTitleEl.ValueKind == JsonValueKind.True;
+                    session.Open(Text(payload, "campaign"), seed, extensions, skipTitle);
+                    // Campaigns with a fixed starting_party skip party creation in single-player play (unless presenting a module title_screen).
                     if (session.Screen == Screen.Party && session.HasFixedStartingParty && session.Table is null)
                     {
                         session.Begin(engine);
                     }
+                    break;
+                case "campaign-new-game":
+                {
+                    Dictionary<string, JsonNode?>? ngOpts = null;
+                    if (payload.TryGetProperty("options", out JsonElement optsEl) && optsEl.ValueKind == JsonValueKind.Object)
+                    {
+                        ngOpts = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
+                        foreach (JsonProperty prop in optsEl.EnumerateObject())
+                        {
+                            ngOpts[prop.Name] = JsonNode.Parse(prop.Value.GetRawText());
+                        }
+                    }
+
+                    string? partyChoice = Optional(payload, "partyMode");
+                    ulong? customSeed = payload.TryGetProperty("seed", out JsonElement seedEl)
+                        && seedEl.ValueKind is JsonValueKind.Number or JsonValueKind.String
+                        && !(seedEl.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(seedEl.GetString()))
+                        ? Seed(payload)
+                        : null;
+                    session.StartNewGame(engine, ngOpts, partyChoice, customSeed);
+                    break;
+                }
+                case "campaign-title":
+                    session.ReturnToCampaignTitle();
                     break;
                 case "roll-scores":
                     session.RollDraftScores(Optional(payload, "creation"));

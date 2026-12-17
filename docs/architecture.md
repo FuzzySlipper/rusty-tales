@@ -1534,7 +1534,7 @@ proportions) and ui-scale), plus digital intents mapped from keys: arrows and
 WASD move and turn, X turns around, L looks, digits choose menu options.
 Payloads come from the page, so `GameCommands` checks every field once and
 turns a bad one into a note; a key intent acts on a key press or on a UI claim
-with a positive value. Every rule decision is Core's. `GameSession` holds the screen (title, party, play, combat), the loaded
+with a positive value. Every rule decision is Core's. `GameSession` holds the screen (title, campaigntitle, party, play, combat), the loaded
 module set, the party being rolled and the `CampaignRunner`. Opening a
 campaign takes a `seed` from the payload or, without one, picks one from the
 clock: roll *n* of character creation uses

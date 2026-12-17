@@ -1832,6 +1832,82 @@ div.gb-mp-cell { border: 1px solid var(--gb-border); background: var(--gb-inset)
 .gb-wb-code { margin: 0 0 14px 0; padding: 8px 12px; background: #0c0f14; border: 1px solid #2c3444; border-radius: 6px; color: #ece6d9; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 .gb-video-skip { position: fixed; right: 18px; bottom: 18px; z-index: 40; padding: 8px 14px; font-size: 13px; background: rgba(12, 15, 20, 0.82); color: #ece6d9; border: 1px solid rgba(228, 169, 76, 0.7); border-radius: 4px; cursor: pointer; }
 .gb-video-skip[hidden] { display: none; }
+
+/* Fullscreen module panels (placement: "fullscreen") cover all HUD chrome cleanly */
+.gb-frame[data-fullscreen-panel="true"] > .gb-status,
+.gb-frame[data-fullscreen-panel="true"] > .gb-log-row,
+.gb-frame[data-fullscreen-panel="true"] > .gb-side,
+.gb-frame[data-fullscreen-panel="true"] > .gb-center-hud,
+.gb-frame[data-fullscreen-panel="true"] > .gb-fps-bar { opacity: 0; pointer-events: none; }
+.gb-overlay.gb-overlay-fullscreen {
+  position: fixed; inset: 0; z-index: 35; width: 100vw; height: 100vh; max-width: none; max-height: none;
+  margin: 0; border-radius: 0; display: flex; flex-direction: column;
+  background: radial-gradient(ellipse at center, color-mix(in srgb, var(--gb-background) 96%, transparent), #080a0e 100%);
+  padding: 28px 36px; box-sizing: border-box;
+}
+.gb-overlay.gb-overlay-fullscreen > .gb-body { flex: 1; min-height: 0; overflow: auto; max-width: 980px; width: 100%; margin: 0 auto; }
+.gb-overlay.gb-overlay-fullscreen > h2 { max-width: 980px; width: 100%; margin: 0 auto 14px auto; }
+
+/* Module-owned full-viewport campaign title screen (campaign.title_screen) */
+.gb-campaign-title {
+  position: relative; width: 100%; height: 100%; min-height: 100vh;
+  display: flex; align-items: center; justify-content: center;
+  overflow: hidden; background: #090b10; color: var(--gb-text);
+  font-family: var(--gb-body-font);
+}
+.gb-campaign-title[data-layout="left"] { justify-content: flex-start; padding-left: clamp(28px, 7vw, 96px); }
+.gb-campaign-title[data-layout="bottom"] { align-items: flex-end; padding-bottom: clamp(28px, 6vh, 72px); }
+.gb-ct-backdrop { position: absolute; inset: 0; z-index: 0; overflow: hidden; }
+.gb-ct-backdrop img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.gb-ct-scrim {
+  position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: radial-gradient(circle at center, rgba(8, 10, 15, 0.32) 0%, rgba(6, 8, 12, 0.78) 100%);
+}
+.gb-campaign-title[data-layout="left"] .gb-ct-scrim {
+  background: linear-gradient(90deg, rgba(6, 8, 12, 0.88) 0%, rgba(6, 8, 12, 0.56) 46%, rgba(6, 8, 12, 0.22) 100%);
+}
+.gb-campaign-title[data-layout="bottom"] .gb-ct-scrim {
+  background: linear-gradient(0deg, rgba(6, 8, 12, 0.90) 0%, rgba(6, 8, 12, 0.45) 48%, rgba(6, 8, 12, 0.18) 100%);
+}
+.gb-ct-notes { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); z-index: 5; max-width: 560px; }
+.gb-ct-stage {
+  position: relative; z-index: 2; display: flex; flex-direction: column; gap: 22px;
+  align-items: center; text-align: center; padding: 28px 34px; max-width: 560px;
+}
+.gb-campaign-title[data-layout="left"] .gb-ct-stage { align-items: flex-start; text-align: left; }
+.gb-campaign-title[data-layout="bottom"] .gb-ct-stage { max-width: 780px; }
+.gb-ct-header { display: flex; flex-direction: column; gap: 8px; }
+.gb-ct-title {
+  margin: 0; font-family: var(--gb-heading-font); font-size: clamp(32px, 4.8vw, 58px);
+  letter-spacing: 0.04em; color: var(--gb-accent); text-shadow: 0 3px 18px rgba(0, 0, 0, 0.85);
+}
+.gb-ct-logo img { max-width: min(520px, 82vw); max-height: 180px; width: auto; height: auto; filter: drop-shadow(0 4px 16px rgba(0, 0, 0, 0.8)); }
+.gb-ct-subtitle { margin: 0; font-size: 16px; color: var(--gb-text); text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85); }
+.gb-ct-tagline { margin: 0; font-size: 12.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--gb-muted); }
+.gb-ct-menu { display: flex; flex-direction: column; gap: 10px; min-width: 240px; width: min(300px, 80vw); }
+.gb-campaign-title[data-layout="bottom"] .gb-ct-menu { flex-direction: row; flex-wrap: wrap; justify-content: center; width: auto; }
+.gb-ct-btn {
+  padding: 11px 22px; font-size: 15px; font-family: var(--gb-heading-font);
+  letter-spacing: 0.04em; text-align: center;
+  background: color-mix(in srgb, var(--gb-background) 84%, transparent);
+  backdrop-filter: blur(4px);
+}
+.gb-ct-btn-muted { opacity: 0.82; font-size: 13px; }
+.gb-ct-modal-backdrop {
+  position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
+  background: rgba(5, 7, 11, 0.72); backdrop-filter: blur(4px); padding: 20px;
+}
+.gb-ct-modal-backdrop[hidden] { display: none; }
+.gb-ct-modal { width: min(640px, 94vw); max-height: 86vh; display: flex; flex-direction: column; }
+.gb-ct-modal > h2 { display: flex; align-items: center; justify-content: space-between; margin: 0 0 12px 0; }
+.gb-ct-modal-body { display: flex; flex-direction: column; gap: 12px; overflow: auto; max-height: 70vh; padding-right: 4px; }
+.gb-ct-options-body { max-width: none; }
+.gb-ct-field { display: flex; flex-direction: column; gap: 6px; }
+.gb-ct-modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px; }
+.gb-ct-save-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border: 1px solid var(--gb-border); border-radius: 5px; background: color-mix(in srgb, var(--gb-inset) 65%, transparent); }
+.gb-ct-save-info { display: flex; flex-direction: column; gap: 2px; }
+.gb-ct-save-time { font-size: 11px; }
+.gb-ct-credits { white-space: pre-wrap; line-height: 1.55; margin: 0; }
 `;
 
 /** A skin's stylesheet: its colours, custom Engine-loaded @font-face fonts, panel tile, frame and button faces cut into nine. */

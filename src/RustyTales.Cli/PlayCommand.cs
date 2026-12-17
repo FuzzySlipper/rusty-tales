@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Nodes;
 using Rusty.Engine.Persistence;
 using Rusty.Engine.Testing;
 using RustyTales.Core.Campaigns;
@@ -24,7 +25,7 @@ namespace RustyTales.Cli;
 internal static class PlayCommand
 {
     private const string Usage =
-        "Usage: tales play --campaign <path> [--party <file>,...] [--seed <n>] [--script <file>] [--save <save>] [--combat-control auto|manual] [--trace] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
+        "Usage: tales play --campaign <path> [--party <file>,...] [--seed <n>] [--new-game <id>=<value>]... [--script <file>] [--save <save>] [--combat-control auto|manual] [--trace] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
         + "       tales play --campaign <path> --load <save> [--script <file>] [--save <save>] [--trace] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
         + "Omit --party only for campaigns that declare starting_party. A save is a file, or with --store a save slot in that Engine persistence root (the Game's is .runtime/persistence under rusty dev).";
 
@@ -32,7 +33,7 @@ internal static class PlayCommand
 
     public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--campaign", "--modules", "--extension", "--party", "--seed", "--script", "--save", "--load", "--store", "--combat-control"], ["--trace", "--fail-on-refusal"]);
+        (Arguments parsed, string? error) = Arguments.Parse(args, ["--campaign", "--modules", "--extension", "--party", "--seed", "--new-game", "--script", "--save", "--load", "--store", "--combat-control"], ["--trace", "--fail-on-refusal"]);
         bool loading = parsed.Single("--load") is not null;
         if (error is null && (parsed.Positionals.Count != 0 || parsed.Single("--campaign") is null || (loading && parsed.Single("--party") is not null)))
         {
@@ -63,6 +64,20 @@ internal static class PlayCommand
             {
                 error = $"--store: there is no persistence root at {store}.";
             }
+        }
+
+        Dictionary<string, JsonNode?> newGameOverrides = new(StringComparer.Ordinal);
+        foreach (string rawPair in parsed.All("--new-game"))
+        {
+            int eq = rawPair.IndexOf('=');
+            if (eq <= 0)
+            {
+                return output.UsageError($"--new-game expects <id>=<value>, but was '{rawPair}'.");
+            }
+
+            string optId = rawPair[..eq].Trim();
+            string optVal = rawPair[(eq + 1)..];
+            newGameOverrides[optId] = JsonValue.Create(optVal);
         }
 
         if (error is not null)
@@ -134,7 +149,10 @@ internal static class PlayCommand
             ITalesRandom random = DeterministicRandom.Shared;
             if (!loading)
             {
-                transcript.Add(new PlayStep(null, runner.Begin(random)));
+                CampaignTitleScreen.ApplyNewGameState(runner, newGameOverrides);
+                List<PlayFact> startFacts = runner.Begin(random);
+                CampaignTitleScreen.ApplyNewGameCommands(runner, newGameOverrides, random, startFacts);
+                transcript.Add(new PlayStep(null, startFacts));
             }
 
             foreach (ScriptLine scriptLine in commands)

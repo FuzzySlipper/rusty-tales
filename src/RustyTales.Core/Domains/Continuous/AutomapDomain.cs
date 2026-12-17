@@ -351,7 +351,7 @@ public sealed class AutomapDomain : ITalesDomain
         ISpatialSession? session = config.Los && ContinuousAreaConfig.IsContinuous(area) && runner.SpatialBackend is not null
             ? runner.Continuous.SyncPlaceCollision(area, out _)
             : null;
-        SpatialVec3 eye = new(px, py, pz + eyeH);
+        SpatialVec3 eye = new(px, pz + eyeH, py);
 
         for (int cy = minY; cy <= maxY; cy++)
         {
@@ -374,7 +374,7 @@ public sealed class AutomapDomain : ITalesDomain
                 if (session is not null)
                 {
                     double dist = Math.Sqrt(distSq);
-                    SpatialVec3 target = new(wx, wy, pz + eyeH);
+                    SpatialVec3 target = new(wx, pz + eyeH, wy);
                     SpatialSegmentHit hit = session.CastSegment(eye, target);
                     // Allow exploring boundary wall cells whose surface stops the ray inside the cell.
                     if (hit.Hit && hit.Distance < dist - (config.CellSize * 0.65))

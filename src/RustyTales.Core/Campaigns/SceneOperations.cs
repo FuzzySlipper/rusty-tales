@@ -1899,9 +1899,14 @@ public sealed class SceneOperations(CampaignRunner runner)
 
     private static int RemoveItemCopies(Pack pack, Definition item, int remaining)
     {
-        for (int i = pack.Count - 1; i >= 0 && remaining > 0; i--)
+        for (int i = pack.CopyCells.Count - 1; i >= 0 && remaining > 0; i--)
         {
-            if (pack.CopyAt(i) is ItemCopy copy && copy.Item == item)
+            if (i >= pack.CopyCells.Count)
+            {
+                continue;
+            }
+
+            if (pack.CopyCells[i] is ItemCopy copy && copy.Item == item)
             {
                 pack.RemoveAt(i);
                 remaining--;
@@ -1915,6 +1920,11 @@ public sealed class SceneOperations(CampaignRunner runner)
     {
         for (int i = pack.CopyCells.Count - 1; i >= 0; i--)
         {
+            if (i >= pack.CopyCells.Count)
+            {
+                continue;
+            }
+
             if (pack.CopyCells[i] is ItemCopy copy && !keep(copy))
             {
                 pack.RemoveAt(i);

@@ -1178,6 +1178,44 @@ public static partial class DefinitionTypes
                     new("description", new TextKind(), false, "Optional short help text shown beneath the control label."),
                 ])), false, "Optional extra module-specific rebindable controls surfaced in Options → Controls."),
             ]), false, "Optional customization of the Options → Controls keybinding menu: hide irrelevant standard controls, force-show standard controls, or register extra module-specific rebindable controls."),
+            new("title_screen", new ObjectKind(
+            [
+                new("title", new TextKind(), false, "Display title shown on the module's title screen (defaults to campaign.name)."),
+                new("subtitle", new TextKind(), false, "Optional subtitle shown beneath the title or logo."),
+                new("tagline", new TextKind(), false, "Optional short flavour line or version stamp shown on the title screen."),
+                new("credits", new TextKind(), false, "Optional credits or about text surfaced via a Credits button on the title screen."),
+                new("backdrop", new ReferenceKind("asset", "picture"), false, "Optional full-viewport background artwork (image, sheet, or looping WebM video asset)."),
+                new("logo", new ReferenceKind("asset", "picture"), false, "Optional title logo picture asset displayed in place of the text heading."),
+                new("music", new ReferenceKind("asset", "music"), false, "Optional looping music track played while the campaign title screen is open."),
+                new("layout", new EnumKind(CampaignTitleScreen.Layouts), false, "Title menu framing over the backdrop: \"center\" (default), \"left\", or \"bottom\"."),
+                new("party_mode", new EnumKind(CampaignTitleScreen.PartyModes), false, "How New Game handles character creation: \"standard\" (enter built-in party forge), \"skip\" (enter play directly using starting_party or a module-owned fullscreen setup/intro), or \"choice\" (let the player pick Default Party vs. Custom Party; requires starting_party). Defaults to \"skip\" when starting_party is set, else \"standard\"."),
+                new("labels", new MapKind(new TextKind(), new TextKind()), false, "Optional button label overrides (keys: continue, new_game, load_game, options, credits, back, default_party, custom_party, start_game)."),
+                new("hide", new ListKind(new TextKind()), false, "Optional built-in title menu items to hide: continue, load_game, options, credits, back."),
+                new("new_game", new ObjectKind(
+                [
+                    new("title", new TextKind(), false, "Heading shown on the New Game setup panel (default \"New Game\")."),
+                    new("allow_seed", new BooleanKind(), false, "Whether to offer a custom world seed input in the New Game setup panel (default false)."),
+                    new("options", new ListKind(new ObjectKind(
+                    [
+                        new("id", new TextKind(), true, "Unique option identifier."),
+                        new("label", new TextKind(), true, "Player-facing label in the New Game setup panel."),
+                        new("description", new TextKind(), false, "Optional help text displayed beneath the control."),
+                        new("kind", new EnumKind(CampaignTitleScreen.OptionKinds), true, "Control kind: \"toggle\", \"select\", \"range\", or \"text\"."),
+                        new("default", new ScalarKind(), true, "Default value matching kind."),
+                        new("min", new NumberKind(), false, "Minimum value for \"range\" options."),
+                        new("max", new NumberKind(), false, "Maximum value for \"range\" options."),
+                        new("step", new NumberKind(), false, "Optional step increment for \"range\" options."),
+                        new("choices", new ListKind(new ObjectKind(
+                        [
+                            new("value", new TextKind(), true, "Stored value for this choice."),
+                            new("label", new TextKind(), true, "Display label for this choice."),
+                        ])), false, "Choice entries for \"select\" options."),
+                        new("variable", new TextKind(), false, "Optional campaign variable ID initialized before campaign.intro runs."),
+                        new("script_state", new TextKind(), false, "Optional script state field on this campaign module initialized before campaign.intro runs."),
+                        new("command", new TextKind(), false, "Optional play command dispatched right after campaign start (supports {value} placeholder)."),
+                    ])), false, "Optional pre-game options (difficulty, mode, name, etc.) configured before a new game starts."),
+                ]), false, "Optional New Game setup step shown when the player clicks New Game."),
+            ]), false, "Optional module-owned full-viewport title screen (backdrop, logo, music, Continue/New Game/Load/Options/Credits, pre-game options, and party-creation opt-in)."),
             new("combat_presentation", new EnumKind(["tactical", "first_person", "side_view"]), false, "Default combat framing for this campaign (\"tactical\", \"first_person\" or \"side_view\"), overriding the combat definition's presentation when set."),
             new("combat_layout", new EnumKind(["open", "from_area"]), false, "Default battlefield layout source for encounters without explicit terrain/tilemap: \"open\" (default) or \"from_area\" (project local dungeon corridors/doorways or overhead tilemap slices onto the tactical field)."),
             new("fog_of_war", new EnumKind(["explored", "none"]), false, "Default map/minimap Fog of War mode for areas without an explicit fog_of_war field: \"explored\" (the default) or \"none\"."),

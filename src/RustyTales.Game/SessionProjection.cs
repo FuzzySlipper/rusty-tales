@@ -142,7 +142,7 @@ internal static partial class SessionProjection
 
         if (session.Screen != Screen.Title)
         {
-            // Only active gameplay (play/combat) locks or confines the cursor; Title and Party creation keep it free.
+            // Only active gameplay (play/combat) locks or confines the cursor; Title, CampaignTitle and Party creation keep it free.
             projection["cursorMode"] = session.Screen is Screen.Play or Screen.Combat
                 && session.Campaign is { } campaign
                 && campaign.Json.TryGetProperty("rendering", out JsonElement rendering)
@@ -151,6 +151,13 @@ internal static partial class SessionProjection
                 : "unlocked";
             projection["seed"] = session.Seed.ToString(System.Globalization.CultureInfo.InvariantCulture);
             projection["extensions"] = new JsonArray(session.Set!.Extensions.Select(id => (JsonNode)id).ToArray());
+            projection["hasTitleScreen"] = session.HasTitleScreen;
+        }
+
+        if (session.Screen == Screen.CampaignTitle && session.Rules is RuleSet titleRules && session.Campaign is Definition titleCampaign)
+        {
+            projection["campaignName"] = titleCampaign.Name;
+            projection["titleScreen"] = BuildTitleScreen(session, titleRules, titleCampaign, imageUrl);
         }
 
         if (session.Screen == Screen.Party)
@@ -873,11 +880,64 @@ internal static partial class SessionProjection
         return (offset, (uint)bytes.Length);
     }
 
+    private static JsonObject BuildTitleScreen(GameSession session, RuleSet rules, Definition campaign, Func<Definition, string?> imageUrl)
+    {
+        CampaignTitleScreenConfig config = CampaignTitleScreen.Read(rules, campaign)!;
+        List<SaveSlotSummary> campaignSaves = session.SaveIndex
+            .Where(s => string.Equals(s.CampaignId, campaign.Module, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        return new JsonObject
+        {
+            ["title"] = config.Title,
+            ["subtitle"] = config.Subtitle,
+            ["tagline"] = config.Tagline,
+            ["credits"] = config.Credits,
+            ["layout"] = config.Layout,
+            ["partyMode"] = config.PartyMode,
+            ["hasStartingParty"] = config.HasStartingParty,
+            ["backdrop"] = config.BackdropAsset is not null ? Picture(rules, config.BackdropAsset, imageUrl) : null,
+            ["logo"] = config.LogoAsset is not null ? Picture(rules, config.LogoAsset, imageUrl) : null,
+            ["labels"] = new JsonObject(config.Labels.Select(pair => KeyValuePair.Create(pair.Key, (JsonNode?)JsonValue.Create(pair.Value)))),
+            ["hide"] = new JsonArray(config.Hide.Select(item => (JsonNode)item).ToArray()),
+            ["saves"] = new JsonArray(campaignSaves.Select(s => (JsonNode)new JsonObject
+            {
+                ["slot"] = s.Slot,
+                ["campaignId"] = s.CampaignId,
+                ["campaignName"] = s.CampaignName,
+                ["areaName"] = s.AreaName,
+                ["savedAt"] = s.SavedAtUtc,
+            }).ToArray()),
+            ["newGame"] = new JsonObject
+            {
+                ["title"] = config.NewGame.Title,
+                ["allowSeed"] = config.NewGame.AllowSeed,
+                ["options"] = new JsonArray(config.NewGame.Options.Select(opt => (JsonNode)new JsonObject
+                {
+                    ["id"] = opt.Id,
+                    ["label"] = opt.Label,
+                    ["description"] = opt.Description,
+                    ["kind"] = opt.Kind,
+                    ["default"] = CampaignTitleScreen.ValueToJsonNode(opt.Default),
+                    ["min"] = opt.Min,
+                    ["max"] = opt.Max,
+                    ["step"] = opt.Step,
+                    ["choices"] = new JsonArray(opt.Choices.Select(c => (JsonNode)new JsonObject
+                    {
+                        ["value"] = c.Value,
+                        ["label"] = c.Label,
+                    }).ToArray()),
+                }).ToArray()),
+            },
+        };
+    }
+
     private static string Status(GameSession session)
     {
         return session.Screen switch
         {
             Screen.Title => $"{session.Campaigns.Count} campaign(s) available",
+            Screen.CampaignTitle => session.Campaign!.Name,
             Screen.Party => $"{session.Campaign!.Name}: making a party ({session.Party.Count})",
             Screen.Combat when session.Combat is CombatObservation { Phase: CombatPhase.Ended } ended => $"{session.Campaign!.Name}: {Outcome(ended)}",
             Screen.Combat when session.Combat is CombatObservation live => $"{session.Campaign!.Name}: fighting{(live.ActiveActorId is string actor ? $" — {live.Combatants.FirstOrDefault(member => member.Id == actor)?.Name ?? actor}'s turn" : "")}",

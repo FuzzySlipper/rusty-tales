@@ -28,6 +28,7 @@ import { createSpellbook } from './panels/spellbook.js';
 import { createInventory } from './panels/inventory.js';
 import { createWorkbench } from './panels/workbench.js';
 import { createTitle } from './screens/title.js';
+import { createCampaignTitle } from './screens/campaignTitle.js';
 import { createParty } from './screens/party.js';
 import { buildActiveKeyMap, activeKeyCode, activeKeyLabel } from './controlsRegistry.js';
 
@@ -253,7 +254,9 @@ export function mountProductUi(root, context) {
     }
     gameOverKey = nextKey;
     const actions = [
-      button('Return to Title', () => send({ action: 'quit' }), { class: 'gb-btn-primary' }),
+      ...(projection.hasTitleScreen
+        ? [button('Title Screen', () => send({ action: 'campaign-title' }), { class: 'gb-btn-primary' })]
+        : [button('Return to Title', () => send({ action: 'quit' }), { class: 'gb-btn-primary' })]),
       ...(firstSlot ? [button(`Load "${firstSlot}"`, () => send({ action: 'load', slot: firstSlot }))] : []),
       button('Menu / Save & Load', () => ui.toggle({ kind: 'menu' })),
     ];
@@ -423,6 +426,7 @@ export function mountProductUi(root, context) {
     settingsDrawerBody);
   const sheet = element('section', { class: 'gb-panel gb-sheet', 'data-rusty-ui-interactive': '' }, sheetNotes, sheetBody, settingsDrawer);
   const renderTitle = createTitle(send);
+  const campaignTitle = createCampaignTitle(send, overlay.settings);
   const renderParty = createParty(send, rerender);
 
   const videoSkip = element(
@@ -528,9 +532,14 @@ export function mountProductUi(root, context) {
         if (viewSurface.parentNode !== view) {
           view.replaceChildren(viewSurface);
         }
-        frame.replaceChildren(...(playing ? playPanels : [sheet]));
-        if (!playing) {
-          settingsDrawerBody.append(overlay.settings);
+        if (screen === 'campaigntitle') {
+          campaignTitle.reset();
+          frame.replaceChildren(campaignTitle.node);
+        } else {
+          frame.replaceChildren(...(playing ? playPanels : [sheet]));
+          if (!playing) {
+            settingsDrawerBody.append(overlay.settings);
+          }
         }
       }
     }
@@ -591,6 +600,7 @@ export function mountProductUi(root, context) {
         open = null;
       }
       overlay.render(projection, open?.kind === 'spellbook' ? null : open);
+      frame.dataset.fullscreenPanel = overlay.hasFullscreenPanel() ? 'true' : 'false';
       spellbook.render(projection, open);
       syncOverlayPause();
       if (open !== null || overlay.hasModulePanel() || projection.inventory?.open || projection.ended) {
@@ -610,11 +620,18 @@ export function mountProductUi(root, context) {
       return;
     }
 
+    frame.dataset.fullscreenPanel = 'false';
     isoPickOverlay.style.display = 'none';
     reticlePrompt.hidden = true;
     reticlePromptKey = '';
     gameOverOverlay.hidden = true;
     gameOverKey = '';
+    if (screen === 'campaigntitle') {
+      overlay.render(projection, null);
+      syncOverlayPause();
+      campaignTitle.render(projection);
+      return;
+    }
     const sheetState = shownScreen === screen
       ? {
         scrollTop: sheet.scrollTop,
@@ -818,6 +835,9 @@ export function mountProductUi(root, context) {
 
   const onKeyDown = (ev) => {
     if (overlay?.isCapturingKeybind?.()) {
+      return;
+    }
+    if (lastView?.screen === 'campaigntitle' && campaignTitle.handleKeyDown(ev)) {
       return;
     }
     if (ev.repeat || ev.metaKey || ev.altKey) {

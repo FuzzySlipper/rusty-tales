@@ -309,6 +309,7 @@ public sealed partial class RuleSetBuilder
             }
 
             CheckCampaignControls(campaign);
+            CheckCampaignTitleScreen(campaign);
         }
 
         foreach (ModuleManifest module in _manifests.Values)
@@ -3320,6 +3321,78 @@ public sealed partial class RuleSetBuilder
                 }
 
                 idx++;
+            }
+        }
+    }
+
+    private void CheckCampaignTitleScreen(Definition campaign)
+    {
+        if (!campaign.Json.TryGetProperty("title_screen", out JsonElement ts) || ts.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        bool hasStartingParty = campaign.Json.TryGetProperty("starting_party", out _);
+        if (ts.TryGetProperty("party_mode", out JsonElement modeEl) && modeEl.ValueKind == JsonValueKind.String)
+        {
+            string mode = modeEl.GetString()!;
+            if (mode == "choice" && !hasStartingParty)
+            {
+                Error(campaign, "campaign.title_screen", "$.title_screen.party_mode", "party_mode \"choice\" requires campaign.starting_party so players can choose between the default party and a custom party.");
+            }
+            else if (mode == "skip" && !hasStartingParty)
+            {
+                (int min, _) = Domains.PartyDomain.SizeOf(campaign);
+                if (min > 0)
+                {
+                    Error(campaign, "campaign.title_screen", "$.title_screen.party_mode", $"party_mode \"skip\" without campaign.starting_party requires party.min == 0 (currently {min}).");
+                }
+            }
+        }
+
+        if (ts.TryGetProperty("hide", out JsonElement hideEl) && hideEl.ValueKind == JsonValueKind.Array)
+        {
+            int idx = 0;
+            foreach (JsonElement item in hideEl.EnumerateArray())
+            {
+                string key = item.GetString()!.Trim();
+                if (!CampaignTitleScreen.HideableItems.Contains(key))
+                {
+                    Error(campaign, "campaign.title_screen", $"$.title_screen.hide[{idx}]", $"'{key}' is not a hideable title screen menu item. Known items: {string.Join(", ", CampaignTitleScreen.HideableItems.Order(StringComparer.Ordinal))}.");
+                }
+
+                idx++;
+            }
+        }
+
+        if (ts.TryGetProperty("new_game", out JsonElement ngEl)
+            && ngEl.ValueKind == JsonValueKind.Object
+            && ngEl.TryGetProperty("options", out JsonElement optEl)
+            && optEl.ValueKind == JsonValueKind.Array)
+        {
+            HashSet<string> seen = new(StringComparer.Ordinal);
+            int idx = 0;
+            foreach (JsonElement entry in optEl.EnumerateArray())
+            {
+                string optPath = $"$.title_screen.new_game.options[{idx++}]";
+                NewGameOption? parsed = CampaignTitleScreen.ParseOption(
+                    entry,
+                    optPath,
+                    seen,
+                    (p, msg) => Error(campaign, "campaign.title_screen", p, msg));
+                if (parsed?.Variable is string varId)
+                {
+                    Definition? varDef = _rules.Find(DefinitionTypes.Variable, varId, out _)
+                        ?? _rules.Find(DefinitionTypes.Variable, $"{campaign.Module}:{varId}", out _);
+                    if (varDef is null)
+                    {
+                        Error(campaign, "campaign.title_screen", $"{optPath}.variable", $"Unknown campaign variable '{varId}'.");
+                    }
+                    else if (!CampaignTitleScreen.IsCampaignScope(varDef))
+                    {
+                        Error(campaign, "campaign.title_screen", $"{optPath}.variable", $"Variable '{varId}' must have scope \"campaign\" to be initialized by new_game options.");
+                    }
+                }
             }
         }
     }

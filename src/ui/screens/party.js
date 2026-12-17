@@ -515,7 +515,7 @@ export function createParty(send, rerender) {
             readyToBegin ? `${party.length}/${size.max} Ready` : `${party.length}/${size.max} · Need ${size.min}+`),
           ...(view.extensions?.length ? [element('span', { class: 'gb-pill' }, `Extensions: ${view.extensions.join(', ')}`)] : []))),
       element('div', { class: 'gb-header-actions' },
-        button('Back', () => send({ action: 'quit' })),
+        button(view.hasTitleScreen ? 'Back to Title' : 'Back', () => send({ action: view.hasTitleScreen ? 'campaign-title' : 'quit' })),
         beginButton));
 
     // At a hosted table: who is here and which characters each has made.

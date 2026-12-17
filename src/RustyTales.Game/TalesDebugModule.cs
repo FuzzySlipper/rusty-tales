@@ -332,6 +332,9 @@ public sealed class TalesDebugModule : IDebugCommandModule
             case Screen.Title:
                 Copy("campaigns", "hosting");
                 break;
+            case Screen.CampaignTitle:
+                Copy("campaignName", "titleScreen", "hosting");
+                break;
             case Screen.Party:
                 Copy("campaignName", "rulesetTitle", "partySize", "party", "draftScores", "races", "classes", "hosting");
                 break;
@@ -666,7 +669,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             return DebugCommandResult.Failure(DebugCommandStatus.Failed, $"Campaign '{campaign}' not found. Available: {offered}");
         }
 
-        _session.Open(choice.Bundle, parsedSeed);
+        _session.Open(choice.Bundle, parsedSeed, skipTitleScreen: true);
         if (_session.Screen != Screen.Party || _session.Rules is not RuleSet rules || _session.Campaign is not Definition openCampaign)
         {
             return DebugCommandResult.Failure(DebugCommandStatus.Failed, string.Join(" ", _session.Notes));

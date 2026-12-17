@@ -71,6 +71,10 @@ public sealed class WorldInteractionDomain : ITalesDomain
         new("when", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional boolean guard (self is the active party leader); active or auto-collectible only while true."),
         new("auto_collect", new BooleanKind(), false, "If true, automatically collects on proximity overlap within collect_radius whenever when holds (for example medikits, armor bonuses, ammo, or weapon pickups)."),
         new("collect_radius", new NumberKind(), false, "Proximity radius in world units for auto_collect pickups (default 1.2)."),
+        new("prompt", new BooleanKind(), false, "Whether reticle focus and [E] interaction prompts target this interactable (defaults to false for auto_collect: true pickups, true otherwise)."),
+        new("sprite", new ReferenceKind("asset", "picture"), false, "Optional 2D image or sprite-sheet asset rendered as an upright 3D billboard at pos while this interactable is active (automatically hidden once collected/opened)."),
+        new("height", new NumberKind(), false, "Optional world height in metres/cells for the 3D billboard sprite (> 0; defaults to the sheet's authored height when present, else 0.75)."),
+        new("scale", new NumberKind(), false, "Optional uniform scale multiplier applied to the 3D billboard sprite (> 0; defaults to 1.0)."),
         new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "alter_stat", "check", "if"])), false, "Optional inline operations run when collected or activated."),
         new("member", new EnumKind(["leader", "party", "random"]), false, "Which active party member(s) receive inline operations: \"leader\" (default), \"party\", or \"random\"."),
         new("once", new BooleanKind(), false, "If true, can only be used once per campaign."),
@@ -240,6 +244,26 @@ public sealed class WorldInteractionDomain : ITalesDomain
                 if (item.TryGetProperty("reach", out JsonElement reachEl) && reachEl.GetDouble() <= 0)
                 {
                     Error($"{itemPath}.reach", "Interactable reach must be > 0.");
+                }
+
+                if (item.TryGetProperty("height", out JsonElement heightEl) && heightEl.GetDouble() <= 0)
+                {
+                    Error($"{itemPath}.height", "Interactable height must be > 0.");
+                }
+
+                if (item.TryGetProperty("scale", out JsonElement scaleEl) && scaleEl.GetDouble() <= 0)
+                {
+                    Error($"{itemPath}.scale", "Interactable scale must be > 0.");
+                }
+
+                if (item.TryGetProperty("sprite", out _))
+                {
+                    Definition spriteAsset = rules.Reference(area, $"{itemPath}.sprite");
+                    string media = Media.MediaOf(spriteAsset);
+                    if (media is not ("image" or "sheet") || Media.IsSvg(spriteAsset))
+                    {
+                        Error($"{itemPath}.sprite", $"Interactable '{id}' sprite '{spriteAsset.QualifiedId}' must be an 8-bit RGBA PNG image or sheet asset.");
+                    }
                 }
 
                 if (item.TryGetProperty("door", out JsonElement doorEl) && doorEl.GetString() is string doorId)

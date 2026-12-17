@@ -38,6 +38,16 @@ internal static class PlayerSettings
             ["keybinds"] = session.Keybinds.Count > 0
                 ? new JsonObject(session.Keybinds.Select(pair => KeyValuePair.Create(pair.Key, (JsonNode?)pair.Value)))
                 : null,
+            ["save_index"] = session.SaveIndex.Count > 0
+                ? new JsonArray(session.SaveIndex.Select(entry => (JsonNode)new JsonObject
+                {
+                    ["slot"] = entry.Slot,
+                    ["campaignId"] = entry.CampaignId,
+                    ["campaignName"] = entry.CampaignName,
+                    ["areaName"] = entry.AreaName,
+                    ["savedAt"] = entry.SavedAtUtc,
+                }).ToArray())
+                : null,
         };
         using ProductStateStore<byte[]> store = new(engine, Scope, new Utf8Codec());
         store.Save(Key, System.Text.Encoding.UTF8.GetBytes(settings.ToJsonString()));
@@ -132,6 +142,22 @@ internal static class PlayerSettings
                     if (entry.Value.ValueKind == JsonValueKind.String)
                     {
                         session.RestoreKeybind(entry.Name, entry.Value.GetString()!);
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("save_index", out JsonElement saveIdx) && saveIdx.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement item in saveIdx.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.Object
+                        && item.TryGetProperty("slot", out JsonElement slotEl) && slotEl.ValueKind == JsonValueKind.String
+                        && item.TryGetProperty("campaignId", out JsonElement campEl) && campEl.ValueKind == JsonValueKind.String)
+                    {
+                        string campName = item.TryGetProperty("campaignName", out JsonElement cn) && cn.ValueKind == JsonValueKind.String ? cn.GetString()! : campEl.GetString()!;
+                        string areaName = item.TryGetProperty("areaName", out JsonElement an) && an.ValueKind == JsonValueKind.String ? an.GetString()! : "";
+                        string savedAt = item.TryGetProperty("savedAt", out JsonElement sa) && sa.ValueKind == JsonValueKind.String ? sa.GetString()! : "";
+                        session.RestoreSaveSlot(new SaveSlotSummary(slotEl.GetString()!, campEl.GetString()!, campName, areaName, savedAt));
                     }
                 }
             }

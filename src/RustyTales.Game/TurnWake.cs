@@ -291,6 +291,9 @@ internal sealed class TurnWake : IDisposable
             case Screen.Title:
                 return new PendingTurn(0, Instance, screen, "title", null, null, null, "Title screen", "title");
 
+            case Screen.CampaignTitle:
+                return new PendingTurn(0, Instance, screen, "campaign-title", null, null, campaign, $"{session.Campaign?.Name ?? campaign} title screen", $"campaign-title:{campaign}");
+
             case Screen.Party:
                 return new PendingTurn(
                     0,

@@ -76,6 +76,9 @@ internal sealed class SceneView : IDisposable
     private readonly List<IDisposable> _retired = [];
     private readonly List<Prop> _props = [];
     private readonly Dictionary<string, DynamicPropVisual> _dynamicProps = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, InteractableVisual> _interactableVisuals = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Appearance?> _interactableAppearances = new(StringComparer.Ordinal);
+    private readonly List<IDisposable> _interactableSpriteHandles = [];
     private readonly List<ActorVisual> _actors = [];
     private bool _showingCombat;
     private ulong? _viewRevision;
@@ -415,6 +418,7 @@ internal sealed class SceneView : IDisposable
                 _prefabs.Sync(rules, session.Set, runner, state.Area, dark, lighting, isClassicOverhead, facts, isClassicOverhead && isTilemap ? null : Floor, (focusX, focusY));
                 ShowPlates(runner, state.Area, facts, dark, isClassicOverhead, lighting);
                 ShowFloorItems(rules, session.Set, runner, state.Area, facts, dark, isClassicOverhead, isOverhead, lighting);
+                ShowInteractables(rules, session.Set, runner, state.Area, scene, dark, isOverhead);
                 ShowActors(rules, session.Set, runner, state, scene, dark, lighting, focusX, focusY);
 
                 // The party's own timed move (a real-time area's step, turn or push) carries the camera over its length.
@@ -686,6 +690,14 @@ internal sealed class SceneView : IDisposable
             foreach (DynamicPropVisual dyn in _dynamicProps.Values)
             {
                 changed |= dyn.Figure.Tick(_frames);
+            }
+
+            foreach (InteractableVisual iv in _interactableVisuals.Values)
+            {
+                if (iv.Figure is not null)
+                {
+                    changed |= iv.Figure.Tick(_frames);
+                }
             }
 
             foreach (ActorVisual actor in _actors)
@@ -1234,6 +1246,13 @@ internal sealed class SceneView : IDisposable
 
         _floorItemMeshHandles.Clear();
         _floorItemMeshes.Clear();
+        foreach (IDisposable handle in _interactableSpriteHandles)
+        {
+            handle.Dispose();
+        }
+
+        _interactableSpriteHandles.Clear();
+        _interactableAppearances.Clear();
         _plateAppearance.Dispose();
         _platePressedAppearance.Dispose();
         _partyProjectileMesh.Dispose();
@@ -1786,6 +1805,133 @@ internal sealed class SceneView : IDisposable
         return loaded;
     }
 
+    private void ShowInteractables(RuleSet rules, ModuleSet set, CampaignRunner runner, Definition area, SceneFacts facts, bool dark, bool overhead)
+    {
+        IReadOnlyList<WorldInteraction.InteractableSpriteVisual> visuals = WorldInteraction.VisibleInteractableSprites(runner, area);
+        if (visuals.Count == 0 && _interactableVisuals.Count == 0)
+        {
+            return;
+        }
+
+        HashSet<string> activeKeys = new(StringComparer.Ordinal);
+        foreach (WorldInteraction.InteractableSpriteVisual v in visuals)
+        {
+            string key = $"{area.QualifiedId}@{v.Id}";
+            string spriteKey = $"{v.Asset.QualifiedId}@{v.Height:F3}@{overhead}";
+            activeKeys.Add(key);
+
+            if (!_interactableVisuals.TryGetValue(key, out InteractableVisual? entry)
+                || !string.Equals(entry.SpriteKey, spriteKey, StringComparison.Ordinal))
+            {
+                if (entry?.Figure is not null)
+                {
+                    entry.Figure.Retire(_retired);
+                }
+
+                entry = CreateInteractableVisual(rules, set, v.Asset, v.Height, overhead, spriteKey);
+                if (entry is null)
+                {
+                    _interactableVisuals.Remove(key);
+                    continue;
+                }
+
+                _interactableVisuals[key] = entry;
+            }
+
+            Vector3 worldPos = new((float)v.X, (float)v.Z, (float)v.Y);
+            if (entry.Figure is IFigure fig)
+            {
+                fig.Place(new FigurePose(worldPos, 0f, fig.FacesRight, entry.FigureScale));
+                fig.Emit(!dark, facts);
+            }
+            else if (!dark && entry.Appearance is Appearance app)
+            {
+                Transform placement = new(worldPos, Quaternion.Identity, Vector3.One);
+                facts.Appearances.Add(new AppearanceFact(entry.ObjectId, false, 0, placement, app, true, RenderLayer.Scene));
+            }
+        }
+
+        foreach (string staleKey in _interactableVisuals.Keys.Where(k => !activeKeys.Contains(k)).ToList())
+        {
+            if (_interactableVisuals[staleKey].Figure is IFigure staleFig)
+            {
+                staleFig.Retire(_retired);
+            }
+
+            _interactableVisuals.Remove(staleKey);
+        }
+    }
+
+    private InteractableVisual? CreateInteractableVisual(RuleSet rules, ModuleSet set, Definition asset, float height, bool overhead, string spriteKey)
+    {
+        if (string.Equals(Media.MediaOf(asset), "sheet", StringComparison.Ordinal)
+            && asset.Json.TryGetProperty("faces", out _)
+            && asset.Json.TryGetProperty("height", out JsonElement sheetHeightEl)
+            && AreaFigure(rules, set, asset, overhead) is IFigure fig)
+        {
+            fig.Play("idle", loop: true);
+            float baseH = (float)Math.Max(0.05, sheetHeightEl.GetDouble());
+            return new InteractableVisual(spriteKey, fig, height / baseH, 0, null);
+        }
+
+        Appearance? app = ResolveInteractableBillboard(rules, set, asset, height, overhead);
+        return app is null ? null : new InteractableVisual(spriteKey, null, 1f, _ids.Objects.Take(), app);
+    }
+
+    private Appearance? ResolveInteractableBillboard(RuleSet rules, ModuleSet set, Definition asset, float height, bool overhead)
+    {
+        ModuleSource source = set.LoadOrder.First(loaded => loaded.Manifest.Id == asset.Module).Manifest.Source;
+        string cacheKey = $"{asset.QualifiedId}@{source.CacheKey}@{height:F3}@{overhead}";
+        if (_interactableAppearances.TryGetValue(cacheKey, out Appearance? cached))
+        {
+            return cached;
+        }
+
+        if (_art.TextureFor(set, asset) is not RenderResource tex
+            || !rules.ImageSizes.TryGetValue(asset, out (int Width, int Height) imgSize)
+            || imgSize.Width <= 0
+            || imgSize.Height <= 0)
+        {
+            _interactableAppearances[cacheKey] = null;
+            return null;
+        }
+
+        JsonElement fs = default;
+        bool isSheet = string.Equals(Media.MediaOf(asset), "sheet", StringComparison.Ordinal)
+            && asset.Json.TryGetProperty("frame_size", out fs)
+            && fs.ValueKind == JsonValueKind.Array
+            && fs.GetArrayLength() == 2;
+        int fw = isSheet ? fs[0].GetInt32() : imgSize.Width;
+        int fh = isSheet ? fs[1].GetInt32() : imgSize.Height;
+        Vector2 worldSize = new(height * fw / Math.Max(1, fh), height);
+        SpriteAtlasFrame frame = TextureSampling.Frame(asset, 0, 0, 0, fw, fh, imgSize, worldSize);
+        SpriteAtlas atlas = _engine.Graphics.CreateSpriteAtlas(new SpriteAtlasCreateRequest(tex, new[] { frame }));
+        _interactableSpriteHandles.Add(atlas);
+        SpriteMaterialDescriptor mat = new(
+            SpriteLightingMode.Unlit,
+            default,
+            default,
+            0f,
+            0f,
+            SpriteAlphaMode.Mask,
+            0.5f,
+            SpriteShadowPolicy.None);
+        Appearance app = _engine.Graphics.CreateSpriteFromAtlas(new SpriteFromAtlasRequest(
+            atlas,
+            0,
+            new Vector2(0.5f, 0f),
+            Vector2.One,
+            overhead ? BillboardMode.Spherical : BillboardMode.Cylindrical,
+            SpriteSizeMode.World,
+            20,
+            SpriteDepthPolicy.Default,
+            new Color(1f, 1f, 1f, 1f),
+            mat));
+        _interactableSpriteHandles.Add(app);
+        _interactableAppearances[cacheKey] = app;
+        return app;
+    }
+
     private static MeshResource CreateProjectileBoltMesh(IGraphicsService graphics, Material material)
     {
         // Compact diamond octahedron scaled per projectile flight axis.
@@ -1837,6 +1983,12 @@ internal sealed class SceneView : IDisposable
         }
 
         _dynamicProps.Clear();
+        foreach (InteractableVisual iv in _interactableVisuals.Values)
+        {
+            iv.Figure?.Retire(_retired);
+        }
+
+        _interactableVisuals.Clear();
         foreach (ActorVisual actor in _actors)
         {
             actor.Figure.Retire(_retired);
@@ -2078,6 +2230,8 @@ internal sealed class SceneView : IDisposable
     private sealed record Prop(IFigure Figure, int CellIndex, int X, int Y, bool IsAreaObject = false, string? ObjectId = null, int Width = 1, int Height = 1);
 
     private sealed record DynamicPropVisual(string SpriteId, IFigure Figure);
+
+    private sealed record InteractableVisual(string SpriteKey, IFigure? Figure, float FigureScale, ulong ObjectId, Appearance? Appearance);
 
     /// <summary>An area actor: the figure it shows now, and the asset it was made from (an actor can change look).</summary>
     private sealed record ActorVisual(string Id, Definition Sprite, IFigure Figure, bool Overhead);
