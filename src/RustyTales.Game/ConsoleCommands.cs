@@ -64,6 +64,16 @@ internal static class ConsoleCommands
 
         if (verb is "help" or "?")
         {
+            if (words.Length > 1 && session.Screen == Screen.Play)
+            {
+                payload = new JsonObject
+                {
+                    ["action"] = "play",
+                    ["command"] = $"help {string.Join(" ", words[1..])}",
+                };
+                return true;
+            }
+
             localNotice = HelpFor(session);
             return true;
         }
@@ -1423,10 +1433,18 @@ internal static class ConsoleCommands
 
     private static string HelpFor(GameSession session)
     {
+        if (session.Screen == Screen.Play)
+        {
+            string baseHelp = "Play console: forward/back/left/right/north/east/south/west, search, look, status, journal [category], codex [category], talk [name|dir], ask <topic>, ask <npc> about <topic>, bye, choose <n>, adjacent objects (look at <obj>, <verb> <obj>, throw <item> at <obj>, use <item> on <obj>, give <item> to <obj>, cast <spell> at <obj>), equip <member> <item|C5>, unequip <member> <item|slot>, move <from> <to>, discard <place>, use <member> <item|C5> [target], cast <member> <spell>, inv [member|close], combatmode <auto|manual> [member], pass-lead <seat>, spells/memorise, save [slot], load [slot], stable save/export, say <msg>.";
+            IReadOnlyList<string> scriptVerbs = CampaignRunner.ScriptCommandVerbs(session.Runner?.Rules.Scripts);
+            return scriptVerbs.Count > 0
+                ? $"{baseHelp}\nModule commands: {string.Join(", ", scriptVerbs)}. (Type 'help <command>' for details.)"
+                : $"{baseHelp} (Type 'help <command>' for details.)";
+        }
+
         return session.Screen switch
         {
             Screen.Combat => "Combat console: inspect, journal, attack [target name or actor-id e.g. 'attack Skeleton 2' / 'attack side-2-member-1'], act <action> [target], move <x,y>, end [actor], auto [actor], manual [actor], combatmode <auto|manual> [member], decide <option|decline>, continue (when fight ends), save [slot], load [slot], say <msg>, or full `combat ...` commands.",
-            Screen.Play => "Play console: forward/back/left/right/north/east/south/west, search, look, status, journal [category], codex [category], talk [name|dir], ask <topic>, ask <npc> about <topic>, bye, choose <n>, objects (move adjacent): look at <obj>, <verb> <obj>, throw <item> at <obj>, use <item> on <obj>, give <item> to <obj>, cast <spell> at <obj>, equip <member> <item|C5>, unequip <member> <item|slot>, move <from> <to>, discard <place>, use <member> <item|C5> [target], cast <member> <spell>, inv [member|close], combatmode <auto|manual> [member], pass-lead <seat>, spells/memorise, save [slot], load [slot], stable save/export, say <msg>.",
             _ => "Console: save [slot], load [slot], spells/memorise, stable save/export, quit.",
         };
     }
