@@ -636,12 +636,18 @@ internal static partial class SessionProjection
                         }
                     }
 
+                    BoardObject? boardMeta = runner.Board.Find(state.Area, obj.Id);
                     JsonObject objNode = new()
                     {
                         ["id"] = obj.Id,
                         ["name"] = obj.Name,
+                        ["kind"] = boardMeta?.Kind ?? obj.Id,
                         ["x"] = obj.X,
                         ["y"] = obj.Y,
+                        ["width"] = boardMeta?.Width ?? 1,
+                        ["height"] = boardMeta?.Height ?? 1,
+                        ["dynamic"] = boardMeta?.Dynamic ?? false,
+                        ["attached"] = boardMeta?.Attached ?? false,
                         ["distance"] = distance,
                         ["adjacent"] = obj.InReach,
                         ["direction"] = obj.Direction is Facing d ? Facings.Name(d) : null,

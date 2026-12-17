@@ -68,6 +68,8 @@ public sealed class AreaObjects(CampaignRunner runner)
         string? SpellToken,
         int? Member);
 
+    private static readonly JsonElement EmptyObjectJson = JsonDocument.Parse("{}").RootElement;
+
     internal sealed record AreaObjectEntry(
         int Index,
         string Id,
@@ -77,7 +79,9 @@ public sealed class AreaObjects(CampaignRunner runner)
         bool InReach,
         Facing? Direction,
         JsonElement Json,
-        Definition? Sprite);
+        Definition? Sprite,
+        bool IsDynamic = false,
+        string? DynamicKind = null);
 
     /// <summary>Returns whether <c>area.objects[objectIndex]</c> is currently visible according to its <c>when</c> guard.</summary>
     public bool IsObjectPropVisible(Definition area, int objectIndex)
@@ -437,55 +441,99 @@ public sealed class AreaObjects(CampaignRunner runner)
 
     internal List<AreaObjectEntry> ActiveObjectsInArea(Definition area, bool reachableOnly, bool includeConcealed = false)
     {
-        if (!area.Json.TryGetProperty("objects", out JsonElement objects))
-        {
-            return [];
-        }
-
         AreaMap map = runner.Grid.Map(area);
         List<AreaObjectEntry> result = [];
-        int index = 0;
-        foreach (JsonElement obj in objects.EnumerateArray())
+        if (area.Json.TryGetProperty("objects", out JsonElement objects) && objects.ValueKind == JsonValueKind.Array)
         {
-            string path = $"$.objects[{index}]";
-            if (obj.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{path}.when"))
+            int index = 0;
+            foreach (JsonElement obj in objects.EnumerateArray())
             {
-                index++;
-                continue;
-            }
-
-            string id = obj.GetProperty("id").GetString()!;
-            if (!includeConcealed && IsObjectConcealed(area, id, obj))
-            {
-                index++;
-                continue;
-            }
-
-            (int ox, int oy) = EffectiveObjectCell(area, id, obj);
-            Facing? direction = null;
-            bool inReach = ox == State.X && oy == State.Y;
-            if (!inReach && AreaActors.Distance(ox, oy, State.X, State.Y) == 1)
-            {
-                Facing dir = DirectionFromTo(State.X, State.Y, ox, oy);
-                if (runner.Grid.EdgeFor(map, State.X, State.Y, dir) == Edge.Open)
+                string path = $"$.objects[{index}]";
+                if (obj.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{path}.when"))
                 {
-                    inReach = true;
-                    direction = dir;
+                    index++;
+                    continue;
+                }
+
+                string id = obj.GetProperty("id").GetString()!;
+                if (!includeConcealed && IsObjectConcealed(area, id, obj))
+                {
+                    index++;
+                    continue;
+                }
+
+                (int ox, int oy) = EffectiveObjectCell(area, id, obj);
+                Facing? direction = null;
+                bool inReach = ox == State.X && oy == State.Y;
+                if (!inReach && AreaActors.Distance(ox, oy, State.X, State.Y) == 1)
+                {
+                    Facing dir = DirectionFromTo(State.X, State.Y, ox, oy);
+                    if (runner.Grid.EdgeFor(map, State.X, State.Y, dir) == Edge.Open)
+                    {
+                        inReach = true;
+                        direction = dir;
+                    }
+                }
+
+                if (reachableOnly && !inReach)
+                {
+                    index++;
+                    continue;
+                }
+
+                string name = obj.GetProperty("name").GetString()!;
+                Definition? sprite = obj.TryGetProperty("sprite", out _)
+                    ? Rules.Reference(area, $"{path}.sprite")
+                    : null;
+                result.Add(new AreaObjectEntry(index, id, name, ox, oy, inReach, direction, obj, sprite));
+                index++;
+            }
+        }
+
+        // Include runtime-spawned board objects (spawn_object) alongside static area.objects.
+        List<DynamicWorldObject> dynamics = State.Features.DynamicObjects.Values
+            .Where(d => string.Equals(d.AreaId, area.QualifiedId, StringComparison.Ordinal))
+            .OrderBy(d => d.Y)
+            .ThenBy(d => d.X)
+            .ThenBy(d => d.Id, StringComparer.Ordinal)
+            .ToList();
+        foreach (DynamicWorldObject dyn in dynamics)
+        {
+            int ox = dyn.X;
+            int oy = dyn.Y;
+            Facing? direction = null;
+            bool inReach = State.X >= ox && State.X < ox + dyn.Width && State.Y >= oy && State.Y < oy + dyn.Height;
+            if (!inReach)
+            {
+                // Multi-cell footprints count as in reach if any covered cell is orthogonally adjacent across an open edge.
+                for (int dy = 0; dy < dyn.Height && !inReach; dy++)
+                {
+                    for (int dx = 0; dx < dyn.Width && !inReach; dx++)
+                    {
+                        int cx = ox + dx;
+                        int cy = oy + dy;
+                        if (AreaActors.Distance(cx, cy, State.X, State.Y) == 1)
+                        {
+                            Facing dir = DirectionFromTo(State.X, State.Y, cx, cy);
+                            if (runner.Grid.EdgeFor(map, State.X, State.Y, dir) == Edge.Open)
+                            {
+                                inReach = true;
+                                direction = dir;
+                            }
+                        }
+                    }
                 }
             }
 
             if (reachableOnly && !inReach)
             {
-                index++;
                 continue;
             }
 
-            string name = obj.GetProperty("name").GetString()!;
-            Definition? sprite = obj.TryGetProperty("sprite", out _)
-                ? Rules.Reference(area, $"{path}.sprite")
+            Definition? sprite = !string.IsNullOrWhiteSpace(dyn.Sprite)
+                ? Rules.Find(DefinitionTypes.Asset, dyn.Sprite, out _)
                 : null;
-            result.Add(new AreaObjectEntry(index, id, name, ox, oy, inReach, direction, obj, sprite));
-            index++;
+            result.Add(new AreaObjectEntry(-1, dyn.Id, dyn.Name, ox, oy, inReach, direction, EmptyObjectJson, sprite, IsDynamic: true, DynamicKind: dyn.Kind));
         }
 
         return result;
@@ -547,7 +595,7 @@ public sealed class AreaObjects(CampaignRunner runner)
             }
         }
 
-        if (!hasLook && entry.Json.TryGetProperty("description", out JsonElement descEl) && !string.IsNullOrWhiteSpace(descEl.GetString()))
+        if (!hasLook && (entry.IsDynamic || (entry.Json.TryGetProperty("description", out JsonElement descEl) && !string.IsNullOrWhiteSpace(descEl.GetString()))))
         {
             list.Insert(0, new ActiveObjectVerb("look", $"Look: {entry.Name}", $"look at {entry.Id}", Available: true, Hint: null));
         }
@@ -1208,6 +1256,11 @@ public sealed class AreaObjects(CampaignRunner runner)
             best = Math.Max(best, 70);
         }
 
+        if (entry.DynamicKind is string dynKind && string.Equals(NormalizeNoun(dynKind), normalizedToken, StringComparison.OrdinalIgnoreCase))
+        {
+            best = Math.Max(best, 85);
+        }
+
         return best;
     }
 
@@ -1267,10 +1320,11 @@ public sealed class AreaObjects(CampaignRunner runner)
                 }
 
                 List<ActiveObjectVerb> active = ActiveVerbsOf(entry);
-                string hint = active.Count > 0
+                string held = boardObj?.Attached == true ? " (held)" : "";
+                string hint = active.Any(v => v.Verb != "look")
                     ? $" You can: {string.Join(", ", active.Select(v => v.Verb).Distinct())}."
                     : "";
-                facts.Add(new TextFact($"{entry.Name}.{hint}"));
+                facts.Add(new TextFact($"{entry.Name}{held}.{hint}"));
                 return;
             }
 

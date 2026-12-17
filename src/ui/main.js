@@ -290,7 +290,8 @@ export function mountProductUi(root, context) {
       }
     }
   };
-  const view = element('section', { class: 'gb-panel gb-view', 'aria-label': 'View' }, viewSurface, sceneCover, gameOverOverlay);
+  const boardTooltip = element('div', { class: 'gb-board-tooltip', hidden: true, role: 'tooltip' });
+  const view = element('section', { class: 'gb-panel gb-view', 'aria-label': 'View' }, viewSurface, boardTooltip, sceneCover, gameOverOverlay);
   const fxPreviewBadge = element('div', { class: 'gb-fx-preview-badge' });
   const fxPreviewFrame = element('section', { class: 'gb-fx-preview', 'aria-label': 'FX Preview Stage' }, fxPreviewBadge);
   const besideLogDock = element('aside', {
@@ -550,7 +551,7 @@ export function mountProductUi(root, context) {
         frame.replaceChildren(fxPreviewFrame);
       } else {
         if (viewSurface.parentNode !== view) {
-          view.replaceChildren(viewSurface, sceneCover, gameOverOverlay);
+          view.replaceChildren(viewSurface, boardTooltip, sceneCover, gameOverOverlay);
         }
         if (screen === 'campaigntitle') {
           campaignTitle.reset();
@@ -572,6 +573,9 @@ export function mountProductUi(root, context) {
     }
 
     if (playing) {
+      if (!isOrthographicPick()) {
+        hideBoardTooltip();
+      }
       if (shownScreen !== 'play' && screen === 'play') {
         clearButtonFocus();
       }
@@ -891,10 +895,11 @@ export function mountProductUi(root, context) {
     if (isTextEntry) {
       return;
     }
-    // In FPS / pointer-lock gameplay with no modal open, a previously clicked HUD <button> must NEVER
-    // swallow movement/use/action keys (#11858).
-    const activeFpsGameplay = isPointerLocked() || (isFpsControls() && open === null && !overlay.hasModulePanel());
-    if (tag === 'BUTTON' && !activeFpsGameplay) {
+    // In non-modal play (both FPS and turn-based exploration), a previously clicked HUD <button>
+    // must NEVER swallow gameplay hotkeys such as Space, movement keys, or campaign.controls.extra (#11858, #11865).
+    const activePlayNoModal = isPointerLocked()
+      || (lastView?.screen === 'play' && open === null && !overlay.hasModulePanel());
+    if (tag === 'BUTTON' && !activePlayNoModal) {
       return;
     }
 
@@ -1181,6 +1186,73 @@ export function mountProductUi(root, context) {
       }
     }
   };
+  const hideBoardTooltip = () => {
+    if (!boardTooltip.hidden) {
+      boardTooltip.hidden = true;
+    }
+  };
+  const lookupBoardHoverLabel = (projection, cellX, cellY) => {
+    const objects = Array.isArray(projection?.objects) ? projection.objects : [];
+    for (const obj of objects) {
+      const ox = Number(obj?.x);
+      const oy = Number(obj?.y);
+      const ow = Math.max(1, Number(obj?.width ?? 1));
+      const oh = Math.max(1, Number(obj?.height ?? 1));
+      if (cellX >= ox && cellX < ox + ow && cellY >= oy && cellY < oy + oh) {
+        const label = obj.name || obj.id;
+        return obj.attached ? `${label} [${cellX}, ${cellY}] · held` : `${label} [${cellX}, ${cellY}]`;
+      }
+    }
+    const actors = Array.isArray(projection?.actors) ? projection.actors : [];
+    for (const actor of actors) {
+      if (Number(actor?.x) === cellX && Number(actor?.y) === cellY) {
+        return `${actor.name || actor.id} [${cellX}, ${cellY}]`;
+      }
+    }
+    return null;
+  };
+  const onViewportHoverMove = (ev) => {
+    if (!isOrthographicPick() || dragDrop.isDragging()) {
+      hideBoardTooltip();
+      return;
+    }
+    const grid = lastView?.camera?.orthoGrid;
+    if (!grid) {
+      hideBoardTooltip();
+      return;
+    }
+    const rect = viewSurface.getBoundingClientRect?.();
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      hideBoardTooltip();
+      return;
+    }
+    const u = (ev.clientX - rect.left) / rect.width;
+    const v = 1 - ((ev.clientY - rect.top) / rect.height);
+    const det = (grid.duDx * grid.dvDy) - (grid.duDy * grid.dvDx);
+    if (!Number.isFinite(det) || Math.abs(det) < 1e-8) {
+      hideBoardTooltip();
+      return;
+    }
+    const du = u - grid.u0;
+    const dv = v - grid.v0;
+    const cellX = Math.floor(((du * grid.dvDy) - (grid.duDy * dv)) / det);
+    const cellY = Math.floor(((grid.duDx * dv) - (du * grid.dvDx)) / det);
+    if (cellX < 0 || cellY < 0 || cellX >= grid.width || cellY >= grid.height) {
+      hideBoardTooltip();
+      return;
+    }
+    const label = lookupBoardHoverLabel(lastView, cellX, cellY);
+    if (!label) {
+      hideBoardTooltip();
+      return;
+    }
+    boardTooltip.textContent = label;
+    boardTooltip.hidden = false;
+    const leftPx = Math.max(8, Math.min(rect.width - 140, (ev.clientX - rect.left) + 12));
+    const topPx = Math.max(8, Math.min(rect.height - 32, (ev.clientY - rect.top) - 24));
+    boardTooltip.style.left = `${Math.round(leftPx)}px`;
+    boardTooltip.style.top = `${Math.round(topPx)}px`;
+  };
   const onViewportWheel = (ev) => {
     if (!isOrthographicPick() || ev.deltaY === 0) {
       return;
@@ -1266,6 +1338,8 @@ export function mountProductUi(root, context) {
   window.addEventListener('mouseup', onViewportMouseUp);
   window.addEventListener('blur', onBlur);
   viewSurface.addEventListener('mousedown', onViewportMouseDown);
+  viewSurface.addEventListener('mousemove', onViewportHoverMove);
+  viewSurface.addEventListener('mouseleave', hideBoardTooltip);
   viewSurface.addEventListener('wheel', onViewportWheel, { passive: false });
   document.addEventListener('mousemove', onPointerMove);
   document.addEventListener('pointerlockchange', onPointerLockChange);
@@ -1287,6 +1361,8 @@ export function mountProductUi(root, context) {
       window.removeEventListener('mouseup', onViewportMouseUp);
       window.removeEventListener('blur', onBlur);
       viewSurface.removeEventListener('mousedown', onViewportMouseDown);
+      viewSurface.removeEventListener('mousemove', onViewportHoverMove);
+      viewSurface.removeEventListener('mouseleave', hideBoardTooltip);
       viewSurface.removeEventListener('wheel', onViewportWheel);
       document.removeEventListener('mousemove', onPointerMove);
       document.removeEventListener('pointerlockchange', onPointerLockChange);

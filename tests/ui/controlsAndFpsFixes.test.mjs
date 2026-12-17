@@ -451,3 +451,136 @@ test('#11859 Single KeyE / KeyP press with a matching HUD panel hotkey dispatche
 
   mounted.dispose?.();
 });
+
+test('#11865 Clicking a non-modal HUD panel button blurs it and Space triggers module extra hotkey instead of re-clicking the button', async () => {
+  const { root, windowShim } = createDomShim();
+  const { mountProductUi } = await import('../../src/ui/main.js');
+  const sent = [];
+  let rawPublish = null;
+  const publish = (value) => rawPublish({ value });
+  const mounted = mountProductUi(root, {
+    intents: { claim: (_intent, payload) => sent.push(payload.data) },
+    projection: { subscribe: (cb) => { rawPublish = cb; return () => {}; } },
+    ui: { setCursorMode: () => {}, setScale: () => {} },
+  });
+
+  publish({
+    screen: 'play',
+    status: { area: 'Puzzle Board', x: 3, y: 2, facing: 'north' },
+    movementMode: 'grid',
+    camera: { preset: 'overhead', projection: 'orthographic' },
+    skin: { layoutPreset: 'widescreen_bar', showControls: false, showPortraits: false, showHotbar: false },
+    controls: {
+      extra: [
+        { id: 'grab_drop', label: 'Grab / Drop', command: 'grab', defaultKey: 'Space', category: 'Actions' },
+      ],
+    },
+    keybinds: {},
+    panels: [
+      {
+        id: 'puzzle_hud',
+        title: 'Board HUD',
+        source: 'party',
+        placement: 'hud',
+        dock: 'center_hud',
+        body: [
+          {
+            kind: 'actions',
+            actions: [
+              { label: 'Restart', command: 'restart_room' },
+            ],
+          },
+        ],
+      },
+    ],
+    party: [{ name: 'Scout', tracks: [{ id: 'hp', name: 'HP', current: 10, max: 10 }] }],
+    log: [],
+    slots: [],
+  });
+
+  const restartBtn = root.querySelectorAll('button').find((b) => /Restart/i.test(b.textContent));
+  assert.ok(restartBtn, 'HUD Restart action button should render');
+
+  sent.length = 0;
+  restartBtn.click();
+  assert.deepEqual(
+    sent.filter((c) => c.action === 'play').map((c) => c.command),
+    ['restart_room'],
+    'Clicking HUD button should dispatch its command',
+  );
+  assert.notEqual(document.activeElement, restartBtn, 'Clicking a placement="hud" button must blur it so focus is not trapped');
+
+  // Even if focus somehow lands on a non-modal HUD button again, pressing Space in turn-based play
+  // must fire the campaign.controls.extra Space binding instead of re-clicking the button.
+  restartBtn.focus();
+  sent.length = 0;
+  let prevented = false;
+  windowShim.dispatchEvent({
+    type: 'keydown',
+    code: 'Space',
+    key: ' ',
+    target: restartBtn,
+    preventDefault: () => { prevented = true; },
+  });
+  assert.equal(prevented, true, 'Space during non-modal turn-based play must prevent native button re-click');
+  assert.deepEqual(
+    sent.filter((c) => c.action === 'play').map((c) => c.command),
+    ['grab'],
+    'Space must trigger the extra Space binding (grab) rather than re-triggering Restart',
+  );
+
+  mounted.dispose?.();
+});
+
+test('#11864 Overhead board hover tooltip shows occupant name, coordinates, and held marker', async () => {
+  const { root } = createDomShim();
+  const { mountProductUi } = await import('../../src/ui/main.js');
+  let rawPublish = null;
+  const publish = (value) => rawPublish({ value });
+  const mounted = mountProductUi(root, {
+    intents: { claim: () => {} },
+    projection: { subscribe: (cb) => { rawPublish = cb; return () => {}; } },
+    ui: { setCursorMode: () => {}, setScale: () => {} },
+  });
+
+  publish({
+    screen: 'play',
+    status: { area: 'Puzzle Board', x: 3, y: 2, facing: 'north' },
+    movementMode: 'grid',
+    camera: {
+      preset: 'overhead',
+      projection: 'orthographic',
+      orthoGrid: { u0: 0, v0: 1, duDx: 0.1, dvDx: 0, duDy: 0, dvDy: -0.1, width: 10, height: 10 },
+    },
+    objects: [
+      { id: 'crate_1', name: 'Oak Crate', x: 2, y: 3, width: 1, height: 1, attached: true },
+    ],
+    actors: [
+      { id: 'golem', name: 'Stone Golem', x: 5, y: 4 },
+    ],
+    party: [{ name: 'Scout', tracks: [{ id: 'hp', name: 'HP', current: 10, max: 10 }] }],
+    log: [],
+    slots: [],
+  });
+
+  const viewSurface = root.querySelector('.gb-view-surface');
+  const tooltip = root.querySelector('.gb-board-tooltip');
+  assert.ok(viewSurface && tooltip, 'Viewport surface and board tooltip should exist');
+  viewSurface.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 1000 });
+
+  // Hover cell (2, 3): u = 0.25 -> clientX = 250, v = 0.65 -> clientY = 350.
+  viewSurface.dispatchEvent({ type: 'mousemove', clientX: 250, clientY: 350 });
+  assert.equal(tooltip.hidden, false);
+  assert.equal(tooltip.textContent, 'Oak Crate [2, 3] · held');
+
+  // Hover cell (5, 4): u = 0.55 -> clientX = 550, v = 0.55 -> clientY = 450.
+  viewSurface.dispatchEvent({ type: 'mousemove', clientX: 550, clientY: 450 });
+  assert.equal(tooltip.hidden, false);
+  assert.equal(tooltip.textContent, 'Stone Golem [5, 4]');
+
+  // Hover empty cell (0, 0) hides tooltip.
+  viewSurface.dispatchEvent({ type: 'mousemove', clientX: 50, clientY: 50 });
+  assert.equal(tooltip.hidden, true);
+
+  mounted.dispose?.();
+});

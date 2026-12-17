@@ -902,7 +902,15 @@ public static partial class DefinitionTypes
             [
                 new("objects_block", new BooleanKind(), false, "If true, map objects (static and spawned) default to blocking party and actor movement unless their own blocking is false (default false)."),
                 new("carry_across_areas", new BooleanKind(), false, "Whether party-attached board objects travel with the party across area exits and doors (default true)."),
-            ]), false, "Optional grid-board occupancy policy for puzzle and Sokoban-style exploration areas."),
+                new("click_mode", new EnumKind(["auto", "step_or_inspect", "inspect", "select", "none"]), false, "How non-debug left-clicks on an overhead/isometric board behave: \"auto\" / \"step_or_inspect\" (default: fires board.cell_clicked hook if registered, else inspects a clicked occupant/actor, else steps to an orthogonally adjacent passable cell, else selects the cell silently), \"inspect\" (inspect clicked occupant/actor or select cell without stepping), \"select\" (silently update world_camera.selected_cell), or \"none\" (ignore viewport clicks)."),
+            ]), false, "Optional grid-board occupancy and click policy for puzzle and Sokoban-style exploration areas."),
+            new("rooms", new ListKind(new ObjectKind(
+            [
+                new("x", new IntegerKind(), true, "Leftmost cell X of the room rectangle (inclusive of its west perimeter wall)."),
+                new("y", new IntegerKind(), true, "Topmost cell Y of the room rectangle (inclusive of its north perimeter wall)."),
+                new("width", new IntegerKind(), true, "Room width in cells (inclusive of perimeter walls)."),
+                new("height", new IntegerKind(), true, "Room height in cells (inclusive of perimeter walls)."),
+            ])), false, "Optional wall-inclusive room rectangles used by camera.follow: \"room\" to snap fixed overhead framing per room across doorways (emitted automatically by the room_grid generator step)."),
             new("party_sprites", PartySpritesFieldKind, false, "Optional conditional figure sheet overrides for the party token in overhead areas (checked before campaign.party_sprites; first matching entry wins)."),
             new("wall_set", new ReferenceKind("asset", "wall_set"), false, "The image the first-person view draws the area with (a wall_set slot: wall and door regions)."),
             new("wandering", new ObjectKind(

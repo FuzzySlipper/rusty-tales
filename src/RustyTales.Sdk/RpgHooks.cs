@@ -419,6 +419,37 @@ public static class RpgHooks
             ("blocker", ScriptArg.Of(raised.Blocker ?? "")),
         ]);
 
+    /// <summary>Intercepts a non-debug overhead/isometric board cell click (<c>click x y</c> or viewport pick). Return <c>true</c> to mark handled, or <c>null</c>/<c>false</c> for default inspect/step/select behavior.</summary>
+    public static HookPoint<BoardCellClickedQuery, BoardCellClickedAnswer> BoardCellClicked { get; } = new(
+        "board.cell_clicked",
+        "Optional hook invoked when a player clicks a grid cell in an overhead/isometric viewport (or runs `click x y`). Return true if the script handled the click; return null or false to run default occupant inspect / adjacent step / silent select behavior.",
+        [
+            new("area", ExprType.Text, "Area qualified ID (module:id).", "area"),
+            new("x", ExprType.Number, "Clicked logical cell X coordinate."),
+            new("y", ExprType.Number, "Clicked logical cell Y coordinate."),
+            new("party_x", ExprType.Number, "Current party cell X coordinate."),
+            new("party_y", ExprType.Number, "Current party cell Y coordinate."),
+            new("distance", ExprType.Number, "Manhattan distance from the party cell to the clicked cell."),
+            new("object_id", ExprType.Text, "ID of the board object occupying the clicked cell, or empty string."),
+            new("actor_id", ExprType.Text, "ID of the active actor occupying the clicked cell, or empty string."),
+            new("passable", ExprType.Boolean, "True when the clicked cell is orthogonally adjacent and passable for stepping."),
+        ],
+        query =>
+        [
+            ("area", ScriptArg.Of(query.Area)),
+            ("x", ScriptArg.Of(query.X)),
+            ("y", ScriptArg.Of(query.Y)),
+            ("party_x", ScriptArg.Of(query.PartyX)),
+            ("party_y", ScriptArg.Of(query.PartyY)),
+            ("distance", ScriptArg.Of(query.Distance)),
+            ("object_id", ScriptArg.Of(query.ObjectId)),
+            ("actor_id", ScriptArg.Of(query.ActorId)),
+            ("passable", ScriptArg.Of(query.Passable)),
+        ],
+        ExprType.Boolean,
+        answer => new BoardCellClickedAnswer(answer?.Boolean),
+        answerMayBeNull: true);
+
     /// <summary>Raised whenever the party enters an area (initial start, exits/doors, teleports, pits, travel, or wipe/respawn).</summary>
     public static EventPoint<AreaEnteredRaised> AreaEntered { get; } = new(
         "area.entered",
@@ -625,6 +656,21 @@ public sealed record BoardObjectSlidRaised(
     int Distance,
     string StoppedBy,
     string? Blocker);
+
+/// <summary>Arguments to <see cref="RpgHooks.BoardCellClicked"/>.</summary>
+public sealed record BoardCellClickedQuery(
+    string Area,
+    int X,
+    int Y,
+    int PartyX,
+    int PartyY,
+    int Distance,
+    string ObjectId,
+    string ActorId,
+    bool Passable);
+
+/// <summary>Answer from <see cref="RpgHooks.BoardCellClicked"/> (<c>true</c> means the script handled the click).</summary>
+public sealed record BoardCellClickedAnswer(bool? Handled);
 
 /// <summary>Raised when the party enters an area on campaign start or area transition.</summary>
 public sealed record AreaEnteredRaised(

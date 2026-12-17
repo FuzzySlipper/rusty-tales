@@ -850,6 +850,21 @@ export const BASE_LOOK = `
   from { opacity: 0; }
   to { opacity: 0.85; }
 }
+.gb-board-tooltip {
+  position: absolute;
+  z-index: 4;
+  pointer-events: none;
+  padding: 0.22em 0.55em;
+  border-radius: 3px;
+  border: 1px solid var(--gb-border, rgba(212, 180, 110, 0.45));
+  background: rgba(12, 13, 18, 0.88);
+  color: var(--gb-ink, #f2ead8);
+  font-size: 0.78em;
+  line-height: 1.25;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+.gb-board-tooltip[hidden] { display: none; }
 .gb-gameover-overlay {
   position: absolute;
   inset: 0;

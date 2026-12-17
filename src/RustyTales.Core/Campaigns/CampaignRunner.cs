@@ -45,8 +45,8 @@ public sealed partial class CampaignRunner
         "help [command]",
     ];
 
-    /// <summary>Sorted custom command verbs registered by loaded module scripts.</summary>
-    public static IReadOnlyList<string> ScriptCommandVerbs(ScriptSet? scripts)
+    /// <summary>Sorted custom command verbs registered by loaded module scripts (omitting <c>{ hidden: true }</c> commands unless requested).</summary>
+    public static IReadOnlyList<string> ScriptCommandVerbs(ScriptSet? scripts, bool includeHidden = false)
     {
         if (scripts is null || scripts.Modules.Count == 0)
         {
@@ -54,7 +54,9 @@ public sealed partial class CampaignRunner
         }
 
         return scripts.Modules
-            .SelectMany(module => module.Commands)
+            .SelectMany(module => includeHidden
+                ? module.Commands
+                : module.Commands.Where(verb => !module.HiddenCommands.Contains(verb)))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(verb => verb, StringComparer.OrdinalIgnoreCase)
             .ToList();

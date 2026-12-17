@@ -504,11 +504,12 @@ public static partial class GenSteps
             }
         }
 
-        // Carve each room as its own region.
+        // Carve each room as its own region and record its wall-inclusive framing rectangle.
         foreach ((int c, int r) in carved.OrderBy(p => p.R).ThenBy(p => p.C))
         {
             int x0 = 1 + (c * (rw + 1));
             int y0 = 1 + (r * (rh + 1));
+            canvas.AddRoom(x0 - 1, y0 - 1, rw + 2, rh + 2);
             int region = canvas.NewRegion();
             for (int dy = 0; dy < rh; dy++)
             {

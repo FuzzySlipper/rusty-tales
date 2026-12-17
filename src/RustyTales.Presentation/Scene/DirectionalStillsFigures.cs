@@ -37,7 +37,8 @@ public sealed class DirectionalStillsFigureRenderer(SceneServices services) : IF
             }
         }
 
-        return new DirectionalStillsFigure(services.Engine.Graphics, services.Eye, art, views, services.Ids.Objects.Take(), storedViews, mirror);
+        BillboardMode billboardMode = request.Billboard == FigureBillboard.Facing ? BillboardMode.Spherical : BillboardMode.Cylindrical;
+        return new DirectionalStillsFigure(services.Engine.Graphics, services.Eye, art, views, services.Ids.Objects.Take(), storedViews, mirror, billboardMode);
     }
 }
 
@@ -58,6 +59,7 @@ public sealed class DirectionalStillsFigure : IFigure
     private readonly int _storedViews;
     private readonly IReadOnlyDictionary<int, int>? _mirror;
     private readonly int _frameCount;
+    private readonly BillboardMode _billboardMode;
     private readonly Appearance? _appearance;
     private readonly SpritePlayback? _playback;
     private readonly ulong _objectId;
@@ -82,7 +84,8 @@ public sealed class DirectionalStillsFigure : IFigure
         int views,
         ulong objectId,
         int? storedViews = null,
-        IReadOnlyDictionary<int, int>? mirror = null)
+        IReadOnlyDictionary<int, int>? mirror = null,
+        BillboardMode billboardMode = Rusty.Engine.BillboardMode.Cylindrical)
     {
         _graphics = graphics;
         _eye = eye;
@@ -91,10 +94,11 @@ public sealed class DirectionalStillsFigure : IFigure
         _storedViews = Math.Clamp(storedViews ?? views, 1, views);
         _mirror = mirror;
         _frameCount = Math.Max(_storedViews, art.FrameCount);
+        _billboardMode = billboardMode;
         _objectId = objectId;
         if (!art.IsLit)
         {
-            _appearance = art.CreateFigure(BillboardMode.Cylindrical);
+            _appearance = art.CreateFigure(_billboardMode);
             SpritePlaybackFrame[] frames = Enumerable.Range(0, _frameCount).Select(index => new SpritePlaybackFrame((uint)index, 3600)).ToArray();
             _playback = graphics.CreateSpritePlayback(new SpritePlaybackCreateRequest(
                 _appearance, art.Atlas, frames, ReadOnlyMemory<SpritePlaybackMarker>.Empty, SpritePlaybackLoopMode.Loop, 1));
@@ -106,6 +110,9 @@ public sealed class DirectionalStillsFigure : IFigure
     }
 
     public string Kind => RendererKinds.DirectionalStills;
+
+    /// <summary>The billboard mode used for rendering (Spherical for overhead facing, Cylindrical for upright first-person).</summary>
+    public BillboardMode BillboardMode => _billboardMode;
 
     public float Height => _art.Height;
 
@@ -219,7 +226,7 @@ public sealed class DirectionalStillsFigure : IFigure
         Show(_pose, ViewFrom(_eye.Position));
         if (_art.IsLit)
         {
-            Quaternion rot = SpriteArt.BillboardRotation(Placement.Translation, _art.Height * Placement.Scale.Y, _eye.Position, BillboardMode.Cylindrical);
+            Quaternion rot = SpriteArt.BillboardRotation(Placement.Translation, _art.Height * Placement.Scale.Y, _eye.Position, _billboardMode);
             Transform world = new(Placement.Translation, rot, Placement.Scale);
             facts.Appearances.Add(new AppearanceFact(_objectId, false, 0, world, _art.LitFrameAppearance(_frame, mirrored: _mirrored), visible, RenderLayer.Scene));
             return;

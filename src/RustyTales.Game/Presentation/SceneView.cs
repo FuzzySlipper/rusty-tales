@@ -50,6 +50,7 @@ internal sealed class SceneView : IDisposable
     // What an area shows is numbered from the start of these blocks each step, so the same things keep their IDs.
     private readonly IdBlock _plateIds;
     private readonly IdBlock _floorItemIds;
+    private readonly IdBlock _attachedIndicatorIds;
     private readonly Camera _camera;
     private readonly Material _plain;
     private readonly Material _partyProjectileMaterial;
@@ -57,11 +58,13 @@ internal sealed class SceneView : IDisposable
     private readonly Material _floorItemMaterial;
     private readonly Material _plateMaterial;
     private readonly Material _platePressedMaterial;
+    private readonly Material _attachedIndicatorMaterial;
     private readonly MeshResource _partyProjectileMesh;
     private readonly MeshResource _hostileProjectileMesh;
     private readonly MeshResource _floorItemMesh;
     private readonly MeshResource _plateMesh;
     private readonly MeshResource _platePressedMesh;
+    private readonly MeshResource _attachedIndicatorMesh;
     private readonly Appearance _partyProjectileAppearance;
     private readonly Appearance _hostileProjectileAppearance;
     private readonly Appearance _floorItemAppearance;
@@ -69,6 +72,7 @@ internal sealed class SceneView : IDisposable
     private readonly List<IDisposable> _floorItemMeshHandles = [];
     private readonly Appearance _plateAppearance;
     private readonly Appearance _platePressedAppearance;
+    private readonly Appearance _attachedIndicatorAppearance;
     private readonly SceneLights _lights;
     private readonly CombatScene _combat;
     private readonly Paperdoll _paperdoll;
@@ -88,6 +92,7 @@ internal sealed class SceneView : IDisposable
     private string? _lastCameraPreset;
     private AreaLayout? _overheadLayout;
     private WorldCameraSpec? _worldCameraSpec;
+    private double _activeSafeAreaBottom;
     private CameraDescriptor? _lastPublishedCamera;
     private double _lastPublishedAspect = 16.0 / 9.0;
     private Vector3 _lastPublishedTarget;
@@ -184,6 +189,7 @@ internal sealed class SceneView : IDisposable
         _backdropObject = _ids.Objects.Take();
         _plateIds = _ids.Objects.Reserve(10_000);
         _floorItemIds = _ids.Objects.Reserve(10_000);
+        _attachedIndicatorIds = _ids.Objects.Reserve(1024);
         _camera = engine.CameraView.CreateCamera(Camera(new CameraPose(Vector3.Zero, 0, 0)));
         engine.CameraView.SetActiveCamera(_camera);
         // The camera draws over the panels' view element wherever the layout puts it; the whole window until a page anchors it.
@@ -195,16 +201,19 @@ internal sealed class SceneView : IDisposable
         _floorItemMaterial = engine.Graphics.CreateMaterial(new MaterialRequest(new Color(0.54f, 0.38f, 0.10f, 1), default, 0.45f, new Color(1, 1, 1, 1), new Vector3(0.54f, 0.38f, 0.10f), 0.12f, false));
         _plateMaterial = engine.Graphics.CreateMaterial(new MaterialRequest(new Color(0.24f, 0.23f, 0.22f, 1), default, 0.92f, new Color(1, 1, 1, 1), Vector3.Zero, 0, false));
         _platePressedMaterial = engine.Graphics.CreateMaterial(new MaterialRequest(new Color(0.46f, 0.32f, 0.10f, 1), default, 0.7f, new Color(1, 1, 1, 1), new Vector3(0.46f, 0.32f, 0.10f), 0.15f, false));
+        _attachedIndicatorMaterial = engine.Graphics.CreateMaterial(new MaterialRequest(new Color(0.95f, 0.80f, 0.28f, 1), default, 0.25f, new Color(1, 1, 1, 1), new Vector3(0.95f, 0.80f, 0.28f), 0.85f, false) with { Unlit = true });
         _partyProjectileMesh = CreateProjectileBoltMesh(engine.Graphics, _partyProjectileMaterial);
         _hostileProjectileMesh = CreateProjectileBoltMesh(engine.Graphics, _hostileProjectileMaterial);
         _floorItemMesh = BoxMesh.Create(engine.Graphics, _floorItemMaterial);
         _plateMesh = BoxMesh.Create(engine.Graphics, _plateMaterial);
         _platePressedMesh = BoxMesh.Create(engine.Graphics, _platePressedMaterial);
+        _attachedIndicatorMesh = BoxMesh.Create(engine.Graphics, _attachedIndicatorMaterial);
         _partyProjectileAppearance = engine.Graphics.CreateMeshAppearance(_partyProjectileMesh);
         _hostileProjectileAppearance = engine.Graphics.CreateMeshAppearance(_hostileProjectileMesh);
         _floorItemAppearance = engine.Graphics.CreateMeshAppearance(_floorItemMesh);
         _plateAppearance = engine.Graphics.CreateMeshAppearance(_plateMesh);
         _platePressedAppearance = engine.Graphics.CreateMeshAppearance(_platePressedMesh);
+        _attachedIndicatorAppearance = engine.Graphics.CreateMeshAppearance(_attachedIndicatorMesh);
         _lights = new SceneLights(engine, _ids, _art);
         _frames = new PlaybackFrames(engine.Graphics);
         _fx = new EnvironmentalFx(engine, _ids);
@@ -463,6 +472,11 @@ internal sealed class SceneView : IDisposable
                 _showingOverhead = isOverhead;
                 _isClassicOverhead = isClassicOverhead;
                 _worldCameraSpec = cameraSpec;
+                _activeSafeAreaBottom = cameraSpec.SafeAreaBottom
+                    ?? (session.ActiveSkin is var (_, activeSkin)
+                        && string.Equals(SkinLayout.ResolvePreset(activeSkin), "widescreen_bar", StringComparison.Ordinal)
+                            ? WorldCameraPresets.DefaultWidescreenBarSafeAreaBottom
+                            : 0.0);
                 _activeNearClip = cameraSpec.NearClip;
                 _activeFarClip = cameraSpec.FarClip;
                 IReadOnlyList<AreaPointLight> stationaryLights = CollectStationaryLights(session.Set, runner, state.Area);
@@ -486,6 +500,7 @@ internal sealed class SceneView : IDisposable
                 AreaLayout layout = ShowArea(areaScene, scene);
                 _overheadLayout = isOverhead ? layout : null;
                 ShowProps(rules, session.Set, runner, state.Area, scene, dark, lighting, isOverhead);
+                ShowAttachedBoardIndicators(runner, state.Area, facts, dark, isOverhead, lighting);
                 (float focusX, float focusY) = ContinuousWorldDomain.ActivePose(state) is WorldPose focusPose
                     ? ((float)focusPose.Point.X, (float)focusPose.Point.Y)
                     : (state.X + 0.5f, state.Y + 0.5f);
@@ -513,10 +528,21 @@ internal sealed class SceneView : IDisposable
                 if (isOverhead)
                 {
                     _eyeOverGround = null;
-                    Vector3 focus = continuousPose is WorldPose isoContPose
-                        ? new Vector3((float)isoContPose.Point.X, (float)isoContPose.Point.Z, (float)isoContPose.Point.Y)
-                        : new Vector3(partyX + 0.5f, isClassicOverhead ? 0f : Floor(partyX, partyY), partyY + 0.5f);
-                    SetOverheadCamera(state.Area.QualifiedId, focus, partyFacing, party, cameraSpec);
+                    Vector3 focus;
+                    if (cameraSpec.ActiveRoom is { } activeRoom && cameraSpec.TargetOverride is null)
+                    {
+                        float rx = (activeRoom.X + (activeRoom.Width * 0.5f)) * layout.CellSize;
+                        float rz = (activeRoom.Y + (activeRoom.Height * 0.5f)) * layout.CellSize;
+                        focus = new Vector3(rx, isClassicOverhead ? 0f : GroundUnder(rx, rz), rz);
+                    }
+                    else
+                    {
+                        focus = continuousPose is WorldPose isoContPose
+                            ? new Vector3((float)isoContPose.Point.X, (float)isoContPose.Point.Z, (float)isoContPose.Point.Y)
+                            : new Vector3(partyX + 0.5f, isClassicOverhead ? 0f : Floor(partyX, partyY), partyY + 0.5f);
+                    }
+
+                    SetOverheadCamera(state.Area.QualifiedId, focus, partyFacing, cameraSpec.ActiveRoom is not null ? null : party, cameraSpec);
                     ShowPartyLeader(rules, session.Set, runner, state, facts, jointAttachments);
                 }
                 else if (continuousPose is WorldPose cPose)
@@ -989,6 +1015,9 @@ internal sealed class SceneView : IDisposable
             Vector3? targetOverride = spec.TargetOverride is { } t
                 ? new Vector3((float)t.X, (float)t.Y, (float)t.Z)
                 : null;
+            OrthoRoomBounds? activeRoom = spec.ActiveRoom is { } room
+                ? new OrthoRoomBounds(room.X, room.Y, room.Width, room.Height)
+                : null;
             OrthographicWorldCameraParams camParams = new(
                 YawDegrees: yaw,
                 PitchDegrees: pitch,
@@ -1002,7 +1031,9 @@ internal sealed class SceneView : IDisposable
                 IsClassicOverhead: spec.IsClassicOverhead,
                 NearClip: spec.NearClip,
                 FarClip: spec.FarClip,
-                HasExplicitFarClip: spec.HasExplicitFarClip);
+                HasExplicitFarClip: spec.HasExplicitFarClip,
+                SafeAreaBottom: _activeSafeAreaBottom,
+                ActiveRoom: activeRoom);
             OrthographicCameraFrame frame = WorldCamera.BuildOrthographicFrame(
                 layout,
                 eye,
@@ -1091,6 +1122,25 @@ internal sealed class SceneView : IDisposable
             obj["projectionKind"] = desc.Projection.Kind.ToString().ToLowerInvariant();
             obj["near"] = desc.Projection.Near;
             obj["far"] = desc.Projection.Far;
+            if (desc.Projection.Kind == CameraProjectionKind.Orthographic && _layout.CellSize > 1e-4f)
+            {
+                float y0 = _isClassicOverhead ? 0f : _lastPublishedTarget.Y;
+                CameraProjectionResult p00 = WorldCamera.Project(desc, _lastPublishedAspect, new Vector3(0f, y0, 0f));
+                CameraProjectionResult p10 = WorldCamera.Project(desc, _lastPublishedAspect, new Vector3(_layout.CellSize, y0, 0f));
+                CameraProjectionResult p01 = WorldCamera.Project(desc, _lastPublishedAspect, new Vector3(0f, y0, _layout.CellSize));
+                obj["orthoGrid"] = new JsonObject
+                {
+                    ["u0"] = Math.Round(p00.NormalizedPoint.X, 6),
+                    ["v0"] = Math.Round(p00.NormalizedPoint.Y, 6),
+                    ["duDx"] = Math.Round(p10.NormalizedPoint.X - p00.NormalizedPoint.X, 6),
+                    ["dvDx"] = Math.Round(p10.NormalizedPoint.Y - p00.NormalizedPoint.Y, 6),
+                    ["duDy"] = Math.Round(p01.NormalizedPoint.X - p00.NormalizedPoint.X, 6),
+                    ["dvDy"] = Math.Round(p01.NormalizedPoint.Y - p00.NormalizedPoint.Y, 6),
+                    ["width"] = _layout.Width,
+                    ["height"] = _layout.Height,
+                };
+            }
+
             if (_worldCameraSpec is { SelectedCell: { } cell })
             {
                 Vector2[] corners = WorldCamera.ProjectCellQuad(
@@ -1376,16 +1426,19 @@ internal sealed class SceneView : IDisposable
         _interactableAppearances.Clear();
         _plateAppearance.Dispose();
         _platePressedAppearance.Dispose();
+        _attachedIndicatorAppearance.Dispose();
         _partyProjectileMesh.Dispose();
         _hostileProjectileMesh.Dispose();
         _floorItemMesh.Dispose();
         _plateMesh.Dispose();
         _platePressedMesh.Dispose();
+        _attachedIndicatorMesh.Dispose();
         _partyProjectileMaterial.Dispose();
         _hostileProjectileMaterial.Dispose();
         _floorItemMaterial.Dispose();
         _plateMaterial.Dispose();
         _platePressedMaterial.Dispose();
+        _attachedIndicatorMaterial.Dispose();
         _plain.Dispose();
         _camera.Dispose();
     }
@@ -1816,6 +1869,65 @@ internal sealed class SceneView : IDisposable
             else
             {
                 visual.Figure.Emit(false, facts);
+            }
+        }
+    }
+
+    private void ShowAttachedBoardIndicators(CampaignRunner runner, Definition area, List<AppearanceFact> facts, bool dark, bool isOverhead, AreaLighting lighting)
+    {
+        if (dark)
+        {
+            return;
+        }
+
+        CampaignState state = runner.State;
+        ulong id = 0;
+        const float barThickness = 0.065f;
+        const float barHeight = 0.018f;
+        const float inset = 0.055f;
+        float partyCx = state.X + 0.5f;
+        float partyCz = state.Y + 0.5f;
+
+        foreach (BoardObject obj in runner.Board.AllInArea(area))
+        {
+            if (!obj.Attached || id + 5 > 1024)
+            {
+                continue;
+            }
+
+            if (!IsWithinOverheadCull(obj.X, obj.Y, state)
+                || !runner.Lighting.IsCellVisible(obj.X, obj.Y, lighting)
+                || (_showingOverhead && runner.Grid.IsRoofVisibleAt(area, obj.X, obj.Y)))
+            {
+                continue;
+            }
+
+            float y = Floor(obj.X, obj.Y) + (isOverhead ? 0.042f : 0.018f);
+            float cx = obj.X + (obj.Width * 0.5f);
+            float cz = obj.Y + (obj.Height * 0.5f);
+            float spanX = Math.Max(0.2f, obj.Width - (inset * 2f));
+            float spanZ = Math.Max(0.2f, obj.Height - (inset * 2f));
+            float halfX = spanX * 0.5f;
+            float halfZ = spanZ * 0.5f;
+
+            // 4-edge ground highlight frame around the attached object's footprint.
+            facts.Add(new AppearanceFact(_attachedIndicatorIds[id++], false, 0, new Transform(new Vector3(cx, y, cz - halfZ), Quaternion.Identity, new Vector3(spanX + barThickness, barHeight, barThickness)), _attachedIndicatorAppearance, true, RenderLayer.Scene));
+            facts.Add(new AppearanceFact(_attachedIndicatorIds[id++], false, 0, new Transform(new Vector3(cx, y, cz + halfZ), Quaternion.Identity, new Vector3(spanX + barThickness, barHeight, barThickness)), _attachedIndicatorAppearance, true, RenderLayer.Scene));
+            facts.Add(new AppearanceFact(_attachedIndicatorIds[id++], false, 0, new Transform(new Vector3(cx - halfX, y, cz), Quaternion.Identity, new Vector3(barThickness, barHeight, spanZ)), _attachedIndicatorAppearance, true, RenderLayer.Scene));
+            facts.Add(new AppearanceFact(_attachedIndicatorIds[id++], false, 0, new Transform(new Vector3(cx + halfX, y, cz), Quaternion.Identity, new Vector3(barThickness, barHeight, spanZ)), _attachedIndicatorAppearance, true, RenderLayer.Scene));
+
+            // Subtle ground tether linking the party cell to the held board object.
+            float dx = cx - partyCx;
+            float dz = cz - partyCz;
+            float dist = MathF.Sqrt((dx * dx) + (dz * dz));
+            if (dist > 0.25f)
+            {
+                float tetherLen = Math.Max(0.1f, dist - 0.35f);
+                float midX = partyCx + (dx * 0.5f);
+                float midZ = partyCz + (dz * 0.5f);
+                float angle = MathF.Atan2(dx, dz);
+                Quaternion rot = Quaternion.CreateFromAxisAngle(Vector3.UnitY, angle);
+                facts.Add(new AppearanceFact(_attachedIndicatorIds[id++], false, 0, new Transform(new Vector3(midX, y - 0.004f, midZ), rot, new Vector3(0.045f, barHeight * 0.75f, tetherLen)), _attachedIndicatorAppearance, true, RenderLayer.Scene));
             }
         }
     }

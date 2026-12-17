@@ -42,6 +42,12 @@ public static class WorldCameraPresets
     public const double MaxNearClip = 4.0;
     public const double MinFarClip = 8.0;
     public const double MaxFarClip = 8000.0;
+    public const double MinSafeAreaBottom = 0.0;
+    public const double MaxSafeAreaBottom = 0.5;
+    public const double DefaultWidescreenBarSafeAreaBottom = 0.24;
+
+    public const string FollowParty = "party";
+    public const string FollowRoom = "room";
 
     public static string NormalizePreset(string raw) => raw.Trim().ToLowerInvariant() switch
     {
@@ -54,6 +60,17 @@ public static class WorldCameraPresets
     };
 
     public static bool IsKnownPreset(string raw) => NormalizePreset(raw) is FirstPerson or Overhead or Isometric or TrueIsometric;
+}
+
+/// <summary>Wall-inclusive room rectangle (in logical cells) framed as a unit under <c>camera.follow: "room"</c>.</summary>
+public readonly record struct CameraRoomBounds(int X, int Y, int Width, int Height)
+{
+    public bool Contains(int x, int y) => x >= X && x < X + Width && y >= Y && y < Y + Height;
+
+    public bool ContainsInterior(int x, int y) =>
+        Width > 2 && Height > 2
+            ? x > X && x < X + Width - 1 && y > Y && y < Y + Height - 1
+            : Contains(x, y);
 }
 
 /// <summary>Resolved, deterministic world camera configuration for an area at one step.</summary>
@@ -74,7 +91,10 @@ public sealed record WorldCameraSpec(
     bool ExplicitOptIn,
     double NearClip = WorldCameraPresets.DefaultNearClip,
     double FarClip = WorldCameraPresets.DefaultFarClip,
-    bool HasExplicitFarClip = false)
+    bool HasExplicitFarClip = false,
+    string Follow = WorldCameraPresets.FollowParty,
+    double? SafeAreaBottom = null,
+    CameraRoomBounds? ActiveRoom = null)
 {
     public bool IsOrthographic => string.Equals(Projection, "orthographic", StringComparison.Ordinal);
 
@@ -124,6 +144,14 @@ public sealed class WorldCameraState
 
     public double? FarClipOverride { get; set; }
 
+    public string? FollowOverride { get; set; }
+
+    public double? SafeAreaBottomOverride { get; set; }
+
+    public string? LastActiveRoomAreaId { get; set; }
+
+    public int? LastActiveRoomIndex { get; set; }
+
     public double PanX { get; set; }
 
     public double PanZ { get; set; }
@@ -152,6 +180,8 @@ public sealed class WorldCameraState
         && InputMappingOverride is null
         && NearClipOverride is null
         && FarClipOverride is null
+        && FollowOverride is null
+        && SafeAreaBottomOverride is null
         && Math.Abs(PanX) < 1e-9
         && Math.Abs(PanZ) < 1e-9
         && !HasTargetOverride
@@ -168,6 +198,10 @@ public sealed class WorldCameraState
         InputMappingOverride = null;
         NearClipOverride = null;
         FarClipOverride = null;
+        FollowOverride = null;
+        SafeAreaBottomOverride = null;
+        LastActiveRoomAreaId = null;
+        LastActiveRoomIndex = null;
         PanX = 0;
         PanZ = 0;
         HasTargetOverride = false;
@@ -219,10 +253,23 @@ public static class WorldCameraConfig
             "Near clip plane distance in world units (0.01..4.0; default 0.05)."),
         new("far_clip", new NumberKind(), false,
             "Far clip plane / view distance in world units (8..8000; default 64 for perspective/classic overhead). Raise for large outdoor terrain/place_mesh worlds (for example 320 or 512) paired with atmosphere.fog."),
+        new("follow", new EnumKind([WorldCameraPresets.FollowParty, WorldCameraPresets.FollowRoom]), false,
+            "How an orthographic/overhead camera tracks movement: \"party\" (default: follows the party's world position) or \"room\" (snaps fixed orthographic framing to the active wall-inclusive room rectangle from area.rooms or the full area bounds when crossing doorways, without emitting Journal camera facts)."),
+        new("safe_area_bottom", new NumberKind(), false,
+            "Optional normalized bottom HUD safe-area inset fraction (0.0..0.5). Shifts overhead/room framing upward and adjusts vertical span so all room rows remain unobstructed above docked bottom HUD panels. Omit to auto-infer from the active skin layout preset (0.24 in widescreen_bar, 0 otherwise)."),
     ]);
 
     /// <summary>Resolves the active <see cref="WorldCameraSpec"/> for <paramref name="area"/> (layering campaign default, area view/camera, and live runtime state).</summary>
-    public static WorldCameraSpec Resolve(Definition area, Definition? campaign, WorldCameraState? runtime = null, bool hasTilemap = false)
+    public static WorldCameraSpec Resolve(
+        Definition area,
+        Definition? campaign,
+        WorldCameraState? runtime = null,
+        bool hasTilemap = false,
+        int? partyX = null,
+        int? partyY = null,
+        Facing partyFacing = Facing.North,
+        int areaWidth = 0,
+        int areaHeight = 0)
     {
         bool hasCampaignCam = campaign is not null && campaign.Json.TryGetProperty("camera", out JsonElement campCam) && campCam.ValueKind == JsonValueKind.Object;
         bool hasAreaCam = area.Json.TryGetProperty("camera", out JsonElement areaCam) && areaCam.ValueKind == JsonValueKind.Object;
@@ -281,15 +328,17 @@ public static class WorldCameraConfig
         double nearClip = WorldCameraPresets.DefaultNearClip;
         double farClip = WorldCameraPresets.DefaultFarClip;
         bool hasExplicitFarClip = false;
+        string follow = WorldCameraPresets.FollowParty;
+        double? safeAreaBottom = null;
 
         if (hasCampaignCam)
         {
-            ApplyFieldsFromJson(campaign!.Json.GetProperty("camera"), ref projection, ref yaw, ref pitch, ref orthoSize, ref zoom, ref distance, ref clampBounds, ref inputMapping, ref targetOverride, ref nearClip, ref farClip, ref hasExplicitFarClip, ref explicitOptIn);
+            ApplyFieldsFromJson(campaign!.Json.GetProperty("camera"), ref projection, ref yaw, ref pitch, ref orthoSize, ref zoom, ref distance, ref clampBounds, ref inputMapping, ref targetOverride, ref nearClip, ref farClip, ref hasExplicitFarClip, ref follow, ref safeAreaBottom, ref explicitOptIn);
         }
 
         if (hasAreaCam)
         {
-            ApplyFieldsFromJson(area.Json.GetProperty("camera"), ref projection, ref yaw, ref pitch, ref orthoSize, ref zoom, ref distance, ref clampBounds, ref inputMapping, ref targetOverride, ref nearClip, ref farClip, ref hasExplicitFarClip, ref explicitOptIn);
+            ApplyFieldsFromJson(area.Json.GetProperty("camera"), ref projection, ref yaw, ref pitch, ref orthoSize, ref zoom, ref distance, ref clampBounds, ref inputMapping, ref targetOverride, ref nearClip, ref farClip, ref hasExplicitFarClip, ref follow, ref safeAreaBottom, ref explicitOptIn);
         }
 
         // Preserve legacy behavior: `"view": "overhead"` without a tilemap and without an explicit camera block
@@ -350,6 +399,16 @@ public static class WorldCameraConfig
                 hasExplicitFarClip = true;
             }
 
+            if (runtime.FollowOverride is string rFollow)
+            {
+                follow = rFollow;
+            }
+
+            if (runtime.SafeAreaBottomOverride is double rSafe)
+            {
+                safeAreaBottom = rSafe;
+            }
+
             if (runtime.HasTargetOverride)
             {
                 targetOverride = (runtime.TargetX, runtime.TargetY, runtime.TargetZ);
@@ -366,6 +425,24 @@ public static class WorldCameraConfig
         yaw = WorldCameraSpec.NormalizeAngle(yaw);
         nearClip = Math.Clamp(nearClip, WorldCameraPresets.MinNearClip, WorldCameraPresets.MaxNearClip);
         farClip = Math.Clamp(farClip, Math.Max(WorldCameraPresets.MinFarClip, nearClip + 1.0), WorldCameraPresets.MaxFarClip);
+        if (safeAreaBottom is double sab)
+        {
+            safeAreaBottom = Math.Clamp(sab, WorldCameraPresets.MinSafeAreaBottom, WorldCameraPresets.MaxSafeAreaBottom);
+        }
+
+        CameraRoomBounds? activeRoom = null;
+        if (projection == "orthographic" && string.Equals(follow, WorldCameraPresets.FollowRoom, StringComparison.Ordinal))
+        {
+            int? prevIndex = runtime is not null && string.Equals(runtime.LastActiveRoomAreaId, area.QualifiedId, StringComparison.Ordinal)
+                ? runtime.LastActiveRoomIndex
+                : null;
+            activeRoom = ResolveRoomBounds(area, partyX ?? 0, partyY ?? 0, partyFacing, areaWidth, areaHeight, prevIndex, out int? resolvedIndex);
+            if (runtime is not null)
+            {
+                runtime.LastActiveRoomAreaId = area.QualifiedId;
+                runtime.LastActiveRoomIndex = resolvedIndex;
+            }
+        }
 
         (int X, int Y)? selectedCell = runtime is { HasSelectedCell: true }
             ? (runtime.SelectedCellX, runtime.SelectedCellY)
@@ -388,7 +465,116 @@ public static class WorldCameraConfig
             explicitOptIn,
             nearClip,
             farClip,
-            hasExplicitFarClip);
+            hasExplicitFarClip,
+            follow,
+            safeAreaBottom,
+            activeRoom);
+    }
+
+    /// <summary>Resolves the wall-inclusive room rectangle containing (<paramref name="partyX"/>, <paramref name="partyY"/>) from <c>area.rooms</c>, or falls back to the full area bounds.</summary>
+    public static CameraRoomBounds? ResolveRoomBounds(
+        Definition area,
+        int partyX,
+        int partyY,
+        Facing partyFacing,
+        int areaWidth,
+        int areaHeight,
+        int? previousRoomIndex,
+        out int? resolvedRoomIndex)
+    {
+        resolvedRoomIndex = null;
+        if (area.Json.TryGetProperty("rooms", out JsonElement roomsEl) && roomsEl.ValueKind == JsonValueKind.Array && roomsEl.GetArrayLength() > 0)
+        {
+            List<CameraRoomBounds> rooms = new(roomsEl.GetArrayLength());
+            foreach (JsonElement r in roomsEl.EnumerateArray())
+            {
+                if (r.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                int rx = r.GetProperty("x").GetInt32();
+                int ry = r.GetProperty("y").GetInt32();
+                int rw = r.GetProperty("width").GetInt32();
+                int rh = r.GetProperty("height").GetInt32();
+                if (rw > 0 && rh > 0)
+                {
+                    rooms.Add(new CameraRoomBounds(rx, ry, rw, rh));
+                }
+            }
+
+            if (rooms.Count > 0)
+            {
+                // 1. Prefer a room whose interior uniquely contains the party cell (clears shared doorway walls cleanly).
+                for (int i = 0; i < rooms.Count; i++)
+                {
+                    if (rooms[i].ContainsInterior(partyX, partyY))
+                    {
+                        resolvedRoomIndex = i;
+                        return rooms[i];
+                    }
+                }
+
+                // 2. On a shared doorway/wall cell, keep the previous room stable until stepping into the next room's interior.
+                if (previousRoomIndex is int prev && prev >= 0 && prev < rooms.Count && rooms[prev].Contains(partyX, partyY))
+                {
+                    resolvedRoomIndex = prev;
+                    return rooms[prev];
+                }
+
+                // 3. Otherwise, prefer the room whose interior lies immediately ahead of the party's facing.
+                (int dx, int dy) = partyFacing switch
+                {
+                    Facing.North => (0, -1),
+                    Facing.East => (1, 0),
+                    Facing.South => (0, 1),
+                    _ => (-1, 0),
+                };
+                for (int i = 0; i < rooms.Count; i++)
+                {
+                    if (rooms[i].ContainsInterior(partyX + dx, partyY + dy))
+                    {
+                        resolvedRoomIndex = i;
+                        return rooms[i];
+                    }
+                }
+
+                // 4. First room containing the cell on its perimeter.
+                for (int i = 0; i < rooms.Count; i++)
+                {
+                    if (rooms[i].Contains(partyX, partyY))
+                    {
+                        resolvedRoomIndex = i;
+                        return rooms[i];
+                    }
+                }
+
+                // 5. Fallback to nearest room center.
+                int nearestIdx = 0;
+                double bestDist = double.MaxValue;
+                for (int i = 0; i < rooms.Count; i++)
+                {
+                    double cx = rooms[i].X + (rooms[i].Width * 0.5);
+                    double cy = rooms[i].Y + (rooms[i].Height * 0.5);
+                    double d = ((cx - partyX) * (cx - partyX)) + ((cy - partyY) * (cy - partyY));
+                    if (d < bestDist)
+                    {
+                        bestDist = d;
+                        nearestIdx = i;
+                    }
+                }
+
+                resolvedRoomIndex = nearestIdx;
+                return rooms[nearestIdx];
+            }
+        }
+
+        if (areaWidth > 0 && areaHeight > 0)
+        {
+            return new CameraRoomBounds(0, 0, areaWidth, areaHeight);
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -501,6 +687,16 @@ public static class WorldCameraConfig
                     $"Camera far_clip ({farVal}) must be greater than near_clip ({nv}).");
             }
         }
+
+        if (cam.TryGetProperty("safe_area_bottom", out JsonElement sabEl) && sabEl.ValueKind == JsonValueKind.Number)
+        {
+            double sab = sabEl.GetDouble();
+            if (sab < WorldCameraPresets.MinSafeAreaBottom || sab > WorldCameraPresets.MaxSafeAreaBottom)
+            {
+                Error("camera.safe-area-bottom", $"{path}.safe_area_bottom",
+                    $"Camera safe_area_bottom must be between {WorldCameraPresets.MinSafeAreaBottom} and {WorldCameraPresets.MaxSafeAreaBottom} (got {sab}).");
+            }
+        }
     }
 
     private static string InferProjection(JsonElement cam)
@@ -561,6 +757,8 @@ public static class WorldCameraConfig
         ref double nearClip,
         ref double farClip,
         ref bool hasExplicitFarClip,
+        ref string follow,
+        ref double? safeAreaBottom,
         ref bool explicitOptIn)
     {
         if (cam.TryGetProperty("projection", out JsonElement prEl) && prEl.ValueKind == JsonValueKind.String)
@@ -621,6 +819,16 @@ public static class WorldCameraConfig
         {
             farClip = farEl.GetDouble();
             hasExplicitFarClip = true;
+        }
+
+        if (cam.TryGetProperty("follow", out JsonElement flEl) && flEl.ValueKind == JsonValueKind.String)
+        {
+            follow = flEl.GetString()!;
+        }
+
+        if (cam.TryGetProperty("safe_area_bottom", out JsonElement sabEl) && sabEl.ValueKind == JsonValueKind.Number)
+        {
+            safeAreaBottom = sabEl.GetDouble();
         }
     }
 }
@@ -715,6 +923,16 @@ public sealed class WorldCameraSection : StateSection<WorldCameraState>
             writer.WriteNumber("far_clip", farClip);
         }
 
+        if (state.FollowOverride is string follow)
+        {
+            writer.WriteString("follow", follow);
+        }
+
+        if (state.SafeAreaBottomOverride is double safeAreaBottom)
+        {
+            writer.WriteNumber("safe_area_bottom", safeAreaBottom);
+        }
+
         if (Math.Abs(state.PanX) > 1e-9 || Math.Abs(state.PanZ) > 1e-9)
         {
             writer.WriteStartArray("pan");
@@ -794,6 +1012,16 @@ public sealed class WorldCameraSection : StateSection<WorldCameraState>
             state.FarClipOverride = farEl.GetDouble();
         }
 
+        if (json.TryGetProperty("follow", out JsonElement flEl) && flEl.ValueKind == JsonValueKind.String)
+        {
+            state.FollowOverride = flEl.GetString();
+        }
+
+        if (json.TryGetProperty("safe_area_bottom", out JsonElement sabEl) && sabEl.ValueKind == JsonValueKind.Number)
+        {
+            state.SafeAreaBottomOverride = sabEl.GetDouble();
+        }
+
         if (json.TryGetProperty("pan", out JsonElement panEl) && panEl.ValueKind == JsonValueKind.Array && panEl.GetArrayLength() == 2)
         {
             state.PanX = panEl[0].GetDouble();
@@ -836,12 +1064,26 @@ public sealed class WorldCameraDomain : ITalesDomain
 
     public static WorldCameraState? Find(DomainState state) => state.Find(Section);
 
-    public static WorldCameraSpec ResolveFor(CampaignRunner runner) =>
-        WorldCameraConfig.Resolve(
+    public static WorldCameraSpec ResolveFor(CampaignRunner runner)
+    {
+        AreaMap map = runner.Grid.Map(runner.State.Area);
+        WorldCameraState? runtime = Find(runner.State.Domains);
+        bool remoteInArea = runner.State.Features.RemoteView is RemoteViewState remoteEye
+            && string.Equals(remoteEye.AreaId, runner.State.Area.QualifiedId, StringComparison.Ordinal);
+        int focusX = remoteInArea ? runner.State.Features.RemoteView!.X : runner.State.X;
+        int focusY = remoteInArea ? runner.State.Features.RemoteView!.Y : runner.State.Y;
+        Facing focusFacing = remoteInArea ? runner.State.Features.RemoteView!.Facing : runner.State.Facing;
+        return WorldCameraConfig.Resolve(
             runner.State.Area,
             runner.State.Campaign,
-            Find(runner.State.Domains),
-            runner.Rules.AreaTilemaps.ContainsKey(runner.State.Area));
+            runtime,
+            runner.Rules.AreaTilemaps.ContainsKey(runner.State.Area),
+            focusX,
+            focusY,
+            focusFacing,
+            map.Width,
+            map.Height);
+    }
 
     public void Register(DomainRegistration domain)
     {
@@ -849,7 +1091,7 @@ public sealed class WorldCameraDomain : ITalesDomain
         domain.SetCheck("world_camera.config", ValidateCameraConfigs);
         domain.Command(new CameraCommand());
 
-        const string sliceType = "{ preset: string; projection: string; yaw: number; pitch: number; ortho_size: number | null; zoom: number; distance: number; clamp_bounds: boolean; input_mapping: string; pan: [number, number]; target: [number, number, number] | null; selected_cell: [number, number] | null }";
+        const string sliceType = "{ preset: string; projection: string; yaw: number; pitch: number; ortho_size: number | null; zoom: number; distance: number; clamp_bounds: boolean; input_mapping: string; follow: string; safe_area_bottom: number | null; active_room: { x: number; y: number; width: number; height: number } | null; pan: [number, number]; target: [number, number, number] | null; selected_cell: [number, number] | null }";
         domain.ProjectionSlice(new ProjectionSlice("world_camera", context => Project(CampaignContext.Of(context).Runner), sliceType));
         domain.Fact("camera", "World camera preset, angle, zoom, pan, target, or selected cell inspected or changed.");
     }
@@ -888,6 +1130,17 @@ public sealed class WorldCameraDomain : ITalesDomain
             ["distance"] = Math.Round(spec.Distance, 4),
             ["clamp_bounds"] = spec.ClampBounds,
             ["input_mapping"] = spec.InputMapping,
+            ["follow"] = spec.Follow,
+            ["safe_area_bottom"] = spec.SafeAreaBottom is double sab ? Math.Round(sab, 4) : null,
+            ["active_room"] = spec.ActiveRoom is { } room
+                ? new JsonObject
+                {
+                    ["x"] = room.X,
+                    ["y"] = room.Y,
+                    ["width"] = room.Width,
+                    ["height"] = room.Height,
+                }
+                : null,
             ["near_clip"] = Math.Round(spec.NearClip, 4),
             ["far_clip"] = Math.Round(spec.FarClip, 4),
             ["pan"] = new JsonArray(Math.Round(spec.PanX, 4), Math.Round(spec.PanZ, 4)),
@@ -909,7 +1162,8 @@ public sealed class WorldCameraDomain : ITalesDomain
             "camera yaw <deg> | camera pitch <deg> | camera angle <yaw> <pitch>",
             "camera ortho <units|auto> | camera zoom <factor|in|out|reset>",
             "camera pan <dx> <dz> | camera pan <north|south|east|west> [steps]",
-            "camera target <x> <z> | camera target <x> <y> <z> | camera follow",
+            "camera target <x> <z> | camera target <x> <y> <z> | camera follow [party|room|default]",
+            "camera safe-area <0..0.5|auto>",
             "camera clamp <on|off|default> | camera input <cardinal|screen|default>",
             "camera far <units|default> | camera clip <near> <far>",
             "camera cell <x> <y> | camera cell clear | camera reset",
@@ -1156,8 +1410,53 @@ public sealed class WorldCameraDomain : ITalesDomain
 
                 case "follow":
                 {
+                    if (words.Count >= 3)
+                    {
+                        string mode = words[2].ToLowerInvariant();
+                        if (mode == "default")
+                        {
+                            state.FollowOverride = null;
+                        }
+                        else if (mode is WorldCameraPresets.FollowParty or WorldCameraPresets.FollowRoom)
+                        {
+                            state.FollowOverride = mode;
+                        }
+                        else
+                        {
+                            campaign.FactSink.Add(new RefusedFact("camera follow expects party, room, or default."));
+                            return;
+                        }
+                    }
+
                     state.ClearFollowOverride();
                     Emit(runner, "follow", campaign.FactSink);
+                    return;
+                }
+
+                case "safe-area":
+                case "safe_area":
+                {
+                    if (words.Count < 3)
+                    {
+                        campaign.FactSink.Add(new RefusedFact("Usage: camera safe-area <0..0.5|auto>"));
+                        return;
+                    }
+
+                    if (words[2].Equals("auto", StringComparison.OrdinalIgnoreCase) || words[2].Equals("default", StringComparison.OrdinalIgnoreCase))
+                    {
+                        state.SafeAreaBottomOverride = null;
+                        Emit(runner, "safe-area", campaign.FactSink);
+                        return;
+                    }
+
+                    if (!TryDouble(words[2], out double sab) || sab < WorldCameraPresets.MinSafeAreaBottom || sab > WorldCameraPresets.MaxSafeAreaBottom)
+                    {
+                        campaign.FactSink.Add(new RefusedFact($"camera safe-area expects a number between {WorldCameraPresets.MinSafeAreaBottom} and {WorldCameraPresets.MaxSafeAreaBottom}, or auto."));
+                        return;
+                    }
+
+                    state.SafeAreaBottomOverride = sab;
+                    Emit(runner, "safe-area", campaign.FactSink);
                     return;
                 }
 

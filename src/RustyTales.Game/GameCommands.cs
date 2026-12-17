@@ -182,7 +182,7 @@ internal static class GameCommands
             return false;
         }
 
-        JsonObject translated = new() { ["action"] = "play", ["command"] = $"camera cell {pick.CellX} {pick.CellY}" };
+        JsonObject translated = new() { ["action"] = "play", ["command"] = $"click {pick.CellX} {pick.CellY}" };
         using JsonDocument doc = JsonDocument.Parse(translated.ToJsonString());
         Run(session, engine, doc.RootElement, "ui");
         return true;

@@ -3,6 +3,9 @@ using Rusty.Engine;
 
 namespace RustyTales.Presentation.Scene;
 
+/// <summary>Wall-inclusive room rectangle in logical cells framed as a unit by an orthographic camera.</summary>
+public readonly record struct OrthoRoomBounds(int X, int Y, int Width, int Height);
+
 /// <summary>Parameters describing one orthographic world camera view (classic overhead, 2:1 dimetric isometric, true isometric, or custom axonometric).</summary>
 public readonly record struct OrthographicWorldCameraParams(
     double YawDegrees,
@@ -17,7 +20,9 @@ public readonly record struct OrthographicWorldCameraParams(
     bool IsClassicOverhead,
     double NearClip = 0.05,
     double FarClip = 64.0,
-    bool HasExplicitFarClip = false);
+    bool HasExplicitFarClip = false,
+    double SafeAreaBottom = 0.0,
+    OrthoRoomBounds? ActiveRoom = null);
 
 /// <summary>Evaluated orthographic world camera frame ready to publish to Engine <see cref="ICameraViewService"/> and query via <see cref="CameraQueries"/>.</summary>
 public readonly record struct OrthographicCameraFrame(
@@ -62,15 +67,32 @@ public static class WorldCamera
         double sinY = Math.Sin(yawRad);
         double cosY = Math.Cos(yawRad);
 
+        double safeBottom = Math.Clamp(double.IsFinite(p.SafeAreaBottom) ? p.SafeAreaBottom : 0.0, 0.0, 0.5);
+        double unobstructedFrac = 1.0 - safeBottom;
+
         double baseOrthoHeight;
         if (p.ExplicitOrthoSize is double explicitSize && explicitSize > 0)
         {
             baseOrthoHeight = explicitSize;
         }
+        else if (p.ActiveRoom is OrthoRoomBounds room && room.Width > 0 && room.Height > 0)
+        {
+            // Fit the entire active room rectangle (with subtle breathing margin) inside the unobstructed viewport region.
+            double roomWorldW = room.Width * layout.CellSize;
+            double roomWorldH = room.Height * layout.CellSize;
+            double margin = 0.6 * layout.CellSize;
+            double heightForRows = ((roomWorldH + margin) / unobstructedFrac) * Math.Max(0.45, sinP);
+            double heightForCols = (roomWorldW + margin) / safeAspect;
+            baseOrthoHeight = Math.Max(heightForRows, heightForCols);
+        }
         else if (p.IsClassicOverhead)
         {
-            // Preserves legacy tilemap overhead framing bit-for-bit.
-            double visibleTilesY = layout.OverheadZoom ?? Math.Clamp(layout.Height + 0.6, 6.5, 13.0);
+            // Preserves legacy tilemap overhead framing bit-for-bit when safeBottom == 0;
+            // expands vertical span when bottom HUD covers part of the viewport so small boards still fit above it.
+            double visibleTilesY = layout.OverheadZoom
+                ?? (safeBottom > 1e-4
+                    ? Math.Clamp((layout.Height + 0.6) / unobstructedFrac, 6.5, 16.0)
+                    : Math.Clamp(layout.Height + 0.6, 6.5, 13.0));
             baseOrthoHeight = visibleTilesY * sinP;
         }
         else
@@ -87,6 +109,23 @@ public static class WorldCamera
         {
             target = explicitTarget + new Vector3((float)p.PanX, 0f, (float)p.PanZ);
         }
+        else if (p.ActiveRoom is OrthoRoomBounds room && room.Width > 0 && room.Height > 0)
+        {
+            float centerX = ((room.X + (room.Width * 0.5f)) * layout.CellSize) + (float)p.PanX;
+            float centerZ = ((room.Y + (room.Height * 0.5f)) * layout.CellSize) + (float)p.PanZ;
+            if (safeBottom > 1e-4)
+            {
+                // Shift target south (+Z along screen-down axis) so roomCenter projects to the center of [safeBottom, 1.0].
+                double shiftWorld = (safeBottom * 0.5) * (orthoHeight / Math.Max(0.1, sinP));
+                centerX -= (float)(sinY * shiftWorld);
+                centerZ += (float)(cosY * shiftWorld);
+            }
+
+            float targetY = p.IsClassicOverhead
+                ? 0f
+                : (groundHeightAt is not null ? groundHeightAt(centerX, centerZ) : followFocus.Y);
+            target = new Vector3(centerX, targetY, centerZ);
+        }
         else
         {
             float desiredX = followFocus.X + (float)p.PanX;
@@ -99,7 +138,7 @@ public static class WorldCamera
                 double normYaw = p.YawDegrees % 360.0;
                 if (Math.Abs(normYaw) < 0.01)
                 {
-                    double visibleTilesY = orthoHeight / sinP;
+                    double visibleTilesY = (orthoHeight / sinP) * unobstructedFrac;
                     double visibleTilesX = orthoHeight * safeAspect;
                     desiredX = worldW <= visibleTilesX
                         ? worldW / 2f
@@ -116,6 +155,13 @@ public static class WorldCamera
                     desiredX = worldW <= marginX * 2f ? worldW / 2f : Math.Clamp(desiredX, marginX, worldW - marginX);
                     desiredZ = worldH <= marginZ * 2f ? worldH / 2f : Math.Clamp(desiredZ, marginZ, worldH - marginZ);
                 }
+            }
+
+            if (safeBottom > 1e-4)
+            {
+                double shiftWorld = (safeBottom * 0.5) * (orthoHeight / Math.Max(0.1, sinP));
+                desiredX -= (float)(sinY * shiftWorld);
+                desiredZ += (float)(cosY * shiftWorld);
             }
 
             float targetY = p.IsClassicOverhead

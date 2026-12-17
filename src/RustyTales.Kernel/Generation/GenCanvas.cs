@@ -9,6 +9,9 @@ public sealed record GenTerrain(string Name, char Glyph, bool Solid, int Index);
 /// <summary>A named point a layer placed on the canvas, such as an entry or a room's centre, with optional emitted cell fields.</summary>
 public sealed record GenFeature(string Kind, int X, int Y, JsonElement? Fields = null);
 
+/// <summary>Axis-aligned room rectangle (in canvas cells, inclusive of perimeter walls) emitted by multi-room generator steps such as <c>room_grid</c>.</summary>
+public sealed record GenRoomBounds(int X, int Y, int Width, int Height);
+
 /// <summary>What a layer left on the edge between two cells.</summary>
 public enum GenEdge
 {
@@ -38,6 +41,7 @@ public sealed class GenCanvas : IGridTopology
     private readonly Dictionary<(int Cell, bool East), GenEdge> _edges;
     private readonly Dictionary<(int Cell, bool East), JsonElement> _edgeFields;
     private readonly List<GenFeature> _features;
+    private readonly List<GenRoomBounds> _rooms;
     private readonly bool[] _locked;
     private readonly Dictionary<string, decimal> _layerBudgets;
     private readonly Dictionary<string, int[]> _distances = new(StringComparer.Ordinal);
@@ -55,6 +59,7 @@ public sealed class GenCanvas : IGridTopology
         _edges = [];
         _edgeFields = [];
         _features = [];
+        _rooms = [];
         _locked = new bool[width * height];
         _layerBudgets = new Dictionary<string, decimal>(StringComparer.Ordinal);
     }
@@ -70,6 +75,7 @@ public sealed class GenCanvas : IGridTopology
         _edges = new Dictionary<(int Cell, bool East), GenEdge>(other._edges);
         _edgeFields = new Dictionary<(int Cell, bool East), JsonElement>(other._edgeFields);
         _features = [.. other._features];
+        _rooms = [.. other._rooms];
         _locked = (bool[])other._locked.Clone();
         _layerBudgets = new Dictionary<string, decimal>(other._layerBudgets, StringComparer.Ordinal);
         NextRegion = other.NextRegion;
@@ -86,6 +92,11 @@ public sealed class GenCanvas : IGridTopology
     public IReadOnlyList<GenTerrain> Terrains { get; }
 
     public IReadOnlyList<GenFeature> Features => _features;
+
+    /// <summary>Wall-inclusive room rectangles recorded by room-grid generator steps.</summary>
+    public IReadOnlyList<GenRoomBounds> Rooms => _rooms;
+
+    public void AddRoom(int x, int y, int width, int height) => _rooms.Add(new GenRoomBounds(x, y, width, height));
 
     public IEnumerable<string> Channels => _channels.Keys.Order(StringComparer.Ordinal);
 

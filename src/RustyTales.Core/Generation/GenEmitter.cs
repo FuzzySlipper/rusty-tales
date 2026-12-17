@@ -86,6 +86,23 @@ public static class GenEmitter
         ApplyEmittedInteractables(emit, canvas, area);
         ApplyEmittedLights(emit, canvas, area);
         ApplyMeshKitCells(emit, canvas, area);
+        if (canvas.Rooms.Count > 0 && area["rooms"] is null)
+        {
+            JsonArray rooms = [];
+            foreach (GenRoomBounds r in canvas.Rooms)
+            {
+                rooms.Add(new JsonObject
+                {
+                    ["x"] = r.X,
+                    ["y"] = r.Y,
+                    ["width"] = r.Width,
+                    ["height"] = r.Height,
+                });
+            }
+
+            area["rooms"] = rooms;
+        }
+
         area["entries"] = Entries(generator, emit, canvas, view);
         return area;
     }

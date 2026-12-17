@@ -134,6 +134,138 @@ public sealed class BoardObjects(CampaignRunner runner)
             && board.TryGetProperty("carry_across_areas", out JsonElement carry)
             && carry.ValueKind == JsonValueKind.False);
 
+    /// <summary>Configured viewport click behavior for <paramref name="area"/> (<c>area.board.click_mode</c>, default <c>"auto"</c>).</summary>
+    public string ClickMode(Definition area) =>
+        area.Json.TryGetProperty("board", out JsonElement board)
+        && board.ValueKind == JsonValueKind.Object
+        && board.TryGetProperty("click_mode", out JsonElement cm)
+        && cm.ValueKind == JsonValueKind.String
+        && !string.IsNullOrWhiteSpace(cm.GetString())
+            ? cm.GetString()!.Trim().ToLowerInvariant()
+            : "auto";
+
+    /// <summary>
+    /// Handles a non-debug overhead/isometric board cell click (<c>click x y</c> or viewport pick):
+    /// silently updates <c>world_camera.selected_cell</c>, asks <see cref="Sdk.RpgHooks.BoardCellClicked"/>,
+    /// then inspects a clicked occupant/actor or steps to an orthogonally adjacent passable cell without
+    /// emitting debug <see cref="WorldCameraFact"/> telemetry into the Journal.
+    /// </summary>
+    public void ClickCell(int x, int y, DiceRoller dice, List<PlayFact> facts)
+    {
+        Definition area = State.Area;
+        AreaMap map = runner.Grid.Map(area);
+        if (x < 0 || y < 0 || x >= map.Width || y >= map.Height)
+        {
+            return;
+        }
+
+        string mode = ClickMode(area);
+        if (string.Equals(mode, "none", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        WorldCameraState camState = WorldCameraDomain.StateOf(State.Domains);
+        camState.HasSelectedCell = true;
+        camState.SelectedCellX = x;
+        camState.SelectedCellY = y;
+
+        if (string.Equals(mode, "select", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        BoardObject? obj = At(area, x, y);
+        ActiveActor? actor = runner.Actors.InArea(area).FirstOrDefault(a => a.X == x && a.Y == y);
+        int dist = Math.Abs(x - State.X) + Math.Abs(y - State.Y);
+        bool passable = dist == 1 && CanStepToAdjacentCell(area, x, y);
+
+        Sdk.BoardCellClickedAnswer? hookAnswer = runner.Context(dice, facts).Ask(
+            Sdk.RpgHooks.BoardCellClicked,
+            new Sdk.BoardCellClickedQuery(
+                area.QualifiedId,
+                x,
+                y,
+                State.X,
+                State.Y,
+                dist,
+                obj?.Id ?? "",
+                actor?.Id ?? "",
+                passable));
+        if (hookAnswer?.Handled == true)
+        {
+            return;
+        }
+
+        if (obj is not null)
+        {
+            if (!runner.AreaObjects.TryExecuteVerbNoun($"look at {obj.Id}", dice, facts, reportNearMiss: false))
+            {
+                string held = obj.Attached ? " (held)" : "";
+                string kindNote = !string.Equals(obj.Kind, obj.Id, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(obj.Kind, obj.Name, StringComparison.OrdinalIgnoreCase)
+                        ? $" ({obj.Kind})"
+                        : "";
+                facts.Add(new TextFact($"{obj.Name}{kindNote} at [{obj.X}, {obj.Y}]{held}."));
+            }
+
+            return;
+        }
+
+        if (actor is not null)
+        {
+            facts.Add(new TextFact($"{actor.Name} at [{actor.X}, {actor.Y}]."));
+            return;
+        }
+
+        if (dist == 1 && passable && mode is "auto" or "step_or_inspect")
+        {
+            Facing dir = AreaObjects.DirectionFromTo(State.X, State.Y, x, y);
+            string dirName = Facings.Name(dir);
+            int beforeX = State.X;
+            int beforeY = State.Y;
+            Definition beforeArea = State.Area;
+            runner.Grid.Go(dirName, dice, facts);
+            if ((State.X != beforeX || State.Y != beforeY || State.Area != beforeArea)
+                && !facts.Any(fact => fact is RefusedFact)
+                && !State.Ended
+                && State.PendingCombat is null
+                && !runner.IsAwaitingInput())
+            {
+                runner.AdvanceExplorationTurn(dirName, "move", 1, dice, facts);
+            }
+        }
+    }
+
+    private bool CanStepToAdjacentCell(Definition area, int toX, int toY)
+    {
+        if (Math.Abs(toX - State.X) + Math.Abs(toY - State.Y) != 1)
+        {
+            return false;
+        }
+
+        if (!new AreaGrid(runner, area).CanStep(new Kernel.Grids.GridCell(State.X, State.Y), new Kernel.Grids.GridCell(toX, toY)))
+        {
+            return false;
+        }
+
+        HashSet<string> attachedIds = State.Features.AttachedObjects
+            .Where(a => string.Equals(a.AreaId, area.QualifiedId, StringComparison.Ordinal))
+            .Select(a => a.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        if (BlockingAt(area, toX, toY, attachedIds) is not null)
+        {
+            return false;
+        }
+
+        if (runner.Actors.InArea(area).Any(a => !a.Passable && a.X == toX && a.Y == toY))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
     /// <summary>Returns all active static and runtime-spawned board objects in <paramref name="area"/>, sorted deterministically.</summary>
     public List<BoardObject> AllInArea(Definition area)
     {

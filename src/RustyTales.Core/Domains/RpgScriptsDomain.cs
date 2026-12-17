@@ -169,6 +169,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.HookPoint(RpgHooks.SpellFieldCast);
         domain.EventPoint(RpgHooks.SpellCast);
         domain.EventPoint(RpgHooks.BoardObjectSlid);
+        domain.HookPoint(RpgHooks.BoardCellClicked);
         domain.EventPoint(RpgHooks.AreaEntered);
         domain.EventPoint(RpgHooks.DialogueTopicAsked);
         domain.DefinitionType(Operations);

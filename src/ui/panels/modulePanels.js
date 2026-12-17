@@ -483,6 +483,9 @@ function actionButton(action, from, draw, focusKey) {
     }
     delete draw.state.confirming;
     draw.play(current.command.text);
+    if (draw.panel?.placement === 'hud') {
+      node.blur?.();
+    }
   }, attributes);
   if (iconPic && !asking) {
     node.append(

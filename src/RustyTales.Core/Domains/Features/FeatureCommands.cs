@@ -28,6 +28,7 @@ internal static class FeatureCommands
         new ThrowCommand(),
         new MapCommand(),
         new EyeCommand(),
+        new ClickCommand(),
     ];
 
     /// <summary>The words as one command, as the area-object parser reads it.</summary>
@@ -389,6 +390,37 @@ internal static class FeatureCommands
                 features.RemoteView = null;
                 campaign.FactSink.Add(new TextFact("The remote view expires and your sight returns to the party."));
             }
+        }
+    }
+
+    private sealed class ClickCommand : Command<(int X, int Y)>
+    {
+        public override string Verb => "click";
+
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
+
+        public override IReadOnlyList<string> Syntax => ["click <x> <y>"];
+
+        public override string Description => "Interacts with a grid cell on an overhead/isometric board (runs board.cell_clicked, inspects an occupant/actor, steps to an adjacent passable cell, or silently selects the cell).";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int X, int Y) payload)
+        {
+            if (words.Count == 3
+                && int.TryParse(words[1], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int x)
+                && int.TryParse(words[2], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int y))
+            {
+                payload = (x, y);
+                return true;
+            }
+
+            payload = default;
+            return false;
+        }
+
+        public override void Run(DomainContext context, (int X, int Y) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Board.ClickCell(payload.X, payload.Y, context.Dice, campaign.FactSink);
         }
     }
 }
