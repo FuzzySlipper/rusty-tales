@@ -317,6 +317,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             pose.SurfaceId = resolvedSurface?.Id ?? result.SurfaceId;
         }
 
+        int prevCellX = state.X;
+        int prevCellY = state.Y;
         SyncGridPosition(state, area, pose);
 
         bool changed = Math.Abs(after.X - before.X) > 1e-5
@@ -387,6 +389,15 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             AutomapDomain.SweepExplored(runner);
             WorldInteraction.ScanPassiveSecrets(runner, dice, facts);
             WorldInteraction.ScanAutoPickups(runner, dice, facts);
+            if ((state.X != prevCellX || state.Y != prevCellY)
+                && !state.Ended
+                && !runner.IsAwaitingInput()
+                && !runner.EvaluateClock(area).RunsClock
+                && !runner.IsPerActionTurnMode()
+                && runner.Actors.InArea(area).Count > 0)
+            {
+                runner.Actors.Step(dice, facts);
+            }
         }
 
         if (wantsSpatialMove && runner.State.Area == area)

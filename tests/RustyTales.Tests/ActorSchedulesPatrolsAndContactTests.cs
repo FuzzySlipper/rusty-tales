@@ -1482,4 +1482,173 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         Assert.False(badMoveSet.IsValid);
         Assert.Contains(badMoveSet.Diagnostics, d => d.Rule == "event.move-actor" && d.JsonPath!.EndsWith(".actor"));
     }
+
+    [Fact]
+    public void ClockJumpSnapsScheduledActors_AndPassStepsActorsInContinuousArea()
+    {
+        using TempModules scratch = new();
+        WriteFixtureRuleset(scratch.Root);
+        WriteFixtureArt(scratch.Root);
+
+        // Add calendar (starts at 09:00) and hourly resting policy to watch-rules.
+        File.WriteAllText(Path.Combine(scratch.Root, "watch-rules", "clock_and_rest.json"), """
+            [
+              {
+                "type": "calendar",
+                "id": "britannia_clock",
+                "hours_per_day": 24,
+                "minutes_per_hour": 60,
+                "start": { "year": 1, "month": 1, "day": 1, "hour": 9, "minute": 0 }
+              },
+              {
+                "type": "resting",
+                "id": "hourly_wait",
+                "unit": "hours",
+                "restore": []
+              }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "cove-clock-camp");
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts", "out"));
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "cove-clock-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Cove Clock Schedule Fixture",
+              "requires": [{ "id": "watch-rules", "version": "^0.1.0" }, { "id": "watch-art", "version": "^0.1.0" }],
+              "provenance": "Original test fixture.",
+              "scripts": {
+                "files": ["scripts/clock.ts"],
+                "state": {}
+              }
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "scripts", "clock.ts"), "export {};\n");
+        File.WriteAllText(Path.Combine(campDir, "scripts", "out", "clock.js"), """
+            command("skip-hours", function () {
+              op({ op: "advance_time", hours: 4, reason: "meditate" });
+            });
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), $$"""
+            [
+              {{ScoutNpcJson("scout", "Scout")}},
+              { "type": "event", "id": "talk_day", "kind": "text", "text": "Good day in the square." },
+              { "type": "event", "id": "talk_evening", "kind": "text", "text": "Quiet evening by the lake." },
+              { "type": "event", "id": "talk_night", "kind": "text", "text": "Zzz..." },
+              {
+                "type": "event",
+                "id": "wait4_evt",
+                "kind": "rest",
+                "text": "Four hours pass.",
+                "resting": "watch-rules:hourly_wait",
+                "periods": 4,
+                "tracks": []
+              },
+              {
+                "type": "area",
+                "id": "cove",
+                "name": "Cove",
+                "renderer": "continuous",
+                "continuous": {
+                  "bounds": { "min": [0, 0, -2], "max": [24, 24, 10] },
+                  "geometry": { "floor_z": 0 }
+                },
+                "actors": [
+                  {
+                    "id": "jaana",
+                    "name": "Jaana",
+                    "at": [6, 6],
+                    "sprite": "watch-art:awake_sheet",
+                    "movement": "wander",
+                    "radius": 2,
+                    "awareness_radius": 6,
+                    "event": "talk_day",
+                    "schedule": [
+                      {
+                        "when": "campaign.hour >= 9 and campaign.hour < 18",
+                        "at": [6, 6],
+                        "movement": "wander",
+                        "radius": 2,
+                        "awareness_radius": 6,
+                        "event": "talk_day"
+                      },
+                      {
+                        "when": "campaign.hour >= 18 and campaign.hour < 22",
+                        "at": [12, 12],
+                        "movement": "still",
+                        "awareness_radius": 4,
+                        "event": "talk_evening"
+                      },
+                      {
+                        "when": "campaign.hour >= 22 or campaign.hour < 6",
+                        "at": [2, 2],
+                        "movement": "still",
+                        "awareness_radius": 0,
+                        "event": "talk_night"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "guard",
+                    "name": "Cove Guard",
+                    "at": [4, 4],
+                    "sprite": "watch-art:awake_sheet",
+                    "movement": "patrol",
+                    "waypoints": [[4, 4], [7, 4]],
+                    "event": "talk_day"
+                  }
+                ],
+                "entries": { "start": { "at": [10, 10], "facing": "north", "pos": [10.5, 10.5, 0], "yaw": 0 } }
+              },
+              {
+                "type": "campaign",
+                "id": "cove_camp",
+                "name": "Cove Clock Test",
+                "start": { "area": "cove", "entry": "start" },
+                "party": { "min": 1, "max": 2 },
+                "starting_party": ["scout"],
+                "actions": [
+                  { "id": "wait4", "label": "Wait 4 Hours", "event": "wait4_evt" }
+                ]
+              }
+            ]
+            """);
+
+        ModuleSet set = LoadValid(campDir, scratch.Root);
+        CampaignRunner runner = StartCampaign(set, seed: 13);
+
+        // Initial 09:00 state: Jaana is in daytime slot [6, 6], guard starts at [4, 4].
+        Assert.Equal(9, runner.CurrentDate.Hour);
+        ActiveActor jaanaDay = Assert.Single(runner.Actors.InArea(), a => a.Id == "jaana");
+        Assert.Equal((6, 6), (jaanaDay.X, jaanaDay.Y));
+        Assert.Equal("talk_day", jaanaDay.Event!.Id);
+        Assert.Equal(6, jaanaDay.AwarenessRadius);
+
+        // Passing turns in a continuous area (without per_action turn_mode) steps patrolling actors!
+        runner.Execute("pass", DeterministicRandom.Shared);
+        runner.Execute("pass", DeterministicRandom.Shared);
+        ActiveActor guardAfterPass = Assert.Single(runner.Actors.InArea(), a => a.Id == "guard");
+        Assert.True(guardAfterPass.X > 4, $"Expected patrolling guard to advance east on `pass`, stayed at ({guardAfterPass.X},{guardAfterPass.Y})");
+
+        // Running timed `rest` (act wait4 x3: 09:00 -> 21:00) immediately snaps Jaana to evening slot [12, 12] without any teleport!
+        runner.Execute("act wait4", DeterministicRandom.Shared);
+        runner.Execute("act wait4", DeterministicRandom.Shared);
+        runner.Execute("act wait4", DeterministicRandom.Shared);
+        Assert.Equal(21, runner.CurrentDate.Hour);
+        ActiveActor jaanaEvening = Assert.Single(runner.Actors.InArea(), a => a.Id == "jaana");
+        Assert.Equal((12, 12), (jaanaEvening.X, jaanaEvening.Y));
+        Assert.Equal("talk_evening", jaanaEvening.Event!.Id);
+        Assert.Equal(4, jaanaEvening.AwarenessRadius);
+
+        // Running TS `advance_time` (+4 hours: 21:00 -> 01:00) immediately snaps Jaana to night slot [2, 2] with awareness_radius 0!
+        runner.Execute("skip-hours", DeterministicRandom.Shared);
+        Assert.Equal(1, runner.CurrentDate.Hour);
+        ActiveActor jaanaNight = Assert.Single(runner.Actors.InArea(), a => a.Id == "jaana");
+        Assert.Equal((2, 2), (jaanaNight.X, jaanaNight.Y));
+        Assert.Equal("talk_night", jaanaNight.Event!.Id);
+        Assert.Equal(0, jaanaNight.AwarenessRadius);
+    }
 }

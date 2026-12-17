@@ -340,7 +340,7 @@ public sealed partial class CampaignRunner
             {
                 _state.ElapsedTurns++;
                 Upkeep.AdvanceTurn(dice, facts);
-                if (IsPerActionTurnMode()
+                if ((IsPerActionTurnMode() || string.Equals(verb, "pass", StringComparison.OrdinalIgnoreCase))
                     && !_state.Ended
                     && !IsAwaitingInput()
                     && !EvaluateClock(_state.Area).RunsClock)

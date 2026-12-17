@@ -173,6 +173,11 @@ public sealed class ActorsDomain : ITalesDomain
             CampaignContext campaign = CampaignContext.Of(context);
             campaign.Runner.Actors.AdvanceRoamingParties(ticks, context.Dice, campaign.FactSink);
         }));
+        domain.ClockJump(new ClockJumpHandler("scheduled-actors", (context, _) =>
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Actors.SnapScheduled(campaign.Campaign.Area);
+        }));
         const string roamingSliceType = "{ id: string; name: string; area: string; x: number; y: number; route_index: number; wait_remaining: number; state: string; faction: string | null; hostile: boolean; passable: boolean; members: string[]; items: string[]; currency: string | null; currency_amount: number }[]";
         domain.ProjectionSlice(new ProjectionSlice("roaming_parties", context => CampaignContext.Of(context).Runner.Actors.ProjectRoamingParties(), roamingSliceType));
         domain.EventPoint(RpgHooks.ActorTurn);
