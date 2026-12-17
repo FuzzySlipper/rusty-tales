@@ -306,7 +306,7 @@ function harvestSession(
   }
   if (commands.length === 0) return [];
 
-  const inst = `harvest-v2-${instIdx}-${meta.campaign.replace(/[^a-z0-9]/gi, "").slice(0, 10)}`;
+  const inst = `harvest-v2-${process.pid}-${instIdx}-${meta.campaign.replace(/[^a-z0-9]/gi, "").slice(0, 8)}`;
   const ws = workspaceForCampaign(meta.campaign);
   execTales(talesBin, ["playtest", "stop", inst, "--json"]);
   const sp = execTales(talesBin, [
