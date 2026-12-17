@@ -1789,28 +1789,34 @@ export default function talesHarness(pi: ExtensionAPI): void {
             reason: string,
             summary: string,
             finalObs: any,
+            guardTriggered = false,
           ): DelegateResult => {
             const pos = finalObs?.position ?? finalObs?.journal?.location ?? null;
-            const area = pos?.name || pos?.area || undefined;
-            const coords = pos && typeof pos.x === "number" && typeof pos.y === "number" ? `[${pos.x},${pos.y}]` : undefined;
+            const area = pos?.name || pos?.area || null;
+            const finalPos =
+              pos && typeof pos.x === "number" && typeof pos.y === "number" ? { x: pos.x, y: pos.y } : null;
             const avgMs = porterDecisions > 0 ? Math.round(totalPorterMs / porterDecisions) : 0;
-            const traceSuffix =
-              observedActions.length > 0
-                ? `\n[Porter: ${stepsTaken} step(s), ${porterDecisions} decisions (avg ${avgMs}ms): ${observedActions.slice(-8).join(" -> ")}]`
-                : "";
+            const statsNote =
+              porterDecisions > 0 ? ` [Porter: ${porterDecisions} decisions, avg ${avgMs}ms]` : "";
             return {
               status,
               reason,
-              summary: `${summary}${traceSuffix}`,
-              stepsTaken,
-              area,
-              position: coords,
-              screen: finalObs?.screen,
+              summary: `${summary}${statsNote}`,
+              stepsExecuted: stepsTaken,
+              maxSteps,
+              commands: [...observedActions],
+              finalScreen: finalObs?.screen,
+              finalArea: area,
+              finalPos,
+              lowestHp: extractLowestPartyHpPct(finalObs, finalObs?.journal),
+              guardTriggered,
             };
           };
 
+          const stopOnSet = new Set<string>(stopOnList);
           let porterResult: DelegateResult | null = null;
           let curObs: any = beforeObs;
+          let lastHazardDamage = false;
 
           try {
             for (let iter = 0; iter < maxSteps + 6; iter += 1) {
@@ -1820,42 +1826,49 @@ export default function talesHarness(pi: ExtensionAPI): void {
                   "step_limit",
                   `Reached delegate step budget (${stepsTaken}/${maxSteps}).`,
                   curObs,
+                  true,
                 );
                 break;
               }
 
-              curObs = refreshPinnedLiveState() ?? bridge.observe("position,journal").observation ?? curObs;
+              curObs =
+                refreshPinnedLiveState() ??
+                bridge.observe(
+                  "position,journal,terrainMap,map,actors,objects,menu,ask,shop,tavern,temple,vault,training,fight",
+                ).observation ??
+                curObs;
               const pos = curObs?.position ?? curObs?.journal?.location ?? null;
               const tileKey =
                 pos && typeof pos.x === "number" && typeof pos.y === "number" ? `${pos.x},${pos.y}` : "?,?";
               visitedTiles.add(tileKey);
 
               // 1) Hard deterministic safety / stop_on guards
-              const interrupted = readInterruptStamp() !== startInterruptStamp;
+              const interrupted = Boolean(interruptFile && startInterruptStamp && readInterruptStamp() !== startInterruptStamp);
               const guard = evaluateDelegateGuard({
                 obs: curObs,
-                initialArea,
-                stopOn: stopOnList,
+                journal: curObs?.journal,
+                initialArea: initialArea || null,
+                stopOn: stopOnSet,
                 lowHpPct,
-                stepsTaken,
+                stepsExecuted: stepsTaken,
                 maxSteps,
                 consecutiveRefusals,
-                maxRefusals: 3,
+                maxConsecutiveRefusals: 3,
                 interrupted,
+                lastHazardDamage,
               });
               if (guard.triggered) {
-                // On step 0, allow Porter to act if we started inside combat (when combat isn't in stop_on)
-                // or if low_hp / area / menu / npc_dialogue triggered honestly.
                 porterResult = makePorterResult(
-                  guard.reason === "campaign_ended" ? "done" : "escalated",
+                  guard.reason === "ended" ? "done" : "escalated",
                   guard.reason || "guard_triggered",
                   guard.detail || `Escalated on ${guard.reason}.`,
                   curObs,
+                  true,
                 );
                 break;
               }
 
-              const pinned = formatPinnedLiveState(curObs, curObs?.journal, readPlanFile()) || "";
+              const pinned = formatPinnedLiveState(curObs, curObs?.journal, planState) || "";
               const stateText = buildPorterStateText(
                 directive,
                 pinned,
@@ -1958,19 +1971,29 @@ export default function talesHarness(pi: ExtensionAPI): void {
               // 4) Execute the chosen legal action directly via live bridge
               let accepted = false;
               let resultLine = "";
+              lastHazardDamage = false;
               if (chosen.exec.kind === "play") {
                 const cmd = chosen.exec.command;
                 const res = bridge.play(cmd);
-                const parsed = parsePlayOutput(res.stdout, res.stderr, res.exitCode);
-                accepted = parsed.accepted;
-                resultLine = (parsed.lines[0] || parsed.refusal || res.stdout || "").trim().slice(0, 140);
+                if (!res.ok) {
+                  accepted = false;
+                  resultLine = (res.error || res.output || "play failed").trim().split("\n")[0].slice(0, 140);
+                } else {
+                  const parsed = parsePlayOutput(res.output);
+                  accepted = !parsed.refused;
+                  lastHazardDamage = Boolean(parsed.hazardDamage);
+                  if (parsed.area !== null) lastArea = parsed.area;
+                  if (parsed.screen !== "other") lastScreen = parsed.screen;
+                  resultLine = res.output.trim().split("\n")[0]?.slice(0, 140) || "";
+                }
                 console.error(
                   `[porter] step=${stepsTaken + 1} play("${cmd}") p=${chosenConf.toFixed(2)} ${chosenMs}ms -> ${accepted ? "ok" : "REFUSED"} ${resultLine.slice(0, 80)}`,
                 );
                 if (cmd === "search") searchedTiles.add(tileKey);
                 if (!accepted) {
                   consecutiveRefusals += 1;
-                  if (["north", "south", "east", "west"].includes(cmd) && isWallBumpText(resultLine)) {
+                  const bumpSource = res.ok ? res.output : (res.error || res.output);
+                  if (["north", "south", "east", "west"].includes(cmd) && isWallBumpText(bumpSource, cmd)) {
                     let bset = blockedDirsByTile.get(tileKey);
                     if (!bset) {
                       bset = new Set<string>();
@@ -1991,7 +2014,8 @@ export default function talesHarness(pi: ExtensionAPI): void {
               } else if (chosen.exec.kind === "act") {
                 const res = bridge.act(chosen.exec.payload);
                 accepted = res.ok;
-                resultLine = (res.stdout || res.stderr || "").trim().slice(0, 140);
+                const rawActOut = res.error || (res.result ? JSON.stringify(res.result) : "");
+                resultLine = rawActOut.trim().slice(0, 140);
                 console.error(
                   `[porter] step=${stepsTaken + 1} act(${chosen.id}) p=${chosenConf.toFixed(2)} ${chosenMs}ms -> ${accepted ? "ok" : "REFUSED"}`,
                 );
