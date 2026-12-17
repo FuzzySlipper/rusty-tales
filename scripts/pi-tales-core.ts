@@ -3588,7 +3588,10 @@ export function buildPorterCombatCandidates(obs: any): PorterCandidate[] {
         .filter((t) => t.tid && !t.defeated)
         .sort((t1, t2) => t1.pct - t2.pct);
 
-      const maxTargetsForAction = aid.includes("heal") || aid.includes("cure") || aid.includes("potion") ? 2 : 3;
+      const isHeal = aid.includes("heal") || aid.includes("cure") || aid.includes("potion") || aid.includes("mend");
+      const isBuff = aid.includes("bless") || aid.includes("shield") || aid.includes("aid") || aid.includes("ward") || aid.includes("protect");
+      const allSameHp = normTargets.length > 1 && normTargets.every((t) => t.pct === normTargets[0].pct);
+      const maxTargetsForAction = isBuff && allSameHp ? 1 : isHeal || isBuff ? 2 : 3;
       for (const t of normTargets.slice(0, maxTargetsForAction)) {
         const safeKey = `act_${shortName.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 22)}_${t.tid}`;
         pushUnique({

@@ -1796,8 +1796,12 @@ export default function talesHarness(pi: ExtensionAPI): void {
             const finalPos =
               pos && typeof pos.x === "number" && typeof pos.y === "number" ? { x: pos.x, y: pos.y } : null;
             const avgMs = porterDecisions > 0 ? Math.round(totalPorterMs / porterDecisions) : 0;
+            const blockedSummary =
+              blockedDirsByTile.size > 0
+                ? ` | blocked: ${[...blockedDirsByTile.entries()].map(([k, s]) => `[${k}]:${[...s].join(",")}`).join("; ")}`
+                : "";
             const statsNote =
-              porterDecisions > 0 ? ` [Porter: ${porterDecisions} decisions, avg ${avgMs}ms]` : "";
+              porterDecisions > 0 ? ` [Porter: ${porterDecisions} decisions, avg ${avgMs}ms${blockedSummary}]` : "";
             return {
               status,
               reason,
@@ -1953,15 +1957,17 @@ export default function talesHarness(pi: ExtensionAPI): void {
                 const found = candidates.find((c) => c.id === actDec.choice);
                 if (found) chosen = found;
 
-                // Confidence-based uncertainty escalation (after at least 1 step so Strategist isn't bounced empty-handed)
-                if (stepsTaken > 0 && chosenConf < porterMinConf) {
+                // Confidence-based uncertainty escalation (scaled by candidate count so multi-target
+                // combat lists don't false-escalate when probability splits across equivalent targets).
+                const effectiveMinConf = Math.min(porterMinConf, Math.max(0.16, 1.8 / candidates.length));
+                if (stepsTaken > 0 && chosenConf < effectiveMinConf) {
                   console.error(
-                    `[porter] step=${stepsTaken} LOW_CONF best=${chosen.id} (p=${chosenConf.toFixed(2)} < ${porterMinConf}) -> escalate`,
+                    `[porter] step=${stepsTaken} LOW_CONF best=${chosen.id} (p=${chosenConf.toFixed(2)} < ${effectiveMinConf.toFixed(2)}, N=${candidates.length}) -> escalate`,
                   );
                   porterResult = makePorterResult(
                     "escalated",
                     "low_confidence",
-                    `Porter confidence (${chosenConf.toFixed(2)}) fell below threshold (${porterMinConf}) on '${chosen.id}'; escalating ambiguous decision to Strategist.`,
+                    `Porter confidence (${chosenConf.toFixed(2)}) fell below threshold (${effectiveMinConf.toFixed(2)} for ${candidates.length} choices) on '${chosen.id}'; escalating ambiguous decision to Strategist.`,
                     curObs,
                   );
                   break;
