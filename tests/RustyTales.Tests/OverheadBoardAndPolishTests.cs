@@ -496,8 +496,13 @@ public sealed class OverheadBoardAndPolishTests
         Assert.DoesNotContain(stepClickFacts, f => f is WorldCameraFact);
         Assert.Equal((3, 3), WorldCameraDomain.ResolveFor(runner).SelectedCell);
 
-        // 5. Clicking a board occupant (static crate_1 now at [2, 3] or distant dynamic orb_1 at [4, 2]) inspects it without WorldCameraFact.
-        IReadOnlyList<PlayFact> inspectCrateFacts = runner.Execute("click 2 3", DeterministicRandom.Shared);
+        // 5. Clicking adjacent passable attached crate_1 at [2, 3] steps west (#11880), carrying it to [1, 3] against the west wall;
+        //    clicking [1, 3] (now blocked) and clicking distant unattached orb_1 at [4, 2] both inspect without WorldCameraFact.
+        IReadOnlyList<PlayFact> carryStepFacts = runner.Execute("click 2 3", DeterministicRandom.Shared);
+        Assert.DoesNotContain(carryStepFacts, f => f is WorldCameraFact);
+        Assert.Equal(2, runner.State.X);
+
+        IReadOnlyList<PlayFact> inspectCrateFacts = runner.Execute("click 1 3", DeterministicRandom.Shared);
         Assert.DoesNotContain(inspectCrateFacts, f => f is WorldCameraFact);
         Assert.Contains(inspectCrateFacts, f => f.Describe().Contains("heavy oak crate", StringComparison.OrdinalIgnoreCase));
 
@@ -626,5 +631,307 @@ public sealed class OverheadBoardAndPolishTests
         // 3. Direct execution of hidden script command still works.
         IReadOnlyList<PlayFact> runFacts = runner.Execute("secret-step", DeterministicRandom.Shared);
         Assert.Contains(runFacts, f => f.Describe().Contains("secret ran", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void OverheadRoomFollowDecouplesPartyLeaderPlacementFromRoomCenter()
+    {
+        using TempModules scratch = new();
+        string rulesDir = WriteMinimalRuleset(scratch, "rf-rules");
+        string artDir = scratch.Module("rf-art", "assets");
+        File.WriteAllBytes(Path.Combine(artDir, "tiles.png"), SolidPng(32, 16, 80, 90, 100));
+        scratch.Write("rf-art/assets.json", """
+            [
+              { "type": "asset", "id": "tiles_img", "media": "sheet", "file": "tiles.png", "frame_size": [16, 16] },
+              {
+                "type": "tileset",
+                "id": "tiles",
+                "name": "Puzzle Tiles",
+                "sheet": "rf-art:tiles_img",
+                "tiles": {
+                  "#": { "name": "Wall", "tile": 0, "passable": false, "blocks_sight": true },
+                  ".": { "name": "Floor", "tile": 1, "passable": true }
+                }
+              }
+            ]
+            """);
+
+        string campDir = scratch.Module("rf-camp", "campaign");
+        scratch.Write("rf-camp/module.json", """
+            {
+              "format": 1,
+              "id": "rf-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Room Follow Leader Fixture",
+              "requires": [
+                { "id": "rf-rules", "version": "^0.1.0" },
+                { "id": "rf-art", "version": "^0.1.0" }
+              ],
+              "provenance": "Test fixture."
+            }
+            """);
+        scratch.Write("rf-camp/campaign.json", """
+            [
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "name": "Scout",
+                  "creation": "rf-rules:std",
+                  "levels": [{ "class": "rf-rules:hero", "gain": 20 }],
+                  "experience": 0,
+                  "attributes": { "str": 12 },
+                  "tracks": { "hp": { "current": 20, "max": 20 } },
+                  "balances": {},
+                  "equipment": [],
+                  "pack": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "area",
+                "id": "rooms",
+                "name": "Twin Rooms",
+                "view": "overhead",
+                "camera": { "preset": "overhead", "follow": "room" },
+                "tilemap": {
+                  "tileset": "rf-art:tiles",
+                  "layers": [
+                    [
+                      "###################",
+                      "#........#........#",
+                      "#........#........#",
+                      "#........#........#",
+                      "#.................#",
+                      "#........#........#",
+                      "#........#........#",
+                      "###################"
+                    ]
+                  ]
+                },
+                "rooms": [
+                  { "x": 0, "y": 0, "width": 10, "height": 8 },
+                  { "x": 9, "y": 0, "width": 10, "height": 8 }
+                ],
+                "entries": { "start": { "at": [4, 6], "facing": "west" } }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Room Follow Leader Test",
+                "start": { "area": "rooms", "entry": "start" },
+                "party": { "min": 1, "max": 1 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+
+        List<string> containers = new[] { rulesDir, artDir, campDir }
+            .Select(path => EngineContentTests.Pack(path, scratch))
+            .ToList();
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            TalesDebugModule debug = new(session, engine, () => { });
+            Assert.True(debug.Start("rf-camp", "5").Succeeded);
+
+            using SceneView view = new(engine, library);
+            view.Show(session);
+
+            // 1. Camera is locked to Room 0 center (5, 4), while party leader stands at actual off-center cell (4.5, 6.5).
+            Assert.NotNull(view.CameraFocusWorldPosition);
+            Assert.NotNull(view.PartyLeaderWorldPosition);
+            Assert.Equal(5.0f, view.CameraFocusWorldPosition!.Value.X, 2);
+            Assert.Equal(4.0f, view.CameraFocusWorldPosition!.Value.Z, 2);
+            Assert.Equal(4.5f, view.PartyLeaderWorldPosition!.Value.X, 2);
+            Assert.Equal(6.5f, view.PartyLeaderWorldPosition!.Value.Z, 2);
+
+            // 2. Step west inside Room 0 -> camera stays locked at (5, 4), party leader moves to (3.5, 6.5).
+            session.Runner!.Execute("west", DeterministicRandom.Shared);
+            view.Show(session);
+            Assert.Equal(5.0f, view.CameraFocusWorldPosition!.Value.X, 2);
+            Assert.Equal(4.0f, view.CameraFocusWorldPosition!.Value.Z, 2);
+            Assert.Equal(3.5f, view.PartyLeaderWorldPosition!.Value.X, 2);
+            Assert.Equal(6.5f, view.PartyLeaderWorldPosition!.Value.Z, 2);
+
+            // 3. Cross doorway into Room 1 -> camera snaps to Room 1 center (14, 4), leader stands at entry cell (10.5, 4.5).
+            session.Runner!.State.X = 10;
+            session.Runner!.State.Y = 4;
+            view.Show(session);
+            Assert.Equal(14.0f, view.CameraFocusWorldPosition!.Value.X, 2);
+            Assert.Equal(4.0f, view.CameraFocusWorldPosition!.Value.Z, 2);
+            Assert.Equal(10.5f, view.PartyLeaderWorldPosition!.Value.X, 2);
+            Assert.Equal(4.5f, view.PartyLeaderWorldPosition!.Value.Z, 2);
+        });
+    }
+
+    [Fact]
+    public void BoardClickStepsIntoAdjacentPassableAttachedPieceAndInspectsWhenBlockedOrInspectMode()
+    {
+        using TempModules scratch = new();
+        WriteMinimalRuleset(scratch, "ac-rules");
+        string artDir = scratch.Module("ac-art", "assets");
+        File.WriteAllBytes(Path.Combine(artDir, "tiles.png"), SolidPng(32, 16, 80, 90, 100));
+        scratch.Write("ac-art/assets.json", """
+            [
+              { "type": "asset", "id": "tiles_img", "media": "sheet", "file": "tiles.png", "frame_size": [16, 16] },
+              {
+                "type": "tileset",
+                "id": "tiles",
+                "name": "Board Tiles",
+                "sheet": "ac-art:tiles_img",
+                "tiles": {
+                  "#": { "name": "Wall", "tile": 0, "passable": false, "blocks_sight": true },
+                  ".": { "name": "Floor", "tile": 1, "passable": true }
+                }
+              }
+            ]
+            """);
+
+        string campDir = scratch.Module("ac-camp", "campaign");
+        scratch.Write("ac-camp/module.json", """
+            {
+              "format": 1,
+              "id": "ac-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Attached Click Fixture",
+              "requires": [
+                { "id": "ac-rules", "version": "^0.1.0" },
+                { "id": "ac-art", "version": "^0.1.0" }
+              ],
+              "provenance": "Test fixture.",
+              "scripts": {
+                "files": ["scripts/setup.ts"],
+                "state": {}
+              }
+            }
+            """);
+        string setupJs = """
+            command("spawn-grab", () => {
+              op({ op: "spawn_object", id: "crate_1", kind: "crate", name: "Oak Crate", at: [3, 6], blocking: true });
+              op({ op: "attach_object", id: "crate_1" });
+            });
+            """;
+        scratch.Write("ac-camp/scripts/setup.ts", setupJs);
+        scratch.Write("ac-camp/scripts/out/setup.js", setupJs);
+        scratch.Write("ac-camp/campaign.json", """
+            [
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "name": "Scout",
+                  "creation": "ac-rules:std",
+                  "levels": [{ "class": "ac-rules:hero", "gain": 20 }],
+                  "experience": 0,
+                  "attributes": { "str": 12 },
+                  "tracks": { "hp": { "current": 20, "max": 20 } },
+                  "balances": {},
+                  "equipment": [],
+                  "pack": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Puzzle Hall",
+                "view": "overhead",
+                "board": { "objects_block": true, "click_mode": "auto" },
+                "tilemap": {
+                  "tileset": "ac-art:tiles",
+                  "layers": [
+                    [
+                      "##########",
+                      "#........#",
+                      "#........#",
+                      "#........#",
+                      "#........#",
+                      "#........#",
+                      "#........#",
+                      "##########"
+                    ]
+                  ]
+                },
+                "entries": { "start": { "at": [4, 6], "facing": "west" } }
+              },
+              {
+                "type": "area",
+                "id": "inspect_hall",
+                "name": "Inspect Hall",
+                "view": "overhead",
+                "board": { "objects_block": true, "click_mode": "inspect" },
+                "tilemap": {
+                  "tileset": "ac-art:tiles",
+                  "layers": [
+                    [
+                      "##########",
+                      "#........#",
+                      "#........#",
+                      "#........#",
+                      "#........#",
+                      "#........#",
+                      "#........#",
+                      "##########"
+                    ]
+                  ]
+                },
+                "entries": { "start": { "at": [4, 6], "facing": "west" } }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Attached Click Test",
+                "start": { "area": "hall", "entry": "start" },
+                "party": { "min": 1, "max": 1 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 9));
+        runner.Begin(DeterministicRandom.Shared);
+        IReadOnlyList<PlayFact> grabFacts = runner.Execute("spawn-grab", DeterministicRandom.Shared);
+        BoardObject? initialCrate = runner.Board.Find(runner.State.Area, "crate_1");
+        Assert.True(initialCrate is { Attached: true }, $"spawn-grab failed: crate={initialCrate} facts={string.Join(" | ", grabFacts.Select(f => f.Describe()))}");
+
+        // 1. Clicking adjacent passable cell [3, 6] carrying attached crate_1 steps west (party -> [3, 6], crate_1 -> [2, 6]).
+        IReadOnlyList<PlayFact> click1Facts = runner.Execute("click 3 6", DeterministicRandom.Shared);
+        Assert.True(runner.State.X == 3, $"Expected X=3 got X={runner.State.X} facts={string.Join(" | ", click1Facts.Select(f => f.Describe()))}");
+        Assert.Equal(6, runner.State.Y);
+        BoardObject? crate = runner.Board.Find(runner.State.Area, "crate_1");
+        Assert.NotNull(crate);
+        Assert.Equal(2, crate!.X);
+        Assert.Equal(6, crate.Y);
+
+        // 2. Step west once more -> party at [2, 6], crate_1 at [1, 6] right against the west wall at [0, 6].
+        runner.Execute("click 2 6", DeterministicRandom.Shared);
+        Assert.Equal(2, runner.State.X);
+        crate = runner.Board.Find(runner.State.Area, "crate_1");
+        Assert.NotNull(crate);
+        Assert.Equal(1, crate!.X);
+
+        // 3. Now stepping west is blocked by wall at [0, 6], so clicking [1, 6] inspects the held crate instead.
+        IReadOnlyList<PlayFact> blockedFacts = runner.Execute("click 1 6", DeterministicRandom.Shared);
+        Assert.Equal(2, runner.State.X);
+        Assert.Contains(blockedFacts, f => f.Describe().Contains("Oak Crate", StringComparison.Ordinal) && f.Describe().Contains("(held)", StringComparison.Ordinal));
+
+        // 4. Under click_mode: "inspect", clicking an adjacent passable attached piece inspects rather than stepping.
+        runner.State.Area = rules.Find(DefinitionTypes.Area, "ac-camp:inspect_hall", out _)!;
+        runner.State.X = 4;
+        runner.State.Y = 6;
+        runner.Execute("spawn-grab", DeterministicRandom.Shared);
+        IReadOnlyList<PlayFact> inspectFacts = runner.Execute("click 3 6", DeterministicRandom.Shared);
+        Assert.Equal(4, runner.State.X);
+        Assert.Contains(inspectFacts, f => f.Describe().Contains("Oak Crate", StringComparison.Ordinal) && f.Describe().Contains("(held)", StringComparison.Ordinal));
     }
 }

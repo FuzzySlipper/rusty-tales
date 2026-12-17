@@ -120,6 +120,17 @@ internal sealed class SceneView : IDisposable
     /// <summary>Where the area camera glides from and to, on world time; null until an area shows.</summary>
     private CameraGlide? _glide;
 
+    /// <summary>Where the overhead party leader figure glides from and to independently of camera focus (#11879).</summary>
+    private CameraGlide? _leaderGlide;
+    private string? _leaderAreaId;
+    private CameraRoomBounds? _lastActiveRoom;
+
+    /// <summary>Exposes the current overhead party leader world position for presentation tests (#11879).</summary>
+    internal Vector3? PartyLeaderWorldPosition => _leaderGlide?.To;
+
+    /// <summary>Exposes the current camera focus world position for presentation tests (#11879).</summary>
+    internal Vector3? CameraFocusWorldPosition => _glide?.To;
+
     /// <summary>The next camera sample breaks from the last (a teleport, a new area, back from combat).</summary>
     private bool _cameraCut = true;
 
@@ -528,6 +539,9 @@ internal sealed class SceneView : IDisposable
                 if (isOverhead)
                 {
                     _eyeOverGround = null;
+                    Vector3 partySpot = continuousPose is WorldPose isoContPose
+                        ? new Vector3((float)isoContPose.Point.X, (float)isoContPose.Point.Z, (float)isoContPose.Point.Y)
+                        : new Vector3(partyX + 0.5f, isClassicOverhead ? 0f : Floor(partyX, partyY), partyY + 0.5f);
                     Vector3 focus;
                     if (cameraSpec.ActiveRoom is { } activeRoom && cameraSpec.TargetOverride is null)
                     {
@@ -537,12 +551,10 @@ internal sealed class SceneView : IDisposable
                     }
                     else
                     {
-                        focus = continuousPose is WorldPose isoContPose
-                            ? new Vector3((float)isoContPose.Point.X, (float)isoContPose.Point.Z, (float)isoContPose.Point.Y)
-                            : new Vector3(partyX + 0.5f, isClassicOverhead ? 0f : Floor(partyX, partyY), partyY + 0.5f);
+                        focus = partySpot;
                     }
 
-                    SetOverheadCamera(state.Area.QualifiedId, focus, partyFacing, cameraSpec.ActiveRoom is not null ? null : party, cameraSpec);
+                    SetOverheadCamera(state.Area.QualifiedId, focus, partySpot, partyFacing, party, cameraSpec);
                     ShowPartyLeader(rules, session.Set, runner, state, facts, jointAttachments);
                 }
                 else if (continuousPose is WorldPose cPose)
@@ -945,7 +957,7 @@ internal sealed class SceneView : IDisposable
             Key: null);
     }
 
-    private void SetOverheadCamera(string areaId, Vector3 targetGround, Facing facing, TacticalFigures.PartyMove? move, WorldCameraSpec spec)
+    private void SetOverheadCamera(string areaId, Vector3 cameraFocus, Vector3 partySpot, Facing facing, TacticalFigures.PartyMove? move, WorldCameraSpec spec)
     {
         _partyLeaderFacing = facing;
         if (facing == Facing.East)
@@ -957,21 +969,59 @@ internal sealed class SceneView : IDisposable
             _partyLeaderFacingRight = false;
         }
 
-        CameraGlide? before = _glide;
         bool presetChanged = !string.Equals(_lastCameraPreset, spec.Preset, StringComparison.Ordinal);
+        bool roomChanged = _lastActiveRoom != spec.ActiveRoom;
         _lastCameraPreset = spec.Preset;
-        if (presetChanged)
+        _lastActiveRoom = spec.ActiveRoom;
+
+        if (presetChanged || (spec.ActiveRoom is not null && roomChanged))
         {
             _cameraCut = true;
             _cameraAreaId = areaId;
-            _glide = new CameraGlide(targetGround, targetGround, spec.Yaw, spec.Yaw, spec.Pitch, spec.Pitch, _worldSeconds, 0, false, null);
+            _glide = new CameraGlide(cameraFocus, cameraFocus, spec.Yaw, spec.Yaw, spec.Pitch, spec.Pitch, _worldSeconds, 0, false, null);
         }
         else
         {
-            AimCamera(areaId, targetGround, spec.Yaw, spec.Pitch, 1.6f, move);
+            AimCamera(areaId, cameraFocus, spec.Yaw, spec.Pitch, 1.6f, spec.ActiveRoom is not null ? null : move);
         }
 
-        _leaderTweenPending |= _glide != before && !_cameraCut;
+        // Track party leader placement & step tweening independently of camera focus so camera.follow="room"
+        // keeps the camera locked to the room center while _partyLeader walks cell-by-cell (#11879).
+        AimPartyLeader(areaId, partySpot, move, cut: _cameraCut);
+    }
+
+    private void AimPartyLeader(string areaId, Vector3 target, TacticalFigures.PartyMove? move, bool cut)
+    {
+        Vector3 current = LeaderAt(_worldSeconds);
+        if (cut || _leaderGlide is not CameraGlide glide || _leaderAreaId != areaId || Vector3.Distance(current, target) > 1.61f)
+        {
+            _leaderAreaId = areaId;
+            _leaderGlide = new CameraGlide(target, target, 0, 0, 0, 0, _worldSeconds, 0, false, null);
+            _leaderTweenPending = false;
+            return;
+        }
+
+        bool sameTarget = Vector3.DistanceSquared(glide.To, target) < 1e-6f;
+        if (move is not null ? glide.Key == move.Key : sameTarget)
+        {
+            return;
+        }
+
+        double seconds = move is null ? CameraGlideSeconds : Math.Max(0, move.Seconds - move.Elapsed);
+        _leaderGlide = new CameraGlide(current, target, 0, 0, 0, 0, _worldSeconds, seconds, move is not null, move?.Key);
+        _leaderTweenPending = seconds > 0;
+    }
+
+    private Vector3 LeaderAt(double time)
+    {
+        if (_leaderGlide is not CameraGlide glide)
+        {
+            return Vector3.Zero;
+        }
+
+        float t = glide.Seconds > 0 ? (float)Math.Clamp((time - glide.Start) / glide.Seconds, 0, 1) : 1f;
+        float eased = glide.Linear ? t : EaseOutCubic(t);
+        return Vector3.Lerp(glide.From, glide.To, eased);
     }
 
     /// <summary>
@@ -1006,6 +1056,9 @@ internal sealed class SceneView : IDisposable
     {
         _glide = null;
         _cameraAreaId = null;
+        _leaderGlide = null;
+        _leaderAreaId = null;
+        _lastActiveRoom = null;
         _lastCameraPreset = null;
         _cameraCut = true;
         _leaderTweenPending = false;
@@ -1251,7 +1304,7 @@ internal sealed class SceneView : IDisposable
     /// </summary>
     private void StartLeaderTween()
     {
-        if (!_leaderTweenPending || _partyLeader is not IFigure leader || _glide is not CameraGlide glide)
+        if (!_leaderTweenPending || _partyLeader is not IFigure leader || _leaderGlide is not CameraGlide glide)
         {
             _leaderTweenPending = false;
             return;
@@ -1300,7 +1353,7 @@ internal sealed class SceneView : IDisposable
         _partyLeaderAttachments.Sync(rules, set, dress?.MountedAttachments);
 
         SceneFacts scene = new(facts, jointAttachments);
-        _partyLeader.Place(PartyLeaderPose(_glide?.To ?? Vector3.Zero, _partyLeader));
+        _partyLeader.Place(PartyLeaderPose(_leaderGlide?.To ?? Vector3.Zero, _partyLeader));
         _partyLeader.Emit(true, scene);
         _partyLeaderAttachments.EmitFacts(_partyLeader, _partyLeaderFacingRight, true, scene);
     }

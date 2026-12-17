@@ -197,7 +197,15 @@ public sealed class BoardObjects(CampaignRunner runner)
             return;
         }
 
-        if (obj is not null)
+        // When carrying an attached piece on an orthogonally adjacent cell in a step-capable click mode,
+        // clicking that passable cell steps in that direction (carrying the piece along) rather than inspecting it (#11880).
+        bool stepIntoAttached = obj is { Attached: true }
+            && actor is null
+            && dist == 1
+            && passable
+            && mode is "auto" or "step_or_inspect";
+
+        if (obj is not null && !stepIntoAttached)
         {
             if (!runner.AreaObjects.TryExecuteVerbNoun($"look at {obj.Id}", dice, facts, reportNearMiss: false))
             {
@@ -249,6 +257,12 @@ public sealed class BoardObjects(CampaignRunner runner)
             return false;
         }
 
+        if (Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap)
+            && !runner.Grid.IsTilemapCellPassable(area, tilemap, toX, toY, out _))
+        {
+            return false;
+        }
+
         HashSet<string> attachedIds = State.Features.AttachedObjects
             .Where(a => string.Equals(a.AreaId, area.QualifiedId, StringComparison.Ordinal))
             .Select(a => a.Id)
@@ -261,6 +275,15 @@ public sealed class BoardObjects(CampaignRunner runner)
         if (runner.Actors.InArea(area).Any(a => !a.Passable && a.X == toX && a.Y == toY))
         {
             return false;
+        }
+
+        if (attachedIds.Count > 0)
+        {
+            Facing dir = AreaObjects.DirectionFromTo(State.X, State.Y, toX, toY);
+            if (!CanMovePartyWithAttachments(area, State.X, State.Y, toX, toY, dir, out _))
+            {
+                return false;
+            }
         }
 
         return true;
