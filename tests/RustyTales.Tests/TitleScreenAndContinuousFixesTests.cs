@@ -9,6 +9,7 @@ using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Game;
+using RustyTales.Game.Presentation;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
@@ -107,6 +108,127 @@ public sealed class TitleScreenAndContinuousFixesTests
             {
                 runner.DisposeSpatial();
             }
+        });
+    }
+
+    [Fact]
+    public void WorldInteraction_SpentOnceInteractableDropsFocusForAdjacentDoor_AndCloseChestBehindDoorStaysOccluded()
+    {
+        using TempModules scratch = new();
+        string campDir = WriteContinuousDoorAndPickupFixture(scratch, includeNearKeyAndTightChest: true);
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.ToString())));
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = StartCampaign(set, 19, new EngineSpatialBackend(engine.Spatial));
+            try
+            {
+                // Move right up against the closed east door (edge at X=2.0; door slab front near X=1.875).
+                // `near_key` (once: true) is at [1.7, 1.5, 0.5] in front of the door;
+                // `tight_behind_chest` (radius: 0.5) is at [2.42, 1.5, 0.5], only 0.42u past the door edge.
+                ContinuousPoseState pose = ContinuousWorldDomain.StateOf(runner.State.Domains);
+                pose.X = 1.65;
+                pose.Y = 1.5;
+                pose.Z = 0.0;
+                pose.Yaw = 90.0;
+                pose.Pitch = 0.0;
+
+                // Before opening: tight_behind_chest (0.42u behind the door, radius 0.5) MUST be occluded
+                // (not bypassed by radius pullback) while near_key is focused in front of the door.
+                WorldInteraction.Evaluation eval1 = WorldInteraction.Evaluate(runner);
+                WorldTargetSummary tightChest = Assert.Single(eval1.Candidates, c => c.Id == "tight_behind_chest");
+                Assert.False(tightChest.InSight, "Chest 0.42u behind closed door must be blocked from LOS.");
+                Assert.False(tightChest.Acquirable);
+                Assert.NotNull(eval1.Focused);
+                Assert.Equal("near_key", eval1.Focused!.Id);
+
+                // Plain `use` collects `near_key` (once: true).
+                List<PlayFact> keyFacts = runner.Execute("use", DeterministicRandom.Shared);
+                Assert.Contains(keyFacts, f => f is WorldInteractionFact { TargetId: "near_key" });
+
+                // Immediately afterward, spent `near_key` MUST NOT keep focus; the adjacent closed `vault_door` wins `*` focus!
+                WorldInteraction.Evaluation eval2 = WorldInteraction.Evaluate(runner);
+                WorldTargetSummary spentKey = Assert.Single(eval2.Candidates, c => c.Id == "near_key");
+                Assert.True(spentKey.Opened);
+                Assert.False(spentKey.Acquirable, "Spent once:true interactable must not stay acquirable.");
+                Assert.NotNull(eval2.Focused);
+                Assert.Equal("vault_door", eval2.Focused!.Id);
+
+                // Plain `use` opens the closed map door cleanly instead of printing "has already been used".
+                List<PlayFact> doorFacts = runner.Execute("use", DeterministicRandom.Shared);
+                Assert.Contains(doorFacts, f => f is DoorFact { Opened: true });
+
+                // Explicit `use near_key` still gives the spent message.
+                List<PlayFact> explicitSpent = runner.Execute("use near_key", DeterministicRandom.Shared);
+                Assert.Contains(explicitSpent, f => f is TextFact tf && tf.Text.Contains("has already been used", StringComparison.OrdinalIgnoreCase));
+
+                // Now that the door is open, `tight_behind_chest` is in sight and acquires focus!
+                WorldInteraction.Evaluation eval3 = WorldInteraction.Evaluate(runner);
+                Assert.NotNull(eval3.Focused);
+                Assert.Equal("tight_behind_chest", eval3.Focused!.Id);
+                Assert.True(eval3.Focused.InSight);
+            }
+            finally
+            {
+                runner.DisposeSpatial();
+            }
+        });
+    }
+
+    [Fact]
+    public void SceneView_AreaLoadCover_HoldsUntilNextUpdateReadsResourcePreparationBatchAndLiftsWhenComplete()
+    {
+        using TempModules scratch = new();
+        (string rulesDir, string artDir, string campDir) = WriteTitleScreenFixture(scratch);
+        string rulesPack = EngineContentTests.Pack(rulesDir, scratch);
+        string artPack = EngineContentTests.Pack(artDir, scratch);
+        string campPack = EngineContentTests.Pack(campDir, scratch);
+
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = Path.Combine(scratch.Root, "persistence") });
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ =>
+                [
+                    ProductContentBundle.OpenContainer(engine.Content, rulesPack),
+                    ProductContentBundle.OpenContainer(engine.Content, artPack),
+                    ProductContentBundle.OpenContainer(engine.Content, campPack),
+                ]);
+            GameSession session = new(library);
+            session.Refresh();
+            using SceneView view = new(engine, library);
+            string bundle = Assert.Single(session.Campaigns).Bundle;
+
+            // Title screen has no scene preparation cover.
+            view.Show(session);
+            Assert.False(view.IsPreparingScene);
+            Assert.False(view.SceneCoverReadout()["active"]!.GetValue<bool>());
+
+            // Start campaign into Play -> Show publishes the area and raises the cover on update 1.
+            view.Advance(simulationStep: 1, admittedSteps: 1, stepSeconds: 1.0 / 60.0, hostSeconds: 1.0 / 60.0);
+            RunCommand(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "7" }));
+            RunCommand(session, engine, JsonSerializer.Serialize(new { action = "campaign-new-game", partyMode = "skip" }));
+            Assert.Equal(Screen.Play, session.Screen);
+
+            view.Show(session);
+            Assert.True(view.IsPreparingScene);
+            JsonObject activeCover = view.SceneCoverReadout();
+            Assert.True(activeCover["active"]!.GetValue<bool>());
+            Assert.Equal("Spire Gate", activeCover["label"]!.GetValue<string>());
+
+            // Same update: must NOT read LastBatch yet (voxels/heightfields stage at end of update).
+            Assert.True(view.PollResourcePreparation());
+            Assert.True(view.IsPreparingScene);
+
+            // Next update: PollResourcePreparation reads LastBatch once; headless host completes immediately -> lifts cover!
+            view.Advance(simulationStep: 2, admittedSteps: 1, stepSeconds: 1.0 / 60.0, hostSeconds: 1.0 / 60.0);
+            Assert.False(view.PollResourcePreparation());
+            Assert.False(view.IsPreparingScene);
+            Assert.True(view.NeedsOverlayRepublish());
+            JsonObject liftedCover = view.SceneCoverReadout();
+            Assert.False(liftedCover["active"]!.GetValue<bool>());
+            Assert.False(view.NeedsOverlayRepublish());
         });
     }
 
@@ -230,7 +352,7 @@ public sealed class TitleScreenAndContinuousFixesTests
         return dir;
     }
 
-    private static string WriteContinuousDoorAndPickupFixture(TempModules scratch)
+    private static string WriteContinuousDoorAndPickupFixture(TempModules scratch, bool includeNearKeyAndTightChest = false)
     {
         WriteModule(scratch, "cont-rules", "ruleset",
             """
@@ -254,8 +376,30 @@ public sealed class TitleScreenAndContinuousFixesTests
         File.Copy(AssetTests.Image("rgba-32x96.png"), Path.Combine(artDir, "medikit.png"));
         File.Copy(AssetTests.Image("rgba-32x96.png"), Path.Combine(artDir, "stone.png"));
 
-        string campDir = WriteModule(scratch, "cont-camp", "campaign",
+        string extraInteractables = includeNearKeyAndTightChest
+            ? """
+                  {
+                    "id": "near_key",
+                    "name": "Iron Key",
+                    "kind": "fixture",
+                    "pos": [1.82, 1.5, 1.15],
+                    "radius": 0.35,
+                    "once": true,
+                    "text": "Picked up the Iron Key."
+                  },
+                  {
+                    "id": "tight_behind_chest",
+                    "name": "Doorway Cache",
+                    "kind": "chest",
+                    "pos": [2.42, 1.5, 0.8],
+                    "radius": 0.5,
+                    "text": "Opened the doorway cache."
+                  },
             """
+            : "";
+
+        string campDir = WriteModule(scratch, "cont-camp", "campaign",
+            $$"""
             [
               {
                 "type": "npc",
@@ -318,6 +462,7 @@ public sealed class TitleScreenAndContinuousFixesTests
                     "when": "self.hp < 100",
                     "operations": [{ "op": "heal", "track": "cont-rules:hp", "amount": "25" }]
                   },
+                  {{extraInteractables}}
                   {
                     "id": "hidden_chest",
                     "name": "Vault Chest",

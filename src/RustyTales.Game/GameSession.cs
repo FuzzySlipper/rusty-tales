@@ -585,6 +585,9 @@ internal sealed class GameSession(ModuleLibrary library)
 
     public void ToggleClockPaused() => SetClockPaused(!ClockPaused);
 
+    /// <summary>Whether the Engine is preparing shaders/resources behind the area-load cover for a newly entered scene.</summary>
+    public bool ScenePreparing { get; internal set; }
+
     /// <summary>
     /// Whether the Engine's gameplay time should hold: determined solely by the
     /// centralized campaign clock (<see cref="CampaignRunner.GetClockStatus"/>)
@@ -595,7 +598,7 @@ internal sealed class GameSession(ModuleLibrary library)
     public bool HoldsWorld =>
         Screen == Screen.Play
         && Runner is CampaignRunner runner
-        && runner.GetClockStatus(externalHold: OverlayOpen || InventoryMember is not null) is { IsRealTime: true, Holding: true };
+        && runner.GetClockStatus(externalHold: OverlayOpen || InventoryMember is not null || ScenePreparing) is { IsRealTime: true, Holding: true };
 
     /// <summary>
     /// One Engine update's time and hosting, after its input: runs the clock on

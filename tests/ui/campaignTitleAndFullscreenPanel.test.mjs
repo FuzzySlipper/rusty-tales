@@ -365,3 +365,40 @@ test('Module panel with placement: "fullscreen" covers HUD chrome via data-fulls
 
   mounted.dispose?.();
 });
+
+test('Scene preparation cover activates with area label and lifts when projection.sceneCover.active clears', async () => {
+  const { root } = createDomShim();
+  const { mountProductUi } = await import('../../src/ui/main.js');
+  let rawPublish = null;
+  const publish = (value) => rawPublish({ value });
+
+  const mounted = mountProductUi(root, {
+    intents: { claim: () => {} },
+    projection: { subscribe: (cb) => { rawPublish = cb; return () => {}; } },
+    ui: { setCursorMode: () => {}, setScale: () => {} },
+  });
+
+  publish({
+    screen: 'play',
+    status: { area: 'Spire Gate', campaign: 'Spire' },
+    skin: { layoutPreset: 'classic' },
+    sceneCover: { active: true, label: 'Spire Gate' },
+  });
+
+  const cover = root.querySelector('.gb-scene-cover');
+  assert.ok(cover, 'scene cover element should exist inside viewport');
+  assert.equal(cover.dataset.active, 'true');
+  assert.match(cover.allText(), /Preparing Spire Gate/);
+
+  publish({
+    screen: 'play',
+    status: { area: 'Spire Gate', campaign: 'Spire' },
+    skin: { layoutPreset: 'classic' },
+    sceneCover: { active: false, label: null },
+  });
+
+  assert.equal(cover.dataset.active, 'false');
+  assert.equal(cover.getAttribute('aria-hidden'), 'true');
+
+  mounted.dispose?.();
+});

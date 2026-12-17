@@ -15,15 +15,17 @@ public sealed class VdtmShader : IDisposable
     private const string ShaderPath = "vdtm.wgsl";
     private const string LitShaderPath = "vdtm_lit.wgsl";
 
-    private VdtmShader(RenderResource shader, RenderResource? litShader, Material hidden)
+    private VdtmShader(RenderResource shader, RenderResource? litShader, Material hidden, Material? litPrewarm)
     {
         Shader = shader;
         _ownedLitShader = litShader;
         LitShader = litShader ?? shader;
         Hidden = hidden;
+        _litPrewarm = litPrewarm;
     }
 
     private readonly RenderResource? _ownedLitShader;
+    private readonly Material? _litPrewarm;
 
     public RenderResource Shader { get; }
 
@@ -63,11 +65,31 @@ public sealed class VdtmShader : IDisposable
             TextureOffset = Vector2.Zero,
             Unlit = true,
         });
-        return new VdtmShader(shader, litShader, hidden);
+        Material? litPrewarm = litShader is null
+            ? null
+            : graphics.CreateMaterial(new MaterialRequest(
+                new Color(1, 1, 1, 1),
+                default,
+                0.25f,
+                new Color(1, 1, 1, 1),
+                Vector3.Zero,
+                0f,
+                false,
+                MaterialAlphaMode.Mask,
+                0.5f)
+            with
+            {
+                Shader = new MaterialShader(litShader, Vector4.Zero, Vector4.Zero, Vector4.Zero, Vector4.Zero),
+                TextureScale = Vector2.One,
+                TextureOffset = Vector2.Zero,
+                Unlit = false,
+            });
+        return new VdtmShader(shader, litShader, hidden, litPrewarm);
     }
 
     public void Dispose()
     {
+        _litPrewarm?.Dispose();
         Hidden.Dispose();
         _ownedLitShader?.Dispose();
         Shader.Dispose();

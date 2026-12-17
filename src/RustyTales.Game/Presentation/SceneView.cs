@@ -150,6 +150,21 @@ internal sealed class SceneView : IDisposable
     private readonly AttachmentHost _attachmentHost;
     private readonly CombatChoreography _combatChoreography;
     private readonly SocketAttachments _partyLeaderAttachments;
+    private enum SceneCoverState
+    {
+        Ready,
+        AwaitingBatch,
+        WaitingForBatch,
+    }
+
+    private ulong _updateCount;
+    private SceneCoverState _coverState = SceneCoverState.Ready;
+    private string? _coverSceneKey;
+    private string? _coverLabel;
+    private ulong _coverPublishedOnUpdate;
+    private ulong _coverTargetBatch;
+    private bool _coverDirty;
+
     private GameSession? _activeSession;
     private AppearanceFact[] _published = [];
     private MeshJointAttachment[] _publishedAttachments = [];
@@ -274,6 +289,7 @@ internal sealed class SceneView : IDisposable
     /// </summary>
     public void Advance(ulong simulationStep, uint admittedSteps, double stepSeconds, double hostSeconds)
     {
+        _updateCount++;
         _stepSeconds = stepSeconds > 0 ? stepSeconds : _stepSeconds;
         _worldSeconds = (simulationStep + admittedSteps) * stepSeconds;
         _admittedSeconds = admittedSteps * stepSeconds;
@@ -281,6 +297,63 @@ internal sealed class SceneView : IDisposable
         // Host time when the update has it; an inspection or held-time manual step has none, and moves by its steps.
         _presentSeconds = hostSeconds > 0 ? hostSeconds : _admittedSeconds;
         _frames.SetDelta(_admittedSeconds);
+    }
+
+    /// <summary>Whether the viewport cover is currently held while the Engine prepares shaders and deferred resources for a newly entered area or fight.</summary>
+    public bool IsPreparingScene => _coverState != SceneCoverState.Ready;
+
+    /// <summary>
+    /// Advances the area-load shader preparation cover. On the update after a new scene's first publish,
+    /// reads <see cref="IGraphicsService.ReadResourcePreparation"/>.<see cref="ResourcePreparationReadout.LastBatch"/>
+    /// once and keeps it, then lifts the cover when <see cref="ResourcePreparationReadout.CompletedBatch"/> reaches it.
+    /// </summary>
+    public bool PollResourcePreparation()
+    {
+        if (_coverState == SceneCoverState.Ready)
+        {
+            return false;
+        }
+
+        if (_coverState == SceneCoverState.AwaitingBatch)
+        {
+            if (_updateCount <= _coverPublishedOnUpdate)
+            {
+                return true;
+            }
+
+            ResourcePreparationReadout prep = _engine.Graphics.ReadResourcePreparation();
+            _coverTargetBatch = prep.LastBatch;
+            if (prep.CompletedBatch >= _coverTargetBatch)
+            {
+                _coverState = SceneCoverState.Ready;
+                _coverDirty = true;
+                return false;
+            }
+
+            _coverState = SceneCoverState.WaitingForBatch;
+            return true;
+        }
+
+        ResourcePreparationReadout current = _engine.Graphics.ReadResourcePreparation();
+        if (current.CompletedBatch >= _coverTargetBatch)
+        {
+            _coverState = SceneCoverState.Ready;
+            _coverDirty = true;
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>UI readout for the viewport cover while a newly entered scene's pipelines are being prepared.</summary>
+    public JsonObject SceneCoverReadout()
+    {
+        _coverDirty = false;
+        return new()
+        {
+            ["active"] = IsPreparingScene,
+            ["label"] = IsPreparingScene ? _coverLabel : null,
+        };
     }
 
     /// <summary>Shows the session: the area around the party while playing, the fight on the combat screen, nothing otherwise.</summary>
@@ -300,6 +373,7 @@ internal sealed class SceneView : IDisposable
         _worldCameraSpec = null;
         if (_fxPreview.IsActive)
         {
+            ResetSceneCover();
             _fx.Clear();
             _prefabs.Clear();
             _combat.Leave();
@@ -586,6 +660,35 @@ internal sealed class SceneView : IDisposable
         if (_showingArea)
         {
             PublishAreaCamera();
+        }
+
+        string? nextCoverKey = null;
+        string? nextCoverLabel = null;
+        if (_showingArea && session.Runner is CampaignRunner areaRunner)
+        {
+            nextCoverKey = $"area:{areaRunner.State.Area.QualifiedId}";
+            nextCoverLabel = areaRunner.State.Area.Name;
+        }
+        else if (_showingCombat && session.CombatMetadata is PendingCombatState combatMeta)
+        {
+            nextCoverKey = $"combat:{combatMeta.Combat.QualifiedId}";
+            nextCoverLabel = combatMeta.Combat.Name;
+        }
+
+        if (!string.Equals(nextCoverKey, _coverSceneKey, StringComparison.Ordinal))
+        {
+            _coverSceneKey = nextCoverKey;
+            _coverLabel = nextCoverLabel;
+            _coverTargetBatch = 0;
+            if (nextCoverKey is not null)
+            {
+                _coverState = SceneCoverState.AwaitingBatch;
+                _coverPublishedOnUpdate = _updateCount;
+            }
+            else
+            {
+                _coverState = SceneCoverState.Ready;
+            }
         }
 
         _frames.Published();
@@ -1031,9 +1134,27 @@ internal sealed class SceneView : IDisposable
             : null;
     }
 
-    /// <summary>Whether the projected selected-cell overlay moved since the last UI projection (for example during a camera glide or viewport resize).</summary>
+    private void ResetSceneCover()
+    {
+        if (_coverState != SceneCoverState.Ready || _coverSceneKey is not null)
+        {
+            _coverState = SceneCoverState.Ready;
+            _coverSceneKey = null;
+            _coverLabel = null;
+            _coverTargetBatch = 0;
+            _coverDirty = true;
+        }
+    }
+
+    /// <summary>Whether the projected selected-cell overlay or area-load cover changed since the last UI projection.</summary>
     public bool NeedsOverlayRepublish()
     {
+        if (_coverDirty)
+        {
+            _coverDirty = false;
+            return true;
+        }
+
         if (!_showingArea || _lastPublishedCamera is not CameraDescriptor desc || _worldCameraSpec is not { SelectedCell: { } cell })
         {
             return false;

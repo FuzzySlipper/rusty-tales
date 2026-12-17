@@ -68,6 +68,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
     public ProductUpdateResult Update(ProductUpdate update)
     {
         _view.Advance(update.Facts.SimulationStep, update.Facts.AdmittedStepCount, update.Facts.FixedDeltaSeconds, update.Facts.HostElapsedSeconds);
+        _session.ScenePreparing = _view.PollResourcePreparation();
         bool changed = false;
         foreach (ProductInputEvent input in update.Input)
         {
@@ -181,6 +182,8 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
     private void Publish()
     {
         _view.Show(_session);
+        _session.ScenePreparing = _view.IsPreparingScene;
+        HoldWorld(_session.HoldsWorld);
         PendingTurn turn = _session.Wake.Observe(_session);
         if (_session.Table is PartyTable table && !_session.Hosting.Active)
         {
@@ -197,6 +200,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
         projection["hosting"] = _session.Hosting.Readout(_engine);
         projection["video"] = _video.Readout();
         projection["fxPreview"] = _view.FxPreview.Readout();
+        projection["sceneCover"] = _view.SceneCoverReadout();
         UiValue value = SessionProjection.ToUiValue(projection);
         _engine.Ui.PublishProjection(new UiProjection(_uiStream, value));
     }

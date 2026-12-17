@@ -270,7 +270,27 @@ export function mountProductUi(root, context) {
       ),
     );
   };
-  const view = element('section', { class: 'gb-panel gb-view', 'aria-label': 'View' }, viewSurface, gameOverOverlay);
+  const sceneCoverCaption = element('div', { class: 'gb-scene-cover-label' });
+  const sceneCover = element('div', {
+    class: 'gb-scene-cover',
+    'data-active': 'false',
+    'aria-hidden': 'true',
+  }, sceneCoverCaption);
+  const renderSceneCover = (projection, screen) => {
+    const cover = projection.sceneCover;
+    const active = (screen === 'play' || screen === 'combat') && Boolean(cover?.active);
+    sceneCover.dataset.active = active ? 'true' : 'false';
+    sceneCover.setAttribute('aria-hidden', active ? 'false' : 'true');
+    if (active) {
+      const label = typeof cover?.label === 'string' && cover.label.trim().length > 0
+        ? `Preparing ${cover.label.trim()}…`
+        : 'Preparing scene…';
+      if (sceneCoverCaption.textContent !== label) {
+        sceneCoverCaption.textContent = label;
+      }
+    }
+  };
+  const view = element('section', { class: 'gb-panel gb-view', 'aria-label': 'View' }, viewSurface, sceneCover, gameOverOverlay);
   const fxPreviewBadge = element('div', { class: 'gb-fx-preview-badge' });
   const fxPreviewFrame = element('section', { class: 'gb-fx-preview', 'aria-label': 'FX Preview Stage' }, fxPreviewBadge);
   const besideLogDock = element('aside', {
@@ -530,7 +550,7 @@ export function mountProductUi(root, context) {
         frame.replaceChildren(fxPreviewFrame);
       } else {
         if (viewSurface.parentNode !== view) {
-          view.replaceChildren(viewSurface);
+          view.replaceChildren(viewSurface, sceneCover, gameOverOverlay);
         }
         if (screen === 'campaigntitle') {
           campaignTitle.reset();
@@ -595,6 +615,7 @@ export function mountProductUi(root, context) {
       controls.render(projection);
       combatOverlay.render(projection);
       viewmodel.render(projection);
+      renderSceneCover(projection, screen);
       renderGameOverOverlay(projection, screen, preset);
       if (typeof projection.packs?.open === 'number' && open?.kind === 'spellbook') {
         open = null;

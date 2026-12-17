@@ -194,7 +194,7 @@ public static class WorldInteraction
         if (focused is null)
         {
             var contextual = evaluated
-                .Where(e => e.Summary.InCone)
+                .Where(e => e.Summary.InCone && !IsSpent(e.Raw))
                 .OrderBy(e => e.Score)
                 .ThenBy(e => e.Summary.Distance)
                 .FirstOrDefault();
@@ -322,7 +322,8 @@ public static class WorldInteraction
             }
 
             bool sight = !item.TryGetProperty("sight", out JsonElement sEl) || sEl.GetBoolean();
-            if (sight && !HasLineOfSight(session, eye, pos, radius))
+            string kind = item.TryGetProperty("kind", out JsonElement kEl) ? kEl.GetString()! : "fixture";
+            if (sight && !HasLineOfSight(session, eye, pos, radius, SurfaceMarginFor(kind, hasDoor: item.TryGetProperty("door", out _), hasSwitch: item.TryGetProperty("switch", out _), radius)))
             {
                 continue;
             }
@@ -577,7 +578,8 @@ public static class WorldInteraction
             }
 
             bool sight = !item.TryGetProperty("sight", out JsonElement sEl) || sEl.GetBoolean();
-            if (sight && !HasLineOfSight(session, eye, pos, radius))
+            string kind = item.TryGetProperty("kind", out JsonElement kEl) ? kEl.GetString()! : "fixture";
+            if (sight && !HasLineOfSight(session, eye, pos, radius, SurfaceMarginFor(kind, hasDoor: item.TryGetProperty("door", out _), hasSwitch: item.TryGetProperty("switch", out _), radius)))
             {
                 continue;
             }
@@ -1439,8 +1441,9 @@ public static class WorldInteraction
 
         bool inCone = effDist <= 0.4 || (yawDelta <= reticle.ConeAngle && pitchDelta <= reticle.ElevationTolerance);
         bool inReach = effDist <= c.Reach;
-        bool inSight = !c.RequiresSight || HasLineOfSight(session, eye, new SpatialVec3(c.X, c.Y, c.Z), c.Radius);
-        bool acquirable = inCone && inReach && inSight;
+        double surfaceMargin = SurfaceMarginFor(c.Kind, hasDoor: c.DoorId is not null || c.MapDoorEdge is not null, hasSwitch: c.SwitchId is not null, c.Radius);
+        bool inSight = !c.RequiresSight || HasLineOfSight(session, eye, new SpatialVec3(c.X, c.Y, c.Z), c.Radius, surfaceMargin);
+        bool acquirable = !IsSpent(c) && inCone && inReach && inSight;
 
         return new WorldTargetSummary(
             c.Id, c.Name, c.Kind, c.X, c.Y, c.Z,
@@ -1449,7 +1452,36 @@ public static class WorldInteraction
             c.Locked, c.Trapped, c.Opened, c.Label);
     }
 
-    internal static bool HasLineOfSight(ISpatialSession? session, SpatialVec3 fromTales, SpatialVec3 toTales, double targetRadius)
+    private static bool IsSpent(Candidate c) =>
+        c.Opened && (c.Once || c.Kind is "chest" or "container");
+
+    private static double SurfaceMarginFor(string kind, bool hasDoor, bool hasSwitch, double targetRadius)
+    {
+        if (hasDoor || string.Equals(kind, "door", StringComparison.OrdinalIgnoreCase))
+        {
+            return Math.Min(targetRadius, 0.6) + 0.1;
+        }
+
+        if (hasSwitch
+            || string.Equals(kind, "switch", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(kind, "lever", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(kind, "button", StringComparison.OrdinalIgnoreCase))
+        {
+            return 0.25;
+        }
+
+        // Non-solid interactables (chests, pickups, fixtures, corpses, NPCs) have no collision mesh of
+        // their own in the spatial session, so allow only a tiny floor/surface epsilon around their center
+        // and never pull back across an intervening closed door or wall slab.
+        return 0.12;
+    }
+
+    internal static bool HasLineOfSight(
+        ISpatialSession? session,
+        SpatialVec3 fromTales,
+        SpatialVec3 toTales,
+        double targetRadius,
+        double? surfaceMargin = null)
     {
         if (session is null)
         {
@@ -1457,7 +1489,7 @@ public static class WorldInteraction
         }
 
         double totalDist = Distance3D(fromTales, toTales);
-        if (totalDist <= targetRadius + 0.15)
+        if (totalDist <= 1e-4)
         {
             return true;
         }
@@ -1471,8 +1503,8 @@ public static class WorldInteraction
             return true;
         }
 
-        // Allow hitting the surface of the target itself (e.g. a solid door, pillar lever, or chest).
-        return hit.Distance >= totalDist - targetRadius - 0.25;
+        double margin = surfaceMargin ?? Math.Min(targetRadius, 0.12);
+        return hit.Distance >= totalDist - margin;
     }
 
     private static bool TryPassivePerception(CampaignRunner runner, JsonElement percEl, out string? discoverer)

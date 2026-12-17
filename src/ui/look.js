@@ -769,6 +769,36 @@ export const BASE_LOOK = `
   background-repeat: no-repeat;
   filter: brightness(1.35) drop-shadow(0 0 12px rgba(255, 210, 90, 0.85));
 }
+.gb-scene-cover {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--gb-inset, #08090e);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease-out;
+}
+.gb-scene-cover[data-active="true"] {
+  opacity: 1;
+  transition: none;
+}
+.gb-scene-cover-label {
+  font-size: 0.92em;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--gb-dim, #a8a29e);
+  opacity: 0;
+}
+.gb-scene-cover[data-active="true"] .gb-scene-cover-label {
+  animation: gb-scene-cover-caption 220ms ease-out 250ms forwards;
+}
+@keyframes gb-scene-cover-caption {
+  from { opacity: 0; }
+  to { opacity: 0.85; }
+}
 .gb-gameover-overlay {
   position: absolute;
   inset: 0;
