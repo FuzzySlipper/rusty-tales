@@ -73,6 +73,7 @@ import {
   formatPorterCombatHandoff,
   injectPinnedStateIntoMessages,
   isDisallowedCheatCommand,
+  isMovementOnlyCommand,
   isWallBumpText,
   normalizeMoveDirection,
   parsePlayOutput,
@@ -1896,6 +1897,9 @@ export default function talesHarness(pi: ExtensionAPI): void {
 
           const stopOnSet = new Set<string>(stopOnList);
           const refusedPlayCmdsByPose = new Map<string, Set<string>>();
+          const recentMoveTiles: string[] = [];
+          let lastActionWasMovement = false;
+          let lastMoveArea = "";
           let porterResult: DelegateResult | null = null;
           let curObs: any = beforeObs;
           let lastHazardDamage = false;
@@ -1936,6 +1940,27 @@ export default function talesHarness(pi: ExtensionAPI): void {
                 pos && typeof pos.x === "number" && typeof pos.y === "number" ? `${pos.x},${pos.y}` : "?,?";
               visitedTiles.add(tileKey);
 
+              // Track rolling rounded movement cells for oscillation detection (reset on combat/area change/non-move actions)
+              const curAreaTag = String(curObs?.position?.area ?? curObs?.journal?.location?.area ?? lastArea ?? "");
+              if (curObs?.screen === "combat" || (lastMoveArea && curAreaTag && curAreaTag !== lastMoveArea)) {
+                recentMoveTiles.length = 0;
+              }
+              lastMoveArea = curAreaTag;
+              if (
+                curObs?.screen !== "combat" &&
+                pos &&
+                typeof pos.x === "number" &&
+                typeof pos.y === "number" &&
+                (iter === 0 || lastActionWasMovement)
+              ) {
+                const roundedCell = `${curAreaTag}@${Math.round(pos.x)},${Math.round(pos.y)}`;
+                if (recentMoveTiles.length === 0 || recentMoveTiles[recentMoveTiles.length - 1] !== roundedCell) {
+                  recentMoveTiles.push(roundedCell);
+                  if (recentMoveTiles.length > 12) recentMoveTiles.shift();
+                }
+              }
+              lastActionWasMovement = false;
+
               // 1) Hard deterministic safety / stop_on guards
               const interrupted = Boolean(interruptFile && startInterruptStamp && readInterruptStamp() !== startInterruptStamp);
               const guard = evaluateDelegateGuard({
@@ -1950,8 +1975,21 @@ export default function talesHarness(pi: ExtensionAPI): void {
                 maxConsecutiveRefusals: 3,
                 interrupted,
                 lastHazardDamage,
+                recentMoveTiles,
               });
               if (guard.triggered) {
+                if (guard.reason === "oscillation") {
+                  console.error(`[porter] step=${stepsTaken} OSCILLATION -> escalate (${guard.detail})`);
+                  appendPorterLog({
+                    head: "guard",
+                    source: "guard",
+                    reason: "oscillation",
+                    screen: curObs?.screen,
+                    area: curObs?.position?.area ?? lastArea,
+                    recentMoveTiles: [...recentMoveTiles],
+                    result: guard.detail || guard.reason,
+                  });
+                }
                 const guardMode =
                   guard.reason === "low_hp"
                     ? "escalate_low_hp"
@@ -2187,6 +2225,12 @@ export default function talesHarness(pi: ExtensionAPI): void {
                   consecutiveRefusals = 0;
                   stepsTaken += 1;
                   observedActions.push(cmd);
+                  if (isMovementOnlyCommand(cmd)) {
+                    lastActionWasMovement = true;
+                  } else {
+                    recentMoveTiles.length = 0;
+                    lastActionWasMovement = false;
+                  }
                 }
                 recentHistory.push(`Prev Action: ${cmd}`);
                 if (resultLine) recentHistory.push(`Prev Result: ${resultLine}`);

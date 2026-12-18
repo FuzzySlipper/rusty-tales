@@ -20,6 +20,7 @@ import {
   classifyWakeAction,
   compactFightObservation,
   computeEvalMetrics,
+  detectMovementOscillation,
   detectSemanticBoundary,
   detectThinkingSpiral,
   evaluateDelegateGuard,
@@ -38,6 +39,7 @@ import {
   inferSyntheticEscalationFromPinnedState,
   injectPinnedStateIntoMessages,
   isDisallowedCheatCommand,
+  isMovementOnlyCommand,
   isWallBumpText,
   normalizeMoveDirection,
   parsePlayOutput,
@@ -1644,4 +1646,57 @@ test("buildPorterPlayCandidates and formatPinnedLiveState support real-time Supe
   assert.match(pinned, /Projectiles: imp_fireball\(from=imp_1 d=5\.2u INCOMING!\)/);
   assert.match(pinned, /Ready Tactical Actions: Fire Pistol\(fire_pistol range=24u\)/);
   assert.match(pinned, /World Interactions: Blast Door\(door_north d=2\.1u in-reach; open\)/);
+});
+
+test("detectMovementOscillation and evaluateDelegateGuard catch 2-step and 4-step corridor bounce loops", () => {
+  assert.equal(isMovementOnlyCommand("east"), true);
+  assert.equal(isMovementOnlyCommand("dodge left"), true);
+  assert.equal(isMovementOnlyCommand("act fire_shotgun"), false);
+  assert.equal(isMovementOnlyCommand("open door_1"), false);
+
+  // Straight corridor exploration must not trigger.
+  const straight = ["s1@21,9", "s1@23,9", "s1@25,9", "s1@27,9", "s1@29,9", "s1@31,9"];
+  assert.equal(detectMovementOscillation(straight).oscillating, false);
+
+  // Immediate 2-step ping-pong A -> B -> A -> B triggers in 4 entries.
+  const pingPong2 = ["s1@10,5", "s1@11,5", "s1@10,5", "s1@11,5"];
+  assert.equal(detectMovementOscillation(pingPong2).oscillating, true);
+
+  // Continuous-3D 4-step corridor bounce (doom-inkling-s303 pattern: 25 -> 27 -> 29 -> 27 -> 25 -> 27).
+  const bounce4 = ["s1@25,9", "s1@27,9", "s1@29,9", "s1@27,9", "s1@25,9", "s1@27,9"];
+  const bounceRes = detectMovementOscillation(bounce4);
+  assert.equal(bounceRes.oscillating, true);
+  assert.match(bounceRes.detail || "", /revisited s1@27,9 3x/i);
+
+  // evaluateDelegateGuard escalates on play screen, but does not false-trigger in turn-based combat.
+  const playGuard = evaluateDelegateGuard({
+    stepsExecuted: 6,
+    maxSteps: 30,
+    consecutiveRefusals: 0,
+    maxConsecutiveRefusals: 3,
+    stopOn: new Set(DEFAULT_DELEGATE_STOP_ON),
+    lowHpPct: 35,
+    obs: { screen: "play", position: { area: "s1", x: 27, y: 9 } },
+    initialArea: "s1",
+    interrupted: false,
+    lastHazardDamage: false,
+    recentMoveTiles: bounce4,
+  });
+  assert.equal(playGuard.triggered, true);
+  assert.equal(playGuard.reason, "oscillation");
+
+  const combatGuard = evaluateDelegateGuard({
+    stepsExecuted: 6,
+    maxSteps: 30,
+    consecutiveRefusals: 0,
+    maxConsecutiveRefusals: 3,
+    stopOn: new Set(["low_hp"]),
+    lowHpPct: 35,
+    obs: { screen: "combat", fight: { round: 2 } },
+    initialArea: "s1",
+    interrupted: false,
+    lastHazardDamage: false,
+    recentMoveTiles: bounce4,
+  });
+  assert.equal(combatGuard.triggered, false);
 });

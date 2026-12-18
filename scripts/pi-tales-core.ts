@@ -1644,6 +1644,7 @@ export type DelegateStopTrigger =
   | "ended"
   | "human_interrupt"
   | "refusal_limit"
+  | "oscillation"
   | "step_limit";
 
 export const DEFAULT_DELEGATE_STOP_ON: ReadonlyArray<DelegateStopTrigger> = [
@@ -1726,6 +1727,59 @@ export interface DelegateGuardInput {
   initialArea: string | null;
   interrupted: boolean;
   lastHazardDamage: boolean;
+  recentMoveTiles?: readonly string[];
+}
+
+export interface MovementOscillationCheck {
+  oscillating: boolean;
+  detail: string | null;
+}
+
+export function isMovementOnlyCommand(cmd: string): boolean {
+  const norm = String(cmd || "").trim().toLowerCase();
+  return /^(?:north|south|east|west|n|s|e|w|forward|back|left|right|dodge\s+(?:left|right|back|forward))$/.test(norm);
+}
+
+/**
+ * Detects 2-step, 3-step, and 4-step movement ping-pong loops (such as continuous-3D
+ * corridor bounces `[25,9] -> [27,9] -> [29,9] -> [27,9] -> [25,9] -> [27,9]`) over
+ * a rolling window of non-combat movement poses.
+ */
+export function detectMovementOscillation(
+  recentMoveTiles: readonly string[],
+  windowSize = 8,
+  minRevisits = 3,
+): MovementOscillationCheck {
+  if (!Array.isArray(recentMoveTiles) || recentMoveTiles.length < 4) {
+    return { oscillating: false, detail: null };
+  }
+  const win = recentMoveTiles.slice(-windowSize);
+  const n = win.length;
+  // Rule A: immediate 2-step reversal A -> B -> A -> B
+  if (n >= 4 && win[n - 1] === win[n - 3] && win[n - 2] === win[n - 4] && win[n - 1] !== win[n - 2]) {
+    return {
+      oscillating: true,
+      detail: `Movement oscillating between ${win[n - 2]} and ${win[n - 1]} (2-step loop).`,
+    };
+  }
+  // Rule B: 3/4-step corridor bounce (same rounded cell visited >= minRevisits within trailing window of <= 4 distinct cells)
+  if (n >= 5) {
+    const counts = new Map<string, number>();
+    for (const tile of win) {
+      counts.set(tile, (counts.get(tile) ?? 0) + 1);
+    }
+    if (counts.size <= 4) {
+      for (const [tile, cnt] of counts.entries()) {
+        if (cnt >= minRevisits) {
+          return {
+            oscillating: true,
+            detail: `Movement oscillating: revisited ${tile} ${cnt}x in last ${n} movement steps (${counts.size} distinct cells).`,
+          };
+        }
+      }
+    }
+  }
+  return { oscillating: false, detail: null };
 }
 
 export interface DelegateGuardOutcome {
@@ -1815,6 +1869,17 @@ export function evaluateDelegateGuard(input: DelegateGuardInput): DelegateGuardO
       reason: "refusal_limit",
       detail: `Hit ${input.consecutiveRefusals} consecutive refused commands.`,
     };
+  }
+
+  if (screen !== "combat" && Array.isArray(input.recentMoveTiles) && input.recentMoveTiles.length >= 4) {
+    const osc = detectMovementOscillation(input.recentMoveTiles);
+    if (osc.oscillating) {
+      return {
+        triggered: true,
+        reason: "oscillation",
+        detail: osc.detail || "Movement oscillation loop detected.",
+      };
+    }
   }
 
   if (input.stepsExecuted >= input.maxSteps) {
