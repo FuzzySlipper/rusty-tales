@@ -556,10 +556,12 @@ class PiRpcSession {
     });
   }
 
-  async prompt(message: string): Promise<any> {
+  async prompt(message: string, streamingBehavior?: "steer" | "followUp"): Promise<any> {
     this.busy = true;
     try {
-      const res = await this.request({ type: "prompt", message });
+      const req: Record<string, any> = { type: "prompt", message };
+      if (streamingBehavior) req.streamingBehavior = streamingBehavior;
+      const res = await this.request(req);
       if (res?.disposition === "handled") {
         this.busy = false;
         this.flushSettledWaiters();
@@ -736,7 +738,7 @@ async function runSoloMode(opts: RunnerOptions, rpc: PiRpcSession, log: (m: stri
       (opts.interviewPath
         ? ` Only stop if you are genuinely finished or hard-blocked, in which case write your exit interview to \`${opts.interviewPath}\` and include \`FINAL_STOP\`.`
         : ` Only stop if you are genuinely finished or hard-blocked, in which case reply with \`FINAL_STOP\`.`);
-    await rpc.prompt(nudgePrompt);
+    await rpc.prompt(nudgePrompt, "followUp");
     await rpc.waitForSettled();
 
     if (rpc.toolCallCount === beforeTools) {
