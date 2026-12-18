@@ -110,6 +110,10 @@ public sealed class InteractionDomain : ITalesDomain
     public void Register(DomainRegistration domain)
     {
         domain.StateSection(Section);
+        domain.BehaviorOwner(new Sdk.Scripts.BehaviorOwner(
+            Kernel.Modules.ScriptBehavior.BoardObjectOwner,
+            "A grid board object: an area.objects entry or one spawn_object made. Its key is board_object:<area>@<object>; self.owner has kind, key, area, object, object_kind, name, x, y and here (whether the party is in its area). Verbs aimed at it (use, open, push, light, ...) reach its behaviors first.",
+            (context, id) => context is CampaignContext campaign ? campaign.Runner.Board.BehaviorOwnerView(id) : null));
         domain.Kind(new DefinitionKind("event", Ask, RunAsk));
         domain.Command(new AskCommand("ask"));
         domain.Command(new AskCommand("tell"));

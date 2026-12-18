@@ -72,6 +72,12 @@ public sealed class RuleSet : IDefinitionLookup
 
         rules.ModuleRules = ModuleRules;
         rules.Scripts = ModuleRules.Scripts;
+        Core.Domains.BehaviorAttachmentChecks.Check(rules, added, diagnostics);
+        if (diagnostics.Count > 0)
+        {
+            throw new RuleFailure(diagnostics[0]);
+        }
+
         foreach ((Definition npc, Characters.Character character) in ModuleRules.Npcs)
         {
             rules.Npcs[npc] = character;

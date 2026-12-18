@@ -5,7 +5,10 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
+using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Core.Domains;
 
@@ -119,6 +122,125 @@ public sealed class BoardObjects(CampaignRunner runner)
     private RuleSet Rules => runner.Rules;
 
     public static string KeyOf(string areaId, string objectId) => $"{areaId}@{objectId}";
+
+    /// <summary>The behavior owner key of a board object: <c>board_object:&lt;area&gt;@&lt;id&gt;</c>, distinct per area.</summary>
+    public static string BehaviorOwnerKey(string areaId, string objectId) =>
+        BehaviorOwner.KeyOf(ScriptBehavior.BoardObjectOwner, KeyOf(areaId, objectId));
+
+    /// <summary>
+    /// The module behaviors attached to active object <paramref name="id"/> in <paramref name="area"/>, in dispatch order:
+    /// a runtime object's own list, or the area object's authored <c>behaviors</c> (checked at load).
+    /// </summary>
+    public IReadOnlyList<BehaviorAttachment> BehaviorsOf(Definition area, string id)
+    {
+        if (State.Features.DynamicObjects.TryGetValue(KeyOf(area.QualifiedId, id), out DynamicWorldObject? dyn))
+        {
+            return dyn.Behaviors;
+        }
+
+        if (AuthoredObject(area, id) is not JsonElement obj || !obj.TryGetProperty("behaviors", out JsonElement list))
+        {
+            return [];
+        }
+
+        ScriptSet? scripts = Rules.Scripts;
+        return BehaviorAttachments.Read(list, "$", ScriptBehavior.BoardObjectOwner, found => scripts?.FindBehavior(found), visible: null, (_, _) => { });
+    }
+
+    /// <summary>
+    /// Reads a <c>spawn_object</c> operation's <c>behaviors</c> against the loaded behavior declarations.
+    /// Returns the refusal naming every problem, or null with the attachments (null when the field is absent).
+    /// </summary>
+    public static string? SpawnBehaviors(RuleSet rules, JsonElement operation, string label, out List<BehaviorAttachment>? behaviors)
+    {
+        behaviors = null;
+        if (!operation.TryGetProperty("behaviors", out JsonElement list))
+        {
+            return null;
+        }
+
+        ScriptSet? scripts = rules.Scripts;
+        List<string> problems = [];
+        behaviors = BehaviorAttachments.Read(
+            list,
+            "spawn_object.behaviors",
+            ScriptBehavior.BoardObjectOwner,
+            found => scripts?.FindBehavior(found),
+            visible: null,
+            (at, message) => problems.Add($"{at}: {message}"));
+        return problems.Count == 0 ? null : $"cannot spawn '{label}': {string.Join(" ", problems)}";
+    }
+
+    private static JsonElement? AuthoredObject(Definition area, string id)
+    {
+        if (!area.Json.TryGetProperty("objects", out JsonElement objects) || objects.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        foreach (JsonElement obj in objects.EnumerateArray())
+        {
+            if (obj.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String && idEl.GetString() == id)
+            {
+                return obj;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>What a behavior on a board object sees as <c>self.owner</c>, and its attachments; null when the object is gone.</summary>
+    public BehaviorOwnerView? BehaviorOwnerView(string ownerId)
+    {
+        int at = ownerId.LastIndexOf('@');
+        if (at <= 0 || Rules.Find(DefinitionTypes.Area, ownerId[..at], out _) is not Definition area)
+        {
+            return null;
+        }
+
+        string id = ownerId[(at + 1)..];
+        if (Find(area, id) is not BoardObject obj)
+        {
+            return null;
+        }
+
+        JsonObject info = new()
+        {
+            ["kind"] = ScriptBehavior.BoardObjectOwner,
+            ["key"] = BehaviorOwner.KeyOf(ScriptBehavior.BoardObjectOwner, ownerId),
+            ["area"] = area.QualifiedId,
+            ["object"] = obj.Id,
+            ["object_kind"] = obj.Kind,
+            ["name"] = obj.Name,
+            ["x"] = obj.X,
+            ["y"] = obj.Y,
+            ["here"] = string.Equals(State.Area.QualifiedId, area.QualifiedId, StringComparison.Ordinal),
+        };
+        return new BehaviorOwnerView(BehaviorsOf(area, id), JsonSerializer.SerializeToElement(info));
+    }
+
+    /// <summary>Moves the behavior state and pending timers kept for an object from one area's key to another's.</summary>
+    private void MoveBehaviors(string fromArea, string toArea, string id, List<PlayFact>? facts)
+    {
+        string from = BehaviorOwnerKey(fromArea, id);
+        string to = BehaviorOwnerKey(toArea, id);
+        (int instances, int timers) = State.Domains.Get(ScriptsSection.Instance).MoveOwner(from, to);
+        if (instances > 0)
+        {
+            facts?.Add(new BehaviorOwnerFact("move", from, to, instances, timers));
+        }
+    }
+
+    /// <summary>Drops the behavior state and pending timers kept for a removed object.</summary>
+    private void ForgetBehaviors(string areaId, string id, List<PlayFact> facts)
+    {
+        string key = BehaviorOwnerKey(areaId, id);
+        (int instances, int timers) = State.Domains.Get(ScriptsSection.Instance).RemoveOwner(key);
+        if (instances > 0)
+        {
+            facts.Add(new BehaviorOwnerFact("clear", key, null, instances, timers));
+        }
+    }
 
     /// <summary>Whether <paramref name="area"/> opts into objects blocking movement by default (<c>area.board.objects_block</c>).</summary>
     public bool AreaObjectsBlockByDefault(Definition area) =>
@@ -902,7 +1024,7 @@ public sealed class BoardObjects(CampaignRunner runner)
     }
 
     /// <summary>Relocates party-attached pieces when the party moves between areas (if <c>carry_across_areas</c> allows it; otherwise detaches them cleanly).</summary>
-    public void HandleAreaTransition(Definition fromArea, Definition toArea, int destPartyX, int destPartyY)
+    public void HandleAreaTransition(Definition fromArea, Definition toArea, int destPartyX, int destPartyY, List<PlayFact>? facts = null)
     {
         if (State.Features.AttachedObjects.Count == 0 || fromArea == toArea)
         {
@@ -939,6 +1061,7 @@ public sealed class BoardObjects(CampaignRunner runner)
                 dyn.Y = targetY;
                 State.Features.DynamicObjects[KeyOf(toArea.QualifiedId, dyn.Id)] = dyn;
                 att.AreaId = toArea.QualifiedId;
+                MoveBehaviors(fromArea.QualifiedId, toArea.QualifiedId, dyn.Id, facts);
             }
             else if (Find(fromArea, att.Id) is BoardObject staticObj)
             {
@@ -971,8 +1094,10 @@ public sealed class BoardObjects(CampaignRunner runner)
                     migrated.Values[k] = v;
                 }
 
+                migrated.Behaviors.AddRange(BehaviorsOf(fromArea, staticObj.Id));
                 State.Features.DynamicObjects[KeyOf(toArea.QualifiedId, migrated.Id)] = migrated;
                 att.AreaId = toArea.QualifiedId;
+                MoveBehaviors(fromArea.QualifiedId, toArea.QualifiedId, migrated.Id, facts);
             }
         }
     }
@@ -993,7 +1118,8 @@ public sealed class BoardObjects(CampaignRunner runner)
         IReadOnlyDictionary<string, string>? state,
         bool force,
         List<PlayFact> facts,
-        out string? spawnedId)
+        out string? spawnedId,
+        IReadOnlyList<BehaviorAttachment>? behaviors = null)
     {
         spawnedId = null;
         int w = Math.Max(1, width);
@@ -1054,6 +1180,13 @@ public sealed class BoardObjects(CampaignRunner runner)
             }
         }
 
+        if (behaviors is not null)
+        {
+            created.Behaviors.AddRange(behaviors);
+        }
+
+        // A new object under a reused id starts with fresh behavior state.
+        ForgetBehaviors(area.QualifiedId, id, facts);
         State.Features.DynamicObjects[KeyOf(area.QualifiedId, id)] = created;
         spawnedId = id;
         facts.Add(new BoardObjectFact("spawn", id, created.Kind, area.QualifiedId, x, y));
@@ -1083,6 +1216,7 @@ public sealed class BoardObjects(CampaignRunner runner)
         }
 
         facts.Add(new BoardObjectFact("destroy", id, obj.Kind, area.QualifiedId, obj.X, obj.Y));
+        ForgetBehaviors(area.QualifiedId, id, facts);
         return null;
     }
 

@@ -543,7 +543,8 @@ public sealed class RpgScriptsDomain : ITalesDomain
             }
         }
 
-        Refused(campaign.Runner.Board.Spawn(area, id, kind, name, x, y, w, h, blocking, movable, sprite, tags, state, force, campaign.FactSink, out _));
+        Refused(BoardObjects.SpawnBehaviors(campaign.Runner.Rules, json, id ?? kind, out List<BehaviorAttachment>? behaviors));
+        Refused(campaign.Runner.Board.Spawn(area, id, kind, name, x, y, w, h, blocking, movable, sprite, tags, state, force, campaign.FactSink, out _, behaviors));
     }
 
     private static void ApplyDestroyObject(DomainContext context, JsonElement json)

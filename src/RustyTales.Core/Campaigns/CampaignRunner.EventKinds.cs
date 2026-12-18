@@ -67,7 +67,7 @@ public sealed partial class CampaignRunner
         Definition previousArea = _state.Area;
         ClearPresentation();
         GridExploration.PlaceAt(_state, area, area.Json.GetProperty("entries").GetProperty(entryName));
-        Board.HandleAreaTransition(previousArea, area, _state.X, _state.Y);
+        Board.HandleAreaTransition(previousArea, area, _state.X, _state.Y, facts);
         Actors.SnapScheduled(_state.Area);
         if (Grid.CellFlag(_state.Area, _state.X, _state.Y, "spinner"))
         {

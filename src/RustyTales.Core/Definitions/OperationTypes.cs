@@ -395,6 +395,7 @@ public static class OperationTypes
             new("state", new MapKind(new TextKind(), new TextKind()), false, "Optional initial string key/value state."),
             new("force", new BooleanKind(), false, "If true, skips occupancy collision check on spawn (still checks map bounds)."),
             new("area", new TextKind(), false, "Optional target area ID (defaults to current area)."),
+            new("behaviors", BehaviorAttachmentKinds.List, false, "Optional module behaviors attached to the new object, exactly as on an area object: [{ \"id\": \"<module>:<behavior>\", \"config\": { ... } }]; configs are checked against the behaviors' declarations."),
         ],
         """{ "op": "spawn_object", "kind": "sapling", "at": [3, 4], "blocking": true, "tags": ["plant"] }""");
 

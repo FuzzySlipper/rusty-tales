@@ -14,6 +14,7 @@ using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Kernel.Scripts;
 
 namespace RustyTales.Cli;
 
@@ -823,6 +824,10 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             .Select(loaded => loaded.Manifest)
             .Where(manifest => manifest.Scripts is not null && !manifest.Scripts.ExportsOrEmpty.IsEmpty)
             .ToList() ?? [];
+        List<ModuleManifest> behaviorModules = modules?
+            .Select(loaded => loaded.Manifest)
+            .Where(manifest => manifest.Scripts?.BehaviorsOrEmpty.Count > 0)
+            .ToList() ?? [];
 
         if (json)
         {
@@ -834,6 +839,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                     ? rules.Stats.Values.OrderBy(stat => stat.Id, StringComparer.Ordinal).Select(stat => new { id = stat.Id, kind = stat.Definition.Type.Name, type = ExprTypes.Name(stat.Type) })
                     : null,
                 exports = exportModules.Count > 0 ? exportModules.Select(ModuleExportsJson) : null,
+                behaviors = behaviorModules.Count > 0 ? behaviorModules.SelectMany(ModuleBehaviorsJson) : null,
             });
             return;
         }
@@ -860,6 +866,81 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         {
             WriteScriptExportsText(exportModules);
         }
+
+        if (behaviorModules.Count > 0)
+        {
+            WriteScriptBehaviorsText(behaviorModules);
+        }
+    }
+
+    /// <summary>Prints the behaviors loaded modules declare in <c>scripts.behaviors</c>, with config, state and an attachment example, from module.json alone (a packed module without TypeScript still shows them).</summary>
+    public void ScriptBehaviors(IReadOnlyList<LoadedModule> modules)
+    {
+        List<ModuleManifest> behaviorModules = modules
+            .Select(loaded => loaded.Manifest)
+            .Where(manifest => manifest.Scripts?.BehaviorsOrEmpty.Count > 0)
+            .ToList();
+        if (json)
+        {
+            WriteJson(new
+            {
+                ok = true,
+                behaviors = behaviorModules.SelectMany(ModuleBehaviorsJson),
+            });
+            return;
+        }
+
+        if (behaviorModules.Count == 0)
+        {
+            writer.WriteLine("No loaded module declares scripts.behaviors.");
+            return;
+        }
+
+        WriteScriptBehaviorsText(behaviorModules);
+    }
+
+    private void WriteScriptBehaviorsText(IReadOnlyList<ModuleManifest> behaviorModules)
+    {
+        writer.WriteLine("behaviors (declared in module.json; attach in area.objects[].behaviors or spawn_object's behaviors):");
+        foreach (ModuleManifest manifest in behaviorModules)
+        {
+            writer.WriteLine($"  {manifest.Id} {manifest.Version}:");
+            foreach (ScriptBehavior behavior in manifest.Scripts!.BehaviorsOrEmpty)
+            {
+                string desc = string.IsNullOrWhiteSpace(behavior.Description) ? "" : $"  — {behavior.Description}";
+                writer.WriteLine($"    {manifest.Id}:{behavior.Name} (owners: {string.Join(", ", behavior.Owners)}){desc}");
+                writer.WriteLine($"      config: {behavior.Config.ToTypeScript(optionalNullableFields: true)}");
+                if (behavior.State.Count > 0)
+                {
+                    writer.WriteLine($"      state:  {{ {string.Join(", ", behavior.State.Select(field => $"{field.Name}: {field.Type.ToTypeScript()} = {ScriptSchema.FormatValue(field.Default)}"))} }}");
+                }
+
+                writer.WriteLine($"      attach: {behavior.AttachmentExample(manifest.Id)}");
+            }
+        }
+    }
+
+    private static IEnumerable<object> ModuleBehaviorsJson(ModuleManifest manifest)
+    {
+        return manifest.Scripts!.BehaviorsOrEmpty.Select(behavior => (object)new
+        {
+            module = manifest.Id,
+            version = manifest.Version.ToString(),
+            name = behavior.Name,
+            qualified = $"{manifest.Id}:{behavior.Name}",
+            description = behavior.Description,
+            owners = behavior.Owners,
+            config = behavior.Config.ToSchemaJson(),
+            config_ts = behavior.Config.ToTypeScript(optionalNullableFields: true),
+            state = behavior.State.Select(field => new
+            {
+                name = field.Name,
+                type = field.Type.ToSchemaJson(),
+                type_ts = field.Type.ToTypeScript(),
+                @default = ScriptSchema.ToJsonNode(field.Default),
+            }),
+            example = behavior.AttachmentExample(manifest.Id),
+        });
     }
 
     /// <summary>Prints the declared <c>scripts.exports</c> contracts (queries, actions, events) for loaded modules, including packed <c>.rpak</c> modules with zero <c>.ts</c> sources.</summary>

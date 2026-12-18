@@ -85,6 +85,9 @@ public sealed class HookPoint<TQuery, TAnswer>(
     internal override object AnswerFromScript(Value? answer) => answerFromScript(answer);
 
     internal override IReadOnlyList<(string Name, ScriptArg Value)> QueryForScript(object query) => queryForScript((TQuery)query);
+
+    /// <summary>The fields a script reads for <paramref name="query"/>, as this point's hooks see it (for a domain passing the same query to attached behaviors).</summary>
+    public IReadOnlyList<(string Name, ScriptArg Value)> ScriptFieldsOf(TQuery query) => queryForScript(query);
 }
 
 /// <summary>One C# answer to a hook point, registered by a domain.</summary>

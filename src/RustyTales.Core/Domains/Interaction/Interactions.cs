@@ -466,7 +466,7 @@ public sealed class Interactions(CampaignRunner runner)
         State.X = destX;
         State.Y = destY;
         State.Facing = destFacing;
-        runner.Board.HandleAreaTransition(area, targetArea, destX, destY);
+        runner.Board.HandleAreaTransition(area, targetArea, destX, destY, facts);
         State.ElapsedSteps++;
         State.PendingLootTables.Clear();
         runner.ClearPresentation();

@@ -849,6 +849,26 @@ internal static class SchemaCommand
             "  exports (optional): typed cross-module contract shipped inside module.json (including inside .ts-stripped packed .rpak modules):",
             "                    queries ({ params?, returns, description? }), actions ({ params?, description? }), events ({ payload?, description? }).",
             "                    Inspect any loose or packed module's exports with `tales module inspect <path> exports [--json]`.",
+            "  behaviors (optional): reusable behaviors campaigns attach to owners in data, declared in module.json so .ts-stripped packed modules still describe them:",
+            $"                    {{ \"<name>\": {ScriptBehavior.FormatDescription} }}.",
+            "                    config fields are required unless nullable (\"number?\"), and a nullable one left out is null. Inspect with `tales module inspect <path> behaviors [--json]`.",
+            "",
+            "Behaviors: declare once, attach many times with per-placement config (see the behavior example below):",
+            "  module.json:    \"behaviors\": { \"timed_explosive\": { \"config\": { \"fuse_ms\": \"number\", \"radius\": \"number\", \"cue\": \"string?\" },",
+            "                                                       \"state\": { \"armed\": false } } }",
+            "  campaign data:  area.objects[i].behaviors = [{ \"id\": \"pkg:timed_explosive\", \"config\": { \"fuse_ms\": 3000, \"radius\": 2 } }]",
+            "                  (also spawn_object's \"behaviors\" and generator-emitted objects). `tales module validate` checks every config against the",
+            "                  declaration and names the file and JSON path, down to $.objects[i].behaviors[j].config.<field>.",
+            "  behavior(name, { verb?: { decide, run }, timers?: { <timer>: (self, payload?) => void } })",
+            "                  implements a declared behavior. A verb aimed at an object (use, open, push, light ...) reaches the behaviors",
+            "                  attached to that very object first, in attachment order, never through module-wide hooks, so unrelated",
+            "                  behavior modules never collide: read-only decide(query, self) returns \"pass\", \"take\" or { kind: \"refuse\", reason },",
+            "                  and run(query, self) runs on \"take\" (returning a text refuses). query is the area.object_verb query.",
+            "  self:           { behavior, owner: { kind, key, area, object, object_kind, name, x, y, here }, config, state,",
+            "                    set(field, value), after(ms, timer, { payload?, tag? }?), cancel_timer(tag) }. State and timers belong to this",
+            "                  one attachment, keyed by (owner, behavior): two areas can each have barrel_1, and two barrels can each hold a \"fuse\" tag.",
+            "                  Tales keeps them in saves, moves them when a carried object changes area, and drops them (cancelling pending",
+            "                  timers) when the object is destroyed, so a destroyed barrel's fuse never fires.",
             "",
             "A script registers handlers at its top level, and does everything else inside them:",
             "  hook(name, (query, state) => answer)          answers a hook point a domain declares, before any C# hook and the domain's",
@@ -934,6 +954,13 @@ internal static class SchemaCommand
                 queries = domains.ScriptQueries.Select(query => new { name = query.Name, description = query.Description, parameters = query.Parameters.Select(p => new { name = p.Name, type = ScriptValues.TypeName(p.Type) }), returns = ScriptFieldJson(query.Returns) }),
                 slices = domains.Slices.Select(slice => new { key = slice.Key, typeName = string.IsNullOrWhiteSpace(slice.ScriptType) ? null : ScriptDeclarations.SliceTypeName(slice.Key), type = slice.ScriptType ?? "unknown" }),
                 extensibleCommands = domains.ExtensibleVerbs.Order(StringComparer.Ordinal).ToArray(),
+                behaviors = new
+                {
+                    syntax = ScriptBehavior.FormatDescription,
+                    attachment = Sdk.Scripts.BehaviorAttachments.FormatDescription,
+                    owners = domains.BehaviorOwners.Select(owner => new { kind = owner.Kind, description = owner.Description }),
+                    example = BehaviorExample,
+                },
                 text,
             });
             return TalesCli.Ok;
@@ -949,6 +976,20 @@ internal static class SchemaCommand
         foreach (string line in ScriptExample.Split('\n'))
         {
             output.Line("  " + line);
+        }
+
+        output.Line();
+        output.Line("Behavior example (module.json declares timed_explosive as above; scripts/explosives.ts):");
+        foreach (string line in BehaviorExample.Split('\n'))
+        {
+            output.Line("  " + line);
+        }
+
+        output.Line();
+        output.Line(domains.BehaviorOwners.Count == 0 ? "Behavior owners: none registered." : "Behavior owners:");
+        foreach (BehaviorOwner owner in domains.BehaviorOwners)
+        {
+            output.Line($"  {owner.Kind}: {owner.Description}");
         }
 
         output.Line();
@@ -1069,6 +1110,25 @@ internal static class SchemaCommand
         timer("clear_smoke", () => {
             set("smoke", false);
             say("The smoke clears.");
+        });
+        """;
+
+    private const string BehaviorExample = """
+        behavior("timed_explosive", {
+            verb: {
+                decide: (q, self) => q.verb !== "light" ? "pass" : self.state.armed ? { kind: "refuse", reason: `${self.owner.name} is already lit.` } : "take",
+                run: (q, self) => {
+                    self.set("armed", true);
+                    self.after(self.config.fuse_ms, "fuse", { tag: "fuse" });
+                    say(self.config.cue ?? `${self.owner.name} starts to hiss.`);
+                },
+            },
+            timers: {
+                fuse: (self) => {
+                    say(`${self.owner.name} explodes (radius ${self.config.radius})!`);
+                    op({ op: "destroy_object", id: self.owner.object, area: self.owner.area });
+                },
+            },
         });
         """;
 

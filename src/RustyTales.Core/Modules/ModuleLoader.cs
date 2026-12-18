@@ -210,6 +210,7 @@ public static class ModuleLoader
         if (rules is not null)
         {
             rules.Scripts = ScriptSet.Load(order.Select(loaded => loaded.Manifest).ToList(), domains, diagnostics, Campaigns.CampaignRunner.HostVerbsFor(domains), talesVersion);
+            BehaviorAttachmentChecks.Check(rules, rules.Definitions, diagnostics);
             if (diagnostics.Count == 0)
             {
                 PanelsDomain.Check(rules, diagnostics);

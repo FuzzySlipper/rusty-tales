@@ -57,12 +57,16 @@ public sealed class ScriptSet
 
     private int _viewDepth;
 
+    private readonly Dictionary<string, (string Module, ScriptBehavior Behavior)> _behaviors;
+
     private ScriptSet(
         List<ModuleScriptsLoaded> modules,
         Dictionary<string, List<ModuleScriptsLoaded>> hookChains,
         Dictionary<string, List<ModuleScriptsLoaded>> commandExtensions,
-        DomainRegistry registry)
+        DomainRegistry registry,
+        Dictionary<string, (string Module, ScriptBehavior Behavior)> behaviors)
     {
+        _behaviors = behaviors;
         _modules = modules;
         _byId = modules.ToDictionary(module => module.Id, module => module, StringComparer.Ordinal);
         _hookChains = hookChains;
@@ -96,6 +100,33 @@ public sealed class ScriptSet
 
     /// <summary>The modules with scripts, in load order.</summary>
     public IReadOnlyList<ModuleScriptsLoaded> Modules => _modules;
+
+    /// <summary>
+    /// The behavior every loaded module declares under <c>scripts.behaviors</c> with qualified ID
+    /// <paramref name="qualifiedId"/> (<c>module:name</c>), from its manifest, so a packed module
+    /// without its TypeScript still declares it; null when none does.
+    /// </summary>
+    public (string Module, ScriptBehavior Behavior)? FindBehavior(string qualifiedId) =>
+        _behaviors.TryGetValue(qualifiedId, out (string Module, ScriptBehavior Behavior) found) ? found : null;
+
+    /// <summary>Every declared behavior, by qualified ID, in module load order.</summary>
+    public IEnumerable<(string QualifiedId, string Module, ScriptBehavior Behavior)> DeclaredBehaviors =>
+        _behaviors.Select(entry => (entry.Key, entry.Value.Module, entry.Value.Behavior));
+
+    /// <summary>The behaviors <paramref name="modules"/> declare, by qualified ID.</summary>
+    public static Dictionary<string, (string Module, ScriptBehavior Behavior)> BehaviorCatalog(IEnumerable<ModuleManifest> modules)
+    {
+        Dictionary<string, (string Module, ScriptBehavior Behavior)> catalog = new(StringComparer.Ordinal);
+        foreach (ModuleManifest manifest in modules)
+        {
+            foreach (ScriptBehavior behavior in manifest.Scripts?.BehaviorsOrEmpty ?? [])
+            {
+                catalog[$"{manifest.Id}:{behavior.Name}"] = (manifest.Id, behavior);
+            }
+        }
+
+        return catalog;
+    }
 
     /// <summary>The loaded scripted module with ID <paramref name="moduleId"/>, or null.</summary>
     public ModuleScriptsLoaded? FindModule(string moduleId) =>
@@ -363,6 +394,39 @@ public sealed class ScriptSet
 
             module.Timers.UnionWith(handlers.Timers.Keys);
 
+            foreach (ScriptBehavior behavior in declared.BehaviorsOrEmpty)
+            {
+                if (!handlers.Behaviors.TryGetValue(behavior.Name, out BehaviorRegistration? registration))
+                {
+                    problems.Add(new ModuleDiagnostic(
+                        "script.missing-behavior",
+                        $"Module '{manifest.Id}' declares behavior \"{behavior.Name}\" in module.json, but its scripts never implement it with behavior(\"{behavior.Name}\", {{ verb?, timers? }}).",
+                        manifest.Id,
+                        manifest.ManifestPath,
+                        $"$.scripts.behaviors.{behavior.Name}"));
+                }
+                else
+                {
+                    module.Behaviors[behavior.Name] = new LoadedBehavior(
+                        $"{manifest.Id}:{behavior.Name}",
+                        behavior,
+                        registration.Verb is not null,
+                        registration.Timers.Keys.ToHashSet(StringComparer.Ordinal));
+                }
+            }
+
+            foreach (string registeredBehavior in handlers.Behaviors.Keys)
+            {
+                if (declared.BehaviorsOrEmpty.All(behavior => behavior.Name != registeredBehavior))
+                {
+                    problems.Add(new ModuleDiagnostic(
+                        "script.undeclared-behavior",
+                        $"The scripts implement behavior(\"{registeredBehavior}\", ...), which is not declared under scripts.behaviors in module.json. Declare it there with its config and state: {ScriptBehavior.FormatDescription}.",
+                        manifest.Id,
+                        manifest.Source.Location));
+                }
+            }
+
             HashSet<string> readableSlices = registry.Slices
                 .Select(slice => slice.Key)
                 .Where(key => key is not ("panels" or "views"))
@@ -481,7 +545,7 @@ public sealed class ScriptSet
             }
         }
 
-        return new ScriptSet(loaded, hookChains, commandExtensions, registry);
+        return new ScriptSet(loaded, hookChains, commandExtensions, registry, BehaviorCatalog(modules));
     }
 
     private static Dictionary<string, HashSet<string>> ComputeTransitiveRequires(IReadOnlyList<ModuleManifest> modules)
@@ -1127,17 +1191,31 @@ public sealed class ScriptSet
         try
         {
             ScriptState all = context.State.Get(ScriptsSection.Instance);
-            List<(ModuleScriptsLoaded Module, ModuleScriptState State, ScriptTimer Timer)> due = [];
+            List<DueTimer> due = [];
             for (int moduleIndex = 0; moduleIndex < _modules.Count; moduleIndex++)
             {
                 ModuleScriptsLoaded module = _modules[moduleIndex];
                 ModuleScriptState state = all.Of(module.Id);
-                for (int timerIndex = 0; timerIndex < state.Timers.Count; timerIndex++)
+                foreach (ScriptTimer timer in state.Timers)
                 {
-                    ScriptTimer timer = state.Timers[timerIndex];
                     if (timer.AtMs <= untilMs)
                     {
-                        due.Add((module, state, timer));
+                        due.Add(new DueTimer(timer, module, state, null));
+                    }
+                }
+            }
+
+            // Behavior instance timers come after module timers due at the same time, by owner key, then behavior, then insertion.
+            foreach (SortedDictionary<string, BehaviorInstanceState> byBehavior in all.Behaviors.Values)
+            {
+                foreach (BehaviorInstanceState instance in byBehavior.Values)
+                {
+                    foreach (ScriptTimer timer in instance.Timers)
+                    {
+                        if (timer.AtMs <= untilMs)
+                        {
+                            due.Add(new DueTimer(timer, null, null, instance));
+                        }
                     }
                 }
             }
@@ -1147,15 +1225,20 @@ public sealed class ScriptSet
                 return;
             }
 
-            // OrderBy is stable in .NET, so ties preserve (module load order, in-module order).
-            List<(ModuleScriptsLoaded Module, ModuleScriptState State, ScriptTimer Timer)> ordered = due
-                .OrderBy(entry => entry.Timer.AtMs)
-                .ToList();
-
-            foreach ((ModuleScriptsLoaded module, ModuleScriptState state, ScriptTimer timer) in ordered)
+            // OrderBy is stable in .NET, so ties keep the collection order above.
+            foreach (DueTimer entry in due.OrderBy(entry => entry.Timer.AtMs).ToList())
             {
+                if (entry.Instance is BehaviorInstanceState instance)
+                {
+                    RunBehaviorTimer(context, all, instance, entry.Timer);
+                    continue;
+                }
+
+                ModuleScriptsLoaded module = entry.Module!;
+                ScriptTimer timer = entry.Timer;
+
                 // Live liveness check: skip if an earlier callback in this step cancelled or replaced this timer.
-                if (!state.Timers.Remove(timer))
+                if (!entry.ModuleState!.Timers.Remove(timer))
                 {
                     continue;
                 }
@@ -1177,6 +1260,61 @@ public sealed class ScriptSet
         {
             _runningTimers = false;
         }
+    }
+
+    private sealed record DueTimer(ScriptTimer Timer, ModuleScriptsLoaded? Module, ModuleScriptState? ModuleState, BehaviorInstanceState? Instance);
+
+    /// <summary>
+    /// Fires one behavior instance timer, unless an earlier callback this step removed it, or its owner is gone
+    /// or no longer carries the behavior (then the instance is dropped with its other timers, so a destroyed
+    /// barrel never fires its fuse). <c>timers.&lt;name&gt;(self, payload?)</c> gets the instance's <c>self</c>.
+    /// </summary>
+    private void RunBehaviorTimer(DomainContext context, ScriptState all, BehaviorInstanceState instance, ScriptTimer timer)
+    {
+        string ownerKey = instance.Owner;
+        if (all.FindInstance(ownerKey, instance.Behavior) != instance || !instance.Timers.Contains(timer))
+        {
+            return;
+        }
+
+        (_, string ownerId, BehaviorOwner? ownerKind) = OwnerOf(ownerKey);
+        BehaviorOwnerView? view = ownerKind?.Find(context, ownerId);
+        BehaviorAttachment? attachment = view?.Attachments.FirstOrDefault(candidate => candidate.Behavior == instance.Behavior);
+        if (view is null || attachment is null)
+        {
+            if (all.Behaviors.TryGetValue(ownerKey, out SortedDictionary<string, BehaviorInstanceState>? byBehavior))
+            {
+                byBehavior.Remove(instance.Behavior);
+                if (byBehavior.Count == 0)
+                {
+                    all.Behaviors.Remove(ownerKey);
+                }
+            }
+
+            context.Emit(new BehaviorOwnerFact("clear", ownerKey, null, 1, instance.Timers.Count));
+            return;
+        }
+
+        instance.Timers.Remove(timer);
+        if (LoadedBehaviorOf(instance.Behavior, out ModuleScriptsLoaded? module) is not LoadedBehavior behavior
+            || module is null
+            || !behavior.Timers.Contains(timer.Name))
+        {
+            return;
+        }
+
+        context.Emit(new BehaviorTimerFact("fire", behavior.QualifiedId, ownerKey, timer.Name, timer.AtMs, timer.Tag));
+        ObjectInstance? self = null;
+        string localName = behavior.Declared.Name;
+        Call(context, module, $"behavior {behavior.QualifiedId} on {ownerKey} (timer {timer.Name})", handlers => handlers.Behaviors[localName].Timers[timer.Name], (engine, handler, _) =>
+        {
+            JsValue[] args = timer.Payload is JsonElement p
+                ? [self!, ScriptSchema.ToScript(engine, p)]
+                : [self!];
+            engine.Call(handler, JsValue.Undefined, args);
+            return true;
+        }, prepare: (engine, effects, callContext, effectContext) =>
+            self = Self(engine, callContext, effectContext, effects, behavior, ownerKey, view, attachment, null));
     }
 
     /// <summary>The value of <paramref name="module"/>'s state field <paramref name="field"/>: what its scripts last set (when it still conforms to the declared schema), else its declared start.</summary>
@@ -1207,7 +1345,8 @@ public sealed class ScriptSet
         }, readOnly);
     }
 
-    private bool Call(DomainContext context, ModuleScriptsLoaded module, string call, Func<Handlers, JsValue> handlerOf, Func<Engine, JsValue, JsValue, bool> invoke, string? readOnly = null, string? zeroCostReason = null, string? noDiceReason = null)
+    /// <param name="prepare">For a behavior call, builds its <c>self</c> in the call's engine, given the call's effects, the context it reads and the context its effects report to.</param>
+    private bool Call(DomainContext context, ModuleScriptsLoaded module, string call, Func<Handlers, JsValue> handlerOf, Func<Engine, JsValue, JsValue, bool> invoke, string? readOnly = null, string? zeroCostReason = null, string? noDiceReason = null, Action<Engine, List<Func<bool>>, DomainContext, DomainContext>? prepare = null)
     {
         List<PlayFact> readFacts = [];
         DomainContext readContext = context.DetachedReadOnly(readFacts);
@@ -1237,6 +1376,7 @@ public sealed class ScriptSet
             }
 
             module.Program.Run(engine);
+            prepare?.Invoke(engine, effects, callContext, commitContext);
             commit = invoke(engine, handlerOf(handlers), State(engine, callContext, module));
         }
         catch (Exception error) when (ScriptProgram.Describe(error) is string reason)
@@ -1327,50 +1467,7 @@ public sealed class ScriptSet
                 throw new ScriptValueException($"after(ms, \"{name}\") names no timer of {module.Id}; its timers are {Names(module.Timers.Order(StringComparer.Ordinal))}");
             }
 
-            string? tag = null;
-            JsonElement? payload = null;
-            JsValue optionsVal = Arg(args, 2);
-            if (!optionsVal.IsUndefined() && !optionsVal.IsNull())
-            {
-                if (!optionsVal.IsObject() || optionsVal.IsArray() || optionsVal.IsCallable())
-                {
-                    throw new ScriptValueException($"after(ms, \"{name}\", options) expects an options object {{ payload?, tag? }}");
-                }
-
-                ObjectInstance optObj = optionsVal.AsObject();
-                foreach (JsValue key in optObj.GetOwnPropertyKeys(Types.String))
-                {
-                    if (!optObj.GetOwnProperty(key).Enumerable)
-                    {
-                        continue;
-                    }
-
-                    string propName = key.AsString();
-                    JsValue propVal = optObj.Get(propName);
-                    if (propVal.IsUndefined())
-                    {
-                        continue;
-                    }
-
-                    if (propName == "tag")
-                    {
-                        if (!propVal.IsString() || string.IsNullOrWhiteSpace(propVal.AsString()))
-                        {
-                            throw new ScriptValueException($"after(ms, \"{name}\", {{ tag }}) requires a non-empty string tag");
-                        }
-
-                        tag = propVal.AsString();
-                    }
-                    else if (propName == "payload")
-                    {
-                        payload = ScriptSchema.FromScriptUntyped(propVal, $"after(\"{name}\") payload");
-                    }
-                    else
-                    {
-                        throw new ScriptValueException($"after(ms, \"{name}\", options) has unknown option '{propName}'; allowed options: payload, tag");
-                    }
-                }
-            }
+            (string? tag, JsonElement? payload) = TimerOptions(Arg(args, 2), "after", name);
 
             long at = context.NowMs + (long)ms;
             effects.Add(() =>
@@ -1667,6 +1764,287 @@ public sealed class ScriptSet
                 return ToScript(engine, query.Call(context, values));
             });
         }
+    }
+
+    /// <summary>Reads <c>after(ms, name, { payload?, tag? })</c>'s options.</summary>
+    private static (string? Tag, JsonElement? Payload) TimerOptions(JsValue optionsVal, string call, string name)
+    {
+        string? tag = null;
+        JsonElement? payload = null;
+        if (optionsVal.IsUndefined() || optionsVal.IsNull())
+        {
+            return (tag, payload);
+        }
+
+        if (!optionsVal.IsObject() || optionsVal.IsArray() || optionsVal.IsCallable())
+        {
+            throw new ScriptValueException($"{call}(ms, \"{name}\", options) expects an options object {{ payload?, tag? }}");
+        }
+
+        ObjectInstance optObj = optionsVal.AsObject();
+        foreach (JsValue key in optObj.GetOwnPropertyKeys(Types.String))
+        {
+            if (!optObj.GetOwnProperty(key).Enumerable)
+            {
+                continue;
+            }
+
+            string propName = key.AsString();
+            JsValue propVal = optObj.Get(propName);
+            if (propVal.IsUndefined())
+            {
+                continue;
+            }
+
+            if (propName == "tag")
+            {
+                if (!propVal.IsString() || string.IsNullOrWhiteSpace(propVal.AsString()))
+                {
+                    throw new ScriptValueException($"{call}(ms, \"{name}\", {{ tag }}) requires a non-empty string tag");
+                }
+
+                tag = propVal.AsString();
+            }
+            else if (propName == "payload")
+            {
+                payload = ScriptSchema.FromScriptUntyped(propVal, $"{call}(\"{name}\") payload");
+            }
+            else
+            {
+                throw new ScriptValueException($"{call}(ms, \"{name}\", options) has unknown option '{propName}'; allowed options: payload, tag");
+            }
+        }
+
+        return (tag, payload);
+    }
+
+    /// <summary>
+    /// The <c>self</c> a behavior handler gets: its qualified ID, its owner (as the owning domain
+    /// describes it), its attachment's config, its instance state (declared starts for fields it
+    /// never set) and the instance-scoped <c>set</c>, <c>after</c> and <c>cancel_timer</c>, whose
+    /// timer tags never reach another owner's instance. <paramref name="readOnly"/> refuses those three.
+    /// </summary>
+    private static ObjectInstance Self(
+        Engine engine,
+        DomainContext context,
+        DomainContext effectContext,
+        List<Func<bool>> effects,
+        LoadedBehavior behavior,
+        string owner,
+        BehaviorOwnerView view,
+        BehaviorAttachment attachment,
+        string? readOnly)
+    {
+        ScriptState all = context.State.Get(ScriptsSection.Instance);
+        BehaviorInstanceState? existing = all.FindInstance(owner, behavior.QualifiedId);
+        string label = behavior.QualifiedId;
+        JsObject self = new(engine);
+        self.Set("behavior", behavior.QualifiedId);
+        self.Set("owner", ScriptSchema.ToScript(engine, view.Info));
+        self.Set("config", ScriptSchema.ToScript(engine, attachment.Config));
+        JsObject state = new(engine);
+        foreach (ScriptStateField field in behavior.Declared.State)
+        {
+            state.Set(field.Name, ScriptSchema.ToScript(engine, InstanceField(existing, field)));
+        }
+
+        state.PreventExtensions();
+        Freeze(engine, state);
+        self.Set("state", state);
+
+        JsValue Refuse(string name) => throw new ScriptValueException($"self.{name}() can't run here: {readOnly}, which may only read");
+
+        self.Set("set", new ClrFunction(engine, "set", (_, args) =>
+        {
+            if (readOnly is not null)
+            {
+                return Refuse("set");
+            }
+
+            string field = Text(args, 0, "self.set's field");
+            ScriptStateField declared = behavior.Declared.State.FirstOrDefault(entry => entry.Name == field)
+                ?? throw new ScriptValueException($"self.set(\"{field}\", ...) names no state field of behavior {label}; its fields are {Names(behavior.Declared.State.Select(entry => entry.Name))}");
+            JsonElement normalized = ScriptSchema.FromScript(Arg(args, 1), declared.Type, $"{label} state field {field}");
+            effects.Add(() =>
+            {
+                all.InstanceOf(owner, behavior.QualifiedId).Fields[field] = normalized;
+                effectContext.Emit(new BehaviorStateFact(behavior.QualifiedId, owner, field, normalized));
+                return true;
+            });
+            return JsValue.Undefined;
+        }, 2));
+        self.Set("after", new ClrFunction(engine, "after", (_, args) =>
+        {
+            if (readOnly is not null)
+            {
+                return Refuse("after");
+            }
+
+            double ms = Arg(args, 0).IsNumber() ? Arg(args, 0).AsNumber() : -1;
+            string name = Text(args, 1, "self.after's timer");
+            if (ms < 1 || ms != Math.Floor(ms) || ms > int.MaxValue)
+            {
+                throw new ScriptValueException($"self.after(ms, \"{name}\") takes a whole number of milliseconds, 1 or more, but the script gave {Arg(args, 0)}");
+            }
+
+            if (!behavior.Timers.Contains(name))
+            {
+                throw new ScriptValueException($"self.after(ms, \"{name}\") names no timer of behavior {label}; its timers are {Names(behavior.Timers.Order(StringComparer.Ordinal))}");
+            }
+
+            (string? tag, JsonElement? payload) = TimerOptions(Arg(args, 2), "self.after", name);
+            long at = context.NowMs + (long)ms;
+            effects.Add(() =>
+            {
+                BehaviorInstanceState instance = all.InstanceOf(owner, behavior.QualifiedId);
+                if (tag is not null)
+                {
+                    instance.Timers.RemoveAll(timer => string.Equals(timer.Tag, tag, StringComparison.Ordinal));
+                }
+
+                instance.Timers.Add(new ScriptTimer(at, name, tag, payload));
+                effectContext.Emit(new BehaviorTimerFact("set", behavior.QualifiedId, owner, name, at, tag));
+                return true;
+            });
+            return JsValue.Undefined;
+        }, 2));
+        self.Set("cancel_timer", new ClrFunction(engine, "cancel_timer", (_, args) =>
+        {
+            if (readOnly is not null)
+            {
+                return Refuse("cancel_timer");
+            }
+
+            string tag = Text(args, 0, "self.cancel_timer's tag");
+            if (string.IsNullOrWhiteSpace(tag))
+            {
+                throw new ScriptValueException("self.cancel_timer(tag) requires a non-empty string tag");
+            }
+
+            effects.Add(() =>
+            {
+                BehaviorInstanceState? instance = all.FindInstance(owner, behavior.QualifiedId);
+                int removed = instance?.Timers.RemoveAll(timer => string.Equals(timer.Tag, tag, StringComparison.Ordinal)) ?? 0;
+                if (removed == 0)
+                {
+                    return false;
+                }
+
+                effectContext.Emit(new BehaviorTimerFact("cancel", behavior.QualifiedId, owner, null, context.NowMs, tag, removed));
+                return true;
+            });
+            return JsValue.Undefined;
+        }, 1));
+        self.PreventExtensions();
+        Freeze(engine, self);
+        return self;
+    }
+
+    /// <summary>An instance's state field: what its scripts last set (when it still conforms), else the declared start.</summary>
+    private static JsonElement InstanceField(BehaviorInstanceState? instance, ScriptStateField declared)
+    {
+        if (instance is not null && instance.Fields.TryGetValue(declared.Name, out JsonElement value))
+        {
+            bool invalid = false;
+            JsonElement? normalized = ScriptSchema.NormalizeJson(value, declared.Type, declared.Name, (_, _) => invalid = true);
+            if (!invalid && normalized is JsonElement ok)
+            {
+                return ok;
+            }
+        }
+
+        return declared.Default;
+    }
+
+    private (string Kind, string Id, BehaviorOwner? Owner) OwnerOf(string ownerKey)
+    {
+        (string kind, string id) = BehaviorOwner.Split(ownerKey);
+        return (kind, id, _registry.BehaviorOwners.FirstOrDefault(owner => owner.Kind == kind));
+    }
+
+    private LoadedBehavior? LoadedBehaviorOf(string qualifiedId, out ModuleScriptsLoaded? module)
+    {
+        module = null;
+        int colon = qualifiedId.IndexOf(':', StringComparison.Ordinal);
+        if (colon <= 0 || !_byId.TryGetValue(qualifiedId[..colon], out ModuleScriptsLoaded? found))
+        {
+            return null;
+        }
+
+        module = found;
+        return found.Behaviors.TryGetValue(qualifiedId[(colon + 1)..], out LoadedBehavior? behavior) ? behavior : null;
+    }
+
+    /// <summary>
+    /// Dispatches a verb aimed at <paramref name="ownerKey"/> straight to the behaviors attached to that
+    /// owner, in attachment order, instead of through module-wide hooks, so unrelated behavior modules
+    /// never contend: each behavior with a <c>verb</c> handler gets <c>decide(query, self)</c> (read-only,
+    /// dice-free) returning <c>"pass"</c>, <c>"take"</c> or <c>{ kind: "refuse", reason }</c>; the first
+    /// to take runs <c>run(query, self)</c>, which may return a text refusing it. Returns true when a
+    /// behavior took or refused the verb; false when every behavior passed (or none is attached).
+    /// </summary>
+    public bool DispatchBehaviorVerb(DomainContext context, string ownerKey, IReadOnlyList<(string Name, ScriptArg Value)> query)
+    {
+        (_, string ownerId, BehaviorOwner? ownerKind) = OwnerOf(ownerKey);
+        if (ownerKind?.Find(context, ownerId) is not BehaviorOwnerView view || view.Attachments.Count == 0)
+        {
+            return false;
+        }
+
+        string verb = query.FirstOrDefault(field => field.Name == "verb").Value.One is Value verbValue && verbValue.Type == ExprType.Text ? verbValue.Text : "";
+        foreach (BehaviorAttachment attachment in view.Attachments)
+        {
+            if (LoadedBehaviorOf(attachment.Behavior, out ModuleScriptsLoaded? module) is not LoadedBehavior behavior || !behavior.HasVerb || module is null)
+            {
+                continue;
+            }
+
+            string localName = behavior.Declared.Name;
+            string decision = "pass";
+            string? refuseReason = null;
+            ObjectInstance? decideSelf = null;
+            Call(context, module, $"behavior {behavior.QualifiedId} on {ownerKey} (decide {verb})", handlers => handlers.Behaviors[localName].Verb!.Decide, (engine, decide, _) =>
+            {
+                JsValue raw = engine.Call(decide, JsValue.Undefined, [Fields(engine, query), decideSelf!]);
+                (decision, refuseReason) = ParseCommandExtensionDecision(raw, $"behavior {behavior.QualifiedId} verb");
+                return false;
+            }, readOnly: $"behavior {behavior.QualifiedId}'s verb decide phase is read-only", prepare: (engine, effects, readContext, effectContext) =>
+                decideSelf = Self(engine, readContext, effectContext, effects, behavior, ownerKey, view, attachment, $"behavior {behavior.QualifiedId}'s verb decide phase is read-only"));
+            if (decision == "pass")
+            {
+                continue;
+            }
+
+            if (decision == "refuse")
+            {
+                context.Emit(new RefusedFact(refuseReason!));
+                return true;
+            }
+
+            string? refusal = null;
+            ObjectInstance? runSelf = null;
+            Call(context, module, $"behavior {behavior.QualifiedId} on {ownerKey} (run {verb})", handlers => handlers.Behaviors[localName].Verb!.Run, (engine, run, _) =>
+            {
+                JsValue result = engine.Call(run, JsValue.Undefined, [Fields(engine, query), runSelf!]);
+                if (!result.IsUndefined() && !result.IsNull())
+                {
+                    refusal = result.IsString()
+                        ? result.AsString()
+                        : throw new ScriptValueException($"behavior {behavior.QualifiedId}'s verb run handler returns nothing, or a text refusing it, but gave {result}");
+                }
+
+                return refusal is null;
+            }, prepare: (engine, effects, readContext, effectContext) =>
+                runSelf = Self(engine, readContext, effectContext, effects, behavior, ownerKey, view, attachment, null));
+            if (refusal is not null)
+            {
+                context.Emit(new RefusedFact(refusal));
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     private (ModuleScriptsLoaded Target, string Member) ResolveExportTarget(ModuleScriptsLoaded caller, string qualified, string verb)
@@ -2057,12 +2435,16 @@ public sealed class ScriptSet
 
     private sealed record CommandExtensionRegistration(JsValue Decide, JsValue Run);
 
+    private sealed record BehaviorRegistration(CommandExtensionRegistration? Verb, Dictionary<string, JsValue> Timers);
+
     /// <summary>The handlers a module's scripts registered in one engine.</summary>
     private sealed class Handlers
     {
         public Dictionary<string, HookRegistration> Hooks { get; } = new(StringComparer.Ordinal);
 
         public Dictionary<string, CommandExtensionRegistration> CommandExtensions { get; } = new(StringComparer.Ordinal);
+
+        public Dictionary<string, BehaviorRegistration> Behaviors { get; } = new(StringComparer.Ordinal);
 
         public Dictionary<string, JsValue> Events { get; } = new(StringComparer.Ordinal);
 
@@ -2178,6 +2560,95 @@ public sealed class ScriptSet
                 if (!handlers.CommandExtensions.TryAdd(verb, new CommandExtensionRegistration(decideFn, runFn)))
                 {
                     throw new ScriptValueException($"extendCommand(\"{verb}\", ...) is registered twice");
+                }
+
+                return JsValue.Undefined;
+            });
+            Function(engine, "behavior", 2, args =>
+            {
+                string name = Text(args, 0, "behavior's name");
+                JsValue second = Arg(args, 1);
+                if (!second.IsObject() || second.IsArray() || second.IsCallable())
+                {
+                    throw new ScriptValueException($"behavior(\"{name}\", {{ verb?, timers? }}) needs an object with an optional verb {{ decide, run }} and optional timers {{ <name>: handler }}");
+                }
+
+                ObjectInstance obj = second.AsObject();
+                CommandExtensionRegistration? verb = null;
+                Dictionary<string, JsValue> timers = new(StringComparer.Ordinal);
+                foreach (JsValue propKey in obj.GetOwnPropertyKeys(Types.String))
+                {
+                    if (!obj.GetOwnProperty(propKey).Enumerable)
+                    {
+                        continue;
+                    }
+
+                    string propName = propKey.AsString();
+                    JsValue propValue = obj.Get(propName);
+                    if (propValue.IsUndefined())
+                    {
+                        continue;
+                    }
+
+                    if (propName == "verb")
+                    {
+                        if (!propValue.IsObject() || propValue.IsArray() || propValue.IsCallable())
+                        {
+                            throw new ScriptValueException($"behavior(\"{name}\", {{ verb }}) needs verb to be {{ decide, run }}");
+                        }
+
+                        ObjectInstance verbObj = propValue.AsObject();
+                        foreach (JsValue verbKey in verbObj.GetOwnPropertyKeys(Types.String))
+                        {
+                            if (verbObj.GetOwnProperty(verbKey).Enumerable && verbKey.AsString() is not ("decide" or "run"))
+                            {
+                                throw new ScriptValueException($"behavior(\"{name}\", {{ verb: {{ decide, run }} }}) has unknown property '{verbKey.AsString()}'; allowed properties: decide, run");
+                            }
+                        }
+
+                        JsValue decideFn = verbObj.Get("decide");
+                        JsValue runFn = verbObj.Get("run");
+                        if (!decideFn.IsObject() || decideFn.AsObject() is not Jint.Native.Function.Function
+                            || !runFn.IsObject() || runFn.AsObject() is not Jint.Native.Function.Function)
+                        {
+                            throw new ScriptValueException($"behavior(\"{name}\", {{ verb: {{ decide, run }} }}) needs functions for both decide and run");
+                        }
+
+                        verb = new CommandExtensionRegistration(decideFn, runFn);
+                    }
+                    else if (propName == "timers")
+                    {
+                        if (!propValue.IsObject() || propValue.IsArray() || propValue.IsCallable())
+                        {
+                            throw new ScriptValueException($"behavior(\"{name}\", {{ timers }}) needs timers to be an object of timer names to handlers");
+                        }
+
+                        ObjectInstance timersObj = propValue.AsObject();
+                        foreach (JsValue timerKey in timersObj.GetOwnPropertyKeys(Types.String))
+                        {
+                            if (!timersObj.GetOwnProperty(timerKey).Enumerable)
+                            {
+                                continue;
+                            }
+
+                            JsValue handler = timersObj.Get(timerKey);
+                            if (!handler.IsObject() || handler.AsObject() is not Jint.Native.Function.Function)
+                            {
+                                throw new ScriptValueException($"behavior(\"{name}\", {{ timers: {{ {timerKey.AsString()} }} }}) needs a function as the timer's handler");
+                            }
+
+                            timers[timerKey.AsString()] = handler;
+                        }
+                    }
+                    else
+                    {
+                        throw new ScriptValueException($"behavior(\"{name}\", ...) has unknown property '{propName}'; allowed properties: verb, timers");
+                    }
+                }
+
+                if (!handlers.Behaviors.TryAdd(name, new BehaviorRegistration(verb, timers)))
+                {
+                    throw new ScriptValueException($"behavior(\"{name}\", ...) is registered twice");
                 }
 
                 return JsValue.Undefined;
@@ -2375,6 +2846,9 @@ public sealed class ModuleScriptsLoaded(string id, ScriptProgram program, Module
 
     public HashSet<string> Timers { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>The declared behaviors its scripts implement with <c>behavior(name, ...)</c>, by local name.</summary>
+    public Dictionary<string, LoadedBehavior> Behaviors { get; } = new(StringComparer.Ordinal);
+
     /// <summary>The command verbs its scripts handle.</summary>
     public HashSet<string> Commands { get; } = new(StringComparer.Ordinal);
 
@@ -2386,6 +2860,21 @@ public sealed class ModuleScriptsLoaded(string id, ScriptProgram program, Module
 
     /// <summary>Optional <c>usage</c> and <c>description</c> metadata registered via <c>command(verb, handler, options)</c> for <c>help &lt;verb&gt;</c>.</summary>
     public Dictionary<string, ScriptCommandInfo> CommandHelp { get; } = new(StringComparer.Ordinal);
+}
+
+/// <summary>A behavior a module's scripts implement: its declaration and what its script registered.</summary>
+public sealed class LoadedBehavior(string qualifiedId, ScriptBehavior declared, bool hasVerb, IReadOnlySet<string> timers)
+{
+    /// <summary><c>module:name</c>.</summary>
+    public string QualifiedId => qualifiedId;
+
+    public ScriptBehavior Declared => declared;
+
+    /// <summary>Whether it registered a <c>verb: { decide, run }</c> handler.</summary>
+    public bool HasVerb => hasVerb;
+
+    /// <summary>The instance timers it registered.</summary>
+    public IReadOnlySet<string> Timers => timers;
 }
 
 /// <summary>Optional help text registered on a module script command.</summary>

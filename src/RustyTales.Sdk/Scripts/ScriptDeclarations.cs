@@ -221,6 +221,7 @@ public static class ScriptDeclarations
         text.AppendLine("declare function project<K extends keyof ViewSlices, R>(name: string, options: { readonly reads: readonly K[] }, handler: ((state: State, reads: { readonly [P in K]: ViewSlices[P] }) => R) & ((state: State, reads: { readonly [P in K]: ViewSlices[P] }) => ValidScriptJson<R>)): void;");
         text.AppendLine("declare function project<R>(name: string, handler: ((state: State) => R) & ((state: State) => ValidScriptJson<R>)): void;");
         AppendExportFunctions(text, module, context);
+        AppendBehaviors(text, registry, module, context);
         text.AppendLine("/** Sets a state field when the handler returns. */");
         text.AppendLine("declare function set<K extends keyof State>(field: K, value: State[K]): void;");
         text.AppendLine("/** Calls the timer handler `name` once `ms` milliseconds of game time have passed (on the kernel clock, in a real-time area). Optional `tag` replaces any pending timer with the same tag; optional JSON-compatible `payload` is passed as argument 1 to the handler. */");
@@ -478,6 +479,72 @@ public static class ScriptDeclarations
                     .AppendLine("): void;");
             }
         }
+    }
+
+    private static void AppendBehaviors(StringBuilder text, DomainRegistry registry, ModuleManifest module, ScriptDeclarationContext context)
+    {
+        text.AppendLine("/** Behaviors this module declares in scripts.behaviors; implement each with behavior(name, { verb?, timers? }). */");
+        text.AppendLine("interface OwnBehaviors {");
+        foreach (ScriptBehavior behavior in module.Scripts?.BehaviorsOrEmpty ?? [])
+        {
+            AppendDocComment(text, behavior.Description, "    ");
+            StringBuilder state = new("{ ");
+            foreach (ScriptStateField field in behavior.State)
+            {
+                state.Append("readonly ").Append(field.Name).Append(": ").Append(field.Type.ToTypeScript()).Append("; ");
+            }
+
+            state.Append('}');
+            text.Append("    ").Append(Quote(behavior.Name)).Append(": { readonly config: ").Append(behavior.Config.ToTypeScript())
+                .Append("; readonly state: ").Append(state).AppendLine("; };");
+        }
+
+        text.AppendLine("}");
+        text.AppendLine();
+        text.AppendLine("/** Behaviors this module and its direct requires declare, attachable to board objects in data or spawn_object: { id, config }. */");
+        text.AppendLine("interface Behaviors {");
+        foreach (ModuleManifest visible in context.VisibleModules.OrderBy(m => m.Id, StringComparer.Ordinal))
+        {
+            foreach (ScriptBehavior behavior in visible.Scripts?.BehaviorsOrEmpty ?? [])
+            {
+                string doc = string.IsNullOrWhiteSpace(behavior.Description)
+                    ? $"Attach as {behavior.AttachmentExample(visible.Id)}"
+                    : $"{behavior.Description} Attach as {behavior.AttachmentExample(visible.Id)}";
+                AppendDocComment(text, doc, "    ");
+                text.Append("    ").Append(Quote($"{visible.Id}:{behavior.Name}")).Append(": ")
+                    .Append(behavior.Config.ToTypeScript(optionalNullableFields: true)).AppendLine(";");
+            }
+        }
+
+        text.AppendLine("}");
+        text.AppendLine("/** One behavior attachment, as area.objects[].behaviors and spawn_object's behaviors take it. */");
+        text.AppendLine("type BehaviorAttachment = { [K in keyof Behaviors]: { readonly id: K; readonly config?: Behaviors[K] } }[keyof Behaviors];");
+        text.AppendLine("/** What a behavior sees of the owner it is attached to (a board object). */");
+        text.AppendLine("interface BehaviorOwnerInfo { readonly kind: \"board_object\"; readonly key: string; readonly area: string; readonly object: string; readonly object_kind: string; readonly name: string; readonly x: number; readonly y: number; readonly here: boolean; }");
+        text.AppendLine("/** A behavior handler's view of its own attachment: config, per-instance state, and instance-scoped set/after/cancel_timer (tags never reach another owner's instance). */");
+        text.AppendLine("interface BehaviorSelf<C, S> {");
+        text.AppendLine("    readonly behavior: string;");
+        text.AppendLine("    readonly owner: BehaviorOwnerInfo;");
+        text.AppendLine("    readonly config: C;");
+        text.AppendLine("    readonly state: S;");
+        text.AppendLine("    /** Sets a per-instance state field when the handler returns. */");
+        text.AppendLine("    set<K extends keyof S>(field: K, value: S[K]): void;");
+        text.AppendLine("    /** Calls this behavior's timer `name` for this instance once `ms` of game time pass; `tag` replaces this instance's pending timer with the same tag. */");
+        text.AppendLine("    after<T = undefined>(ms: number, name: string, options?: { readonly payload?: T; readonly tag?: string } & TimerOptions<T>): void;");
+        text.AppendLine("    /** Cancels this instance's pending timers with `tag`. */");
+        text.AppendLine("    cancel_timer(tag: string): void;");
+        text.AppendLine("}");
+        string verbQuery = registry.HookPoints.Any(point => point.Name == "area.object_verb")
+            ? "HookQueryOf<Hooks[\"area.object_verb\"]>"
+            : "Readonly<Record<string, unknown>>";
+        text.Append("/** The verb a player aimed at a behavior's owner. */").AppendLine();
+        text.Append("type BehaviorVerbQuery = ").Append(verbQuery).AppendLine(";");
+        text.AppendLine("type BehaviorSelfOf<K extends keyof OwnBehaviors> = BehaviorSelf<OwnBehaviors[K][\"config\"], OwnBehaviors[K][\"state\"]>;");
+        text.AppendLine("/** Implements a behavior declared in scripts.behaviors. A verb aimed at an owner reaches its attached behaviors first, in attachment order: read-only `decide(query, self)` returns \"pass\", \"take\" or { kind: \"refuse\", reason }; `run(query, self)` runs on \"take\" and may return a text refusing it. `timers` handle this behavior's self.after() timers. */");
+        text.AppendLine("declare function behavior<K extends keyof OwnBehaviors>(name: K, implementation: {");
+        text.AppendLine("    readonly verb?: { readonly decide: (query: BehaviorVerbQuery, self: BehaviorSelfOf<K>) => CommandExtensionDecision; readonly run: (query: BehaviorVerbQuery, self: BehaviorSelfOf<K>) => string | void };");
+        text.AppendLine("    readonly timers?: { readonly [timer: string]: (self: BehaviorSelfOf<K>, payload?: ScriptJsonValue) => void };");
+        text.AppendLine("}): void;");
     }
 
     private static bool IsOptionalRecord(ScriptSchemaType schema) =>

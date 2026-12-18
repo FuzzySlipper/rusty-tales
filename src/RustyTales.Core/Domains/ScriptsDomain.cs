@@ -26,6 +26,9 @@ public sealed class ScriptsDomain : ITalesDomain
         domain.Fact("script_refused", "The game refused an operation or exported action a module's script asked for (an actor busy or down, an unknown event); the rest of what it did stands.");
         domain.Fact("script_action", "A module's script queued an exported cross-module action with action(\"module:name\", args); the action's own facts follow.");
         domain.Fact("script_timer_cancelled", "A module's script cancelled pending timer(s) matching a tag via cancel_timer(tag).");
+        domain.Fact("behavior_state", "An attached module behavior set one of its per-instance state fields with self.set(field, value).");
+        domain.Fact("behavior_timer", "An attached module behavior set (self.after), fired, or cancelled (self.cancel_timer) one of its per-instance timers.");
+        domain.Fact("behavior_owner", "An owner's attached behavior state and pending timers were cleared (it was destroyed) or moved (it was carried to another area).");
         domain.Fact("script_view", "Raw projected JSON returned by a module's pure project() view when inspected via `view <name>`.");
         domain.ProjectionSlice(new ProjectionSlice("scripts", Project));
         domain.ProjectionSlice(new ProjectionSlice("views", ProjectViews));

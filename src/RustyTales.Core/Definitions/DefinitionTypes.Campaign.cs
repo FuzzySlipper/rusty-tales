@@ -385,6 +385,7 @@ public static partial class DefinitionTypes
             new("disarm_dc", new IntegerKind(), false, "Optional disarm difficulty hint."),
         ]), false, "Optional initial trap on this object."),
         new("states", new MapKind(new TextKind(), new TextKind()), false, "Optional initial key/value states on this object."),
+        new("behaviors", BehaviorAttachmentKinds.List, false, "Optional reusable module behaviors attached to this object, in dispatch order: [{ \"id\": \"<module>:<behavior>\", \"config\": { ... } }]. Each behavior is declared in its module's scripts.behaviors (`tales module inspect <module>`), its config is checked against that declaration, and each attachment keeps its own state and timers. A verb aimed at the object reaches its behaviors before the object's verb rules."),
         new("verbs", new ListKind(new ObjectKind(
         [
             new("verb", new TextKind(), true, "Canonical lowercase verb (for example \"look\", \"climb\", \"throw\", \"use\", \"give\", \"cast\", \"pick\", \"force\", \"open\", \"take\", \"read\", \"sneak\")."),

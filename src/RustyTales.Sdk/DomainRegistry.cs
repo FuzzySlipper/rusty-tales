@@ -48,10 +48,14 @@ public sealed class DomainRegistry
         Hooks = registrations.SelectMany(registration => registration.Hooks).ToList();
         EventPoints = registrations.SelectMany(registration => registration.EventPoints).ToList();
         EventHandlers = registrations.SelectMany(registration => registration.EventHandlers).ToList();
+        BehaviorOwners = registrations.SelectMany(registration => registration.BehaviorOwners).ToList();
         World = world;
     }
 
     public IReadOnlyList<DomainRegistration> Registrations { get; }
+
+    /// <summary>The owner kinds module behaviors attach to, by the domains that own them.</summary>
+    public IReadOnlyList<BehaviorOwner> BehaviorOwners { get; }
 
     public IReadOnlyList<ITalesDomain> Domains { get; }
 

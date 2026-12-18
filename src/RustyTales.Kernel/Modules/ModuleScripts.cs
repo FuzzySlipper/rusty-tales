@@ -27,6 +27,64 @@ public sealed record ModuleScriptExports(
 }
 
 /// <summary>
+/// A reusable behavior a module declares in <c>scripts.behaviors</c> and implements with
+/// <c>behavior(name, { verb?, timers? })</c>: campaigns attach it to owners (board objects)
+/// in data, <c>{ "id": "module:name", "config": { ... } }</c>, each attachment with its own
+/// config (checked against <see cref="Config"/>) and its own persisted <see cref="State"/> and timers.
+/// The declaration lives in <c>module.json</c>, so a packed module without its TypeScript still
+/// describes it.
+/// </summary>
+/// <param name="Name">The behavior's local name; attachments name it <c>module:name</c>.</param>
+/// <param name="Description">What it does, for <c>tales module inspect</c> and <c>tales.d.ts</c>.</param>
+/// <param name="Owners">The owner kinds it may attach to (<see cref="OwnerKinds"/>).</param>
+/// <param name="Config">The per-attachment configuration: required fields, and nullable ones that may be left out.</param>
+/// <param name="State">The per-instance fields each attachment keeps in saves, with their starting values.</param>
+public sealed record ScriptBehavior(
+    string Name,
+    string? Description,
+    IReadOnlyList<string> Owners,
+    ScriptRecordType Config,
+    IReadOnlyList<ScriptStateField> State)
+{
+    /// <summary>A grid board object (an <c>area.objects</c> entry, or one <c>spawn_object</c> made).</summary>
+    public const string BoardObjectOwner = "board_object";
+
+    /// <summary>The owner kinds a behavior may name in <c>owners</c>.</summary>
+    public static IReadOnlyList<string> OwnerKinds { get; } = [BoardObjectOwner];
+
+    public const string FormatDescription =
+        "{ \"description\"?: text, \"owners\"?: [\"board_object\"], \"config\"?: { \"<field>\": <schema> }, \"state\"?: { \"<field>\": <scalar | { \"type\": <schema>, \"default\": <value> }> } }";
+
+    /// <summary>An attachment of this behavior as campaign data writes it, built from its declared config: required fields with sample values.</summary>
+    public string AttachmentExample(string moduleId)
+    {
+        List<string> fields = [];
+        foreach (ScriptRecordField field in Config.Fields)
+        {
+            if (!field.Type.Nullable)
+            {
+                fields.Add($"\"{field.Name}\": {SampleOf(field.Type)}");
+            }
+        }
+
+        string config = fields.Count == 0 ? "{}" : "{ " + string.Join(", ", fields) + " }";
+        return $"{{ \"id\": \"{moduleId}:{Name}\", \"config\": {config} }}";
+    }
+
+    private static string SampleOf(ScriptSchemaType type) => type switch
+    {
+        ScriptPrimitiveType { Kind: ScriptPrimitive.Number } => "1",
+        ScriptPrimitiveType { Kind: ScriptPrimitive.Boolean } => "true",
+        ScriptPrimitiveType { Kind: ScriptPrimitive.String } => "\"text\"",
+        ScriptEnumType e => $"\"{e.Values[0]}\"",
+        ScriptListType => "[]",
+        ScriptMapType => "{}",
+        ScriptRecordType r => "{ " + string.Join(", ", r.Fields.Where(f => !f.Type.Nullable).Select(f => $"\"{f.Name}\": {SampleOf(f.Type)}")) + " }",
+        _ => "null",
+    };
+}
+
+/// <summary>
 /// A module's <c>scripts</c> section: its TypeScript files, the state they
 /// keep, and any typed cross-module queries, actions and events they export.
 /// Tools (<c>tales module validate</c>, <c>pack</c>, <c>workspace build</c>)
@@ -36,11 +94,16 @@ public sealed record ModuleScriptExports(
 /// <param name="Files">The TypeScript files, each under <c>scripts/</c> and ending in <c>.ts</c>, in the order they run.</param>
 /// <param name="State">The fields the scripts keep in saves, in declared order, each with its schema type and normalized starting value.</param>
 /// <param name="Exports">Optional typed queries, actions and events exported to directly-dependent modules.</param>
+/// <param name="Behaviors">Reusable behaviors campaigns attach to owners in data, each with its config and per-instance state.</param>
 public sealed record ModuleScripts(
     IReadOnlyList<string> Files,
     IReadOnlyList<ScriptStateField> State,
-    ModuleScriptExports? Exports = null)
+    ModuleScriptExports? Exports = null,
+    IReadOnlyList<ScriptBehavior>? Behaviors = null)
 {
+    /// <summary>The module's declared behaviors, or none.</summary>
+    public IReadOnlyList<ScriptBehavior> BehaviorsOrEmpty => Behaviors ?? [];
+
     /// <summary>The module's declared exports, or <see cref="ModuleScriptExports.Empty"/> when none are declared.</summary>
     public ModuleScriptExports ExportsOrEmpty => Exports ?? ModuleScriptExports.Empty;
 
@@ -54,7 +117,7 @@ public sealed record ModuleScripts(
     public const string CompiledMetadataPath = OutDirectory + "/compiled.json";
 
     public const string FormatDescription =
-        "{ \"files\": [\"scripts/<name>.ts\", ...], \"state\"?: { \"<field>\": <scalar | { \"type\": <schema>, \"default\": <value> }>, ... }, \"exports\"?: { \"queries\"?: ..., \"actions\"?: ..., \"events\"?: ... } }";
+        "{ \"files\": [\"scripts/<name>.ts\", ...], \"state\"?: { \"<field>\": <scalar | { \"type\": <schema>, \"default\": <value> }>, ... }, \"exports\"?: { \"queries\"?: ..., \"actions\"?: ..., \"events\"?: ... }, \"behaviors\"?: { \"<name>\": " + ScriptBehavior.FormatDescription + " } }";
 
     /// <summary>The compiled JavaScript of <paramref name="file"/>: <c>scripts/drill.ts</c> → <c>scripts/out/drill.js</c>.</summary>
     public static string CompiledPath(string file) => $"{OutDirectory}/{file[(Directory.Length + 1)..^3]}.js";

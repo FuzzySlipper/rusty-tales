@@ -1094,7 +1094,13 @@ public sealed class SceneOperations(CampaignRunner runner)
                         }
                     }
 
-                    if (runner.Board.Spawn(targetArea, objId, kind, objName, sx, sy, w, h, blk, mov, spr, tags, initState, force, facts, out _) is string spawnErr)
+                    if (Domains.BoardObjects.SpawnBehaviors(Rules, operation, objId ?? kind, out List<Sdk.Scripts.BehaviorAttachment>? behaviors) is string behaviorProblem)
+                    {
+                        facts.Add(new RefusedFact(behaviorProblem));
+                        break;
+                    }
+
+                    if (runner.Board.Spawn(targetArea, objId, kind, objName, sx, sy, w, h, blk, mov, spr, tags, initState, force, facts, out _, behaviors) is string spawnErr)
                     {
                         facts.Add(new RefusedFact(spawnErr));
                     }

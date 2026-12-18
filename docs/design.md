@@ -806,6 +806,24 @@ with a statement budget and a recursion limit, so a script keeps nothing a
 save doesn't: its declared fields and pending timers live in the `scripts`
 save section, and a save taken at any step reloads to identical play.
 
+A module can also declare reusable behaviors in `scripts.behaviors`
+(`{ "<name>": { description?, owners?, config?, state? } }`, in `module.json`
+so a `.ts`-stripped packed module still describes them) and implement each
+with `behavior(name, { verb?, timers? })`. Data attaches a behavior to an
+owner with per-placement config, `[{ "id": "module:behavior", "config": {...} }]`
+on an area object, a `spawn_object` operation or a generator's emitted
+object; the attaching module must be the declaring one or require it, and
+`tales module validate` checks each config against the declaration down to
+`behaviors[j].config.<field>`. Each attachment is an instance keyed by the
+owner (`board_object:<area>@<object>`) and the qualified behavior ID, with its
+own declared state and timers, whose tags are scoped to the instance; the
+`scripts` section keeps them under `@behaviors`. A carried object moves its
+instances with it, and a destroyed object's instances and pending timers are
+dropped, the same tick. A verb aimed at an object reaches its own behaviors
+first, in attachment order, with the `extendCommand()` pass/take/refuse
+decision, so two behavior modules on different objects never contend for a
+module-wide hook.
+
 Checking is a tool-boundary step. `tales module validate`, `module pack` and
 `workspace build` generate `scripts/out/tales.d.ts` from the registered
 domains (hooks, events, operations, roots, functions) and the loaded

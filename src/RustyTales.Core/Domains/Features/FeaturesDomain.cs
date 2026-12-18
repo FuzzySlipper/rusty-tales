@@ -8,6 +8,7 @@ using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Core.Domains;
 
@@ -424,6 +425,9 @@ public sealed class DynamicWorldObject
     public List<string> Tags { get; } = [];
 
     public Dictionary<string, string> Values { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Module behaviors attached to this object, in dispatch order (from <c>spawn_object</c>, or carried over from a promoted area object).</summary>
+    public List<BehaviorAttachment> Behaviors { get; } = [];
 }
 
 /// <summary>Generic persisted transform &amp; tween target for any rendered world entity (door, prop, object, prefab), driven by <c>tween_object</c>.</summary>
@@ -1237,6 +1241,12 @@ public sealed class FeaturesSection : StateSection<FeatureState>
                 writer.WriteEndObject();
             }
 
+            if (obj.Behaviors.Count > 0)
+            {
+                writer.WritePropertyName("behaviors");
+                BehaviorAttachments.Write(writer, obj.Behaviors);
+            }
+
             writer.WriteEndObject();
         }
 
@@ -1298,6 +1308,18 @@ public sealed class FeaturesSection : StateSection<FeatureState>
                         obj.Values[kv.Name] = kv.Value.GetString()!;
                     }
                 }
+            }
+
+            if (entry.Value.TryGetProperty("behaviors", out JsonElement behaviorsEl))
+            {
+                ScriptSet? scripts = context.Definitions.Scripts;
+                obj.Behaviors.AddRange(BehaviorAttachments.Read(
+                    behaviorsEl,
+                    $"$.dynamic_objects.{entry.Name}.behaviors",
+                    ScriptBehavior.BoardObjectOwner,
+                    id => scripts?.FindBehavior(id),
+                    visible: null,
+                    (at, message) => context.Dropped(at, $"{message} The attachment is dropped.")));
             }
 
             objects[entry.Name] = obj;

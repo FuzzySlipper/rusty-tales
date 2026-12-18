@@ -41,7 +41,9 @@ public static class ManifestReader
 
     private static readonly string[] NativeFields = ["domain", "game", "sdk"];
 
-    private static readonly string[] ScriptsFields = ["files", "state", "exports"];
+    private static readonly string[] ScriptsFields = ["files", "state", "exports", "behaviors"];
+
+    private static readonly string[] BehaviorFields = ["description", "owners", "config", "state"];
 
     private static readonly string[] StateObjectFields = ["type", "default"];
 
@@ -528,20 +530,128 @@ public static class ManifestReader
                 exports = ReadScriptExports(exportsValue);
             }
 
-            return diagnostics.Count > errorsBefore ? null : new ModuleScripts(files, state, exports);
+            List<ScriptBehavior> behaviors = [];
+            if (value.TryGetProperty("behaviors", out JsonElement behaviorsValue))
+            {
+                if (behaviorsValue.ValueKind != JsonValueKind.Object)
+                {
+                    Error("manifest.field-type", "$.scripts.behaviors", $"\"behaviors\" must be an object mapping behavior names to {ScriptBehavior.FormatDescription}, but it is {JsonFiles.Describe(behaviorsValue.ValueKind)}.");
+                }
+                else
+                {
+                    foreach (JsonProperty entry in behaviorsValue.EnumerateObject())
+                    {
+                        string at = $"$.scripts.behaviors.{entry.Name}";
+                        if (!ModuleScripts.IsFieldName(entry.Name))
+                        {
+                            Error("manifest.scripts.behaviors", at, $"'{entry.Name}' isn't a behavior name: use a lowercase letter, then lowercase letters, digits and underscores, like \"timed_explosive\".");
+                            continue;
+                        }
+
+                        if (ReadBehavior(entry.Name, entry.Value, at) is ScriptBehavior behavior)
+                        {
+                            behaviors.Add(behavior);
+                        }
+                    }
+                }
+            }
+
+            return diagnostics.Count > errorsBefore ? null : new ModuleScripts(files, state, exports, behaviors);
         }
 
-        private ScriptStateField? ReadStateField(string name, JsonElement value, string at)
+        private ScriptBehavior? ReadBehavior(string name, JsonElement value, string at)
+        {
+            if (value.ValueKind != JsonValueKind.Object)
+            {
+                Error("manifest.scripts.behaviors", at, $"Behavior '{name}' must be an object {ScriptBehavior.FormatDescription}, but it is {JsonFiles.Describe(value.ValueKind)}.");
+                return null;
+            }
+
+            int before = diagnostics.Count;
+            foreach (JsonProperty property in value.EnumerateObject())
+            {
+                if (!BehaviorFields.Contains(property.Name))
+                {
+                    Error("manifest.unknown-field", $"{at}.{property.Name}", $"'{property.Name}' is not a behavior field. Fields are: {string.Join(", ", BehaviorFields)}.");
+                }
+            }
+
+            string? description = ReadOptionalDescription(value, at);
+            List<string> owners = [];
+            if (value.TryGetProperty("owners", out JsonElement ownersEl))
+            {
+                if (ownersEl.ValueKind != JsonValueKind.Array || ownersEl.GetArrayLength() == 0)
+                {
+                    Error("manifest.scripts.behaviors", $"{at}.owners", $"\"owners\" is a non-empty array of owner kinds, like [\"{ScriptBehavior.BoardObjectOwner}\"]. Owner kinds: {string.Join(", ", ScriptBehavior.OwnerKinds)}.");
+                }
+                else
+                {
+                    int index = 0;
+                    foreach (JsonElement owner in ownersEl.EnumerateArray())
+                    {
+                        string ownerAt = $"{at}.owners[{index++}]";
+                        if (owner.ValueKind != JsonValueKind.String || !ScriptBehavior.OwnerKinds.Contains(owner.GetString()!))
+                        {
+                            Error("manifest.scripts.behaviors", ownerAt, $"An owner kind is one of {string.Join(", ", ScriptBehavior.OwnerKinds)}.");
+                        }
+                        else if (!owners.Contains(owner.GetString()!))
+                        {
+                            owners.Add(owner.GetString()!);
+                        }
+                    }
+                }
+            }
+            else
+            {
+                owners.Add(ScriptBehavior.BoardObjectOwner);
+            }
+
+            ScriptRecordType? config = value.TryGetProperty("config", out JsonElement configEl)
+                ? ScriptSchema.ParseFieldMap(configEl, $"{at}.config", Error, "manifest.scripts.behaviors")
+                : ScriptRecordType.Empty;
+
+            List<ScriptStateField> state = [];
+            if (value.TryGetProperty("state", out JsonElement stateEl))
+            {
+                if (stateEl.ValueKind != JsonValueKind.Object)
+                {
+                    Error("manifest.field-type", $"{at}.state", "A behavior's \"state\" must be an object of field names to starting values, like { \"armed\": false, \"lit_at\": { \"type\": \"number?\", \"default\": null } }.");
+                }
+                else
+                {
+                    foreach (JsonProperty field in stateEl.EnumerateObject())
+                    {
+                        string fieldAt = $"{at}.state.{field.Name}";
+                        if (!ModuleScripts.IsFieldName(field.Name))
+                        {
+                            Error("manifest.scripts.behaviors", fieldAt, $"'{field.Name}' isn't a state field name: use a lowercase letter, then lowercase letters, digits and underscores.");
+                            continue;
+                        }
+
+                        if (ReadStateField(field.Name, field.Value, fieldAt, "manifest.scripts.behaviors") is ScriptStateField parsed)
+                        {
+                            state.Add(parsed);
+                        }
+                    }
+                }
+            }
+
+            return diagnostics.Count > before || config is null
+                ? null
+                : new ScriptBehavior(name, description, owners, config, state);
+        }
+
+        private ScriptStateField? ReadStateField(string name, JsonElement value, string at, string rule = "manifest.scripts.state")
         {
             if (ScriptSchema.InferScalar(value) is ScriptPrimitiveType primitive)
             {
-                JsonElement? normalized = ScriptSchema.NormalizeJson(value, primitive, at, (path, message) => Error("manifest.scripts.state", path, message));
+                JsonElement? normalized = ScriptSchema.NormalizeJson(value, primitive, at, (path, message) => Error(rule, path, message));
                 return normalized is JsonElement ok ? new ScriptStateField(name, primitive, ok) : null;
             }
 
             if (value.ValueKind != JsonValueKind.Object)
             {
-                Error("manifest.scripts.state", at, "A state field is either a scalar default (number, true or false, or string) or an object { \"type\": <schema>, \"default\": <value> }.");
+                Error(rule, at, "A state field is either a scalar default (number, true or false, or string) or an object { \"type\": <schema>, \"default\": <value> }.");
                 return null;
             }
 
@@ -550,27 +660,27 @@ public static class ManifestReader
             {
                 if (!StateObjectFields.Contains(property.Name))
                 {
-                    Error("manifest.scripts.state", $"{at}.{property.Name}", $"'{property.Name}' is not a typed state field key. Use {{ \"type\": <schema>, \"default\": <value> }}.");
+                    Error(rule, $"{at}.{property.Name}", $"'{property.Name}' is not a typed state field key. Use {{ \"type\": <schema>, \"default\": <value> }}.");
                 }
             }
 
             ScriptSchemaType? schema = null;
             if (!value.TryGetProperty("type", out JsonElement typeEl))
             {
-                Error("manifest.scripts.state", at, "A structured state field needs \"type\" (its schema) and \"default\" (its starting value), like { \"type\": \"string[]\", \"default\": [] }.");
+                Error(rule, at, "A structured state field needs \"type\" (its schema) and \"default\" (its starting value), like { \"type\": \"string[]\", \"default\": [] }.");
             }
             else
             {
-                schema = ScriptSchema.Parse(typeEl, $"{at}.type", Error, "manifest.scripts.state");
+                schema = ScriptSchema.Parse(typeEl, $"{at}.type", Error, rule);
             }
 
             if (!value.TryGetProperty("default", out JsonElement defaultEl))
             {
-                Error("manifest.scripts.state", at, "A structured state field needs \"default\" (its starting value matching \"type\"), like { \"type\": \"string[]\", \"default\": [] }.");
+                Error(rule, at, "A structured state field needs \"default\" (its starting value matching \"type\"), like { \"type\": \"string[]\", \"default\": [] }.");
             }
             else if (schema is not null && diagnostics.Count == before)
             {
-                JsonElement? normalized = ScriptSchema.NormalizeJson(defaultEl, schema, $"{at}.default", (path, message) => Error("manifest.scripts.state", path, message));
+                JsonElement? normalized = ScriptSchema.NormalizeJson(defaultEl, schema, $"{at}.default", (path, message) => Error(rule, path, message));
                 if (normalized is JsonElement ok && diagnostics.Count == before)
                 {
                     return new ScriptStateField(name, schema, ok);

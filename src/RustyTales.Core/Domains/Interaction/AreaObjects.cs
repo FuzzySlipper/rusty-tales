@@ -1319,20 +1319,33 @@ public sealed class AreaObjects(CampaignRunner runner)
                 ? tagsEl.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String).Select(t => t.GetString()!).ToList()
                 : []);
         IReadOnlyDictionary<string, string> objState = boardObj?.State ?? new Dictionary<string, string>(StringComparer.Ordinal);
-        bool hookClaimed = runner.Context(dice, facts).TryAsk(
+        Sdk.AreaObjectVerbQuery verbQuery = new(
+            State.Area.QualifiedId,
+            entry.Id,
+            entry.Name,
+            kind,
+            tags,
+            entry.X,
+            entry.Y,
+            parsed.Verb,
+            parsed.ItemToken,
+            parsed.SpellToken,
+            objState);
+        CampaignContext context = runner.Context(dice, facts);
+
+        // Behaviors attached to this very object answer first, in attachment order, so two
+        // unrelated behavior modules on different objects never contend for a module-wide hook.
+        if (context.Scripts?.DispatchBehaviorVerb(
+                context,
+                BoardObjects.BehaviorOwnerKey(State.Area.QualifiedId, entry.Id),
+                Sdk.RpgHooks.AreaObjectVerb.ScriptFieldsOf(verbQuery)) == true)
+        {
+            return;
+        }
+
+        bool hookClaimed = context.TryAsk(
             Sdk.RpgHooks.AreaObjectVerb,
-            new Sdk.AreaObjectVerbQuery(
-                State.Area.QualifiedId,
-                entry.Id,
-                entry.Name,
-                kind,
-                tags,
-                entry.X,
-                entry.Y,
-                parsed.Verb,
-                parsed.ItemToken,
-                parsed.SpellToken,
-                objState),
+            verbQuery,
             out Sdk.AreaObjectVerbAnswer? hookAnswer);
         if (hookAnswer?.Handled == true || (hookClaimed && hookAnswer is null))
         {

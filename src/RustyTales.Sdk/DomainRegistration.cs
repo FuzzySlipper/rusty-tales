@@ -68,6 +68,10 @@ public sealed class DomainRegistration
 
     public IReadOnlyList<EventHandler> EventHandlers => _eventHandlers;
 
+    public IReadOnlyList<Scripts.BehaviorOwner> BehaviorOwners => _behaviorOwners;
+
+    private readonly List<Scripts.BehaviorOwner> _behaviorOwners = [];
+
     private readonly List<EventPoint> _eventPoints = [];
 
     private readonly List<EventHandler> _eventHandlers = [];
@@ -131,6 +135,9 @@ public sealed class DomainRegistration
 
     /// <summary>A reader hook: a check on each definition of <paramref name="type"/> (and <paramref name="kind"/>, when given) once its fields read cleanly.</summary>
     public void ReadCheck(string type, string? kind, string rule, DefinitionReadCheck check) => _readHooks.Add(new DefinitionReadHook(type, kind, rule, check));
+
+    /// <summary>An owner kind module behaviors attach to (<c>scripts.behaviors</c>): how scripts find an owner's attachments by key.</summary>
+    public void BehaviorOwner(Scripts.BehaviorOwner owner) => _behaviorOwners.Add(owner);
 
     /// <summary>A check across the loaded module set, run after references resolve.</summary>
     public void SetCheck(string rule, DefinitionSetCheck check) => _setChecks.Add((rule, check));
