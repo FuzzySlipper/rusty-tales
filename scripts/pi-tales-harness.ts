@@ -38,6 +38,12 @@ import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import {
+  PARSER_SYSTEM_PROMPT,
+  buildParserUserPrompt,
+  formatParserRoomContext,
+  parseRouterOutput,
+} from "./parser-router-core.ts";
 import { registerPlaytestCompact } from "./pi-playtest-compact.ts";
 import {
   DEFAULT_DELEGATE_STOP_ON,
@@ -81,6 +87,7 @@ import {
   planFogSafePath,
   planStaleObservePrunes,
   runMoveStepLoop,
+  shouldTriggerSirFallback,
 } from "./pi-tales-core.ts";
 
 const THIS_HARNESS_PATH = fileURLToPath(import.meta.url);
@@ -268,6 +275,208 @@ export default function talesHarness(pi: ExtensionAPI): void {
   const delegateModel = (process.env.TALES_DELEGATE_MODEL || "").trim();
   const porterUrl = (process.env.TALES_PORTER_URL || "").trim().replace(/\/+$/, "");
   const porterModel = (process.env.TALES_PORTER_MODEL || "").trim();
+  const sirUrl = (process.env.TALES_SIR_URL || "").trim().replace(/\/+$/, "");
+  const sirModel = (process.env.TALES_SIR_MODEL || "sir").trim() || "sir";
+  const SIR_OBSERVE_SECTIONS =
+    "screen,status,endedText,position,hud,menu,ask,actors,objects,floorItems,systemic,party,packs,inventory,shop,tavern,temple,vault,training,fight,terrainMap";
+  const sirLogPath = traceFile ? traceFile.replace(/\.jsonl$/i, ".sir.jsonl") : "";
+
+  function appendSirLog(record: Record<string, unknown>): void {
+    if (!sirLogPath) return;
+    try {
+      fs.mkdirSync(path.dirname(sirLogPath), { recursive: true });
+      fs.appendFileSync(sirLogPath, JSON.stringify(record) + "\n", "utf8");
+    } catch {
+      // non-fatal telemetry write
+    }
+  }
+
+  async function trySirFallback(
+    rawCommand: string,
+    refusalOutput: string,
+  ): Promise<{
+    handled: boolean;
+    accepted?: boolean;
+    executedCmds?: string[];
+    output?: string;
+    parsed?: ParsedPlayOutput;
+    note?: string;
+  }> {
+    if (!sirUrl) return { handled: false };
+    const startedMs = Date.now();
+    const obsRes = bridge.observe(SIR_OBSERVE_SECTIONS);
+    if (!obsRes.ok || !obsRes.observation) {
+      return { handled: false };
+    }
+    const roomContext = formatParserRoomContext(obsRes.observation);
+    const userPrompt = buildParserUserPrompt(roomContext, rawCommand);
+    const endpoint = /\/chat\/completions$/i.test(sirUrl) ? sirUrl : `${sirUrl}/chat/completions`;
+    let rawText = "";
+    try {
+      const resp = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: sirModel,
+          temperature: 0,
+          max_tokens: 160,
+          messages: [
+            { role: "system", content: PARSER_SYSTEM_PROMPT },
+            { role: "user", content: userPrompt },
+          ],
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!resp.ok) {
+        appendSirLog({
+          ts: new Date().toISOString(),
+          raw_command: rawCommand,
+          refusal: refusalOutput.slice(0, 240),
+          model: sirModel,
+          latency_ms: Date.now() - startedMs,
+          ok: false,
+          error: `HTTP ${resp.status}`,
+        });
+        return { handled: false };
+      }
+      const data: any = await resp.json();
+      rawText = String(data?.choices?.[0]?.message?.content ?? "").trim();
+    } catch (err: any) {
+      appendSirLog({
+        ts: new Date().toISOString(),
+        raw_command: rawCommand,
+        refusal: refusalOutput.slice(0, 240),
+        model: sirModel,
+        latency_ms: Date.now() - startedMs,
+        ok: false,
+        error: err?.message || String(err),
+      });
+      return { handled: false };
+    }
+
+    const latencyMs = Date.now() - startedMs;
+    const parsedOut = parseRouterOutput(rawText);
+    if (!parsedOut.ok) {
+      appendSirLog({
+        ts: new Date().toISOString(),
+        raw_command: rawCommand,
+        refusal: refusalOutput.slice(0, 240),
+        model: sirModel,
+        latency_ms: latencyMs,
+        ok: false,
+        parse_error: parsedOut.error,
+        raw_output: rawText.slice(0, 240),
+      });
+      return { handled: false };
+    }
+
+    const val = parsedOut.value;
+    if (val.kind === "command") {
+      const safeCmds = val.cmds.filter((c) => !isDisallowedCheatCommand(c));
+      if (
+        safeCmds.length === 0 ||
+        (safeCmds.length === 1 && safeCmds[0].toLowerCase() === rawCommand.trim().toLowerCase())
+      ) {
+        appendSirLog({
+          ts: new Date().toISOString(),
+          raw_command: rawCommand,
+          refusal: refusalOutput.slice(0, 240),
+          model: sirModel,
+          latency_ms: latencyMs,
+          ok: true,
+          kind: "command",
+          cmds: val.cmds,
+          skipped: "noop_or_blocked",
+        });
+        return { handled: false };
+      }
+
+      const outputs: string[] = [];
+      const executedCmds: string[] = [];
+      let lastParsed: ParsedPlayOutput | undefined;
+      let anyAccepted = false;
+      let finalAccepted = true;
+      for (const c of safeCmds) {
+        const r = bridge.play(c);
+        executedCmds.push(c);
+        if (!r.ok) {
+          finalAccepted = false;
+          outputs.push(`> ${c}\n${r.error || r.output}`);
+          break;
+        }
+        const p = parsePlayOutput(r.output);
+        lastParsed = p;
+        outputs.push(safeCmds.length > 1 ? `> ${c}\n${r.output}` : r.output);
+        if (!p.refused) {
+          anyAccepted = true;
+        } else {
+          finalAccepted = false;
+          break;
+        }
+        if (p.ended) break;
+      }
+
+      appendSirLog({
+        ts: new Date().toISOString(),
+        raw_command: rawCommand,
+        refusal: refusalOutput.slice(0, 240),
+        model: sirModel,
+        latency_ms: latencyMs,
+        ok: true,
+        kind: "command",
+        cmds: safeCmds,
+        executed_cmds: executedCmds,
+        any_accepted: anyAccepted,
+        auto_accepted: finalAccepted && anyAccepted,
+      });
+
+      if (anyAccepted && lastParsed) {
+        return {
+          handled: true,
+          accepted: finalAccepted,
+          executedCmds,
+          output: `[Sir routed "${rawCommand}" -> ${executedCmds.join(" ; ")}]\n${outputs.join("\n")}`,
+          parsed: lastParsed,
+        };
+      }
+      return {
+        handled: false,
+        note: `[Sir suggested "${safeCmds.join(" ; ")}" but it was also refused]`,
+      };
+    }
+
+    if (val.kind === "clarify") {
+      appendSirLog({
+        ts: new Date().toISOString(),
+        raw_command: rawCommand,
+        refusal: refusalOutput.slice(0, 240),
+        model: sirModel,
+        latency_ms: latencyMs,
+        ok: true,
+        kind: "clarify",
+        msg: val.msg,
+      });
+      return { handled: false, note: `[Sir clarify] ${val.msg}` };
+    }
+
+    appendSirLog({
+      ts: new Date().toISOString(),
+      raw_command: rawCommand,
+      refusal: refusalOutput.slice(0, 240),
+      model: sirModel,
+      latency_ms: latencyMs,
+      ok: true,
+      kind: "unmapped_intent",
+      verb: val.verb,
+      item: val.item,
+      target: val.target,
+      reason: val.reason,
+    });
+    return {
+      handled: false,
+      note: `[Sir unmapped_intent] verb=${val.verb}${val.item ? ` item=${val.item}` : ""}${val.target ? ` target=${val.target}` : ""} (${val.reason})`,
+    };
+  }
   const porterMinConf = Math.max(
     0,
     Math.min(0.95, Number.isFinite(Number(process.env.TALES_PORTER_MIN_CONF)) ? Number(process.env.TALES_PORTER_MIN_CONF) : 0.38),
@@ -784,22 +993,43 @@ export default function talesHarness(pi: ExtensionAPI): void {
         };
       }
 
-      const parsed = parsePlayOutput(res.output);
+      let effectiveOutput = res.output;
+      let effectiveCommands: string[] = [command];
+      let parsed = parsePlayOutput(res.output);
+      let sirNote: string | undefined;
+
+      if (sirUrl && shouldTriggerSirFallback(command, parsed.refused, res.output)) {
+        const sirRes = await trySirFallback(command, res.output);
+        if (sirRes.handled && sirRes.parsed && sirRes.output && sirRes.executedCmds) {
+          parsed = sirRes.parsed;
+          effectiveOutput = sirRes.output;
+          effectiveCommands = sirRes.executedCmds;
+        } else if (sirRes.note) {
+          sirNote = sirRes.note;
+        }
+      }
+
       if (parsed.area !== null) lastArea = parsed.area;
       if (parsed.screen !== "other") lastScreen = parsed.screen;
 
       const delta = buildPostActionDelta(parsed, prevArea, prevScreen);
-      const { guardNotice, escalationReason } = recordDelegateStep(1, !parsed.refused, [command], parsed.hazardDamage);
+      if (sirNote) delta.unshift(sirNote);
+      const { guardNotice, escalationReason } = recordDelegateStep(
+        effectiveCommands.length,
+        !parsed.refused,
+        effectiveCommands,
+        parsed.hazardDamage,
+      );
       if (guardNotice) delta.push(guardNotice);
-      const text = delta.length > 0 ? `${res.output}\n\n${delta.join("\n")}` : res.output;
+      const text = delta.length > 0 ? `${effectiveOutput}\n\n${delta.join("\n")}` : effectiveOutput;
       appendTraceStep(traceBefore, {
         toolName: "tales_play",
         toolArgs: { command },
         mutatesGame: true,
-        commands: [command],
+        commands: effectiveCommands,
         accepted: !parsed.refused,
         refusedCount: parsed.refused ? 1 : 0,
-        wallBump: parsed.refused && isWallBumpText(res.output, command),
+        wallBump: parsed.refused && isWallBumpText(effectiveOutput, command),
         outcomeDelta: text,
         escalationLabel: escalationReason ?? (parsed.ended ? "ended" : null),
       });

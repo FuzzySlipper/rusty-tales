@@ -46,6 +46,7 @@ import {
   planFogSafePath,
   planStaleObservePrunes,
   runMoveStepLoop,
+  shouldTriggerSirFallback,
   validateTraceRecord,
   verifyTraceSessionAlignment,
 } from "./pi-tales-core.ts";
@@ -1699,4 +1700,15 @@ test("detectMovementOscillation and evaluateDelegateGuard catch 2-step and 4-ste
     recentMoveTiles: bounce4,
   });
   assert.equal(combatGuard.triggered, false);
+});
+
+test("shouldTriggerSirFallback fires on parser/syntax/target misses but skips movement, walls, and resource blocks", () => {
+  assert.equal(shouldTriggerSirFallback("ask nostro rune", true, "Can't: unknown command 'ask nostro rune'."), true);
+  assert.equal(shouldTriggerSirFallback("buy food from innkeeper", true, "Can't: no such command."), true);
+  assert.equal(shouldTriggerSirFallback("ask nostro about rune", false, "Nostro says: look by the shrine."), false);
+  assert.equal(shouldTriggerSirFallback("north", true, "Can't: the way north is blocked."), false);
+  assert.equal(shouldTriggerSirFallback("east", true, "Blocked by wall."), false);
+  assert.equal(shouldTriggerSirFallback("save slot-1", true, "Can't: save slot failed."), false);
+  assert.equal(shouldTriggerSirFallback("buy 1", true, "Can't: not enough gold (need 50, have 12)."), false);
+  assert.equal(shouldTriggerSirFallback("open chest", true, "Can't: already open."), false);
 });

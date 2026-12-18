@@ -4176,3 +4176,26 @@ export function buildPorterPlayCandidates(
 
   return out;
 }
+
+/**
+ * Decides whether a refused `tales_play` command should be sent to Sir
+ * (the semantic input router) for rewrite/clarification instead of returning
+ * the raw refusal directly. Skips movement-only steps, wall bumps, save/load,
+ * and clear mechanical resource blocks where the parser already understood the command.
+ */
+export function shouldTriggerSirFallback(command: string, refused: boolean, output: string): boolean {
+  if (!refused) return false;
+  const cmd = command.trim();
+  if (!cmd) return false;
+  if (isMovementOnlyCommand(cmd)) return false;
+  if (isWallBumpText(output, cmd)) return false;
+  if (/^(?:save|load)\b/i.test(cmd)) return false;
+  if (
+    /\b(?:not enough|insufficient|cannot afford|can't afford|on cooldown|already (?:open|unlocked|equipped|searched|dead|full|active)|out of (?:ammo|charges|uses|mana|mp|ap|stamina))\b/i.test(
+      output,
+    )
+  ) {
+    return false;
+  }
+  return true;
+}

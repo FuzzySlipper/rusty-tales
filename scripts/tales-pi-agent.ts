@@ -56,6 +56,8 @@ interface RunnerOptions {
   porterUrl: string;
   porterModel: string;
   porterMinConf: string;
+  sirUrl: string;
+  sirModel: string;
   maxThinkingChars: number;
   maxThinkingSec: number;
   maxSpiralRecoveries: number;
@@ -103,6 +105,9 @@ Options:
   --porter-url <http://...>     Optional Porter decision server URL (or OpenAI/Lemonade base URL when paired with --porter-model)
   --porter-model <model-id>     Optional OpenAI/Helper model ID (e.g. porter-speedy, porter-accurate) for direct GGUF Porter mode
   --porter-min-conf <0..1>      Minimum Porter top-1 confidence before escalating to Strategist (default: 0.38)
+  --sir                         Shorthand: enable Sir semantic input fallback on tales_play refusals via TALES_HELPERS_URL
+  --sir-url <http://...>        Custom Sir OpenAI/Helper base URL (default: http://192.168.1.10:13310/v1)
+  --sir-model <model-id>        Sir model ID (default: sir)
   --max-thinking-chars <n>      Cut runaway thinking turns exceeding <n> chars (default: 14000; 0 disables)
   --max-thinking-sec <n>        Cut runaway thinking turns exceeding <n> seconds (default: 180; 0 disables)
   --max-spiral-recoveries <n>   Max runaway thinking-spiral recoveries per run (default: 12)
@@ -137,6 +142,8 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
   let porterUrl = process.env.TALES_PORTER_URL || "";
   let porterModel = process.env.TALES_PORTER_MODEL || "";
   let porterMinConf = process.env.TALES_PORTER_MIN_CONF || "";
+  let sirUrl = process.env.TALES_SIR_URL || "";
+  let sirModel = process.env.TALES_SIR_MODEL || "";
   let maxThinkingChars = Number(process.env.TALES_MAX_THINKING_CHARS ?? 14000);
   let maxThinkingSec = Number(process.env.TALES_MAX_THINKING_SEC ?? 180);
   let maxSpiralRecoveries = Number(process.env.TALES_MAX_SPIRAL_RECOVERIES ?? 12);
@@ -196,6 +203,13 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
       porterModel = takeValue(arg, i++);
     } else if (arg === "--porter-min-conf") {
       porterMinConf = takeValue(arg, i++);
+    } else if (arg === "--sir") {
+      if (!sirUrl) sirUrl = process.env.TALES_HELPERS_URL || "http://192.168.1.10:13310/v1";
+      if (!sirModel) sirModel = "sir";
+    } else if (arg === "--sir-url") {
+      sirUrl = takeValue(arg, i++);
+    } else if (arg === "--sir-model") {
+      sirModel = takeValue(arg, i++);
     } else if (arg === "--max-thinking-chars") {
       maxThinkingChars = Number(takeValue(arg, i++));
     } else if (arg === "--max-thinking-sec") {
@@ -269,6 +283,8 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
     porterUrl: porterUrl.trim(),
     porterModel: porterModel.trim(),
     porterMinConf: porterMinConf.trim(),
+    sirUrl: sirUrl.trim(),
+    sirModel: sirModel.trim(),
     maxThinkingChars: Number.isFinite(maxThinkingChars) && maxThinkingChars >= 0 ? Math.floor(maxThinkingChars) : 14000,
     maxThinkingSec: Number.isFinite(maxThinkingSec) && maxThinkingSec >= 0 ? Math.floor(maxThinkingSec) : 180,
     maxSpiralRecoveries: Number.isFinite(maxSpiralRecoveries) && maxSpiralRecoveries >= 0 ? Math.floor(maxSpiralRecoveries) : 12,
@@ -1064,6 +1080,8 @@ async function main(): Promise<void> {
     ...(opts.porterUrl ? { TALES_PORTER_URL: opts.porterUrl } : {}),
     ...(opts.porterModel ? { TALES_PORTER_MODEL: opts.porterModel } : {}),
     ...(opts.porterMinConf ? { TALES_PORTER_MIN_CONF: opts.porterMinConf } : {}),
+    ...(opts.sirUrl ? { TALES_SIR_URL: opts.sirUrl } : {}),
+    ...(opts.sirModel ? { TALES_SIR_MODEL: opts.sirModel } : {}),
   };
 
   const startedAtMs = Date.now();
@@ -1074,6 +1092,7 @@ async function main(): Promise<void> {
       opts.pinState ? "pin" : null,
       opts.pruneObserve ? "prune" : null,
       opts.semanticCompact ? "semantic" : null,
+      opts.sirUrl ? "sir" : null,
     ]
       .filter(Boolean)
       .join("+");
@@ -1109,7 +1128,7 @@ async function main(): Promise<void> {
   try {
     await rpc.start(piArgs, piEnv, os.tmpdir());
     log(
-      `[tales-pi-agent] Pi RPC ready (mode=${opts.mode}, model=${opts.model}${opts.thinking ? `, thinking=${opts.thinking}` : ""}${opts.porterUrl ? `, porter=${opts.porterUrl}` : opts.delegateModel ? `, delegate=${opts.delegateModel}` : ""})`,
+      `[tales-pi-agent] Pi RPC ready (mode=${opts.mode}, model=${opts.model}${opts.thinking ? `, thinking=${opts.thinking}` : ""}${opts.porterUrl ? `, porter=${opts.porterModel || "auto"}@${opts.porterUrl}` : opts.delegateModel ? `, delegate=${opts.delegateModel}` : ""}${opts.sirUrl ? `, sir=${opts.sirModel || "sir"}@${opts.sirUrl}` : ""})`,
     );
 
     if (opts.mode === "solo") {
