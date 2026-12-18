@@ -2023,4 +2023,157 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         Assert.DoesNotContain("Script error", nullTranscript, StringComparison.Ordinal);
         Assert.DoesNotContain("Hale goes on to Reload", nullTranscript, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Failed_two_phase_interaction_handle_preserves_consumed_subject_while_terminal_null_still_consumes_it()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("tiny-art", """
+            {
+              "format": 1,
+              "id": "tiny-art",
+              "kind": "assets",
+              "version": "0.1.0",
+              "title": "Tiny Art",
+              "requires": [],
+              "provenance": "Test."
+            }
+            """);
+
+        scratch.Manifest("chem-rules", """
+            {
+              "format": 1,
+              "id": "chem-rules",
+              "kind": "ruleset",
+              "version": "0.1.0",
+              "title": "Chem Rules",
+              "requires": [],
+              "provenance": "Test."
+            }
+            """);
+
+        scratch.Write("chem-rules/core.json", """
+            [
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 12 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
+              { "type": "item", "id": "herb", "name": "Herb", "kind": "gear", "weight": 1, "cost": 5, "currency": "gold", "tags": ["ingredient"] },
+              { "type": "condition", "id": "oven_lit", "name": "Lit", "light_radius": 2 }
+            ]
+            """);
+
+        scratch.Manifest("chem-camp", """
+            {
+              "format": 1,
+              "id": "chem-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Chem Camp",
+              "requires": [
+                { "id": "chem-rules", "version": "^0.1.0" },
+                { "id": "tiny-art", "version": "^0.1.0" }
+              ],
+              "provenance": "Test.",
+              "scripts": {
+                "files": ["scripts/sys.ts"],
+                "state": { "mode": "throw" }
+              }
+            }
+            """);
+
+        scratch.Write("chem-camp/campaign.json", """
+            [
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "name": "Hero",
+                  "creation": "chem-rules:standard",
+                  "race": "chem-rules:human",
+                  "levels": [{ "class": "chem-rules:fighter", "gain": 10 }],
+                  "experience": 0,
+                  "attributes": { "str": 12 },
+                  "tracks": { "hp": { "current": 10, "max": 10 } },
+                  "balances": { "gold": 50 },
+                  "equipment": [],
+                  "pack": [{ "item": "chem-rules:herb" }],
+                  "spells": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "interaction",
+                "id": "bake_herb",
+                "verbs": ["use"],
+                "subject": { "kind": "item", "tags": ["ingredient"] },
+                "target": { "kind": "object", "tags": ["oven"] },
+                "consume_subject": true,
+                "handler": "chem-camp:bake_herb"
+              },
+              {
+                "type": "area",
+                "id": "kitchen",
+                "name": "Kitchen",
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } },
+                "objects": [
+                  { "id": "oven", "name": "Stone Oven", "at": [0, 0], "tags": ["oven"] }
+                ]
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Main",
+                "start": { "area": "kitchen", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+
+        scratch.Write("chem-camp/scripts/sys.ts", """
+            hook("interaction.handle", {
+                when: (q) => q.handler === "chem-camp:bake_herb",
+                run: (q, state) => {
+                    op({ op: "apply_systemic_condition", condition: "chem-rules:oven_lit", target: q.target });
+                    if (state.mode === "throw") {
+                        throw new Error("oven jammed");
+                    }
+                    return null;
+                },
+            });
+            command("set-mode", (words) => {
+                set("mode", words[1] ?? "throw");
+            });
+            """);
+
+        (int valCode, string valOut) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "chem-camp"));
+        Assert.True(valCode == TalesCli.Ok, valOut);
+
+        (RuleSet rules, CampaignRunner runner) = StartCampaign(scratch, "chem-camp", seed: 13);
+        Definition ovenLit = rules.Find(DefinitionTypes.Condition, "chem-rules:oven_lit", out _)!;
+        string ovenKey = $"{runner.State.Area.QualifiedId}@oven";
+        IEnumerable<ItemCopy> CarriedHerbs() => runner.State.Party[0].Pack.Copies
+            .Concat(runner.State.Inventory.Copies)
+            .Where(c => c.Item.QualifiedId == "chem-rules:herb");
+
+        Assert.Single(CarriedHerbs());
+
+        // 1. Failing two-phase interaction.handle discards the queued condition AND preserves the carried herb!
+        List<PlayFact> failFacts = runner.Execute("use herb on oven", DeterministicRandom.Shared);
+        Assert.Contains(failFacts.OfType<ScriptFailedFact>(), f => f.Call == "hook interaction.handle");
+        Assert.Single(CarriedHerbs());
+        Assert.False(runner.State.Features.ObjectStates.TryGetValue(ovenKey, out var failedOven) && failedOven.ActiveConditions.Contains(ovenLit));
+
+        // 2. Successful two-phase interaction.handle returning valid terminal `null` (no extra narration)
+        //    commits the oven condition AND consumes the herb!
+        runner.Execute("set-mode ok", DeterministicRandom.Shared);
+        List<PlayFact> okFacts = runner.Execute("use herb on oven", DeterministicRandom.Shared);
+        Assert.DoesNotContain(okFacts, f => f is ScriptFailedFact);
+        Assert.Empty(CarriedHerbs());
+        Assert.True(runner.State.Features.ObjectStates[ovenKey].ActiveConditions.Contains(ovenLit));
+    }
 }

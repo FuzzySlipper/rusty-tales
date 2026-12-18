@@ -1357,7 +1357,15 @@ public static class InteractionEngine
                     target.Kind,
                     nowMs);
                 CampaignContext campaignContext = new(runner, dice, facts);
-                if (runner.Rules.Domains.Ask(SystemicHooks.InteractionHandle, campaignContext, query)?.Text is string scriptText
+                bool claimed = runner.Rules.Domains.TryAsk(SystemicHooks.InteractionHandle, campaignContext, query, out InteractionHandleAnswer? handleAnswer);
+                if (claimed && handleAnswer is null)
+                {
+                    // An accepted two-phase interaction.handle hook failed (ScriptFailedFact already emitted,
+                    // queued effects discarded); abort without consuming the subject item.
+                    return;
+                }
+
+                if (handleAnswer?.Text is string scriptText
                     && !string.IsNullOrWhiteSpace(scriptText))
                 {
                     facts.Add(new TextFact(scriptText));
