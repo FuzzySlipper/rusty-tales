@@ -43,7 +43,10 @@ public sealed record MeshKitPieceLight(
     string Color,
     float Intensity,
     float Range,
-    string? WhenPath);
+    string? WhenPath,
+    string Mode = "steady",
+    float Speed = 1.0f,
+    float MinIntensity = 0.35f);
 
 /// <summary>One mesh piece declared on a <c>mesh_kit</c>.</summary>
 public sealed record MeshKitPiece(
@@ -390,7 +393,10 @@ public sealed class AreaMeshKit
                     worldPos,
                     light.Color,
                     light.Intensity,
-                    light.Range));
+                    light.Range,
+                    light.Mode,
+                    light.Speed,
+                    light.MinIntensity));
             }
         }
 
@@ -899,7 +905,10 @@ public sealed class AreaMeshKit
         float intensity = Float(light, "intensity", 1.5f);
         float range = Float(light, "range", 3.5f);
         string? whenPath = light.TryGetProperty("when", out _) ? $"{path}.when" : null;
-        return new MeshKitPieceLight(offset, color, intensity, range, whenPath);
+        string mode = Text(light, "mode") ?? "steady";
+        float speed = Float(light, "speed", 1.0f);
+        float minIntensity = Float(light, "min_intensity", 0.35f);
+        return new MeshKitPieceLight(offset, color, intensity, range, whenPath, mode, speed, minIntensity);
     }
 
     private static void ReadRoles(JsonElement parent, Dictionary<string, string> roles)

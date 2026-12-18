@@ -114,6 +114,9 @@ public static partial class DefinitionTypes
             new("height", new NumberKind(), false, "Height in world units above the cell's floor (default 0.75)."),
             new("starts_on", new BooleanKind(), false, "Whether this light starts enabled (default true)."),
             new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional boolean expression gating when this light is active."),
+            new("mode", new EnumKind(["steady", "flicker", "pulse", "strobe"]), false, "Optional client-side animation mode: \"steady\" (default), \"flicker\" (torch/faulty lamp), \"pulse\" (slow sine breathing), or \"strobe\" (periodic blink)."),
+            new("speed", new NumberKind(), false, "Optional animation speed multiplier (> 0; default 1.0)."),
+            new("min_intensity", new NumberKind(), false, "Optional minimum intensity fraction during animation (0..1; default 0.35)."),
         ]);
         ObjectKind emittedVoxels = new(
         [

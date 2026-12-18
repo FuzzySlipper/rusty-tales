@@ -81,6 +81,40 @@ internal static class RpgScriptReads
             new("tags", ExprType.Text, "Sorted tags present on objects in this group.", List: true),
         ]);
 
+    public static ScriptRecord DoorInfo { get; } = new(
+        "DoorInfo",
+        "One authored map door in an area, with its canonical edge key, open/locked state, key item, and effective voxel leaf/jamb surfaces.",
+        [
+            new("id", ExprType.Text, "Authored door ID (from area.doors[].id)."),
+            new("x", ExprType.Number, "Cell X coordinate."),
+            new("y", ExprType.Number, "Cell Y coordinate."),
+            new("facing", ExprType.Text, "Cell side facing (north, east, south, west)."),
+            new("edge_key", ExprType.Text, "Canonical edge key used by OpenedDoors / LockedDoors / set_door_surface."),
+            new("open", ExprType.Boolean, "True when the door is currently open."),
+            new("locked", ExprType.Boolean, "True when the door is currently locked."),
+            new("key", ExprType.Text, "Qualified key item ID if declared, else null.", Nullable: true),
+            new("surface", ExprType.Text, "Effective voxel door leaf surface override, or null for voxels.doors default.", Nullable: true),
+            new("jamb_surface", ExprType.Text, "Effective voxel doorway jamb/lintel surface override, or null for wall default.", Nullable: true),
+        ]);
+
+    public static ScriptRecord AreaLightInfo { get; } = new(
+        "AreaLightInfo",
+        "One authored or runtime-spawned point light in an area, with position, color, intensity, range, animation mode, and enabled state.",
+        [
+            new("id", ExprType.Text, "Light ID."),
+            new("x", ExprType.Number, "Tales world X coordinate (east)."),
+            new("y", ExprType.Number, "Tales world Y coordinate (south)."),
+            new("z", ExprType.Number, "Tales world Z coordinate (up)."),
+            new("color", ExprType.Text, "Hex color (#rgb or #rrggbb)."),
+            new("intensity", ExprType.Number, "Base light intensity."),
+            new("range", ExprType.Number, "Light range in world units."),
+            new("mode", ExprType.Text, "Animation mode (steady, flicker, pulse, strobe)."),
+            new("speed", ExprType.Number, "Animation speed multiplier."),
+            new("min_intensity", ExprType.Number, "Minimum intensity fraction during animation (0..1)."),
+            new("on", ExprType.Boolean, "True when the light is currently active."),
+            new("dynamic", ExprType.Boolean, "True when spawned dynamically at runtime via set_light."),
+        ]);
+
     public static ScriptRecord AreaObjectInfo { get; } = new(
         "AreaObjectInfo",
         "One active static or runtime-spawned object in the current area, with its position, reachability, tags, and persisted state.",
@@ -148,6 +182,22 @@ internal static class RpgScriptReads
             [("filter", ExprType.Text)],
             ScriptField.RecordOf("objects", AreaObjectInfo, "Matching active area objects, sorted by ID.", list: true),
             (context, args) => QueryAreaObjects(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+
+        domain.ScriptQuery(new ScriptQuery(
+            "doors",
+            "Returns authored map doors in the current (or named) area with their open/locked state, key item, and effective voxel leaf/jamb surfaces.",
+            [("area", ExprType.Text)],
+            ScriptField.RecordOf("doors", DoorInfo, "Authored map doors in the area.", list: true),
+            (context, args) => QueryDoors(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+
+        domain.ScriptQuery(new ScriptQuery(
+            "lights",
+            "Returns authored and runtime-spawned point lights in the current (or named) area with position, color, intensity, range, animation mode, and on/off state.",
+            [("area", ExprType.Text)],
+            ScriptField.RecordOf("lights", AreaLightInfo, "Point lights in the area.", list: true),
+            (context, args) => QueryLights(CampaignContext.Of(context), args),
             OptionalCount: 1));
 
         domain.ScriptFunction(new ScriptFunction(
@@ -265,6 +315,115 @@ internal static class RpgScriptReads
                 ("adjacent", ScriptArg.Of(dist <= 1)),
                 ("tags", ScriptArg.List(obj.Tags)),
                 ("state", ScriptArg.Map(obj.State.Select(kv => new KeyValuePair<string, Value>(kv.Key, Value.Of(kv.Value))))),
+            ]);
+        }
+
+        return ScriptArg.Records(records);
+    }
+
+    private static Definition ResolveQueryArea(CampaignContext campaign, IReadOnlyList<Value> args)
+    {
+        if (args.Count >= 1 && !string.IsNullOrWhiteSpace(args[0].Text))
+        {
+            string id = args[0].Text.Trim();
+            return campaign.Rules.Find(DefinitionTypes.Area, id, out _)
+                ?? throw new Kernel.Scripts.ScriptValueException($"area \"{id}\" is not a loaded area.");
+        }
+
+        return campaign.Campaign.Area;
+    }
+
+    private static ScriptArg QueryDoors(CampaignContext campaign, IReadOnlyList<Value> args)
+    {
+        Definition area = ResolveQueryArea(campaign, args);
+        CampaignState state = campaign.Campaign;
+        List<IReadOnlyList<(string Name, ScriptArg Value)>> records = [];
+        if (!area.Json.TryGetProperty("doors", out System.Text.Json.JsonElement doorsEl)
+            || doorsEl.ValueKind != System.Text.Json.JsonValueKind.Array)
+        {
+            return ScriptArg.Records(records);
+        }
+
+        Dictionary<string, DoorSurfaceOverride> overrides = state.Features.DoorSurfaceOverrides;
+        int idx = 0;
+        foreach (System.Text.Json.JsonElement d in doorsEl.EnumerateArray())
+        {
+            string id = d.GetProperty("id").GetString()!;
+            System.Text.Json.JsonElement at = d.GetProperty("at");
+            int x = at[0].GetInt32();
+            int y = at[1].GetInt32();
+            string facingName = d.GetProperty("facing").GetString()!;
+            Facings.TryParse(facingName, out Facing facing);
+            AreaEdge canonical = new AreaEdge(x, y, facing).Canonical;
+            string edgeKey = state.EdgeKey(area, canonical);
+            bool open = state.OpenedDoors.Contains(edgeKey);
+            bool authoredLocked = !d.TryGetProperty("locked", out System.Text.Json.JsonElement lockedEl) || lockedEl.GetBoolean();
+            bool locked = state.Features.LockedDoors.Contains(edgeKey) || (authoredLocked && !state.Features.UnlockedDoors.Contains(edgeKey) && !open);
+            string? keyId = d.TryGetProperty("key", out _)
+                && campaign.Rules.TryReference(area, $"$.doors[{idx}].key") is Definition keyDef
+                    ? keyDef.QualifiedId
+                    : null;
+            string? surface = d.TryGetProperty("surface", out System.Text.Json.JsonElement surfEl) && surfEl.ValueKind == System.Text.Json.JsonValueKind.String
+                ? surfEl.GetString()
+                : null;
+            string? jambSurface = d.TryGetProperty("jamb_surface", out System.Text.Json.JsonElement jambEl) && jambEl.ValueKind == System.Text.Json.JsonValueKind.String
+                ? jambEl.GetString()
+                : null;
+
+            if (overrides.TryGetValue(BoardObjects.KeyOf(area.QualifiedId, id), out DoorSurfaceOverride? ov)
+                || overrides.TryGetValue(edgeKey, out ov))
+            {
+                if (ov.Surface is not null)
+                {
+                    surface = ov.Surface.Length == 0 ? null : ov.Surface;
+                }
+
+                if (ov.JambSurface is not null)
+                {
+                    jambSurface = ov.JambSurface.Length == 0 ? null : ov.JambSurface;
+                }
+            }
+
+            records.Add(
+            [
+                ("id", ScriptArg.Of(id)),
+                ("x", ScriptArg.Of((decimal)x)),
+                ("y", ScriptArg.Of((decimal)y)),
+                ("facing", ScriptArg.Of(facingName)),
+                ("edge_key", ScriptArg.Of(edgeKey)),
+                ("open", ScriptArg.Of(open)),
+                ("locked", ScriptArg.Of(locked)),
+                ("key", keyId is not null ? ScriptArg.Of(keyId) : ScriptArg.Null),
+                ("surface", surface is not null ? ScriptArg.Of(surface) : ScriptArg.Null),
+                ("jamb_surface", jambSurface is not null ? ScriptArg.Of(jambSurface) : ScriptArg.Null),
+            ]);
+            idx++;
+        }
+
+        return ScriptArg.Records(records);
+    }
+
+    private static ScriptArg QueryLights(CampaignContext campaign, IReadOnlyList<Value> args)
+    {
+        Definition area = ResolveQueryArea(campaign, args);
+        List<AreaLightSnapshot> lights = PlaceMeshDomain.InspectLights(campaign.Runner, area);
+        List<IReadOnlyList<(string Name, ScriptArg Value)>> records = [];
+        foreach (AreaLightSnapshot l in lights)
+        {
+            records.Add(
+            [
+                ("id", ScriptArg.Of(l.Id)),
+                ("x", ScriptArg.Of((decimal)l.X)),
+                ("y", ScriptArg.Of((decimal)l.Y)),
+                ("z", ScriptArg.Of((decimal)l.Z)),
+                ("color", ScriptArg.Of(l.Color)),
+                ("intensity", ScriptArg.Of((decimal)l.Intensity)),
+                ("range", ScriptArg.Of((decimal)l.Range)),
+                ("mode", ScriptArg.Of(l.Mode)),
+                ("speed", ScriptArg.Of((decimal)l.Speed)),
+                ("min_intensity", ScriptArg.Of((decimal)l.MinIntensity)),
+                ("on", ScriptArg.Of(l.On)),
+                ("dynamic", ScriptArg.Of(l.Dynamic)),
             ]);
         }
 

@@ -1005,7 +1005,10 @@ public static partial class DefinitionTypes
                     new("text", new TextKind(), false, "Optional narration when the trap springs."),
                     new("disarm_dc", new IntegerKind(), false, "Optional disarm difficulty hint."),
                 ]), false, "Optional initial trap armed on this door."),
+                new("surface", new TextKind(), false, "With renderer \"voxels\": optional surface name in voxels.surfaces rendered on this door leaf instead of voxels.doors (for example keycard-coded, exit, or secret doors)."),
+                new("jamb_surface", new TextKind(), false, "With renderer \"voxels\": optional surface name in voxels.surfaces rendered on this doorway's arch lintel and flanking jamb posts so special/locked doorways telegraph down a corridor."),
             ])), false, "Locked door declarations. Each one names a DD map edge and at least one key, pick, force or event mechanism when locked."),
+            new("lights", new ListKind(Domains.PlaceMeshDomain.LightFieldKind), false, "Optional distance-budgeted stationary point lights in this area (supported in voxel, classic, mesh_kit, continuous, and place_mesh areas, with optional steady/flicker/pulse/strobe animation and runtime TS set_light control)."),
             new("edges", new ListKind(new ObjectKind(
             [
                 new("id", new TextKind(), true, "Unique edge ID within this area, referenced by set_walls and area.edge.<id> / area.edge_open.<id> expressions."),

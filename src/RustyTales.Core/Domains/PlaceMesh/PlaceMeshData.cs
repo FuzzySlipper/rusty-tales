@@ -126,7 +126,7 @@ public sealed record PackedPlaceMeshBinary(
     IReadOnlyList<PlaceBinaryCutawayDef> Cutaways,
     IReadOnlyList<string> Warnings);
 
-/// <summary>Authored stationary point light in an area's <c>place_mesh.lights</c>.</summary>
+/// <summary>Authored stationary point light in an area's <c>lights</c> or <c>place_mesh.lights</c>.</summary>
 public sealed record PlaceLightDef(
     string Id,
     SpatialVec3 PositionTales,
@@ -134,7 +134,10 @@ public sealed record PlaceLightDef(
     float Intensity,
     float Range,
     bool StartsOn,
-    string? WhenPath);
+    string? WhenPath,
+    string Mode = "steady",
+    float Speed = 1.0f,
+    float MinIntensity = 0.35f);
 
 /// <summary>Evaluated active point light ready for <c>SceneLights</c> distance-budget selection (Engine coordinates).</summary>
 public readonly record struct AreaPointLight(
@@ -142,7 +145,25 @@ public readonly record struct AreaPointLight(
     Vector3 Position,
     string Color,
     float Intensity,
-    float Range);
+    float Range,
+    string Mode = "steady",
+    float Speed = 1.0f,
+    float MinIntensity = 0.35f);
+
+/// <summary>Full light state snapshot (including off/dynamic lights) exposed to TypeScript <c>lights()</c>.</summary>
+public sealed record AreaLightSnapshot(
+    string Id,
+    double X,
+    double Y,
+    double Z,
+    string Color,
+    float Intensity,
+    float Range,
+    string Mode,
+    float Speed,
+    float MinIntensity,
+    bool On,
+    bool Dynamic);
 
 /// <summary>Costed area transition attached to a 3D trigger volume or <c>travel</c> event.</summary>
 public sealed record PlaceTravelDef(
@@ -722,10 +743,16 @@ public sealed class CompiledPlaceMesh
         return dict;
     }
 
-    private static List<PlaceLightDef> ReadLights(JsonElement pm)
+    public static List<PlaceLightDef> ReadTopLevelLights(Definition area) =>
+        ReadLightList(area.Json, "$.lights");
+
+    private static List<PlaceLightDef> ReadLights(JsonElement pm) =>
+        ReadLightList(pm, "$.place_mesh.lights");
+
+    private static List<PlaceLightDef> ReadLightList(JsonElement container, string pathPrefix)
     {
         List<PlaceLightDef> list = [];
-        if (!pm.TryGetProperty("lights", out JsonElement lightsEl))
+        if (!container.TryGetProperty("lights", out JsonElement lightsEl) || lightsEl.ValueKind != JsonValueKind.Array)
         {
             return list;
         }
@@ -740,8 +767,17 @@ public sealed class CompiledPlaceMesh
             float intensity = l.TryGetProperty("intensity", out JsonElement inEl) ? (float)inEl.GetDouble() : 2.0f;
             float range = l.TryGetProperty("range", out JsonElement rgEl) ? (float)rgEl.GetDouble() : 10.0f;
             bool startsOn = !l.TryGetProperty("starts_on", out JsonElement onEl) || onEl.GetBoolean();
-            string? whenPath = l.TryGetProperty("when", out _) ? $"$.place_mesh.lights[{i}].when" : null;
-            list.Add(new PlaceLightDef(id, pos, color, intensity, range, startsOn, whenPath));
+            string? whenPath = l.TryGetProperty("when", out _) ? $"{pathPrefix}[{i}].when" : null;
+            string mode = l.TryGetProperty("mode", out JsonElement modeEl) && modeEl.ValueKind == JsonValueKind.String
+                ? modeEl.GetString()!
+                : "steady";
+            float speed = l.TryGetProperty("speed", out JsonElement spEl) && spEl.ValueKind == JsonValueKind.Number
+                ? (float)spEl.GetDouble()
+                : 1.0f;
+            float minIntensity = l.TryGetProperty("min_intensity", out JsonElement minEl) && minEl.ValueKind == JsonValueKind.Number
+                ? (float)minEl.GetDouble()
+                : 0.35f;
+            list.Add(new PlaceLightDef(id, pos, color, intensity, range, startsOn, whenPath, mode, speed, minIntensity));
             i++;
         }
 

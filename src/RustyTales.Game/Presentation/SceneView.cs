@@ -1196,7 +1196,7 @@ internal sealed class SceneView : IDisposable
             _lastPublishedOrthoHeight = 0;
         }
 
-        _lights.Carry(eye);
+        _lights.Carry(eye, _worldSeconds);
         _engine.CameraView.UpdateCameraSample(new CameraSampleRequest(_camera, descriptor, _worldSeconds, _stepSeconds, CameraInterpolation.Pose, (byte)(_cameraCut ? 1 : 0)));
         _cameraCut = false;
     }

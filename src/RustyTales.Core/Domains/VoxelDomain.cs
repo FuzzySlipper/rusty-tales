@@ -166,6 +166,18 @@ public sealed class VoxelDomain : ITalesDomain
             Surface(voxels, field, "$.voxels");
         }
 
+        if (area.Json.TryGetProperty("doors", out JsonElement areaDoors) && areaDoors.ValueKind == JsonValueKind.Array)
+        {
+            int doorIndex = 0;
+            foreach (JsonElement door in areaDoors.EnumerateArray())
+            {
+                string doorPath = $"$.doors[{doorIndex}]";
+                Surface(door, "surface", doorPath);
+                Surface(door, "jamb_surface", doorPath);
+                doorIndex++;
+            }
+        }
+
         int resolution = Integer(voxels, "resolution", 8);
         int ceiling = Integer(voxels, "ceiling", resolution);
         int thickness = Integer(voxels, "wall_thickness", 1);

@@ -32,13 +32,28 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     private string? _key;
     private bool _sky;
     private AreaVoxels? _voxels;
+    private Definition? _surfaceSet;
     private VoxelSurfaceMaterials? _materials;
-    private Material? _doorMaterial;
-    private MeshResource? _doorSlabMesh;
-    private Appearance? _doorSlabAppearance;
+    private readonly Dictionary<string, DoorAppearanceEntry> _doorAppearances = new(StringComparer.Ordinal);
     private SpatialSession? _session;
     private VoxelScenePresentation? _scene;
     private ulong _nextDoorOffset;
+
+    private sealed class DoorAppearanceEntry(Material material, MeshResource mesh, Appearance appearance) : IDisposable
+    {
+        public Material Material { get; } = material;
+
+        public MeshResource Mesh { get; } = mesh;
+
+        public Appearance Appearance { get; } = appearance;
+
+        public void Dispose()
+        {
+            Appearance.Dispose();
+            Mesh.Dispose();
+            Material.Dispose();
+        }
+    }
 
     private sealed class LiveDoor(ulong objectId, Transform transform, bool isOpen, ulong transformSeq)
     {
@@ -118,18 +133,19 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         _pendingTweens.Clear();
         _doors.Clear();
         _nextDoorOffset = 0;
-        _doorSlabAppearance?.Dispose();
-        _doorSlabAppearance = null;
-        _doorSlabMesh?.Dispose();
-        _doorSlabMesh = null;
-        _doorMaterial?.Dispose();
-        _doorMaterial = null;
+        foreach (DoorAppearanceEntry entry in _doorAppearances.Values)
+        {
+            entry.Dispose();
+        }
+
+        _doorAppearances.Clear();
         _scene?.Dispose();
         _scene = null;
         _session?.Dispose();
         _session = null;
         _materials?.Dispose();
         _materials = null;
+        _surfaceSet = null;
         _voxels = null;
         _built = [];
         _slots.Clear();
@@ -148,18 +164,46 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     {
         Definition area = ctx.Area;
         Definition surfaceSet = ctx.Rules.Reference(area, "$.voxels.surfaces");
+        _surfaceSet = surfaceSet;
         AreaMap map = ctx.Runner.Grid.PlayerMap(area);
         _voxels = AreaVoxels.Read(area, surfaceSet.QualifiedId, map.Width, map.Height);
         double voxelMetres = _voxels.CellSize / _voxels.Resolution;
         _materials = VoxelSurfaceMaterials.Create(_engine, _art, ctx.Rules, ctx.Set, surfaceSet, voxelMetres);
-        _doorMaterial = VoxelSurfaceMaterials.CreateDoorMaterial(_engine, _art, ctx.Rules, ctx.Set, surfaceSet, _voxels.DoorSurface);
-        if (_doorMaterial is not null)
-        {
-            _doorSlabMesh = BoxMesh.CreateHingedDoorSlab(_engine.Graphics, _doorMaterial);
-            _doorSlabAppearance = _engine.Graphics.CreateMeshAppearance(_doorSlabMesh);
-        }
+        EnsureDoorAppearance(ctx, _voxels.DoorSurface);
 
         _session = _engine.Spatial.CreateSession(new SpatialSessionConfig(1.0 / _voxels.Resolution, ChunkVoxels, VoxelSurfaceMode.GreedyCubes));
+    }
+
+    private Appearance? EnsureDoorAppearance(GameAreaContext ctx, string surfaceName)
+    {
+        if (_surfaceSet is null)
+        {
+            return null;
+        }
+
+        if (_doorAppearances.TryGetValue(surfaceName, out DoorAppearanceEntry? existing))
+        {
+            return existing.Appearance;
+        }
+
+        if (!_surfaceSet.Json.TryGetProperty("surfaces", out System.Text.Json.JsonElement surfacesEl)
+            || !surfacesEl.TryGetProperty(surfaceName, out _))
+        {
+            return _voxels is not null && !string.Equals(surfaceName, _voxels.DoorSurface, StringComparison.Ordinal)
+                ? EnsureDoorAppearance(ctx, _voxels.DoorSurface)
+                : null;
+        }
+
+        Material? mat = VoxelSurfaceMaterials.CreateDoorMaterial(_engine, _art, ctx.Rules, ctx.Set, _surfaceSet, surfaceName);
+        if (mat is null)
+        {
+            return null;
+        }
+
+        MeshResource mesh = BoxMesh.CreateHingedDoorSlab(_engine.Graphics, mat);
+        Appearance appearance = _engine.Graphics.CreateMeshAppearance(mesh);
+        _doorAppearances[surfaceName] = new DoorAppearanceEntry(mat, mesh, appearance);
+        return appearance;
     }
 
     /// <summary>Builds the area's static voxels as the party now knows it and edits in only those that changed.</summary>
@@ -171,8 +215,12 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         }
 
         StaticVoxelBuildCount++;
+        AreaMap playerMap = ctx.Runner.Grid.PlayerMap(ctx.Area);
+        AreaMap authoredMap = ctx.Runner.Grid.Map(ctx.Area);
+        Dictionary<AreaEdge, string> jambSurfaces = FilterValidJambSurfaces(
+            VoxelArchitecture.DoorJambSurfacesOf(playerMap, authoredMap, ctx.Area, ctx.Runner.State));
         Dictionary<(int X, int Y, int Z), VoxelBlock> built = VoxelArchitecture.Build(
-            _voxels!, ctx.Runner.Grid.PlayerMap(ctx.Area), ctx.Runner.Grid.Map(ctx.Area), _sky);
+            _voxels!, playerMap, authoredMap, _sky, jambSurfaces);
         List<VoxelEdit> edits = [];
         foreach (((int x, int y, int z), VoxelBlock block) in built)
         {
@@ -214,9 +262,29 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         }
     }
 
+    private Dictionary<AreaEdge, string> FilterValidJambSurfaces(Dictionary<AreaEdge, string> raw)
+    {
+        if (raw.Count == 0 || _surfaceSet is null
+            || !_surfaceSet.Json.TryGetProperty("surfaces", out System.Text.Json.JsonElement surfacesEl))
+        {
+            return [];
+        }
+
+        Dictionary<AreaEdge, string> valid = [];
+        foreach ((AreaEdge edge, string name) in raw)
+        {
+            if (surfacesEl.TryGetProperty(name, out _))
+            {
+                valid[edge] = name;
+            }
+        }
+
+        return valid;
+    }
+
     private void ShowDoors(GameAreaContext ctx, SceneFacts facts)
     {
-        if (_voxels is null || _doorSlabAppearance is not Appearance slabAppearance)
+        if (_voxels is null || _surfaceSet is null)
         {
             return;
         }
@@ -307,7 +375,11 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
 
             if (visible)
             {
-                facts.Appearances.Add(new AppearanceFact(live.ObjectId, false, 0, target, slabAppearance, true, RenderLayer.Scene));
+                string surfaceName = spec.Surface ?? _voxels.DoorSurface;
+                if (EnsureDoorAppearance(ctx, surfaceName) is Appearance doorAppearance)
+                {
+                    facts.Appearances.Add(new AppearanceFact(live.ObjectId, false, 0, target, doorAppearance, true, RenderLayer.Scene));
+                }
             }
         }
 

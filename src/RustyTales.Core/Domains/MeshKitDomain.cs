@@ -48,6 +48,9 @@ public sealed class MeshKitDomain : ITalesDomain
         new("intensity", new NumberKind(), false, "Point light intensity (>= 0; defaults to 1.5)."),
         new("range", new NumberKind(), false, "Point light attenuation radius in world cells (> 0; defaults to 3.5)."),
         new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional campaign/area guard expression; the light emits only while true."),
+        new("mode", new EnumKind(PlaceMeshDomain.LightModes), false, "Optional client-side animation mode: \"steady\" (default), \"flicker\", \"pulse\", or \"strobe\"."),
+        new("speed", new NumberKind(), false, "Optional animation speed multiplier (> 0; default 1.0)."),
+        new("min_intensity", new NumberKind(), false, "Optional minimum intensity fraction during animation (0..1; default 0.35)."),
     ]);
 
     public static ObjectKind AreaMeshKitFieldKind { get; } = new(
@@ -295,6 +298,16 @@ public sealed class MeshKitDomain : ITalesDomain
         if (light.TryGetProperty("range", out JsonElement range) && range.GetDouble() <= 0)
         {
             report($"{path}.range", "light range must be above 0.");
+        }
+
+        if (light.TryGetProperty("speed", out JsonElement speed) && speed.GetDouble() <= 0)
+        {
+            report($"{path}.speed", "light speed must be above 0.");
+        }
+
+        if (light.TryGetProperty("min_intensity", out JsonElement minInt) && (minInt.GetDouble() < 0 || minInt.GetDouble() > 1))
+        {
+            report($"{path}.min_intensity", "light min_intensity must be between 0 and 1.");
         }
     }
 

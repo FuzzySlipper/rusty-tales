@@ -457,6 +457,43 @@ public sealed class WorldTransformOverride
     public ulong Sequence { get; set; }
 }
 
+/// <summary>Runtime voxel door surface override (door leaf and/or doorway jamb trim), driven by <c>set_door_surface</c>.</summary>
+public sealed class DoorSurfaceOverride
+{
+    public string? Surface { get; set; }
+
+    public string? JambSurface { get; set; }
+}
+
+/// <summary>
+/// Runtime point-light override or dynamically spawned point light, driven by <c>set_light</c>.
+/// Works in any area kind (voxel, place_mesh, mesh_kit, continuous, classic) and persists across saves.
+/// </summary>
+public sealed class DynamicLightOverride
+{
+    public bool? Enabled { get; set; }
+
+    public bool Dynamic { get; set; }
+
+    public double? PosX { get; set; }
+
+    public double? PosY { get; set; }
+
+    public double? PosZ { get; set; }
+
+    public string? Color { get; set; }
+
+    public float? Intensity { get; set; }
+
+    public float? Range { get; set; }
+
+    public string? Mode { get; set; }
+
+    public float? Speed { get; set; }
+
+    public float? MinIntensity { get; set; }
+}
+
 /// <summary>A board object currently attached/carried by the party at a fixed grid offset from the party's cell.</summary>
 public sealed class AttachedBoardObject
 {
@@ -570,6 +607,12 @@ public sealed class FeatureState
     /// <summary>Monotonic counter for <see cref="WorldTransformOverride.Sequence"/>.</summary>
     public ulong NextTransformSeq { get; set; }
 
+    /// <summary>Runtime voxel door leaf/jamb surface overrides, keyed by "module:area@doorId" or canonical edge key.</summary>
+    public Dictionary<string, DoorSurfaceOverride> DoorSurfaceOverrides { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Runtime area point-light overrides and dynamically spawned lights, keyed by "module:area@lightId".</summary>
+    public Dictionary<string, DynamicLightOverride> LightOverrides { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Runtime-spawned grid board objects, keyed by "module:area@objectId".</summary>
     public Dictionary<string, DynamicWorldObject> DynamicObjects { get; } = new(StringComparer.Ordinal);
 
@@ -681,7 +724,7 @@ public sealed class FeatureState
 public sealed class FeaturesSection : StateSection<FeatureState>
 {
     private static readonly string[] Fields =
-        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "object_states", "object_transforms", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "actor_conditions", "actor_taken_items", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
+        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "door_surfaces", "object_states", "object_transforms", "light_overrides", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "actor_conditions", "actor_taken_items", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
 
     public override string Id => "features";
 
@@ -698,8 +741,10 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         WriteKeys(writer, "unlocked_doors", state.UnlockedDoors);
         WriteEdgeOverrides(writer, state.EdgeOverrides);
         WriteDoorTraps(writer, state.DoorTraps);
+        WriteDoorSurfaces(writer, state.DoorSurfaceOverrides);
         WriteObjectStates(writer, state.ObjectStates);
         WriteObjectTransforms(writer, state.ObjectTransforms);
+        WriteLightOverrides(writer, state.LightOverrides);
         WriteDynamicObjects(writer, state.DynamicObjects);
         WriteAttachedObjects(writer, state.AttachedObjects);
         if (state.NextDynamicObjectSeq > 0)
@@ -813,8 +858,10 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         ReadEdges(json, "unlocked_doors", Edge.Door, state.UnlockedDoors, rules, context);
         ReadEdgeOverrides(json, state.EdgeOverrides, rules, context);
         ReadDoorTraps(json, state.DoorTraps, context);
+        ReadDoorSurfaces(json, state.DoorSurfaceOverrides);
         ReadObjectStates(json, state.ObjectStates, rules, context);
         ReadObjectTransforms(json, state.ObjectTransforms, context);
+        ReadLightOverrides(json, state.LightOverrides);
         ReadDynamicObjects(json, state.DynamicObjects, context);
         ReadAttachedObjects(json, state.AttachedObjects, context);
         if (json.TryGetProperty("next_object_seq", out JsonElement seqEl) && seqEl.ValueKind == JsonValueKind.Number && seqEl.TryGetInt32(out int seq) && seq >= 0)
@@ -1972,6 +2019,197 @@ public sealed class FeaturesSection : StateSection<FeatureState>
             }
 
             transforms[prop.Name] = tr;
+        }
+    }
+
+    private static void WriteDoorSurfaces(Utf8JsonWriter writer, Dictionary<string, DoorSurfaceOverride> overrides)
+    {
+        if (overrides.Count == 0)
+        {
+            return;
+        }
+
+        writer.WriteStartObject("door_surfaces");
+        foreach ((string key, DoorSurfaceOverride entry) in overrides.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            writer.WriteStartObject(key);
+            if (entry.Surface is not null)
+            {
+                writer.WriteString("surface", entry.Surface);
+            }
+
+            if (entry.JambSurface is not null)
+            {
+                writer.WriteString("jamb_surface", entry.JambSurface);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void ReadDoorSurfaces(JsonElement json, Dictionary<string, DoorSurfaceOverride> overrides)
+    {
+        if (!json.TryGetProperty("door_surfaces", out JsonElement element) || element.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        foreach (JsonProperty prop in element.EnumerateObject())
+        {
+            if (prop.Value.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            DoorSurfaceOverride entry = new();
+            if (prop.Value.TryGetProperty("surface", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.String)
+            {
+                entry.Surface = sEl.GetString();
+            }
+
+            if (prop.Value.TryGetProperty("jamb_surface", out JsonElement jEl) && jEl.ValueKind == JsonValueKind.String)
+            {
+                entry.JambSurface = jEl.GetString();
+            }
+
+            if (entry.Surface is not null || entry.JambSurface is not null)
+            {
+                overrides[prop.Name] = entry;
+            }
+        }
+    }
+
+    private static void WriteLightOverrides(Utf8JsonWriter writer, Dictionary<string, DynamicLightOverride> overrides)
+    {
+        if (overrides.Count == 0)
+        {
+            return;
+        }
+
+        writer.WriteStartObject("light_overrides");
+        foreach ((string key, DynamicLightOverride entry) in overrides.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            writer.WriteStartObject(key);
+            if (entry.Enabled is bool enabled)
+            {
+                writer.WriteBoolean("enabled", enabled);
+            }
+
+            if (entry.Dynamic)
+            {
+                writer.WriteBoolean("dynamic", true);
+            }
+
+            if (entry.PosX is double px && entry.PosY is double py && entry.PosZ is double pz)
+            {
+                writer.WriteStartArray("pos");
+                writer.WriteNumberValue(px);
+                writer.WriteNumberValue(py);
+                writer.WriteNumberValue(pz);
+                writer.WriteEndArray();
+            }
+
+            if (entry.Color is not null)
+            {
+                writer.WriteString("color", entry.Color);
+            }
+
+            if (entry.Intensity is float intensity)
+            {
+                writer.WriteNumber("intensity", intensity);
+            }
+
+            if (entry.Range is float range)
+            {
+                writer.WriteNumber("range", range);
+            }
+
+            if (entry.Mode is not null)
+            {
+                writer.WriteString("mode", entry.Mode);
+            }
+
+            if (entry.Speed is float speed)
+            {
+                writer.WriteNumber("speed", speed);
+            }
+
+            if (entry.MinIntensity is float minIntensity)
+            {
+                writer.WriteNumber("min_intensity", minIntensity);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void ReadLightOverrides(JsonElement json, Dictionary<string, DynamicLightOverride> overrides)
+    {
+        if (!json.TryGetProperty("light_overrides", out JsonElement element) || element.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        foreach (JsonProperty prop in element.EnumerateObject())
+        {
+            if (prop.Value.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            DynamicLightOverride entry = new();
+            if (prop.Value.TryGetProperty("enabled", out JsonElement enEl) && enEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                entry.Enabled = enEl.GetBoolean();
+            }
+
+            if (prop.Value.TryGetProperty("dynamic", out JsonElement dynEl) && dynEl.ValueKind == JsonValueKind.True)
+            {
+                entry.Dynamic = true;
+            }
+
+            if (prop.Value.TryGetProperty("pos", out JsonElement posEl) && posEl.ValueKind == JsonValueKind.Array && posEl.GetArrayLength() == 3)
+            {
+                entry.PosX = posEl[0].GetDouble();
+                entry.PosY = posEl[1].GetDouble();
+                entry.PosZ = posEl[2].GetDouble();
+            }
+
+            if (prop.Value.TryGetProperty("color", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.String)
+            {
+                entry.Color = cEl.GetString();
+            }
+
+            if (prop.Value.TryGetProperty("intensity", out JsonElement iEl) && iEl.ValueKind == JsonValueKind.Number)
+            {
+                entry.Intensity = (float)iEl.GetDouble();
+            }
+
+            if (prop.Value.TryGetProperty("range", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.Number)
+            {
+                entry.Range = (float)rEl.GetDouble();
+            }
+
+            if (prop.Value.TryGetProperty("mode", out JsonElement mEl) && mEl.ValueKind == JsonValueKind.String)
+            {
+                entry.Mode = mEl.GetString();
+            }
+
+            if (prop.Value.TryGetProperty("speed", out JsonElement spEl) && spEl.ValueKind == JsonValueKind.Number)
+            {
+                entry.Speed = (float)spEl.GetDouble();
+            }
+
+            if (prop.Value.TryGetProperty("min_intensity", out JsonElement minEl) && minEl.ValueKind == JsonValueKind.Number)
+            {
+                entry.MinIntensity = (float)minEl.GetDouble();
+            }
+
+            overrides[prop.Name] = entry;
         }
     }
 }

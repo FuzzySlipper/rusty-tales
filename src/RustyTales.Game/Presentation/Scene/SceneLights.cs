@@ -53,6 +53,8 @@ public sealed class SceneLights : IDisposable
     private readonly List<(ulong Id, Light Handle)> _stationary = [];
     private IReadOnlyList<AreaPointLight> _areaPointLights = [];
     private IReadOnlyList<AreaPointLight> _selectedPointLights = [];
+    private bool _hasAnimatedStationaryLights;
+    private double _lastAnimationSeconds = double.NaN;
     private string? _fillKey;
     private string? _sunKey;
     private string? _skyKey;
@@ -225,18 +227,101 @@ public sealed class SceneLights : IDisposable
         }
     }
 
+    /// <summary>
+    /// Evaluates the deterministic client-side intensity of a stationary point light at <paramref name="elapsedSeconds"/>.
+    /// Zero impact on Core determinism or headless transcripts (#11896).
+    /// </summary>
+    public static float EvaluateLightIntensity(AreaPointLight light, double elapsedSeconds)
+    {
+        if (light.Intensity <= 0f || !float.IsFinite(light.Intensity))
+        {
+            return 0f;
+        }
+
+        string mode = string.IsNullOrEmpty(light.Mode) ? "steady" : light.Mode;
+        if (string.Equals(mode, "steady", StringComparison.OrdinalIgnoreCase))
+        {
+            return light.Intensity;
+        }
+
+        float minFrac = Math.Clamp(float.IsFinite(light.MinIntensity) ? light.MinIntensity : 0.35f, 0f, 1f);
+        float speed = float.IsFinite(light.Speed) && light.Speed > 0f ? light.Speed : 1.0f;
+        double t = double.IsFinite(elapsedSeconds) ? elapsedSeconds * speed : 0.0;
+        double phaseNorm = LightPhaseOffset(light.Id);
+
+        double factor;
+        if (string.Equals(mode, "pulse", StringComparison.OrdinalIgnoreCase))
+        {
+            // Smooth sine breathing / alarm beacon in [minFrac, 1.0].
+            double wave = 0.5 + (0.5 * Math.Sin(((t + phaseNorm) * Math.PI * 2.0)));
+            factor = minFrac + ((1.0 - minFrac) * wave);
+        }
+        else if (string.Equals(mode, "strobe", StringComparison.OrdinalIgnoreCase))
+        {
+            // Crisp periodic blink: bright for 35% of each cycle, dim to minFrac otherwise.
+            double cycle = (t + phaseNorm) - Math.Floor(t + phaseNorm);
+            factor = cycle < 0.35 ? 1.0 : minFrac;
+        }
+        else if (string.Equals(mode, "flicker", StringComparison.OrdinalIgnoreCase))
+        {
+            // Multi-harmonic deterministic torch / faulty-fluorescent noise in [minFrac, 1.0].
+            double p = phaseNorm * Math.PI * 2.0;
+            double h1 = Math.Sin((t * 11.3) + p);
+            double h2 = Math.Sin((t * 23.7) + (p * 1.7)) * 0.55;
+            double h3 = Math.Sin((t * 47.1) + (p * 2.9)) * 0.25;
+            double raw = 0.5 + (((h1 + h2 + h3) / 1.8) * 0.5);
+            // Occasional brief fluorescent dip when the high-frequency beat dips sharply.
+            double dipGate = Math.Sin((t * 3.1) + (p * 0.6));
+            if (dipGate < -0.82 && h2 < -0.15)
+            {
+                raw *= 0.25;
+            }
+
+            double clamped = Math.Clamp(raw, 0.0, 1.0);
+            factor = minFrac + ((1.0 - minFrac) * clamped);
+        }
+        else
+        {
+            return light.Intensity;
+        }
+
+        return (float)(light.Intensity * Math.Clamp(factor, 0.0, 1.0));
+    }
+
+    private static bool IsAnimatedMode(string? mode) =>
+        !string.IsNullOrEmpty(mode)
+        && !string.Equals(mode, "steady", StringComparison.OrdinalIgnoreCase);
+
+    private static double LightPhaseOffset(string? id)
+    {
+        if (string.IsNullOrEmpty(id))
+        {
+            return 0.0;
+        }
+
+        uint hash = 2166136261u;
+        foreach (char c in id)
+        {
+            hash ^= c;
+            hash *= 16777619u;
+        }
+
+        return (hash & 0xFFFFu) / 65536.0;
+    }
+
     /// <summary>Places the party's light and updates distance-budgeted stationary point lights relative to <paramref name="eye"/>.</summary>
-    public void Carry(Vector3 eye)
+    public void Carry(Vector3 eye, double elapsedSeconds = 0.0)
     {
         Carry(_carriedLit, _overhead ? new Vector3(eye.X, eye.Y + 1.9f, eye.Z) : eye + new Vector3(0, 0.1f, 0));
-        UpdateStationaryLights(eye);
+        UpdateStationaryLights(eye, elapsedSeconds: elapsedSeconds);
     }
 
     /// <summary>
     /// Selects the nearest active stationary point lights within the Engine's fragment point-light budget
-    /// (<see cref="MaxPointLights"/> minus carried light) and updates retained Engine handles only when changed.
+    /// (<see cref="MaxPointLights"/> minus carried light) and updates retained Engine handles only when changed
+    /// (or when animated lights advance in time).
     /// </summary>
-    public void UpdateStationaryLights(Vector3 observerPosition, IReadOnlyList<AreaPointLight>? overrideLights = null)
+    public void UpdateStationaryLights(Vector3 observerPosition, IReadOnlyList<AreaPointLight>? overrideLights = null, double elapsedSeconds = 0.0)
     {
         IReadOnlyList<AreaPointLight> source = overrideLights ?? _areaPointLights;
         if (source.Count == 0)
@@ -258,11 +343,53 @@ public sealed class SceneLights : IDisposable
 
         if (SamePointLights(selected))
         {
+            if (_hasAnimatedStationaryLights && Math.Abs(elapsedSeconds - _lastAnimationSeconds) >= 1e-4)
+            {
+                UpdateAnimatedStationaryLights(elapsedSeconds);
+            }
+
             return;
         }
 
         _selectedPointLights = selected;
-        ApplyStationaryLights(selected);
+        _hasAnimatedStationaryLights = selected.Any(l => IsAnimatedMode(l.Mode));
+        _lastAnimationSeconds = elapsedSeconds;
+        ApplyStationaryLights(selected, elapsedSeconds);
+    }
+
+    private void UpdateAnimatedStationaryLights(double elapsedSeconds)
+    {
+        _lastAnimationSeconds = elapsedSeconds;
+        for (int i = 0; i < _selectedPointLights.Count && i < _stationary.Count; i++)
+        {
+            AreaPointLight point = _selectedPointLights[i];
+            if (!IsAnimatedMode(point.Mode))
+            {
+                continue;
+            }
+
+            if (!AreaMaterials.TryParseHexColor(point.Color, out Vector3 color))
+            {
+                color = Vector3.One;
+            }
+
+            float intensity = EvaluateLightIntensity(point, elapsedSeconds);
+            LightDescriptor descriptor = new(
+                LightKind.Point,
+                color,
+                intensity,
+                true,
+                point.Position,
+                -Vector3.UnitY,
+                true,
+                point.Range,
+                0f,
+                0f,
+                0f,
+                LightShadowIntent.Disabled);
+            (ulong id, Light handle) = _stationary[i];
+            _engine.Graphics.UpdateLight(new LightUpdateRequest(handle, new LightRequest(id, false, 0, descriptor)));
+        }
     }
 
     private bool SamePointLights(IReadOnlyList<AreaPointLight> selected)
@@ -283,7 +410,7 @@ public sealed class SceneLights : IDisposable
         return true;
     }
 
-    private void ApplyStationaryLights(IReadOnlyList<AreaPointLight> selected)
+    private void ApplyStationaryLights(IReadOnlyList<AreaPointLight> selected, double elapsedSeconds = 0.0)
     {
         for (int i = 0; i < selected.Count; i++)
         {
@@ -293,10 +420,11 @@ public sealed class SceneLights : IDisposable
                 color = Vector3.One;
             }
 
+            float intensity = EvaluateLightIntensity(point, elapsedSeconds);
             LightDescriptor descriptor = new(
                 LightKind.Point,
                 color,
-                point.Intensity,
+                intensity,
                 true,
                 point.Position,
                 -Vector3.UnitY,
@@ -336,6 +464,8 @@ public sealed class SceneLights : IDisposable
         }
 
         _selectedPointLights = [];
+        _hasAnimatedStationaryLights = false;
+        _lastAnimationSeconds = double.NaN;
         ApplyStationaryLights([]);
     }
 

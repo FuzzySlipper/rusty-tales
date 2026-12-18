@@ -136,7 +136,13 @@ public static class AreaBuildKey
         string edgeOverridesKey = state.EdgeOverrides.Count > 0
             ? string.Join(',', state.EdgeOverrides.OrderBy(entry => entry.Key, StringComparer.Ordinal).Select(entry => $"{entry.Key}={EdgeNames.Name(entry.Value)}"))
             : "";
-        return $"{AreaIdentity(set, runner, area)}@{string.Join(',', state.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', state.FoundIllusions.Order(StringComparer.Ordinal))}@{edgeOverridesKey}@{string.Join(',', state.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', state.ClosedCells.Order(StringComparer.Ordinal))}";
+        string jambOverridesKey = state.Features.DoorSurfaceOverrides.Count > 0
+            ? string.Join(',', state.Features.DoorSurfaceOverrides
+                .Where(entry => entry.Value.JambSurface is not null)
+                .OrderBy(entry => entry.Key, StringComparer.Ordinal)
+                .Select(entry => $"{entry.Key}={entry.Value.JambSurface}"))
+            : "";
+        return $"{AreaIdentity(set, runner, area)}@{string.Join(',', state.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', state.FoundIllusions.Order(StringComparer.Ordinal))}@{edgeOverridesKey}@{string.Join(',', state.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', state.ClosedCells.Order(StringComparer.Ordinal))}@{jambOverridesKey}";
     }
 }
 

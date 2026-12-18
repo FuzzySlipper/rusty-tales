@@ -1,5 +1,6 @@
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 
 namespace RustyTales.Presentation.Scene;
 
@@ -10,7 +11,7 @@ namespace RustyTales.Presentation.Scene;
 /// </summary>
 public readonly record struct VoxelBlock(string Sides, string? Top = null, string? Bottom = null);
 
-/// <summary>One logical <c>area.map</c> doorway in a voxel area, rendered as a dedicated 3D slab mesh (#11874).</summary>
+/// <summary>One logical <c>area.map</c> doorway in a voxel area, rendered as a dedicated 3D slab mesh (#11874, #11895).</summary>
 public readonly record struct VoxelDoorSpec(
     AreaEdge Edge,
     string EdgeKey,
@@ -22,7 +23,9 @@ public readonly record struct VoxelDoorSpec(
     float Height,
     float Thickness,
     bool RunsAlongX,
-    bool IsOpen);
+    bool IsOpen,
+    string? Surface = null,
+    string? JambSurface = null);
 
 /// <summary>
 /// Builds an area's voxels from its map and its voxel profiles. Voxel
@@ -39,7 +42,12 @@ public static class VoxelArchitecture
     /// as written, so an opened door stands as an arch. Under a sky there is
     /// no ceiling and walls stop at the ceiling height.
     /// </summary>
-    public static Dictionary<(int X, int Y, int Z), VoxelBlock> Build(AreaVoxels voxels, AreaMap map, AreaMap authored, bool sky)
+    public static Dictionary<(int X, int Y, int Z), VoxelBlock> Build(
+        AreaVoxels voxels,
+        AreaMap map,
+        AreaMap authored,
+        bool sky,
+        IReadOnlyDictionary<AreaEdge, string>? doorJambSurfaces = null)
     {
         Dictionary<(int X, int Y, int Z), VoxelBlock> built = [];
         int r = voxels.Resolution;
@@ -54,6 +62,7 @@ public static class VoxelArchitecture
         }
 
         bool[,] posts = Posts(map, authored);
+        Dictionary<(int Px, int Py), string>? jambPosts = BuildJambPosts(doorJambSurfaces);
         for (int cy = 0; cy < map.Height; cy++)
         {
             for (int cx = 0; cx < map.Width; cx++)
@@ -71,9 +80,18 @@ public static class VoxelArchitecture
                         int z = (cy * r) + j;
                         double u = (i + 0.5) / r;
                         double v = (j + 0.5) / r;
-                        if (cell.SolidAt(u, v) || InPost(posts, cx, cy, i, j, r, t))
+                        if (cell.SolidAt(u, v))
                         {
                             Column(built, x, z, -1, wallTop, wall);
+                            continue;
+                        }
+
+                        if (InPost(posts, cx, cy, i, j, r, t, out int px, out int py))
+                        {
+                            VoxelBlock postBlock = jambPosts is not null && jambPosts.TryGetValue((px, py), out string? jambSurf)
+                                ? new VoxelBlock(jambSurf)
+                                : wall;
+                            Column(built, x, z, -1, wallTop, postBlock);
                             continue;
                         }
 
@@ -97,7 +115,11 @@ public static class VoxelArchitecture
                             // A door opening is a static arch (lintel + flanking posts); the door slab itself
                             // is rendered as a separate animated 3D mesh in VoxelAreaRenderer (#11874).
                             int lintel = Math.Min(ground + voxels.DoorHeight, cell.Ceiling);
-                            Column(built, x, z, lintel, wallTop, wall);
+                            VoxelBlock lintelBlock = doorJambSurfaces is not null
+                                && doorJambSurfaces.TryGetValue(new AreaEdge(cx, cy, facing).Canonical, out string? jambSurf)
+                                    ? new VoxelBlock(jambSurf)
+                                    : wall;
+                            Column(built, x, z, lintel, wallTop, lintelBlock);
                         }
                         else if (edge != Edge.Open)
                         {
@@ -109,6 +131,158 @@ public static class VoxelArchitecture
         }
 
         return built;
+    }
+
+    private sealed record AuthoredDoorMeta(string Id, string? Surface, string? JambSurface);
+
+    /// <summary>
+    /// Resolves per-doorway jamb surface overrides (from <c>area.doors[].jamb_surface</c> plus runtime
+    /// <see cref="FeatureState.DoorSurfaceOverrides"/>) for visible doorways in <paramref name="area"/>.
+    /// </summary>
+    public static Dictionary<AreaEdge, string> DoorJambSurfacesOf(AreaMap playerMap, AreaMap authored, Definition area, CampaignState state)
+    {
+        Dictionary<string, AuthoredDoorMeta> metaByEdge = ReadAuthoredDoorMeta(area, state);
+        Dictionary<string, DoorSurfaceOverride> runtimeOverrides = state.Features.DoorSurfaceOverrides;
+        Dictionary<AreaEdge, string> result = [];
+        HashSet<AreaEdge> seen = [];
+
+        void Consider(int cx, int cy, Facing side)
+        {
+            AreaEdge canonical = new AreaEdge(cx, cy, side).Canonical;
+            if (!seen.Add(canonical))
+            {
+                return;
+            }
+
+            Edge written = authored.EdgeOf(cx, cy, side);
+            Edge known = playerMap.EdgeOf(cx, cy, side);
+            string edgeKey = state.EdgeKey(area, canonical);
+            bool isKnownDoor = known == Edge.Door
+                || (written == Edge.Door && known == Edge.Open)
+                || (written == Edge.Secret && state.FoundSecrets.Contains(edgeKey));
+            if (!isKnownDoor)
+            {
+                return;
+            }
+
+            metaByEdge.TryGetValue(edgeKey, out AuthoredDoorMeta? meta);
+            string? jamb = ResolveDoorSurface(runtimeOverrides, area.QualifiedId, meta?.Id, edgeKey, meta?.JambSurface, isJamb: true);
+            if (!string.IsNullOrWhiteSpace(jamb))
+            {
+                result[canonical] = jamb;
+            }
+        }
+
+        for (int cy = 0; cy < playerMap.Height; cy++)
+        {
+            for (int cx = 0; cx < playerMap.Width; cx++)
+            {
+                if (cy == 0) Consider(cx, cy, Facing.North);
+                if (cx == 0) Consider(cx, cy, Facing.West);
+                Consider(cx, cy, Facing.South);
+                Consider(cx, cy, Facing.East);
+            }
+        }
+
+        return result;
+    }
+
+    private static Dictionary<string, AuthoredDoorMeta> ReadAuthoredDoorMeta(Definition area, CampaignState state)
+    {
+        Dictionary<string, AuthoredDoorMeta> metaByEdge = new(StringComparer.Ordinal);
+        if (area.Json.TryGetProperty("doors", out System.Text.Json.JsonElement doorsEl) && doorsEl.ValueKind == System.Text.Json.JsonValueKind.Array)
+        {
+            foreach (System.Text.Json.JsonElement d in doorsEl.EnumerateArray())
+            {
+                if (d.TryGetProperty("id", out System.Text.Json.JsonElement idEl) && idEl.ValueKind == System.Text.Json.JsonValueKind.String
+                    && d.TryGetProperty("at", out System.Text.Json.JsonElement atEl) && atEl.ValueKind == System.Text.Json.JsonValueKind.Array && atEl.GetArrayLength() == 2
+                    && d.TryGetProperty("facing", out System.Text.Json.JsonElement sideEl) && sideEl.ValueKind == System.Text.Json.JsonValueKind.String
+                    && Facings.TryParse(sideEl.GetString()!, out Facing side))
+                {
+                    AreaEdge authoredEdge = new AreaEdge(atEl[0].GetInt32(), atEl[1].GetInt32(), side).Canonical;
+                    string? surface = d.TryGetProperty("surface", out System.Text.Json.JsonElement surfEl) && surfEl.ValueKind == System.Text.Json.JsonValueKind.String
+                        ? surfEl.GetString()
+                        : null;
+                    string? jambSurface = d.TryGetProperty("jamb_surface", out System.Text.Json.JsonElement jambEl) && jambEl.ValueKind == System.Text.Json.JsonValueKind.String
+                        ? jambEl.GetString()
+                        : null;
+                    metaByEdge[state.EdgeKey(area, authoredEdge)] = new AuthoredDoorMeta(idEl.GetString()!, surface, jambSurface);
+                }
+            }
+        }
+
+        return metaByEdge;
+    }
+
+    private static string? ResolveDoorSurface(
+        Dictionary<string, DoorSurfaceOverride> overrides,
+        string areaId,
+        string? doorId,
+        string edgeKey,
+        string? authored,
+        bool isJamb)
+    {
+        if (overrides.Count > 0)
+        {
+            DoorSurfaceOverride? ov = null;
+            if (doorId is not null && overrides.TryGetValue(BoardObjects.KeyOf(areaId, doorId), out DoorSurfaceOverride? byId))
+            {
+                ov = byId;
+            }
+            else if (overrides.TryGetValue(edgeKey, out DoorSurfaceOverride? byEdge))
+            {
+                ov = byEdge;
+            }
+            else if (overrides.TryGetValue(BoardObjects.KeyOf(areaId, edgeKey), out DoorSurfaceOverride? byAreaEdge))
+            {
+                ov = byAreaEdge;
+            }
+
+            if (ov is not null)
+            {
+                string? val = isJamb ? ov.JambSurface : ov.Surface;
+                if (val is not null)
+                {
+                    return val.Length == 0 ? null : val;
+                }
+            }
+        }
+
+        return authored;
+    }
+
+    private static Dictionary<(int Px, int Py), string>? BuildJambPosts(IReadOnlyDictionary<AreaEdge, string>? doorJambSurfaces)
+    {
+        if (doorJambSurfaces is null || doorJambSurfaces.Count == 0)
+        {
+            return null;
+        }
+
+        Dictionary<(int Px, int Py), string> posts = [];
+        foreach ((AreaEdge edge, string surface) in doorJambSurfaces)
+        {
+            switch (edge.Facing)
+            {
+                case Facing.North:
+                    posts[(edge.X, edge.Y)] = surface;
+                    posts[(edge.X + 1, edge.Y)] = surface;
+                    break;
+                case Facing.South:
+                    posts[(edge.X, edge.Y + 1)] = surface;
+                    posts[(edge.X + 1, edge.Y + 1)] = surface;
+                    break;
+                case Facing.West:
+                    posts[(edge.X, edge.Y)] = surface;
+                    posts[(edge.X, edge.Y + 1)] = surface;
+                    break;
+                case Facing.East:
+                    posts[(edge.X + 1, edge.Y)] = surface;
+                    posts[(edge.X + 1, edge.Y + 1)] = surface;
+                    break;
+            }
+        }
+
+        return posts;
     }
 
     /// <summary>
@@ -124,22 +298,9 @@ public static class VoxelArchitecture
         float clearW = Math.Max(0.15f, 1.0f - (2f * wFrac));
         float slabThick = Math.Max(0.06f, wFrac * 0.9f);
 
-        // Optional lookup of authored area.doors[] IDs by canonical edge key.
-        Dictionary<string, string> doorIdsByEdge = new(StringComparer.Ordinal);
-        if (area.Json.TryGetProperty("doors", out System.Text.Json.JsonElement doorsEl) && doorsEl.ValueKind == System.Text.Json.JsonValueKind.Array)
-        {
-            foreach (System.Text.Json.JsonElement d in doorsEl.EnumerateArray())
-            {
-                if (d.TryGetProperty("id", out System.Text.Json.JsonElement idEl) && idEl.ValueKind == System.Text.Json.JsonValueKind.String
-                    && d.TryGetProperty("at", out System.Text.Json.JsonElement atEl) && atEl.ValueKind == System.Text.Json.JsonValueKind.Array && atEl.GetArrayLength() == 2
-                    && d.TryGetProperty("facing", out System.Text.Json.JsonElement sideEl) && sideEl.ValueKind == System.Text.Json.JsonValueKind.String
-                    && Facings.TryParse(sideEl.GetString()!, out Facing side))
-                {
-                    AreaEdge authoredEdge = new AreaEdge(atEl[0].GetInt32(), atEl[1].GetInt32(), side).Canonical;
-                    doorIdsByEdge[state.EdgeKey(area, authoredEdge)] = idEl.GetString()!;
-                }
-            }
-        }
+        // Optional lookup of authored area.doors[] metadata (ID, surface, jamb_surface) by canonical edge key.
+        Dictionary<string, AuthoredDoorMeta> metaByEdge = ReadAuthoredDoorMeta(area, state);
+        Dictionary<string, DoorSurfaceOverride> runtimeOverrides = state.Features.DoorSurfaceOverrides;
 
         void Consider(int cx, int cy, Facing side)
         {
@@ -180,8 +341,11 @@ public static class VoxelArchitecture
                 _ => cy + wFrac,
             };
 
-            doorIdsByEdge.TryGetValue(edgeKey, out string? doorId);
-            doors.Add(new VoxelDoorSpec(canonical, edgeKey, doorId, hingeX, floorH, hingeZ, clearW, doorH, slabThick, runsAlongX, isOpen));
+            metaByEdge.TryGetValue(edgeKey, out AuthoredDoorMeta? meta);
+            string? doorId = meta?.Id;
+            string? surface = ResolveDoorSurface(runtimeOverrides, area.QualifiedId, doorId, edgeKey, meta?.Surface, isJamb: false);
+            string? jambSurface = ResolveDoorSurface(runtimeOverrides, area.QualifiedId, doorId, edgeKey, meta?.JambSurface, isJamb: true);
+            doors.Add(new VoxelDoorSpec(canonical, edgeKey, doorId, hingeX, floorH, hingeZ, clearW, doorH, slabThick, runsAlongX, isOpen, surface, jambSurface));
         }
 
         for (int cy = 0; cy < playerMap.Height; cy++)
@@ -233,10 +397,10 @@ public static class VoxelArchitecture
     }
 
     /// <summary>Whether the voxel at (i, j) of cell (cx, cy) lies in the corner square of a lattice point that a wall or door meets.</summary>
-    private static bool InPost(bool[,] posts, int cx, int cy, int i, int j, int r, int t)
+    private static bool InPost(bool[,] posts, int cx, int cy, int i, int j, int r, int t, out int px, out int py)
     {
-        int px = i < t ? cx : i >= r - t ? cx + 1 : -1;
-        int py = j < t ? cy : j >= r - t ? cy + 1 : -1;
+        px = i < t ? cx : i >= r - t ? cx + 1 : -1;
+        py = j < t ? cy : j >= r - t ? cy + 1 : -1;
         return px >= 0 && py >= 0 && posts[px, py];
     }
 

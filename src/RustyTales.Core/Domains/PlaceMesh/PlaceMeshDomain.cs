@@ -198,7 +198,10 @@ public sealed class PlaceMeshDomain : ITalesDomain
         new("material", new TextKind(), false, "Optional initial material override ID."),
     ]);
 
-    private static readonly ObjectKind LightFieldKind = new(
+    /// <summary>Supported point light animation modes.</summary>
+    public static readonly string[] LightModes = ["steady", "flicker", "pulse", "strobe"];
+
+    public static ObjectKind LightFieldKind { get; } = new(
     [
         new("id", new TextKind(), true, "Unique stationary light ID within this area."),
         new("pos", new ListKind(new NumberKind(), 3), true, "Light world position [x, y, z] in Tales coordinates."),
@@ -207,6 +210,9 @@ public sealed class PlaceMeshDomain : ITalesDomain
         new("range", new NumberKind(), false, "Light range in world units (> 0; default 10.0)."),
         new("starts_on", new BooleanKind(), false, "Whether this light starts enabled (default true)."),
         new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional boolean expression gating when this light is active."),
+        new("mode", new EnumKind(LightModes), false, "Optional client-side animation mode: \"steady\" (default), \"flicker\" (torch/faulty lamp), \"pulse\" (slow sine breathing), or \"strobe\" (periodic blink)."),
+        new("speed", new NumberKind(), false, "Optional animation speed multiplier (> 0; default 1.0)."),
+        new("min_intensity", new NumberKind(), false, "Optional minimum intensity fraction during animation (0..1; default 0.35)."),
     ]);
 
     private static readonly ObjectKind TravelFieldKind = new(
@@ -397,43 +403,131 @@ public sealed class PlaceMeshDomain : ITalesDomain
         domain.Fact("travel", "The party completed a costed area transition.");
     }
 
-    /// <summary>Returns active stationary point lights for <paramref name="area"/> in Engine world coordinates.</summary>
+    /// <summary>
+    /// Returns all active stationary and dynamic runtime point lights for <paramref name="area"/>
+    /// (combining top-level <c>area.lights</c>, <c>area.place_mesh.lights</c>, and <c>set_light</c> overrides)
+    /// in Engine world coordinates.
+    /// </summary>
     public static IReadOnlyList<AreaPointLight> ActiveLights(CampaignRunner runner, Definition area)
     {
-        if (!HasPlaceMesh(area))
+        List<AreaLightSnapshot> all = InspectLights(runner, area);
+        if (all.Count == 0)
         {
             return [];
         }
 
-        CompiledPlaceMesh mesh = runner.Continuous.PlaceMeshOf(area);
-        if (mesh.Lights.Count == 0)
-        {
-            return [];
-        }
-
-        PlaceMeshAreaState? areaState = Find(runner.State.Domains)?.FindArea(area.QualifiedId);
         List<AreaPointLight> active = [];
-        foreach (PlaceLightDef light in mesh.Lights)
+        foreach (AreaLightSnapshot l in all)
         {
-            bool enabled = areaState is not null && areaState.Lights.TryGetValue(light.Id, out bool overrideOn)
-                ? overrideOn
-                : light.StartsOn;
-            if (!enabled)
-            {
-                continue;
-            }
-
-            if (light.WhenPath is not null && !runner.IsTrue(area, light.WhenPath))
+            if (!l.On)
             {
                 continue;
             }
 
             // Tales (X east, Y south, Z up) -> Engine (X, Y=Z, Z=Y)
-            Vector3 enginePos = new((float)light.PositionTales.X, (float)light.PositionTales.Z, (float)light.PositionTales.Y);
-            active.Add(new AreaPointLight(light.Id, enginePos, light.Color, light.Intensity, light.Range));
+            Vector3 enginePos = new((float)l.X, (float)l.Z, (float)l.Y);
+            active.Add(new AreaPointLight(l.Id, enginePos, l.Color, l.Intensity, l.Range, l.Mode, l.Speed, l.MinIntensity));
         }
 
         return active;
+    }
+
+    /// <summary>Returns all authored and runtime lights in <paramref name="area"/> (including lights currently off), for rendering and TS <c>lights()</c>.</summary>
+    public static List<AreaLightSnapshot> InspectLights(CampaignRunner runner, Definition area)
+    {
+        List<PlaceLightDef> authored = CompiledPlaceMesh.ReadTopLevelLights(area);
+        if (HasPlaceMesh(area))
+        {
+            CompiledPlaceMesh mesh = runner.Continuous.PlaceMeshOf(area);
+            if (mesh.Lights.Count > 0)
+            {
+                if (authored.Count == 0)
+                {
+                    authored = [.. mesh.Lights];
+                }
+                else
+                {
+                    HashSet<string> seen = authored.Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
+                    foreach (PlaceLightDef ml in mesh.Lights)
+                    {
+                        if (seen.Add(ml.Id))
+                        {
+                            authored.Add(ml);
+                        }
+                    }
+                }
+            }
+        }
+
+        PlaceMeshAreaState? areaState = Find(runner.State.Domains)?.FindArea(area.QualifiedId);
+        Dictionary<string, DynamicLightOverride> overrides = runner.State.Features.LightOverrides;
+        HashSet<string> authoredIds = new(StringComparer.Ordinal);
+        List<AreaLightSnapshot> result = [];
+
+        foreach (PlaceLightDef light in authored)
+        {
+            authoredIds.Add(light.Id);
+            overrides.TryGetValue(BoardObjects.KeyOf(area.QualifiedId, light.Id), out DynamicLightOverride? ov);
+
+            bool enabled = ov?.Enabled is bool ovOn
+                ? ovOn
+                : (areaState is not null && areaState.Lights.TryGetValue(light.Id, out bool pmOn) ? pmOn : light.StartsOn);
+            if (enabled && light.WhenPath is not null && !runner.IsTrue(area, light.WhenPath))
+            {
+                enabled = false;
+            }
+
+            double x = ov?.PosX ?? light.PositionTales.X;
+            double y = ov?.PosY ?? light.PositionTales.Y;
+            double z = ov?.PosZ ?? light.PositionTales.Z;
+            string color = ov?.Color ?? light.Color;
+            float intensity = ov?.Intensity ?? light.Intensity;
+            float range = ov?.Range ?? light.Range;
+            string mode = ov?.Mode ?? light.Mode;
+            float speed = ov?.Speed ?? light.Speed;
+            float minIntensity = ov?.MinIntensity ?? light.MinIntensity;
+
+            result.Add(new AreaLightSnapshot(light.Id, x, y, z, color, intensity, range, mode, speed, minIntensity, enabled, Dynamic: false));
+        }
+
+        if (overrides.Count > 0)
+        {
+            string prefix = $"{area.QualifiedId}@";
+            foreach ((string key, DynamicLightOverride ov) in overrides.OrderBy(e => e.Key, StringComparer.Ordinal))
+            {
+                if (!ov.Dynamic || !key.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                string id = key[prefix.Length..];
+                if (authoredIds.Contains(id))
+                {
+                    continue;
+                }
+
+                if (ov.PosX is not double px || ov.PosY is not double py || ov.PosZ is not double pz)
+                {
+                    continue;
+                }
+
+                result.Add(new AreaLightSnapshot(
+                    id,
+                    px,
+                    py,
+                    pz,
+                    ov.Color ?? "#ffddaa",
+                    ov.Intensity ?? 2.0f,
+                    ov.Range ?? 10.0f,
+                    ov.Mode ?? "steady",
+                    ov.Speed ?? 1.0f,
+                    ov.MinIntensity ?? 0.35f,
+                    ov.Enabled ?? true,
+                    Dynamic: true));
+            }
+        }
+
+        return result;
     }
 
     /// <summary>Sets or toggles a sliding door's target state, bumping collision/visual revisions.</summary>
@@ -566,7 +660,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
         return true;
     }
 
-    /// <summary>Turns a stationary point light on, off, or toggles it.</summary>
+    /// <summary>Turns a stationary point light (top-level <c>area.lights</c> or <c>place_mesh.lights</c>) on, off, or toggles it.</summary>
     public static bool SetLight(
         CampaignRunner runner,
         Definition area,
@@ -574,13 +668,14 @@ public sealed class PlaceMeshDomain : ITalesDomain
         string action,
         List<PlayFact> facts)
     {
-        if (!HasPlaceMesh(area))
+        PlaceLightDef? def = CompiledPlaceMesh.ReadTopLevelLights(area)
+            .FirstOrDefault(l => string.Equals(l.Id, lightId, StringComparison.Ordinal));
+        if (def is null && HasPlaceMesh(area))
         {
-            return false;
+            CompiledPlaceMesh mesh = runner.Continuous.PlaceMeshOf(area);
+            def = mesh.Lights.FirstOrDefault(l => string.Equals(l.Id, lightId, StringComparison.Ordinal));
         }
 
-        CompiledPlaceMesh mesh = runner.Continuous.PlaceMeshOf(area);
-        PlaceLightDef? def = mesh.Lights.FirstOrDefault(l => string.Equals(l.Id, lightId, StringComparison.Ordinal));
         if (def is null)
         {
             return false;
@@ -595,6 +690,12 @@ public sealed class PlaceMeshDomain : ITalesDomain
             _ => !current,
         };
         areaState.Lights[lightId] = next;
+        string overrideKey = BoardObjects.KeyOf(area.QualifiedId, lightId);
+        if (runner.State.Features.LightOverrides.TryGetValue(overrideKey, out DynamicLightOverride? dynOv))
+        {
+            dynOv.Enabled = next;
+        }
+
         areaState.VisualRevision++;
         facts.Add(new PlaceLightFact(area.QualifiedId, lightId, next));
         return true;
@@ -1132,6 +1233,50 @@ public sealed class PlaceMeshDomain : ITalesDomain
             ? value.GetString()!
             : throw new ScriptValueException($"the operation needs {field}, as text");
 
+    private static void CheckLightsArray(
+        JsonElement lightsEl,
+        string pathPrefix,
+        HashSet<string> lightIds,
+        Action<string, string> problem)
+    {
+        int i = 0;
+        foreach (JsonElement l in lightsEl.EnumerateArray())
+        {
+            string id = l.GetProperty("id").GetString()!;
+            if (!lightIds.Add(id))
+            {
+                problem($"{pathPrefix}[{i}].id", $"Duplicate light ID '{id}'.");
+            }
+
+            if (l.TryGetProperty("intensity", out JsonElement inEl) && inEl.GetDouble() <= 0)
+            {
+                problem($"{pathPrefix}[{i}].intensity", "intensity must be > 0.");
+            }
+
+            if (l.TryGetProperty("range", out JsonElement rgEl) && rgEl.GetDouble() <= 0)
+            {
+                problem($"{pathPrefix}[{i}].range", "range must be > 0.");
+            }
+
+            if (l.TryGetProperty("color", out JsonElement cEl) && !AreaTerrain.TryParseColor(cEl.GetString(), out _, out _, out _))
+            {
+                problem($"{pathPrefix}[{i}].color", $"'{cEl.GetString()}' is not a valid hex color (#rgb or #rrggbb).");
+            }
+
+            if (l.TryGetProperty("speed", out JsonElement spEl) && spEl.GetDouble() <= 0)
+            {
+                problem($"{pathPrefix}[{i}].speed", "speed must be > 0.");
+            }
+
+            if (l.TryGetProperty("min_intensity", out JsonElement minEl) && (minEl.GetDouble() < 0 || minEl.GetDouble() > 1))
+            {
+                problem($"{pathPrefix}[{i}].min_intensity", "min_intensity must be in [0, 1].");
+            }
+
+            i++;
+        }
+    }
+
     private static void CheckAreas(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
     {
         RuleSet? rules = definitions as RuleSet;
@@ -1139,7 +1284,8 @@ public sealed class PlaceMeshDomain : ITalesDomain
         {
             bool explicitRenderer = area.Json.TryGetProperty("renderer", out JsonElement rendererEl) && rendererEl.GetString() == Kind;
             bool hasBlock = area.Json.TryGetProperty("place_mesh", out JsonElement pm);
-            if (!explicitRenderer && !hasBlock)
+            bool hasTopLevelLights = area.Json.TryGetProperty("lights", out JsonElement topLightsEl);
+            if (!explicitRenderer && !hasBlock && !hasTopLevelLights)
             {
                 continue;
             }
@@ -1148,6 +1294,17 @@ public sealed class PlaceMeshDomain : ITalesDomain
             {
                 (string module, string file, string jsonPath) = area.DiagnosticLocation(path);
                 report(new ModuleDiagnostic("area.place_mesh", message, module, file, jsonPath));
+            }
+
+            HashSet<string> lightIds = new(StringComparer.Ordinal);
+            if (hasTopLevelLights)
+            {
+                CheckLightsArray(topLightsEl, "$.lights", lightIds, Problem);
+            }
+
+            if (!explicitRenderer && !hasBlock)
+            {
+                continue;
             }
 
             if (explicitRenderer && !hasBlock)
@@ -1237,35 +1394,9 @@ public sealed class PlaceMeshDomain : ITalesDomain
                 }
             }
 
-            HashSet<string> lightIds = new(StringComparer.Ordinal);
             if (pm.TryGetProperty("lights", out JsonElement lightsEl))
             {
-                int i = 0;
-                foreach (JsonElement l in lightsEl.EnumerateArray())
-                {
-                    string id = l.GetProperty("id").GetString()!;
-                    if (!lightIds.Add(id))
-                    {
-                        Problem($"$.place_mesh.lights[{i}].id", $"Duplicate light ID '{id}'.");
-                    }
-
-                    if (l.TryGetProperty("intensity", out JsonElement inEl) && inEl.GetDouble() <= 0)
-                    {
-                        Problem($"$.place_mesh.lights[{i}].intensity", "intensity must be > 0.");
-                    }
-
-                    if (l.TryGetProperty("range", out JsonElement rgEl) && rgEl.GetDouble() <= 0)
-                    {
-                        Problem($"$.place_mesh.lights[{i}].range", "range must be > 0.");
-                    }
-
-                    if (l.TryGetProperty("color", out JsonElement cEl) && !AreaTerrain.TryParseColor(cEl.GetString(), out _, out _, out _))
-                    {
-                        Problem($"$.place_mesh.lights[{i}].color", $"'{cEl.GetString()}' is not a valid hex color (#rgb or #rrggbb).");
-                    }
-
-                    i++;
-                }
+                CheckLightsArray(lightsEl, "$.place_mesh.lights", lightIds, Problem);
             }
 
             if (pm.TryGetProperty("triggers", out JsonElement triggersEl))

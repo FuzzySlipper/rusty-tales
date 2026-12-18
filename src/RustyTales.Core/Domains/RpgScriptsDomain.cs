@@ -146,6 +146,41 @@ public sealed class RpgScriptsDomain : ITalesDomain
         ],
         """{ "op": "spawn_fx", "fx": "art:fx_pot_shatter", "pos": { "x": 4.5, "y": 6.5, "z": 0.3 }, "duration": 0.8 }""");
 
+    /// <summary><c>{ "op": "set_door_surface", "door": "red_bulkhead", "surface": "door_unlocked", "jamb_surface": "trim_green" }</c>.</summary>
+    public static DefinitionType SetDoorSurfaceOp { get; } = new(
+        "set_door_surface",
+        "Overrides (or resets) a voxel map door's leaf surface and/or doorway jamb trim surface at runtime from TypeScript.",
+        [
+            new("door", new TextKind(), true, "Authored door ID (from area.doors[].id) or canonical edge key."),
+            new("surface", new TextKind(), false, "Surface name in the area's voxels.surfaces for the door leaf, or \"\" to reset to authored."),
+            new("jamb_surface", new TextKind(), false, "Surface name in the area's voxels.surfaces for the doorway lintel and jamb posts, or \"\" to reset to authored."),
+            new("reset", new BooleanKind(), false, "If true, removes all surface overrides for this door."),
+            new("area", new ReferenceKind("area"), false, "Optional target area (defaults to current area)."),
+        ],
+        """{ "op": "set_door_surface", "door": "red_bulkhead", "surface": "door_open_green", "jamb_surface": "trim_green" }""");
+
+    /// <summary><c>{ "op": "set_light", "id": "alarm_1", "on": true, "color": "#ff2222", "mode": "strobe", "speed": 2.5, "min_intensity": 0.1 }</c>.</summary>
+    public static DefinitionType SetLightOp { get; } = new(
+        "set_light",
+        "Updates an authored area/place_mesh point light or spawns/mutates/removes a dynamic runtime point light (works in voxel, classic, mesh_kit, continuous, and place_mesh areas; persists in saves).",
+        [
+            new("id", new TextKind(), true, "Light ID (existing authored light ID to override, or new ID to spawn a dynamic runtime light)."),
+            new("on", new BooleanKind(), false, "Optional explicit enabled flag (true = on, false = off)."),
+            new("action", new EnumKind(["on", "off", "toggle"]), false, "Optional toggle action (\"on\", \"off\", or \"toggle\")."),
+            new("color", new TextKind(), false, "Optional hex color (#rgb or #rrggbb)."),
+            new("intensity", new NumberKind(), false, "Optional light intensity (> 0)."),
+            new("range", new NumberKind(), false, "Optional light range in world units (> 0)."),
+            new("mode", new EnumKind(PlaceMeshDomain.LightModes), false, "Optional animation mode: \"steady\", \"flicker\", \"pulse\", or \"strobe\"."),
+            new("speed", new NumberKind(), false, "Optional animation speed multiplier (> 0)."),
+            new("min_intensity", new NumberKind(), false, "Optional minimum intensity fraction during animation (0..1)."),
+            new("pos", new ListKind(new NumberKind(), 3), false, "Optional [x, y, z] world position in Tales coordinates (moves an existing light or places a new dynamic light)."),
+            new("at", new ListKind(new NumberKind(), 2), false, "Optional [x, y] grid cell shorthand placing the light at [x + 0.5, y + 0.5, height]."),
+            new("height", new NumberKind(), false, "Optional Z height in world units used with \"at\" (default 0.75)."),
+            new("remove", new BooleanKind(), false, "If true, removes a dynamic light or clears runtime overrides on an authored light."),
+            new("area", new ReferenceKind("area"), false, "Optional target area (defaults to current area)."),
+        ],
+        """{ "op": "set_light", "id": "reactor_alarm", "on": true, "color": "#ff2222", "mode": "strobe", "speed": 2.5, "min_intensity": 0.1 }""");
+
     public string Id => "rpg-scripts";
 
     public string Description => "The RPG's hook and event points (authored campaign events, combat behavior guards and ranks), operations definitions, and the script operations that act on the game: set_variable, run_operations, run_event and start_action.";
@@ -193,6 +228,8 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(OperationTypes.DetachObject, ApplyDetachObject));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.SetObjectState, ApplyBoardSetObjectState));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.TweenObject, ApplyTweenObject));
+        domain.ScriptOperation(new ScriptOperation(SetDoorSurfaceOp, ApplySetDoorSurface));
+        domain.ScriptOperation(new ScriptOperation(SetLightOp, ApplySetLight));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.MoveActor, ApplyMoveActor));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.PushParty, ApplyPushParty));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.SetActorState, ApplySetActorState));
@@ -653,6 +690,246 @@ public sealed class RpgScriptsDomain : ITalesDomain
         tr.Easing = easing;
         tr.Sequence = ++features.NextTransformSeq;
         features.ObjectTransforms[key] = tr;
+    }
+
+    private static void ApplySetDoorSurface(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = ResolveScriptArea(campaign, json);
+        string door = Text(json, "door").Trim();
+        if (door.Length == 0)
+        {
+            throw new ScriptValueException("set_door_surface needs a non-empty door ID or edge key.");
+        }
+
+        string key = door.Contains('@', StringComparison.Ordinal) ? door : BoardObjects.KeyOf(area.QualifiedId, door);
+        FeatureState features = campaign.Campaign.Features;
+
+        if (json.TryGetProperty("reset", out JsonElement resetEl) && resetEl.ValueKind == JsonValueKind.True)
+        {
+            features.DoorSurfaceOverrides.Remove(key);
+            return;
+        }
+
+        HashSet<string>? validSurfaces = null;
+        if (area.Json.TryGetProperty("voxels", out _)
+            && campaign.Rules.TryReference(area, "$.voxels.surfaces") is Definition surfaceSet
+            && surfaceSet.Json.TryGetProperty("surfaces", out JsonElement surfacesEl)
+            && surfacesEl.ValueKind == JsonValueKind.Object)
+        {
+            validSurfaces = surfacesEl.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+        }
+
+        void ValidateSurface(string field, string? value)
+        {
+            if (string.IsNullOrEmpty(value) || validSurfaces is null)
+            {
+                return;
+            }
+
+            if (!validSurfaces.Contains(value))
+            {
+                throw new ScriptValueException($"set_door_surface {field} '{value}' is not a surface in {area.QualifiedId}'s voxels.surfaces ({string.Join(", ", validSurfaces.Order(StringComparer.Ordinal))}).");
+            }
+        }
+
+        DoorSurfaceOverride entry = features.DoorSurfaceOverrides.TryGetValue(key, out DoorSurfaceOverride? existing)
+            ? existing
+            : new DoorSurfaceOverride();
+        bool touched = false;
+        if (json.TryGetProperty("surface", out JsonElement surfEl))
+        {
+            if (surfEl.ValueKind == JsonValueKind.Null)
+            {
+                entry.Surface = "";
+                touched = true;
+            }
+            else if (surfEl.ValueKind == JsonValueKind.String)
+            {
+                string val = surfEl.GetString()!;
+                ValidateSurface("surface", val);
+                entry.Surface = val;
+                touched = true;
+            }
+            else
+            {
+                throw new ScriptValueException("set_door_surface surface must be a string or null.");
+            }
+        }
+
+        if (json.TryGetProperty("jamb_surface", out JsonElement jambEl))
+        {
+            if (jambEl.ValueKind == JsonValueKind.Null)
+            {
+                entry.JambSurface = "";
+                touched = true;
+            }
+            else if (jambEl.ValueKind == JsonValueKind.String)
+            {
+                string val = jambEl.GetString()!;
+                ValidateSurface("jamb_surface", val);
+                entry.JambSurface = val;
+                touched = true;
+            }
+            else
+            {
+                throw new ScriptValueException("set_door_surface jamb_surface must be a string or null.");
+            }
+        }
+
+        if (!touched)
+        {
+            throw new ScriptValueException("set_door_surface needs at least one of surface, jamb_surface, or reset.");
+        }
+
+        if (string.IsNullOrEmpty(entry.Surface) && string.IsNullOrEmpty(entry.JambSurface))
+        {
+            features.DoorSurfaceOverrides.Remove(key);
+        }
+        else
+        {
+            features.DoorSurfaceOverrides[key] = entry;
+        }
+    }
+
+    private static void ApplySetLight(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = ResolveScriptArea(campaign, json);
+        string id = Text(json, "id").Trim();
+        if (id.Length == 0)
+        {
+            throw new ScriptValueException("set_light needs a non-empty id.");
+        }
+
+        string key = BoardObjects.KeyOf(area.QualifiedId, id);
+        FeatureState features = campaign.Campaign.Features;
+
+        if (json.TryGetProperty("remove", out JsonElement removeEl) && removeEl.ValueKind == JsonValueKind.True)
+        {
+            features.LightOverrides.Remove(key);
+            PlaceMeshDomain.Find(campaign.Campaign.Domains)?.FindArea(area.QualifiedId)?.Lights.Remove(id);
+            return;
+        }
+
+        List<AreaLightSnapshot> currentLights = PlaceMeshDomain.InspectLights(campaign.Runner, area);
+        AreaLightSnapshot? existingSnap = currentLights.FirstOrDefault(l => string.Equals(l.Id, id, StringComparison.Ordinal));
+        bool isAuthored = existingSnap is not null && !existingSnap.Dynamic;
+
+        DynamicLightOverride ov = features.LightOverrides.TryGetValue(key, out DynamicLightOverride? prev)
+            ? prev
+            : new DynamicLightOverride { Dynamic = !isAuthored };
+
+        if (json.TryGetProperty("on", out JsonElement onEl))
+        {
+            if (onEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                throw new ScriptValueException("set_light on must be a boolean.");
+            }
+
+            ov.Enabled = onEl.GetBoolean();
+        }
+        else if (json.TryGetProperty("action", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.String)
+        {
+            string act = actEl.GetString()!.Trim().ToLowerInvariant();
+            bool cur = ov.Enabled ?? existingSnap?.On ?? true;
+            ov.Enabled = act switch
+            {
+                "on" => true,
+                "off" => false,
+                "toggle" => !cur,
+                _ => throw new ScriptValueException($"set_light action '{act}' must be on, off, or toggle."),
+            };
+        }
+
+        if (json.TryGetProperty("color", out JsonElement colorEl) && colorEl.ValueKind == JsonValueKind.String)
+        {
+            string color = colorEl.GetString()!;
+            if (!AreaTerrain.TryParseColor(color, out _, out _, out _))
+            {
+                throw new ScriptValueException($"set_light color '{color}' must be a valid hex color (#rgb or #rrggbb).");
+            }
+
+            ov.Color = color;
+        }
+
+        if (json.TryGetProperty("intensity", out JsonElement intEl) && intEl.ValueKind == JsonValueKind.Number)
+        {
+            float val = (float)intEl.GetDouble();
+            if (val <= 0f || !float.IsFinite(val))
+            {
+                throw new ScriptValueException("set_light intensity must be > 0.");
+            }
+
+            ov.Intensity = val;
+        }
+
+        if (json.TryGetProperty("range", out JsonElement rangeEl) && rangeEl.ValueKind == JsonValueKind.Number)
+        {
+            float val = (float)rangeEl.GetDouble();
+            if (val <= 0f || !float.IsFinite(val))
+            {
+                throw new ScriptValueException("set_light range must be > 0.");
+            }
+
+            ov.Range = val;
+        }
+
+        if (json.TryGetProperty("mode", out JsonElement modeEl) && modeEl.ValueKind == JsonValueKind.String)
+        {
+            string mode = modeEl.GetString()!.Trim().ToLowerInvariant();
+            if (!PlaceMeshDomain.LightModes.Contains(mode, StringComparer.Ordinal))
+            {
+                throw new ScriptValueException($"set_light mode '{mode}' must be one of: {string.Join(", ", PlaceMeshDomain.LightModes)}.");
+            }
+
+            ov.Mode = mode;
+        }
+
+        if (json.TryGetProperty("speed", out JsonElement speedEl) && speedEl.ValueKind == JsonValueKind.Number)
+        {
+            float val = (float)speedEl.GetDouble();
+            if (val <= 0f || !float.IsFinite(val))
+            {
+                throw new ScriptValueException("set_light speed must be > 0.");
+            }
+
+            ov.Speed = val;
+        }
+
+        if (json.TryGetProperty("min_intensity", out JsonElement minEl) && minEl.ValueKind == JsonValueKind.Number)
+        {
+            float val = (float)minEl.GetDouble();
+            if (val < 0f || val > 1f || !float.IsFinite(val))
+            {
+                throw new ScriptValueException("set_light min_intensity must be between 0 and 1.");
+            }
+
+            ov.MinIntensity = val;
+        }
+
+        if (json.TryGetProperty("pos", out JsonElement posEl) && posEl.ValueKind == JsonValueKind.Array && posEl.GetArrayLength() == 3)
+        {
+            ov.PosX = posEl[0].GetDouble();
+            ov.PosY = posEl[1].GetDouble();
+            ov.PosZ = posEl[2].GetDouble();
+        }
+        else if (json.TryGetProperty("at", out JsonElement atEl) && atEl.ValueKind == JsonValueKind.Array && atEl.GetArrayLength() == 2)
+        {
+            double height = json.TryGetProperty("height", out JsonElement hEl) && hEl.ValueKind == JsonValueKind.Number
+                ? hEl.GetDouble()
+                : 0.75;
+            ov.PosX = atEl[0].GetDouble() + 0.5;
+            ov.PosY = atEl[1].GetDouble() + 0.5;
+            ov.PosZ = height;
+        }
+
+        if (ov.Dynamic && (ov.PosX is null || ov.PosY is null || ov.PosZ is null))
+        {
+            throw new ScriptValueException($"set_light '{id}' is not an authored light in {area.QualifiedId}; provide \"pos\": [x, y, z] or \"at\": [x, y] to spawn a dynamic runtime light.");
+        }
+
+        features.LightOverrides[key] = ov;
     }
 
     private static void ApplyMoveActor(DomainContext context, JsonElement json)
