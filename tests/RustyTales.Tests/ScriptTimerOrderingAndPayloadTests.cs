@@ -612,4 +612,59 @@ public sealed class ScriptTimerOrderingAndPayloadTests
             Assert.Empty(runner.State.Domains.Get(ScriptsSection.Instance).Of("badpay-camp").Timers);
         }
     }
+
+    [Fact]
+    public void Timer_payload_with_proto_key_preserves_own_data_properties_across_save_and_reload()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = CreatePair(
+            scratch,
+            "proto-rules",
+            "proto-camp",
+            rulesScriptsJson: null,
+            campScriptsJson: """{ "files": ["scripts/proto.ts"] }""");
+
+        scratch.Write(Path.Combine("proto-camp", "scripts", "proto.ts"), """
+            command("arm-proto", () => {
+                const payload = JSON.parse('{"__proto__":{"charges":9},"charges":2}') as ScriptJsonValue;
+                after(500, "fuse", { payload, tag: "proto_test" });
+            });
+
+            timer("fuse", (_state, payload) => {
+                const obj = payload as Record<string, unknown>;
+                const ownKeys = Object.keys(obj);
+                const protoVal = obj["__proto__"] as { charges?: number } | undefined;
+                const ownProto = ownKeys.indexOf("__proto__") >= 0;
+                say(`charges=${obj["charges"]}:protoCharges=${protoVal?.charges}:ownProto=${ownProto}:keys=${ownKeys.join(",")}`);
+            });
+            """);
+
+        (int valCode, string valOut) = RunCli(scratch, "module", "validate", campDir);
+        Assert.True(valCode == TalesCli.Ok, valOut);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: BuiltIn);
+        Assert.Empty(set.Diagnostics);
+        CampaignRunner runner = StartCampaign(set, "proto-rules", "proto-camp");
+
+        runner.Execute("arm-proto", DeterministicRandom.Shared);
+
+        // Save mid-timer and reload to prove both direct JSON normalization and save/reload preserve own keys.
+        string savedJson = SaveFile.ToJson(runner.State, set);
+        Assert.Contains("\"__proto__\"", savedJson, StringComparison.Ordinal);
+        Assert.Contains("\"charges\": 2", savedJson, StringComparison.Ordinal);
+
+        List<ModuleDiagnostic> problems = [];
+        List<ModuleDiagnostic> warnings = [];
+        CampaignState? reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "proto.save.json", set, problems, warnings);
+        Assert.Empty(problems);
+        Assert.Empty(warnings);
+        Assert.NotNull(reloaded);
+
+        List<PlayFact> fireFacts = [];
+        TimedContext ctx = new(reloaded!.Domains, set.Rules!, BuiltIn, fireFacts, set.Rules!.Scripts, nowMs: 1000);
+        set.Rules!.Scripts.RunTimers(ctx, 1000);
+
+        string line = Assert.Single(fireFacts.OfType<ScriptSaidFact>()).Text;
+        Assert.Equal("charges=2:protoCharges=9:ownProto=true:keys=__proto__,charges", line);
+    }
 }

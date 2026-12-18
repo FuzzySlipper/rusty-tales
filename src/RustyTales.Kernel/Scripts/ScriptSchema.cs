@@ -8,6 +8,7 @@ using Jint.Native;
 using Jint.Native.Array;
 using Jint.Native.Object;
 using Jint.Runtime;
+using Jint.Runtime.Descriptors;
 using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Kernel.Scripts;
@@ -1276,7 +1277,9 @@ public static class ScriptSchema
         JsObject result = new(engine);
         foreach (JsonProperty property in obj.EnumerateObject())
         {
-            result.Set(property.Name, ToScript(engine, property.Value));
+            // Define own data properties rather than invoking [[Set]] so keys like "__proto__"
+            // remain ordinary own data properties instead of mutating the object's prototype.
+            result.DefineOwnProperty(property.Name, new PropertyDescriptor(ToScript(engine, property.Value), writable: true, enumerable: true, configurable: true));
         }
 
         Freeze(engine, result);
