@@ -737,3 +737,86 @@ test('#11789 compact media grid renders cell picture, meter, tone, combat micro-
 
   panels.dispose();
 });
+
+test('#11926 view:<name> and view:<module>:<name> panels bind live projection.views rows and actions', () => {
+  const sent = [];
+  const panels = createModulePanels((command) => sent.push(command), { isOpen: () => false, refresh: () => {} });
+
+  const campPanel = {
+    id: 'delver-campaign:camp_panel',
+    module: 'delver-campaign',
+    title: '{title}',
+    source: 'view:camp_shop',
+    placement: 'overlay',
+    when: 'open',
+    body: [
+      { kind: 'text', text: 'Purse: {gold}g · {discount_label}' },
+      {
+        kind: 'list',
+        items: 'offers',
+        label: '[{slot}] {label}',
+        detail: '{price_text}',
+        badges: [{ text: 'SOLD', tone: 'plain', when: 'sold' }],
+        actions: [{ label: 'Buy ({price}g)', command: 'camp-buy {slot}', enabled: 'can_buy' }],
+      },
+    ],
+  };
+
+  const crossPanel = {
+    id: 'delver-campaign:rep_hud',
+    module: 'delver-campaign',
+    title: 'Standing',
+    source: 'view:delver-rules:standing',
+    placement: 'hud',
+    body: [{ kind: 'text', text: 'Reputation {reputation} (-{percent}%)' }],
+  };
+
+  const makeView = (price, percent, sold) => ({
+    screen: 'play',
+    seed: 42,
+    campaignName: 'Delver',
+    panels: [campPanel, crossPanel],
+    scripts: { 'delver-campaign': { run_id: 1 } },
+    views: {
+      'delver-campaign:camp_shop': {
+        open: true,
+        title: "Delver's Camp — Run #1",
+        gold: 50,
+        discount_label: percent > 0 ? `Standing -${percent}%` : 'Standard',
+        offers: [
+          { slot: 1, label: 'Short Sword', price, price_text: sold ? 'SOLD' : `${price}g`, sold, can_buy: !sold },
+        ],
+      },
+      'delver-rules:standing': { reputation: percent / 5, percent },
+    },
+  });
+
+  // Initial render before ruleset discount change.
+  const v0 = makeView(25, 0, false);
+  const [title0, body0] = panels.content(v0, campPanel);
+  assert.equal(title0.children[0].textContent, "Delver's Camp — Run #1");
+  const buy0 = body0.querySelectorAll('button').find((b) => b.textContent === 'Buy (25g)');
+  assert.ok(buy0);
+  assert.equal(buy0.disabled, false);
+
+  // Immediately after ruleset-only discount update: Buy button updates to 20g and cross-module view updates too.
+  const v1 = makeView(20, 20, false);
+  const [, body1] = panels.content(v1, campPanel);
+  const buy1 = body1.querySelectorAll('button').find((b) => b.textContent === 'Buy (20g)');
+  assert.ok(buy1);
+  buy1.click();
+  assert.deepEqual(sent.at(-1), { action: 'play', command: 'camp-buy 1' });
+
+  const [, crossBody] = panels.content(v1, crossPanel);
+  assert.equal(crossBody.children[0].textContent, 'Reputation 4 (-20%)');
+
+  // After purchase: SOLD badge appears and Buy button disables.
+  const v2 = makeView(20, 20, true);
+  const [, body2] = panels.content(v2, campPanel);
+  const buy2 = body2.querySelectorAll('button').find((b) => b.textContent === 'Buy (20g)');
+  assert.ok(buy2);
+  assert.equal(buy2.disabled, true);
+  assert.ok(body2.querySelectorAll('span').some((s) => s.textContent === 'SOLD'));
+
+  panels.dispose();
+});

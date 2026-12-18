@@ -80,6 +80,9 @@ A script registers handlers at its top level, and does everything else inside th
                                                 tokenised line (verb first), returning a string refuses it; `{ hidden: true }` hides internal/test verbs.
   exportQuery(name, (args, state) => result)    implements a pure, synchronous, read-only query declared in scripts.exports.queries.
   exportAction(name, (args, state) => msg?)     implements a queued cross-module action declared in scripts.exports.actions; returning a string refuses it.
+  project(name, { reads }?, (state, reads) => v) registers a pure, read-only projected view bound by panels via "source": "view:<name>" and inspected headlessly via `view <name>`.
+                                                Declared `reads` may name registered domain slices only (never Game-only SessionProjection fields or "panels"/"views").
+                                                Views that read only own state + declared reads + def() are cached by input snapshot; views calling exported query() skip stale caching (~0.15-0.23 ms per #11932 benchmark) so ruleset-only state changes reflect immediately. Repeated opens spend zero game time and zero dice.
 
 Inside a handler:
   state.<field> reads this module's deep-frozen state; set(field, value), after(ms, timer, { payload?, tag? }?), cancel_timer(tag), say(text),
@@ -289,6 +292,7 @@ Projection slices (read via slice(key)):
   slice("formation") => unknown
   slice("world_camera") => WorldCameraSlice: { preset: string; projection: string; yaw: number; pitch: number; ortho_size: number | null; zoom: number; distance: number; clamp_bounds: boolean; input_mapping: string; follow: string; safe_area_bottom: number | null; active_room: { x: number; y: number; width: number; height: number } | null; pan: [number, number]; target: [number, number, number] | null; selected_cell: [number, number] | null }
   slice("scripts") => unknown
+  slice("views") => unknown
   slice("panels") => unknown
   slice("party") => PartySlice: { index: number; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; spells: string[]; equipment: { id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[] }[]; pack: { id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[] }[] }[]
   slice("pack") => PackSlice: { shared: boolean; spaces: number; items: { id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[] }[]; by_member: Record<string, { id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[] }[]> }

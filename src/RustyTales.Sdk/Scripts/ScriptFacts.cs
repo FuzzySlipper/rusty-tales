@@ -1,3 +1,4 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Scripts;
@@ -97,6 +98,22 @@ public sealed record ScriptRefusedFact(string Module, string Call, string Reason
     public override string Kind => "script_refused";
 
     public override string Describe() => $"{Module}'s {Call} was refused: {Reason}";
+}
+
+/// <summary>Raw projected JSON returned by a module's pure <c>project()</c> view when inspected via <c>view &lt;name&gt;</c>.</summary>
+public sealed record ScriptViewFact(string Module, string View, JsonElement Data) : PlayFact
+{
+    private static readonly JsonSerializerOptions PrettyJson = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    public override string Kind => "script_view";
+
+    public override string Describe() => $"{Module}:{View}\n{JsonSerializer.Serialize(Data, PrettyJson)}";
+
+    public override (string Key, object Value)? Details => ("script_view", new { module = Module, view = View, data = Data });
 }
 
 /// <summary>

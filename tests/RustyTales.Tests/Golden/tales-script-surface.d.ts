@@ -788,7 +788,7 @@ type Operation = { op: "advance_time"; minutes?: number; hours?: number; days?: 
 type ReadPath = `vars.${string}` | `area_vars.${string}` | "campaign.area" | "campaign.steps" | "campaign.turns" | "campaign.days" | "campaign.now_ms" | "campaign.paused" | "campaign.clock_mode" | "campaign.x" | "campaign.y" | "campaign.facing" | "campaign.transport";
 
 /** Live read-only projection slice keys registered by domains, readable via slice(key). */
-type SliceKey = "vault" | "roaming_parties" | "world_interaction" | "automap" | "board" | "calendar" | "systemic" | "dialogue" | "travel_service" | "skills" | "hotbar" | "tactics" | "formation" | "world_camera" | "scripts" | "panels" | "party" | "pack" | "balances";
+type SliceKey = "vault" | "roaming_parties" | "world_interaction" | "automap" | "board" | "calendar" | "systemic" | "dialogue" | "travel_service" | "skills" | "hotbar" | "tactics" | "formation" | "world_camera" | "scripts" | "views" | "panels" | "party" | "pack" | "balances";
 type RoamingPartiesSlice = { id: string; name: string; area: string; x: number; y: number; route_index: number; wait_remaining: number; state: string; faction: string | null; hostile: boolean; passable: boolean; members: string[]; items: string[]; currency: string | null; currency_amount: number }[];
 type BoardSlice = { area: string; width: number; height: number; turns: number; steps: number; party: { x: number; y: number; facing: string }; objects: Array<{ id: string; kind: string; name: string; x: number; y: number; width: number; height: number; blocking: boolean; movable: boolean; dynamic: boolean; attached: boolean; dx: number | null; dy: number | null; sprite: string | null; tags: string[]; state: Record<string, string> }>; attached: Array<{ id: string; kind: string; name: string; x: number; y: number; width: number; height: number; blocking: boolean; movable: boolean; dynamic: boolean; attached: boolean; dx: number | null; dy: number | null; sprite: string | null; tags: string[]; state: Record<string, string> }>; groups: Array<{ key: string; count: number; ids: string[]; cells: Array<[number, number]>; tags: string[] }>; actors: Array<{ id: string; name: string; x: number; y: number; state: string; movement: string; sprite: string; acts_every_turns: number; turns_until_act: number; passable: boolean }> };
 type SystemicSlice = { area: string; tiles: Array<{ x: number; y: number; conditions: Array<{ id: string; slot: string | null; values: Record<string, number> }> }>; objects: Array<{ id: string; x: number; y: number; lit: boolean | null; transformed_to: string | null; conditions: Array<{ id: string; slot: string | null; values: Record<string, number> }> }>; party: Array<{ member: number; name: string; conditions: Array<{ id: string; slot: string | null; values: Record<string, number> }> }> };
@@ -798,6 +798,28 @@ type WorldCameraSlice = { preset: string; projection: string; yaw: number; pitch
 type PartySlice = { index: number; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; spells: string[]; equipment: { id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[] }[]; pack: { id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[] }[] }[];
 type PackSlice = { shared: boolean; spaces: number; items: { id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[] }[]; by_member: Record<string, { id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[] }[]> };
 type BalancesSlice = { totals: Record<string, number>; by_member: Record<string, Record<string, number>> };
+
+/** Registered domain projection slices declarable in project(name, { reads: [...] }, ...). Excludes panels, views, and Game-only projection fields. */
+interface ViewSlices {
+    "vault": unknown;
+    "roaming_parties": RoamingPartiesSlice;
+    "world_interaction": unknown;
+    "automap": unknown;
+    "board": BoardSlice;
+    "calendar": unknown;
+    "systemic": SystemicSlice;
+    "dialogue": DialogueSlice;
+    "travel_service": unknown;
+    "skills": unknown;
+    "hotbar": HotbarSlice;
+    "tactics": unknown;
+    "formation": unknown;
+    "world_camera": WorldCameraSlice;
+    "scripts": unknown;
+    "party": PartySlice;
+    "pack": PackSlice;
+    "balances": BalancesSlice;
+}
 
 /** Answers a hook point, before any C# hook and the domain's own rule; returning undefined passes the question on to them. One module answers a hook. A query (marked so) may only read: no set, after, say, op, action, emitEvent or roll. */
 declare function hook<K extends keyof Hooks>(name: K, handler: Hooks[K]): void;
@@ -827,6 +849,9 @@ type TimerOptions<T> = { readonly payload?: ValidScriptJson<T>; readonly tag?: s
 declare function timer(name: string, handler: (state: State, payload?: ScriptJsonValue) => void): void;
 /** A command line the game takes from the player, a panel, the console or `tales play`: the handler gets its words (the verb first) and the state; returning a text refuses it with that reason. Pass { hidden: true } for internal/test verbs. */
 declare function command(verb: string, handler: (words: readonly string[], state: State) => string | void, options?: { hidden?: boolean; usage?: string; description?: string }): void;
+/** Registers a pure, read-only view for panels ("source": "view:<name>") and headless `view <name>` inspection. Declared `reads` may name registered domain slices only; opening/refreshing spends zero game time and zero dice. */
+declare function project<K extends keyof ViewSlices, R>(name: string, options: { readonly reads: readonly K[] }, handler: ((state: State, reads: { readonly [P in K]: ViewSlices[P] }) => R) & ((state: State, reads: { readonly [P in K]: ViewSlices[P] }) => ValidScriptJson<R>)): void;
+declare function project<R>(name: string, handler: ((state: State) => R) & ((state: State) => ValidScriptJson<R>)): void;
 /** Registers the pure, read-only handler for a query declared in this module's scripts.exports.queries. */
 declare function exportQuery<K extends keyof OwnExportedQueries>(name: K, handler: (args: OwnExportedQueries[K]["params"], state: State) => OwnExportedQueries[K]["returns"]): void;
 /** Registers the queued handler for an action declared in this module's scripts.exports.actions; returning a string refuses it. */

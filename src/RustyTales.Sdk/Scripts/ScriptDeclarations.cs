@@ -164,6 +164,16 @@ public static class ScriptDeclarations
         }
 
         text.AppendLine();
+        text.AppendLine("/** Registered domain projection slices declarable in project(name, { reads: [...] }, ...). Excludes panels, views, and Game-only projection fields. */");
+        text.AppendLine("interface ViewSlices {");
+        foreach (ProjectionSlice slice in registry.Slices.Where(s => s.Key is not ("panels" or "views")))
+        {
+            string sliceType = string.IsNullOrWhiteSpace(slice.ScriptType) ? "unknown" : SliceTypeName(slice.Key);
+            text.Append("    ").Append(Quote(slice.Key)).Append(": ").Append(sliceType).AppendLine(";");
+        }
+
+        text.AppendLine("}");
+        text.AppendLine();
         text.AppendLine("/** Answers a hook point, before any C# hook and the domain's own rule; returning undefined passes the question on to them. One module answers a hook. A query (marked so) may only read: no set, after, say, op, action, emitEvent or roll. */");
         text.AppendLine("declare function hook<K extends keyof Hooks>(name: K, handler: Hooks[K]): void;");
         text.AppendLine("/** Handles a domain event, a typed exported module event (\"<module>:<event>\"), or a legacy signal (\"signal:<name>\"). */");
@@ -192,6 +202,9 @@ public static class ScriptDeclarations
         text.AppendLine("declare function timer(name: string, handler: (state: State, payload?: ScriptJsonValue) => void): void;");
         text.AppendLine("/** A command line the game takes from the player, a panel, the console or `tales play`: the handler gets its words (the verb first) and the state; returning a text refuses it with that reason. Pass { hidden: true } for internal/test verbs. */");
         text.AppendLine("declare function command(verb: string, handler: (words: readonly string[], state: State) => string | void, options?: { hidden?: boolean; usage?: string; description?: string }): void;");
+        text.AppendLine("/** Registers a pure, read-only view for panels (\"source\": \"view:<name>\") and headless `view <name>` inspection. Declared `reads` may name registered domain slices only; opening/refreshing spends zero game time and zero dice. */");
+        text.AppendLine("declare function project<K extends keyof ViewSlices, R>(name: string, options: { readonly reads: readonly K[] }, handler: ((state: State, reads: { readonly [P in K]: ViewSlices[P] }) => R) & ((state: State, reads: { readonly [P in K]: ViewSlices[P] }) => ValidScriptJson<R>)): void;");
+        text.AppendLine("declare function project<R>(name: string, handler: ((state: State) => R) & ((state: State) => ValidScriptJson<R>)): void;");
         AppendExportFunctions(text, module, context);
         text.AppendLine("/** Sets a state field when the handler returns. */");
         text.AppendLine("declare function set<K extends keyof State>(field: K, value: State[K]): void;");

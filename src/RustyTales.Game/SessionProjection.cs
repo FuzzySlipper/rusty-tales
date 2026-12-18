@@ -2360,6 +2360,11 @@ internal static partial class SessionProjection
             CollectScriptIconPictures(rules, scriptsNode, iconMap, imageUrl);
         }
 
+        if (hasDynamicIcon && projection["views"] is JsonNode viewsNode)
+        {
+            CollectScriptIconPictures(rules, viewsNode, iconMap, imageUrl);
+        }
+
         if (projection["hotbar"] is JsonNode hotbarNode)
         {
             CollectScriptIconPictures(rules, hotbarNode, iconMap, imageUrl);

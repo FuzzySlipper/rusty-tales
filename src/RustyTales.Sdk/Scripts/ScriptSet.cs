@@ -1,11 +1,13 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Jint;
 using Jint.Native;
 using Jint.Native.Array;
 using Jint.Native.Object;
 using Jint.Runtime;
+using Jint.Runtime.Descriptors;
 using Jint.Runtime.Interop;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
@@ -39,6 +41,8 @@ public sealed class ScriptSet
 
     private readonly DomainRegistry _registry;
 
+    private readonly Dictionary<(string Module, string View), CachedView> _viewCache = [];
+
     private int _signalDepth;
 
     private int _queryDepth;
@@ -47,11 +51,37 @@ public sealed class ScriptSet
 
     private bool _runningTimers;
 
+    private int _viewDepth;
+
     private ScriptSet(List<ModuleScriptsLoaded> modules, DomainRegistry registry)
     {
         _modules = modules;
         _byId = modules.ToDictionary(module => module.Id, module => module, StringComparer.Ordinal);
         _registry = registry;
+    }
+
+    /// <summary>Total fresh Jint evaluations performed by <c>project()</c> views on this <see cref="ScriptSet"/>.</summary>
+    public int ViewEvaluationCount { get; private set; }
+
+    private sealed record CachedView(string InputKey, JsonElement? Value, bool BypassCache);
+
+    /// <summary>Whether <paramref name="moduleId"/> registered a pure <c>project()</c> view named <paramref name="viewName"/>.</summary>
+    public bool HasView(string moduleId, string viewName) =>
+        _byId.TryGetValue(moduleId, out ModuleScriptsLoaded? module) && module.Views.ContainsKey(viewName);
+
+    /// <summary>Every registered <c>project()</c> view across loaded modules, in module load order then registration order.</summary>
+    public IReadOnlyList<(string Module, string View)> AllViews()
+    {
+        List<(string Module, string View)> result = [];
+        foreach (ModuleScriptsLoaded module in _modules)
+        {
+            foreach (string view in module.ViewOrder)
+            {
+                result.Add((module.Id, view));
+            }
+        }
+
+        return result;
     }
 
     /// <summary>The modules with scripts, in load order.</summary>
@@ -290,6 +320,50 @@ public sealed class ScriptSet
             }
 
             module.Timers.UnionWith(handlers.Timers.Keys);
+
+            HashSet<string> readableSlices = registry.Slices
+                .Select(slice => slice.Key)
+                .Where(key => key is not ("panels" or "views"))
+                .ToHashSet(StringComparer.Ordinal);
+            foreach ((string viewName, IReadOnlyList<string> reads) in handlers.ViewReads)
+            {
+                if (!ModuleScripts.IsFieldName(viewName))
+                {
+                    problems.Add(new ModuleDiagnostic(
+                        "script.view-name",
+                        $"project(\"{viewName}\", ...) needs a view name of lowercase letters, digits and underscores, starting with a letter, such as \"camp_shop\".",
+                        manifest.Id,
+                        manifest.Source.Location));
+                    continue;
+                }
+
+                bool readsValid = true;
+                List<string> dedupedReads = [];
+                HashSet<string> seenReads = new(StringComparer.Ordinal);
+                foreach (string sliceKey in reads)
+                {
+                    if (!readableSlices.Contains(sliceKey))
+                    {
+                        problems.Add(new ModuleDiagnostic(
+                            "script.view-read",
+                            $"project(\"{viewName}\", {{ reads: [\"{sliceKey}\"] }}) names '{sliceKey}', which is not a registered readable domain projection slice (Game-only projection fields and \"panels\"/\"views\" cannot be declared in reads). Registered slices: {Names(readableSlices.Order(StringComparer.Ordinal))}.",
+                            manifest.Id,
+                            manifest.Source.Location));
+                        readsValid = false;
+                    }
+                    else if (seenReads.Add(sliceKey))
+                    {
+                        dedupedReads.Add(sliceKey);
+                    }
+                }
+
+                if (readsValid)
+                {
+                    module.Views[viewName] = dedupedReads;
+                    module.ViewOrder.Add(viewName);
+                }
+            }
+
             foreach (string verb in handlers.Commands.Keys)
             {
                 string? taken = !IsVerb(verb) ? null
@@ -532,6 +606,120 @@ public sealed class ScriptSet
     }
 
     /// <summary>
+    /// Evaluates every loaded module's registered <c>project()</c> views into a <see cref="JsonObject"/>
+    /// keyed by <c>"&lt;module&gt;:&lt;view&gt;"</c>, or null when no loaded module registers any view.
+    /// </summary>
+    public JsonNode? ProjectAllViews(DomainContext context)
+    {
+        bool anyView = false;
+        JsonObject views = [];
+        foreach (ModuleScriptsLoaded module in _modules)
+        {
+            foreach (string viewName in module.ViewOrder)
+            {
+                anyView = true;
+                JsonElement? data = ProjectView(context, module, viewName);
+                views[$"{module.Id}:{viewName}"] = data is JsonElement ok ? ScriptSchema.ToJsonNode(ok) : null;
+            }
+        }
+
+        return anyView ? views : null;
+    }
+
+    /// <summary>
+    /// Evaluates a single module's pure, read-only <c>project()</c> view.
+    /// <para>
+    /// Caching &amp; invalidation contract (informed by the #11932 Day-1 Delver Jint benchmark:
+    /// 0.15 ms p50 for 1,080-line <c>delver-campaign</c>, 0.23 ms p50 for 840-line <c>delver-rules</c>):
+    /// a view that reads only its own <c>state</c>, declared domain <c>reads</c> slices, and
+    /// immutable <c>def()</c>/<c>defs()</c> is cached by <c>(ownState, declaredReads)</c>.
+    /// Whenever a view invokes a cross-module exported <c>query()</c>, <c>read()</c>, or domain
+    /// query, caching is skipped so a ruleset-only state mutation (e.g. reputation discount change
+    /// while campaign state, <c>balances</c>, and <c>party</c> are unchanged) is never served stale.
+    /// </para>
+    /// </summary>
+    public JsonElement? ProjectView(DomainContext context, string moduleId, string viewName)
+    {
+        return _byId.TryGetValue(moduleId, out ModuleScriptsLoaded? module) && module.Views.ContainsKey(viewName)
+            ? ProjectView(context, module, viewName)
+            : null;
+    }
+
+    private JsonElement? ProjectView(DomainContext context, ModuleScriptsLoaded module, string viewName)
+    {
+        if (_viewDepth > 0)
+        {
+            context.Emit(new ScriptFailedFact(module.Id, $"project {viewName}", $"re-entrant project(\"{viewName}\") view evaluation is not allowed"));
+            return null;
+        }
+
+        IReadOnlyList<string> declaredReads = module.Views[viewName];
+        StringBuilder keyBuilder = new();
+        foreach (ScriptStateField field in module.Declared.State)
+        {
+            keyBuilder.Append(field.Name).Append('=').Append(Field(context, module, field.Name).GetRawText()).Append('\0');
+        }
+
+        List<(string Key, JsonNode? Node)> snapshots = [];
+        foreach (string sliceKey in declaredReads)
+        {
+            ProjectionSlice slice = _registry.Slices.First(candidate => candidate.Key == sliceKey);
+            JsonNode? projected = slice.Project(context);
+            snapshots.Add((sliceKey, projected));
+            keyBuilder.Append(sliceKey).Append('=').Append(projected?.ToJsonString() ?? "null").Append('\0');
+        }
+
+        string inputKey = keyBuilder.ToString();
+        (string, string) cacheKey = (module.Id, viewName);
+        if (_viewCache.TryGetValue(cacheKey, out CachedView? cached)
+            && !cached.BypassCache
+            && string.Equals(cached.InputKey, inputKey, StringComparison.Ordinal))
+        {
+            return cached.Value;
+        }
+
+        ViewEvaluationCount++;
+        bool bypassCache = false;
+        _viewDepth++;
+        try
+        {
+            List<(Action Apply, bool Mutates)> noEffects = [];
+            List<(string EventKey, JsonElement Payload)> noEvents = [];
+            Engine engine = ScriptProgram.Open();
+            Handlers handlers = Handlers.Install(engine);
+            InstallCall(engine, context, module, noEffects, noEvents, onExternalRead: () => bypassCache = true);
+            InstallReadOnlyRefusals(engine, $"project(\"{viewName}\") view is read-only");
+            InstallRefusing(engine, ["slice"], _ => $"slice() can't run inside project(\"{viewName}\"): declare needed domain slices in project(\"{viewName}\", {{ reads: [...] }}, (state, reads) => ...) instead");
+            module.Program.Run(engine);
+
+            JsObject readsObj = new(engine);
+            foreach ((string sliceKey, JsonNode? node) in snapshots)
+            {
+                readsObj.DefineOwnProperty(sliceKey, new PropertyDescriptor(JsonNodeToScript(engine, node), writable: true, enumerable: true, configurable: true));
+            }
+
+            readsObj.PreventExtensions();
+            Freeze(engine, readsObj);
+
+            JsValue rawResult = engine.Call(handlers.Views[viewName], JsValue.Undefined, [State(engine, context, module), readsObj]);
+            JsonElement? result = rawResult.IsUndefined() || rawResult.IsNull()
+                ? null
+                : ScriptSchema.FromScriptUntyped(rawResult, $"project(\"{viewName}\") result");
+            _viewCache[cacheKey] = new CachedView(inputKey, result, bypassCache);
+            return result;
+        }
+        catch (Exception error) when (ScriptProgram.Describe(error) is string reason)
+        {
+            context.Emit(new ScriptFailedFact(module.Id, $"project {viewName}", reason));
+            return null;
+        }
+        finally
+        {
+            _viewDepth--;
+        }
+    }
+
+    /// <summary>
     /// Fires all timers due by <paramref name="untilMs"/> in global chronological order across
     /// all loaded modules, breaking same-<see cref="ScriptTimer.AtMs"/> ties deterministically by
     /// <c>(module load order, in-module insertion order)</c>. Live presence is re-checked before
@@ -684,7 +872,8 @@ public sealed class ScriptSet
         DomainContext context,
         ModuleScriptsLoaded module,
         List<(Action Apply, bool Mutates)> effects,
-        List<(string EventKey, JsonElement Payload)> postCommitEvents)
+        List<(string EventKey, JsonElement Payload)> postCommitEvents,
+        Action? onExternalRead = null)
     {
         ModuleScriptState state = context.State.Get(ScriptsSection.Instance).Of(module.Id);
         Function(engine, "set", 2, args =>
@@ -903,6 +1092,7 @@ public sealed class ScriptSet
         });
         Function(engine, "query", 1, args =>
         {
+            onExternalRead?.Invoke();
             string qualified = Text(args, 0, "query's name");
             (ModuleScriptsLoaded targetModule, string queryName) = ResolveExportTarget(module, qualified, "query");
             ScriptExportQuery? decl = targetModule.Declared.ExportsOrEmpty.Queries.FirstOrDefault(q => q.Name == queryName);
@@ -932,6 +1122,11 @@ public sealed class ScriptSet
         Function(engine, "def", 2, args =>
         {
             string type = Text(args, 0, "def's type");
+            if (string.Equals(type, "area", StringComparison.Ordinal))
+            {
+                onExternalRead?.Invoke();
+            }
+
             string id = Text(args, 1, "def's id");
             int colon = id.IndexOf(':', StringComparison.Ordinal);
             if (colon <= 0 || colon == id.Length - 1)
@@ -951,6 +1146,11 @@ public sealed class ScriptSet
         Function(engine, "defs", 1, args =>
         {
             string type = Text(args, 0, "defs's type");
+            if (string.Equals(type, "area", StringComparison.Ordinal))
+            {
+                onExternalRead?.Invoke();
+            }
+
             JsValue[] items = context.Definitions.OfType(type)
                 .Where(definition => module.VisibleModules.Contains(definition.Module))
                 .Select(definition => DefinitionToScript(engine, definition))
@@ -971,6 +1171,7 @@ public sealed class ScriptSet
         });
         Function(engine, "read", 1, args =>
         {
+            onExternalRead?.Invoke();
             string path = Text(args, 0, "read's path");
             int dot = path.IndexOf('.', StringComparison.Ordinal);
             ScriptRoot? root = dot > 0 ? _registry.ScriptRoots.FirstOrDefault(candidate => candidate.Name == path[..dot]) : null;
@@ -982,6 +1183,11 @@ public sealed class ScriptSet
         Function(engine, "slice", 1, args =>
         {
             string key = Text(args, 0, "slice's key");
+            if (_viewDepth > 0 && string.Equals(key, "views", StringComparison.Ordinal))
+            {
+                throw new ScriptValueException("slice(\"views\") cannot run inside a project() view or a query called by one");
+            }
+
             ProjectionSlice? registered = _registry.Slices.FirstOrDefault(candidate => candidate.Key == key);
             if (registered is null)
             {
@@ -1009,6 +1215,7 @@ public sealed class ScriptSet
             int requiredCount = Math.Max(0, query.Parameters.Count - query.OptionalCount);
             Function(engine, query.Name, requiredCount, args =>
             {
+                onExternalRead?.Invoke();
                 List<Value> values = [];
                 for (int index = 0; index < query.Parameters.Count; index++)
                 {
@@ -1064,11 +1271,11 @@ public sealed class ScriptSet
         JsObject obj = new(engine);
         foreach (JsonProperty property in definition.Json.EnumerateObject())
         {
-            obj.Set(property.Name, ScriptSchema.ToScript(engine, property.Value));
+            obj.DefineOwnProperty(property.Name, new PropertyDescriptor(ScriptSchema.ToScript(engine, property.Value), writable: true, enumerable: true, configurable: true));
         }
 
-        obj.Set("module", new JsString(definition.Module));
-        obj.Set("qualified_id", new JsString(definition.QualifiedId));
+        obj.DefineOwnProperty("module", new PropertyDescriptor(new JsString(definition.Module), writable: true, enumerable: true, configurable: true));
+        obj.DefineOwnProperty("qualified_id", new PropertyDescriptor(new JsString(definition.QualifiedId), writable: true, enumerable: true, configurable: true));
         Freeze(engine, obj);
         return obj;
     }
@@ -1302,7 +1509,7 @@ public sealed class ScriptSet
             JsObject jsObj = new(engine);
             foreach (KeyValuePair<string, System.Text.Json.Nodes.JsonNode?> entry in obj)
             {
-                jsObj.Set(entry.Key, JsonNodeToScript(engine, entry.Value));
+                jsObj.DefineOwnProperty(entry.Key, new PropertyDescriptor(JsonNodeToScript(engine, entry.Value), writable: true, enumerable: true, configurable: true));
             }
 
             Freeze(engine, jsObj);
@@ -1375,6 +1582,10 @@ public sealed class ScriptSet
 
         public Dictionary<string, JsValue> ExportedActions { get; } = new(StringComparer.Ordinal);
 
+        public Dictionary<string, JsValue> Views { get; } = new(StringComparer.Ordinal);
+
+        public List<(string Name, IReadOnlyList<string> Reads)> ViewReads { get; } = [];
+
         public HashSet<string> HiddenCommands { get; } = new(StringComparer.Ordinal);
 
         public Dictionary<string, ScriptCommandInfo> CommandHelp { get; } = new(StringComparer.Ordinal);
@@ -1387,6 +1598,82 @@ public sealed class ScriptSet
             Register(engine, "timer", handlers.Timers);
             Register(engine, "exportQuery", handlers.ExportedQueries);
             Register(engine, "exportAction", handlers.ExportedActions);
+            Function(engine, "project", 2, args =>
+            {
+                string key = Text(args, 0, "project's name");
+                JsValue second = Arg(args, 1);
+                JsValue third = Arg(args, 2);
+                List<string> reads = [];
+                JsValue handler;
+                if (second.IsObject() && second.AsObject() is Jint.Native.Function.Function && third.IsUndefined())
+                {
+                    handler = second;
+                }
+                else if (second.IsObject() && !second.IsArray() && !second.IsCallable())
+                {
+                    ObjectInstance optObj = second.AsObject();
+                    foreach (JsValue propKey in optObj.GetOwnPropertyKeys(Types.String))
+                    {
+                        if (!optObj.GetOwnProperty(propKey).Enumerable)
+                        {
+                            continue;
+                        }
+
+                        string propName = propKey.AsString();
+                        JsValue propVal = optObj.Get(propName);
+                        if (propVal.IsUndefined())
+                        {
+                            continue;
+                        }
+
+                        if (propName != "reads")
+                        {
+                            throw new ScriptValueException($"project(\"{key}\", options, handler) has unknown option '{propName}'; allowed option: reads");
+                        }
+
+                        if (!propVal.IsArray())
+                        {
+                            throw new ScriptValueException($"project(\"{key}\", {{ reads }}, handler) expects \"reads\" to be an array of registered domain slice keys");
+                        }
+
+                        ArrayInstance arr = propVal.AsArray();
+                        uint len = (uint)arr.Get("length").AsNumber();
+                        for (uint i = 0; i < len; i++)
+                        {
+                            JsValue item = arr.Get(i.ToString(CultureInfo.InvariantCulture));
+                            if (!item.IsString() || string.IsNullOrWhiteSpace(item.AsString()))
+                            {
+                                throw new ScriptValueException($"project(\"{key}\", {{ reads }}, handler) reads[{i}] must be a non-empty slice key string");
+                            }
+
+                            string sliceName = item.AsString();
+                            if (!reads.Contains(sliceName, StringComparer.Ordinal))
+                            {
+                                reads.Add(sliceName);
+                            }
+                        }
+                    }
+
+                    handler = third;
+                }
+                else
+                {
+                    throw new ScriptValueException($"project(\"{key}\", ...) expects (name, handler) or (name, {{ reads: [...] }}, handler)");
+                }
+
+                if (!handler.IsObject() || handler.AsObject() is not Jint.Native.Function.Function)
+                {
+                    throw new ScriptValueException($"project(\"{key}\", ...) needs a function as its handler");
+                }
+
+                if (!handlers.Views.TryAdd(key, handler))
+                {
+                    throw new ScriptValueException($"project(\"{key}\", ...) is registered twice");
+                }
+
+                handlers.ViewReads.Add((key, reads));
+                return JsValue.Undefined;
+            });
             Function(engine, "command", 2, args =>
             {
                 string key = Text(args, 0, "command's name");
@@ -1479,6 +1766,12 @@ public sealed class ModuleScriptsLoaded(string id, ScriptProgram program, Module
 
     /// <summary>Local names of queued actions exported via <c>exportAction(name, ...)</c>.</summary>
     public HashSet<string> ExportedActions { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Pure <c>project()</c> views registered by this module, mapped to their declared domain slice reads.</summary>
+    public Dictionary<string, IReadOnlyList<string>> Views { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>View names in registration order.</summary>
+    public List<string> ViewOrder { get; } = [];
 
     public HashSet<string> Timers { get; } = new(StringComparer.Ordinal);
 

@@ -68,9 +68,34 @@ public sealed class PanelsDomain : ITalesDomain
                     diagnostics.Add(Problem(panel, "panel.source", "$.source", $"source \"{Panels.ScriptsSource}\" reads the module's own script state, but {panel.Module} has no scripts (\"scripts\" in module.json)."));
                 }
             }
-            else if (!sources.Contains(source) || source == "panels")
+            else if (source.StartsWith(Panels.ViewSourcePrefix, StringComparison.Ordinal))
             {
-                diagnostics.Add(Problem(panel, "panel.source", "$.source", $"No registered domain projects '{source}'. A panel reads one of {string.Join(", ", sources.Where(key => key != "panels").Order())}, or \"{Panels.ScriptsSource}\" (`tales schema domains` lists each domain's)."));
+                string viewRef = source[Panels.ViewSourcePrefix.Length..];
+                int colon = viewRef.IndexOf(':', StringComparison.Ordinal);
+                string targetMod = colon > 0 ? viewRef[..colon] : panel.Module;
+                string viewName = colon > 0 ? viewRef[(colon + 1)..] : viewRef;
+                LoadedModule? panelOwner = rules.Modules.FirstOrDefault(m => m.Manifest.Id == panel.Module);
+                bool visible = targetMod == panel.Module || (panelOwner is not null && panelOwner.Requires.Any(r => r.Id == targetMod));
+                if (string.IsNullOrWhiteSpace(viewName) || (colon == 0))
+                {
+                    diagnostics.Add(Problem(panel, "panel.source", "$.source", $"source \"{source}\" must name a script project() view as \"view:<name>\" or \"view:<module>:<name>\"."));
+                }
+                else if (!visible)
+                {
+                    diagnostics.Add(Problem(panel, "panel.source", "$.source", $"source \"{source}\" refers to module '{targetMod}', which '{panel.Module}' does not directly require."));
+                }
+                else if (!rules.Scripts.HasView(targetMod, viewName))
+                {
+                    ModuleScriptsLoaded? loadedTarget = rules.Scripts.FindModule(targetMod);
+                    string known = loadedTarget is null || loadedTarget.ViewOrder.Count == 0
+                        ? "none"
+                        : string.Join(", ", loadedTarget.ViewOrder);
+                    diagnostics.Add(Problem(panel, "panel.source", "$.source", $"Module '{targetMod}' has no project(\"{viewName}\", ...) view. Views in '{targetMod}': {known}."));
+                }
+            }
+            else if (!sources.Contains(source) || source is "panels" or "views")
+            {
+                diagnostics.Add(Problem(panel, "panel.source", "$.source", $"No registered domain projects '{source}'. A panel reads one of {string.Join(", ", sources.Where(key => key is not ("panels" or "views")).Order())}, \"{Panels.ScriptsSource}\", or \"{Panels.ViewSourcePrefix}<name>\" (`tales schema domains` and `tales schema scripts`)."));
             }
 
             foreach ((string path, string command) in Panels.Commands(panel.Json))

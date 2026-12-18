@@ -26,8 +26,16 @@ public sealed class ScriptsDomain : ITalesDomain
         domain.Fact("script_refused", "The game refused an operation or exported action a module's script asked for (an actor busy or down, an unknown event); the rest of what it did stands.");
         domain.Fact("script_action", "A module's script queued an exported cross-module action with action(\"module:name\", args); the action's own facts follow.");
         domain.Fact("script_timer_cancelled", "A module's script cancelled pending timer(s) matching a tag via cancel_timer(tag).");
+        domain.Fact("script_view", "Raw projected JSON returned by a module's pure project() view when inspected via `view <name>`.");
         domain.ProjectionSlice(new ProjectionSlice("scripts", Project));
+        domain.ProjectionSlice(new ProjectionSlice("views", ProjectViews));
         domain.ClockStep(new ClockStep(ClockPhase.Events, "scripts.timers", (context, tick) => context.Scripts?.RunTimers(context, tick.EndMs)));
+    }
+
+    /// <summary>Evaluates every module's registered <c>project()</c> views, keyed by <c>module:view</c>, for panels (<c>"source": "view:&lt;name&gt;"</c>).</summary>
+    private static JsonNode? ProjectViews(DomainContext context)
+    {
+        return context.Scripts?.ProjectAllViews(context);
     }
 
     /// <summary>Each module's script state, by module, for the panels that read it (source "scripts").</summary>

@@ -311,6 +311,13 @@ public sealed partial class CampaignRunner
             return clockFacts;
         }
 
+        // Pure read-only TS project() view inspection (`view` / `view <name>` / `view <mod>:<name>`):
+        // spends zero game time, zero dice draws, and leaves command count untouched.
+        if (TryRunScriptViewCommand(command) is List<PlayFact> viewFacts)
+        {
+            return viewFacts;
+        }
+
         // A live combat owns its own keyed cursor. Legacy text commands are
         // only inspection/refusal while it waits, so they must not move the
         // campaign command scope used after combat completes.
@@ -1008,6 +1015,76 @@ public sealed partial class CampaignRunner
         }
 
         Lighting.RecordExploredCells();
+        return facts;
+    }
+
+    private List<PlayFact>? TryRunScriptViewCommand(string command)
+    {
+        string[] words = SplitWords(command);
+        if (words.Length == 0 || !string.Equals(words[0], "view", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        if (words.Length > 2)
+        {
+            return null;
+        }
+
+        IReadOnlyList<(string Module, string View)> allViews = _rules.Scripts?.AllViews() ?? [];
+        if (words.Length == 1)
+        {
+            if (allViews.Count == 0)
+            {
+                return [new TextFact("No script project() views are registered.")];
+            }
+
+            return [new TextFact($"Views: {string.Join(", ", allViews.Select(entry => $"{entry.Module}:{entry.View}"))}. Run `view <name>` to inspect raw projected JSON.")];
+        }
+
+        string rawArg = words[1];
+        // Never shadow `view <member>` when the argument matches a party member.
+        if (TryResolveMemberToken(_state.Party, rawArg, out _))
+        {
+            return null;
+        }
+
+        bool explicitPrefix = rawArg.StartsWith(Panels.ViewSourcePrefix, StringComparison.Ordinal);
+        string lookup = explicitPrefix ? rawArg[Panels.ViewSourcePrefix.Length..] : rawArg;
+        int colon = lookup.IndexOf(':', StringComparison.Ordinal);
+        List<(string Module, string View)> matches = colon > 0
+            ? allViews.Where(entry => string.Equals(entry.Module, lookup[..colon], StringComparison.Ordinal)
+                && string.Equals(entry.View, lookup[(colon + 1)..], StringComparison.Ordinal)).ToList()
+            : allViews.Where(entry => string.Equals(entry.View, lookup, StringComparison.Ordinal)).ToList();
+
+        if (matches.Count == 0)
+        {
+            if (!explicitPrefix)
+            {
+                // Preserve non-view verbs/aliases such as `view mirror` in adventure areas.
+                return null;
+            }
+
+            string available = allViews.Count == 0
+                ? "(none)"
+                : string.Join(", ", allViews.Select(entry => $"{entry.Module}:{entry.View}"));
+            return [new RefusedFact($"No script project() view named '{lookup}'. Views: {available}.")];
+        }
+
+        if (matches.Count > 1)
+        {
+            return [new RefusedFact($"View name '{lookup}' is ambiguous across modules ({string.Join(", ", matches.Select(m => $"{m.Module}:{m.View}"))}). Qualify it as module:view.")];
+        }
+
+        (string modId, string viewName) = matches[0];
+        List<PlayFact> facts = [];
+        CampaignContext readOnlyContext = new(this, null, facts);
+        JsonElement? projected = _rules.Scripts!.ProjectView(readOnlyContext, modId, viewName);
+        if (!facts.Any(fact => fact is ScriptFailedFact))
+        {
+            facts.Add(new ScriptViewFact(modId, viewName, projected ?? Kernel.Scripts.ScriptSchema.NullElement));
+        }
+
         return facts;
     }
 

@@ -86,6 +86,14 @@ export function createModulePanels(send, ui, dragDrop = null) {
   };
 
   const sourceOf = (view, panel) => {
+    if (typeof panel.source === 'string' && panel.source.startsWith('view:')) {
+      const ref = panel.source.slice(5);
+      const key = ref.includes(':') ? ref : `${panel.module}:${ref}`;
+      const projected = view?.views?.[key];
+      return projected && typeof projected === 'object' && !Array.isArray(projected) && view?.scripts
+        ? { ...projected, $scripts: view.scripts }
+        : projected;
+    }
     const source = view?.[panel.source];
     if (panel.source === 'scripts') {
       const own = source?.[panel.module];

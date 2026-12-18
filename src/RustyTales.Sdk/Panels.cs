@@ -18,6 +18,9 @@ public static partial class Panels
     /// <summary>The <c>source</c> that reads the declaring module's own script state.</summary>
     public const string ScriptsSource = "scripts";
 
+    /// <summary>The <c>source</c> prefix (<c>"view:&lt;name&gt;"</c> or <c>"view:&lt;module&gt;:&lt;name&gt;"</c>) that reads a module script's pure <c>project()</c> view.</summary>
+    public const string ViewSourcePrefix = "view:";
+
     public const string BindingHelp =
         "Text in braces is read from the projection: {field} or {field.sub} from the row or cell being drawn, else from the panel's source; {$.field} from the source itself; {$scripts.<module>.<field>} from any loaded module's script state; {name.field} from what a list or grid's pick, a choice or an input named name holds. A value missing or empty draws as nothing, and an action whose command needs one is unavailable.";
 
@@ -175,7 +178,7 @@ public static partial class Panels
         "A panel the Game draws over the view from one part of the session projection: text, bars, pictures, lists, a board of cells, buttons, choices and inputs, each button a command line. Panels hold no game state: what they show is the projection, and what they do is a command, so the console and `tales play` reach everything a panel does. A panel shows while its source has a value and its when holds; with a key, the player also opens and closes it. Run `tales schema panel-controls` for the controls.",
         [
             new("title", new TextKind(), true, "The panel's title. " + Braces),
-            new("source", new TextKind(), true, $"The projection key it reads: a domain's slice (`tales schema domains` lists them), or \"{ScriptsSource}\" for the declaring module's script state."),
+            new("source", new TextKind(), true, $"The projection key it reads: a domain's slice (`tales schema domains` lists them), \"{ScriptsSource}\" for the declaring module's script state, or \"{ViewSourcePrefix}<name>\" (or \"{ViewSourcePrefix}<module>:<name>\") for a module script's pure project() view."),
             When,
             new("key", new TextKind(), false, "A key that opens and closes it (a letter, or a name such as F3, optionally Shift+). Without one it shows whenever its source and when hold, as a shop does."),
             new("placement", new EnumKind(["overlay", "hud", "fullscreen"]), false, "Where the panel draws: \"overlay\" (default, a dialog over the view), \"hud\" (non-blocking, docked beside play without pausing), or \"fullscreen\" (full-viewport screen covering all HUD chrome, ideal for module-owned character creation, title/briefing flows, or endings)."),

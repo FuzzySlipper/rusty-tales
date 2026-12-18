@@ -1,0 +1,146 @@
+seed 42
+  The party is in Delver Camp at [0, 0], facing east.
+> camp-open
+  Camp shop opened.
+> view camp_shop
+  proof-camp:camp_shop
+{
+  "discount_label": "Quartermaster Standing: Standard",
+  "discount_percent": 0,
+  "gold": 50,
+  "last_event": "",
+  "offers": [
+    {
+      "base_price": 25,
+      "can_buy": true,
+      "key": "short_sword",
+      "label": "Short Sword",
+      "price": 25,
+      "price_text": "25g",
+      "slot": 1,
+      "sold": false
+    },
+    {
+      "base_price": 20,
+      "can_buy": true,
+      "key": "iron_helm",
+      "label": "Iron Helm",
+      "price": 20,
+      "price_text": "20g",
+      "slot": 2,
+      "sold": false
+    },
+    {
+      "base_price": 5,
+      "can_buy": true,
+      "key": "trail_bread",
+      "label": "Trail Bread",
+      "price": 5,
+      "price_text": "5g",
+      "slot": 3,
+      "sold": false
+    }
+  ],
+  "open": true,
+  "pack_items": 0,
+  "party_size": 1,
+  "reputation": 0,
+  "title": "Delver's Camp Shop (50g)"
+}
+> set-rep 4
+  Ruleset reputation set to 4.
+> view camp_shop
+  proof-camp:camp_shop
+{
+  "discount_label": "Quartermaster Standing: -20%",
+  "discount_percent": 20,
+  "gold": 50,
+  "last_event": "",
+  "offers": [
+    {
+      "base_price": 25,
+      "can_buy": true,
+      "key": "short_sword",
+      "label": "Short Sword",
+      "price": 20,
+      "price_text": "20g",
+      "slot": 1,
+      "sold": false
+    },
+    {
+      "base_price": 20,
+      "can_buy": true,
+      "key": "iron_helm",
+      "label": "Iron Helm",
+      "price": 16,
+      "price_text": "16g",
+      "slot": 2,
+      "sold": false
+    },
+    {
+      "base_price": 5,
+      "can_buy": true,
+      "key": "trail_bread",
+      "label": "Trail Bread",
+      "price": 4,
+      "price_text": "4g",
+      "slot": 3,
+      "sold": false
+    }
+  ],
+  "open": true,
+  "pack_items": 0,
+  "party_size": 1,
+  "reputation": 4,
+  "title": "Delver's Camp Shop (50g)"
+}
+> camp-buy 1
+  Paid 20 Gold.
+  Received 1x Short Sword.
+  Forged Fine gear from proof-rules:short_sword (ilvl 3).
+  Bought Short Sword for 20g.
+> view camp_shop
+  proof-camp:camp_shop
+{
+  "discount_label": "Quartermaster Standing: -20%",
+  "discount_percent": 20,
+  "gold": 30,
+  "last_event": "rolled:Fine:proof-rules:short_sword",
+  "offers": [
+    {
+      "base_price": 25,
+      "can_buy": false,
+      "key": "short_sword",
+      "label": "Short Sword",
+      "price": 20,
+      "price_text": "SOLD",
+      "slot": 1,
+      "sold": true
+    },
+    {
+      "base_price": 20,
+      "can_buy": true,
+      "key": "iron_helm",
+      "label": "Iron Helm",
+      "price": 16,
+      "price_text": "16g",
+      "slot": 2,
+      "sold": false
+    },
+    {
+      "base_price": 5,
+      "can_buy": true,
+      "key": "trail_bread",
+      "label": "Trail Bread",
+      "price": 4,
+      "price_text": "4g",
+      "slot": 3,
+      "sold": false
+    }
+  ],
+  "open": true,
+  "pack_items": 1,
+  "party_size": 1,
+  "reputation": 4,
+  "title": "Delver's Camp Shop (30g)"
+}
