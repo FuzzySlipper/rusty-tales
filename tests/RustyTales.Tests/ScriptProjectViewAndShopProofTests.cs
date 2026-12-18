@@ -637,10 +637,27 @@ public sealed class ScriptProjectViewAndShopProofTests
               return Math.max(1, Math.round(basePrice * multiplier));
             }
 
+            function defaultCatalogOffers(): State["camp_offers"] {
+              const catalog = def("data", "proof-camp:camp_catalog");
+              return catalog.rows.map((entry, index) => ({
+                slot: index + 1,
+                key: entry.key,
+                item: entry.item,
+                label: entry.label,
+                base_price: entry.base_price,
+                rollable: entry.rollable,
+                sold: false,
+              }));
+            }
+
+            function currentOffers(state: State): State["camp_offers"] {
+              return state.camp_offers.length > 0 ? state.camp_offers : defaultCatalogOffers();
+            }
+
             project("camp_shop", { reads: ["balances", "pack", "party"] }, (state, reads) => {
               const discount = query("proof-rules:shop_discount", {});
               const gold = reads.balances?.totals?.["gold"] ?? 0;
-              const offers = state.camp_offers.map((entry) => {
+              const offers = currentOffers(state).map((entry) => {
                 const price = discountedPrice(entry.base_price, discount.multiplier);
                 return {
                   slot: entry.slot,
@@ -667,24 +684,18 @@ public sealed class ScriptProjectViewAndShopProofTests
               };
             });
 
-            // Camp stock is rolled once on entering Camp; `camp-open` / `camp-close` toggle the UI panel at zero turn/dice cost.
+            // Camp stock is rolled once on entering Camp; `camp-open` / `camp-close` toggle the UI panel at zero turn/dice cost
+            // and deterministically populate fallback stock if resuming an unstocked Camp save.
             on("area.entered", (_ev, state) => {
               if (state.camp_offers.length === 0) {
-                const catalog = def("data", "proof-camp:camp_catalog");
-                const seeded = catalog.rows.map((entry, index) => ({
-                  slot: index + 1,
-                  key: entry.key,
-                  item: entry.item,
-                  label: entry.label,
-                  base_price: entry.base_price,
-                  rollable: entry.rollable,
-                  sold: false,
-                }));
-                set("camp_offers", seeded);
+                set("camp_offers", defaultCatalogOffers());
               }
             });
 
             command("camp-open", (_words, state) => {
+              if (state.camp_offers.length === 0) {
+                set("camp_offers", defaultCatalogOffers());
+              }
               if (!state.camp_menu_open) {
                 set("camp_menu_open", true);
               }
@@ -700,7 +711,8 @@ public sealed class ScriptProjectViewAndShopProofTests
 
             command("camp-buy", (words, state) => {
               const slot = parseInt(words[1] ?? "0", 10);
-              const target = state.camp_offers.find((entry) => entry.slot === slot);
+              const existing = currentOffers(state);
+              const target = existing.find((entry) => entry.slot === slot);
               if (!target) return "Usage: camp-buy <slot>";
               if (target.sold) return "That offer is already sold.";
               const discount = query("proof-rules:shop_discount", {});
@@ -709,7 +721,7 @@ public sealed class ScriptProjectViewAndShopProofTests
               const gold = balances?.totals?.["gold"] ?? 0;
               if (gold < price) return `Need ${price}g, have ${gold}g.`;
 
-              const updated = state.camp_offers.map((entry) =>
+              const updated = existing.map((entry) =>
                 entry.slot === slot ? { ...entry, sold: true } : entry,
               );
               set("camp_offers", updated);
@@ -828,6 +840,47 @@ public sealed class ScriptProjectViewAndShopProofTests
             Assert.True(viewAfterBuy["offers"]![0]!["sold"]!.GetValue<bool>());
             Assert.False(viewAfterBuy["offers"]![0]!["can_buy"]!.GetValue<bool>());
         });
+
+        // 5. Verify restoring an unstocked Camp save (omitting camp_offers) shows valid stock immediately
+        //    on camp-open / view camp_shop with 0 turns and 0 commands, and preserves stocked saves on later reload.
+        scratch.Write("empty.script", "");
+        string baseSavePath = Path.Combine(scratch.Root, "camp-base.save.json");
+        (int saveCode, string saveOut) = RunCli(scratch, "play", "--campaign", campDir, "--modules", scratch.Root, "--seed", "42", "--script", "empty.script", "--save", baseSavePath);
+        Assert.True(saveCode == 0, saveOut);
+
+        JsonObject unstockedSave = JsonNode.Parse(File.ReadAllText(baseSavePath))!.AsObject();
+        unstockedSave["sections"]!["scripts"]!["state"]!["proof-camp"]!["state"]!.AsObject().Remove("camp_offers");
+        string unstockedSavePath = Path.Combine(scratch.Root, "camp-unstocked.save.json");
+        File.WriteAllText(unstockedSavePath, unstockedSave.ToJsonString());
+
+        scratch.Write("restore-open.script", """
+            camp-open
+            view camp_shop
+            camp-close
+            camp-open
+            """);
+        string afterRestoreOpenSave = Path.Combine(scratch.Root, "camp-restored-open.save.json");
+        (int restoreCode, string restoreJson) = RunCli(scratch, "play", "--campaign", campDir, "--modules", scratch.Root, "--load", unstockedSavePath, "--script", "restore-open.script", "--save", afterRestoreOpenSave, "--json");
+        Assert.True(restoreCode == 0, restoreJson);
+        using (JsonDocument restoredDoc = JsonDocument.Parse(restoreJson))
+        {
+            JsonElement restoredView = restoredDoc.RootElement
+                .GetProperty("transcript")
+                .EnumerateArray()
+                .SelectMany(step => step.GetProperty("facts").EnumerateArray())
+                .Single(fact => fact.GetProperty("kind").GetString() == "script_view")
+                .GetProperty("script_view")
+                .GetProperty("data");
+            Assert.True(restoredView.GetProperty("open").GetBoolean());
+            Assert.Equal(3, restoredView.GetProperty("offers").GetArrayLength());
+            Assert.Equal("short_sword", restoredView.GetProperty("offers")[0].GetProperty("key").GetString());
+        }
+
+        JsonObject savedAfterOpen = JsonNode.Parse(File.ReadAllText(afterRestoreOpenSave))!.AsObject();
+        Assert.Equal(0, savedAfterOpen["commands"]!.GetValue<int>());
+        JsonObject clockAfterOpen = savedAfterOpen["sections"]!["clock"]!["state"]!.AsObject();
+        Assert.Equal(0, clockAfterOpen.TryGetPropertyValue("turns", out JsonNode? turnsNode) ? turnsNode!.GetValue<long>() : 0L);
+        Assert.Equal(3, savedAfterOpen["sections"]!["scripts"]!["state"]!["proof-camp"]!["state"]!["camp_offers"]!.AsArray().Count);
     }
 
     [Fact]
