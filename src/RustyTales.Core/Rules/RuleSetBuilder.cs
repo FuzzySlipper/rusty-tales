@@ -299,6 +299,10 @@ public sealed partial class RuleSetBuilder
                         if (target is not null)
                         {
                             _rules.References[(definition, site.JsonPath)] = target;
+                            if (!site.IsMapKey)
+                            {
+                                _rules.ValueReferences[(definition, site.JsonPath)] = target;
+                            }
                             if (reference.Slot is string slot && target.Type == DefinitionTypes.Asset && Media.Problem(slot, target) is string unfit)
                             {
                                 Error(definition, "reference.media", site.JsonPath, unfit);

@@ -166,6 +166,89 @@ class RouterPoolTests(unittest.TestCase):
         self.assertIn(b_p3.id, ("den-m5", "den-nimo"))
         pool.release_backend(b_p3, 50.0, ok=True)
 
+    def test_mapped_backend_selection_checks_forwarded_model(self) -> None:
+        incompat_hits: list[str] = []
+        compat_hits: list[str] = []
+
+        class IncompatHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args) -> None:
+                return
+
+            def do_POST(self) -> None:
+                n = int(self.headers.get("Content-Length", "0"))
+                data = json.loads(self.rfile.read(n).decode("utf-8"))
+                incompat_hits.append(data["model"])
+                self.send_response(404)
+                self.end_headers()
+                self.wfile.write(b'{"error":"model not found"}')
+
+        class CompatHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args) -> None:
+                return
+
+            def do_POST(self) -> None:
+                n = int(self.headers.get("Content-Length", "0"))
+                data = json.loads(self.rfile.read(n).decode("utf-8"))
+                compat_hits.append(data["model"])
+                out = json.dumps({"choices": [{"message": {"content": "ok"}}]}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+        incompat_srv = HTTPServer(("127.0.0.1", 0), IncompatHandler)
+        compat_srv = HTTPServer(("127.0.0.1", 0), CompatHandler)
+        threading.Thread(target=incompat_srv.serve_forever, daemon=True).start()
+        threading.Thread(target=compat_srv.serve_forever, daemon=True).start()
+
+        pool = router.RouterPool(
+            {
+                "backends": [
+                    {
+                        "id": "incompat",
+                        "url": f"http://127.0.0.1:{incompat_srv.server_port}",
+                        "priority": 0,
+                        "model_map": {"porter-speedy": "porter-v4"},
+                    },
+                    {
+                        "id": "compat",
+                        "url": f"http://127.0.0.1:{compat_srv.server_port}",
+                        "priority": 1,
+                    },
+                ]
+            }
+        )
+        # Backend 0 lists the unmapped name "porter-speedy", NOT the mapped "porter-v4" that forwarding sends.
+        pool.backends[0].models = ["porter-speedy"]
+        pool.backends[1].models = ["porter-speedy"]
+
+        self.assertFalse(pool.backends[0].supports_model("porter-speedy"))
+        self.assertTrue(pool.backends[1].supports_model("porter-speedy"))
+
+        proxy = router.ThreadingHTTPServer(("127.0.0.1", 0), router.make_handler(pool))
+        threading.Thread(target=proxy.serve_forever, daemon=True).start()
+        try:
+            for _ in range(2):
+                body = json.dumps({"model": "porter-speedy", "messages": []}).encode("utf-8")
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{proxy.server_port}/api/v1/chat/completions",
+                    data=body,
+                    headers={"Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(resp.headers.get("X-Tales-Backend"), "compat")
+            self.assertEqual(incompat_hits, [])
+            self.assertEqual(compat_hits, ["porter-speedy", "porter-speedy"])
+        finally:
+            proxy.shutdown()
+            proxy.server_close()
+            incompat_srv.shutdown()
+            incompat_srv.server_close()
+            compat_srv.shutdown()
+            compat_srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

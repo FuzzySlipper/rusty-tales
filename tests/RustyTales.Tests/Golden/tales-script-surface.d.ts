@@ -883,6 +883,8 @@ declare function read(path: ReadPath): number | boolean | string;
 declare function def<K extends keyof DataDefinitions>(type: "data", id: K): DataDefinitions[K];
 /** Reads a frozen effective (post-extends, post-patch) definition from this module or a directly required module. */
 declare function def<T extends keyof Definitions & keyof Ids>(type: T, id: Ids[T]): Definitions[T];
+/** Lists frozen effective (post-extends, post-patch) typed data definitions visible to this module, narrowed by qualified_id. */
+declare function defs(type: "data"): readonly (keyof DataDefinitions extends never ? Definitions["data"] : DataDefinitions[keyof DataDefinitions])[];
 /** Lists frozen effective (post-extends, post-patch) definitions of a type visible to this module (this module and its direct requires). */
 declare function defs<T extends keyof Definitions>(type: T): readonly Definitions[T][];
 /** Reads a frozen snapshot of a registered domain projection slice (party, pack, balances, systemic, hotbar, dialogue, etc.). */

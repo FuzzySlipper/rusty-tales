@@ -224,6 +224,8 @@ public static class ScriptDeclarations
         text.AppendLine("declare function def<K extends keyof DataDefinitions>(type: \"data\", id: K): DataDefinitions[K];");
         text.AppendLine("/** Reads a frozen effective (post-extends, post-patch) definition from this module or a directly required module. */");
         text.AppendLine("declare function def<T extends keyof Definitions & keyof Ids>(type: T, id: Ids[T]): Definitions[T];");
+        text.AppendLine("/** Lists frozen effective (post-extends, post-patch) typed data definitions visible to this module, narrowed by qualified_id. */");
+        text.AppendLine("declare function defs(type: \"data\"): readonly (keyof DataDefinitions extends never ? Definitions[\"data\"] : DataDefinitions[keyof DataDefinitions])[];");
         text.AppendLine("/** Lists frozen effective (post-extends, post-patch) definitions of a type visible to this module (this module and its direct requires). */");
         text.AppendLine("declare function defs<T extends keyof Definitions>(type: T): readonly Definitions[T][];");
         text.AppendLine("/** Reads a frozen snapshot of a registered domain projection slice (party, pack, balances, systemic, hotbar, dialogue, etc.). */");

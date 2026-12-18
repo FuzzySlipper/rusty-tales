@@ -36,6 +36,9 @@ public sealed class RuleSet : IDefinitionLookup
 
     IDefinition IDefinitionLookup.Reference(IDefinition from, string localPath) => Reference((Definition)from, localPath);
 
+    IDefinition? IDefinitionLookup.TryReferenceValue(IDefinition from, string localPath) =>
+        ValueReferences.TryGetValue(((Definition)from, localPath), out Definition? target) ? target : null;
+
     ScriptSet? IDefinitionLookup.Scripts => Scripts;
 
     /// <summary>The modules these rules were built from.</summary>
@@ -363,6 +366,8 @@ public sealed class RuleSet : IDefinitionLookup
 
     internal Dictionary<(Definition Definition, string Path), Definition> References { get; } = [];
 
+    internal Dictionary<(Definition Definition, string Path), Definition> ValueReferences { get; } = [];
+
     private readonly Dictionary<(string Tag, string RawJson), Definition> _inlineDefinitions = [];
 
     /// <summary>
@@ -392,6 +397,7 @@ public sealed class RuleSet : IDefinitionLookup
         }
 
         Dictionary<(Definition, string), Definition> resolvedRefs = [];
+        Dictionary<(Definition, string), Definition> resolvedValueRefs = [];
         foreach (ReferenceSite site in definition.References)
         {
             if (site.Kind is not ReferenceKind refKind)
@@ -414,6 +420,10 @@ public sealed class RuleSet : IDefinitionLookup
             }
 
             resolvedRefs[(definition, site.JsonPath)] = target;
+            if (!site.IsMapKey)
+            {
+                resolvedValueRefs[(definition, site.JsonPath)] = target;
+            }
         }
 
         Dictionary<(Definition, string), CompiledExpression> compiledExprs = [];
@@ -432,6 +442,11 @@ public sealed class RuleSet : IDefinitionLookup
         foreach (KeyValuePair<(Definition, string), Definition> pair in resolvedRefs)
         {
             References[pair.Key] = pair.Value;
+        }
+
+        foreach (KeyValuePair<(Definition, string), Definition> pair in resolvedValueRefs)
+        {
+            ValueReferences[pair.Key] = pair.Value;
         }
 
         foreach (KeyValuePair<(Definition, string), CompiledExpression> pair in compiledExprs)

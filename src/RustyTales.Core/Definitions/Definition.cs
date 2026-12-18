@@ -7,7 +7,7 @@ namespace RustyTales.Core.Definitions;
 public sealed record ExpressionSite(string JsonPath, string Text, ExpressionKind Kind, string? SourceModule = null);
 
 /// <summary>A reference found in a definition: a <see cref="ReferenceKind"/> or a <see cref="StatKind"/>.</summary>
-public sealed record ReferenceSite(string JsonPath, string Text, FieldKind Kind, string? SourceModule = null);
+public sealed record ReferenceSite(string JsonPath, string Text, FieldKind Kind, string? SourceModule = null, bool IsMapKey = false);
 
 /// <summary>Where a field of a composed or lowered definition came from (its authoring module and diagnostic source).</summary>
 public sealed record FieldOrigin(

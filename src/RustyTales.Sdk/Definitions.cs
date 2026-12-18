@@ -24,6 +24,13 @@ public interface IDefinitionLookup
     /// <summary>The definition the reference at <paramref name="localPath"/> in <paramref name="from"/> names; module loading already checked it.</summary>
     IDefinition Reference(IDefinition from, string localPath);
 
+    /// <summary>
+    /// The resolved definition for a value reference at <paramref name="localPath"/> in
+    /// <paramref name="from"/> (excluding map-key references), or null when <paramref name="localPath"/>
+    /// is not a value reference site.
+    /// </summary>
+    IDefinition? TryReferenceValue(IDefinition from, string localPath) => null;
+
     /// <summary>The loaded modules' scripts, when available (used by save loading to validate and evolve persisted script state).</summary>
     Scripts.ScriptSet? Scripts => null;
 }

@@ -505,60 +505,72 @@ public sealed class ScriptSet
     }
 
     /// <summary>Dispatches a deprecated legacy cross-module script signal (<c>emit(name, payload)</c>) to every module listening with <c>on("signal:&lt;name&gt;", ...)</c>.</summary>
-    private void DispatchSignal(DomainContext context, string senderModule, string signalKey, IReadOnlyList<(string Name, ScriptArg Value)> payload)
+    private bool DispatchSignal(DomainContext context, string senderModule, string signalKey, IReadOnlyList<(string Name, ScriptArg Value)> payload)
     {
         if (_signalDepth >= MaxSignalDepth)
         {
             context.Emit(new ScriptFailedFact(senderModule, $"emit {signalKey}", $"signal dispatch exceeded max recursion depth ({MaxSignalDepth})"));
-            return;
+            return false;
         }
 
+        bool mutated = false;
         _signalDepth++;
         try
         {
             foreach (ModuleScriptsLoaded target in _modules.Where(candidate => candidate.Signals.Contains(signalKey)))
             {
-                Call(context, target, $"on {signalKey}", handlers => handlers.Events[signalKey], (engine, handler, state) =>
-                    engine.Call(handler, JsValue.Undefined, [Fields(engine, payload), state]));
+                mutated |= Call(context, target, $"on {signalKey}", handlers => handlers.Events[signalKey], (engine, handler, state) =>
+                {
+                    engine.Call(handler, JsValue.Undefined, [Fields(engine, payload), state]);
+                    return true;
+                });
             }
         }
         finally
         {
             _signalDepth--;
         }
+
+        return mutated;
     }
 
     /// <summary>Dispatches a declared typed exported event (<c>emitEvent(name, payload)</c>) after the emitting handler commits.</summary>
-    private void DispatchExportedEvent(DomainContext context, string senderModule, string eventKey, JsonElement payload)
+    private bool DispatchExportedEvent(DomainContext context, string senderModule, string eventKey, JsonElement payload)
     {
         if (_signalDepth >= MaxSignalDepth)
         {
             context.Emit(new ScriptFailedFact(senderModule, $"emitEvent {eventKey}", $"event dispatch exceeded max recursion depth ({MaxSignalDepth})"));
-            return;
+            return false;
         }
 
+        bool mutated = false;
         _signalDepth++;
         try
         {
             foreach (ModuleScriptsLoaded target in _modules.Where(candidate => candidate.ExportedEvents.Contains(eventKey)))
             {
-                Call(context, target, $"on {eventKey}", handlers => handlers.Events[eventKey], (engine, handler, state) =>
-                    engine.Call(handler, JsValue.Undefined, [ScriptSchema.ToScript(engine, payload), state]));
+                mutated |= Call(context, target, $"on {eventKey}", handlers => handlers.Events[eventKey], (engine, handler, state) =>
+                {
+                    engine.Call(handler, JsValue.Undefined, [ScriptSchema.ToScript(engine, payload), state]);
+                    return true;
+                });
             }
         }
         finally
         {
             _signalDepth--;
         }
+
+        return mutated;
     }
 
     /// <summary>Runs one queued exported cross-module action against the owning module's committed state.</summary>
-    private void RunExportedAction(DomainContext context, string callerModule, ModuleScriptsLoaded targetModule, ScriptExportAction decl, string qualifiedName, JsonElement args)
+    private bool RunExportedAction(DomainContext context, string callerModule, ModuleScriptsLoaded targetModule, ScriptExportAction decl, string qualifiedName, JsonElement args)
     {
         if (_actionDepth >= MaxCrossModuleDepth)
         {
             context.Emit(new ScriptFailedFact(callerModule, $"action {qualifiedName}", $"action dispatch exceeded max recursion depth ({MaxCrossModuleDepth})"));
-            return;
+            return false;
         }
 
         context.Emit(new ScriptActionFact(callerModule, qualifiedName, args.GetRawText()));
@@ -566,7 +578,7 @@ public sealed class ScriptSet
         try
         {
             string? refusal = null;
-            Call(context, targetModule, $"action {qualifiedName}", handlers => handlers.ExportedActions[decl.Name], (engine, handler, state) =>
+            bool mutated = Call(context, targetModule, $"action {qualifiedName}", handlers => handlers.ExportedActions[decl.Name], (engine, handler, state) =>
             {
                 JsValue result = engine.Call(handler, JsValue.Undefined, [ScriptSchema.ToScript(engine, args), state]);
                 if (!result.IsUndefined() && !result.IsNull())
@@ -581,7 +593,10 @@ public sealed class ScriptSet
             if (refusal is not null)
             {
                 context.Emit(new ScriptRefusedFact(targetModule.Id, $"action {qualifiedName}", refusal));
+                return false;
             }
+
+            return mutated;
         }
         finally
         {
@@ -601,7 +616,7 @@ public sealed class ScriptSet
         try
         {
             DomainContext queryContext = context.WithoutDice();
-            List<(Action Apply, bool Mutates)> noEffects = [];
+            List<Func<bool>> noEffects = [];
             List<(string EventKey, JsonElement Payload)> noEvents = [];
             Engine engine = ScriptProgram.Open();
             Handlers handlers = Handlers.Install(engine);
@@ -700,7 +715,7 @@ public sealed class ScriptSet
         _viewDepth++;
         try
         {
-            List<(Action Apply, bool Mutates)> noEffects = [];
+            List<Func<bool>> noEffects = [];
             List<(string EventKey, JsonElement Payload)> noEvents = [];
             Engine engine = ScriptProgram.Open();
             Handlers handlers = Handlers.Install(engine);
@@ -837,7 +852,7 @@ public sealed class ScriptSet
     private bool Call(DomainContext context, ModuleScriptsLoaded module, string call, Func<Handlers, JsValue> handlerOf, Func<Engine, JsValue, JsValue, bool> invoke, string? readOnly = null, string? zeroCostReason = null)
     {
         DomainContext callContext = readOnly is not null || zeroCostReason is not null ? context.WithoutDice() : context;
-        List<(Action Apply, bool Mutates)> effects = [];
+        List<Func<bool>> effects = [];
         List<(string EventKey, JsonElement Payload)> postCommitEvents = [];
         bool commit;
         try
@@ -869,16 +884,14 @@ public sealed class ScriptSet
         }
 
         bool mutated = false;
-        foreach ((Action apply, bool mutates) in effects)
+        foreach (Func<bool> apply in effects)
         {
-            mutated |= mutates;
-            apply();
+            mutated |= apply();
         }
 
         foreach ((string eventKey, JsonElement payload) in postCommitEvents)
         {
-            mutated = true;
-            DispatchExportedEvent(context, module.Id, eventKey, payload);
+            mutated |= DispatchExportedEvent(context, module.Id, eventKey, payload);
         }
 
         return mutated;
@@ -898,7 +911,7 @@ public sealed class ScriptSet
         Engine engine,
         DomainContext context,
         ModuleScriptsLoaded module,
-        List<(Action Apply, bool Mutates)> effects,
+        List<Func<bool>> effects,
         List<(string EventKey, JsonElement Payload)> postCommitEvents,
         Action? onExternalRead = null)
     {
@@ -913,11 +926,12 @@ public sealed class ScriptSet
             }
 
             JsonElement normalized = ScriptSchema.FromScript(Arg(args, 1), declared.Type, $"state field {field}");
-            effects.Add((() =>
+            effects.Add(() =>
             {
                 state.Fields[field] = normalized;
                 context.Emit(new ScriptStateFact(module.Id, field, normalized));
-            }, true));
+                return true;
+            });
             return JsValue.Undefined;
         });
         Function(engine, "after", 2, args =>
@@ -980,7 +994,7 @@ public sealed class ScriptSet
             }
 
             long at = context.NowMs + (long)ms;
-            effects.Add((() =>
+            effects.Add(() =>
             {
                 if (tag is not null)
                 {
@@ -989,7 +1003,8 @@ public sealed class ScriptSet
 
                 state.Timers.Add(new ScriptTimer(at, name, tag, payload));
                 context.Emit(new ScriptTimerSetFact(module.Id, name, at, tag));
-            }, true));
+                return true;
+            });
             return JsValue.Undefined;
         });
         Function(engine, "cancel_timer", 1, args =>
@@ -1000,20 +1015,27 @@ public sealed class ScriptSet
                 throw new ScriptValueException("cancel_timer(tag) requires a non-empty string tag");
             }
 
-            effects.Add((() =>
+            effects.Add(() =>
             {
                 int removed = state.Timers.RemoveAll(existing => string.Equals(existing.Tag, tag, StringComparison.Ordinal));
                 if (removed > 0)
                 {
                     context.Emit(new ScriptTimerCancelledFact(module.Id, tag, removed));
+                    return true;
                 }
-            }, true));
+
+                return false;
+            });
             return JsValue.Undefined;
         });
         Function(engine, "say", 1, args =>
         {
             string text = Text(args, 0, "say's text");
-            effects.Add((() => context.Emit(new ScriptSaidFact(module.Id, text)), false));
+            effects.Add(() =>
+            {
+                context.Emit(new ScriptSaidFact(module.Id, text));
+                return false;
+            });
             return JsValue.Undefined;
         });
         Function(engine, "op", 1, args =>
@@ -1026,22 +1048,25 @@ public sealed class ScriptSet
             ScriptOperation registered = _registry.ScriptOperations.FirstOrDefault(candidate => candidate.Shape.Name == name)
                 ?? throw new ScriptValueException($"op \"{name}\" isn't a registered operation; operations: {Names(_registry.ScriptOperations.Select(candidate => candidate.Shape.Name))}");
             JsonElement fields = document.RootElement.Clone();
-            effects.Add((() =>
+            effects.Add(() =>
             {
                 context.Emit(new ScriptOperationFact(module.Id, name, fields.GetRawText()));
                 try
                 {
                     registered.Apply(context, fields);
+                    return true;
                 }
                 catch (ScriptValueException mistaken)
                 {
                     context.Emit(new ScriptFailedFact(module.Id, $"op {name}", mistaken.Message));
+                    return false;
                 }
                 catch (ScriptRefusedException refused)
                 {
                     context.Emit(new ScriptRefusedFact(module.Id, $"op {name}", refused.Message));
+                    return false;
                 }
-            }, true));
+            });
             return JsValue.Undefined;
         });
         Function(engine, "emit", 1, args =>
@@ -1100,7 +1125,7 @@ public sealed class ScriptSet
                 }
             }
 
-            effects.Add((() => DispatchSignal(context, module.Id, signalKey, payload), true));
+            effects.Add(() => DispatchSignal(context, module.Id, signalKey, payload));
             return JsValue.Undefined;
         });
         Function(engine, "emitEvent", 1, args =>
@@ -1143,7 +1168,7 @@ public sealed class ScriptSet
             }
 
             JsonElement normalizedArgs = NormalizeOptionalSchemaArg(engine, Arg(args, 1), decl.Params, $"action(\"{qualified}\") args");
-            effects.Add((() => RunExportedAction(context, module.Id, targetModule, decl, qualified, normalizedArgs), true));
+            effects.Add(() => RunExportedAction(context, module.Id, targetModule, decl, qualified, normalizedArgs));
             return JsValue.Undefined;
         });
         Function(engine, "def", 2, args =>
@@ -1168,7 +1193,7 @@ public sealed class ScriptSet
             }
 
             IDefinition? found = context.Definitions.Find(type, id);
-            return found is null ? JsValue.Null : DefinitionToScript(engine, found);
+            return found is null ? JsValue.Null : DefinitionToScript(engine, context.Definitions, found);
         });
         Function(engine, "defs", 1, args =>
         {
@@ -1180,7 +1205,7 @@ public sealed class ScriptSet
 
             JsValue[] items = context.Definitions.OfType(type)
                 .Where(definition => module.VisibleModules.Contains(definition.Module))
-                .Select(definition => DefinitionToScript(engine, definition))
+                .Select(definition => DefinitionToScript(engine, context.Definitions, definition))
                 .ToArray();
             JsArray list = new(engine, items);
             Freeze(engine, list);
@@ -1298,18 +1323,68 @@ public sealed class ScriptSet
         return ScriptSchema.FromScript(raw, schema, path);
     }
 
-    private static JsValue DefinitionToScript(Engine engine, IDefinition definition)
+    private static JsValue DefinitionToScript(Engine engine, IDefinitionLookup definitions, IDefinition definition)
     {
         JsObject obj = new(engine);
         foreach (JsonProperty property in definition.Json.EnumerateObject())
         {
-            obj.DefineOwnProperty(property.Name, new PropertyDescriptor(ScriptSchema.ToScript(engine, property.Value), writable: true, enumerable: true, configurable: true));
+            string childPath = $"$.{property.Name}";
+            obj.DefineOwnProperty(property.Name, new PropertyDescriptor(DefinitionJsonToScript(engine, definitions, definition, property.Value, childPath), writable: true, enumerable: true, configurable: true));
         }
 
         obj.DefineOwnProperty("module", new PropertyDescriptor(new JsString(definition.Module), writable: true, enumerable: true, configurable: true));
         obj.DefineOwnProperty("qualified_id", new PropertyDescriptor(new JsString(definition.QualifiedId), writable: true, enumerable: true, configurable: true));
         Freeze(engine, obj);
         return obj;
+    }
+
+    private static JsValue DefinitionJsonToScript(Engine engine, IDefinitionLookup definitions, IDefinition definition, JsonElement value, string path)
+    {
+        switch (value.ValueKind)
+        {
+            case JsonValueKind.Null:
+            case JsonValueKind.Undefined:
+                return JsValue.Null;
+            case JsonValueKind.True:
+                return JsBoolean.True;
+            case JsonValueKind.False:
+                return JsBoolean.False;
+            case JsonValueKind.Number:
+                return JsNumber.Create(value.GetDouble());
+            case JsonValueKind.String:
+                if (definitions.TryReferenceValue(definition, path) is IDefinition resolved)
+                {
+                    return new JsString(resolved.QualifiedId);
+                }
+
+                return new JsString(value.GetString()!);
+            case JsonValueKind.Array:
+                {
+                    int len = value.GetArrayLength();
+                    JsValue[] items = new JsValue[len];
+                    for (int i = 0; i < len; i++)
+                    {
+                        items[i] = DefinitionJsonToScript(engine, definitions, definition, value[i], $"{path}[{i}]");
+                    }
+
+                    JsArray array = new(engine, items);
+                    Freeze(engine, array);
+                    return array;
+                }
+            case JsonValueKind.Object:
+                {
+                    JsObject obj = new(engine);
+                    foreach (JsonProperty property in value.EnumerateObject())
+                    {
+                        obj.DefineOwnProperty(property.Name, new PropertyDescriptor(DefinitionJsonToScript(engine, definitions, definition, property.Value, $"{path}.{property.Name}"), writable: true, enumerable: true, configurable: true));
+                    }
+
+                    Freeze(engine, obj);
+                    return obj;
+                }
+            default:
+                return JsValue.Null;
+        }
     }
 
     private const int MaxOperationDepth = 32;

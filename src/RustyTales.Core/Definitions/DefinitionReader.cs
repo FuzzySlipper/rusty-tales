@@ -907,7 +907,7 @@ public static partial class DefinitionReader
             foreach (JsonProperty property in value.EnumerateObject())
             {
                 string entry = $"{path}.{property.Name}";
-                _references.Add(new ReferenceSite(entry, property.Name, map.Key, SourceModuleFor(entry)));
+                _references.Add(new ReferenceSite(entry, property.Name, map.Key, SourceModuleFor(entry), IsMapKey: true));
                 ReadValue(property.Value, map.Value, entry);
             }
         }

@@ -1024,4 +1024,241 @@ public sealed class ScriptDataStateAndExportsTests
         Assert.Contains("before=3 log=", playOut, StringComparison.Ordinal);
         Assert.Contains("before=2 log=spark:2", playOut, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Def_and_defs_resolve_definition_references_to_qualified_ids_without_clobbering_map_values()
+    {
+        using TempModules scratch = new();
+        (string rulesDir, string campDir) = CreateMinimalRulesetAndCampaign(
+            scratch,
+            "ref-rules",
+            "ref-camp",
+            campScriptsJson: """{ "files": ["scripts/refs.ts"] }""");
+
+        // Add a class with a MapKind(ReferenceKind("currency"), expression) field to ensure map values aren't clobbered.
+        File.WriteAllText(Path.Combine(rulesDir, "classes.json"), """
+            [
+              {
+                "type": "class",
+                "id": "merchant",
+                "name": "Merchant",
+                "levels": [{ "xp": 0, "hp": "8" }],
+                "starting": { "gold": "50" }
+              }
+            ]
+            """);
+
+        scratch.Write(Path.Combine("ref-camp", "scripts", "refs.ts"), """
+            command("check-refs", () => {
+                const torch = def("item", "ref-rules:torch");
+                const currency = torch.currency!;
+                const currencyDef = def("currency", currency);
+
+                const quest = def("campaign", "ref-camp:quest");
+                const startAreaDef = def("area", quest.start.area);
+
+                const listedTorch = defs("item").find((item) => item.qualified_id === "ref-rules:torch");
+                const merchant = def("class", "ref-rules:merchant");
+                const startingGoldExpr = merchant.starting?.["gold"] ?? "";
+
+                say(`cur=${currency}:${currencyDef.name} area=${quest.start.area}:${startAreaDef.name} listCur=${listedTorch?.currency} start=${startingGoldExpr}`);
+            });
+            """);
+
+        (int valCode, string valOut) = RunCli(scratch, BuiltIn, "module", "validate", campDir);
+        Assert.True(valCode == TalesCli.Ok, valOut);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: BuiltIn);
+        Assert.Empty(set.Diagnostics);
+        CampaignRunner runner = StartCampaign(set, "ref-rules", "ref-camp");
+
+        IReadOnlyList<PlayFact> facts = runner.Execute("check-refs", DeterministicRandom.Shared);
+        Assert.DoesNotContain(facts, f => f is ScriptFailedFact);
+        Assert.Equal(
+            "cur=ref-rules:gold:Gold area=ref-camp:hall:Hall listCur=ref-rules:gold start=50",
+            Assert.Single(facts.OfType<ScriptSaidFact>()).Text);
+    }
+
+    [Fact]
+    public void Refused_or_readonly_exported_actions_and_nonexistent_cancel_timer_do_not_advance_turns_and_fail_on_refusal()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = CreateMinimalRulesetAndCampaign(
+            scratch,
+            "turn-rules",
+            "turn-camp",
+            rulesScriptsJson: """
+            {
+              "files": ["scripts/shop.ts"],
+              "state": { "gold": 10 },
+              "exports": {
+                "actions": {
+                  "buy": { "params": { "cost": "number" } },
+                  "peek": { "params": {} }
+                }
+              }
+            }
+            """,
+            campScriptsJson: """
+            {
+              "files": ["scripts/play.ts"],
+              "state": { "turns_seen": 0 }
+            }
+            """);
+
+        scratch.Write(Path.Combine("turn-rules", "scripts", "shop.ts"), """
+            exportAction("buy", (args, state) => {
+                if (state.gold < args.cost) {
+                    return `Not enough gold: need ${args.cost}, have ${state.gold}.`;
+                }
+                set("gold", state.gold - args.cost);
+                say(`Bought for ${args.cost}g.`);
+                return;
+            });
+
+            exportAction("peek", (_args, state) => {
+                say(`Wallet: ${state.gold}g.`);
+            });
+            """);
+
+        scratch.Write(Path.Combine("turn-camp", "scripts", "play.ts"), """
+            on("turn.after", (_ev, state) => {
+                set("turns_seen", state.turns_seen + 1);
+            });
+
+            timer("ping", () => {
+                say("ping");
+            });
+
+            command("buy-expensive", () => {
+                action("turn-rules:buy", { cost: 99 });
+            });
+
+            command("buy-cheap", () => {
+                action("turn-rules:buy", { cost: 4 });
+            });
+
+            command("peek-wallet", () => {
+                action("turn-rules:peek", {});
+            });
+
+            command("cancel-missing", () => {
+                cancel_timer("nonexistent_tag");
+            });
+
+            command("arm-timer", () => {
+                after(1000, "ping", { tag: "t1" });
+            });
+
+            command("cancel-existing", () => {
+                cancel_timer("t1");
+            });
+            """);
+
+        (int valCode, string valOut) = RunCli(scratch, BuiltIn, "module", "validate", campDir);
+        Assert.True(valCode == TalesCli.Ok, valOut);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: BuiltIn);
+        Assert.Empty(set.Diagnostics);
+        CampaignRunner runner = StartCampaign(set, "turn-rules", "turn-camp");
+
+        // 1. Refused exported purchase: 0 turns advanced, ScriptRefusedFact emitted.
+        IReadOnlyList<PlayFact> refusedFacts = runner.Execute("buy-expensive", DeterministicRandom.Shared);
+        Assert.Contains(refusedFacts, f => f is ScriptRefusedFact { Call: "action turn-rules:buy" });
+        Assert.Equal(0, runner.State.ElapsedTurns);
+
+        // 2. Read-only exported action (say only): 0 turns advanced.
+        IReadOnlyList<PlayFact> peekFacts = runner.Execute("peek-wallet", DeterministicRandom.Shared);
+        Assert.Contains(peekFacts, f => f is ScriptSaidFact { Text: "Wallet: 10g." });
+        Assert.Equal(0, runner.State.ElapsedTurns);
+
+        // 3. Cancelling a nonexistent timer: 0 turns advanced.
+        IReadOnlyList<PlayFact> cancelMissingFacts = runner.Execute("cancel-missing", DeterministicRandom.Shared);
+        Assert.Empty(cancelMissingFacts.OfType<ScriptTimerCancelledFact>());
+        Assert.Equal(0, runner.State.ElapsedTurns);
+
+        // 4. Actual mutations (cheap purchase, arming timer, cancelling existing timer) DO advance turns.
+        runner.Execute("buy-cheap", DeterministicRandom.Shared);
+        Assert.Equal(1, runner.State.ElapsedTurns);
+        runner.Execute("arm-timer", DeterministicRandom.Shared);
+        Assert.Equal(2, runner.State.ElapsedTurns);
+        runner.Execute("cancel-existing", DeterministicRandom.Shared);
+        Assert.Equal(3, runner.State.ElapsedTurns);
+
+        // 5. CLI `--fail-on-refusal` exits non-zero on refused exported action and zero on read-only action.
+        string heroPath = Path.Combine(scratch.Root, "hero.json");
+        (int charCode, string charOut) = RunCli(scratch, BuiltIn, "character", "new", "--module", Path.Combine(scratch.Root, "turn-rules"), "--name", "Hero", "--class", "turn-rules:fighter", "--race", "turn-rules:human", "--seed", "7", "--out", heroPath);
+        Assert.True(charCode == TalesCli.Ok, charOut);
+
+        string refusedScript = Path.Combine(scratch.Root, "refused.script");
+        File.WriteAllText(refusedScript, "buy-expensive\n");
+        (int failCode, string failOut) = RunCli(scratch, BuiltIn, "play", "--campaign", campDir, "--modules", scratch.Root, "--party", heroPath, "--seed", "7", "--script", refusedScript, "--fail-on-refusal");
+        Assert.Equal(TalesCli.Invalid, failCode);
+        Assert.Contains("Not enough gold", failOut, StringComparison.Ordinal);
+
+        string okScript = Path.Combine(scratch.Root, "ok.script");
+        File.WriteAllText(okScript, "peek-wallet\ncancel-missing\nbuy-cheap\n");
+        (int okCode, string okOut) = RunCli(scratch, BuiltIn, "play", "--campaign", campDir, "--modules", scratch.Root, "--party", heroPath, "--seed", "7", "--script", okScript, "--fail-on-refusal");
+        Assert.Equal(TalesCli.Ok, okCode);
+        Assert.Contains("Bought for 4g.", okOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Defs_data_preserves_declared_schema_via_discriminated_union_narrowing()
+    {
+        using TempModules scratch = new();
+        (string rulesDir, string campDir) = CreateMinimalRulesetAndCampaign(
+            scratch,
+            "union-rules",
+            "union-camp",
+            campScriptsJson: """{ "files": ["scripts/narrow.ts"] }""");
+
+        File.WriteAllText(Path.Combine(rulesDir, "tables.json"), """
+            [
+              {
+                "type": "data",
+                "id": "shop_items",
+                "schema": { "record": { "sku": "string", "price": "number" } },
+                "rows": [
+                  { "sku": "lantern", "price": 12 },
+                  { "sku": "rope", "price": 4 }
+                ]
+              },
+              {
+                "type": "data",
+                "id": "shop_config",
+                "schema": { "record": { "tax_rate": "number", "label": "string" } },
+                "value": { "tax_rate": 0.1, "label": "Market" }
+              }
+            ]
+            """);
+
+        // Must typecheck strictly with ZERO casts by narrowing defs("data") on qualified_id!
+        scratch.Write(Path.Combine("union-camp", "scripts", "narrow.ts"), """
+            command("inspect-data", () => {
+                let totalPrice = 0;
+                let taxLabel = "";
+                for (const table of defs("data")) {
+                    if (table.qualified_id === "union-rules:shop_items") {
+                        for (const row of table.rows) {
+                            totalPrice += row.price;
+                        }
+                    } else if (table.qualified_id === "union-rules:shop_config") {
+                        taxLabel = `${table.value.label}@${table.value.tax_rate}`;
+                    }
+                }
+                say(`total=${totalPrice} cfg=${taxLabel}`);
+            });
+            """);
+
+        (int valCode, string valOut) = RunCli(scratch, BuiltIn, "module", "validate", campDir);
+        Assert.True(valCode == TalesCli.Ok, valOut);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: BuiltIn);
+        Assert.Empty(set.Diagnostics);
+        CampaignRunner runner = StartCampaign(set, "union-rules", "union-camp");
+
+        IReadOnlyList<PlayFact> facts = runner.Execute("inspect-data", DeterministicRandom.Shared);
+        Assert.Equal("total=16 cfg=Market@0.1", Assert.Single(facts.OfType<ScriptSaidFact>()).Text);
+    }
 }

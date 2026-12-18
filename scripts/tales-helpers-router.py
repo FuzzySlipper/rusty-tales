@@ -87,11 +87,11 @@ class BackendState:
     def supports_model(self, model: str | None) -> bool:
         if not model:
             return True
-        if self.serves_models:
-            return model in self.serves_models
+        if self.serves_models and model not in self.serves_models:
+            return False
         mapped = self.map_model(model)
         if self.models:
-            return model in self.models or (mapped is not None and mapped in self.models)
+            return mapped is not None and mapped in self.models
         return True
 
     def has_capacity(self) -> bool:

@@ -417,6 +417,18 @@ internal static class PlayCommand
                 campaignModule,
                 $"Use status or look in the script and `tales map render {state.Area.QualifiedId} --module <campaign path>` to inspect the current state and map before retrying.");
         }
+
+        foreach (RustyTales.Sdk.Scripts.ScriptRefusedFact refused in facts.OfType<RustyTales.Sdk.Scripts.ScriptRefusedFact>())
+        {
+            AddRefusal(
+                diagnostics,
+                $"{refused.Module}'s {refused.Call}: {refused.Reason}",
+                scriptLine,
+                scriptPath,
+                state,
+                campaignModule,
+                $"Use status or look in the script and `tales map render {state.Area.QualifiedId} --module <campaign path>` to inspect the current state and map before retrying.");
+        }
     }
 
     private static void AddRefusal(
