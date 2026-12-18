@@ -44,9 +44,9 @@ import {
 const DEFAULT_TALES_BIN =
   process.env.TALES_BIN ||
   "/home/agent/dev/rusty-tales-playtest/src/RustyTales.Cli/bin/Debug/net10.0/tales";
-const DEFAULT_BASE_URL = process.env.TALES_ROUTER_URL || "http://192.168.1.24:13305/api/v1";
-const DEFAULT_PARSER_MODEL = process.env.TALES_PARSER_MODEL || "user.tales-parser-v2-1.7b-Q8_0";
-const DEFAULT_MODEL_B = process.env.TALES_MODEL_B || "user.tales-model-b-v3-1.7b-Q8_0";
+const DEFAULT_BASE_URL = process.env.TALES_ROUTER_URL || process.env.TALES_HELPERS_URL || "http://192.168.1.10:13310/v1";
+const DEFAULT_PARSER_MODEL = process.env.TALES_PARSER_MODEL || "sir";
+const DEFAULT_MODEL_B = process.env.TALES_MODEL_B || "osiris";
 const DEFAULT_DB = ".runtime/interaction-coverage/live-router.sqlite";
 
 const OBSERVE_SECTIONS =
@@ -91,9 +91,9 @@ function parseArgs(argv: string[]): SmartPlayArgs {
           "  --workspace <dir>        Campaign workspace path (with --spawn)",
           "  --campaign <id>          Campaign module ID (with --spawn)",
           "  --seed <n>               Campaign seed (default: 1)",
-          "  --base-url <url>         OpenAI/Lemonade base URL (default: http://192.168.1.24:13305/api/v1)",
-          "  --parser-model <id>      Model A ID (default: user.tales-parser-v2-1.7b-Q8_0)",
-          "  --model-b <id>           Model B ID (default: user.tales-model-b-v3-1.7b-Q8_0)",
+          "  --base-url <url>         OpenAI/Helper router base URL (default: http://192.168.1.10:13310/v1)",
+          "  --parser-model <id>      Sir / Model A ID (default: sir)",
+          "  --model-b <id>           Osiris / Model B ID (default: osiris)",
           "  --vocab-dirs <d1,d2>     Module JSON dirs for Model B closed vocabulary",
           "  --module-id <id>         Module ID tag for Coverage DB logging (default: campaign)",
           "  --db <path>              SQLite Coverage DB path (default: .runtime/interaction-coverage/live-router.sqlite)",

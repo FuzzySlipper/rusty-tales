@@ -31,7 +31,8 @@ Node runner scripts:
 | **`scripts/tales-eval.ts`** | **In `scripts/` on `main`** | Multi-campaign eval runner, 1:1 `SessionRecorder` trace validator, `--verify-replay` gate, and benchmark table formatter. |
 | **`scripts/playtest-env.sh`** | **In `scripts/` on `main`** | Optional pinned detached worktree (`../rusty-tales-playtest`) so active edits on `main` never interrupt long playtest runs. |
 | **`scripts/playtest-clip.sh`** | **In `scripts/` on `main`** | Exact-step frame capture + MP4 encoding from a crew `playtest` browser session. |
-| **`scripts/tales-smart-play.ts` & `scripts/interaction-coverage.ts`** | **In `scripts/` on `main` (optional)** | Experimental 3-tier local semantic router (`Parser v2` + `Model B v3` via Lemonade) and SQLite systemic interaction Coverage DB. |
+| **`scripts/tales-helpers-router.py`** | **In `scripts/` on `main`** | Zero-dependency OpenAI-compatible router (`http://192.168.1.10:13310/v1`, user systemd `tales-helpers-router.service`) spreading Porter, Sir, and Osiris across dedicated Strix Halo `tales-helpers.service` backends with ring-buffer round-robin, `den-resources` GPU-busy avoidance, and automatic failover. |
+| **`scripts/tales-smart-play.ts` & `scripts/interaction-coverage.ts`** | **In `scripts/` on `main` (optional)** | 3-tier local semantic router (`sir` + `osiris` defaulting to `http://192.168.1.10:13310/v1`) and SQLite systemic interaction Coverage DB. |
 
 ---
 
@@ -80,6 +81,35 @@ node scripts/tales-pi-agent.ts --solo \
 - Need zero harness abstraction (raw CLI canary)? Point any coding agent (DSH,
   Claude Code, Codex, Pi with `bash`) at `"$TALES" live observe|play --instance qa-run-1`
   using the player prompt template in [docs/solo-agent-play.md](solo-agent-play.md).
+
+### Routed Specialist Helpers (Porter, Sir, Osiris)
+
+On the Den LAN, our small specialist models run on a dedicated, always-on
+`tales-helpers.service` (`llama-server` router mode on port `13310`) on both
+Strix Halo hosts (`den-m5` and `den-nimo`), completely decoupled from Lemonade's
+main LLM swaps. A lightweight zero-dependency router on `den-agents`
+(`tales-helpers-router.service`, **`http://192.168.1.10:13310/v1`**) spreads
+requests across both boxes using ring-buffer round-robin + least-inflight +
+`den-resources` GPU-busy avoidance + automatic failover:
+
+```bash
+# Check router health, active backends, latency, and request counts
+curl -s http://192.168.1.10:13310/status | jq
+
+# Enable routed Porter delegation in a solo agent run (speedy = LFM2.5-1.2B, accurate = Qwen3.5-2B)
+node scripts/tales-pi-agent.ts --solo \
+  --instance qa-run-1 \
+  --model deepseek/deepseek-flash \
+  --porter speedy \
+  --goal "..."
+
+# Run Sir + Osiris natural-language smart-play (defaults to http://192.168.1.10:13310/v1)
+node scripts/tales-smart-play.ts --campaign ...
+```
+
+To add another serving machine later, append it to
+`~/.config/tales-helpers-router/backends.json` on `den-agents` and run
+`systemctl --user reload tales-helpers-router.service`.
 
 ---
 

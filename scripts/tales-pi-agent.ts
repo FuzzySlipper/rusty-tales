@@ -99,8 +99,9 @@ Options:
   --model <provider/id>         Pi model spec (e.g. deepseek/deepseek-flash, lemonade-24/Qwen4-35B-A3B-GGUF-UD-Q8_K_XL)
   --thinking <level>            Reasoning/thinking effort passed to pi (off, minimal, low, medium, high, xhigh, max)
   --delegate-model <prov/id>    Optional fast local tactical delegate model for \`tales_delegate\` (tiered dual-model routing)
+  --porter <speedy|accurate>    Shorthand: enable routed Porter via TALES_HELPERS_URL (default http://192.168.1.10:13310/v1)
   --porter-url <http://...>     Optional Porter decision server URL (or OpenAI/Lemonade base URL when paired with --porter-model)
-  --porter-model <model-id>     Optional OpenAI/Lemonade model ID (e.g. tales-porter-mini-1.7b-Q8_0) for direct GGUF Porter mode
+  --porter-model <model-id>     Optional OpenAI/Helper model ID (e.g. porter-speedy, porter-accurate) for direct GGUF Porter mode
   --porter-min-conf <0..1>      Minimum Porter top-1 confidence before escalating to Strategist (default: 0.38)
   --max-thinking-chars <n>      Cut runaway thinking turns exceeding <n> chars (default: 14000; 0 disables)
   --max-thinking-sec <n>        Cut runaway thinking turns exceeding <n> seconds (default: 180; 0 disables)
@@ -185,6 +186,10 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
       thinking = takeValue(arg, i++);
     } else if (arg === "--delegate-model") {
       delegateModel = takeValue(arg, i++);
+    } else if (arg === "--porter") {
+      const preset = takeValue(arg, i++);
+      if (!porterUrl) porterUrl = process.env.TALES_HELPERS_URL || "http://192.168.1.10:13310/v1";
+      porterModel = preset === "accurate" ? "porter-accurate" : preset === "speedy" ? "porter-speedy" : preset;
     } else if (arg === "--porter-url") {
       porterUrl = takeValue(arg, i++);
     } else if (arg === "--porter-model") {
