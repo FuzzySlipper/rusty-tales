@@ -1590,6 +1590,14 @@ public static class WorldInteraction
             c.Locked, c.Trapped, c.Opened, c.Label);
     }
 
+    /// <summary>Whether <paramref name="eye"/> sees candidate <paramref name="c"/> of <paramref name="area"/> as targeting does: up to its own surface (a door's slab doesn't hide it).</summary>
+    internal static bool InSightOf(CampaignRunner runner, Definition area, SpatialVec3 eye, Candidate c)
+    {
+        ISpatialSession? session = runner.SpatialBackend is not null ? runner.Continuous.SyncPlaceCollision(area, out _) : null;
+        double surfaceMargin = SurfaceMarginFor(c.Kind, hasDoor: c.DoorId is not null || c.MapDoorEdge is not null, hasSwitch: c.SwitchId is not null, c.Radius);
+        return HasLineOfSight(session, eye, new SpatialVec3(c.X, c.Y, c.Z), c.Radius, surfaceMargin);
+    }
+
     private static bool IsSpent(Candidate c) =>
         c.Opened && (c.Once || c.Kind is "chest" or "container");
 

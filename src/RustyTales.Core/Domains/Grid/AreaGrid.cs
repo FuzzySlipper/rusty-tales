@@ -16,6 +16,10 @@ internal sealed class AreaGrid(CampaignRunner runner, Definition area) : IGridTo
 
     private readonly ResolvedTilemap? _tilemap = runner.Rules.AreaTilemaps.GetValueOrDefault(area);
 
+    // A hybrid area (ASCII map over a tilemap) keeps the tilemap's one-way and passable_from cells apart from
+    // its edges, as party movement does; a tilemap-only area's synthesized edges already carry them.
+    private readonly bool _hybrid = area.Json.TryGetProperty("map", out _) && runner.Rules.AreaTilemaps.ContainsKey(area);
+
     public Definition Area => area;
 
     public int Width => _map.Width;
@@ -38,7 +42,8 @@ internal sealed class AreaGrid(CampaignRunner runner, Definition area) : IGridTo
     }
 
     public bool CanStep(GridCell from, GridCell to) =>
-        _map.Contains(from) && _map.Contains(to) && FacingOf(from, to) is Facing facing && CanCross(from.X, from.Y, facing);
+        _map.Contains(from) && _map.Contains(to) && FacingOf(from, to) is Facing facing && CanCross(from.X, from.Y, facing)
+        && (!_hybrid || (_tilemap!.AllowsExit(from.X, from.Y, facing) && _tilemap.AllowsEntry(to.X, to.Y, facing)));
 
     public bool BlocksSightBetween(GridCell from, GridCell to)
     {

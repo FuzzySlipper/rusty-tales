@@ -426,14 +426,21 @@ public sealed class WorldQueriesAndModifiersTests
             "type": "tileset", "id": "annex_tiles", "name": "Annex Tiles", "sheet": "wq-art:tiles",
             "tiles": {
               ".": { "name": "Flagstone", "passable": true, "tile": 0 },
-              "B": { "name": "Drawbridge", "passable": false, "passable_when": "campaign.var.bridge_down", "tile": 1 }
+              "B": { "name": "Drawbridge", "passable": false, "passable_when": "campaign.var.bridge_down", "tile": 1 },
+              "D": { "name": "Oak Door", "passable": true, "door": true, "tile": 1 }
             }
+          },
+          {
+            "type": "area", "id": "vault", "name": "Vault",
+            "tilemap": { "tileset": "annex_tiles", "layers": [["...", "D..", "..."]] },
+            "entries": { "start": { "at": [2, 2], "facing": "north" } }
           },
           {
             "type": "area", "id": "annex", "name": "Annex", "map": HALL,
             "tilemap": { "tileset": "annex_tiles", "layers": [["B....", ".....", "....."]] },
             "entries": { "start": { "at": [0, 1], "facing": "east" } },
-            "doors": [{ "id": "gate", "at": [1, 1], "facing": "east", "locked": true, "pick": "wq-rules:sneak" }]
+            "doors": [{ "id": "gate", "at": [1, 1], "facing": "east", "locked": true, "pick": "wq-rules:sneak" }],
+            "cells": [{ "at": [3, 2], "passable_from": ["west"] }]
           }
         ]
         """;
@@ -476,6 +483,34 @@ public sealed class WorldQueriesAndModifiersTests
         Assert.Null(World(runner, "world.path", """[[0, 1], [0, 0], { "area": "wq-camp:annex", "avoid_occupied": false }]""").RecordFields);
         runner.State.Variables["bridge_down"] = RustyTales.Kernel.Expressions.Value.Of(true);
         Assert.Equal(1m, Field(World(runner, "world.path", """[[0, 1], [0, 0], { "area": "wq-camp:annex" }]"""), "cost").One!.Value.Number);
+
+        // [3, 2] is entered only from its west side, as party movement has it: the step in from the east across
+        // the open ASCII edge is refused, the step in from the west is allowed, and the step back out west (the
+        // entry-only side) is refused.
+        Assert.Null(World(runner, "world.path", """[[4, 2], [3, 2], { "area": "wq-camp:annex", "max_cost": 1 }]""").RecordFields);
+        Assert.Equal(1m, Field(World(runner, "world.path", """[[2, 2], [3, 2], { "area": "wq-camp:annex" }]"""), "cost").One!.Value.Number);
+        Assert.Null(World(runner, "world.path", """[[3, 2], [2, 2], { "area": "wq-camp:annex", "max_cost": 1 }]""").RecordFields);
+        Assert.Equal(1m, Field(World(runner, "world.path", """[[3, 2], [3, 1], { "area": "wq-camp:annex" }]"""), "cost").One!.Value.Number);
+        runner.State.Area = annex;
+        runner.State.X = 4;
+        runner.State.Y = 2;
+        runner.State.Facing = Facing.West;
+        Assert.Contains(runner.Execute("forward", DeterministicRandom.Shared), fact => fact is RefusedFact);
+        Assert.Equal((4, 2), (runner.State.X, runner.State.Y));
+        runner.State.X = 2;
+        runner.State.Facing = Facing.East;
+        runner.Execute("forward", DeterministicRandom.Shared);
+        Assert.Equal((3, 2), (runner.State.X, runner.State.Y));
+        runner.State.Facing = Facing.West;
+        Assert.Contains(runner.Execute("forward", DeterministicRandom.Shared), fact => fact is RefusedFact);
+
+        // A tilemap-only area's door tile at [0, 1] is a door to nearby on each side it opens to, as world.cell
+        // and movement see the synthesized edges.
+        List<string> doors = World(runner, "world.nearby", """[[1, 1], 2, { "area": "wq-camp:vault", "kinds": ["door"] }]""").RecordList!
+            .Select(thing => Field(thing, "id").One!.Value.Text!)
+            .ToList();
+        Assert.Equal(["1,1,west", "0,1,north", "0,2,north"], doors);
+        Assert.Equal("door", Field(Field(Field(World(runner, "world.cell", """[1, 1, "wq-camp:vault"]"""), "edges"), "west"), "kind").One!.Value.Text);
     }
 
     [Fact]
@@ -514,6 +549,12 @@ public sealed class WorldQueriesAndModifiersTests
 
             // The mapless area's place_mesh door comes from the continuous interaction owner.
             Assert.Contains(Near("""[[2, 5, 0], 100, { "kinds": ["door"] }]"""), entry => entry.StartsWith("door:portcullis@", StringComparison.Ordinal));
+
+            // The closed portcullis is seen up to its own face, not hidden by its own slab; the solid barrier
+            // between the far room and it still hides it.
+            Assert.Contains(Near("""[[2, 5, 1.75], 6, { "kinds": ["door"], "in_sight": true }]"""), entry => entry.StartsWith("door:portcullis@", StringComparison.Ordinal));
+            Assert.Contains(Near("""[[17, 5, 1.75], 15, { "kinds": ["door"] }]"""), entry => entry.StartsWith("door:portcullis@", StringComparison.Ordinal));
+            Assert.DoesNotContain(Near("""[[17, 5, 1.75], 15, { "kinds": ["door"], "in_sight": true }]"""), entry => entry.StartsWith("door:portcullis@", StringComparison.Ordinal));
         });
     }
 

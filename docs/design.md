@@ -835,11 +835,12 @@ Scripts read the world through read-only `world.*` queries over the owners
 that already answer them, with no spatial state of their own: `world.cell`
 (a cell's passability, sight, label, edges with locks, ground, light and
 occupants), `world.path` (a deterministic cheapest path over the edges,
-doors and tile passability, avoiding occupants by default), `world.raycast`
-and `world.in_sight` (the spatial world's traced line and sight), and
-`world.nearby` (objects, actors, tactical bodies, doors and lights within a
-radius, optionally only those in sight). They are safe in read-only hooks
-and decide phases.
+doors, tile passability and one-way cells, avoiding occupants by default),
+`world.raycast` and `world.in_sight` (the spatial world's traced line and
+sight), and `world.nearby` (objects, actors, tactical bodies, doors and
+lights within a radius, optionally only those in sight; a continuous door is
+seen up to its own surface, as targeting sees it). They are safe in
+read-only hooks and decide phases.
 
 Runtime modifiers are keyed by a source tag: `set_modifier` sets one
 (`stat` and `check` on party members; `price`, `xp` and `loot` campaign-wide,

@@ -337,6 +337,10 @@ internal static class WorldScriptQueries
         // the origin's level and are seen cell to cell.
         bool continuous = ContinuousAreaConfig.IsContinuous(area);
         List<(string Kind, string Id, string Name, double X, double Y, double Z)> candidates = [];
+
+        // A continuous door is seen as the interaction owner sees it: up to its own surface, so its collider
+        // doesn't hide it, while a wall or another door between still does.
+        Dictionary<string, WorldInteraction.Candidate> continuousDoors = new(StringComparer.Ordinal);
         bool Wants(string kind) => kinds is null || kinds.Contains(kind);
         if (Wants("object"))
         {
@@ -369,11 +373,14 @@ internal static class WorldScriptQueries
                 runner, area, config, config.Reticle ?? ContinuousReticleConfig.Default, WorldInteractionDomain.StateOf(campaign.State), includeUndiscoveredSecrets: false);
             foreach (WorldInteraction.Candidate door in interactables.Where(candidate => candidate.Kind == "door"))
             {
-                candidates.Add(("door", door.MapDoorEdge?.Key ?? door.DoorId ?? door.Id, door.Name, door.X, door.Y, door.Z));
+                string doorId = door.MapDoorEdge?.Key ?? door.DoorId ?? door.Id;
+                candidates.Add(("door", doorId, door.Name, door.X, door.Y, door.Z));
+                continuousDoors[doorId] = door;
             }
         }
-        else if (Wants("door") && area.Json.TryGetProperty("map", out _))
+        else if (Wants("door") && (area.Json.TryGetProperty("map", out _) || runner.Rules.AreaTilemaps.ContainsKey(area)))
         {
+            // The grid owner's resolved edges: an ASCII map's doors, or a tilemap's synthesized door edges.
             AreaMap map = runner.Grid.Map(area);
             for (int y = 0; y < map.Height; y++)
             {
@@ -382,7 +389,7 @@ internal static class WorldScriptQueries
                     foreach (Facing facing in new[] { Facing.North, Facing.East, Facing.South, Facing.West })
                     {
                         AreaEdge edge = new(x, y, facing);
-                        if (edge.Canonical != edge || runner.Grid.EdgeFor(map, x, y, facing) != Campaigns.Edge.Door)
+                        if (edge.Canonical != edge || runner.Grid.EdgeFor(area, map, x, y, facing) != Campaigns.Edge.Door)
                         {
                             continue;
                         }
@@ -417,7 +424,9 @@ internal static class WorldScriptQueries
             WorldPoint target = continuous
                 ? origin with { X = x, Y = y, Z = z }
                 : SightPoint(origin, x, y);
-            bool visible = runner.World.InSight(origin, target);
+            bool visible = kind == "door" && continuousDoors.TryGetValue(id, out WorldInteraction.Candidate? continuousDoor)
+                ? WorldInteraction.InSightOf(runner, area, new SpatialVec3(origin.X, origin.Y, origin.Z), continuousDoor)
+                : runner.World.InSight(origin, target);
             if (sightOnly && !visible)
             {
                 continue;
