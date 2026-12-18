@@ -179,13 +179,15 @@ public static class ScriptDeclarations
         text.AppendLine("type ScriptJsonValue = ScriptJsonPrimitive | readonly ScriptJsonValue[] | ScriptJsonObject;");
         text.AppendLine("/** Validates any JSON-compatible value (including interface-typed records and State) while rejecting Map, Set, functions, and symbols at any depth. */");
         text.AppendLine("type ValidScriptJson<T> =");
-        text.AppendLine("    T extends ScriptJsonPrimitive | undefined ? T");
+        text.AppendLine("    [T] extends [never] ? never");
+        text.AppendLine("    : T extends ScriptJsonPrimitive | undefined ? T");
         text.AppendLine("    : T extends (...args: any[]) => any ? never");
         text.AppendLine("    : T extends ReadonlyMap<any, any> | ReadonlySet<any> ? never");
-        text.AppendLine("    : T extends ScriptJsonValue ? T");
-        text.AppendLine("    : T extends readonly unknown[] ? { readonly [K in keyof T]: ValidScriptJson<T[K]> }");
+        text.AppendLine("    : T extends readonly (infer U)[] ? readonly ValidScriptJson<U>[]");
+        text.AppendLine("    : T extends ScriptJsonObject ? T");
         text.AppendLine("    : T extends object ? { readonly [K in keyof T]: ValidScriptJson<T[K]> }");
         text.AppendLine("    : never;");
+        text.AppendLine("type TimerOptions<T> = { readonly payload?: ValidScriptJson<T>; readonly tag?: string };");
         text.AppendLine("/** Handles a timer set with after(). `state` is argument 0 (preserving compatibility with existing timers); optional payload passed to after() is argument 1. */");
         text.AppendLine("declare function timer(name: string, handler: (state: State, payload?: ScriptJsonValue) => void): void;");
         text.AppendLine("/** A command line the game takes from the player, a panel, the console or `tales play`: the handler gets its words (the verb first) and the state; returning a text refuses it with that reason. Pass { hidden: true } for internal/test verbs. */");
@@ -194,8 +196,7 @@ public static class ScriptDeclarations
         text.AppendLine("/** Sets a state field when the handler returns. */");
         text.AppendLine("declare function set<K extends keyof State>(field: K, value: State[K]): void;");
         text.AppendLine("/** Calls the timer handler `name` once `ms` milliseconds of game time have passed (on the kernel clock, in a real-time area). Optional `tag` replaces any pending timer with the same tag; optional JSON-compatible `payload` is passed as argument 1 to the handler. */");
-        text.AppendLine("declare function after<T>(ms: number, name: string, options: { readonly payload: T & ValidScriptJson<[T][T extends any ? 0 : never]>; readonly tag?: string }): void;");
-        text.AppendLine("declare function after(ms: number, name: string, options?: { readonly tag?: string; readonly payload?: undefined }): void;");
+        text.AppendLine("declare function after<T = undefined>(ms: number, name: string, options?: { readonly payload?: T; readonly tag?: string } & TimerOptions<T>): void;");
         text.AppendLine("/** Cancels any pending timer in this module scheduled with `tag`. */");
         text.AppendLine("declare function cancel_timer(tag: string): void;");
         text.AppendLine("/** Says a line in the game log and transcripts. */");

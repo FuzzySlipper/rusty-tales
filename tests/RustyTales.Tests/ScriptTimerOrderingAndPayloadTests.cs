@@ -569,14 +569,19 @@ public sealed class ScriptTimerOrderingAndPayloadTests
                 const bad: BadInterface = { bag: new Map([["a", 1]]) };
                 after(100, "fuse", { payload: bad });
             });
+            command("bad-opt-map", () => {
+                const opts: { tag?: string; payload?: Map<string, number> } = { payload: new Map([["a", 1]]) };
+                after(100, "fuse", opts);
+            });
             """);
 
         (int badTsCode, string badTsOut) = RunCli(scratch, "module", "validate", campDir);
         Assert.NotEqual(TalesCli.Ok, badTsCode);
         Assert.Contains("Map", badTsOut, StringComparison.Ordinal);
         Assert.Contains("Set", badTsOut, StringComparison.Ordinal);
-        Assert.Contains("cb", badTsOut, StringComparison.Ordinal);
+        Assert.Contains("() => number", badTsOut, StringComparison.Ordinal);
         Assert.Contains("BadInterface", badTsOut, StringComparison.Ordinal);
+        Assert.Contains("TimerOptions", badTsOut, StringComparison.Ordinal);
 
         // 2. TypeScript authoring surface accepts valid interface-typed payloads, State directly, and nested interface records.
         scratch.Write(Path.Combine("badpay-camp", "scripts", "bad.ts"), """
@@ -588,8 +593,14 @@ public sealed class ScriptTimerOrderingAndPayloadTests
                 name: string;
                 next?: TreePayload;
             }
+            function scheduleJson(options?: { tag?: string; payload?: ScriptJsonValue }): void {
+                after(140, "fuse", options);
+            }
+            function scheduleFuse(options?: { tag?: string; payload?: FusePayload }): void {
+                after(150, "fuse", options);
+            }
             timer("fuse", (_state, payload) => {
-                say(`ok:${JSON.stringify(payload)}`);
+                say(`ok:${payload === undefined ? "none" : JSON.stringify(payload)}`);
             });
             command("ok-interfaces", (_words, state) => {
                 const fuse: FusePayload = { target: "door", charges: 2 };
@@ -598,6 +609,10 @@ public sealed class ScriptTimerOrderingAndPayloadTests
                 after(110, "fuse", { payload: state });
                 after(120, "fuse", { payload: { nested: fuse, list: [fuse], tree } });
                 after(130, "fuse", { payload: { ok: true, items: [1, null, "x"] } });
+                scheduleJson({ tag: "j1" });
+                scheduleJson({ tag: "j2", payload: { n: 7 } });
+                scheduleFuse({ tag: "f1", payload: fuse });
+                scheduleFuse({ tag: "f2" });
             });
             """);
         (int okCode, string okOut) = RunCli(scratch, "module", "validate", campDir);
