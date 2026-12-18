@@ -63,6 +63,9 @@ function workspaceForCampaign(campaign: string): string {
     return "/home/agent/dev/tales-ultima";
   }
   if (campaign.startsWith("road-")) return "/home/agent/dev/tales-puzzler";
+  if (campaign.startsWith("doom-")) return "/home/agent/dev/tales-doom";
+  if (campaign.startsWith("delver-")) return "/home/agent/dev/tales-delver";
+  if (campaign.startsWith("enroth-")) return "/home/agent/dev/tales-enroth";
   return "/home/agent/dev/rusty-tales";
 }
 
@@ -124,6 +127,41 @@ function matchCandidateForPlay(candidates: PorterCandidate[], rawCmd: string): P
   for (const c of candidates) {
     if (c.exec.kind === "play") {
       if (c.exec.command.toLowerCase() === low) return c;
+    }
+  }
+  // Match continuous `turn <deg>` against aim_<id> candidates within 6 degrees
+  if (low.startsWith("turn ")) {
+    const deg = Number.parseFloat(low.slice(5).trim());
+    if (Number.isFinite(deg)) {
+      let bestAim: PorterCandidate | null = null;
+      let bestDiff = 6.0;
+      for (const c of candidates) {
+        if (c.exec.kind === "play" && c.exec.command.toLowerCase().startsWith("turn ")) {
+          const cDeg = Number.parseFloat(c.exec.command.slice(5).trim());
+          if (Number.isFinite(cDeg)) {
+            const diff = Math.abs(cDeg - deg);
+            if (diff <= bestDiff) {
+              bestDiff = diff;
+              bestAim = c;
+            }
+          }
+        }
+      }
+      if (bestAim) return bestAim;
+    }
+  }
+  // Match tactical `act <action> <actor> at <body>` by action + target body ID
+  if (low.startsWith("act ") && low.includes(" at ")) {
+    const m = low.match(/^act\s+(\S+)\s+\S+\s+at\s+(\S+)/);
+    if (m) {
+      const [, actId, targetId] = m;
+      const byTac = candidates.find(
+        (c) =>
+          c.exec.kind === "play" &&
+          c.exec.command.toLowerCase().startsWith(`act ${actId} `) &&
+          c.exec.command.toLowerCase().endsWith(` at ${targetId}`),
+      );
+      if (byTac) return byTac;
     }
   }
   // Match `talk <name|dir>` against talk_<id> if only one talk candidate exists
@@ -226,27 +264,47 @@ interface HarvestedDecision {
   gold_choice: string;
 }
 
-function findSessionJsonls(roots: string[], includeRoad: boolean): Array<{ file: string; provider: string; campaign: string; seed: string }> {
-  const found: Array<{ file: string; provider: string; campaign: string; seed: string }> = [];
+function findSessionJsonls(roots: string[], includeRoad: boolean): Array<{ file: string; kind: "session" | "trace"; provider: string; campaign: string; seed: string }> {
+  const found: Array<{ file: string; kind: "session" | "trace"; provider: string; campaign: string; seed: string }> = [];
   const walk = (dir: string) => {
     if (!fs.existsSync(dir)) return;
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, ent.name);
       if (ent.isDirectory()) {
         walk(full);
-      } else if (ent.isFile() && ent.name.endsWith(".jsonl") && ent.name !== "trace.jsonl") {
-        // Peek first line to verify SessionRecorder format
+      } else if (ent.isFile() && ent.name.endsWith(".jsonl")) {
+        // Peek first line to verify SessionRecorder OR pi-tales trace_header format
         try {
           const firstLine = fs.readFileSync(full, "utf8").split("\n", 1)[0];
           const hdr = JSON.parse(firstLine);
-          if (hdr?.type !== "session" || !hdr?.campaignId) continue;
-          const camp = String(hdr.campaignId);
-          if (!includeRoad && camp.startsWith("road-")) continue;
-          const seedMatch = full.match(/-s(\d+)/) || ent.name.match(/seed(\d+)/);
-          const seed = seedMatch ? seedMatch[1] : String(hdr.seed ?? "7");
-          const parts = full.split(path.sep);
-          const prov = parts.find((p) => ["codex-luna", "claude-haiku", "qwen4-nimo", "deepseek-flash"].includes(p)) || "unknown";
-          found.push({ file: full, provider: prov, campaign: camp, seed });
+          if (hdr?.type === "session" && hdr?.campaignId) {
+            const camp = String(hdr.campaignId);
+            if (!includeRoad && camp.startsWith("road-")) continue;
+            const seedMatch = full.match(/-s(\d+)/) || ent.name.match(/seed(\d+)/);
+            const seed = seedMatch ? seedMatch[1] : String(hdr.seed ?? "7");
+            const parts = full.split(path.sep);
+            const prov = parts.find((p) => ["codex-luna", "claude-haiku", "qwen4-nimo", "deepseek-flash"].includes(p)) || "unknown";
+            found.push({ file: full, kind: "session", provider: prov, campaign: camp, seed });
+          } else if (hdr?.type === "trace_header" && hdr?.campaign) {
+            let camp = String(hdr.campaign);
+            if (camp.includes(":")) camp = camp.split(":")[0];
+            if (!includeRoad && camp.startsWith("road-")) continue;
+            const seedMatch = full.match(/-s(\d+)/);
+            const seed = seedMatch ? seedMatch[1] : String(hdr.seed ?? "1");
+            const modelStr = String(hdr.model || "").toLowerCase();
+            const prov = modelStr.includes("qwen4")
+              ? "qwen4-nimo"
+              : modelStr.includes("inkling")
+                ? "inkling-m5"
+                : modelStr.includes("deepseek")
+                  ? "deepseek-flash"
+                  : modelStr.includes("luna")
+                    ? "codex-luna"
+                    : modelStr.includes("haiku")
+                      ? "claude-haiku"
+                      : "unknown";
+            found.push({ file: full, kind: "trace", provider: prov, campaign: camp, seed });
+          }
         } catch {
           // ignore non-session jsonl
         }
@@ -254,8 +312,8 @@ function findSessionJsonls(roots: string[], includeRoad: boolean): Array<{ file:
     }
   };
   for (const r of roots) walk(r);
-  // Deduplicate by (provider, campaign, seed) keeping largest session file
-  const best = new Map<string, { file: string; provider: string; campaign: string; seed: string; size: number }>();
+  // Deduplicate by (provider, campaign, seed) keeping largest file
+  const best = new Map<string, { file: string; kind: "session" | "trace"; provider: string; campaign: string; seed: string; size: number }>();
   for (const item of found) {
     const key = `${item.provider}:${item.campaign}:${item.seed}`;
     const size = fs.statSync(item.file).size;
@@ -289,7 +347,7 @@ function inferModeLabel(
 
 function harvestSession(
   talesBin: string,
-  meta: { file: string; provider: string; campaign: string; seed: string },
+  meta: { file: string; kind: "session" | "trace"; provider: string; campaign: string; seed: string },
   instIdx: number,
 ): HarvestedDecision[] {
   const rawLines = fs.readFileSync(meta.file, "utf8").split("\n").filter((l) => l.trim());
@@ -297,8 +355,17 @@ function harvestSession(
   for (const ln of rawLines.slice(1)) {
     try {
       const r = JSON.parse(ln);
-      if (r?.type === "command" && r?.payload) {
-        commands.push({ action: String(r.action || ""), payload: r.payload, accepted: r.accepted !== false });
+      if (meta.kind === "session") {
+        if (r?.type === "command" && r?.payload) {
+          commands.push({ action: String(r.action || ""), payload: r.payload, accepted: r.accepted !== false });
+        }
+      } else if (r?.type === "trace_step" && Array.isArray(r.commands)) {
+        const accepted = r.accepted !== false;
+        for (const cmd of r.commands) {
+          if (typeof cmd === "string" && cmd.trim()) {
+            commands.push({ action: "play", payload: { command: cmd.trim() }, accepted });
+          }
+        }
       }
     } catch {
       // ignore
@@ -337,14 +404,21 @@ function harvestSession(
   let stepsTaken = 0;
 
   const obsSections =
-    "position,journal,terrainMap,localNav,map,actors,objects,menu,ask,shop,tavern,temple,vault,training,fight";
+    "position,journal,clock,tactics,world_interaction,terrainMap,localNav,map,actors,objects,menu,ask,shop,tavern,temple,vault,training,fight";
+  let enabledSuperhot = false;
 
   try {
     for (let idx = 0; idx < commands.length; idx++) {
       const rec = commands[idx];
       const obsRes = execTales(talesBin, ["live", "observe", "--instance", inst, "--section", obsSections, "--json"]);
-      const obs = obsRes.json?.observation ?? obsRes.json;
+      let obs = obsRes.json?.observation ?? obsRes.json;
       if (!obs || typeof obs !== "object") break;
+      if (!enabledSuperhot && obs?.clock?.mode === "real_time" && obs?.clock?.superhot === false) {
+        execTales(talesBin, ["live", "play", "superhot on", "--instance", inst, "--json"]);
+        enabledSuperhot = true;
+        const shObs = execTales(talesBin, ["live", "observe", "--instance", inst, "--section", obsSections, "--json"]);
+        obs = shObs.json?.observation ?? shObs.json ?? obs;
+      }
 
       const pos = obs?.position ?? obs?.journal?.location ?? null;
       const tileKey = pos && typeof pos.x === "number" && typeof pos.y === "number" ? `${pos.x},${pos.y}` : "?,?";

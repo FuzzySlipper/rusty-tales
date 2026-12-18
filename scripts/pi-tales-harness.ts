@@ -640,8 +640,16 @@ export default function talesHarness(pi: ExtensionAPI): void {
       lastScreen === "combat"
         ? "position,journal,hud,fight"
         : "position,journal,clock,tactics,world_interaction,terrainMap,localNav,map,actors,objects,menu,ask,shop,tavern,temple,vault,training,fight";
-    const res = bridge.observe(sections);
+    let res = bridge.observe(sections);
     if (!res.ok || !res.observation) return null;
+    // Keep real-time areas in Superhot active-time mode during solo/agent play (including right after spawn or load).
+    if (res.observation?.clock?.mode === "real_time" && res.observation?.clock?.superhot === false) {
+      const sh = bridge.play("superhot on");
+      if (sh.ok) {
+        const reObs = bridge.observe(sections);
+        if (reObs.ok && reObs.observation) res = reObs;
+      }
+    }
     lastObsForPin = res.observation;
     updateTrackedState(res.observation, res.observation.journal);
     cachedPinnedState = formatPinnedLiveState(res.observation, res.observation.journal, planState);
