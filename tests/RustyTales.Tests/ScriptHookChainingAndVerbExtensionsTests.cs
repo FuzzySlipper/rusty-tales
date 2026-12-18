@@ -1964,4 +1964,63 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         Assert.Equal("op-rules:torch", HotbarDomain.StateOf(runner.State.Domains).SlotsForMember(1)[2].Id);
         Assert.Equal(1, ScriptSet.Field(ctx, rules.Scripts.FindModule("op-camp")!, "handled_count").GetInt32());
     }
+
+    [Fact]
+    public void Single_function_tactics_follow_up_hook_cannot_burn_dice_before_csharp_handler_and_preserves_terminal_null()
+    {
+        using TempModules scratch = new();
+        CampaignTests.Copy(TacticsMovementTests.Fixtures, scratch.Root);
+        string art = Path.Combine(Rules.RepositoryRoot, "modules");
+
+        // Give `reload` a rolling windup so any draw consumed before `tactics.follow_up.data` shifts its timing!
+        string actionsPath = Path.Combine(scratch.Root, "tactics-rules", "actions.json");
+        File.WriteAllText(
+            actionsPath,
+            File.ReadAllText(actionsPath).Replace("\"windup_ms\": \"2000\"", "\"windup_ms\": \"2000 + 1d6 * 100\"", StringComparison.Ordinal));
+
+        string fireScript = """
+            act fire 1
+            wait 700ms
+            act fire 1
+            """;
+        scratch.Write("fire.script", fireScript);
+
+        // 1. Baseline without tactics-drill: `tactics.follow_up.data` starts Reload with its seeded `2000 + 1d6 * 100` windup.
+        string baseTranscript = CliTranscript.Run(
+            scratch.Root,
+            ["play", "--campaign", "tactics-skirmish", "--modules", ".", "--modules", art, "--seed", "7", "--script", "fire.script"]);
+        string? baseReloadLine = baseTranscript.Split('\n').FirstOrDefault(l => l.Contains("Hale goes on to Reload: windup (", StringComparison.Ordinal));
+        Assert.True(baseReloadLine is not null, baseTranscript);
+
+        // 2. Sole single-function `tactics.follow_up` script attempting `roll(6)` before returning `undefined`:
+        //    `roll()` MUST be blocked with 0 draws consumed so C# `tactics.follow_up.data` rolls the exact same Reload windup!
+        string drillTs = Path.Combine(scratch.Root, "tactics-drill", "scripts", "drill.ts");
+        File.WriteAllText(drillTs, """
+            hook("tactics.follow_up", () => {
+                roll(6);
+                return undefined;
+            });
+            """);
+        string badTranscript = CliTranscript.Run(
+            scratch.Root,
+            ["module", "validate", "tactics-drill", "--modules", ".", "--modules", art],
+            ["play", "--campaign", "tactics-skirmish", "--modules", ".", "--modules", art, "--extension", "tactics-drill", "--seed", "7", "--script", "fire.script"]);
+        Assert.Contains("roll() can't run here", badTranscript, StringComparison.Ordinal);
+        string? badReloadLine = badTranscript.Split('\n').FirstOrDefault(l => l.Contains("Hale goes on to Reload: windup (", StringComparison.Ordinal));
+        Assert.Equal(baseReloadLine, badReloadLine);
+
+        // 3. Two-phase `tactics.follow_up` returning `null` preserves `null` as the terminal "no follow-up" answer!
+        File.WriteAllText(drillTs, """
+            hook("tactics.follow_up", {
+                when: () => true,
+                run: () => null,
+            });
+            """);
+        string nullTranscript = CliTranscript.Run(
+            scratch.Root,
+            ["module", "validate", "tactics-drill", "--modules", ".", "--modules", art],
+            ["play", "--campaign", "tactics-skirmish", "--modules", ".", "--modules", art, "--extension", "tactics-drill", "--seed", "7", "--script", "fire.script"]);
+        Assert.DoesNotContain("Script error", nullTranscript, StringComparison.Ordinal);
+        Assert.DoesNotContain("Hale goes on to Reload", nullTranscript, StringComparison.Ordinal);
+    }
 }

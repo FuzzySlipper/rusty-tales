@@ -132,7 +132,10 @@ The Game and `tales play` load only the compiled JavaScript; a packed module car
 A loose module under `rusty dev` uses what validate last compiled: run it again after editing a script.
 
 Example (scripts/drill.ts):
-  hook("volley.misfires", (shot, state) => state.smoke || roll(100) <= shot.chance * 100);
+  hook("volley.misfires", {
+      when: () => true,
+      run: (shot, state) => state.smoke || roll(100) <= shot.chance * 100,
+  });
   
   on("volley.fired", (shot, state) => {
       set("volleys", state.volleys + 1);

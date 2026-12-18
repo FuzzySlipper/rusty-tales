@@ -3,13 +3,16 @@
 // while powder smoke hangs over the rank, and a timer on the kernel clock
 // clears the smoke.
 
-hook("volley.misfires", (shot, state) => {
-    if (state.smoke) {
-        // A shot fired blind through the smoke always hangs fire.
-        return true;
-    }
+hook("volley.misfires", {
+    when: () => true,
+    run: (shot, state) => {
+        if (state.smoke) {
+            // A shot fired blind through the smoke always hangs fire.
+            return true;
+        }
 
-    return roll(100) <= shot.chance * 100;
+        return roll(100) <= shot.chance * 100;
+    },
 });
 
 on("volley.fired", (shot, state) => {

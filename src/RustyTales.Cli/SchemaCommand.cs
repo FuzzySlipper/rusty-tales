@@ -1053,7 +1053,10 @@ internal static class SchemaCommand
         """;
 
     private const string ScriptExample = """
-        hook("volley.misfires", (shot, state) => state.smoke || roll(100) <= shot.chance * 100);
+        hook("volley.misfires", {
+            when: () => true,
+            run: (shot, state) => state.smoke || roll(100) <= shot.chance * 100,
+        });
 
         on("volley.fired", (shot, state) => {
             set("volleys", state.volleys + 1);

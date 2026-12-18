@@ -588,6 +588,7 @@ public sealed class ScriptSet
         }
 
         bool chained = chain.Count > 1;
+        bool hasCsharpHook = _registry.Hooks.Any(hook => hook.Point == point);
         IReadOnlyList<(string Name, ScriptArg Value)> queryFields = point.QueryForScript(query);
         foreach (ModuleScriptsLoaded module in chain)
         {
@@ -614,7 +615,7 @@ public sealed class ScriptSet
 
             object? produced = null;
             bool answered = false;
-            string? noDiceReason = !point.ReadOnly && !twoPhase && (chained || point.NullPasses || point.FalsePasses)
+            string? noDiceReason = !point.ReadOnly && !twoPhase && (chained || hasCsharpHook || point.NullPasses || point.FalsePasses)
                 ? $"{(chained ? "chained " : "")}single-function hook {point.Name} may pass to another handler or built-in fallback; use hook(\"{point.Name}\", {{ when, run }}) so a read-only when guard decides before run rolls dice"
                 : null;
             Call(context, module, $"hook {point.Name}", handlers => handlers.Hooks[point.Name].Run, (engine, handler, state) =>
