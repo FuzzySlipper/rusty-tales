@@ -89,7 +89,10 @@ public static partial class DefinitionTypes
             new("clips", new MapKind(new TextKind(), new TextKind()), false, "Optional mapping from viewmodel states (idle, windup, commit, effect, recovery, fire, reload, raise) to animation names in the sheet's \"animations\" map."),
             new("scale", new NumberKind(), false, "Optional viewmodel height scale multiplier (default 1.0)."),
             new("bob_amplitude", new NumberKind(), false, "Optional continuous-movement walk bob intensity multiplier (default 1.0; 0 disables bob)."),
+            new("offset_x", new NumberKind(), false, "Optional horizontal offset in percent of viewport width (default 0; positive shifts right)."),
             new("offset_y", new NumberKind(), false, "Optional vertical offset in percent of viewport height (default 0)."),
+            new("sway_amplitude", new NumberKind(), false, "Optional camera look-inertia sway multiplier (default 1.0; 0 disables look sway)."),
+            new("motion_profile", new EnumKind(["none", "slash_arc", "thrust", "overhead_slam", "bow_draw", "wand_recoil"]), false, "Optional procedural swing/recoil motion curve layered over the sprite across windup -> commit -> effect -> recovery (default \"none\")."),
         ]);
     }
 }

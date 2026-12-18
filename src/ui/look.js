@@ -790,18 +790,65 @@ export const BASE_LOOK = `
 }
 .gb-fps-reticle::before { left: 6px; top: 0; width: 2px; height: 14px; }
 .gb-fps-reticle::after { left: 0; top: 6px; width: 14px; height: 2px; }
+.gb-hit-marker {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  transform: translate(-50%, -50%) scale(0.75);
+  opacity: 0;
+  pointer-events: none;
+}
+.gb-hit-marker::before,
+.gb-hit-marker::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  top: 0;
+  width: 2px;
+  height: 22px;
+  background: linear-gradient(
+    to bottom,
+    rgba(255, 238, 170, 0.96) 0%,
+    rgba(255, 238, 170, 0.96) 32%,
+    transparent 32%,
+    transparent 68%,
+    rgba(255, 238, 170, 0.96) 68%,
+    rgba(255, 238, 170, 0.96) 100%
+  );
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.95));
+}
+.gb-hit-marker::before { transform: rotate(45deg); }
+.gb-hit-marker::after { transform: rotate(-45deg); }
+.gb-hit-marker.is-active {
+  animation: gb-hit-marker-pop 140ms ease-out 1 forwards;
+}
+@keyframes gb-hit-marker-pop {
+  0% { opacity: 1; transform: translate(-50%, -50%) scale(1.18); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(0.92); }
+}
 .gb-viewmodel-rig {
   --gb-vm-scale: 1;
   --gb-vm-bob: 1;
+  --gb-vm-offset-x: 0%;
   --gb-vm-offset-y: 0%;
   position: absolute;
-  left: 50%;
+  left: calc(50% + var(--gb-vm-offset-x));
   bottom: var(--gb-vm-offset-y);
   height: calc(44% * var(--gb-vm-scale));
   transform: translateX(-50%);
   display: flex;
   align-items: flex-end;
   justify-content: center;
+}
+.gb-viewmodel-motion {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  height: 100%;
+  transform-origin: 50% 85%;
 }
 .gb-viewmodel-rig.is-moving {
   animation: gb-vm-bob 0.65s ease-in-out infinite;

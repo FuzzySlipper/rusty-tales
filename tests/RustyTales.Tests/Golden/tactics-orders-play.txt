@@ -20,10 +20,8 @@ seed 1
   Tomb rat 2 (rats.2) of Rat pack: hp 2/2
   Tomb rat 3 (rats.3) of Rat pack: hp 2/2
 > loose
-  tactics-orders: {"op":"start_action","actor":"Ada","action":"tactics-rules:javelin"}.
   Ada's Javelin: windup (0-300 ms).
   Ada's Javelin aims at Ghoul.
-  tactics-orders: {"op":"start_action","actor":"Brom","action":"tactics-rules:javelin"}.
   Brom's Javelin: windup (0-300 ms).
   Brom's Javelin aims at Ghoul.
 > wait 1s
@@ -53,13 +51,11 @@ seed 1
   Shot 3 (Ada) strikes Ghoul at [4, 0] at 1700 ms.
   Ghoul loses 2 hit points (0 left).
   Ghoul is down at 1700 ms.
-  tactics-orders: {"op":"run_operations","operations":"tactics-rules:grave_chill","creature":"Ada"}.
   Ada loses 1 hit points (19 left).
   Ada is Chilled.
   Ghoul is defeated at [4, 0] at 1700 ms.
   Experience: Ada 7, Brom 7.
   The ghoul crumbles into the grave dirt.
-  tactics-orders: {"op":"run_event","event":"tactics-rules:dirge"}.
   A dirge rises from the dark as the dead lie still again.
 > members
   Members at 2000 ms:
@@ -84,9 +80,7 @@ seed 1
   Tomb rat 3 (rats.3) of Rat pack: hp 2/2
   defeated here: ghoul
 > loose
-  tactics-orders: {"op":"start_action","actor":"Ada","action":"tactics-rules:javelin"}.
   tactics-orders's op start_action was refused: Ada can't Javelin: nothing in reach.
-  tactics-orders: {"op":"start_action","actor":"Brom","action":"tactics-rules:javelin"}.
   tactics-orders's op start_action was refused: Brom can't Javelin: nothing in reach.
 > act javelin all
   Can't: Ada can't Javelin: nothing in reach. Brom can't Javelin: nothing in reach.
@@ -144,7 +138,6 @@ seed 1
   Tomb rat 1 loses 2 hit points (0 left).
   Tomb rat 1's Gnaw is cut short in its recovery at 6700 ms (down).
   Tomb rat 1 of Rat pack is down at 6700 ms.
-  tactics-orders: {"op":"run_operations","operations":"tactics-rules:grave_chill","creature":"Ada"}.
   Ada loses 1 hit points (15 left).
   Ada is Chilled.
   Brom's Spear: commit (6700-6700 ms).
@@ -153,7 +146,6 @@ seed 1
   Tomb rat 2 loses 2 hit points (0 left).
   Tomb rat 2's Gnaw is cut short in its recovery at 6700 ms (down).
   Tomb rat 2 of Rat pack is down at 6700 ms.
-  tactics-orders: {"op":"run_operations","operations":"tactics-rules:grave_chill","creature":"Brom"}.
   Brom loses 1 hit points (19 left).
   Brom is Chilled.
   Ada's Spear: recovery (6750-7000 ms).
@@ -180,12 +172,10 @@ seed 1
   Tomb rat 3 loses 2 hit points (0 left).
   Tomb rat 3's Gnaw is cut short in its recovery at 7300 ms (down).
   Tomb rat 3 of Rat pack is down at 7300 ms.
-  tactics-orders: {"op":"run_operations","operations":"tactics-rules:grave_chill","creature":"Ada"}.
   Ada loses 1 hit points (13 left).
   Ada is Chilled.
   Rat pack is defeated at [3, 0] at 7300 ms.
   Experience: Ada 3, Brom 3.
-  tactics-orders: {"op":"run_event","event":"tactics-rules:dirge"}.
   A dirge rises from the dark as the dead lie still again.
   Brom's Spear: commit (7300-7300 ms).
   Brom's Spear: effect (7300-7350 ms).

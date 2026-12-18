@@ -50,6 +50,21 @@ public sealed class TacticalFigures : IDisposable
 
     /// <summary>The lunge tweens an action started, by (body, actor), so cutting it short ends them.</summary>
     private readonly Dictionary<(string Body, string Actor), List<TweenHandle>> _lunges = [];
+    private float _pendingCameraShake;
+    private float _pendingCameraKick;
+
+    /// <summary>Consumes any real-time camera shake / kick impulse triggered by recent <c>BodyHitFact</c> cues (#11882).</summary>
+    public bool ConsumeCameraImpulse(out float shake, out float kick)
+    {
+        shake = _pendingCameraShake;
+        kick = _pendingCameraKick;
+        _pendingCameraShake = 0f;
+        _pendingCameraKick = 0f;
+        return shake > 0f || MathF.Abs(kick) > 1e-4f;
+    }
+
+    /// <summary>Exposes whether the drawn figure for <paramref name="bodyId"/> currently displays a hit-flash (for tests, #11882).</summary>
+    internal bool IsBodyHitFlashing(string bodyId) => _bodies.TryGetValue(bodyId, out Drawn? d) && d.Figure.IsHitFlashing;
     private readonly List<(ulong ObjectId, Vector3 Offset, float Seconds, float Elapsed)> _pendingShots = [];
     private readonly List<IDisposable> _retired = [];
     private readonly List<TweenReadout> _started = [];
@@ -347,6 +362,17 @@ public sealed class TacticalFigures : IDisposable
                     FinishAction(done.Body, done.Actor);
                     break;
                 case BodyHitFact hit when hit.Area == areaId:
+                    (float hitFlashMs, float hitRecoil, float hitShake, float hitKick) = ReadHitFeel(rules, hit, isPartyStruck: hit.Struck == partyBody);
+                    if (hitShake > 0f)
+                    {
+                        _pendingCameraShake = MathF.Max(_pendingCameraShake, hitShake);
+                    }
+
+                    if (MathF.Abs(hitKick) > 1e-4f)
+                    {
+                        _pendingCameraKick = hitKick;
+                    }
+
                     if (_bodies.TryGetValue(hit.Struck, out Drawn? struckDrawn) && !struckDrawn.Dead)
                     {
                         string? painClip = struckDrawn.Figure.HasAnimation("pain") ? "pain"
@@ -357,6 +383,31 @@ public sealed class TacticalFigures : IDisposable
                             struckDrawn.PainUntilMs = nowMs + 300;
                             struckDrawn.Standing = null;
                             struckDrawn.Figure.Play(painClip, loop: false);
+                        }
+
+                        if (hitFlashMs > 0f)
+                        {
+                            struckDrawn.HitFlashRemaining = hitFlashMs / 1000f;
+                            struckDrawn.Figure.SetHitFlash(true);
+                        }
+
+                        if (hitRecoil > 0f)
+                        {
+                            Vector3 away = struckDrawn.LastGround - eye;
+                            away.Y = 0f;
+                            Vector3 pushDir = away.LengthSquared() > 1e-4f
+                                ? Vector3.Normalize(away)
+                                : (look.LengthSquared() > 1e-4f ? Vector3.Normalize(new Vector3(look.X, 0f, look.Z)) : Vector3.UnitZ);
+                            _pending.Add(new Pending(
+                                struckDrawn,
+                                default,
+                                default,
+                                0.16f,
+                                0f,
+                                TweenEasingKind.QuadOut,
+                                pushDir * (0.22f * hitRecoil),
+                                Owner: null,
+                                HitRecoil: hitRecoil));
                         }
                     }
 
@@ -514,10 +565,18 @@ public sealed class TacticalFigures : IDisposable
             List<TweenSegment> segments = [];
             if (pending.Lunge is Vector3 lunge)
             {
-                // A punch forward and back over the published place, layered over any move under way.
-                float reach = pending.Seconds * 0.35f;
+                // A punch forward (attack lunge) or knockback recoil + squash impulse (hit reaction, #11882) layered over the published pose.
+                float reach = pending.Seconds * (pending.HitRecoil > 0f ? 0.28f : 0.35f);
                 segments.Add(TweenSegment.Move(Vector3.Zero, lunge, reach, TweenEasingKind.QuadOut));
                 segments.Add(TweenSegment.Move(lunge, Vector3.Zero, pending.Seconds - reach, TweenEasingKind.QuadInOut).At(reach));
+                if (pending.HitRecoil > 0f)
+                {
+                    float squash = Math.Clamp(pending.HitRecoil, 0f, 1f) * 0.16f;
+                    Vector3 squashed = new(1f + squash, 1f - squash, 1f);
+                    segments.Add(TweenSegment.Scale(Vector3.One, squashed, reach, TweenEasingKind.QuadOut));
+                    segments.Add(TweenSegment.Scale(squashed, Vector3.One, pending.Seconds - reach, TweenEasingKind.QuadOut).At(reach));
+                }
+
                 foreach (ulong objectId in figure.Objects)
                 {
                     TweenReadout started = _engine.Tween.Start(new TweenStartRequest(objectId, segments.ToArray(), ReadOnlyMemory<TweenMarker>.Empty, 1, false, false, TweenClock.World, TweenStart.Layer, pending.Elapsed));
@@ -566,14 +625,39 @@ public sealed class TacticalFigures : IDisposable
         int playing = _fx.TransientCount;
         bool changed = _fx.Tick(worldSeconds, frames);
         changed |= AdvanceWalkHolds(worldSeconds);
+        bool flashChanged = AdvanceHitFlashes(worldSeconds);
         bool despawned = AdvanceDespawns(worldSeconds);
         foreach (Drawn drawn in _bodies.Values)
         {
             changed |= drawn.Figure.Tick(frames);
         }
 
-        emit = _fx.TransientCount != playing || despawned;
+        emit = _fx.TransientCount != playing || despawned || flashChanged;
         return changed || emit;
+    }
+
+    internal bool AdvanceHitFlashes(float worldSeconds)
+    {
+        if (worldSeconds <= 0f)
+        {
+            return false;
+        }
+
+        bool changed = false;
+        foreach (Drawn drawn in _bodies.Values)
+        {
+            if (drawn.HitFlashRemaining > 0f)
+            {
+                drawn.HitFlashRemaining = MathF.Max(0f, drawn.HitFlashRemaining - worldSeconds);
+                if (drawn.HitFlashRemaining <= 0f && drawn.Figure.IsHitFlashing)
+                {
+                    drawn.Figure.SetHitFlash(false);
+                    changed = true;
+                }
+            }
+        }
+
+        return changed;
     }
 
     private bool AdvanceDespawns(float worldSeconds)
@@ -840,6 +924,40 @@ public sealed class TacticalFigures : IDisposable
     /// A blow or shot from a timed action struck a body: the action's <c>hit</c> beat plays
     /// at it (its figure's middle, the party's ahead of the camera, or else its cell).
     /// </summary>
+    private static (float HitFlashMs, float HitRecoil, float Shake, float CameraKick) ReadHitFeel(RuleSet rules, BodyHitFact hit, bool isPartyStruck)
+    {
+        float flashMs = 85f;
+        float recoil = 0.35f;
+        float shake = isPartyStruck ? 0.24f : 0f;
+        float kick = 0f;
+        if (rules.Find(TacticsActionTypes.TimedAction, hit.Source, out _) is Definition action
+            && rules.TimedActionFxCues.TryGetValue(action, out Definition? cue)
+            && cue.Json.TryGetProperty("hit", out JsonElement beat))
+        {
+            if (beat.TryGetProperty("hit_flash_ms", out JsonElement flashEl))
+            {
+                flashMs = Math.Clamp((float)flashEl.GetDouble(), 0f, 500f);
+            }
+
+            if (beat.TryGetProperty("hit_recoil", out JsonElement recoilEl))
+            {
+                recoil = Math.Clamp((float)recoilEl.GetDouble(), 0f, 1f);
+            }
+
+            if (beat.TryGetProperty("shake", out JsonElement shakeEl))
+            {
+                shake = MathF.Max(shake, Math.Clamp((float)shakeEl.GetDouble(), 0f, 1f));
+            }
+
+            if (beat.TryGetProperty("camera_kick", out JsonElement kickEl))
+            {
+                kick = Math.Clamp((float)kickEl.GetDouble(), -1f, 1f);
+            }
+        }
+
+        return (flashMs, recoil, shake, kick);
+    }
+
     private void PlayHit(AreaScene scene, BodyHitFact hit, Vector3 cell, Vector3? party)
     {
         GameAreaContext ctx = scene.Game();
@@ -975,6 +1093,9 @@ public sealed class TacticalFigures : IDisposable
 
         /// <summary>Clock ms until which a hit-triggered pain recoil clip holds before returning to idle/walk.</summary>
         public long PainUntilMs { get; set; }
+
+        /// <summary>Remaining world seconds to keep the white additive hit-flash active on this figure (#11882).</summary>
+        public float HitFlashRemaining { get; set; }
     }
 
     private static (float X, float Y) ResolveFocus(string? partyBody, SortedDictionary<string, TacticalBody> bodies, CampaignRunner runner, Vector3 eye)
@@ -997,8 +1118,8 @@ public sealed class TacticalFigures : IDisposable
             ? ((float)body.WorldX!.Value, (float)body.WorldY!.Value)
             : (body.Pose.X + 0.5f, body.Pose.Y + 0.5f);
 
-    /// <summary>A tween to start after the publish: a move from <paramref name="From"/> to <paramref name="To"/>, or a lunge layered over it by the action <paramref name="Owner"/>.</summary>
-    private sealed record Pending(Drawn Body, Pose From, Pose To, float Seconds, float Elapsed, TweenEasing Easing, Vector3? Lunge, (string Body, string Actor)? Owner = null);
+    /// <summary>A tween to start after the publish: a move from <paramref name="From"/> to <paramref name="To"/>, a lunge, or a hit-recoil impulse (#11882).</summary>
+    private sealed record Pending(Drawn Body, Pose From, Pose To, float Seconds, float Elapsed, TweenEasing Easing, Vector3? Lunge, (string Body, string Actor)? Owner = null, float HitRecoil = 0f);
 }
 
 /// <summary>

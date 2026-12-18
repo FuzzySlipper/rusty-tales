@@ -4,7 +4,7 @@ seed 1
   The party receives 2 × Tool.
   Offer? [1] Offer two  [2] Leave
 > status
-  A (hit points 6/6, 0 xp) | B (hit points 6/6, 0 xp) | gold 10 (5 + 5) | carrying Tool, Tool
+  A (hit points 6/6, 0 xp) | B (hit points 6/6, 0 xp) | gold 10 (5 + 5) | carrying 2x Tool
 > choose 1
   The party chooses 1: Offer two.
   The party hands over 2 × Tool.

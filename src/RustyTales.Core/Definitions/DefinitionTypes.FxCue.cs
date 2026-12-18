@@ -61,6 +61,12 @@ public static partial class DefinitionTypes
         new("lunge", new NumberKind(), false, "How far the actor's figure punches forward along its facing as the phase starts, in cells (0..1; default 0): a tween over the figure that settles by the phase's end."),
         new("sound", new ReferenceKind("asset", "sound"), false, "Optional audio asset or sound_bank played as the phase starts, on the world-clock sfx bus."),
         new("decal_duration", new NumberKind(), false, "Seconds ground decals from the FX linger (>= 0; defaults to 6.0; 0 persists while the area shows)."),
+        new("hit_stop_ms", new NumberKind(), false, "On timed_action hit: optional brief viewmodel/hit-frame freeze duration in milliseconds (0..250; default 0)."),
+        new("shake", new NumberKind(), false, "On timed_action hit: optional brief real-time camera shake amplitude (0..1; default 0)."),
+        new("camera_kick", new NumberKind(), false, "On timed_action hit: optional directional camera recoil kick impulse (-1..1; default 0)."),
+        new("hit_marker", new BooleanKind(), false, "On timed_action hit: whether confirming a player hit flashes a reticle hit-confirm tick (defaults to true for party hits)."),
+        new("hit_flash_ms", new NumberKind(), false, "On timed_action hit: brief additive white emissive flash duration in milliseconds on a struck 3D billboard sprite (0..500; default 85; 0 disables)."),
+        new("hit_recoil", new NumberKind(), false, "On timed_action hit: brief knockback recoil and squash/stretch impulse on a struck 3D billboard sprite (0..1; default 0.35; 0 disables)."),
     ]);
 
     public static DefinitionType FxCue { get; } = new(

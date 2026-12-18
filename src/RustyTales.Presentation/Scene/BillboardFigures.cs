@@ -19,7 +19,7 @@ public sealed class BillboardFigureRenderer(SceneServices services) : IFigureRen
         BillboardMode mode = request.Billboard == FigureBillboard.Facing ? BillboardMode.Spherical : BillboardMode.Cylindrical;
         return art.IsLit
             ? new BillboardFigure(art, services.Eye, mode, services.Ids.Objects.Take())
-            : new BillboardFigure(art, art.CreateFigure(mode), services.Ids.Objects.Take());
+            : new BillboardFigure(art, art.CreateFigure(mode), services.Eye, mode, services.Ids.Objects.Take());
     }
 }
 
@@ -40,6 +40,7 @@ public sealed class BillboardFigure : IFigure
     private bool _faceRight = true;
     private float _height;
     private float _poseScale = 1f;
+    private bool _hitFlash;
 
     // Lit-quad animation state (used only when _art.IsLit is true).
     private SpritePlaybackFrame[]? _litFrames;
@@ -47,10 +48,12 @@ public sealed class BillboardFigure : IFigure
     private double _litElapsed;
     private int _litFrameIndex;
 
-    internal BillboardFigure(SpriteArt art, Appearance appearance, ulong objectId)
+    internal BillboardFigure(SpriteArt art, Appearance appearance, SceneEye eye, BillboardMode mode, ulong objectId)
     {
         _art = art;
         _appearance = appearance;
+        _eye = eye;
+        _billboardMode = mode;
         _objectId = objectId;
         _faceRight = art.FacesRight;
         _height = art.Height;
@@ -190,8 +193,22 @@ public sealed class BillboardFigure : IFigure
     {
     }
 
+    public bool IsHitFlashing => _hitFlash;
+
+    public void SetHitFlash(bool active) => _hitFlash = active;
+
     public void Emit(bool visible, SceneFacts facts)
     {
+        if (_hitFlash)
+        {
+            Quaternion rot = SpriteArt.BillboardRotation(Placement.Translation, _height, _eye!.Position, _billboardMode);
+            Transform world = new(Placement.Translation, rot, new Vector3(_poseScale));
+            bool mirrored = _faceRight != _art.FacesRight;
+            Appearance flashAppearance = _art.HitFlashAppearance(_litFrameIndex, mirrored);
+            facts.Appearances.Add(new AppearanceFact(_objectId, false, 0, world, flashAppearance, visible, RenderLayer.Scene));
+            return;
+        }
+
         if (_art.IsLit)
         {
             Quaternion rot = SpriteArt.BillboardRotation(Placement.Translation, _height, _eye!.Position, _billboardMode);

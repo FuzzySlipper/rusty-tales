@@ -393,6 +393,12 @@ internal static partial class SessionProjection
                 ["selectedCell"] = worldCam.SelectedCell is { } sc ? new JsonArray(sc.X, sc.Y) : null,
             };
             projection["viewmodel"] = Viewmodel(runner, state, imageUrl);
+            projection["combatFeedback"] = new JsonObject
+            {
+                ["hitSeq"] = session.RealtimeHitSeq,
+                ["hitStopMs"] = session.RealtimeHitStopMs,
+                ["hitMarker"] = session.RealtimeHitMarker,
+            };
             TacticsState? squadTacticsState = TacticsDomain.Find(state.Domains);
             TacticsArea? squadTacticsSetup = TacticsArea.Find(runner.Rules, state.Area.QualifiedId);
             projection["squad"] = new JsonObject
@@ -2163,6 +2169,7 @@ internal static partial class SessionProjection
         long phaseElapsedMs = 0;
         long phaseDurationMs = 0;
         bool bodyMoving = false;
+        (bool holdingWindup, double charge) = TacticsDomain.LeaderHoldState(runner);
         if (TacticsDomain.Find(state.Domains) is TacticsState tactics
             && tactics.Areas.TryGetValue(state.Area.QualifiedId, out SortedDictionary<string, TacticalBody>? bodies)
             && TacticsArea.Find(rules, state.Area.QualifiedId) is TacticsArea setup
@@ -2177,6 +2184,10 @@ internal static partial class SessionProjection
                 actionId = running.Action;
                 phaseElapsedMs = Math.Max(0, state.Clock.ElapsedMs - running.PhaseStartMs);
                 phaseDurationMs = running.Phase >= 0 && running.Phase < running.Durations.Count ? running.Durations[running.Phase] : 0;
+                if (!holdingWindup && running.Charge > 0m)
+                {
+                    charge = Math.Clamp((double)running.Charge, 0.0, 1.0);
+                }
             }
         }
 
@@ -2220,7 +2231,15 @@ internal static partial class SessionProjection
 
         double scale = vm.TryGetProperty("scale", out JsonElement scaleEl) ? Math.Clamp(scaleEl.GetDouble(), 0.25, 3.0) : 1.0;
         double bobAmplitude = vm.TryGetProperty("bob_amplitude", out JsonElement bobEl) ? Math.Clamp(bobEl.GetDouble(), 0.0, 3.0) : 1.0;
+        double offsetX = vm.TryGetProperty("offset_x", out JsonElement offXEl) ? Math.Clamp(offXEl.GetDouble(), -50.0, 50.0) : 0.0;
         double offsetY = vm.TryGetProperty("offset_y", out JsonElement offEl) ? Math.Clamp(offEl.GetDouble(), -50.0, 50.0) : 0.0;
+        double swayAmplitude = vm.TryGetProperty("sway_amplitude", out JsonElement swayEl) ? Math.Clamp(swayEl.GetDouble(), 0.0, 3.0) : 1.0;
+        string motionProfile = vm.TryGetProperty("motion_profile", out JsonElement mpEl) && mpEl.ValueKind == JsonValueKind.String
+            ? mpEl.GetString()!
+            : "none";
+        WorldPose? lookPose = ContinuousWorldDomain.ActivePose(state);
+        double lookYaw = lookPose is not null ? Math.Round(lookPose.Value.Yaw, 4) : (int)state.Facing * 90.0;
+        double lookPitch = lookPose is not null ? Math.Round(lookPose.Value.Pitch, 4) : 0.0;
 
         return new JsonObject
         {
@@ -2234,9 +2253,16 @@ internal static partial class SessionProjection
             ["phaseElapsedMs"] = phaseElapsedMs,
             ["phaseDurationMs"] = phaseDurationMs,
             ["moving"] = moving,
+            ["holding"] = holdingWindup,
+            ["charge"] = Math.Round(Math.Clamp(charge, 0.0, 1.0), 4),
             ["scale"] = scale,
             ["bobAmplitude"] = bobAmplitude,
+            ["offsetX"] = offsetX,
             ["offsetY"] = offsetY,
+            ["swayAmplitude"] = swayAmplitude,
+            ["motionProfile"] = motionProfile,
+            ["lookYaw"] = lookYaw,
+            ["lookPitch"] = lookPitch,
         };
     }
 

@@ -52,12 +52,10 @@ seed 1
   Shot 3 (Ada) strikes Ghoul at [4, 0] at 1700 ms.
   Ghoul loses 2 hit points (0 left).
   Ghoul is down at 1700 ms.
-  tactics-wits: felled is now 1.
   Objective: Ada fells ghoul of ghoul at 1700 ms (1 felled).
   Ghoul is defeated at [4, 0] at 1700 ms.
   Experience: Ada 7, Brom 7.
   The ghoul crumbles into the grave dirt.
-  tactics-wits: cleared is now 1.
   Objective: ghoul is beaten (1 member), 1 of 2.
 > members
   Members at 2000 ms:
@@ -125,7 +123,6 @@ seed 1
   Tomb rat 1 loses 2 hit points (0 left).
   Tomb rat 1's Gnaw is cut short in its recovery at 4700 ms (down).
   Tomb rat 1 of Rat pack is down at 4700 ms.
-  tactics-wits: felled is now 2.
   Objective: Brom fells rats.1 of rats at 4700 ms (2 felled).
   Brom's Spear: recovery (4750-5000 ms).
   Tomb rat 2 finishes Gnaw at 4850 ms.
@@ -157,7 +154,6 @@ seed 1
   Tomb rat 2 loses 2 hit points (0 left).
   Tomb rat 2's Gnaw is cut short in its effect at 5140 ms (down).
   Tomb rat 2 of Rat pack is down at 5140 ms.
-  tactics-wits: felled is now 3.
   Objective: Ada fells rats.2 of rats at 5140 ms (3 felled).
   Ada's Spear: recovery (5190-5440 ms).
   Tomb rat 3's Gnaw: commit (5200-5200 ms).
@@ -179,13 +175,10 @@ seed 1
   Tomb rat 3 loses 2 hit points (0 left).
   Tomb rat 3's Gnaw is cut short in its windup at 5740 ms (down).
   Tomb rat 3 of Rat pack is down at 5740 ms.
-  tactics-wits: felled is now 4.
   Objective: Brom fells rats.3 of rats at 5740 ms (4 felled).
   Rat pack is defeated at [3, 0] at 5740 ms.
   Experience: Ada 3, Brom 3.
-  tactics-wits: cleared is now 2.
   Objective: rats is beaten (3 members), 2 of 2.
-  tactics-wits: clear is now true.
   Objective met at 5740 ms: the catacomb is clear, 4 felled.
   Brom's Spear: recovery (5790-6040 ms).
   Brom finishes Spear at 6040 ms.

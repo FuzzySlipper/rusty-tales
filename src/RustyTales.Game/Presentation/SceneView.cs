@@ -131,6 +131,38 @@ internal sealed class SceneView : IDisposable
     /// <summary>Exposes the current camera focus world position for presentation tests (#11879).</summary>
     internal Vector3? CameraFocusWorldPosition => _glide?.To;
 
+    private float _realtimeShakeRemaining;
+    private float _realtimeShakeDuration;
+    private float _realtimeShakeAmplitude;
+    private float _realtimeCameraKick;
+
+    /// <summary>Triggers a brief real-time hit camera shake/kick impulse (#11882).</summary>
+    internal void TriggerRealtimeCameraImpulse(float shake, float kick)
+    {
+        if (shake > 0f)
+        {
+            _realtimeShakeAmplitude = MathF.Max(_realtimeShakeAmplitude, Math.Clamp(shake, 0f, 1f));
+            _realtimeShakeDuration = 0.18f;
+            _realtimeShakeRemaining = 0.18f;
+        }
+
+        if (MathF.Abs(kick) > 1e-4f)
+        {
+            _realtimeCameraKick = Math.Clamp(kick, -1f, 1f);
+            _realtimeShakeDuration = MathF.Max(_realtimeShakeDuration, 0.14f);
+            _realtimeShakeRemaining = MathF.Max(_realtimeShakeRemaining, 0.14f);
+        }
+    }
+
+    /// <summary>Current real-time camera shake/kick remaining seconds (for tests, #11882).</summary>
+    internal float RealtimeCameraImpulseRemaining => _realtimeShakeRemaining;
+
+    /// <summary>Whether the named tactical body figure is currently displaying a hit-flash (for tests, #11882).</summary>
+    internal bool IsTacticalBodyHitFlashing(string bodyId) => _tactical.IsBodyHitFlashing(bodyId);
+
+    /// <summary>Advances tactical body hit-flashes by <paramref name="seconds"/> (for tests, #11882).</summary>
+    internal bool AdvanceTacticalHitFlashes(float seconds) => _tactical.AdvanceHitFlashes(seconds);
+
     /// <summary>The next camera sample breaks from the last (a teleport, a new area, back from combat).</summary>
     private bool _cameraCut = true;
 
@@ -526,6 +558,10 @@ internal sealed class SceneView : IDisposable
                 Vector3 ahead = new(MathF.Sin(facingRadians), 0f, -MathF.Cos(facingRadians));
                 Vector3 eye = new(state.X + 0.5f, Floor(state.X, state.Y) + layout.EyeHeight, state.Y + 0.5f);
                 _tactical.Show(areaScene, news, GroundUnder, eye, ahead);
+                if (_tactical.ConsumeCameraImpulse(out float rtShake, out float rtKick))
+                {
+                    TriggerRealtimeCameraImpulse(rtShake, rtKick);
+                }
                 TacticalFigures.PartyMove? party = _tactical.Party;
                 bool remoteInArea = state.Features.RemoteView is RemoteViewState remoteEye
                     && string.Equals(remoteEye.AreaId, state.Area.QualifiedId, StringComparison.Ordinal);
@@ -786,6 +822,18 @@ internal sealed class SceneView : IDisposable
             _frames.SetDelta(_presentSeconds);
             changed |= _paperdoll.Tick(_frames, _presentSeconds);
             _frames.SetDelta(_admittedSeconds);
+        }
+
+        if (_realtimeShakeRemaining > 0f && _admittedSeconds > 0)
+        {
+            _realtimeShakeRemaining = MathF.Max(0f, _realtimeShakeRemaining - (float)_admittedSeconds);
+            if (_realtimeShakeRemaining <= 0f)
+            {
+                _realtimeShakeAmplitude = 0f;
+                _realtimeCameraKick = 0f;
+            }
+
+            changed = true;
         }
 
         bool emitTactical = false;
@@ -1121,11 +1169,30 @@ internal sealed class SceneView : IDisposable
         }
         else
         {
-            descriptor = Camera(new CameraPose(eye, pitch, yaw), _activeFieldOfView, _activeNearClip, _activeFarClip);
-            _sceneEye.Position = eye;
+            Vector3 finalEye = eye;
+            double finalPitch = pitch;
+            double finalYaw = yaw;
+            if (_realtimeShakeRemaining > 0f && _realtimeShakeDuration > 0f)
+            {
+                float decay = Math.Clamp(_realtimeShakeRemaining / _realtimeShakeDuration, 0f, 1f);
+                if (_realtimeShakeAmplitude > 0f)
+                {
+                    float phase = (float)(_worldSeconds * 48.0);
+                    float mag = _realtimeShakeAmplitude * 0.055f * decay;
+                    finalEye += new Vector3(MathF.Sin(phase) * mag, MathF.Cos(phase * 1.37f) * mag * 0.7f, MathF.Cos(phase * 0.83f) * mag);
+                }
+
+                if (MathF.Abs(_realtimeCameraKick) > 1e-4f)
+                {
+                    finalPitch += _realtimeCameraKick * 2.8 * decay;
+                }
+            }
+
+            descriptor = Camera(new CameraPose(finalEye, finalPitch, finalYaw), _activeFieldOfView, _activeNearClip, _activeFarClip);
+            _sceneEye.Position = finalEye;
             _lastPublishedCamera = descriptor;
             _lastPublishedAspect = aspect;
-            _lastPublishedTarget = eye;
+            _lastPublishedTarget = finalEye;
             _lastPublishedOrthoHeight = 0;
         }
 

@@ -709,7 +709,16 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if ((_state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null) && !plainLook && verb is not ("choose" or "view" or "status" or "journal" or "codex" or "inspect" or "help"))
+        bool awaitingChoice = _state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null;
+        if (awaitingChoice
+            && words.Length == 1
+            && int.TryParse(words[0], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int bareChoice))
+        {
+            words = ["choose", bareChoice.ToString(System.Globalization.CultureInfo.InvariantCulture)];
+            verb = "choose";
+        }
+
+        if (awaitingChoice && !plainLook && verb is not ("choose" or "view" or "status" or "journal" or "codex" or "inspect" or "help"))
         {
             facts.Add(new RefusedFact((_state.PendingCheck is not null || _state.PendingPay is not null)
                 ? "choose a party member first (choose <n>)."

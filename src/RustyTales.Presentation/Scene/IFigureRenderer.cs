@@ -117,6 +117,12 @@ public interface IFigure
 
     /// <summary>Takes it out of use: Engine animation instances end at once, and appearances go into <paramref name="retired"/> for release after the next publish.</summary>
     void Retire(List<IDisposable> retired);
+
+    /// <summary>Toggles a brief additive white emissive hit-flash on struck 3D billboard sprites (#11882).</summary>
+    void SetHitFlash(bool active) { }
+
+    /// <summary>Whether this figure is currently displaying a hit-flash (#11882).</summary>
+    bool IsHitFlashing => false;
 }
 
 /// <summary>

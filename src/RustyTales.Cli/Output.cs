@@ -1411,11 +1411,17 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         }
     }
 
-    public void PlayTranscript(CampaignState state, IReadOnlyList<PlayStep> transcript)
+    private static bool IsInternalScriptTrace(PlayFact fact) =>
+        fact is RustyTales.Sdk.Scripts.ScriptStateFact
+            or RustyTales.Sdk.Scripts.ScriptOperationFact
+            or RustyTales.Sdk.Scripts.ScriptTimerSetFact
+            or RustyTales.Sdk.Scripts.ScriptTimerFact;
+
+    public void PlayTranscript(CampaignState state, IReadOnlyList<PlayStep> transcript, bool includeScriptTraces = false)
     {
         if (json)
         {
-            WriteJson(PlayJson(state, transcript, null));
+            WriteJson(PlayJson(state, transcript, null, includeScriptTraces));
             return;
         }
 
@@ -1434,6 +1440,11 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
 
             foreach (PlayFact fact in step.Facts)
             {
+                if (!includeScriptTraces && IsInternalScriptTrace(fact))
+                {
+                    continue;
+                }
+
                 if (fact is FightFact fight)
                 {
                     foreach (CombatFact combatFact in fight.Facts)
@@ -1459,15 +1470,15 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         }
     }
 
-    public int PlayFailure(CampaignState state, IReadOnlyList<PlayStep> transcript, IReadOnlyList<ModuleDiagnostic> diagnostics)
+    public int PlayFailure(CampaignState state, IReadOnlyList<PlayStep> transcript, IReadOnlyList<ModuleDiagnostic> diagnostics, bool includeScriptTraces = false)
     {
         if (json)
         {
-            WriteJson(PlayJson(state, transcript, diagnostics));
+            WriteJson(PlayJson(state, transcript, diagnostics, includeScriptTraces));
         }
         else
         {
-            PlayTranscript(state, transcript);
+            PlayTranscript(state, transcript, includeScriptTraces);
             WriteDiagnostics(diagnostics);
         }
 
@@ -1477,13 +1488,14 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
     private object PlayJson(
         CampaignState state,
         IReadOnlyList<PlayStep> transcript,
-        IReadOnlyList<ModuleDiagnostic>? diagnostics)
+        IReadOnlyList<ModuleDiagnostic>? diagnostics,
+        bool includeScriptTraces)
     {
         Dictionary<string, object?> result = new(StringComparer.Ordinal)
         {
             ["ok"] = diagnostics is null,
             ["seed"] = state.Seed.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            ["transcript"] = transcript.Select(StepJson),
+            ["transcript"] = transcript.Select(step => StepJson(step, includeScriptTraces)),
             ["position"] = new { area = state.Area.QualifiedId, x = state.X, y = state.Y, facing = Facings.Name(state.Facing) },
             ["ended"] = state.Ended,
         };
@@ -1500,12 +1512,12 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         return result;
     }
 
-    private object StepJson(PlayStep step)
+    private object StepJson(PlayStep step, bool includeScriptTraces)
     {
         Dictionary<string, object?> result = new(StringComparer.Ordinal)
         {
             ["command"] = step.Command,
-            ["facts"] = step.Facts.Select(FactJson),
+            ["facts"] = (includeScriptTraces ? step.Facts : step.Facts.Where(f => !IsInternalScriptTrace(f))).Select(FactJson),
         };
         if (step.Error is string error)
         {

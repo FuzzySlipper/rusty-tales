@@ -193,6 +193,13 @@ internal sealed class GameSession(ModuleLibrary library)
     /// </summary>
     public bool ClockPaused => Runner?.Paused ?? false;
 
+    /// <summary>Real-time player hit-confirm counter &amp; hitstop duration projected to viewmodel/reticle (#11882).</summary>
+    public int RealtimeHitSeq { get; private set; }
+
+    public int RealtimeHitStopMs { get; private set; }
+
+    public bool RealtimeHitMarker { get; private set; }
+
     /// <summary>Whether a presentation-only DOM modal overlay (game menu or character sheet) is open, which holds the clock without changing <see cref="ClockPaused"/>.</summary>
     public bool OverlayOpen { get; private set; }
 
@@ -2768,6 +2775,9 @@ internal sealed class GameSession(ModuleLibrary library)
         TableChat.Clear();
         _sounds.Clear();
         _sceneFacts.Clear();
+        RealtimeHitSeq = 0;
+        RealtimeHitStopMs = 0;
+        RealtimeHitMarker = false;
     }
 
     private ModuleSet? LoadSet(string bundle, IReadOnlyList<string> extensions, IReadOnlyList<SavedModule>? saved = null)
@@ -2976,6 +2986,38 @@ internal sealed class GameSession(ModuleLibrary library)
                 if (vignetteRules.TryReference(vignette, "$.music") is Definition vignetteMusic && Runner is CampaignRunner vignetteRunner)
                 {
                     vignetteRunner.State.Music = vignetteMusic;
+                }
+            }
+
+            if (fact is BodyHitFact hitFact
+                && Runner is CampaignRunner hitRunner
+                && TacticsArea.Find(hitRunner.Rules, hitFact.Area) is TacticsArea hitSetup
+                && hitSetup.Party?.Id is string partyBodyId
+                && string.Equals(hitFact.ByBody, partyBodyId, StringComparison.Ordinal)
+                && !string.Equals(hitFact.Struck, partyBodyId, StringComparison.Ordinal))
+            {
+                int hitStopMs = 0;
+                bool showMarker = true;
+                if (hitRunner.Rules.Find(TacticsActionTypes.TimedAction, hitFact.Source, out _) is Definition hitAction
+                    && hitRunner.Rules.TimedActionFxCues.TryGetValue(hitAction, out Definition? hitCue)
+                    && hitCue.Json.TryGetProperty("hit", out JsonElement hitBeat))
+                {
+                    if (hitBeat.TryGetProperty("hit_stop_ms", out JsonElement hsEl))
+                    {
+                        hitStopMs = Math.Clamp((int)Math.Round(hsEl.GetDouble()), 0, 250);
+                    }
+
+                    if (hitBeat.TryGetProperty("hit_marker", out JsonElement hmEl) && hmEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    {
+                        showMarker = hmEl.GetBoolean();
+                    }
+                }
+
+                if (showMarker || hitStopMs > 0)
+                {
+                    RealtimeHitSeq++;
+                    RealtimeHitStopMs = hitStopMs;
+                    RealtimeHitMarker = showMarker;
                 }
             }
 

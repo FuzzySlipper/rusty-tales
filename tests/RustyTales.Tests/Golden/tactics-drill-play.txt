@@ -16,9 +16,7 @@ seed 1
   Raider reaches [3, 1] at 450 ms.
   Raider steps from [3, 1] to [3, 0] (460-910 ms).
   Hale finishes Fire at 600 ms.
-  tactics-drill: drill is now hold.
   The sergeant calls a hold: finish your loads.
-  tactics-drill: timer steady is due at 2100 ms.
   Hale goes on to Reload: windup (600-2600 ms).
 > act fix_bayonet 1
   Can't: Hale is busy: Reload windup until 2600 ms.
@@ -36,8 +34,6 @@ seed 1
 > wait 600ms
   Raider reaches [4, 1] at 1830 ms.
   Raider steps from [4, 1] to [3, 1] (1840-2290 ms).
-  tactics-drill: timer steady runs.
-  tactics-drill: drill is now ready.
   The sergeant lifts the hold.
   Raider reaches [3, 1] at 2290 ms.
 > act fix_bayonet 1

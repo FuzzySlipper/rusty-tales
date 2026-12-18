@@ -142,6 +142,7 @@ internal static class PlayCommand
         CampaignRunner runner = new(rules, state);
         runner.DefaultCombatControl = control;
         runner.CollectCombatBehaviorTraces = parsed.Has("--trace");
+        bool includeScriptTraces = parsed.Has("--trace") || parsed.Has("--verbose");
         if (parsed.Has("--verbose"))
         {
             runner.VerboseFeedbackOverride = true;
@@ -232,10 +233,10 @@ internal static class PlayCommand
             if (parsed.Has("--fail-on-refusal") && refusals.Count > 0)
             {
                 refusals.Add(failure.Diagnostic);
-                return output.PlayFailure(state, transcript, refusals);
+                return output.PlayFailure(state, transcript, refusals, includeScriptTraces);
             }
 
-            output.PlayTranscript(state, transcript);
+            output.PlayTranscript(state, transcript, includeScriptTraces);
             return output.Problems([failure.Diagnostic]);
         }
 
@@ -246,10 +247,10 @@ internal static class PlayCommand
 
         if (refusals.Count > 0)
         {
-            return output.PlayFailure(state, transcript, refusals);
+            return output.PlayFailure(state, transcript, refusals, includeScriptTraces);
         }
 
-        output.PlayTranscript(state, transcript);
+        output.PlayTranscript(state, transcript, includeScriptTraces);
         return invalidScript ? TalesCli.Invalid : TalesCli.Ok;
     }
 

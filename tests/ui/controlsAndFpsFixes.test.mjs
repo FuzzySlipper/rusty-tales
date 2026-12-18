@@ -621,3 +621,104 @@ test('#11872 Opening Inventory (packs.open) immediately unlocks FPS pointer lock
 
   mounted.dispose?.();
 });
+
+test('#11882 Procedural viewmodel motion profiles, charge tremble, look sway, offset_x, hitstop, and reticle hit-marker', async () => {
+  const { root } = createDomShim();
+  const { computeProceduralMotion, createViewmodel } = await import('../../src/ui/panels/viewmodel.js');
+
+  // 1. Pure non-linear motion profiles produce distinct anticipation -> snap -> recovery poses.
+  const wind = computeProceduralMotion('slash_arc', 'windup', 0.8, 0.5, true, 100);
+  const snap = computeProceduralMotion('slash_arc', 'effect', 0.5, 0.5, false, 150);
+  const rec = computeProceduralMotion('slash_arc', 'recovery', 0.2, 0.0, false, 200);
+  assert.ok(wind.tx > 15 && wind.rot > 10, `slash_arc windup should coil right/up, got ${JSON.stringify(wind)}`);
+  assert.ok(snap.tx < -20 && snap.rot < -20 && snap.skew > 0, `slash_arc effect should snap left with skew, got ${JSON.stringify(snap)}`);
+  assert.ok(rec.tx < 0 && Math.abs(rec.tx) < Math.abs(snap.tx), `slash_arc recovery should settle back toward 0, got ${JSON.stringify(rec)}`);
+
+  // High charge (>= 0.75) adds live pullback + high-frequency pixel tremble even with profile="none".
+  const hiA = computeProceduralMotion('none', 'windup', 0.9, 0.95, true, 100);
+  const hiB = computeProceduralMotion('none', 'windup', 0.9, 0.95, true, 125);
+  assert.ok(hiA.tx > 5 && hiA.rot > 5, 'High charge should pull weapon back');
+  assert.ok(hiA.tx !== hiB.tx || hiA.ty !== hiB.ty, 'High charge (>= 0.75) should produce pixel tremble across time');
+
+  // Other profiles (thrust, overhead_slam, bow_draw, wand_recoil) all produce non-trivial motion.
+  for (const prof of ['thrust', 'overhead_slam', 'bow_draw', 'wand_recoil']) {
+    const p = computeProceduralMotion(prof, 'effect', 0.4, 0.3, false, 200);
+    assert.ok(Math.abs(p.tx) + Math.abs(p.ty) + Math.abs(p.rot) > 5, `profile ${prof} should animate during effect`);
+  }
+
+  // 2. Mounted viewmodel applies offsetX, look-inertia sway, reticle hit-marker, and hitstop freeze.
+  const surface = document.createElement('div');
+  surface.clientHeight = 600;
+  root.append(surface);
+  const vmPanel = createViewmodel(surface);
+
+  const baseView = (overrides = {}) => ({
+    screen: 'play',
+    camera: { controls: 'fps', yaw: 90, pitch: 0 },
+    party: [{ name: 'Delver', tracks: [{ id: 'hp', name: 'HP', current: 30, max: 30 }] }],
+    combatFeedback: { hitSeq: 0, hitStopMs: 0, hitMarker: true },
+    viewmodel: {
+      itemId: 'rules:sword',
+      itemName: 'Iron Sword',
+      sheet: {
+        url: '/img/sword.png',
+        width: 256,
+        height: 64,
+        frame: [64, 64],
+        animations: {
+          idle: { frames: [0], fps: 6, loop: true },
+          effect: { frames: [1, 2, 3], fps: 12, loop: false },
+        },
+      },
+      phase: 'idle',
+      clip: 'idle',
+      phaseElapsedMs: 0,
+      phaseDurationMs: 0,
+      moving: false,
+      holding: false,
+      charge: 0,
+      scale: 1,
+      bobAmplitude: 1,
+      offsetX: 14,
+      offsetY: -4,
+      swayAmplitude: 1.2,
+      motionProfile: 'slash_arc',
+      lookYaw: 90,
+      lookPitch: 0,
+    },
+    ...overrides,
+  });
+
+  vmPanel.render(baseView());
+  const rig = surface.querySelector('.gb-viewmodel-rig');
+  const motionWrap = surface.querySelector('.gb-viewmodel-motion');
+  const hitMarker = surface.querySelector('.gb-hit-marker');
+  assert.equal(rig.style.getPropertyValue('--gb-vm-offset-x'), '14%');
+  assert.equal(rig.style.getPropertyValue('--gb-vm-offset-y'), '-4%');
+
+  // Turn camera right by 18 degrees -> viewmodel lags left via look-inertia sway.
+  vmPanel.render(baseView({
+    camera: { controls: 'fps', yaw: 108, pitch: 6 },
+    viewmodel: { ...baseView().viewmodel, lookYaw: 108, lookPitch: 6 },
+  }));
+  assert.match(motionWrap.style.transform, /translate\(-/, 'Turning right should create negative-X look-inertia sway');
+
+  // Confirmed hit triggers reticle hit-marker and hit-stop freeze on the viewmodel transform.
+  const hitView = baseView({
+    combatFeedback: { hitSeq: 1, hitStopMs: 80, hitMarker: true },
+    viewmodel: { ...baseView().viewmodel, phase: 'effect', clip: 'effect', phaseElapsedMs: 100, phaseDurationMs: 200 },
+  });
+  vmPanel.render(hitView);
+  assert.ok(hitMarker.classList.contains('is-active'), 'Confirmed hit should activate .gb-hit-marker');
+  const frozenTransform = motionWrap.style.transform;
+  assert.ok(frozenTransform.length > 0, 'Active slash_arc effect should set procedural transform');
+
+  // Immediately updating phaseElapsedMs during hitstop keeps transform frozen.
+  vmPanel.render({
+    ...hitView,
+    viewmodel: { ...hitView.viewmodel, phaseElapsedMs: 195 },
+  });
+  assert.equal(motionWrap.style.transform, frozenTransform, 'Viewmodel transform should stay frozen during hitStopMs');
+
+  vmPanel.dispose();
+});

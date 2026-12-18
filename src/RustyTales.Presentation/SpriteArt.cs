@@ -17,16 +17,22 @@ namespace RustyTales.Presentation;
 public sealed class SpriteArt : IDisposable
 {
     private readonly IGraphicsService _graphics;
+    private readonly RenderResource _texture;
+    private readonly float _alphaCutoff;
     private readonly Dictionary<string, (SpritePlaybackFrame[] Frames, bool Loop)> _animations = [];
     private readonly Dictionary<string, string> _clips = [];
     private readonly Dictionary<string, bool> _directional = [];
     private readonly UvRect[] _frameRects;
     private readonly Material? _litMaterial;
+    private Material? _hitFlashMaterial;
     private readonly SpriteMaterialDescriptor _unlitMaterial;
     private readonly Dictionary<(int Frame, bool Mirrored), (MeshResource Mesh, Appearance Appearance)> _litQuads = [];
+    private readonly Dictionary<(int Frame, bool Mirrored), (MeshResource Mesh, Appearance Appearance)> _hitFlashQuads = [];
 
     private SpriteArt(
         IGraphicsService graphics,
+        RenderResource texture,
+        float alphaCutoff,
         SpriteAtlas atlas,
         int frameCount,
         Vector2 frameSizeWorld,
@@ -42,6 +48,8 @@ public sealed class SpriteArt : IDisposable
         SpriteMaterialDescriptor unlitMaterial)
     {
         _graphics = graphics;
+        _texture = texture;
+        _alphaCutoff = alphaCutoff;
         Atlas = atlas;
         FrameCount = frameCount;
         FrameSizeWorld = frameSizeWorld;
@@ -181,6 +189,8 @@ public sealed class SpriteArt : IDisposable
 
         SpriteArt art = new(
             graphics,
+            texture,
+            alphaCutoff,
             graphics.CreateSpriteAtlas(new SpriteAtlasCreateRequest(texture, frames)),
             count,
             size,
@@ -244,6 +254,45 @@ public sealed class SpriteArt : IDisposable
             quad.Tangents));
         Appearance appearance = _graphics.CreateMeshAppearance(mesh);
         _litQuads[key] = (mesh, appearance);
+        return appearance;
+    }
+
+    /// <summary>
+    /// Returns a cached additive white emissive alpha-masked billboard quad appearance for
+    /// <paramref name="frameIndex"/> (used for brief struck-actor hit-flashes on both lit and unlit sprites, #11882).
+    /// </summary>
+    public Appearance HitFlashAppearance(int frameIndex, bool mirrored)
+    {
+        int clamped = Math.Clamp(frameIndex, 0, Math.Max(0, FrameCount - 1));
+        (int, bool) key = (clamped, mirrored);
+        if (_hitFlashQuads.TryGetValue(key, out (MeshResource Mesh, Appearance Appearance) cached))
+        {
+            return cached.Appearance;
+        }
+
+        _hitFlashMaterial ??= _graphics.CreateMaterial(new MaterialRequest(
+            new Color(1f, 1f, 1f, 1f),
+            _texture,
+            1f,
+            new Color(1f, 1f, 1f, 1f),
+            new Vector3(1f, 1f, 1f),
+            2.4f,
+            true,
+            MaterialAlphaMode.Mask,
+            _alphaCutoff));
+
+        LitQuadGeometry quad = BuildLitQuad(FrameSizeWorld, Pivot, FrameUvRect(clamped), mirrored);
+        MeshResource mesh = _graphics.CreateMeshResource(new MeshResourceCreateRequest(
+            quad.Positions,
+            quad.Normals,
+            quad.Uvs,
+            quad.Colors,
+            quad.Indices,
+            new[] { new MeshGroup(0, 0, (uint)quad.Indices.Length) },
+            new[] { new MeshMaterialBinding(0, _hitFlashMaterial) },
+            quad.Tangents));
+        Appearance appearance = _graphics.CreateMeshAppearance(mesh);
+        _hitFlashQuads[key] = (mesh, appearance);
         return appearance;
     }
 
@@ -396,6 +445,14 @@ public sealed class SpriteArt : IDisposable
         }
 
         _litQuads.Clear();
+        foreach ((MeshResource mesh, Appearance appearance) in _hitFlashQuads.Values)
+        {
+            appearance.Dispose();
+            mesh.Dispose();
+        }
+
+        _hitFlashQuads.Clear();
+        _hitFlashMaterial?.Dispose();
         _litMaterial?.Dispose();
         Vdtm?.Dispose();
         Atlas.Dispose();

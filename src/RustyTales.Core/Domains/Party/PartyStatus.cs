@@ -302,15 +302,42 @@ public sealed class PartyStatus(CampaignRunner runner)
         }
         if (State.Inventory.Count > 0)
         {
-            lines.Add($"carrying {string.Join(", ", State.Inventory.Copies.Select(FormatCopy))}");
+            lines.Add($"carrying {FormatCopies(State.Inventory.Copies)}");
         }
 
         foreach (Character character in State.Party.Where(character => character.Pack.Count > 0))
         {
-            lines.Add($"{character.Name} carrying {string.Join(", ", character.Pack.Copies.Select(FormatCopy))}");
+            lines.Add($"{character.Name} carrying {FormatCopies(character.Pack.Copies)}");
+        }
+
+        IReadOnlyList<CampaignActionSummary> actions = runner.AvailableCampaignActions();
+        if (actions.Count > 0)
+        {
+            lines.Add($"actions: {string.Join(", ", actions.Select(a => $"act {a.Id}"))}");
         }
 
         return new StatusFact(lines);
+    }
+
+    private static string FormatCopies(IEnumerable<ItemCopy> copies)
+    {
+        List<string> order = [];
+        Dictionary<string, int> counts = new(StringComparer.Ordinal);
+        foreach (ItemCopy copy in copies)
+        {
+            string label = FormatCopy(copy);
+            if (counts.TryGetValue(label, out int existing))
+            {
+                counts[label] = existing + 1;
+            }
+            else
+            {
+                order.Add(label);
+                counts[label] = 1;
+            }
+        }
+
+        return string.Join(", ", order.Select(label => counts[label] > 1 ? $"{counts[label]}x {label}" : label));
     }
 
     private static string FormatCopy(ItemCopy copy)

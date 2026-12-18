@@ -185,9 +185,40 @@ public sealed partial class RuleSetBuilder
                 Error(cue, "fx_cue.duration", $"{path}.decal_duration", $"{beat}.decal_duration must be >= 0.");
             }
 
-            if (!phase.TryGetProperty("fx", out _) && !phase.TryGetProperty("sound", out _) && !phase.TryGetProperty("lunge", out _))
+            if (phase.TryGetProperty("hit_stop_ms", out JsonElement hsEl) && hsEl.GetDouble() is < 0 or > 250)
             {
-                Error(cue, "fx_cue.empty", path, $"The {beat} beat plays nothing: give it \"fx\", \"sound\" or \"lunge\".");
+                Error(cue, "fx_cue.range", $"{path}.hit_stop_ms", $"{beat}.hit_stop_ms must be between 0 and 250.");
+            }
+
+            if (phase.TryGetProperty("shake", out JsonElement shakeEl) && shakeEl.GetDouble() is < 0 or > 1)
+            {
+                Error(cue, "fx_cue.range", $"{path}.shake", $"{beat}.shake must be between 0 and 1.");
+            }
+
+            if (phase.TryGetProperty("camera_kick", out JsonElement kickEl) && kickEl.GetDouble() is < -1 or > 1)
+            {
+                Error(cue, "fx_cue.range", $"{path}.camera_kick", $"{beat}.camera_kick must be between -1 and 1.");
+            }
+
+            if (phase.TryGetProperty("hit_flash_ms", out JsonElement hfEl) && hfEl.GetDouble() is < 0 or > 500)
+            {
+                Error(cue, "fx_cue.range", $"{path}.hit_flash_ms", $"{beat}.hit_flash_ms must be between 0 and 500.");
+            }
+
+            if (phase.TryGetProperty("hit_recoil", out JsonElement hrEl) && hrEl.GetDouble() is < 0 or > 1)
+            {
+                Error(cue, "fx_cue.range", $"{path}.hit_recoil", $"{beat}.hit_recoil must be between 0 and 1.");
+            }
+
+            bool hasHitFeel = phase.TryGetProperty("hit_stop_ms", out _)
+                || phase.TryGetProperty("shake", out _)
+                || phase.TryGetProperty("camera_kick", out _)
+                || phase.TryGetProperty("hit_marker", out _)
+                || phase.TryGetProperty("hit_flash_ms", out _)
+                || phase.TryGetProperty("hit_recoil", out _);
+            if (!phase.TryGetProperty("fx", out _) && !phase.TryGetProperty("sound", out _) && !phase.TryGetProperty("lunge", out _) && !hasHitFeel)
+            {
+                Error(cue, "fx_cue.empty", path, $"The {beat} beat plays nothing: give it \"fx\", \"sound\", \"lunge\", or hit-feel feedback fields.");
             }
         }
 

@@ -13,18 +13,12 @@ seed 3
   Musket: ram the ball (3/3).
 > fire volley:musket
   The Musket fires. Shots so far: 1.
-  volley-tale: volleys is now 1.
-  volley-tale: smoke is now true.
   Powder smoke hangs over the rank after volley 1.
-  volley-tale: timer clear_smoke is due at 1500 ms.
 > muster
   Can't: the rank can't muster in the smoke; wait for it to clear.
 > wait 2s
-  volley-tale: timer clear_smoke runs.
-  volley-tale: smoke is now false.
   The smoke clears.
 > muster
-  volley-tale: volleys is now 0.
   The sergeant musters the rank after 1 volley(s).
 [exit 0]
 
