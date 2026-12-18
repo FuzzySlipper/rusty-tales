@@ -1325,7 +1325,10 @@ public static class InteractionEngine
 
         facts.Add(new InteractionRuleFact(rule.Id, verb, subject?.Name, target.Name, renderedText));
 
-        if (rule.Owner.Json.TryGetProperty("operations", out JsonElement ops) && ops.ValueKind == JsonValueKind.Array)
+        bool hasAuthoredOps = rule.Owner.Json.TryGetProperty("operations", out JsonElement ops)
+            && ops.ValueKind == JsonValueKind.Array
+            && ops.GetArrayLength() > 0;
+        if (hasAuthoredOps)
         {
             foreach (JsonElement opEl in ops.EnumerateArray())
             {
@@ -1361,11 +1364,14 @@ public static class InteractionEngine
                 if (claimed && handleAnswer is null)
                 {
                     // An accepted two-phase interaction.handle hook failed (ScriptFailedFact already emitted,
-                    // queued effects discarded); abort without consuming the subject item.
-                    return;
+                    // queued effects discarded). Preserve the subject on handler-only rules, but still
+                    // consume it on mixed rules whose authored operations already executed.
+                    if (!hasAuthoredOps)
+                    {
+                        return;
+                    }
                 }
-
-                if (handleAnswer?.Text is string scriptText
+                else if (handleAnswer?.Text is string scriptText
                     && !string.IsNullOrWhiteSpace(scriptText))
                 {
                     facts.Add(new TextFact(scriptText));

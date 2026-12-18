@@ -2061,6 +2061,8 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
               { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "item", "id": "herb", "name": "Herb", "kind": "gear", "weight": 1, "cost": 5, "currency": "gold", "tags": ["ingredient"] },
+              { "type": "item", "id": "spice", "name": "Spice", "kind": "gear", "weight": 1, "cost": 5, "currency": "gold", "tags": ["spice"] },
+              { "type": "item", "id": "tart", "name": "Baked Tart", "kind": "gear", "weight": 1, "cost": 15, "currency": "gold" },
               { "type": "condition", "id": "oven_lit", "name": "Lit", "light_radius": 2 }
             ]
             """);
@@ -2099,7 +2101,7 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
                   "tracks": { "hp": { "current": 10, "max": 10 } },
                   "balances": { "gold": 50 },
                   "equipment": [],
-                  "pack": [{ "item": "chem-rules:herb" }],
+                  "pack": [{ "item": "chem-rules:herb" }, { "item": "chem-rules:spice" }],
                   "spells": [],
                   "conditions": []
                 }
@@ -2111,6 +2113,16 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
                 "subject": { "kind": "item", "tags": ["ingredient"] },
                 "target": { "kind": "object", "tags": ["oven"] },
                 "consume_subject": true,
+                "handler": "chem-camp:bake_herb"
+              },
+              {
+                "type": "interaction",
+                "id": "bake_tart",
+                "verbs": ["use"],
+                "subject": { "kind": "item", "tags": ["spice"] },
+                "target": { "kind": "object", "tags": ["oven"] },
+                "consume_subject": true,
+                "operations": [{ "op": "give_item", "item": "chem-rules:tart" }],
                 "handler": "chem-camp:bake_herb"
               },
               {
@@ -2168,7 +2180,25 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         Assert.Single(CarriedHerbs());
         Assert.False(runner.State.Features.ObjectStates.TryGetValue(ovenKey, out var failedOven) && failedOven.ActiveConditions.Contains(ovenLit));
 
-        // 2. Successful two-phase interaction.handle returning valid terminal `null` (no extra narration)
+        // 2. Mixed rule (authored `give_item` + throwing two-phase handler + `consume_subject: true`):
+        //    because the authored reward already ran, the spice MUST be consumed so repeating the command
+        //    cannot farm multiple tarts from one ingredient!
+        IEnumerable<ItemCopy> CarriedItem(string qid) => runner.State.Party[0].Pack.Copies
+            .Concat(runner.State.Inventory.Copies)
+            .Where(c => c.Item.QualifiedId == qid);
+        Assert.Single(CarriedItem("chem-rules:spice"));
+        Assert.Empty(CarriedItem("chem-rules:tart"));
+
+        List<PlayFact> mixedFirst = runner.Execute("use spice on oven", DeterministicRandom.Shared);
+        Assert.Contains(mixedFirst.OfType<ScriptFailedFact>(), f => f.Call == "hook interaction.handle");
+        Assert.Empty(CarriedItem("chem-rules:spice"));
+        Assert.Single(CarriedItem("chem-rules:tart"));
+
+        // Repeating the command with no spice left cannot grant a second tart!
+        runner.Execute("use spice on oven", DeterministicRandom.Shared);
+        Assert.Single(CarriedItem("chem-rules:tart"));
+
+        // 3. Successful handler-only two-phase interaction.handle returning valid terminal `null` (no extra narration)
         //    commits the oven condition AND consumes the herb!
         runner.Execute("set-mode ok", DeterministicRandom.Shared);
         List<PlayFact> okFacts = runner.Execute("use herb on oven", DeterministicRandom.Shared);
