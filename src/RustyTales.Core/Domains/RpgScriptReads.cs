@@ -247,7 +247,7 @@ internal static class RpgScriptReads
             throw new Kernel.Scripts.ScriptValueException($"expr(\"{text}\"): {compileErr}");
         }
 
-        Evaluator evaluator = new(campaign.Rules, campaign.Dice);
+        Evaluator evaluator = new(campaign.Rules, campaign.DiceOrNull);
         try
         {
             Value value = evaluator.Evaluate(compiled, campaign.Runner.Operations.Scope(self));

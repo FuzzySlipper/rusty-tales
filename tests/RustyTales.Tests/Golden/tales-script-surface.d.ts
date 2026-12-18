@@ -847,8 +847,8 @@ type ValidScriptJson<T> =
 type TimerOptions<T> = { readonly payload?: ValidScriptJson<T>; readonly tag?: string };
 /** Handles a timer set with after(). `state` is argument 0 (preserving compatibility with existing timers); optional payload passed to after() is argument 1. */
 declare function timer(name: string, handler: (state: State, payload?: ScriptJsonValue) => void): void;
-/** A command line the game takes from the player, a panel, the console or `tales play`: the handler gets its words (the verb first) and the state; returning a text refuses it with that reason. Pass { hidden: true } for internal/test verbs. */
-declare function command(verb: string, handler: (words: readonly string[], state: State) => string | void, options?: { hidden?: boolean; usage?: string; description?: string }): void;
+/** A command line the game takes from the player, a panel, the console or `tales play`: the handler gets its words (the verb first) and the state; returning a text refuses it with that reason. Pass { hidden: true } for internal/test verbs, or { costs_time: false } for pure UI/panel-toggle/inspection commands (zero turns, zero dice, zero command-counter advance; refuses roll/op/after/cancel_timer/action/emit/emitEvent). */
+declare function command(verb: string, handler: (words: readonly string[], state: State) => string | void, options?: { hidden?: boolean; usage?: string; description?: string; costs_time?: boolean }): void;
 /** Registers a pure, read-only view for panels ("source": "view:<name>") and headless `view <name>` inspection. Declared `reads` may name registered domain slices only; opening/refreshing spends zero game time and zero dice. */
 declare function project<K extends keyof ViewSlices, R>(name: string, options: { readonly reads: readonly K[] }, handler: ((state: State, reads: { readonly [P in K]: ViewSlices[P] }) => R) & ((state: State, reads: { readonly [P in K]: ViewSlices[P] }) => ValidScriptJson<R>)): void;
 declare function project<R>(name: string, handler: ((state: State) => R) & ((state: State) => ValidScriptJson<R>)): void;

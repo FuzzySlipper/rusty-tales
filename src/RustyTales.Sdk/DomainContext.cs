@@ -24,8 +24,19 @@ public class DomainContext(DomainState state, IDefinitionLookup definitions, Dom
     /// <exception cref="InvalidOperationException">The context is a projection, which never rolls.</exception>
     public DiceRoller Dice => dice ?? throw new InvalidOperationException("A projection reads state; it never rolls dice.");
 
+    /// <summary>The dice for this step, or null in a read-only projection, view, or zero-cost context.</summary>
+    public DiceRoller? DiceOrNull => dice;
+
     /// <summary>The dice for this step, or null in a projection, for a host's code that rolls only when it can.</summary>
     protected DiceRoller? DiceIfAny => dice;
+
+    /// <summary>
+    /// Returns a dice-free view of this context so read-only evaluations (such as <c>project()</c>
+    /// views, exported queries, and zero-cost commands) can never draw dice even when invoked from
+    /// a dice-bearing step (for example via <c>slice("views")</c>).
+    /// </summary>
+    public virtual DomainContext WithoutDice() =>
+        dice is null ? this : new DomainContext(state, definitions, domains, null, _facts, scripts);
 
     /// <summary>The facts reported so far in this step.</summary>
     public IReadOnlyList<PlayFact> Facts => _facts;

@@ -667,7 +667,8 @@ public sealed class ScriptProjectViewAndShopProofTests
               };
             });
 
-            command("camp-open", (_words, state) => {
+            // Camp stock is rolled once on entering Camp; `camp-open` / `camp-close` toggle the UI panel at zero turn/dice cost.
+            on("area.entered", (_ev, state) => {
               if (state.camp_offers.length === 0) {
                 const catalog = def("data", "proof-camp:camp_catalog");
                 const seeded = catalog.rows.map((entry, index) => ({
@@ -681,9 +682,21 @@ public sealed class ScriptProjectViewAndShopProofTests
                 }));
                 set("camp_offers", seeded);
               }
-              set("camp_menu_open", true);
-              say("Camp shop opened.");
             });
+
+            command("camp-open", (_words, state) => {
+              if (!state.camp_menu_open) {
+                set("camp_menu_open", true);
+              }
+              say("Camp shop opened.");
+            }, { costs_time: false });
+
+            command("camp-close", (_words, state) => {
+              if (state.camp_menu_open) {
+                set("camp_menu_open", false);
+              }
+              say("Camp shop closed.");
+            }, { costs_time: false });
 
             command("camp-buy", (words, state) => {
               const slot = parseInt(words[1] ?? "0", 10);
@@ -815,5 +828,256 @@ public sealed class ScriptProjectViewAndShopProofTests
             Assert.True(viewAfterBuy["offers"]![0]!["sold"]!.GetValue<bool>());
             Assert.False(viewAfterBuy["offers"]![0]!["can_buy"]!.GetValue<bool>());
         });
+    }
+
+    [Fact]
+    public void Project_views_support_deterministic_expr_and_forbid_dice_expr_across_view_projection_and_slice_views()
+    {
+        using TempModules scratch = new();
+        WriteMinimalBase(
+            scratch,
+            "expr-rules",
+            "expr-camp",
+            rulesScriptsJson: """
+                {
+                  "files": ["scripts/rules.ts"],
+                  "state": { "x": 1 },
+                  "exports": {
+                    "queries": {
+                      "det_expr": { "params": {}, "returns": "number" },
+                      "roll_expr": { "params": {}, "returns": "number" }
+                    }
+                  }
+                }
+                """,
+            campScriptsJson: """
+                {
+                  "files": ["scripts/views.ts"],
+                  "state": { "x": 1 }
+                }
+                """);
+
+        scratch.Write("expr-rules/scripts/rules.ts", """
+            exportQuery("det_expr", () => Number(expr("2 + 3")));
+            exportQuery("roll_expr", () => Number(expr("1d6")));
+            """);
+        scratch.Write("expr-camp/scripts/views.ts", """
+            project("formula", () => ({
+              direct: Number(expr("1 + 1")),
+              nested: query("expr-rules:det_expr", {}),
+            }));
+            project("rolls_expr", () => ({ d: Number(expr("1d6")) }));
+            project("nested_rolls_expr", () => ({ d: query("expr-rules:roll_expr", {}) }));
+            command("probe-slice-views", () => {
+              const all = slice("views") as Record<string, unknown>;
+              const formula = all["expr-camp:formula"] as { direct: number; nested: number } | null;
+              say(`direct=${formula?.direct}:nested=${formula?.nested}:rolls=${all["expr-camp:rolls_expr"]}:nestedRolls=${all["expr-camp:nested_rolls_expr"]}`);
+            });
+            """);
+
+        (int valCode, string valOut) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "expr-camp"));
+        Assert.True(valCode == 0, valOut);
+
+        (_, CampaignRunner runner) = StartCampaign(scratch, "expr-camp", seed: 42);
+        CountingRandom counting = new(DeterministicRandom.Shared);
+
+        // 1. Direct `view` path: deterministic expr() works (0 dice), dice expr() fails with targeted ScriptFailedFact (0 dice).
+        List<PlayFact> okFacts = runner.Execute("view formula", counting);
+        ScriptViewFact formulaView = Assert.Single(okFacts.OfType<ScriptViewFact>());
+        Assert.Equal(2, formulaView.Data.GetProperty("direct").GetInt32());
+        Assert.Equal(5, formulaView.Data.GetProperty("nested").GetInt32());
+        Assert.Equal(0, counting.ScopedCalls);
+        Assert.Equal(0, counting.RollCalls);
+
+        foreach (string badView in new[] { "rolls_expr", "nested_rolls_expr" })
+        {
+            List<PlayFact> badFacts = runner.Execute($"view {badView}", counting);
+            ScriptFailedFact failed = Assert.Single(badFacts.OfType<ScriptFailedFact>());
+            Assert.Contains("no dice roller was given", failed.Reason, StringComparison.Ordinal);
+            Assert.Empty(badFacts.OfType<ScriptViewFact>());
+        }
+
+        Assert.Equal(0, counting.ScopedCalls);
+        Assert.Equal(0, counting.RollCalls);
+
+        // 2. Normal dice-bearing script command calling `slice("views")`: deterministic formula works,
+        //    dice-rolling expr("1d6") views STILL fail cleanly and draw ZERO dice from the command's stream!
+        List<PlayFact> sliceFacts = runner.Execute("probe-slice-views", counting);
+        Assert.Equal(1, counting.ScopedCalls);
+        Assert.Equal(0, counting.RollCalls);
+        string line = Assert.Single(sliceFacts.OfType<ScriptSaidFact>()).Text;
+        Assert.Equal("direct=2:nested=5:rolls=null:nestedRolls=null", line);
+        Assert.Equal(2, sliceFacts.OfType<ScriptFailedFact>().Count(f => f.Reason.Contains("no dice roller was given", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Unqualified_project_view_does_not_shadow_area_object_view_alias_while_explicit_view_prefix_resolves_project()
+    {
+        using TempModules scratch = new();
+        WriteMinimalBase(
+            scratch,
+            "obj-rules",
+            "obj-camp",
+            campScriptsJson: """{ "files": ["scripts/views.ts"], "state": { "x": 1 } }""",
+            extraRulesDefs: """
+                { "type": "item", "id": "silver_ring", "name": "Silver Ring", "kind": "gear", "weight": 0, "cost": 10, "currency": "gold" }
+                """);
+
+        // Replace camp area with one containing an active Magic Mirror object at [0, 0] with `view` verb alias.
+        string campJsonPath = Path.Combine(scratch.Root, "obj-camp", "campaign.json");
+        string campJson = File.ReadAllText(campJsonPath);
+        string updatedCampJson = campJson.Replace(
+            """
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+            """,
+            """
+                "entries": { "start": { "at": [0, 0], "facing": "east" } },
+                "objects": [
+                  {
+                    "id": "magic_mirror",
+                    "name": "Magic Mirror",
+                    "at": [0, 0],
+                    "aliases": ["mirror"],
+                    "verbs": [
+                      {
+                        "verb": "look",
+                        "aliases": ["view", "examine"],
+                        "once": true,
+                        "text": "You gaze into the Magic Mirror and a Silver Ring drops from the frame!",
+                        "give": "obj-rules:silver_ring"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "crate",
+                    "name": "Wooden Crate",
+                    "at": [0, 0],
+                    "verbs": [
+                      {
+                        "verb": "open",
+                        "text": "The crate is empty."
+                      }
+                    ]
+                  }
+                ]
+            """,
+            StringComparison.Ordinal);
+        Assert.NotEqual(campJson, updatedCampJson);
+        File.WriteAllText(campJsonPath, updatedCampJson);
+
+        scratch.Write("obj-camp/scripts/views.ts", """
+            project("mirror", (state) => ({ source: "script_view", x: state.x }));
+            project("crate", (state) => ({ source: "crate_view", x: state.x }));
+            """);
+
+        (int valCode, string valOut) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "obj-camp"));
+        Assert.True(valCode == 0, valOut);
+
+        (_, CampaignRunner runner) = StartCampaign(scratch, "obj-camp", seed: 42);
+
+        // Unqualified `view mirror` MUST preserve the area-object interaction and award the Silver Ring!
+        List<PlayFact> objFacts = runner.Execute("view mirror", DeterministicRandom.Shared);
+        Assert.Empty(objFacts.OfType<ScriptViewFact>());
+        Assert.Contains(objFacts.OfType<ItemsFact>(), f => f.Given && f.Item.Id == "silver_ring");
+        Assert.Contains(runner.State.CarriedItems, item => item.Id == "silver_ring");
+
+        // Even after `once: true` consumes the mirror verb, unqualified `view mirror` still belongs to the area object, not the script view.
+        List<PlayFact> repeatMirrorFacts = runner.Execute("view mirror", DeterministicRandom.Shared);
+        Assert.Empty(repeatMirrorFacts.OfType<ScriptViewFact>());
+
+        // An area object WITHOUT a `view` verb/alias does NOT block unqualified `view crate`.
+        CountingRandom counting = new(DeterministicRandom.Shared);
+        int commandsBefore = runner.State.Commands;
+        ScriptViewFact crateView = Assert.Single(runner.Execute("view crate", counting).OfType<ScriptViewFact>());
+        Assert.Equal("crate_view", crateView.Data.GetProperty("source").GetString());
+
+        // Explicit `view view:mirror` and qualified `view obj-camp:mirror` resolve the project() view directly at 0 dice / 0 commands.
+        foreach (string cmd in new[] { "view view:mirror", "view obj-camp:mirror" })
+        {
+            List<PlayFact> viewFacts = runner.Execute(cmd, counting);
+            ScriptViewFact vf = Assert.Single(viewFacts.OfType<ScriptViewFact>());
+            Assert.Equal("script_view", vf.Data.GetProperty("source").GetString());
+        }
+
+        Assert.Equal(commandsBefore, runner.State.Commands);
+        Assert.Equal(0, counting.ScopedCalls);
+        Assert.Equal(0, counting.RollCalls);
+    }
+
+    [Fact]
+    public void Zero_cost_shop_open_close_reopen_consumes_no_turns_no_turn_after_and_no_dice()
+    {
+        using TempModules scratch = new();
+        WriteMinimalBase(
+            scratch,
+            "zc-rules",
+            "zc-camp",
+            campScriptsJson: """
+                {
+                  "files": ["scripts/ui.ts"],
+                  "state": {
+                    "open": false,
+                    "turns_seen": 0
+                  }
+                }
+                """);
+
+        scratch.Write("zc-camp/scripts/ui.ts", """
+            on("turn.after", (_ev, state) => {
+              set("turns_seen", state.turns_seen + 1);
+            });
+            project("shop", (state) => ({ open: state.open, turns_seen: state.turns_seen }));
+            command("shop-open", (_words, state) => {
+              if (!state.open) set("open", true);
+            }, { costs_time: false });
+            command("shop-close", (_words, state) => {
+              if (state.open) set("open", false);
+            }, { costs_time: false });
+            command("bad-zero-cost-roll", () => {
+              say(`r=${roll(6)}`);
+            }, { costs_time: false });
+            command("bad-zero-cost-op", () => {
+              op({ op: "advance_time", minutes: 1 });
+            }, { costs_time: false });
+            command("roll-probe", () => {
+              say(`probe=${roll(1000)},${roll(1000)}`);
+            });
+            """);
+
+        (int valCode, string valOut) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "zc-camp"));
+        Assert.True(valCode == 0, valOut);
+
+        (_, CampaignRunner baseline) = StartCampaign(scratch, "zc-camp", seed: 123);
+        (_, CampaignRunner runner) = StartCampaign(scratch, "zc-camp", seed: 123);
+        CountingRandom counting = new(DeterministicRandom.Shared);
+
+        // Repeatedly open, close, and reopen the panel: 0 ElapsedTurns, 0 turn.after, 0 Commands, 0 dice!
+        for (int i = 0; i < 3; i++)
+        {
+            runner.Execute("shop-open", counting);
+            runner.Execute("shop-close", counting);
+        }
+
+        runner.Execute("shop-open", counting);
+        Assert.Equal(0, runner.State.ElapsedTurns);
+        Assert.Equal(0, runner.State.Commands);
+        Assert.Equal(0, runner.State.Clock.ElapsedMs);
+        Assert.Equal(0, counting.ScopedCalls);
+        Assert.Equal(0, counting.RollCalls);
+
+        ScriptViewFact shopView = Assert.Single(runner.Execute("view shop", counting).OfType<ScriptViewFact>());
+        Assert.True(shopView.Data.GetProperty("open").GetBoolean());
+        Assert.Equal(0, shopView.Data.GetProperty("turns_seen").GetInt32());
+
+        // Zero-cost commands cannot roll dice or run gameplay ops.
+        Assert.Contains(runner.Execute("bad-zero-cost-roll", counting), f => f is ScriptFailedFact sf && sf.Reason.Contains("roll() can't run here", StringComparison.Ordinal));
+        Assert.Contains(runner.Execute("bad-zero-cost-op", counting), f => f is ScriptFailedFact sf && sf.Reason.Contains("op() can't run here", StringComparison.Ordinal));
+        Assert.Equal(0, counting.ScopedCalls);
+        Assert.Equal(0, counting.RollCalls);
+
+        // Subsequent seeded gameplay roll matches baseline that never opened/closed the panel!
+        string baseProbe = Assert.Single(baseline.Execute("roll-probe", DeterministicRandom.Shared).OfType<ScriptSaidFact>()).Text;
+        string afterUiProbe = Assert.Single(runner.Execute("roll-probe", DeterministicRandom.Shared).OfType<ScriptSaidFact>()).Text;
+        Assert.Equal(baseProbe, afterUiProbe);
     }
 }

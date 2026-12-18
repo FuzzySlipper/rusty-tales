@@ -888,6 +888,51 @@ public sealed class AreaObjects(CampaignRunner runner)
         return false;
     }
 
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="rawCommand"/> targets an active
+    /// area object in the current area (reachable or distant) that declares a matching verb
+    /// or alias, without mutating state or drawing dice. Used so unqualified <c>view &lt;name&gt;</c>
+    /// preserves existing area-object aliases like <c>view mirror</c> even when a module also
+    /// registers <c>project("mirror", ...)</c>.
+    /// </summary>
+    internal bool MatchesVerbNounTarget(string rawCommand)
+    {
+        if (State.Party.Count == 0 || runner.Grid.IsDarkAtParty())
+        {
+            return false;
+        }
+
+        if (ParseVerbCommand(rawCommand) is not ParsedVerbCommand parsed)
+        {
+            return false;
+        }
+
+        List<AreaObjectEntry> allActive = ActiveObjectsInArea(State.Area, reachableOnly: false);
+        AreaObjectEntry? matched = FindMatchingObject(allActive, parsed);
+        if (matched is null)
+        {
+            return false;
+        }
+
+        if (parsed.Verb == "look" || InteractionEngine.ObjectSupportsVerb(runner, matched.Id, parsed.Verb))
+        {
+            return true;
+        }
+
+        if (matched.Json.TryGetProperty("verbs", out JsonElement verbs))
+        {
+            foreach (JsonElement rule in verbs.EnumerateArray())
+            {
+                if (RuleMatchesVerb(rule, parsed.Verb))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     internal bool TryExecuteVerbNoun(string rawCommand, DiceRoller dice, List<PlayFact> facts, bool reportNearMiss)
     {
         if (runner.IsAwaitingInput() || State.Party.Count == 0 || runner.Grid.IsDarkAtParty())

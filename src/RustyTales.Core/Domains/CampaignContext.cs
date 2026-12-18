@@ -21,6 +21,9 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
 {
     public override long NowMs => runner.State.Clock.ElapsedMs;
 
+    public override DomainContext WithoutDice() =>
+        DiceOrNull is null ? this : new CampaignContext(runner, null, FactList);
+
     public CampaignRunner Runner => runner;
 
     public CampaignState Campaign => runner.State;

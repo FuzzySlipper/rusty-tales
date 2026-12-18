@@ -77,10 +77,10 @@ A script registers handlers at its top level, and does everything else inside th
                                                 every subscribed module's handler runs, in load order.
   timer(name, (state, payload?) => { ... })     handles a timer set with after(); `state` is always arg 0, optional structured payload is arg 1.
   command(verb, (words, state) => ..., opts?)   registers a custom CLI/console/panel command verb; `words` holds the full
-                                                tokenised line (verb first), returning a string refuses it; `{ hidden: true }` hides internal/test verbs.
+                                                tokenised line (verb first), returning a string refuses it; `{ hidden: true }` hides internal/test verbs, and `{ costs_time: false }` marks a zero-turn, zero-dice UI/inspection command (refuses roll/op/after/action).
   exportQuery(name, (args, state) => result)    implements a pure, synchronous, read-only query declared in scripts.exports.queries.
   exportAction(name, (args, state) => msg?)     implements a queued cross-module action declared in scripts.exports.actions; returning a string refuses it.
-  project(name, { reads }?, (state, reads) => v) registers a pure, read-only projected view bound by panels via "source": "view:<name>" and inspected headlessly via `view <name>`.
+  project(name, { reads }?, (state, reads) => v) registers a pure, read-only projected view bound by panels via "source": "view:<name>" and inspected headlessly via `view <name>` (or `view view:<name>` when an area object shares the noun).
                                                 Declared `reads` may name registered domain slices only (never Game-only SessionProjection fields or "panels"/"views").
                                                 Views that read only own state + declared reads + def() are cached by input snapshot; views calling exported query() skip stale caching (~0.15-0.23 ms per #11932 benchmark) so ruleset-only state changes reflect immediately. Repeated opens spend zero game time and zero dice.
 

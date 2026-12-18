@@ -388,6 +388,11 @@ public sealed class ScriptSet
                         module.HiddenCommands.Add(verb);
                     }
 
+                    if (handlers.ZeroCostCommands.Contains(verb))
+                    {
+                        module.ZeroCostCommands.Add(verb);
+                    }
+
                     if (handlers.CommandHelp.TryGetValue(verb, out ScriptCommandInfo? help))
                     {
                         module.CommandHelp[verb] = help;
@@ -437,10 +442,15 @@ public sealed class ScriptSet
     /// </summary>
     public bool TryRunCommand(IReadOnlyList<string> words, DomainContext context) => TryRunCommand(words, context, out _);
 
+    /// <summary>Whether <paramref name="verb"/> is a loaded script command declared with <c>{ costs_time: false }</c> (zero exploration turns, zero dice, zero command-counter advance).</summary>
+    public bool IsZeroCostCommand(string verb) =>
+        !string.IsNullOrWhiteSpace(verb) && _modules.Any(module => module.ZeroCostCommands.Contains(verb.ToLowerInvariant()));
+
     /// <summary>
     /// Runs a module script command, setting <paramref name="mutated"/> to <see langword="true"/>
     /// only when the handler committed at least one state mutation, timer, operation, exported action,
-    /// or exported event (so pure <c>say(...)</c> inspection commands do not consume active time).
+    /// or exported event (so pure <c>say(...)</c> inspection commands and <c>{ costs_time: false }</c>
+    /// UI commands do not consume active time).
     /// </summary>
     public bool TryRunCommand(IReadOnlyList<string> words, DomainContext context, out bool mutated)
     {
@@ -452,6 +462,7 @@ public sealed class ScriptSet
             return false;
         }
 
+        bool zeroCost = module.ZeroCostCommands.Contains(verb);
         string? refusal = null;
         mutated = Call(context, module, $"command {verb}", handlers => handlers.Commands[verb], (engine, handler, state) =>
         {
@@ -464,10 +475,14 @@ public sealed class ScriptSet
             }
 
             return refusal is null;
-        });
+        }, zeroCostReason: zeroCost ? $"command(\"{verb}\", ..., {{ costs_time: false }}) is a zero-cost UI/inspection command" : null);
         if (refusal is not null)
         {
             context.Emit(new RefusedFact(refusal));
+            mutated = false;
+        }
+        else if (zeroCost)
+        {
             mutated = false;
         }
 
@@ -585,14 +600,15 @@ public sealed class ScriptSet
         _queryDepth++;
         try
         {
+            DomainContext queryContext = context.WithoutDice();
             List<(Action Apply, bool Mutates)> noEffects = [];
             List<(string EventKey, JsonElement Payload)> noEvents = [];
             Engine engine = ScriptProgram.Open();
             Handlers handlers = Handlers.Install(engine);
-            InstallCall(engine, context, targetModule, noEffects, noEvents);
+            InstallCall(engine, queryContext, targetModule, noEffects, noEvents);
             InstallReadOnlyRefusals(engine, $"exported query {qualifiedName} is read-only");
             targetModule.Program.Run(engine);
-            JsValue result = engine.Call(handlers.ExportedQueries[decl.Name], JsValue.Undefined, [ScriptSchema.ToScript(engine, args), State(engine, context, targetModule)]);
+            JsValue result = engine.Call(handlers.ExportedQueries[decl.Name], JsValue.Undefined, [ScriptSchema.ToScript(engine, args), State(engine, queryContext, targetModule)]);
             return ScriptSchema.FromScript(result, decl.Returns, $"query {qualifiedName}'s return value");
         }
         catch (Exception error) when (ScriptProgram.Describe(error) is string reason)
@@ -653,18 +669,19 @@ public sealed class ScriptSet
             return null;
         }
 
+        DomainContext viewContext = context.WithoutDice();
         IReadOnlyList<string> declaredReads = module.Views[viewName];
         StringBuilder keyBuilder = new();
         foreach (ScriptStateField field in module.Declared.State)
         {
-            keyBuilder.Append(field.Name).Append('=').Append(Field(context, module, field.Name).GetRawText()).Append('\0');
+            keyBuilder.Append(field.Name).Append('=').Append(Field(viewContext, module, field.Name).GetRawText()).Append('\0');
         }
 
         List<(string Key, JsonNode? Node)> snapshots = [];
         foreach (string sliceKey in declaredReads)
         {
             ProjectionSlice slice = _registry.Slices.First(candidate => candidate.Key == sliceKey);
-            JsonNode? projected = slice.Project(context);
+            JsonNode? projected = slice.Project(viewContext);
             snapshots.Add((sliceKey, projected));
             keyBuilder.Append(sliceKey).Append('=').Append(projected?.ToJsonString() ?? "null").Append('\0');
         }
@@ -687,7 +704,7 @@ public sealed class ScriptSet
             List<(string EventKey, JsonElement Payload)> noEvents = [];
             Engine engine = ScriptProgram.Open();
             Handlers handlers = Handlers.Install(engine);
-            InstallCall(engine, context, module, noEffects, noEvents, onExternalRead: () => bypassCache = true);
+            InstallCall(engine, viewContext, module, noEffects, noEvents, onExternalRead: () => bypassCache = true);
             InstallReadOnlyRefusals(engine, $"project(\"{viewName}\") view is read-only");
             InstallRefusing(engine, ["slice"], _ => $"slice() can't run inside project(\"{viewName}\"): declare needed domain slices in project(\"{viewName}\", {{ reads: [...] }}, (state, reads) => ...) instead");
             module.Program.Run(engine);
@@ -701,7 +718,7 @@ public sealed class ScriptSet
             readsObj.PreventExtensions();
             Freeze(engine, readsObj);
 
-            JsValue rawResult = engine.Call(handlers.Views[viewName], JsValue.Undefined, [State(engine, context, module), readsObj]);
+            JsValue rawResult = engine.Call(handlers.Views[viewName], JsValue.Undefined, [State(engine, viewContext, module), readsObj]);
             JsonElement? result = rawResult.IsUndefined() || rawResult.IsNull()
                 ? null
                 : ScriptSchema.FromScriptUntyped(rawResult, $"project(\"{viewName}\") result");
@@ -817,8 +834,9 @@ public sealed class ScriptSet
         }, readOnly);
     }
 
-    private bool Call(DomainContext context, ModuleScriptsLoaded module, string call, Func<Handlers, JsValue> handlerOf, Func<Engine, JsValue, JsValue, bool> invoke, string? readOnly = null)
+    private bool Call(DomainContext context, ModuleScriptsLoaded module, string call, Func<Handlers, JsValue> handlerOf, Func<Engine, JsValue, JsValue, bool> invoke, string? readOnly = null, string? zeroCostReason = null)
     {
+        DomainContext callContext = readOnly is not null || zeroCostReason is not null ? context.WithoutDice() : context;
         List<(Action Apply, bool Mutates)> effects = [];
         List<(string EventKey, JsonElement Payload)> postCommitEvents = [];
         bool commit;
@@ -826,14 +844,18 @@ public sealed class ScriptSet
         {
             Engine engine = ScriptProgram.Open();
             Handlers handlers = Handlers.Install(engine);
-            InstallCall(engine, context, module, effects, postCommitEvents);
+            InstallCall(engine, callContext, module, effects, postCommitEvents);
             if (readOnly is not null)
             {
                 InstallReadOnlyRefusals(engine, readOnly);
             }
+            else if (zeroCostReason is not null)
+            {
+                InstallZeroCostRefusals(engine, zeroCostReason);
+            }
 
             module.Program.Run(engine);
-            commit = invoke(engine, handlerOf(handlers), State(engine, context, module));
+            commit = invoke(engine, handlerOf(handlers), State(engine, callContext, module));
         }
         catch (Exception error) when (ScriptProgram.Describe(error) is string reason)
         {
@@ -865,6 +887,11 @@ public sealed class ScriptSet
     private static void InstallReadOnlyRefusals(Engine engine, string reason)
     {
         InstallRefusing(engine, ["set", "after", "cancel_timer", "say", "op", "emit", "emitEvent", "action", "roll"], name => $"{name}() can't run here: {reason}, which may only read its state and input");
+    }
+
+    private static void InstallZeroCostRefusals(Engine engine, string reason)
+    {
+        InstallRefusing(engine, ["after", "cancel_timer", "op", "emit", "emitEvent", "action", "roll"], name => $"{name}() can't run here: {reason}, which may only read state/slices/queries, set() its own script state, and say()");
     }
 
     private void InstallCall(
@@ -1167,7 +1194,12 @@ public sealed class ScriptSet
                 throw new ScriptValueException($"roll(sides) takes a whole number of sides, 1 or more, but the script gave {Arg(args, 0)}");
             }
 
-            return JsNumber.Create(context.Dice.Roll(1, (int)sides));
+            if (context.DiceOrNull is null)
+            {
+                throw new ScriptValueException("roll() can't run here: no dice are available in a read-only or zero-cost context");
+            }
+
+            return JsNumber.Create(context.DiceOrNull.Roll(1, (int)sides));
         });
         Function(engine, "read", 1, args =>
         {
@@ -1588,6 +1620,8 @@ public sealed class ScriptSet
 
         public HashSet<string> HiddenCommands { get; } = new(StringComparer.Ordinal);
 
+        public HashSet<string> ZeroCostCommands { get; } = new(StringComparer.Ordinal);
+
         public Dictionary<string, ScriptCommandInfo> CommandHelp { get; } = new(StringComparer.Ordinal);
 
         public static Handlers Install(Engine engine)
@@ -1698,6 +1732,12 @@ public sealed class ScriptSet
                         handlers.HiddenCommands.Add(key);
                     }
 
+                    JsValue costsTime = optObj.Get("costs_time");
+                    if (costsTime.IsBoolean() && !costsTime.AsBoolean())
+                    {
+                        handlers.ZeroCostCommands.Add(key);
+                    }
+
                     JsValue usageVal = optObj.Get("usage");
                     string? usage = usageVal.IsString() && !string.IsNullOrWhiteSpace(usageVal.AsString())
                         ? usageVal.AsString().Trim()
@@ -1780,6 +1820,9 @@ public sealed class ModuleScriptsLoaded(string id, ScriptProgram program, Module
 
     /// <summary>Subset of <see cref="Commands"/> registered with <c>{ hidden: true }</c> (callable, omitted from player-facing command lists).</summary>
     public HashSet<string> HiddenCommands { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Subset of <see cref="Commands"/> registered with <c>{ costs_time: false }</c> (zero exploration turns, zero dice, zero command-counter advance).</summary>
+    public HashSet<string> ZeroCostCommands { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Optional <c>usage</c> and <c>description</c> metadata registered via <c>command(verb, handler, options)</c> for <c>help &lt;verb&gt;</c>.</summary>
     public Dictionary<string, ScriptCommandInfo> CommandHelp { get; } = new(StringComparer.Ordinal);

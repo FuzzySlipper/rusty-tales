@@ -97,7 +97,7 @@ seed 42
 > camp-buy 1
   Paid 20 Gold.
   Received 1x Short Sword.
-  Forged Fine gear from proof-rules:short_sword (ilvl 3).
+  Forged Sturdy gear from proof-rules:short_sword (ilvl 3).
   Bought Short Sword for 20g.
 > view camp_shop
   proof-camp:camp_shop
@@ -105,7 +105,7 @@ seed 42
   "discount_label": "Quartermaster Standing: -20%",
   "discount_percent": 20,
   "gold": 30,
-  "last_event": "rolled:Fine:proof-rules:short_sword",
+  "last_event": "rolled:Sturdy:proof-rules:short_sword",
   "offers": [
     {
       "base_price": 25,

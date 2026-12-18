@@ -318,6 +318,13 @@ public sealed partial class CampaignRunner
             return viewFacts;
         }
 
+        // Zero-cost script UI/inspection commands (`command(verb, handler, { costs_time: false })`):
+        // spend zero exploration turns, zero dice draws, and leave command count untouched.
+        if (TryRunZeroCostScriptCommand(command) is List<PlayFact> zeroCostFacts)
+        {
+            return zeroCostFacts;
+        }
+
         // A live combat owns its own keyed cursor. Legacy text commands are
         // only inspection/refusal while it waits, so they must not move the
         // campaign command scope used after combat completes.
@@ -1052,6 +1059,18 @@ public sealed partial class CampaignRunner
         bool explicitPrefix = rawArg.StartsWith(Panels.ViewSourcePrefix, StringComparison.Ordinal);
         string lookup = explicitPrefix ? rawArg[Panels.ViewSourcePrefix.Length..] : rawArg;
         int colon = lookup.IndexOf(':', StringComparison.Ordinal);
+
+        // Never shadow existing area-object `view <target>` aliases (e.g. `view mirror`) with an
+        // unqualified project() name; explicit `view view:<name>` and `view <module>:<name>` always target the view.
+        if (!explicitPrefix
+            && colon < 0
+            && !_state.Ended
+            && InteractionDomain.IsIn(_rules.Domains)
+            && AreaObjects.MatchesVerbNounTarget(command))
+        {
+            return null;
+        }
+
         List<(string Module, string View)> matches = colon > 0
             ? allViews.Where(entry => string.Equals(entry.Module, lookup[..colon], StringComparison.Ordinal)
                 && string.Equals(entry.View, lookup[(colon + 1)..], StringComparison.Ordinal)).ToList()
@@ -1085,6 +1104,34 @@ public sealed partial class CampaignRunner
             facts.Add(new ScriptViewFact(modId, viewName, projected ?? Kernel.Scripts.ScriptSchema.NullElement));
         }
 
+        return facts;
+    }
+
+    private List<PlayFact>? TryRunZeroCostScriptCommand(string command)
+    {
+        if (_state.Ended
+            || _state.PendingCombat is not null
+            || IsAwaitingInput()
+            || (PartyDomain.IsIn(_rules.Domains) && _state.Party.Count == 0 && _state.Domains.Find(TavernDomain.Section)?.Open is null))
+        {
+            return null;
+        }
+
+        string[] words = SplitWords(command);
+        if (words.Length == 0)
+        {
+            return null;
+        }
+
+        string verb = words[0].ToLowerInvariant();
+        if (_rules.Scripts?.IsZeroCostCommand(verb) != true)
+        {
+            return null;
+        }
+
+        List<PlayFact> facts = [];
+        CampaignContext diceFreeContext = new(this, null, facts);
+        _rules.Scripts.TryRunCommand(words, diceFreeContext, out _);
         return facts;
     }
 
