@@ -36,7 +36,7 @@ internal static class WorldScriptQueries
         [
             new("kind", ExprType.Text, "The edge as the map has it now: open, wall, door, secret, illusory or one_way_<facing> (found secrets and opened doors applied)."),
             new("locked", ExprType.Boolean, "True for a door that is locked and not yet opened."),
-            new("crossable", ExprType.Boolean, "True when an actor or body may cross it now: open, or a door that is open or unlocked."),
+            new("crossable", ExprType.Boolean, "True when an actor or body may cross it now from this cell: open, or a door that is open or unlocked, and not against a one-way cell on either side."),
         ]);
 
     public static ScriptRecord EdgesInfo { get; } = new(
@@ -339,8 +339,9 @@ internal static class WorldScriptQueries
         List<(string Kind, string Id, string Name, double X, double Y, double Z)> candidates = [];
 
         // A continuous door is seen as the interaction owner sees it: up to its own surface, so its collider
-        // doesn't hide it, while a wall or another door between still does.
-        Dictionary<string, WorldInteraction.Candidate> continuousDoors = new(StringComparer.Ordinal);
+        // doesn't hide it, while a wall or another door between still does. Keyed by result row, since two
+        // interaction points may name the same door from different places.
+        Dictionary<int, WorldInteraction.Candidate> continuousDoors = [];
         bool Wants(string kind) => kinds is null || kinds.Contains(kind);
         if (Wants("object"))
         {
@@ -373,9 +374,8 @@ internal static class WorldScriptQueries
                 runner, area, config, config.Reticle ?? ContinuousReticleConfig.Default, WorldInteractionDomain.StateOf(campaign.State), includeUndiscoveredSecrets: false);
             foreach (WorldInteraction.Candidate door in interactables.Where(candidate => candidate.Kind == "door"))
             {
-                string doorId = door.MapDoorEdge?.Key ?? door.DoorId ?? door.Id;
-                candidates.Add(("door", doorId, door.Name, door.X, door.Y, door.Z));
-                continuousDoors[doorId] = door;
+                continuousDoors[candidates.Count] = door;
+                candidates.Add(("door", door.MapDoorEdge?.Key ?? door.DoorId ?? door.Id, door.Name, door.X, door.Y, door.Z));
             }
         }
         else if (Wants("door") && (area.Json.TryGetProperty("map", out _) || runner.Rules.AreaTilemaps.ContainsKey(area)))
@@ -410,8 +410,9 @@ internal static class WorldScriptQueries
         }
 
         List<(double Distance, string Kind, string Id, IReadOnlyList<(string Name, ScriptArg Value)> Record)> found = [];
-        foreach ((string kind, string id, string name, double x, double y, double z) in candidates)
+        for (int row = 0; row < candidates.Count; row++)
         {
+            (string kind, string id, string name, double x, double y, double z) = candidates[row];
             double dx = x - origin.X;
             double dy = y - origin.Y;
             double dz = z - origin.Z;
@@ -424,7 +425,7 @@ internal static class WorldScriptQueries
             WorldPoint target = continuous
                 ? origin with { X = x, Y = y, Z = z }
                 : SightPoint(origin, x, y);
-            bool visible = kind == "door" && continuousDoors.TryGetValue(id, out WorldInteraction.Candidate? continuousDoor)
+            bool visible = continuousDoors.TryGetValue(row, out WorldInteraction.Candidate? continuousDoor)
                 ? WorldInteraction.InSightOf(runner, area, new SpatialVec3(origin.X, origin.Y, origin.Z), continuousDoor)
                 : runner.World.InSight(origin, target);
             if (sightOnly && !visible)

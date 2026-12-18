@@ -491,6 +491,15 @@ public sealed class WorldQueriesAndModifiersTests
         Assert.Equal(1m, Field(World(runner, "world.path", """[[2, 2], [3, 2], { "area": "wq-camp:annex" }]"""), "cost").One!.Value.Number);
         Assert.Null(World(runner, "world.path", """[[3, 2], [2, 2], { "area": "wq-camp:annex", "max_cost": 1 }]""").RecordFields);
         Assert.Equal(1m, Field(World(runner, "world.path", """[[3, 2], [3, 1], { "area": "wq-camp:annex" }]"""), "cost").One!.Value.Number);
+
+        // world.cell's crossable says the same, from either side of each edge.
+        bool Crossable(int x, int y, string side) =>
+            Field(Field(Field(World(runner, "world.cell", $$"""[{{x}}, {{y}}, "wq-camp:annex"]"""), "edges"), side), "crossable").One!.Value.Boolean;
+        Assert.False(Crossable(4, 2, "west"));
+        Assert.True(Crossable(2, 2, "east"));
+        Assert.False(Crossable(3, 2, "west"));
+        Assert.True(Crossable(3, 2, "north"));
+        Assert.True(Crossable(3, 2, "east"));
         runner.State.Area = annex;
         runner.State.X = 4;
         runner.State.Y = 2;
@@ -555,6 +564,46 @@ public sealed class WorldQueriesAndModifiersTests
             Assert.Contains(Near("""[[2, 5, 1.75], 6, { "kinds": ["door"], "in_sight": true }]"""), entry => entry.StartsWith("door:portcullis@", StringComparison.Ordinal));
             Assert.Contains(Near("""[[17, 5, 1.75], 15, { "kinds": ["door"] }]"""), entry => entry.StartsWith("door:portcullis@", StringComparison.Ordinal));
             Assert.DoesNotContain(Near("""[[17, 5, 1.75], 15, { "kinds": ["door"], "in_sight": true }]"""), entry => entry.StartsWith("door:portcullis@", StringComparison.Ordinal));
+        });
+    }
+
+    [Fact]
+    public void World_nearby_judges_each_door_interaction_point_by_its_own_position()
+    {
+        using TempModules scratch = new();
+        string campDir = PlaceMesh3DTests.WriteIndoorDungeonFixture(scratch);
+        string dungeonPath = Path.Combine(scratch.Root, "pm", "dungeon.json");
+        File.WriteAllText(dungeonPath, File.ReadAllText(dungeonPath).Replace(
+            "\"entries\": {",
+            """
+            "interactables": [
+              { "id": "gate_near", "name": "Portcullis (west)", "kind": "door", "door": "portcullis", "pos": [5.2, 5, 1.5] },
+              { "id": "gate_far", "name": "Portcullis (sanctum side)", "kind": "door", "door": "portcullis", "pos": [16, 5, 1.5] }
+            ],
+            "entries": {
+            """,
+            StringComparison.Ordinal));
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 23))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            runner.Begin(DeterministicRandom.Shared);
+            List<string> Near(string argsJson) => World(runner, "world.nearby", argsJson).RecordList!
+                .Select(thing => $"{Field(thing, "name").One!.Value.Text}@{Field(thing, "distance").One!.Value.Number}")
+                .ToList();
+
+            // Both points name the same door. The near one is in sight from the west room; the far one, behind
+            // the closed portcullis and the barrier, is not, and doesn't decide the near one's sight.
+            Assert.Equal(["Portcullis (west)@3.2", "Portcullis (sanctum side)@14"], Near("""[[2, 5, 1.5], 20, { "kinds": ["door"] }]"""));
+            Assert.Equal(["Portcullis (west)@3.2"], Near("""[[2, 5, 1.5], 20, { "kinds": ["door"], "in_sight": true }]"""));
+            Assert.Equal(["Portcullis (west)@3.2"], Near("""[[2, 5, 1.5], 4, { "kinds": ["door"], "in_sight": true }]"""));
         });
     }
 

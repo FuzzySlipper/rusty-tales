@@ -42,8 +42,7 @@ internal sealed class AreaGrid(CampaignRunner runner, Definition area) : IGridTo
     }
 
     public bool CanStep(GridCell from, GridCell to) =>
-        _map.Contains(from) && _map.Contains(to) && FacingOf(from, to) is Facing facing && CanCross(from.X, from.Y, facing)
-        && (!_hybrid || (_tilemap!.AllowsExit(from.X, from.Y, facing) && _tilemap.AllowsEntry(to.X, to.Y, facing)));
+        _map.Contains(from) && _map.Contains(to) && FacingOf(from, to) is Facing facing && CanCross(from.X, from.Y, facing);
 
     public bool BlocksSightBetween(GridCell from, GridCell to)
     {
@@ -55,9 +54,18 @@ internal sealed class AreaGrid(CampaignRunner runner, Definition area) : IGridTo
         return AreaMap.EffectiveEdge(runner.Grid.EdgeFor(area, _map, from.X, from.Y, facing), facing) != Edge.Open;
     }
 
-    /// <summary>Whether anyone but the party may cross the side <paramref name="facing"/> of (<paramref name="x"/>, <paramref name="y"/>): it is open, or a door that is open or unlocked.</summary>
+    /// <summary>
+    /// Whether anyone but the party may cross the side <paramref name="facing"/> of (<paramref name="x"/>, <paramref name="y"/>)
+    /// out of that cell: it is open, or a door that is open or unlocked, and in a hybrid area the step leaves and
+    /// enters its cells the way their one-way rules allow.
+    /// </summary>
     public bool CanCross(int x, int y, Facing facing)
     {
+        if (_hybrid && !AllowsDirectionalStep(x, y, facing))
+        {
+            return false;
+        }
+
         Edge effective = AreaMap.EffectiveEdge(runner.Grid.EdgeFor(area, _map, x, y, facing), facing);
         if (effective == Edge.Open)
         {
@@ -65,6 +73,17 @@ internal sealed class AreaGrid(CampaignRunner runner, Definition area) : IGridTo
         }
 
         return effective == Edge.Door && !IsDoorLocked(x, y, facing);
+    }
+
+    private bool AllowsDirectionalStep(int x, int y, Facing facing)
+    {
+        if (!_tilemap!.AllowsExit(x, y, facing))
+        {
+            return false;
+        }
+
+        (int nx, int ny) = _map.StepFrom(x, y, facing);
+        return !_map.Contains(nx, ny) || _tilemap.AllowsEntry(nx, ny, facing);
     }
 
     /// <summary>Whether the door on that side is locked now, as the door owner has it (an opened door never is; set_lock changes count).</summary>

@@ -233,7 +233,7 @@ interface WorldEdge {
     readonly kind: string;
     /** True for a door that is locked and not yet opened. */
     readonly locked: boolean;
-    /** True when an actor or body may cross it now: open, or a door that is open or unlocked. */
+    /** True when an actor or body may cross it now from this cell: open, or a door that is open or unlocked, and not against a one-way cell on either side. */
     readonly crossable: boolean;
 }
 
