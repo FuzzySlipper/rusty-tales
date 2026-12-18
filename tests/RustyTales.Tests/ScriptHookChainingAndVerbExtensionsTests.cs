@@ -1894,4 +1894,58 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         Assert.Empty(runner.State.DiscoveredAskKeywords);
         Assert.True(runner.State.Variables["ring_returned"].Boolean);
     }
+
+    [Fact]
+    public void Single_function_hook_commits_queued_dice_using_op_on_answer_and_discards_it_on_pass()
+    {
+        using TempModules scratch = new();
+        WriteMinimalBase(
+            scratch,
+            "op-rules",
+            "op-camp",
+            campScriptsJson: """
+                {
+                  "files": ["scripts/drops.ts"],
+                  "state": { "handled_count": 0 }
+                }
+                """);
+
+        scratch.Write("op-camp/scripts/drops.ts", """
+            hook("ui.drop", (q, state) => {
+                op({ op: "advance_turn", cost: 3 });
+                if (q.target_kind === "panel" && q.target_id === "alchemy_pot") {
+                    set("handled_count", state.handled_count + 1);
+                    say(`Brewed ${q.source_id}`);
+                    return "handled";
+                }
+                say("SHOULD BE DISCARDED");
+                return null;
+            });
+            """);
+
+        (int valCode, string valOut) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "op-camp"));
+        Assert.True(valCode == TalesCli.Ok, valOut);
+
+        (RuleSet rules, CampaignRunner runner) = StartCampaign(scratch, "op-camp", seed: 19);
+
+        // 1. Answering "handled" commits the queued `advance_turn` (cost: 3) op using the original dice-bearing context!
+        long turnsBeforeHandle = runner.State.ElapsedTurns;
+        List<PlayFact> handleFacts = runner.Execute("ui-drop item op-rules:torch panel alchemy_pot 1 -", DeterministicRandom.Shared);
+        Assert.DoesNotContain(handleFacts, f => f is ScriptFailedFact);
+        Assert.Contains(handleFacts.OfType<ScriptOperationFact>(), f => f.Operation == "advance_turn");
+        Assert.Contains(handleFacts.OfType<ScriptSaidFact>(), f => f.Text == "Brewed op-rules:torch");
+        Assert.Equal(turnsBeforeHandle + 4, runner.State.ElapsedTurns); // +3 from advance_turn op, +1 from ui-drop itself
+        DomainContext ctx = new(runner.State.Domains, rules, BuiltIn, null, [], rules.Scripts);
+        Assert.Equal(1, ScriptSet.Field(ctx, rules.Scripts.FindModule("op-camp")!, "handled_count").GetInt32());
+
+        // 2. Passing (`null`) discards the queued `advance_turn` (cost: 3) op and falls through cleanly to hotbar bind!
+        long turnsBeforePass = runner.State.ElapsedTurns;
+        List<PlayFact> passFacts = runner.Execute("ui-drop item op-rules:torch hotbar 2 1 -", DeterministicRandom.Shared);
+        Assert.DoesNotContain(passFacts, f => f is ScriptFailedFact);
+        Assert.DoesNotContain(passFacts.OfType<ScriptOperationFact>(), f => f.Operation == "advance_turn");
+        Assert.DoesNotContain(passFacts.OfType<ScriptSaidFact>(), f => f.Text == "SHOULD BE DISCARDED");
+        Assert.Equal(turnsBeforePass + 1, runner.State.ElapsedTurns); // Only ui-drop's own 1 turn, not the discarded +3!
+        Assert.Equal("op-rules:torch", HotbarDomain.StateOf(runner.State.Domains).SlotsForMember(1)[2].Id);
+        Assert.Equal(1, ScriptSet.Field(ctx, rules.Scripts.FindModule("op-camp")!, "handled_count").GetInt32());
+    }
 }

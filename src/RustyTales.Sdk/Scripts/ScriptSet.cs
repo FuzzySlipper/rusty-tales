@@ -1213,6 +1213,7 @@ public sealed class ScriptSet
         DomainContext callContext = readOnly is not null
             ? readContext
             : (zeroCostReason is not null || noDiceReason is not null ? context.WithoutDice() : context);
+        DomainContext commitContext = zeroCostReason is not null ? callContext : context;
         List<Func<bool>> effects = [];
         List<(string EventKey, JsonElement Payload)> postCommitEvents = [];
         bool commit;
@@ -1220,7 +1221,7 @@ public sealed class ScriptSet
         {
             Engine engine = ScriptProgram.Open();
             Handlers handlers = Handlers.Install(engine);
-            InstallCall(engine, callContext, module, effects, postCommitEvents, readContext: readContext);
+            InstallCall(engine, callContext, module, effects, postCommitEvents, readContext: readContext, commitContext: commitContext);
             if (readOnly is not null)
             {
                 InstallReadOnlyRefusals(engine, readOnly);
@@ -1287,9 +1288,11 @@ public sealed class ScriptSet
         List<Func<bool>> effects,
         List<(string EventKey, JsonElement Payload)> postCommitEvents,
         Action? onExternalRead = null,
-        DomainContext? readContext = null)
+        DomainContext? readContext = null,
+        DomainContext? commitContext = null)
     {
         DomainContext projectionContext = readContext ?? context;
+        DomainContext effectContext = commitContext ?? context;
         ModuleScriptState state = context.State.Get(ScriptsSection.Instance).Of(module.Id);
         Function(engine, "set", 2, args =>
         {
@@ -1304,7 +1307,7 @@ public sealed class ScriptSet
             effects.Add(() =>
             {
                 state.Fields[field] = normalized;
-                context.Emit(new ScriptStateFact(module.Id, field, normalized));
+                effectContext.Emit(new ScriptStateFact(module.Id, field, normalized));
                 return true;
             });
             return JsValue.Undefined;
@@ -1377,7 +1380,7 @@ public sealed class ScriptSet
                 }
 
                 state.Timers.Add(new ScriptTimer(at, name, tag, payload));
-                context.Emit(new ScriptTimerSetFact(module.Id, name, at, tag));
+                effectContext.Emit(new ScriptTimerSetFact(module.Id, name, at, tag));
                 return true;
             });
             return JsValue.Undefined;
@@ -1395,7 +1398,7 @@ public sealed class ScriptSet
                 int removed = state.Timers.RemoveAll(existing => string.Equals(existing.Tag, tag, StringComparison.Ordinal));
                 if (removed > 0)
                 {
-                    context.Emit(new ScriptTimerCancelledFact(module.Id, tag, removed));
+                    effectContext.Emit(new ScriptTimerCancelledFact(module.Id, tag, removed));
                     return true;
                 }
 
@@ -1408,7 +1411,7 @@ public sealed class ScriptSet
             string text = Text(args, 0, "say's text");
             effects.Add(() =>
             {
-                context.Emit(new ScriptSaidFact(module.Id, text));
+                effectContext.Emit(new ScriptSaidFact(module.Id, text));
                 return false;
             });
             return JsValue.Undefined;
@@ -1425,20 +1428,20 @@ public sealed class ScriptSet
             JsonElement fields = document.RootElement.Clone();
             effects.Add(() =>
             {
-                context.Emit(new ScriptOperationFact(module.Id, name, fields.GetRawText()));
+                effectContext.Emit(new ScriptOperationFact(module.Id, name, fields.GetRawText()));
                 try
                 {
-                    registered.Apply(context, fields);
+                    registered.Apply(effectContext, fields);
                     return true;
                 }
                 catch (ScriptValueException mistaken)
                 {
-                    context.Emit(new ScriptFailedFact(module.Id, $"op {name}", mistaken.Message));
+                    effectContext.Emit(new ScriptFailedFact(module.Id, $"op {name}", mistaken.Message));
                     return false;
                 }
                 catch (ScriptRefusedException refused)
                 {
-                    context.Emit(new ScriptRefusedFact(module.Id, $"op {name}", refused.Message));
+                    effectContext.Emit(new ScriptRefusedFact(module.Id, $"op {name}", refused.Message));
                     return false;
                 }
             });
@@ -1500,7 +1503,7 @@ public sealed class ScriptSet
                 }
             }
 
-            effects.Add(() => DispatchSignal(context, module.Id, signalKey, payload));
+            effects.Add(() => DispatchSignal(effectContext, module.Id, signalKey, payload));
             return JsValue.Undefined;
         });
         Function(engine, "emitEvent", 1, args =>
@@ -1543,7 +1546,7 @@ public sealed class ScriptSet
             }
 
             JsonElement normalizedArgs = NormalizeOptionalSchemaArg(engine, Arg(args, 1), decl.Params, $"action(\"{qualified}\") args");
-            effects.Add(() => RunExportedAction(context, module.Id, targetModule, decl, qualified, normalizedArgs));
+            effects.Add(() => RunExportedAction(effectContext, module.Id, targetModule, decl, qualified, normalizedArgs));
             return JsValue.Undefined;
         });
         Function(engine, "def", 2, args =>
