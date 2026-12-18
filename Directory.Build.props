@@ -8,6 +8,10 @@
     <AnalysisLevel>latest</AnalysisLevel>
     <Deterministic>true</Deterministic>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <!-- Canonical Rusty Tales release version (MAJOR.MINOR.PATCH).
+         Release tags use tales-v$(TalesVersion), distinct from module release tags (<id>-v<version>). -->
+    <TalesVersion>0.1.0</TalesVersion>
+    <Version>$(TalesVersion)</Version>
   </PropertyGroup>
   <PropertyGroup>
     <!-- The one Engine SDK/runtime pair pin. `rusty install` installs it;
@@ -22,6 +26,10 @@
     <RustyEngineCache Condition="'$(RustyEngineCache)' == ''">$(HOME)/.cache/rusty-engine</RustyEngineCache>
     <RestoreAdditionalProjectSources>$(RestoreAdditionalProjectSources);$(RustyEngineCache)/pairs/$(RustyEnginePackageVersion)/sdk-feed</RestoreAdditionalProjectSources>
   </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="TalesVersion" Value="$(TalesVersion)" />
+    <AssemblyMetadata Include="RustyEngineVersion" Value="$(RustyEnginePackageVersion)" />
+  </ItemGroup>
   <Target Name="RequireRustyEnginePair" BeforeTargets="Restore;_GenerateRestoreGraph" Condition="!Exists('$(RustyEngineCache)/pairs/$(RustyEnginePackageVersion)/sdk-feed')">
     <Error Text="Rusty Engine pair $(RustyEnginePackageVersion) is not installed: run `rusty install` in this repository." />
   </Target>

@@ -30,10 +30,11 @@ public static class ManifestReader
         ("native", $"optional object: the C# domain in the module's native/ folder that a Tales build bakes in, {ModuleNative.FormatDescription}"),
         ("scripts", $"optional object: the module's TypeScript and the state it keeps, {ModuleScripts.FormatDescription}"),
         ("options", "optional array of declarative player options surfaced under the Options menu's Modules tab ({ \"id\", \"label\", \"kind\": \"toggle\"|\"select\"|\"range\", \"default\", ... })"),
+        ("tales", $"optional string: minimum Rusty Tales version required by this module, {ModuleVersion.FormatDescription}"),
     ];
 
     /// <summary>Fields a manifest may leave out.</summary>
-    public static IReadOnlyList<string> OptionalFields { get; } = ["releases", "native", "scripts", "options"];
+    public static IReadOnlyList<string> OptionalFields { get; } = ["releases", "native", "scripts", "options", "tales"];
 
     private static readonly string[] RequirementFields = ["id", "version", "releases"];
 
@@ -124,13 +125,16 @@ public static class ManifestReader
             IReadOnlyList<ModuleOption>? options = root.TryGetProperty("options", out JsonElement optionsValue)
                 ? ReadOptions(optionsValue)
                 : null;
+            ModuleVersion? tales = root.TryGetProperty("tales", out JsonElement talesValue)
+                ? ReadTalesVersion(talesValue)
+                : null;
 
             if (diagnostics.Count > _errorsBefore)
             {
                 return null;
             }
 
-            return new ModuleManifest(source, format!.Value, id!, kind!.Value, version!.Value, title!, requires, provenance!, releases, native, scripts, options);
+            return new ModuleManifest(source, format!.Value, id!, kind!.Value, version!.Value, title!, requires, provenance!, releases, native, scripts, options, tales);
         }
 
         private void CheckUnknownFields(JsonElement root)
@@ -207,6 +211,24 @@ public static class ManifestReader
             if (!ModuleVersion.TryParse(text, out ModuleVersion version))
             {
                 Error("manifest.version", "$.version", $"'{text}' is not a module version. Use {ModuleVersion.FormatDescription}.");
+                return null;
+            }
+
+            return version;
+        }
+
+        private ModuleVersion? ReadTalesVersion(JsonElement value)
+        {
+            if (value.ValueKind != JsonValueKind.String)
+            {
+                Error("manifest.field-type", "$.tales", $"\"tales\" must be a string ({ModuleVersion.FormatDescription}), but it is {JsonFiles.Describe(value.ValueKind)}.");
+                return null;
+            }
+
+            string text = value.GetString()!;
+            if (!ModuleVersion.TryParse(text, out ModuleVersion version))
+            {
+                Error("manifest.tales", "$.tales", $"'{text}' is not a Rusty Tales version. Use {ModuleVersion.FormatDescription}.");
                 return null;
             }
 

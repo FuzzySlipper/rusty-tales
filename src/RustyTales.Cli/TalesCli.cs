@@ -1,3 +1,4 @@
+using System.Reflection;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Modules;
@@ -16,6 +17,8 @@ internal static class TalesCli
         tales: author and check Rusty Tales modules.
 
         Usage:
+          tales --version [--json]
+              Prints this Rusty Tales version, release tag (tales-vMAJOR.MINOR.PATCH), commit and pinned Engine pair.
           tales module new <kind> <id> [--dir <parent>] [--title <title>]
                                          [--provenance <text>] [--require <id>@<range>]...
               Creates <parent>/<id>/module.json. <parent> defaults to the first
@@ -285,6 +288,11 @@ internal static class TalesCli
             return args.Count == 0 ? Usage : Ok;
         }
 
+        if (args[0] is "--version" or "-V" or "version")
+        {
+            return PrintVersion(args.Skip(1), printer);
+        }
+
         switch (args[0])
         {
             case "schema":
@@ -462,6 +470,45 @@ internal static class TalesCli
         return command == "validate"
             ? ModuleSets.LoadCompiled(path, searchDirectories, domains, ModuleSets.Extensions(parsed))
             : ModuleSets.Load(path, searchDirectories, domains, ModuleSets.Extensions(parsed));
+    }
+
+    private static int PrintVersion(IEnumerable<string> args, Output printer)
+    {
+        (Arguments parsed, string? error) = Arguments.Parse(args, [], []);
+        if (error is null && parsed.Positionals.Count > 0)
+        {
+            error = "Usage: tales --version [--json]";
+        }
+
+        if (error is not null)
+        {
+            return printer.UsageError(error);
+        }
+
+        string? commit = typeof(TalesCli).Assembly
+            .GetCustomAttributes<AssemblyMetadataAttribute>()
+            .FirstOrDefault(attribute => attribute.Key == "TalesCommit")?.Value;
+        if (string.IsNullOrWhiteSpace(commit))
+        {
+            commit = null;
+        }
+
+        string engine = TalesVersion.EngineVersion;
+        if (printer.Json)
+        {
+            printer.WriteJson(new
+            {
+                ok = true,
+                version = TalesVersion.Text,
+                release_tag = TalesVersion.ReleaseTag,
+                commit,
+                engine = string.IsNullOrWhiteSpace(engine) ? null : engine,
+            });
+            return Ok;
+        }
+
+        printer.Line($"rusty-tales {TalesVersion.Text}");
+        return Ok;
     }
 
     private static int Print(TextWriter output, string text)

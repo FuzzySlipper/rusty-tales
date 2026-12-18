@@ -20,7 +20,8 @@ public sealed record ModuleManifest(
     ReleaseSource? Releases = null,
     ModuleNative? Native = null,
     ModuleScripts? Scripts = null,
-    IReadOnlyList<ModuleOption>? Options = null)
+    IReadOnlyList<ModuleOption>? Options = null,
+    ModuleVersion? Tales = null)
 {
     public string ManifestPath => Source.ManifestPath;
 }

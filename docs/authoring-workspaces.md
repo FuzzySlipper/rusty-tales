@@ -61,11 +61,21 @@ Follow a strict three-tier rule:
      `clock.jumped`, `clock.periodic`, `party.defeated`).
    - Keep **no mouse-only play actions**: every panel button sends a text
      command reachable from `tales play`, `tales live`, and the in-game console.
-3. **Promote heavy or shared mechanisms to `RustyTales` C#.** When a mechanism
-   is performance-sensitive, structurally deep, or reusable across modules (such
-   as a new generator step, spatial world feature, combat hook, or Engine
-   renderer kind), request or promote it into `RustyTales` C# instead of
-   fighting TS limits.
+3. **Keep complexity and reuse in ruleset & extension modules; move to
+   `RustyTales` C# only when needed.** Design for an outside author using a
+   released copy of Tales with no PR access to `rusty-tales`: **complexity and
+   reuse alone are good reasons to make a ruleset or extension module.** Move
+   work into `RustyTales` C# only when a shared operation is missing, when
+   Tales must own simulation or resource lifetime (e.g., a generator step,
+   spatial world, or Engine renderer kind), or when measurement proves the
+   scripted implementation is too expensive.
+
+   You can declare a minimum Tales release version in `module.json` via
+   `"tales": "0.1.0"` (Tales release tags use `tales-vMAJOR.MINOR.PATCH`,
+   distinct from module tags `<id>-vMAJOR.MINOR.PATCH`, and `tales --version`
+   prints the running release). `tales module validate` also stamps the
+   compiling Tales version into `scripts/out/compiled.json` so older Tales
+   binaries fail fast at load time.
 
 > **Upstream gaps & coordination:** File concrete upstream gaps as tasks in the
 > Den `rusty-tales` (`rusty-goldbox`) project and post a short note with the

@@ -79,17 +79,18 @@ desktop Game and any future web client produce identical seeded rolls and saves.
 
 ## Module rules
 
-- Data declares, script decides, Tales C# supplies heavy or shared mechanisms.
-  A module declares what it has in JSON and the expression language; bounded
-  TypeScript scripts (`"scripts"` in `module.json`, compiled to `scripts/out/`
-  by `tales module validate` through Node and executed by Jint in the Kernel;
-  `tales schema scripts` explains it) carry module-specific event-driven logic,
-  hooks, timers, and custom commands. Deep, performance-sensitive, or reusable
-  mechanisms (such as unique procedural generation steps, continuous spatial
-  worlds, tactical simulation, ranked skills, or new Engine renderer kinds)
-  are **promoted into `RustyTales` C#** as Core primitives or built-in domains
-  — the same promotion relationship downstream C# products have with
-  `Rusty.Engine`.
+- Data declares, script decides, Tales C# supplies missing platform primitives
+  and owned simulation/resource lifecycles. A module declares what it has in
+  JSON and the expression language; bounded TypeScript scripts (`"scripts"` in
+  `module.json`, compiled to `scripts/out/` by `tales module validate` and
+  executed by Jint in the Kernel; `tales schema scripts` explains it) carry
+  game mechanics, reusable module behaviors, event-driven logic, hooks, timers,
+  and custom commands. **Complexity and reuse alone are good reasons to make a
+  ruleset or extension module.** Move work into `RustyTales` C# only when a
+  shared operation is missing, when Tales must own simulation or resource
+  lifetime (such as procedural generation steps, continuous spatial worlds,
+  tactical simulation, or new Engine renderer kinds), or when measurement
+  proves the scripted implementation is too expensive.
 - Every tier fills the same domain contracts (`RustyTales.Sdk`, over the
   Kernel), registered by domain: definition types and their checks, state
   sections in saves, commands, facts and projections, clock phases, script
@@ -99,18 +100,29 @@ desktop Game and any future web client produce identical seeded rolls and saves.
   `run_event`, `start_action`, etc.).
 - External native module baking (`RustyTales.Bake`, `RustyTales.Baked`,
   `RustyTales.Baked.Game`, `"native"` in `module.json`, `tales schema native`)
-  is currently **shelved** in favor of Data + bounded TypeScript in modules
-  plus promoting shared/heavy mechanisms into Tales C#. Keep existing baked
-  fixture checks passing, but prefer TS + promoted Tales domains over new
-  external C# module domains unless a consumer proves TS can't carry it. Where
-  baked code exists, it stays on the Sdk surface and deterministic (the
-  `BannedApiAnalyzers` lint refuses `System.Random`, wall clock, threads, and
-  `System.IO` file access).
-- Where a mechanism belongs: start in module data and bounded TypeScript; when
-  a mechanism is performance-sensitive, structurally deep, or useful across
-  modules (e.g., a new generator step, spatial world, combat hook, or renderer
-  kind), promote it into `RustyTales` C# as a Core primitive or built-in
-  domain rather than maintaining parallel C# code in a consumer repo.
+  is currently **shelved** in favor of Data + bounded TypeScript in ruleset and
+  extension modules, moving work into Tales C# only when a shared operation is
+  missing, Tales must own simulation/resource lifetime, or measurement proves
+  TS too expensive. Keep existing baked fixture checks passing, but prefer
+  Data + TS modules over new external C# module domains unless a consumer
+  proves TS can't carry it. Where baked code exists, it stays on the Sdk
+  surface and deterministic (the `BannedApiAnalyzers` lint refuses
+  `System.Random`, wall clock, threads, and `System.IO` file access).
+- Where a mechanism belongs: design for an outside author using a released
+  copy of Tales with no PR access to this repository. Start in module data and
+  bounded TypeScript; **complexity and reuse alone are good reasons to make a
+  ruleset or extension module.** Move work into `RustyTales` C# only when a
+  shared operation is missing, when Tales must own simulation or resource
+  lifetime (e.g., a generator step, spatial world, or Engine renderer kind),
+  or when measurement proves the scripted implementation is too expensive.
+- **Tales versioning & module compatibility:** `Directory.Build.props` holds
+  the canonical `<TalesVersion>` (`MAJOR.MINOR.PATCH`), exposed by
+  `TalesVersion.Current` and `tales --version [--json]`. Rusty Tales release
+  tags use `tales-v<MAJOR.MINOR.PATCH>` (distinct from module release tags
+  `<id>-v<version>`). A module may declare an optional minimum `"tales"`
+  version in `module.json`, and `tales module validate` stamps the compiling
+  Tales version into `scripts/out/compiled.json`; both are enforced at load
+  time so older Tales binaries fail fast instead of failing mid-play.
 - There is one on-map combat system: tactics bodies on the game clock, in a
   real-time or a stepped area (turn by turn). Area actors in turn-based
   exploration are NPCs and never fight; a fight there is a turn-based combat

@@ -25,6 +25,7 @@ internal static class SchemaCommand
           "id": "my-campaign",
           "kind": "campaign",
           "version": "0.1.0",
+          "tales": "0.1.0",
           "title": "My campaign",
           "requires": [ { "id": "classic", "version": "^0.1.0" }, { "id": "crypt-art", "version": "*", "releases": "github:alice/crypt-art" } ],
           "provenance": "Original content.",

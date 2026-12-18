@@ -78,7 +78,9 @@ internal static partial class ScriptCompiler
         string tsconfig = TsConfig(scripts);
         string key = Key(directory, scripts, declarations, tsconfig);
         string checkedPath = Path.Combine(outDirectory, CheckedFile);
+        string compiledMetaPath = Path.Combine(directory, ModuleScripts.CompiledMetadataPath);
         if (File.Exists(checkedPath) && File.ReadAllText(checkedPath) == key
+            && File.Exists(compiledMetaPath)
             && scripts.Files.All(file => File.Exists(Path.Combine(directory, ModuleScripts.CompiledPath(file)))))
         {
             return false;
@@ -107,6 +109,7 @@ internal static partial class ScriptCompiler
         int before = problems.Count;
         if (Run(manifest, directory, outDirectory, problems) && problems.Count == before)
         {
+            File.WriteAllText(compiledMetaPath, ModuleScripts.FormatCompiledMetadata(TalesVersion.Current));
             File.WriteAllText(checkedPath, key);
         }
 
@@ -229,7 +232,7 @@ internal static partial class ScriptCompiler
     private static string Key(string directory, ModuleScripts scripts, string declarations, string tsconfig)
     {
         using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        foreach (string part in new[] { ScriptDeclarations.TypeScriptPackage, ScriptDeclarations.Library, declarations, tsconfig })
+        foreach (string part in new[] { TalesVersion.Text, ScriptDeclarations.TypeScriptPackage, ScriptDeclarations.Library, declarations, tsconfig })
         {
             hash.AppendData(Encoding.UTF8.GetBytes(part + "\0"));
         }

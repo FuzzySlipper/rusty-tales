@@ -248,8 +248,9 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 
 | Path or service | Responsibility |
 | --- | --- |
-| `src/RustyTales.Kernel/Modules/ManifestReader.cs` | Reading and checking one `module.json`; the manifest field list |
-| `src/RustyTales.Kernel/Modules/ModuleManifest.cs`, `ModuleIds.cs`, `ModuleKind.cs`, `ModuleVersion.cs` and `VersionRange.cs` | A manifest's fields, module ID rules, the module kinds, versions and `requires` ranges |
+| `src/RustyTales.Kernel/Modules/ManifestReader.cs` | Reading and checking one `module.json`; the manifest field list (including optional minimum `"tales"` version) |
+| `src/RustyTales.Kernel/Modules/ModuleManifest.cs`, `ModuleIds.cs`, `ModuleKind.cs`, `ModuleVersion.cs`, `VersionRange.cs` and `TalesVersion.cs` | A manifest's fields, module ID rules, the module kinds, versions, `requires` ranges, and the canonical build-stamped Rusty Tales release version (`<TalesVersion>`, `tales-vMAJOR.MINOR.PATCH`) |
+| `src/RustyTales.Core/Modules/TalesCompatibility.cs` | Load-time minimum Rusty Tales version enforcement across resolved module manifests (`manifest.tales-version`) |
 | `src/RustyTales.Kernel/Modules/ReleaseSource.cs`, `ReleaseIndex.cs`, `ModuleFetcher.cs` and `InstalledSources.cs` | Where a module is published, the `module-index.json` a release carries, fetching a module and its missing requirements into the library (the download's SHA-256 checked against the index before it moves in, then the container's identity), and the library's `sources.json` record. A fetch hands out read and download steps (`ModuleFetch`), which the CLI does at once with .NET and the Game does over Engine `Http` across updates |
 | `src/RustyTales.Core/Modules/ModuleSet.cs` and `src/RustyTales.Kernel/Modules/ModuleDiagnostic.cs` | A loaded module set with its rules, and a diagnostic naming module, file, JSON path and rule |
 | `src/RustyTales.Kernel/Modules/PngImage.cs`, `PngRgba.cs` and `WebmVideo.cs` | Checking an asset image is an 8-bit RGBA PNG and reading its size, pure .NET 8-bit RGB(A) PNG decoding/encoding (puppet sheets in the CLI, terrain height and ground maps in Core), and checking WebM EBML video containers admitted by Engine video |

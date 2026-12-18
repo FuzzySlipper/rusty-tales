@@ -49,8 +49,10 @@ public sealed class ScriptSet
     /// them against the registered surface. Problems name the module and file.
     /// </summary>
     /// <param name="hostVerbs">The host's own command verbs, which a script command may not take.</param>
-    public static ScriptSet Load(IReadOnlyList<ModuleManifest> modules, DomainRegistry registry, List<ModuleDiagnostic> problems, IReadOnlySet<string>? hostVerbs = null)
+    /// <param name="talesVersion">Optional Rusty Tales version override for compatibility checks; defaults to <see cref="TalesVersion.Current"/>.</param>
+    public static ScriptSet Load(IReadOnlyList<ModuleManifest> modules, DomainRegistry registry, List<ModuleDiagnostic> problems, IReadOnlySet<string>? hostVerbs = null, ModuleVersion? talesVersion = null)
     {
+        ModuleVersion runningTales = talesVersion ?? TalesVersion.Current;
         List<ModuleScriptsLoaded> loaded = [];
         Dictionary<string, string> hookOwners = new(StringComparer.Ordinal);
         Dictionary<string, string> commandOwners = new(StringComparer.Ordinal);
@@ -62,6 +64,28 @@ public sealed class ScriptSet
             }
 
             int before = problems.Count;
+            if (manifest.Source.Contains(ModuleScripts.CompiledMetadataPath))
+            {
+                string metaText = Encoding.UTF8.GetString(manifest.Source.Read(ModuleScripts.CompiledMetadataPath));
+                if (!ModuleScripts.TryReadCompiledTalesVersion(metaText, out ModuleVersion compiledFor))
+                {
+                    problems.Add(new ModuleDiagnostic(
+                        "script.compiled-meta",
+                        $"{ModuleScripts.CompiledMetadataPath} is malformed. Run `tales module validate {manifest.Source.Location}` to recompile the module's scripts.",
+                        manifest.Id,
+                        manifest.Source.PathOf(ModuleScripts.CompiledMetadataPath),
+                        "$.tales"));
+                }
+                else if (!TalesVersion.IsSupported(compiledFor, runningTales))
+                {
+                    problems.Add(new ModuleDiagnostic(
+                        "script.tales-version",
+                        $"Module '{manifest.Id}' has scripts compiled for Rusty Tales {compiledFor} or newer, but this build is Rusty Tales {runningTales}. Upgrade Rusty Tales to {compiledFor} ({TalesVersion.ReleaseTagFor(compiledFor)}) or newer.",
+                        manifest.Id,
+                        manifest.Source.PathOf(ModuleScripts.CompiledMetadataPath),
+                        "$.tales"));
+                }
+            }
             List<ScriptFile> files = [];
             foreach (string source in declared.Files)
             {

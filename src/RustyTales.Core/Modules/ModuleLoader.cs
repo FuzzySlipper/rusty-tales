@@ -23,9 +23,10 @@ public static class ModuleLoader
     /// <param name="extensions">IDs of extension modules to add to the set, found where requirements are.</param>
     /// <param name="saved">The modules a save was made under; each is loaded at exactly that version and content, even beside newer ones.</param>
     /// <param name="domains">The registered domains whose definition types and checks apply; <see cref="TalesDomains.Default"/> without it.</param>
-    public static ModuleSet Load(string modulePath, IReadOnlyList<string> searchDirectories, IModuleContainerOpener? containers = null, IReadOnlyList<string>? extensions = null, IReadOnlyList<SavedModule>? saved = null, DomainRegistry? domains = null)
+    /// <param name="talesVersion">Optional Rusty Tales version override for compatibility checks; defaults to <see cref="TalesVersion.Current"/>.</param>
+    public static ModuleSet Load(string modulePath, IReadOnlyList<string> searchDirectories, IModuleContainerOpener? containers = null, IReadOnlyList<string>? extensions = null, IReadOnlyList<SavedModule>? saved = null, DomainRegistry? domains = null, ModuleVersion? talesVersion = null)
     {
-        return Load(modulePath, searchDirectories, containers, extensions, saved, null, domains ?? TalesDomains.Default);
+        return Load(modulePath, searchDirectories, containers, extensions, saved, null, domains ?? TalesDomains.Default, talesVersion);
     }
 
     /// <summary>
@@ -34,10 +35,10 @@ public static class ModuleLoader
     /// </summary>
     public static ModuleSet LoadWith(string modulePath, IReadOnlyList<string> searchDirectories, IReadOnlyDictionary<string, byte[]> files, IModuleContainerOpener? containers = null, DomainRegistry? domains = null)
     {
-        return Load(modulePath, searchDirectories, containers, null, null, files, domains ?? TalesDomains.Default);
+        return Load(modulePath, searchDirectories, containers, null, null, files, domains ?? TalesDomains.Default, null);
     }
 
-    private static ModuleSet Load(string modulePath, IReadOnlyList<string> searchDirectories, IModuleContainerOpener? containers, IReadOnlyList<string>? extensions, IReadOnlyList<SavedModule>? saved, IReadOnlyDictionary<string, byte[]>? overlay, DomainRegistry domains)
+    private static ModuleSet Load(string modulePath, IReadOnlyList<string> searchDirectories, IModuleContainerOpener? containers, IReadOnlyList<string>? extensions, IReadOnlyList<SavedModule>? saved, IReadOnlyDictionary<string, byte[]>? overlay, DomainRegistry domains, ModuleVersion? talesVersion)
     {
         // "house/" and "house" are the same module; the parent lookup for
         // sibling search needs the form without the trailing separator.
@@ -61,7 +62,7 @@ public static class ModuleLoader
             List<ModuleSource> available = ModuleCatalog.Sources(directories, modulePath, containers, opened, unreadable, diagnostics);
             string howToAdd = "Add the directory that holds it (a module directory or an installed .rpak) with --modules <dir> or to the \"modules\" list in tales.json.";
             ModuleCatalog catalog = ModuleCatalog.Read(available, root, directories, howToAdd, unreadable);
-            return Load(root, catalog, directories, extensions ?? [], diagnostics, domains, saved);
+            return Load(root, catalog, directories, extensions ?? [], diagnostics, domains, saved, talesVersion);
         }
         finally
         {
@@ -147,7 +148,7 @@ public static class ModuleLoader
     /// <param name="searched">Where the sources came from, named in messages about missing modules.</param>
     /// <param name="howToAdd">How to make a missing module available, for the same messages.</param>
     /// <param name="extensions">IDs of extension modules to add to the set from <paramref name="available"/>.</param>
-    public static ModuleSet Load(ModuleSource root, IReadOnlyList<ModuleSource> available, IReadOnlyList<string> searched, string howToAdd, IReadOnlyList<string>? extensions = null, DomainRegistry? domains = null, IReadOnlyList<SavedModule>? saved = null)
+    public static ModuleSet Load(ModuleSource root, IReadOnlyList<ModuleSource> available, IReadOnlyList<string> searched, string howToAdd, IReadOnlyList<string>? extensions = null, DomainRegistry? domains = null, IReadOnlyList<SavedModule>? saved = null, ModuleVersion? talesVersion = null)
     {
         List<ModuleDiagnostic> diagnostics = [];
         ModuleManifest? manifest = ManifestReader.Read(root, diagnostics);
@@ -156,16 +157,26 @@ public static class ModuleLoader
             return new ModuleSet(null, searched, [], null, diagnostics);
         }
 
-        return Load(manifest, ModuleCatalog.Read(available, manifest, searched, howToAdd, []), searched, extensions ?? [], diagnostics, domains ?? TalesDomains.Default, saved);
+        return Load(manifest, ModuleCatalog.Read(available, manifest, searched, howToAdd, []), searched, extensions ?? [], diagnostics, domains ?? TalesDomains.Default, saved, talesVersion);
     }
 
-    private static ModuleSet Load(ModuleManifest root, ModuleCatalog catalog, IReadOnlyList<string> searched, IReadOnlyList<string> extensions, List<ModuleDiagnostic> diagnostics, DomainRegistry domains, IReadOnlyList<SavedModule>? saved = null)
+    private static ModuleSet Load(ModuleManifest root, ModuleCatalog catalog, IReadOnlyList<string> searched, IReadOnlyList<string> extensions, List<ModuleDiagnostic> diagnostics, DomainRegistry domains, IReadOnlyList<SavedModule>? saved = null, ModuleVersion? talesVersion = null)
     {
         ModuleResolver resolver = new(catalog, diagnostics);
         List<PreferredModule>? preferred = saved is { Count: > 0 }
             ? saved.Select(module => new PreferredModule(module.Id, module.Version, module.Identity)).ToList()
             : null;
         List<LoadedModule> order = resolver.Resolve(root, extensions, preferred);
+
+        // Fail fast when any resolved module declares a minimum Rusty Tales
+        // version newer than this binary, before reading newer definition shapes
+        // or executing compiled scripts.
+        List<ModuleDiagnostic> incompatible = TalesCompatibility.Check(root, order, talesVersion);
+        if (incompatible.Count > 0)
+        {
+            diagnostics.AddRange(incompatible);
+            return new ModuleSet(root, searched, order, null, diagnostics);
+        }
 
         // A module's definitions read only under its native domain, so one
         // that isn't baked in stops here, rather than as every type it adds.
@@ -198,7 +209,7 @@ public static class ModuleLoader
 
         if (rules is not null)
         {
-            rules.Scripts = ScriptSet.Load(order.Select(loaded => loaded.Manifest).ToList(), domains, diagnostics, Campaigns.CampaignRunner.HostVerbsFor(domains));
+            rules.Scripts = ScriptSet.Load(order.Select(loaded => loaded.Manifest).ToList(), domains, diagnostics, Campaigns.CampaignRunner.HostVerbsFor(domains), talesVersion);
             if (diagnostics.Count == 0)
             {
                 PanelsDomain.Check(rules, diagnostics);

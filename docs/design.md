@@ -77,9 +77,15 @@ loses that file there (`module.file-name`).
 }
 ```
 
-Every field but `releases`, `scripts` and `native` is required and unknown fields are errors. IDs are lowercase
+Every field but `releases`, `scripts`, `native`, `options`, and `tales` is required and unknown fields are errors. IDs are lowercase
 letters, digits and single hyphens, starting with a letter. Versions are
-`MAJOR.MINOR.PATCH`. A `requires` entry is `{ "id": "classic", "version":
+`MAJOR.MINOR.PATCH`. The optional `"tales"` field declares the minimum Rusty
+Tales version required by the module (for example `"tales": "0.1.0"`, checked
+at load time against `TalesVersion.Current`; Tales release tags use
+`tales-vMAJOR.MINOR.PATCH`, distinct from module release tags
+`<id>-vMAJOR.MINOR.PATCH`). `tales module validate` also stamps the compiling
+Tales version into `scripts/out/compiled.json` so compiled scripts fail fast
+when opened on an older Tales release. A `requires` entry is `{ "id": "classic", "version":
 "^0.1.0" }`; ranges are an exact version, `^1.2.0` (same major; same minor
 below 1.0.0), `~1.2.0` (same minor), space-separated comparators
 (`>=1.0.0 <2.0.0`) or `*`.
@@ -707,10 +713,13 @@ script decides, native supplies mechanisms.**
   real ruleset needs it. Prefer one general operation over a ruleset-specific
   special case, but don't build a universal effect system ahead of a concrete
   need.
-- **Script** is bounded TypeScript for small event-driven decisions: answering
-  a domain's hook, handling the events it raises, running timers on the
-  kernel clock. A data+TS module loads in a stock Tales too; see
-  [Scripts](#scripts).
+- **Script** is bounded TypeScript for module-authored game systems, reusable
+  behaviors, hooks, events, timers, and custom commands. **Complexity and reuse
+  alone are good reasons to make a ruleset or extension module**; move work
+  into Tales C# only when a shared operation is missing, when Tales must own
+  simulation or resource lifetime, or when measurement proves the scripted
+  implementation is too expensive. A data+TS module loads in a stock released
+  Tales binary; see [Scripts](#scripts).
 - **Native** is a module's own C# domain in its `native/` folder, for
   mechanisms too heavy or too structural for data and scripts: procedural
   generation, tactical or world simulation, an Engine-backed spatial world.
@@ -1767,8 +1776,10 @@ regression checks for module and rules behavior.
   CLI-first via `tales`; `tales workbench` is a read/review inspection tool
   with embedded Asset Studio viewers, not a primary editor).
 - Loading untrusted or dynamic C# code from modules at run time. Modules use
-  data and bounded TypeScript; heavy or shared mechanisms are promoted into
-  `RustyTales` C#.
+  data and bounded TypeScript (with complexity and reuse living in ruleset and
+  extension modules); work moves into `RustyTales` C# only when a shared
+  operation is missing, Tales must own simulation/resource lifetime, or
+  measurement proves TS too expensive.
 - A general-purpose unbounded scripting language. Expressions plus fixed
   operations come first; scripts make bounded, deterministic decisions at the
   hooks, events, commands, and timers domains offer, and change state only
