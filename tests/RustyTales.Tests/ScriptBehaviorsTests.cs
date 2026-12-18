@@ -763,6 +763,33 @@ public sealed class ScriptBehaviorsTests
     }
 
     [Fact]
+    public void A_removal_spell_on_a_carried_object_back_home_keeps_the_authored_object_removed()
+    {
+        using TempModules scratch = new();
+        string campDir = CreateFixture(scratch);
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, campDir);
+        runner.State.Party[0].Spells.Add(runner.Rules.Find(DefinitionTypes.Spell, "bx-rules:vanish", out _)!);
+
+        runner.Execute("light powder keg", DeterministicRandom.Shared);
+        runner.Execute("carry keg", DeterministicRandom.Shared);
+        runner.Execute("cellar", DeterministicRandom.Shared);
+        runner.Execute("hall", DeterministicRandom.Shared);
+        Definition hall = Area(runner, "hall");
+        Assert.NotNull(runner.Board.Find(hall, "keg"));
+
+        // The promoted copy shares the authored keg's key: removing it leaves the authored keg removed too.
+        List<PlayFact> cast = runner.Execute("cast 1 vanish at powder keg", DeterministicRandom.Shared);
+        Assert.Contains(cast, fact => fact is BehaviorOwnerFact { Action: "clear", Owner: "board_object:bx-camp:hall@keg", Timers: 1 });
+        Assert.Null(runner.Board.FindExisting(hall, "keg"));
+        Assert.Empty(Said(runner.Execute("light powder keg", DeterministicRandom.Shared)));
+
+        CampaignRunner reloaded = Reload(set, runner);
+        Assert.Null(reloaded.Board.FindExisting(Area(reloaded, "hall"), "keg"));
+        Assert.Null(reloaded.Board.FindExisting(Area(reloaded, "cellar"), "keg"));
+        Assert.Empty(Said(Fire(set, reloaded, 9000)));
+    }
+
+    [Fact]
     public void A_removal_spell_takes_a_spawned_object_out_of_play_with_its_behaviors()
     {
         using TempModules scratch = new();

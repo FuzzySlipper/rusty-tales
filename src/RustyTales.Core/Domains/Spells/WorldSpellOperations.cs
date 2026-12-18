@@ -939,7 +939,7 @@ internal static class WorldSpellOperations
             case "remove":
                 if (runner.Board.RemoveByKey(target.Key, facts))
                 {
-                    // A runtime object is gone outright; no state stays under its key.
+                    // A runtime object of its own is gone outright; no state stays under its key.
                     runner.State.Features.ObjectStates.Remove(target.Key);
                 }
                 else
