@@ -892,7 +892,7 @@ public sealed class PartyFormation
                         condObj["icon"] = iconDef.QualifiedId;
                     }
 
-                    condsArr.Add(condObj);
+                    condsArr.Add((JsonNode)condObj);
                 }
 
                 ActorState? actorState = partyBody is not null && partyBody.Actors.TryGetValue(member.Name, out ActorState? foundActor)

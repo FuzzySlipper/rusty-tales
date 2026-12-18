@@ -36,6 +36,7 @@
   <ItemGroup>
     <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
     <ProjectReference Include="../RustyTales.Core/RustyTales.Core.csproj" />
+    <ProjectReference Include="../RustyTales.Inference/RustyTales.Inference.csproj" />
     <ProjectReference Include="../RustyTales.Presentation/RustyTales.Presentation.csproj" />
     <!-- The native module domains this build bakes in and their renderers
          (none unless TalesWorkspaces, or TALES_WORKSPACES, names workspaces). -->

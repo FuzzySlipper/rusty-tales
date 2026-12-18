@@ -9,6 +9,7 @@ using RustyTales.Core.Combat;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Rules;
 using RustyTales.Game.Presentation;
+using RustyTales.Inference;
 using RustyTales.Presentation.Scene;
 
 namespace RustyTales.Game;
@@ -205,7 +206,7 @@ internal static class GameCommands
 
     /// <summary>Actions that only change this player's own settings or library, which a guest still does itself.</summary>
     private static readonly HashSet<string> LocalActions =
-        ["volume", "ui-sound", "skin", "layout-config", "ui-scale", "verbose-journal", "movement-mode", "module-option", "module-preview", "module-install", "module-updates", "module-remove", "module-cancel", "host", "join", "leave", "chat", "stable-save", "stable-export-party", "stable-remove", "workbench-url", "roll-scores", "skip-video"];
+        ["volume", "ui-sound", "skin", "layout-config", "ui-scale", "verbose-journal", "movement-mode", "helpers-config", "module-option", "module-preview", "module-install", "module-updates", "module-remove", "module-cancel", "host", "join", "leave", "chat", "stable-save", "stable-export-party", "stable-remove", "workbench-url", "roll-scores", "skip-video"];
 
     /// <summary>Gameplay and table actions captured in <see cref="SessionRecorder"/> once a campaign is active.</summary>
     private static readonly HashSet<string> RecordedActions =
@@ -607,8 +608,10 @@ internal static class GameCommands
                     session.Begin(engine);
                     break;
                 case "play":
-                    session.Execute(engine, Text(payload, "command"));
-                    break;
+                {
+                    string? resolved = session.Execute(engine, Text(payload, "command"));
+                    return resolved is not null ? [resolved] : null;
+                }
                 case "pause":
                     if (payload.TryGetProperty("paused", out JsonElement pausedEl) && pausedEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
                     {
@@ -756,6 +759,55 @@ internal static class GameCommands
                         : (bool?)null);
                     SaveSettings(session, engine);
                     break;
+                case "helpers-config":
+                {
+                    HelpersConfig next = session.Helpers.Config;
+                    if (payload.TryGetProperty("mode", out JsonElement modeProp) && modeProp.ValueKind == JsonValueKind.String)
+                    {
+                        string rawMode = modeProp.GetString()!;
+                        if (!HelpersConfig.TryParseMode(rawMode, out HelpersMode parsedMode))
+                        {
+                            Refuse(session, $"Unknown helpers mode '{rawMode}'. Expected disabled, remote, or bundled.");
+                            break;
+                        }
+
+                        next.Mode = HelpersConfig.FormatMode(parsedMode);
+                    }
+
+                    if (payload.TryGetProperty("sir", out JsonElement sirProp) && sirProp.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    {
+                        next.Sir.Enabled = sirProp.GetBoolean();
+                    }
+
+                    if (payload.TryGetProperty("osiris", out JsonElement osirisProp) && osirisProp.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    {
+                        next.Osiris.Enabled = osirisProp.GetBoolean();
+                    }
+
+                    if (payload.TryGetProperty("porter", out JsonElement porterProp) && porterProp.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    {
+                        next.Porter.Enabled = porterProp.GetBoolean();
+                    }
+
+                    if (payload.TryGetProperty("remoteUrl", out JsonElement urlProp) && urlProp.ValueKind == JsonValueKind.String)
+                    {
+                        next.Remote.BaseUrl = urlProp.GetString()!;
+                    }
+
+                    if (payload.TryGetProperty("autoThreshold", out JsonElement autoProp) && autoProp.ValueKind == JsonValueKind.Number)
+                    {
+                        next.Sir.AutoExecuteThreshold = autoProp.GetDouble();
+                    }
+
+                    if (payload.TryGetProperty("confirmThreshold", out JsonElement confProp) && confProp.ValueKind == JsonValueKind.Number)
+                    {
+                        next.Sir.ConfirmThreshold = confProp.GetDouble();
+                    }
+
+                    bool persist = !payload.TryGetProperty("persist", out JsonElement persistProp) || persistProp.ValueKind != JsonValueKind.False;
+                    session.ConfigureHelpers(next, persist);
+                    break;
+                }
                 case "movement-mode":
                     session.SetMovementMode(payload.TryGetProperty("mode", out JsonElement modeEl) && modeEl.ValueKind == JsonValueKind.String
                         ? modeEl.GetString()

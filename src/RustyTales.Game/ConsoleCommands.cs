@@ -5,6 +5,7 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Inference;
 
 namespace RustyTales.Game;
 
@@ -112,6 +113,8 @@ internal static class ConsoleCommands
                 return TryStable(session, words, out payload, out localNotice);
             case "combatmode" or "combat-mode":
                 return TryCombatMode(session, words, out payload, out localNotice);
+            case "helpers":
+                return TryHelpers(session, words, out payload, out localNotice);
             case "pass-lead":
                 return TryPassLead(session, words, out payload, out localNotice);
             case "quit" when words.Length == 1:
@@ -1429,6 +1432,91 @@ internal static class ConsoleCommands
         return args.Length == 2
             && int.TryParse(args[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out x)
             && int.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out y);
+    }
+
+    private static bool TryHelpers(
+        GameSession session,
+        string[] words,
+        out JsonObject? payload,
+        out string? localNotice)
+    {
+        payload = null;
+        localNotice = null;
+        HelpersConfig cfg = session.Helpers.Config;
+
+        if (words.Length == 1 || words[1].Equals("status", StringComparison.OrdinalIgnoreCase))
+        {
+            string mode = HelpersConfig.FormatMode(session.Helpers.Mode);
+            string endpoint = session.Helpers.ActiveBaseUrl is string url ? $" @ {url}" : "";
+            string sidecar = session.Helpers.Mode == HelpersMode.Bundled
+                ? (session.Helpers.IsSidecarRunning ? " (running)" : " (idle)")
+                : "";
+            string pending = session.PendingSirSuggestion is string s
+                ? $" · pending confirm: '{s}'"
+                : "";
+            localNotice = $"Helpers: {mode}{sidecar}{endpoint} · sir={(cfg.Sir.Enabled ? "on" : "off")} osiris={(cfg.Osiris.Enabled ? "on" : "off")} porter={(cfg.Porter.Enabled ? "on" : "off")}{pending}";
+            return true;
+        }
+
+        string sub = words[1].ToLowerInvariant();
+        if (sub is "disable" or "off")
+        {
+            payload = new JsonObject
+            {
+                ["action"] = "helpers-config",
+                ["mode"] = "disabled",
+            };
+            return true;
+        }
+
+        if (sub is "enable" or "on")
+        {
+            string mode = words.Length >= 3 ? words[2].ToLowerInvariant() : "bundled";
+            if (!HelpersConfig.TryParseMode(mode, out HelpersMode parsed) || parsed == HelpersMode.Disabled)
+            {
+                localNotice = "Usage: helpers enable [bundled|remote] [url]";
+                return false;
+            }
+
+            JsonObject obj = new()
+            {
+                ["action"] = "helpers-config",
+                ["mode"] = HelpersConfig.FormatMode(parsed),
+                ["sir"] = true,
+            };
+            if (parsed == HelpersMode.Remote && words.Length >= 4)
+            {
+                obj["remoteUrl"] = words[3];
+            }
+
+            payload = obj;
+            return true;
+        }
+
+        if (sub is "sir" or "osiris" or "porter" && words.Length >= 3)
+        {
+            bool? flag = words[2].ToLowerInvariant() switch
+            {
+                "on" or "true" or "enable" or "1" => true,
+                "off" or "false" or "disable" or "0" => false,
+                _ => null,
+            };
+            if (flag is null)
+            {
+                localNotice = $"Usage: helpers {sub} <on|off>";
+                return false;
+            }
+
+            payload = new JsonObject
+            {
+                ["action"] = "helpers-config",
+                [sub] = flag.Value,
+            };
+            return true;
+        }
+
+        localNotice = "Usage: helpers [status | enable [bundled|remote] [url] | disable | sir|osiris|porter <on|off>]";
+        return false;
     }
 
     private static string HelpFor(GameSession session)

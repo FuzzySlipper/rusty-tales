@@ -147,6 +147,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
 
     public void Dispose()
     {
+        _session.DisposeHelpers();
         _session.Wake.Dispose();
         _video.Dispose();
         _view.Dispose();

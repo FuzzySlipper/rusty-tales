@@ -11,6 +11,7 @@ using RustyTales.Core.Domains.Systemic;
 using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Inference;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
 using RustyTales.Sdk;
@@ -52,6 +53,7 @@ internal static partial class SessionProjection
             ["uiScale"] = session.UiScale,
             ["verboseJournal"] = session.VerboseJournal,
             ["verboseJournalPicked"] = session.VerboseJournalPicked,
+            ["helpers"] = HelpersProjection(session),
             ["movementMode"] = session.EffectiveMovementMode,
             ["movementModePicked"] = session.MovementModePicked,
             ["stepStride"] = session.EffectiveStepStride,
@@ -3438,6 +3440,38 @@ internal static partial class SessionProjection
                 ["holdInput"] = item.HoldInput,
                 ["description"] = item.Description,
             }).ToArray()),
+        };
+    }
+
+    private static JsonObject HelpersProjection(GameSession session)
+    {
+        HelpersConfig cfg = session.Helpers.Config;
+        return new JsonObject
+        {
+            ["mode"] = HelpersConfig.FormatMode(session.Helpers.Mode),
+            ["enabled"] = session.Helpers.IsEnabled,
+            ["running"] = session.Helpers.IsSidecarRunning,
+            ["baseUrl"] = session.Helpers.ActiveBaseUrl,
+            ["sir"] = new JsonObject
+            {
+                ["enabled"] = cfg.Sir.Enabled,
+                ["model"] = cfg.Sir.Model,
+                ["autoThreshold"] = cfg.Sir.AutoExecuteThreshold,
+                ["confirmThreshold"] = cfg.Sir.ConfirmThreshold,
+            },
+            ["osiris"] = new JsonObject
+            {
+                ["enabled"] = cfg.Osiris.Enabled,
+                ["model"] = cfg.Osiris.Model,
+            },
+            ["porter"] = new JsonObject
+            {
+                ["enabled"] = cfg.Porter.Enabled,
+                ["model"] = cfg.Porter.Model,
+            },
+            ["pendingSuggestion"] = session.PendingSirSuggestion,
+            ["pendingConfidence"] = session.PendingSirConfidence,
+            ["error"] = session.Helpers.LastError,
         };
     }
 

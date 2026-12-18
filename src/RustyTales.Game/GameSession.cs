@@ -10,6 +10,7 @@ using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Inference;
 using RustyTales.Kernel.Clock;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
@@ -109,6 +110,48 @@ internal sealed class GameSession(ModuleLibrary library)
 
     /// <summary>Per-session command recorder for <c>tales.history</c> and <c>tales replay export</c> (#11491).</summary>
     public SessionRecorder Recorder { get; } = new();
+
+    /// <summary>Opt-in local specialist inference sidecar host (Sir, Osiris, Porter); disabled by default (#11887).</summary>
+    public HelpersHost Helpers { get; private set; } = HelpersHost.LoadFromDisk();
+
+    /// <summary>Medium-confidence canonical command suggested by Sir awaiting player confirmation, or null.</summary>
+    public string? PendingSirSuggestion { get; private set; }
+
+    /// <summary>Calibrated confidence (0..1) of <see cref="PendingSirSuggestion"/>.</summary>
+    public double? PendingSirConfidence { get; private set; }
+
+    internal void ReplaceHelpers(HelpersHost host)
+    {
+        Helpers.Dispose();
+        Helpers = host;
+        PendingSirSuggestion = null;
+        PendingSirConfidence = null;
+    }
+
+    public bool ConfigureHelpers(HelpersConfig next, bool persist = true)
+    {
+        Notes.Clear();
+        List<string> errors = next.Validate();
+        if (errors.Count > 0)
+        {
+            LastRefusal = string.Join(" ", errors);
+            Notes.Add(LastRefusal);
+            return false;
+        }
+
+        Helpers.ApplyConfig(next);
+        PendingSirSuggestion = null;
+        PendingSirConfidence = null;
+        if (persist)
+        {
+            HelpersConfigStore.Save(next, Helpers.ConfigPath);
+        }
+
+        Notes.Add($"Helpers set to {HelpersConfig.FormatMode(next.ParsedMode)} (sir={(next.Sir.Enabled ? "on" : "off")}, osiris={(next.Osiris.Enabled ? "on" : "off")}, porter={(next.Porter.Enabled ? "on" : "off")}).");
+        return true;
+    }
+
+    public void DisposeHelpers() => Helpers.Dispose();
 
     /// <summary>The bundle path/name of the open campaign (recorded in session logs for replay).</summary>
     public string? CampaignBundle { get; private set; }
@@ -2086,8 +2129,12 @@ internal sealed class GameSession(ModuleLibrary library)
         }
     }
 
-    /// <summary>Runs one play command, including movement, search, door opening, event choices and status.</summary>
-    public void Execute(IEngineContext engine, string command)
+    /// <summary>
+    /// Runs one play command, including movement, search, door opening, event choices and status.
+    /// Returns the resolved canonical command when optional Sir routing auto-executed a parser miss
+    /// (or confirmed a pending suggestion) so <see cref="SessionRecorder"/> records the deterministic command.
+    /// </summary>
+    public string? Execute(IEngineContext engine, string command)
     {
         _passedTime = false;
         Notes.Clear();
@@ -2096,21 +2143,35 @@ internal sealed class GameSession(ModuleLibrary library)
         {
             LastRefusal = "Continue past the fight first.";
             Notes.Add(LastRefusal);
-            return;
+            return null;
         }
 
         if (Screen != Screen.Play)
         {
             LastRefusal = $"Cannot run play commands on the {Screen.ToString().ToLowerInvariant()} screen.";
-            return;
+            return null;
         }
 
         string trimmed = command.Trim();
+        string? resolvedCanonical = null;
+        if (PendingSirSuggestion is string pending
+            && (string.Equals(trimmed, "confirm", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "yes", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "y", StringComparison.OrdinalIgnoreCase)))
+        {
+            command = pending;
+            trimmed = pending;
+            resolvedCanonical = pending;
+        }
+
+        PendingSirSuggestion = null;
+        PendingSirConfidence = null;
+
         if (string.Equals(trimmed, "pause", StringComparison.OrdinalIgnoreCase))
         {
             SetClockPaused(true);
             Log.Add("Clock paused.");
-            return;
+            return resolvedCanonical;
         }
 
         if (string.Equals(trimmed, "resume", StringComparison.OrdinalIgnoreCase)
@@ -2118,16 +2179,55 @@ internal sealed class GameSession(ModuleLibrary library)
         {
             SetClockPaused(false);
             Log.Add("Clock resumed.");
-            return;
+            return resolvedCanonical;
         }
 
         try
         {
             CampaignRunner runner = Runner!;
+            int commandsBefore = runner.State.Commands;
             bool passesTime = runner.PassesTime(command);
             long before = runner.Step;
             int remainderBefore = runner.State.Clock.RemainderMs;
-            Record(command, runner.Execute(command, DeterministicRandom.Shared));
+            List<PlayFact> facts = runner.Execute(command, DeterministicRandom.Shared);
+
+            if (runner.LastCommandMissedParser && Helpers.IsSirActive && resolvedCanonical is null)
+            {
+                ParserContextSnapshot snap = runner.CaptureParserContext();
+                SirContext sirContext = new(
+                    Mode: snap.Mode,
+                    Area: snap.Area,
+                    Location: snap.Location,
+                    ValidCommands: snap.ValidCommands,
+                    Targets: snap.Targets,
+                    Exits: snap.Exits,
+                    RecentText: Log.TakeLast(4).ToList());
+                SirDecision decision = Helpers.RouteSirSync(trimmed, sirContext);
+                if (decision.Outcome == SirOutcome.AutoExecute && !string.IsNullOrWhiteSpace(decision.CanonicalCommand))
+                {
+                    runner.State.Commands = commandsBefore;
+                    string canonical = decision.CanonicalCommand;
+                    passesTime = runner.PassesTime(canonical);
+                    before = runner.Step;
+                    remainderBefore = runner.State.Clock.RemainderMs;
+                    List<PlayFact> routedFacts = runner.Execute(canonical, DeterministicRandom.Shared);
+                    if (!runner.LastCommandMissedParser)
+                    {
+                        command = canonical;
+                        facts = routedFacts;
+                        resolvedCanonical = canonical;
+                        Notes.Add($"Sir routed '{trimmed}' → '{canonical}' ({decision.Confidence:P0}).");
+                    }
+                }
+                else if (decision.Outcome == SirOutcome.Confirm && !string.IsNullOrWhiteSpace(decision.CanonicalCommand))
+                {
+                    PendingSirSuggestion = decision.CanonicalCommand;
+                    PendingSirConfidence = decision.Confidence;
+                    Notes.Add($"Sir suggests '{decision.CanonicalCommand}' ({decision.Confidence:P0}) — type 'confirm' to run it.");
+                }
+            }
+
+            Record(command, facts);
 
             // A wait's steps are recorded in place of its words. Any other command that
             // moved the clock did so in a stepped area, running it until the party was
@@ -2139,11 +2239,13 @@ internal sealed class GameSession(ModuleLibrary library)
 
             _passedTime = passesTime && (runner.Step != before || runner.State.Clock.RemainderMs != remainderBefore);
             SyncCombat(engine);
+            return resolvedCanonical;
         }
         catch (RuleFailure failure)
         {
             LastRefusal = Describe(failure.Diagnostic);
             Notes.Add(LastRefusal);
+            return null;
         }
     }
 

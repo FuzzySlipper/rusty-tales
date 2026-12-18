@@ -1403,7 +1403,7 @@ public sealed class BoardObjects(CampaignRunner runner)
                 ["tags"] = new JsonArray(obj.Tags.Select(t => (JsonNode)t).ToArray()),
                 ["state"] = stateObj,
             };
-            objArray.Add(entry);
+            objArray.Add((JsonNode)entry);
             if (obj.Attached)
             {
                 attachedArray.Add(JsonNode.Parse(entry.ToJsonString()));
@@ -1413,7 +1413,7 @@ public sealed class BoardObjects(CampaignRunner runner)
         JsonArray groupsArray = [];
         foreach (BoardGroup group in ConnectedGroups(area, filter: null, minSize: 2))
         {
-            groupsArray.Add(new JsonObject
+            groupsArray.Add((JsonNode)new JsonObject
             {
                 ["key"] = group.Key,
                 ["count"] = group.Count,
@@ -1426,7 +1426,7 @@ public sealed class BoardObjects(CampaignRunner runner)
         JsonArray actorsArray = [];
         foreach (ActiveActor actor in runner.Actors.InArea(area))
         {
-            actorsArray.Add(new JsonObject
+            actorsArray.Add((JsonNode)new JsonObject
             {
                 ["id"] = actor.Id,
                 ["name"] = actor.Name,

@@ -32,6 +32,7 @@ wrong way doesn't build.
 | `RustyTales.Sdk` | `Kernel` | The domain contracts a built-in domain, a baked native module domain or a script registers against, and the `DomainRegistry` that holds them: see [Domains](#domains). It also holds `Presentation/` (`RendererKind`, `RendererKinds`, `AssetMedia`, `ISceneResources`), the Core-free presentation contracts shared between domains, Core, and Presentation. They name Kernel types (`PlayFact`, `DiceRoller`, `DefinitionType`, `IDefinition`, `GenCanvas`, `ModuleDiagnostic`), so the Sdk sits above the Kernel, and a native domain compiles against the Sdk and reaches the Kernel through it. |
 | `RustyTales.Core` | `Kernel`, `Sdk` | The RPG: definitions, rules, characters, combat, campaigns and RPG authoring, and the built-in domains (`Domains/`). Files here keep their `RustyTales.Core.*` namespaces. |
 | `RustyTales.Presentation` | `Rusty.Engine`, `Kernel`, `Sdk` | Core-free Engine presentation layer: the scene's renderer contracts and registry (`Scene/`: `IAreaRenderer`, `IFigureRenderer`, `RendererRegistry`, `SceneArt`, `SceneIds`, `SceneFacts`, `BoxFigure`), the built-in figure renderers (`BillboardFigures`, `VdtmFigures`, `RiggedGlbFigures`, `DirectionalStillsFigures`), generic art/mesh helpers (`SpriteArt`, `PictureArt`, `VdtmArt`, `TextureSampling`, `PlaybackFrames`, `BoxMesh`, `GlbMesh`, `IModuleReader`), and `Spatial/EngineSpatialBackend`. Zero `RustyTales.Core` dependency. |
+| `RustyTales.Inference` | *(none)* | Opt-in, NativeAOT-clean local specialist inference sidecar (`HelpersConfig`, `HelpersConfigStore`, `LocalInferenceClient`, `LlamaServerSidecar`, `SidecarInstaller`, `SpecialistRouter` for Sir/Osiris/Porter, `HelpersHost`). Disabled by default; keeps HTTP/process management out of `Kernel` and `Core` and stores binaries/weights in user app-data outside `.rpak` bundles. |
 
 Baked native module domains (see [Domains](#domains)) add two:
 
@@ -40,8 +41,8 @@ Baked native module domains (see [Domains](#domains)) add two:
 | `RustyTales.Baked` | `Sdk` | Each baked module's `native/` sources (outside `native/game/`) and the generated `BakedDomains` list (`All`, `Modules`). With nothing baked it compiles `Unbaked/BakedDomains.cs`, an empty list. |
 | `RustyTales.Baked.Game` | `Baked`, `Presentation` | Each baked module's `native/game/` renderers and the generated `BakedRenderers.Register`; empty (`Unbaked/`) with nothing baked. |
 
-`RustyTales.Cli` references `Core` and `Baked`; `RustyTales.Game` references
-`Core`, `Presentation` and `Baked.Game`. `RustyTales.Bake` is the build tool
+`RustyTales.Cli` references `Core`, `Inference`, `Presentation` and `Baked`; `RustyTales.Game` references
+`Core`, `Inference`, `Presentation` and `Baked.Game`. `RustyTales.Bake` is the build tool
 that writes the baked lists (it references only the Kernel, and nothing
 references its output). `tests/RustyTales.Tests.Beacons` references only the Sdk: it
 is the test domain that proves the contracts need nothing from Core.

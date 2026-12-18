@@ -252,6 +252,10 @@ internal static class TalesCli
           tales notes sessions|list|get|set|tag|delete|search [...] [--session <id>] [--dir <root>] [--json]
               Optional per-session Markdown mini-wiki for companion/sherpa agents (tagged notes and search;
               never injected into the Game automatically).
+          tales helpers status|enable|disable|test|install [...] [--json]
+              Opt-in local specialist inference sidecar (Sir semantic input router, Osiris closed-vocabulary
+              resolver, Porter tactical helper) over an external OpenAI-compatible server (`remote`) or
+              a managed loopback `llama-server` child process (`bundled`). Disabled by default.
 
         Every command accepts --json for structured output.
 
@@ -313,6 +317,8 @@ internal static class TalesCli
                 return ReplayCommand.Run(args.Skip(1).ToList(), printer, workingDirectory, domains);
             case "notes":
                 return NotesCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
+            case "helpers":
+                return HelpersCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
             case "workbench":
                 return WorkbenchCommand.Run(args.Skip(1), printer, workingDirectory, domains);
             case "review":

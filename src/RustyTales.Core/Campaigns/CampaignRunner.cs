@@ -15,6 +15,15 @@ using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Core.Campaigns;
 
+/// <summary>Compact, pure snapshot of the current command context for optional external input routers.</summary>
+public sealed record ParserContextSnapshot(
+    string Mode,
+    string? Area,
+    string? Location,
+    IReadOnlyList<string> ValidCommands,
+    IReadOnlyList<string> Targets,
+    IReadOnlyList<string> Exits);
+
 /// <summary>
 /// The campaign command surface: start a campaign, then take commands
 /// (move, turn, choose, look, status). Each call returns what happened as
@@ -292,6 +301,8 @@ public sealed partial class CampaignRunner
     /// <summary>Takes the next command, rolling on its own scope.</summary>
     public List<PlayFact> Execute(string command, ITalesRandom random)
     {
+        LastCommandMissedParser = false;
+
         // The clock's own commands pass time or change what's held; they aren't
         // game commands, so they leave the command count (and its dice) alone,
         // as the Game's clock does when it advances time on its own.
@@ -318,6 +329,73 @@ public sealed partial class CampaignRunner
         }
 
         return facts;
+    }
+
+    /// <summary>
+    /// True when the most recent top-level <see cref="Execute(string, ITalesRandom)"/> fell through
+    /// to an unknown command or invalid command syntax refusal (as opposed to an in-game refusal).
+    /// </summary>
+    public bool LastCommandMissedParser { get; private set; }
+
+    /// <summary>Captures a compact, pure snapshot of the current command context for optional input routers.</summary>
+    public ParserContextSnapshot CaptureParserContext()
+    {
+        string mode = _state.PendingCombat is not null
+            ? "combat"
+            : (_state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null)
+                ? "choice"
+                : EvaluateClock(_state.Area).RunsClock
+                    ? "tactics"
+                    : "exploration";
+
+        List<string> commands = CommandListFor(_rules.Domains, _rules.Scripts)
+            .Split(", ", StringSplitOptions.RemoveEmptyEntries)
+            .ToList();
+
+        List<string> targets = [];
+        foreach (Character member in _state.Party)
+        {
+            targets.Add(member.Name);
+        }
+
+        foreach (Domains.ActiveActor actor in Actors.InArea(_state.Area))
+        {
+            if (!string.IsNullOrWhiteSpace(actor.Name))
+            {
+                targets.Add(actor.Name);
+            }
+        }
+
+        foreach (FloorItem item in _state.FloorItems)
+        {
+            if (item.Area == _state.Area
+                && Math.Abs(item.X - _state.X) + Math.Abs(item.Y - _state.Y) <= 1)
+            {
+                targets.Add(item.Copy.Item.Name);
+            }
+        }
+
+        List<string> exits = [];
+        if (GridWorldDomain.IsIn(_rules.Domains))
+        {
+            AreaMap map = Grid.Map(_state.Area);
+            foreach (Facing dir in new[] { Facing.North, Facing.East, Facing.South, Facing.West })
+            {
+                Edge edge = AreaMap.EffectiveEdge(Grid.EdgeFor(_state.Area, map, _state.X, _state.Y, dir), dir);
+                if (edge != Edge.Wall)
+                {
+                    exits.Add(dir.ToString().ToLowerInvariant());
+                }
+            }
+        }
+
+        return new ParserContextSnapshot(
+            Mode: mode,
+            Area: _state.Area.Name,
+            Location: $"({_state.X},{_state.Y}) facing {_state.Facing.ToString().ToLowerInvariant()}",
+            ValidCommands: commands,
+            Targets: targets.Distinct(StringComparer.OrdinalIgnoreCase).Take(16).ToList(),
+            Exits: exits);
     }
 
     private int _nestedCommandDepth;
@@ -862,6 +940,11 @@ public sealed partial class CampaignRunner
                     {
                         facts.Add(new RefusedFact(systemicRefusal));
                         break;
+                    }
+
+                    if (_nestedCommandDepth == 0)
+                    {
+                        LastCommandMissedParser = true;
                     }
 
                     facts.Add(new RefusedFact(FormatUnknownCommandRefusal(command, verb)));

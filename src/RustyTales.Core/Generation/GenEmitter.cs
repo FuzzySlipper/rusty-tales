@@ -91,7 +91,7 @@ public static class GenEmitter
             JsonArray rooms = [];
             foreach (GenRoomBounds r in canvas.Rooms)
             {
-                rooms.Add(new JsonObject
+                rooms.Add((JsonNode)new JsonObject
                 {
                     ["x"] = r.X,
                     ["y"] = r.Y,

@@ -9,6 +9,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Inference;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
@@ -25,15 +26,15 @@ namespace RustyTales.Cli;
 internal static class PlayCommand
 {
     private const string Usage =
-        "Usage: tales play --campaign <path> [--party <file>,...] [--seed <n>] [--new-game <id>=<value>]... [--script <file>] [--save <save>] [--combat-control auto|manual] [--trace] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
-        + "       tales play --campaign <path> --load <save> [--script <file>] [--save <save>] [--trace] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
+        "Usage: tales play --campaign <path> [--party <file>,...] [--seed <n>] [--new-game <id>=<value>]... [--script <file>] [--save <save>] [--combat-control auto|manual] [--helpers disabled|remote|bundled] [--helpers-url <url>] [--helpers-config <file>] [--trace] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
+        + "       tales play --campaign <path> --load <save> [--script <file>] [--save <save>] [--helpers disabled|remote|bundled] [--helpers-url <url>] [--helpers-config <file>] [--trace] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
         + "Omit --party only for campaigns that declare starting_party. A save is a file, or with --store a save slot in that Engine persistence root (the Game's is .runtime/persistence under rusty dev).";
 
     private sealed record ScriptLine(string Text, int Number);
 
     public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--campaign", "--modules", "--extension", "--party", "--seed", "--new-game", "--script", "--save", "--load", "--store", "--combat-control"], ["--trace", "--verbose", "--fail-on-refusal"]);
+        (Arguments parsed, string? error) = Arguments.Parse(args, ["--campaign", "--modules", "--extension", "--party", "--seed", "--new-game", "--script", "--save", "--load", "--store", "--combat-control", "--helpers", "--helpers-url", "--helpers-config"], ["--trace", "--verbose", "--fail-on-refusal"]);
         bool loading = parsed.Single("--load") is not null;
         if (error is null && (parsed.Positionals.Count != 0 || parsed.Single("--campaign") is null || (loading && parsed.Single("--party") is not null)))
         {
@@ -90,6 +91,52 @@ internal static class PlayCommand
         {
             return output.UsageError($"--combat-control must be auto or manual, but was '{controlText}'.");
         }
+
+        // Helpers stay strictly disabled in headless `tales play` unless opted in via --helpers or --helpers-config.
+        HelpersHost? helpersHost = null;
+        string? helpersModeArg = parsed.Single("--helpers");
+        string? helpersUrlArg = parsed.Single("--helpers-url");
+        string? helpersConfigArg = parsed.Single("--helpers-config");
+        if (helpersModeArg is not null || helpersUrlArg is not null || helpersConfigArg is not null)
+        {
+            string cfgPath = helpersConfigArg is not null
+                ? Path.GetFullPath(helpersConfigArg, workingDirectory)
+                : HelpersConfigStore.DefaultConfigPath();
+            HelpersConfig helpersConfig = HelpersConfigStore.Load(cfgPath);
+            if (helpersModeArg is not null)
+            {
+                if (!HelpersConfig.TryParseMode(helpersModeArg, out HelpersMode parsedHelpersMode))
+                {
+                    return output.UsageError($"--helpers must be disabled, remote, or bundled, but was '{helpersModeArg}'.");
+                }
+
+                helpersConfig.Mode = HelpersConfig.FormatMode(parsedHelpersMode);
+                if (parsedHelpersMode != HelpersMode.Disabled)
+                {
+                    helpersConfig.Sir.Enabled = true;
+                }
+            }
+
+            if (helpersUrlArg is not null)
+            {
+                helpersConfig.Remote.BaseUrl = helpersUrlArg;
+                if (helpersModeArg is null)
+                {
+                    helpersConfig.Mode = "remote";
+                    helpersConfig.Sir.Enabled = true;
+                }
+            }
+
+            List<string> helpersErrors = helpersConfig.Validate();
+            if (helpersErrors.Count > 0)
+            {
+                return output.UsageError(string.Join(" ", helpersErrors));
+            }
+
+            helpersHost = new HelpersHost(helpersConfig, cfgPath);
+        }
+
+        using HelpersHost? ownedHelpers = helpersHost;
 
         List<ModuleDiagnostic> problems = [];
         (byte[] Json, string Location)? loadedSave = null;
@@ -160,13 +207,56 @@ internal static class PlayCommand
                 transcript.Add(new PlayStep(null, startFacts));
             }
 
+            string? pendingSirSuggestion = null;
             foreach (ScriptLine scriptLine in commands)
             {
                 string command = scriptLine.Text;
                 if (!CombatScript.IsCombatCommand(command))
                 {
-                    List<PlayFact> facts = runner.Execute(command, random);
-                    transcript.Add(new PlayStep(command, facts));
+                    string effectiveCommand = command;
+                    bool usedPendingConfirm = false;
+                    if (pendingSirSuggestion is string pending
+                        && (string.Equals(command.Trim(), "confirm", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(command.Trim(), "yes", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(command.Trim(), "y", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        effectiveCommand = pending;
+                        usedPendingConfirm = true;
+                    }
+
+                    pendingSirSuggestion = null;
+                    int commandsBefore = state.Commands;
+                    List<PlayFact> facts = runner.Execute(effectiveCommand, random);
+                    if (runner.LastCommandMissedParser && helpersHost is { IsSirActive: true } && !usedPendingConfirm)
+                    {
+                        ParserContextSnapshot snap = runner.CaptureParserContext();
+                        SirContext sirCtx = new(
+                            Mode: snap.Mode,
+                            Area: snap.Area,
+                            Location: snap.Location,
+                            ValidCommands: snap.ValidCommands,
+                            Targets: snap.Targets,
+                            Exits: snap.Exits,
+                            RecentText: transcript.TakeLast(4).SelectMany(step => step.Facts.Select(f => f.Describe())).TakeLast(4).ToList());
+                        SirDecision decision = helpersHost.RouteSirSync(effectiveCommand, sirCtx);
+                        if (decision.Outcome == SirOutcome.AutoExecute && !string.IsNullOrWhiteSpace(decision.CanonicalCommand))
+                        {
+                            state.Commands = commandsBefore;
+                            List<PlayFact> routedFacts = runner.Execute(decision.CanonicalCommand, random);
+                            if (!runner.LastCommandMissedParser)
+                            {
+                                effectiveCommand = decision.CanonicalCommand;
+                                facts = routedFacts;
+                            }
+                        }
+                        else if (decision.Outcome == SirOutcome.Confirm && !string.IsNullOrWhiteSpace(decision.CanonicalCommand))
+                        {
+                            pendingSirSuggestion = decision.CanonicalCommand;
+                            facts.Add(new TextFact($"Sir suggests '{decision.CanonicalCommand}' ({decision.Confidence:P0}) — type 'confirm' to run it."));
+                        }
+                    }
+
+                    transcript.Add(new PlayStep(effectiveCommand, facts));
                     if (parsed.Has("--fail-on-refusal"))
                     {
                         AddRefusals(refusals, facts, scriptLine, scriptPath!, state, set.Root!.Id);
