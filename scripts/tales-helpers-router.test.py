@@ -125,6 +125,47 @@ class RouterPoolTests(unittest.TestCase):
             good_srv.shutdown()
             good_srv.server_close()
 
+    def test_priority_teacher_takeover_and_spillover(self) -> None:
+        pool = router.RouterPool(
+            {
+                "backends": [
+                    {
+                        "id": "gpu-lab-teacher",
+                        "url": "http://127.0.0.1:10",
+                        "priority": 0,
+                        "max_inflight": 1,
+                        "serves_models": ["porter-teacher", "porter-accurate", "porter-speedy"],
+                    },
+                    {"id": "den-m5", "url": "http://127.0.0.1:11", "priority": 1},
+                    {"id": "den-nimo", "url": "http://127.0.0.1:12", "priority": 1},
+                ]
+            }
+        )
+        # Sir is NOT served by gpu-lab-teacher -> goes straight to Halos
+        b_sir = pool.acquire_backend(model="sir")
+        assert b_sir is not None
+        self.assertIn(b_sir.id, ("den-m5", "den-nimo"))
+        pool.release_backend(b_sir, 40.0, ok=True)
+
+        # Porter-accurate IS served by priority-0 teacher -> teacher takes over
+        b_p1 = pool.acquire_backend(model="porter-accurate")
+        assert b_p1 is not None
+        self.assertEqual(b_p1.id, "gpu-lab-teacher")
+
+        # While teacher is at max_inflight=1, a concurrent Porter call spills over to Halos
+        b_p2 = pool.acquire_backend(model="porter-accurate")
+        assert b_p2 is not None
+        self.assertIn(b_p2.id, ("den-m5", "den-nimo"))
+        pool.release_backend(b_p1, 120.0, ok=True)
+        pool.release_backend(b_p2, 60.0, ok=True)
+
+        # When teacher goes unhealthy, Porter seamlessly falls back to Halos
+        pool.backends[0].healthy = False
+        b_p3 = pool.acquire_backend(model="porter-speedy")
+        assert b_p3 is not None
+        self.assertIn(b_p3.id, ("den-m5", "den-nimo"))
+        pool.release_backend(b_p3, 50.0, ok=True)
+
 
 if __name__ == "__main__":
     unittest.main()

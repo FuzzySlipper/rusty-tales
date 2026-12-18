@@ -201,7 +201,37 @@ class PorterEngine:
         }
 
 
-def make_handler(engine: PorterEngine | OpenAiPorterEngine):
+def parse_openai_porter_messages(messages: list[dict[str, Any]]) -> tuple[str, str, str, dict[str, str]]:
+    """Parse buildPorterOpenAiMessages() user prompt back into (state, question, instructions, criteria)."""
+    user_text = ""
+    for m in reversed(messages):
+        if isinstance(m, dict) and m.get("role") == "user":
+            user_text = str(m.get("content") or "")
+            break
+    if not user_text:
+        raise ValueError("missing user message")
+
+    m_dec = re.search(r"\[DECISION:\s*([^\]]+)\]\s*\n(.*?)\n\s*\[OPTIONS\]\s*\n(.*?)\n\s*\[/OPTIONS\]", user_text, re.DOTALL)
+    if not m_dec:
+        raise ValueError("user message is not a Porter [DECISION]/[OPTIONS] prompt")
+
+    state = user_text[: m_dec.start()].strip()
+    question = m_dec.group(1).strip() or "action"
+    instructions = m_dec.group(2).strip() or "Select the best option."
+    criteria: dict[str, str] = {}
+    for line in m_dec.group(3).splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        m_opt = re.match(r"^-\s*([^:\s]+)\s*:\s*(.*)$", s)
+        if m_opt:
+            criteria[m_opt.group(1).strip()] = m_opt.group(2).strip()
+    if not criteria:
+        raise ValueError("no options parsed from [OPTIONS] block")
+    return state, question, instructions, criteria
+
+
+def make_handler(engine: PorterEngine | OpenAiPorterEngine, serve_models: list[str]):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
             return  # quiet per-request spam; summary logged selectively
@@ -215,7 +245,7 @@ def make_handler(engine: PorterEngine | OpenAiPorterEngine):
             self.wfile.write(raw)
 
         def do_GET(self) -> None:
-            if self.path == "/health":
+            if self.path in ("/health", "/v1/health"):
                 self._send_json(
                     200,
                     {
@@ -225,29 +255,91 @@ def make_handler(engine: PorterEngine | OpenAiPorterEngine):
                         "vram_gb": engine.vram_gb(),
                         "load_sec": engine.load_sec,
                         "requests": engine.requests,
+                        "serve_models": serve_models,
+                    },
+                )
+                return
+            if self.path in ("/v1/models", "/api/v1/models"):
+                self._send_json(
+                    200,
+                    {
+                        "object": "list",
+                        "data": [
+                            {"id": mid, "object": "model", "owned_by": "porter-teacher"}
+                            for mid in serve_models
+                        ],
                     },
                 )
                 return
             self._send_json(404, {"ok": False, "error": "not found"})
 
         def do_POST(self) -> None:
-            if self.path != "/decide":
-                self._send_json(404, {"ok": False, "error": "not found"})
+            if self.path == "/decide":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    body = json.loads(self.rfile.read(length).decode("utf-8"))
+                    state = str(body.get("state") or "")
+                    question = str(body.get("question") or "action")
+                    instructions = str(body.get("instructions") or "Select the best option.")
+                    criteria = body.get("criteria")
+                    if not isinstance(criteria, dict) or not criteria:
+                        self._send_json(400, {"ok": False, "error": "criteria must be a non-empty dict"})
+                        return
+                    res = engine.decide(state, question, instructions, {str(k): str(v) for k, v in criteria.items()})
+                    self._send_json(200, res)
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
                 return
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-                body = json.loads(self.rfile.read(length).decode("utf-8"))
-                state = str(body.get("state") or "")
-                question = str(body.get("question") or "action")
-                instructions = str(body.get("instructions") or "Select the best option.")
-                criteria = body.get("criteria")
-                if not isinstance(criteria, dict) or not criteria:
-                    self._send_json(400, {"ok": False, "error": "criteria must be a non-empty dict"})
-                    return
-                res = engine.decide(state, question, instructions, {str(k): str(v) for k, v in criteria.items()})
-                self._send_json(200, res)
-            except Exception as exc:
-                self._send_json(500, {"ok": False, "error": str(exc)})
+
+            if self.path in ("/v1/chat/completions", "/api/v1/chat/completions"):
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    body = json.loads(self.rfile.read(length).decode("utf-8"))
+                    messages = body.get("messages")
+                    if not isinstance(messages, list):
+                        self._send_json(400, {"error": "messages must be a list"})
+                        return
+                    state, question, instructions, criteria = parse_openai_porter_messages(messages)
+                    res = engine.decide(state, question, instructions, criteria)
+                    choice = str(res["choice"])
+                    conf = max(1e-9, min(1.0, float(res["confidence"])))
+                    content = json.dumps({"choice": choice}, separators=(",", ":"))
+                    self._send_json(
+                        200,
+                        {
+                            "id": f"porter-teacher-{engine.requests}",
+                            "object": "chat.completion",
+                            "created": int(time.time()),
+                            "model": str(body.get("model") or serve_models[0]),
+                            "choices": [
+                                {
+                                    "index": 0,
+                                    "message": {"role": "assistant", "content": content},
+                                    "finish_reason": "stop",
+                                    "logprobs": {
+                                        "content": [
+                                            {"token": '{"choice":"', "logprob": 0.0},
+                                            {"token": choice, "logprob": round(math.log(conf), 6)},
+                                            {"token": '"}', "logprob": 0.0},
+                                        ]
+                                    },
+                                }
+                            ],
+                            "porter_teacher": {
+                                "model": engine.model_id,
+                                "lora": engine.lora_dir,
+                                "probs": res.get("probs"),
+                                "latency_ms": res.get("latency_ms"),
+                            },
+                        },
+                    )
+                except ValueError as exc:
+                    self._send_json(400, {"error": str(exc)})
+                except Exception as exc:
+                    self._send_json(500, {"error": str(exc)})
+                return
+
+            self._send_json(404, {"ok": False, "error": "not found"})
 
     return Handler
 
@@ -256,11 +348,13 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--openai-url", default="", help="Optional OpenAI/Lemonade base URL for GGUF Porter-Mini mode")
     ap.add_argument("--model", default="nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16")
-    ap.add_argument("--lora", default="/workspace/tales-train/porter-nemotron-v1/best-lora")
+    ap.add_argument("--lora", default="/workspace/tales-train/porter-nemotron-v2/best-lora")
+    ap.add_argument("--serve-models", default="porter-teacher,porter-accurate,porter-speedy")
     ap.add_argument("--host", default="0.0.0.0")
-    ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--port", type=int, default=13310)
     args = ap.parse_args()
 
+    serve_models = [s.strip() for s in args.serve_models.split(",") if s.strip()]
     if args.openai_url.strip():
         print(f"[porter-server] OpenAI/GGUF mode: model={args.model} url={args.openai_url}", flush=True)
         engine: PorterEngine | OpenAiPorterEngine = OpenAiPorterEngine(args.openai_url.strip(), args.model)
@@ -268,10 +362,11 @@ def main() -> None:
         print(f"[porter-server] loading {args.model} (lora={args.lora or 'none'})...", flush=True)
         engine = PorterEngine(args.model, args.lora.strip() or None)
     print(
-        f"[porter-server] ready in {engine.load_sec}s on http://{args.host}:{args.port} (VRAM={engine.vram_gb()}GB)",
+        f"[porter-server] ready in {engine.load_sec}s on http://{args.host}:{args.port} "
+        f"(VRAM={engine.vram_gb()}GB, models={serve_models})",
         flush=True,
     )
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(engine))
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(engine, serve_models))
     try:
         server.serve_forever()
     except KeyboardInterrupt:

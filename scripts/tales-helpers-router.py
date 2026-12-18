@@ -59,6 +59,9 @@ class BackendState:
     id: str
     url: str
     resource_host: str | None = None
+    priority: int = 1
+    max_inflight: int | None = None
+    serves_models: list[str] = field(default_factory=list)
     healthy: bool = True
     cooldown_until: float = 0.0
     inflight: int = 0
@@ -74,6 +77,18 @@ class BackendState:
 
     def is_available(self, now: float) -> bool:
         return self.healthy and now >= self.cooldown_until
+
+    def supports_model(self, model: str | None) -> bool:
+        if not model:
+            return True
+        if self.serves_models:
+            return model in self.serves_models
+        if self.models:
+            return model in self.models
+        return True
+
+    def has_capacity(self) -> bool:
+        return self.max_inflight is None or self.inflight < self.max_inflight
 
     def effective_load(self, busy_gpu_threshold: float, busy_penalty: float) -> float:
         score = float(self.inflight)
@@ -112,12 +127,27 @@ class RouterPool:
             bid = str(entry["id"])
             url = str(entry["url"]).rstrip("/")
             rhost = entry.get("resource_host")
+            prio = int(entry.get("priority", 1))
+            max_inf = int(entry["max_inflight"]) if entry.get("max_inflight") is not None else None
+            serves = [str(m) for m in (entry.get("serves_models") or []) if str(m).strip()]
             prev = old_by_id.get(bid)
             if prev is not None and prev.url == url:
                 prev.resource_host = rhost
+                prev.priority = prio
+                prev.max_inflight = max_inf
+                prev.serves_models = serves
                 new_backends.append(prev)
             else:
-                new_backends.append(BackendState(id=bid, url=url, resource_host=rhost))
+                new_backends.append(
+                    BackendState(
+                        id=bid,
+                        url=url,
+                        resource_host=rhost,
+                        priority=prio,
+                        max_inflight=max_inf,
+                        serves_models=serves,
+                    )
+                )
         self.backends = new_backends
         if self.backends:
             self._rr_cursor %= len(self.backends)
@@ -140,7 +170,7 @@ class RouterPool:
         with self._lock:
             return self.model_aliases.get(model, model)
 
-    def acquire_backend(self, exclude_ids: set[str] | None = None) -> BackendState | None:
+    def acquire_backend(self, exclude_ids: set[str] | None = None, model: str | None = None) -> BackendState | None:
         now = time.monotonic()
         excluded = exclude_ids or set()
         with self._lock:
@@ -153,10 +183,26 @@ class RouterPool:
             candidates = [
                 (idx, self.backends[idx])
                 for idx in ordered_indices
-                if self.backends[idx].id not in excluded and self.backends[idx].is_available(now)
+                if self.backends[idx].id not in excluded
+                and self.backends[idx].is_available(now)
+                and self.backends[idx].supports_model(model)
             ]
+            # Prefer backends with remaining capacity; if a priority-0 teacher tier has capacity,
+            # restrict to that highest priority tier (otherwise seamlessly spill over to lower tiers).
+            with_cap = [item for item in candidates if item[1].has_capacity()]
+            if with_cap:
+                candidates = with_cap
+            if candidates:
+                best_prio = min(item[1].priority for item in candidates)
+                candidates = [item for item in candidates if item[1].priority == best_prio]
+            else:
+                # Fallback: try any non-excluded backend supporting model even if in cooldown/unhealthy
+                candidates = [
+                    (idx, self.backends[idx])
+                    for idx in ordered_indices
+                    if self.backends[idx].id not in excluded and self.backends[idx].supports_model(model)
+                ]
             if not candidates:
-                # Fallback: try any non-excluded backend even if in cooldown/unhealthy
                 candidates = [
                     (idx, self.backends[idx])
                     for idx in ordered_indices
@@ -315,6 +361,9 @@ class RouterPool:
                     {
                         "id": b.id,
                         "url": b.url,
+                        "priority": b.priority,
+                        "max_inflight": b.max_inflight,
+                        "serves_models": b.serves_models,
                         "healthy": b.healthy,
                         "available": avail,
                         "inflight": b.inflight,
@@ -406,11 +455,13 @@ def make_handler(pool: RouterPool) -> type[BaseHTTPRequestHandler]:
 
             # Rewrite model alias transparently if JSON payload has a "model" field.
             forward_body = raw_body
+            target_model: str | None = None
             if raw_body:
                 try:
                     payload = json.loads(raw_body.decode("utf-8"))
                     if isinstance(payload, dict) and isinstance(payload.get("model"), str):
                         resolved = pool.resolve_model(payload["model"])
+                        target_model = resolved
                         if resolved != payload["model"]:
                             payload["model"] = resolved
                             forward_body = json.dumps(payload).encode("utf-8")
@@ -418,11 +469,11 @@ def make_handler(pool: RouterPool) -> type[BaseHTTPRequestHandler]:
                     pass
 
             tried: set[str] = set()
-            max_attempts = max(1, min(2, len(pool.backends)))
+            max_attempts = max(1, min(3, len(pool.backends)))
             last_error = "no backends configured"
 
             for _ in range(max_attempts):
-                backend = pool.acquire_backend(exclude_ids=tried)
+                backend = pool.acquire_backend(exclude_ids=tried, model=target_model)
                 if backend is None:
                     break
                 tried.add(backend.id)

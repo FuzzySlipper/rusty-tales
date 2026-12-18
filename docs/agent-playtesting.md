@@ -109,7 +109,12 @@ node scripts/tales-smart-play.ts --campaign ...
 
 To add another serving machine later, append it to
 `~/.config/tales-helpers-router/backends.json` on `den-agents` and run
-`systemctl --user reload tales-helpers-router.service`.
+`systemctl --user reload tales-helpers-router.service`. Backends also support
+`priority` (lower wins), `serves_models`, and `max_inflight` — for example, a
+`priority: 0` RTX 5090 **`Porter-Nemotron-v2` (8B)** teacher on `gpu-lab`
+(`scripts/porter-server.py`) automatically takes over `porter-*` calls whenever
+it is running, spills excess bursts to the Strix Halos, and seamlessly fails
+back to `den-m5` + `den-nimo` when stopped.
 
 ---
 
