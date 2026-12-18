@@ -550,8 +550,11 @@ public sealed class ScriptTimerOrderingAndPayloadTests
             rulesScriptsJson: null,
             campScriptsJson: """{ "files": ["scripts/bad.ts"] }""");
 
-        // 1. TypeScript authoring surface rejects Map and Set payloads (top-level and nested).
+        // 1. TypeScript authoring surface rejects Map, Set, and functions (top-level, nested, and inside interfaces).
         scratch.Write(Path.Combine("badpay-camp", "scripts", "bad.ts"), """
+            interface BadInterface {
+                readonly bag: Map<string, number>;
+            }
             timer("fuse", (_state, _payload) => {});
             command("bad-map", () => {
                 after(100, "fuse", { payload: new Map([["charges", 2]]) });
@@ -559,23 +562,57 @@ public sealed class ScriptTimerOrderingAndPayloadTests
             command("bad-set", () => {
                 after(100, "fuse", { payload: { nested: new Set([1, 2]) } });
             });
+            command("bad-fn", () => {
+                after(100, "fuse", { payload: { cb: () => 1 } });
+            });
+            command("bad-iface", () => {
+                const bad: BadInterface = { bag: new Map([["a", 1]]) };
+                after(100, "fuse", { payload: bad });
+            });
             """);
 
         (int badTsCode, string badTsOut) = RunCli(scratch, "module", "validate", campDir);
         Assert.NotEqual(TalesCli.Ok, badTsCode);
         Assert.Contains("Map", badTsOut, StringComparison.Ordinal);
         Assert.Contains("Set", badTsOut, StringComparison.Ordinal);
+        Assert.Contains("cb", badTsOut, StringComparison.Ordinal);
+        Assert.Contains("BadInterface", badTsOut, StringComparison.Ordinal);
 
-        // 2. Runtime normalization also rejects Map/Set (top-level, nested in plain object, nested in array)
-        //    if compiled JS bypasses TypeScript checking.
+        // 2. TypeScript authoring surface accepts valid interface-typed payloads, State directly, and nested interface records.
         scratch.Write(Path.Combine("badpay-camp", "scripts", "bad.ts"), """
-            timer("fuse", (_state, _payload) => {});
-            command("ok", () => {
-                after(100, "fuse", { payload: { ok: true, items: [1, null, "x"] } });
+            interface FusePayload {
+                target: string;
+                charges: number;
+            }
+            interface TreePayload {
+                name: string;
+                next?: TreePayload;
+            }
+            timer("fuse", (_state, payload) => {
+                say(`ok:${JSON.stringify(payload)}`);
+            });
+            command("ok-interfaces", (_words, state) => {
+                const fuse: FusePayload = { target: "door", charges: 2 };
+                const tree: TreePayload = { name: "root", next: { name: "leaf" } };
+                after(100, "fuse", { payload: fuse });
+                after(110, "fuse", { payload: state });
+                after(120, "fuse", { payload: { nested: fuse, list: [fuse], tree } });
+                after(130, "fuse", { payload: { ok: true, items: [1, null, "x"] } });
             });
             """);
         (int okCode, string okOut) = RunCli(scratch, "module", "validate", campDir);
         Assert.True(okCode == TalesCli.Ok, okOut);
+
+        ModuleSet validSet = ModuleLoader.Load(campDir, [scratch.Root], domains: BuiltIn);
+        Assert.Empty(validSet.Diagnostics);
+        CampaignRunner validRunner = StartCampaign(validSet, "badpay-rules", "badpay-camp");
+        validRunner.Execute("ok-interfaces", DeterministicRandom.Shared);
+        List<PlayFact> okFireFacts = [];
+        TimedContext okCtx = new(validRunner.State.Domains, validSet.Rules!, BuiltIn, okFireFacts, validSet.Rules!.Scripts, nowMs: 500);
+        validSet.Rules!.Scripts.RunTimers(okCtx, 500);
+        List<string> okSaid = okFireFacts.OfType<ScriptSaidFact>().Select(f => f.Text).ToList();
+        Assert.Contains("ok:{\"charges\":2,\"target\":\"door\"}", okSaid);
+        Assert.Contains("ok:{\"list\":[{\"charges\":2,\"target\":\"door\"}],\"nested\":{\"charges\":2,\"target\":\"door\"},\"tree\":{\"name\":\"root\",\"next\":{\"name\":\"leaf\"}}}", okSaid);
 
         File.WriteAllText(Path.Combine(scratch.Root, "badpay-camp", "scripts", "out", "bad.js"), """
             "use strict";
