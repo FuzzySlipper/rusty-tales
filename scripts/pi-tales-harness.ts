@@ -1763,6 +1763,24 @@ export default function talesHarness(pi: ExtensionAPI): void {
 
         // Fast in-process Porter-Nemotron discrete-choice delegate loop (~130ms/step, 0% syntax refusals).
         if (porterUrl) {
+          const porterLogPath = traceOutPath
+            ? (traceOutPath.endsWith(".jsonl")
+                ? traceOutPath.replace(/\.jsonl$/, ".porter.jsonl")
+                : `${traceOutPath}.porter.jsonl`)
+            : null;
+          const appendPorterLog = (rec: Record<string, any>) => {
+            if (!porterLogPath) return;
+            try {
+              fs.appendFileSync(
+                porterLogPath,
+                `${JSON.stringify({ ts: new Date().toISOString(), model: porterModel || "porter-nemotron", ...rec })}\n`,
+                "utf8",
+              );
+            } catch {
+              // best-effort logging
+            }
+          };
+
           const callPorterDecide = async (
             state: string,
             question: string,
@@ -1934,6 +1952,40 @@ export default function talesHarness(pi: ExtensionAPI): void {
                 lastHazardDamage,
               });
               if (guard.triggered) {
+                const guardMode =
+                  guard.reason === "low_hp"
+                    ? "escalate_low_hp"
+                    : guard.reason === "npc_dialogue" || guard.reason === "menu"
+                      ? "escalate_dialogue_or_menu"
+                      : guard.reason === "area_transition" || guard.reason === "ended"
+                        ? "escalate_area_or_end"
+                        : null;
+                if (guardMode) {
+                  const gPinned = formatPinnedLiveState(curObs, curObs?.journal, planState) || "";
+                  const gState = buildPorterStateText(
+                    directive,
+                    gPinned,
+                    recentHistory,
+                    stepsTaken,
+                    maxSteps,
+                    stopOnList,
+                    lowHpPct,
+                  );
+                  appendPorterLog({
+                    head: "decision_mode",
+                    source: "guard",
+                    screen: curObs?.screen,
+                    area: curObs?.position?.area ?? lastArea,
+                    state: gState,
+                    instructions: PORTER_MODE_INSTRUCTIONS,
+                    criteria: buildPorterModeCriteria(stepsTaken > 0),
+                    choice: guardMode,
+                    confidence: 1.0,
+                    probs: { [guardMode]: 1.0 },
+                    accepted: true,
+                    result: guard.detail || guard.reason,
+                  });
+                }
                 porterResult = makePorterResult(
                   guard.reason === "ended" ? "done" : "escalated",
                   guard.reason || "guard_triggered",
@@ -1966,6 +2018,19 @@ export default function talesHarness(pi: ExtensionAPI): void {
                 );
                 totalPorterMs += modeDec.latency_ms;
                 porterDecisions += 1;
+                appendPorterLog({
+                  head: "decision_mode",
+                  source: "porter",
+                  screen: curObs?.screen,
+                  area: curObs?.position?.area ?? lastArea,
+                  state: stateText,
+                  instructions: PORTER_MODE_INSTRUCTIONS,
+                  criteria: modeCriteria,
+                  choice: modeDec.choice,
+                  confidence: modeDec.confidence,
+                  probs: modeDec.probs,
+                  accepted: true,
+                });
 
                 if (modeDec.choice !== "continue" && modeDec.confidence >= 0.62) {
                   console.error(
@@ -2024,14 +2089,17 @@ export default function talesHarness(pi: ExtensionAPI): void {
               let chosen = candidates[0];
               let chosenConf = 1.0;
               let chosenMs = 0;
+              let chosenProbs: Record<string, number> = { [chosen.id]: 1.0 };
+              let chosenCrit: Record<string, string> = {};
+              let chosenInstructions = "";
+              for (const c of candidates) chosenCrit[c.id] = c.description;
               if (candidates.length > 1) {
-                const crit: Record<string, string> = {};
-                for (const c of candidates) crit[c.id] = c.description;
+                const crit: Record<string, string> = chosenCrit;
                 const hasVisibleTacticalHostile =
                   !isCombat &&
                   Array.isArray(curObs?.tactics?.bodies) &&
                   curObs.tactics.bodies.some((b: any) => b && !b.party && !b.defeated && b.hostile && b.inSight !== false);
-                const actInstructions = isCombat
+                chosenInstructions = isCombat
                   ? "Choose the best legal combat action right now to win efficiently and keep party safe."
                   : hasVisibleTacticalHostile
                     ? "Choose the best legal tactical action right now: attack/shoot visible hostiles, dodge incoming projectiles/windups, interact with doors/pickups, or advance toward unexplored frontiers."
@@ -2039,13 +2107,14 @@ export default function talesHarness(pi: ExtensionAPI): void {
                 const actDec = await callPorterDecide(
                   stateText,
                   isCombat ? "combat_action" : "play_action",
-                  actInstructions,
+                  chosenInstructions,
                   crit,
                 );
                 totalPorterMs += actDec.latency_ms;
                 porterDecisions += 1;
                 chosenConf = actDec.confidence;
                 chosenMs = actDec.latency_ms;
+                chosenProbs = actDec.probs;
                 const found = candidates.find((c) => c.id === actDec.choice);
                 if (found) chosen = found;
 
@@ -2121,6 +2190,23 @@ export default function talesHarness(pi: ExtensionAPI): void {
                 }
                 recentHistory.push(`Prev Action: ${cmd}`);
                 if (resultLine) recentHistory.push(`Prev Result: ${resultLine}`);
+                if (candidates.length > 1) {
+                  appendPorterLog({
+                    head: isCombat ? "combat_action" : "play_action",
+                    source: "porter",
+                    screen: curObs?.screen,
+                    area: curObs?.position?.area ?? lastArea,
+                    state: stateText,
+                    instructions: chosenInstructions,
+                    criteria: chosenCrit,
+                    choice: chosen.id,
+                    confidence: chosenConf,
+                    probs: chosenProbs,
+                    command: cmd,
+                    accepted,
+                    result: resultLine,
+                  });
+                }
               } else if (chosen.exec.kind === "act") {
                 const res = bridge.act(chosen.exec.payload);
                 accepted = res.ok && res.result?.accepted !== false;
