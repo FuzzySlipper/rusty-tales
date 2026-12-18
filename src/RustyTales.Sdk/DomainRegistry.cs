@@ -23,6 +23,10 @@ public sealed class DomainRegistry
         SetChecks = registrations.SelectMany(registration => registration.SetChecks).ToList();
         Sections = registrations.SelectMany(registration => registration.Sections).ToList();
         Commands = registrations.SelectMany(registration => registration.Commands).ToList();
+        ExtensibleVerbs = Commands
+            .Where(command => command.Extensible)
+            .Select(command => command.Verb)
+            .ToHashSet(StringComparer.Ordinal);
         Gates = registrations.SelectMany(registration => registration.Gates).ToList();
         Slices = registrations.SelectMany(registration => registration.Slices).ToList();
         Sights = registrations.SelectMany(registration => registration.Sights).ToList();
@@ -62,6 +66,9 @@ public sealed class DomainRegistry
     public IReadOnlyList<IStateSection> Sections { get; }
 
     public IReadOnlyList<ICommand> Commands { get; }
+
+    /// <summary>Built-in domain command verbs that explicitly opted into two-phase script extensions (<see cref="ICommand.Extensible"/>).</summary>
+    public IReadOnlySet<string> ExtensibleVerbs { get; }
 
     public IReadOnlyList<CommandGate> Gates { get; }
 
@@ -285,6 +292,13 @@ public sealed class DomainRegistry
         }
 
         string verb = words[0].ToLowerInvariant();
+        if (context.Scripts is ScriptSet extensions
+            && extensions.TryRunCommandExtension(words, context, out bool extensionCostsTime))
+        {
+            costsTime = extensionCostsTime;
+            return true;
+        }
+
         foreach (ICommand command in Commands)
         {
             if (command.Verb == verb && command.TryRun(words, context))

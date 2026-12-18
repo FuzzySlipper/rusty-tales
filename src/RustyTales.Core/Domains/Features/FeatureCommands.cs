@@ -42,6 +42,8 @@ internal static class FeatureCommands
     {
         public override string Verb => "search";
 
+        public override bool Extensible => true;
+
         public override IReadOnlyList<string> Syntax => ["search", "search <direction>", "search <object>"];
 
         public override string Description => "Searches the walls around the party, or one side, for a secret door, with the area's search check; with none to find, interacts with what is there, or searches a named area object.";
@@ -80,6 +82,8 @@ internal static class FeatureCommands
     private sealed class OpenCommand(string verb) : Command<IReadOnlyList<string>>
     {
         public override string Verb => verb;
+
+        public override bool Extensible => true;
 
         public override IReadOnlyList<string> Syntax => [verb, $"{verb} <direction>", $"{verb} <object>"];
 
@@ -121,6 +125,8 @@ internal static class FeatureCommands
     {
         public override string Verb => "drop";
 
+        public override bool Extensible => true;
+
         public override IReadOnlyList<string> Syntax => ["drop <item>", "drop <member> <item>"];
 
         public override string Description => "Drops a carried item on the party's cell, where it stays, and may hold down a weighted plate.";
@@ -150,6 +156,8 @@ internal static class FeatureCommands
     private sealed class TakeCommand(string verb) : Command<IReadOnlyList<string>>
     {
         public override string Verb => verb;
+
+        public override bool Extensible => true;
 
         public override IReadOnlyList<string> Syntax => [verb, $"{verb} <member>", $"{verb} <item>", $"{verb} <member> <item>", $"{verb} <object>"];
 
@@ -192,6 +200,8 @@ internal static class FeatureCommands
     private sealed class ThrowCommand : Command<IReadOnlyList<string>>
     {
         public override string Verb => "throw";
+
+        public override bool Extensible => true;
 
         public override IReadOnlyList<string> Syntax => ["throw <member> <item>", "throw <member> <item> <direction>", "throw <item> <direction>", "throw <item> at <object>"];
 

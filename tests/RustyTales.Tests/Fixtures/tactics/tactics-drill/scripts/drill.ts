@@ -19,6 +19,7 @@ hook("tactics.follow_up", (query, state) => {
         set("drill", "hold");
         say("The sergeant calls a hold: finish your loads.");
         after(1500, "steady");
+        return query.ready[0] ?? null;
     }
 
     return undefined;

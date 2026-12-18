@@ -39,6 +39,10 @@ public sealed class ScriptSet
 
     private readonly Dictionary<string, ModuleScriptsLoaded> _byId;
 
+    private readonly Dictionary<string, List<ModuleScriptsLoaded>> _hookChains;
+
+    private readonly Dictionary<string, List<ModuleScriptsLoaded>> _commandExtensions;
+
     private readonly DomainRegistry _registry;
 
     private readonly Dictionary<(string Module, string View), CachedView> _viewCache = [];
@@ -53,10 +57,16 @@ public sealed class ScriptSet
 
     private int _viewDepth;
 
-    private ScriptSet(List<ModuleScriptsLoaded> modules, DomainRegistry registry)
+    private ScriptSet(
+        List<ModuleScriptsLoaded> modules,
+        Dictionary<string, List<ModuleScriptsLoaded>> hookChains,
+        Dictionary<string, List<ModuleScriptsLoaded>> commandExtensions,
+        DomainRegistry registry)
     {
         _modules = modules;
         _byId = modules.ToDictionary(module => module.Id, module => module, StringComparer.Ordinal);
+        _hookChains = hookChains;
+        _commandExtensions = commandExtensions;
         _registry = registry;
     }
 
@@ -103,8 +113,10 @@ public sealed class ScriptSet
     {
         ModuleVersion runningTales = talesVersion ?? TalesVersion.Current;
         Dictionary<string, ModuleManifest> manifestsById = modules.ToDictionary(manifest => manifest.Id, manifest => manifest, StringComparer.Ordinal);
+        Dictionary<string, HashSet<string>> transitiveRequires = ComputeTransitiveRequires(modules);
         List<ModuleScriptsLoaded> loaded = [];
-        Dictionary<string, string> hookOwners = new(StringComparer.Ordinal);
+        Dictionary<string, List<ModuleScriptsLoaded>> hookCandidates = new(StringComparer.Ordinal);
+        Dictionary<string, List<ModuleScriptsLoaded>> extensionCandidates = new(StringComparer.Ordinal);
         Dictionary<string, string> commandOwners = new(StringComparer.Ordinal);
         foreach (ModuleManifest manifest in modules)
         {
@@ -187,20 +199,50 @@ public sealed class ScriptSet
                 continue;
             }
 
-            foreach (string hook in handlers.Hooks.Keys)
+            foreach ((string hook, HookRegistration registration) in handlers.Hooks)
             {
                 if (registry.HookPoints.All(registered => registered.Name != hook))
                 {
                     problems.Add(new ModuleDiagnostic("script.unknown-hook", $"The scripts answer hook \"{hook}\", which no registered domain has. Hooks: {Names(registry.HookPoints.Select(h => h.Name))} (`tales schema scripts`).", manifest.Id, manifest.Source.Location));
                 }
-                else if (hookOwners.TryGetValue(hook, out string? owner))
+                else
                 {
-                    problems.Add(new ModuleDiagnostic("script.hook-twice", $"Hook \"{hook}\" is answered by {owner} already; one module answers a hook.", manifest.Id, manifest.Source.Location));
+                    module.Hooks.Add(hook);
+                    if (registration.When is not null)
+                    {
+                        module.TwoPhaseHooks.Add(hook);
+                    }
+
+                    if (!hookCandidates.TryGetValue(hook, out List<ModuleScriptsLoaded>? owners))
+                    {
+                        owners = [];
+                        hookCandidates[hook] = owners;
+                    }
+
+                    owners.Add(module);
+                }
+            }
+
+            foreach (string extVerb in handlers.CommandExtensions.Keys)
+            {
+                if (!registry.ExtensibleVerbs.Contains(extVerb))
+                {
+                    problems.Add(new ModuleDiagnostic(
+                        "script.command-not-extensible",
+                        $"extendCommand(\"{extVerb}\", ...) targets \"{extVerb}\", which is not an extensible built-in domain command. Extensible verbs: {Names(registry.ExtensibleVerbs.Order(StringComparer.Ordinal))}.",
+                        manifest.Id,
+                        manifest.Source.Location));
                 }
                 else
                 {
-                    hookOwners[hook] = manifest.Id;
-                    module.Hooks.Add(hook);
+                    module.CommandExtensions.Add(extVerb);
+                    if (!extensionCandidates.TryGetValue(extVerb, out List<ModuleScriptsLoaded>? owners))
+                    {
+                        owners = [];
+                        extensionCandidates[extVerb] = owners;
+                    }
+
+                    owners.Add(module);
                 }
             }
 
@@ -403,35 +445,325 @@ public sealed class ScriptSet
             loaded.Add(module);
         }
 
-        return new ScriptSet(loaded, registry);
+        Dictionary<string, List<ModuleScriptsLoaded>> hookChains = new(StringComparer.Ordinal);
+        foreach ((string hook, List<ModuleScriptsLoaded> owners) in hookCandidates)
+        {
+            if (TryOrderByRequires(owners, transitiveRequires, out List<ModuleScriptsLoaded> ordered, out (string First, string Second)? unrelated))
+            {
+                hookChains[hook] = ordered;
+            }
+            else if (unrelated is (string first, string second))
+            {
+                ModuleManifest conflicting = manifestsById[second];
+                problems.Add(new ModuleDiagnostic(
+                    "script.hook-twice",
+                    $"Hook \"{hook}\" is answered by both '{first}' and '{second}', which have no requires relationship to order them. Have one require the other (dependent runs first), or use an instance-scoped behavior.",
+                    conflicting.Id,
+                    conflicting.Source.Location));
+            }
+        }
+
+        Dictionary<string, List<ModuleScriptsLoaded>> commandExtensions = new(StringComparer.Ordinal);
+        foreach ((string verb, List<ModuleScriptsLoaded> owners) in extensionCandidates)
+        {
+            if (TryOrderByRequires(owners, transitiveRequires, out List<ModuleScriptsLoaded> ordered, out (string First, string Second)? unrelated))
+            {
+                commandExtensions[verb] = ordered;
+            }
+            else if (unrelated is (string first, string second))
+            {
+                ModuleManifest conflicting = manifestsById[second];
+                problems.Add(new ModuleDiagnostic(
+                    "script.command-extend-conflict",
+                    $"Built-in verb \"{verb}\" is extended by both '{first}' and '{second}', which have no requires relationship to order them. Have one require the other (dependent runs first).",
+                    conflicting.Id,
+                    conflicting.Source.Location));
+            }
+        }
+
+        return new ScriptSet(loaded, hookChains, commandExtensions, registry);
+    }
+
+    private static Dictionary<string, HashSet<string>> ComputeTransitiveRequires(IReadOnlyList<ModuleManifest> modules)
+    {
+        Dictionary<string, IReadOnlyList<string>> direct = modules.ToDictionary(
+            manifest => manifest.Id,
+            manifest => (IReadOnlyList<string>)manifest.Requires.Select(req => req.Id).ToList(),
+            StringComparer.Ordinal);
+
+        Dictionary<string, HashSet<string>> closure = new(StringComparer.Ordinal);
+        foreach (ModuleManifest manifest in modules)
+        {
+            HashSet<string> visited = new(StringComparer.Ordinal);
+            Queue<string> queue = new();
+            if (direct.TryGetValue(manifest.Id, out IReadOnlyList<string>? immediate))
+            {
+                foreach (string dep in immediate)
+                {
+                    if (visited.Add(dep))
+                    {
+                        queue.Enqueue(dep);
+                    }
+                }
+            }
+
+            while (queue.Count > 0)
+            {
+                string current = queue.Dequeue();
+                if (direct.TryGetValue(current, out IReadOnlyList<string>? nextDeps))
+                {
+                    foreach (string dep in nextDeps)
+                    {
+                        if (visited.Add(dep))
+                        {
+                            queue.Enqueue(dep);
+                        }
+                    }
+                }
+            }
+
+            closure[manifest.Id] = visited;
+        }
+
+        return closure;
+    }
+
+    private static bool TryOrderByRequires(
+        List<ModuleScriptsLoaded> owners,
+        Dictionary<string, HashSet<string>> transitiveRequires,
+        out List<ModuleScriptsLoaded> ordered,
+        out (string First, string Second)? unrelated)
+    {
+        for (int i = 0; i < owners.Count; i++)
+        {
+            for (int j = i + 1; j < owners.Count; j++)
+            {
+                string a = owners[i].Id;
+                string b = owners[j].Id;
+                bool aRequiresB = transitiveRequires.TryGetValue(a, out HashSet<string>? aDeps) && aDeps.Contains(b);
+                bool bRequiresA = transitiveRequires.TryGetValue(b, out HashSet<string>? bDeps) && bDeps.Contains(a);
+                if (!aRequiresB && !bRequiresA)
+                {
+                    ordered = [];
+                    unrelated = (a, b);
+                    return false;
+                }
+            }
+        }
+
+        ordered = [.. owners];
+        ordered.Sort((left, right) =>
+        {
+            if (left.Id == right.Id)
+            {
+                return 0;
+            }
+
+            bool leftRequiresRight = transitiveRequires.TryGetValue(left.Id, out HashSet<string>? leftDeps) && leftDeps.Contains(right.Id);
+            return leftRequiresRight ? -1 : 1;
+        });
+        unrelated = null;
+        return true;
     }
 
     /// <summary>
-    /// The answer of the module whose script answers <paramref name="point"/>
-    /// (see <see cref="DomainRegistry.Ask{TQuery, TAnswer}"/>), or null when none
-    /// does, its handler returned <c>undefined</c>, or it failed (a fact says so).
+    /// Asks the modules answering <paramref name="point"/> in dependent-first <c>requires</c>
+    /// order (see <see cref="DomainRegistry.Ask{TQuery, TAnswer}"/>), stopping at the first
+    /// non-<c>undefined</c> answer. Returning <c>undefined</c> discards all queued effects so a
+    /// passing hook never leaks partial state or burned RNG draws.
     /// </summary>
     internal object? Answer(DomainContext context, HookPoint point, object query)
     {
-        ModuleScriptsLoaded? module = _modules.FirstOrDefault(candidate => candidate.Hooks.Contains(point.Name));
-        if (module is null)
+        if (!_hookChains.TryGetValue(point.Name, out List<ModuleScriptsLoaded>? chain) || chain.Count == 0)
         {
             return null;
         }
 
-        object? answer = null;
-        Call(context, module, $"hook {point.Name}", handlers => handlers.Hooks[point.Name], (engine, handler, state) =>
+        bool chained = chain.Count > 1;
+        IReadOnlyList<(string Name, ScriptArg Value)> queryFields = point.QueryForScript(query);
+        foreach (ModuleScriptsLoaded module in chain)
         {
-            JsValue result = engine.Call(handler, JsValue.Undefined, [Fields(engine, point.QueryForScript(query)), state]);
-            if (result.IsUndefined())
+            bool twoPhase = module.TwoPhaseHooks.Contains(point.Name);
+            if (twoPhase)
             {
-                return;
+                bool matched = false;
+                Call(context, module, $"hook {point.Name} (when)", handlers => handlers.Hooks[point.Name].When!, (engine, guard, state) =>
+                {
+                    JsValue decision = engine.Call(guard, JsValue.Undefined, [Fields(engine, queryFields), state]);
+                    if (!decision.IsBoolean())
+                    {
+                        throw new ScriptValueException($"hook {point.Name}'s when guard must return a boolean, but gave {decision}");
+                    }
+
+                    matched = decision.AsBoolean();
+                    return false;
+                }, readOnly: $"hook {point.Name}'s when guard is read-only");
+                if (!matched)
+                {
+                    continue;
+                }
             }
 
-            Value? value = result.IsNull() && point.AnswerMayBeNull ? null : ScriptValues.FromScript(result, point.Answer, $"hook {point.Name}'s answer");
-            answer = point.AnswerFromScript(value);
-        }, readOnly: point.ReadOnly ? $"hook {point.Name} is a query" : null);
-        return answer;
+            object? answer = null;
+            bool answered = false;
+            string? noDiceReason = !point.ReadOnly && chained && !twoPhase
+                ? $"chained single-function hook {point.Name} may pass to another module; use hook(\"{point.Name}\", {{ when, run }}) so a read-only when guard decides before run rolls dice"
+                : null;
+            Call(context, module, $"hook {point.Name}", handlers => handlers.Hooks[point.Name].Run, (engine, handler, state) =>
+            {
+                JsValue result = engine.Call(handler, JsValue.Undefined, [Fields(engine, queryFields), state]);
+                if (result.IsUndefined())
+                {
+                    if (twoPhase)
+                    {
+                        throw new ScriptValueException($"hook {point.Name}'s run handler returned undefined after when() returned true; return false from when() to pass without running");
+                    }
+
+                    return false;
+                }
+
+                Value? value = result.IsNull() && point.AnswerMayBeNull ? null : ScriptValues.FromScript(result, point.Answer, $"hook {point.Name}'s answer");
+                answer = point.AnswerFromScript(value);
+                answered = true;
+                return true;
+            }, readOnly: point.ReadOnly ? $"hook {point.Name} is a query" : null, noDiceReason: noDiceReason);
+            if (answered)
+            {
+                return answer;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Runs any two-phase script verb extensions registered via <c>extendCommand(verb, { decide, run })</c>
+    /// in dependent-first <c>requires</c> order. Phase 1 (<c>decide</c>) is strictly read-only and dice-free;
+    /// Phase 2 (<c>run</c>) executes only when <c>decide</c> returns <c>"take"</c>. Returns <see langword="false"/>
+    /// when every extension passed (leaving built-in command output, RNG, and turn cost untouched).
+    /// </summary>
+    public bool TryRunCommandExtension(IReadOnlyList<string> words, DomainContext context, out bool costsTime)
+    {
+        costsTime = false;
+        string verb = words.Count == 0 ? "" : words[0].ToLowerInvariant();
+        if (!_commandExtensions.TryGetValue(verb, out List<ModuleScriptsLoaded>? chain) || chain.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (ModuleScriptsLoaded module in chain)
+        {
+            string decisionKind = "pass";
+            string? refuseReason = null;
+            Call(context, module, $"extendCommand {verb} (decide)", handlers => handlers.CommandExtensions[verb].Decide, (engine, decideFn, state) =>
+            {
+                JsArray said = new(engine, words.Select(word => (JsValue)new JsString(word)).ToArray());
+                Freeze(engine, said);
+                JsValue raw = engine.Call(decideFn, JsValue.Undefined, [said, state]);
+                (decisionKind, refuseReason) = ParseCommandExtensionDecision(raw, verb);
+                return false;
+            }, readOnly: $"extendCommand(\"{verb}\") decide phase is read-only");
+
+            if (decisionKind == "pass")
+            {
+                continue;
+            }
+
+            if (decisionKind == "refuse")
+            {
+                context.Emit(new RefusedFact(refuseReason!));
+                costsTime = false;
+                return true;
+            }
+
+            string? runRefusal = null;
+            bool mutated = Call(context, module, $"extendCommand {verb} (run)", handlers => handlers.CommandExtensions[verb].Run, (engine, runFn, state) =>
+            {
+                JsArray said = new(engine, words.Select(word => (JsValue)new JsString(word)).ToArray());
+                Freeze(engine, said);
+                JsValue result = engine.Call(runFn, JsValue.Undefined, [said, state]);
+                if (!result.IsUndefined() && !result.IsNull())
+                {
+                    runRefusal = result.IsString()
+                        ? result.AsString()
+                        : throw new ScriptValueException($"extendCommand(\"{verb}\") run handler returns nothing, or a text refusing it, but gave {result}");
+                }
+
+                return runRefusal is null;
+            });
+            if (runRefusal is not null)
+            {
+                context.Emit(new RefusedFact(runRefusal));
+                costsTime = false;
+            }
+            else
+            {
+                costsTime = mutated;
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private static (string Kind, string? Reason) ParseCommandExtensionDecision(JsValue raw, string verb)
+    {
+        if (raw.IsString())
+        {
+            string text = raw.AsString();
+            if (text is "pass" or "take")
+            {
+                return (text, null);
+            }
+
+            throw new ScriptValueException($"extendCommand(\"{verb}\") decide returned '{text}'; expected \"pass\", \"take\", or {{ kind: \"refuse\", reason }}");
+        }
+
+        if (raw.IsObject() && !raw.IsArray() && !raw.IsCallable())
+        {
+            ObjectInstance obj = raw.AsObject();
+            JsValue kindVal = obj.Get("kind");
+            if (!kindVal.IsString())
+            {
+                throw new ScriptValueException($"extendCommand(\"{verb}\") decide object needs a string \"kind\": \"pass\", \"take\", or \"refuse\"");
+            }
+
+            string kind = kindVal.AsString();
+            foreach (JsValue propKey in obj.GetOwnPropertyKeys(Types.String))
+            {
+                if (!obj.GetOwnProperty(propKey).Enumerable)
+                {
+                    continue;
+                }
+
+                string propName = propKey.AsString();
+                if (propName != "kind" && !(kind == "refuse" && propName == "reason"))
+                {
+                    throw new ScriptValueException($"extendCommand(\"{verb}\") decide object has unknown property '{propName}' for kind '{kind}'");
+                }
+            }
+
+            if (kind is "pass" or "take")
+            {
+                return (kind, null);
+            }
+
+            if (kind == "refuse")
+            {
+                JsValue reasonVal = obj.Get("reason");
+                if (!reasonVal.IsString() || string.IsNullOrWhiteSpace(reasonVal.AsString()))
+                {
+                    throw new ScriptValueException($"extendCommand(\"{verb}\") decide {{ kind: \"refuse\", reason }} requires a non-empty string reason");
+                }
+
+                return ("refuse", reasonVal.AsString());
+            }
+
+            throw new ScriptValueException($"extendCommand(\"{verb}\") decide object has unknown kind '{kind}'; expected \"pass\", \"take\", or \"refuse\"");
+        }
+
+        throw new ScriptValueException($"extendCommand(\"{verb}\") decide must return \"pass\", \"take\", or {{ kind: \"refuse\", reason }}, but gave {raw}");
     }
 
     /// <summary>
@@ -849,9 +1181,9 @@ public sealed class ScriptSet
         }, readOnly);
     }
 
-    private bool Call(DomainContext context, ModuleScriptsLoaded module, string call, Func<Handlers, JsValue> handlerOf, Func<Engine, JsValue, JsValue, bool> invoke, string? readOnly = null, string? zeroCostReason = null)
+    private bool Call(DomainContext context, ModuleScriptsLoaded module, string call, Func<Handlers, JsValue> handlerOf, Func<Engine, JsValue, JsValue, bool> invoke, string? readOnly = null, string? zeroCostReason = null, string? noDiceReason = null)
     {
-        DomainContext callContext = readOnly is not null || zeroCostReason is not null ? context.WithoutDice() : context;
+        DomainContext callContext = readOnly is not null || zeroCostReason is not null || noDiceReason is not null ? context.WithoutDice() : context;
         List<Func<bool>> effects = [];
         List<(string EventKey, JsonElement Payload)> postCommitEvents = [];
         bool commit;
@@ -867,6 +1199,10 @@ public sealed class ScriptSet
             else if (zeroCostReason is not null)
             {
                 InstallZeroCostRefusals(engine, zeroCostReason);
+            }
+            else if (noDiceReason is not null)
+            {
+                InstallRefusing(engine, ["roll"], _ => $"roll() can't run here: {noDiceReason}");
             }
 
             module.Program.Run(engine);
@@ -1674,10 +2010,16 @@ public sealed class ScriptSet
         return list.Count == 0 ? "(none)" : string.Join(", ", list);
     }
 
+    private sealed record HookRegistration(JsValue? When, JsValue Run);
+
+    private sealed record CommandExtensionRegistration(JsValue Decide, JsValue Run);
+
     /// <summary>The handlers a module's scripts registered in one engine.</summary>
     private sealed class Handlers
     {
-        public Dictionary<string, JsValue> Hooks { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, HookRegistration> Hooks { get; } = new(StringComparer.Ordinal);
+
+        public Dictionary<string, CommandExtensionRegistration> CommandExtensions { get; } = new(StringComparer.Ordinal);
 
         public Dictionary<string, JsValue> Events { get; } = new(StringComparer.Ordinal);
 
@@ -1702,7 +2044,101 @@ public sealed class ScriptSet
         public static Handlers Install(Engine engine)
         {
             Handlers handlers = new();
-            Register(engine, "hook", handlers.Hooks);
+            Function(engine, "hook", 2, args =>
+            {
+                string key = Text(args, 0, "hook's name");
+                JsValue second = Arg(args, 1);
+                HookRegistration registration;
+                if (second.IsObject() && second.AsObject() is Jint.Native.Function.Function)
+                {
+                    registration = new HookRegistration(null, second);
+                }
+                else if (second.IsObject() && !second.IsArray() && !second.IsCallable())
+                {
+                    ObjectInstance obj = second.AsObject();
+                    foreach (JsValue propKey in obj.GetOwnPropertyKeys(Types.String))
+                    {
+                        if (!obj.GetOwnProperty(propKey).Enumerable)
+                        {
+                            continue;
+                        }
+
+                        string propName = propKey.AsString();
+                        if (propName is not ("when" or "run"))
+                        {
+                            throw new ScriptValueException($"hook(\"{key}\", {{ when, run }}) has unknown property '{propName}'; allowed properties: when, run");
+                        }
+                    }
+
+                    JsValue whenFn = obj.Get("when");
+                    JsValue runFn = obj.Get("run");
+                    if (!whenFn.IsObject() || whenFn.AsObject() is not Jint.Native.Function.Function)
+                    {
+                        throw new ScriptValueException($"hook(\"{key}\", {{ when, run }}) needs a function for \"when\"");
+                    }
+
+                    if (!runFn.IsObject() || runFn.AsObject() is not Jint.Native.Function.Function)
+                    {
+                        throw new ScriptValueException($"hook(\"{key}\", {{ when, run }}) needs a function for \"run\"");
+                    }
+
+                    registration = new HookRegistration(whenFn, runFn);
+                }
+                else
+                {
+                    throw new ScriptValueException($"hook(\"{key}\", handler) needs a function or {{ when, run }} object");
+                }
+
+                if (!handlers.Hooks.TryAdd(key, registration))
+                {
+                    throw new ScriptValueException($"hook(\"{key}\", ...) is registered twice");
+                }
+
+                return JsValue.Undefined;
+            });
+            Function(engine, "extendCommand", 2, args =>
+            {
+                string verb = Text(args, 0, "extendCommand's verb").Trim().ToLowerInvariant();
+                JsValue second = Arg(args, 1);
+                if (!second.IsObject() || second.IsArray() || second.IsCallable())
+                {
+                    throw new ScriptValueException($"extendCommand(\"{verb}\", {{ decide, run }}) needs an object with decide and run functions");
+                }
+
+                ObjectInstance obj = second.AsObject();
+                foreach (JsValue propKey in obj.GetOwnPropertyKeys(Types.String))
+                {
+                    if (!obj.GetOwnProperty(propKey).Enumerable)
+                    {
+                        continue;
+                    }
+
+                    string propName = propKey.AsString();
+                    if (propName is not ("decide" or "run"))
+                    {
+                        throw new ScriptValueException($"extendCommand(\"{verb}\", {{ decide, run }}) has unknown property '{propName}'; allowed properties: decide, run");
+                    }
+                }
+
+                JsValue decideFn = obj.Get("decide");
+                JsValue runFn = obj.Get("run");
+                if (!decideFn.IsObject() || decideFn.AsObject() is not Jint.Native.Function.Function)
+                {
+                    throw new ScriptValueException($"extendCommand(\"{verb}\", {{ decide, run }}) needs a function for \"decide\"");
+                }
+
+                if (!runFn.IsObject() || runFn.AsObject() is not Jint.Native.Function.Function)
+                {
+                    throw new ScriptValueException($"extendCommand(\"{verb}\", {{ decide, run }}) needs a function for \"run\"");
+                }
+
+                if (!handlers.CommandExtensions.TryAdd(verb, new CommandExtensionRegistration(decideFn, runFn)))
+                {
+                    throw new ScriptValueException($"extendCommand(\"{verb}\", ...) is registered twice");
+                }
+
+                return JsValue.Undefined;
+            });
             Register(engine, "on", handlers.Events);
             Register(engine, "timer", handlers.Timers);
             Register(engine, "exportQuery", handlers.ExportedQueries);
@@ -1867,6 +2303,12 @@ public sealed class ModuleScriptsLoaded(string id, ScriptProgram program, Module
     public IReadOnlySet<string> VisibleModules => visibleModules;
 
     public HashSet<string> Hooks { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Subset of <see cref="Hooks"/> registered with the two-phase <c>{ when, run }</c> form.</summary>
+    public HashSet<string> TwoPhaseHooks { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Built-in domain command verbs extended via <c>extendCommand(verb, { decide, run })</c>.</summary>
+    public HashSet<string> CommandExtensions { get; } = new(StringComparer.Ordinal);
 
     public HashSet<string> Events { get; } = new(StringComparer.Ordinal);
 

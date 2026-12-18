@@ -141,6 +141,8 @@ public sealed class CraftingDomain : ITalesDomain
     {
         public override string Verb => verb;
 
+        public override bool Extensible => true;
+
         public override IReadOnlyList<string> Syntax => [verb, $"{verb} <recipe>", $"{verb} <member> <recipe>"];
 
         public override string Description => verb == "mix"

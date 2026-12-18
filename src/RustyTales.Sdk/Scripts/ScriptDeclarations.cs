@@ -174,8 +174,19 @@ public static class ScriptDeclarations
 
         text.AppendLine("}");
         text.AppendLine();
-        text.AppendLine("/** Answers a hook point, before any C# hook and the domain's own rule; returning undefined passes the question on to them. One module answers a hook. A query (marked so) may only read: no set, after, say, op, action, emitEvent or roll. */");
+        text.AppendLine("type HookQueryOf<F> = F extends (query: infer Q, state: State) => any ? Q : never;");
+        text.AppendLine("type HookAnswerOf<F> = F extends (query: any, state: State) => infer R ? (R extends undefined ? never : R) : never;");
+        text.AppendLine("/** Answers a hook point, before any C# hook and the domain's own rule; returning undefined passes the question on (dependent-first along requires, then C#) and discards queued effects. A read-only query hook may not mutate or roll; for chained mutating hooks that need roll(), pass { when, run } so the read-only when guard decides before run rolls dice. */");
         text.AppendLine("declare function hook<K extends keyof Hooks>(name: K, handler: Hooks[K]): void;");
+        text.AppendLine("declare function hook<K extends keyof Hooks>(name: K, handler: { readonly when: (query: HookQueryOf<Hooks[K]>, state: State) => boolean; readonly run: (query: HookQueryOf<Hooks[K]>, state: State) => HookAnswerOf<Hooks[K]> }): void;");
+        string extensibleUnion = registry.ExtensibleVerbs.Count == 0
+            ? "never"
+            : string.Join(" | ", registry.ExtensibleVerbs.Order(StringComparer.Ordinal).Select(Quote));
+        text.AppendLine("/** Built-in domain command verbs that explicitly opted into two-phase script extensions. */");
+        text.Append("type ExtensibleCommandVerb = ").Append(extensibleUnion).AppendLine(";");
+        text.AppendLine("type CommandExtensionDecision = \"pass\" | \"take\" | { readonly kind: \"pass\" } | { readonly kind: \"take\" } | { readonly kind: \"refuse\"; readonly reason: string };");
+        text.AppendLine("/** Extends an opted-in built-in domain verb in two phases (dependent-first along requires): read-only `decide(words, state)` returns \"pass\", { kind: \"refuse\", reason }, or \"take\"; effectful `run(words, state)` runs only on \"take\". */");
+        text.AppendLine("declare function extendCommand(verb: ExtensibleCommandVerb, extension: { readonly decide: (words: readonly string[], state: State) => CommandExtensionDecision; readonly run: (words: readonly string[], state: State) => string | void }): void;");
         text.AppendLine("/** Handles a domain event, a typed exported module event (\"<module>:<event>\"), or a legacy signal (\"signal:<name>\"). */");
         text.AppendLine("declare function on<K extends keyof Events>(name: K, handler: (event: Events[K], state: State) => void): void;");
         text.AppendLine("declare function on<K extends keyof ExportedEvents>(name: K, handler: (event: ExportedEvents[K], state: State) => void): void;");

@@ -152,6 +152,8 @@ public sealed class SpellsDomain : ITalesDomain
 
         public override string Verb => "cast";
 
+        public override bool Extensible => true;
+
         public override IReadOnlyList<string> Syntax => ["cast <member> <spell>", "cast <member> <spell> <target>"];
 
         public override string Description => "The member casts a field spell, on the party, another member or a named target. cast <spell> at <target> casts it at something in the world instead.";

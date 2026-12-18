@@ -161,6 +161,8 @@ public sealed class InteractionDomain : ITalesDomain
     {
         public override string Verb => verb;
 
+        public override bool Extensible => true;
+
         public override IReadOnlyList<string> Syntax => [$"{verb} <topic>", $"{verb} <npc> about <topic>"];
 
         public override string Description => "Asks the open conversation about a topic, or an NPC beside the party about one.";
@@ -240,6 +242,8 @@ public sealed class InteractionDomain : ITalesDomain
     {
         public override string Verb => verb;
 
+        public override bool Extensible => true;
+
         public override IReadOnlyList<string> Syntax => [verb, $"{verb} <direction>", $"{verb} <object>"];
 
         public override string Description => "Interacts with an object here by name, or with the cell ahead or in a direction.";
@@ -295,6 +299,8 @@ public sealed class InteractionDomain : ITalesDomain
     private sealed class AimedCommand(string verb, string[] aims, string syntax, string description, string refusal) : Command<string>
     {
         public override string Verb => verb;
+
+        public override bool Extensible => true;
 
         public override IReadOnlyList<string> Syntax => [syntax];
 
@@ -373,6 +379,8 @@ public sealed class InteractionDomain : ITalesDomain
     private sealed class GiveCommand : Command<string>
     {
         public override string Verb => "give";
+
+        public override bool Extensible => true;
 
         public override IReadOnlyList<string> Syntax => ["give <item> to <target>"];
 

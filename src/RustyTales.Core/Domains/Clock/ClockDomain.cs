@@ -311,6 +311,8 @@ public sealed class ClockDomain : ITalesDomain
     {
         public override string Verb => "pass";
 
+        public override bool Extensible => true;
+
         public override IReadOnlyList<string> Syntax => ["pass"];
 
         public override string Description => "Waits in place for one exploration action turn, advancing campaign.turns, running per-turn upkeep, ticking turn-based area actors, and firing turn.after.";

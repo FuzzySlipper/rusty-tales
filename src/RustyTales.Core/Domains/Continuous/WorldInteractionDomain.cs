@@ -353,6 +353,8 @@ public sealed class WorldInteractionDomain : ITalesDomain
 
         public override string Verb => "use";
 
+        public override bool Extensible => true;
+
         public override IReadOnlyList<string> Syntax => ["use", "use <id>", "use <item> on <id>"];
 
         public override string Description => "In a continuous 3D area, uses the reticle-focused or named 3D surface, fixture, door, chest, corpse, or NPC.";
@@ -419,6 +421,8 @@ public sealed class WorldInteractionDomain : ITalesDomain
     {
         public override string Verb => "open";
 
+        public override bool Extensible => true;
+
         public override IReadOnlyList<string> Syntax => ["open", "open <id>"];
 
         public override string Description => "In a continuous 3D area, opens the reticle-focused or named 3D door, chest/container, or corpse.";
@@ -439,6 +443,8 @@ public sealed class WorldInteractionDomain : ITalesDomain
     private sealed class WorldPickCommand : Command<(int? Member, string? Target)>
     {
         public override string Verb => "pick";
+
+        public override bool Extensible => true;
 
         public override IReadOnlyList<string> Syntax => ["pick", "pick <id>", "pick <member> <id>"];
 
@@ -479,6 +485,8 @@ public sealed class WorldInteractionDomain : ITalesDomain
     {
         public override string Verb => "disarm";
 
+        public override bool Extensible => true;
+
         public override IReadOnlyList<string> Syntax => ["disarm", "disarm <id>", "disarm <member> <id>"];
 
         public override string Description => "In a continuous 3D area, attempts to disarm an armed trap on a focused or named 3D container or fixture.";
@@ -518,6 +526,8 @@ public sealed class WorldInteractionDomain : ITalesDomain
     {
         public override string Verb => "talk";
 
+        public override bool Extensible => true;
+
         public override IReadOnlyList<string> Syntax => ["talk", "talk <id>"];
 
         public override string Description => "In a continuous 3D area, talks to the reticle-focused or named 3D world NPC.";
@@ -538,6 +548,8 @@ public sealed class WorldInteractionDomain : ITalesDomain
     private sealed class WorldSearchCommand : Command<bool>
     {
         public override string Verb => "search";
+
+        public override bool Extensible => true;
 
         public override IReadOnlyList<string> Syntax => ["search"];
 

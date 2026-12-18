@@ -27,6 +27,13 @@ public interface ICommand
     bool CostsTime(IReadOnlyList<string> words) => true;
 
     /// <summary>
+    /// Whether module scripts may register two-phase verb extensions (<c>extendCommand(verb, ...)</c>)
+    /// around this built-in domain command (default <see langword="false"/>, keeping core host and
+    /// modal/meta commands protected unless a domain explicitly opts a verb in).
+    /// </summary>
+    bool Extensible => false;
+
+    /// <summary>
     /// Parses and runs the words if they are this command's syntax. Returns
     /// false, changing nothing, when they aren't, so the host goes on to its
     /// own commands; when they are, the command either refuses (a refused fact
@@ -45,6 +52,8 @@ public abstract class Command<TPayload> : ICommand
     public abstract string Description { get; }
 
     public virtual bool CostsTime(IReadOnlyList<string> words) => true;
+
+    public virtual bool Extensible => false;
 
     /// <summary>
     /// Parses the words (the verb is <c>words[0]</c>) into the payload; false

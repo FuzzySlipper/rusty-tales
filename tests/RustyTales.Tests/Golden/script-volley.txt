@@ -70,8 +70,15 @@ Declare the files, saved state, and optional cross-module exports in module.json
 
 A script registers handlers at its top level, and does everything else inside them:
   hook(name, (query, state) => answer)          answers a hook point a domain declares, before any C# hook and the domain's
-                                                own rule; returning undefined passes the question on to them. One module
-                                                answers a hook. A query (an AI choosing, which may be asked again) may only read.
+                                                own rule; returning undefined passes the question on (dependent-first along
+                                                `requires`, then C#) and discards queued effects. Unrelated modules answering
+                                                the same global hook are a load-time error. For chained mutating hooks that
+                                                need `roll()`, pass `{ when, run }`: `when` runs read-only and `run` executes
+                                                only when `when` returns true.
+  extendCommand(verb, { decide, run })          extends an opted-in built-in domain verb in two phases (dependent-first along
+                                                `requires`): read-only `decide(words, state)` returns "pass" (leaving verb,
+                                                RNG, and turn cost untouched), { kind: "refuse", reason }, or "take";
+                                                effectful `run(words, state)` executes only on "take".
   on(name, (event, state) => { ... })           handles a domain event point (after C# handlers), a directly required module's
                                                 declared exported event ("<module>:<event>"), or a deprecated legacy signal ("signal:<name>");
                                                 every subscribed module's handler runs, in load order.

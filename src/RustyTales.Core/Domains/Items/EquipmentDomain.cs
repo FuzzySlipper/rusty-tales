@@ -35,6 +35,8 @@ public sealed class EquipmentDomain : ITalesDomain
     {
         public override string Verb => equip ? "equip" : "unequip";
 
+        public override bool Extensible => true;
+
         public override IReadOnlyList<string> Syntax => [equip ? "equip <member> <item-or-place>" : "unequip <member> <item-or-slot>"];
 
         public override string Description => equip
@@ -211,6 +213,8 @@ public sealed class EquipmentDomain : ITalesDomain
     {
         public override string Verb => "identify";
 
+        public override bool Extensible => true;
+
         public override IReadOnlyList<string> Syntax => ["identify <member>", "identify <member> <place>"];
 
         public override string Description => "The member tries to identify an unidentified item they carry, or the one at a place. In an open shop, identify <n> pays the shop instead.";
@@ -242,6 +246,8 @@ public sealed class EquipmentDomain : ITalesDomain
         private static readonly string[] Aims = ["on", "with", "at"];
 
         public override string Verb => "use";
+
+        public override bool Extensible => true;
 
         public override IReadOnlyList<string> Syntax => ["use <member> <item>", "use <member> <item> <member>"];
 

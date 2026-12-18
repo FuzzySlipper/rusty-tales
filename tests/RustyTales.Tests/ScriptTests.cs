@@ -307,22 +307,47 @@ public sealed class ScriptTests
     }
 
     [Fact]
-    public void Two_modules_scripts_answering_one_hook_point_dont_load()
+    public void Two_unrelated_modules_answering_one_hook_point_dont_load()
     {
         using TempModules scratch = new();
         string tale = Probe(scratch, """
             "use strict";
-            hook("volley.misfires", function () { return false; });
+            on("volley.fired", function () {});
             """);
-        string volley = Path.Combine(scratch.Root, "modules", "volley", "module.json");
-        File.WriteAllText(volley, File.ReadAllText(volley).Replace("\"requires\": [],", "\"requires\": [],\n  \"scripts\": { \"files\": [\"scripts/rival.ts\"] },", StringComparison.Ordinal));
-        scratch.Write(Path.Combine("modules", "volley", "scripts", "rival.ts"), "hook(\"volley.misfires\", () => true);");
-        scratch.Write(Path.Combine("modules", "volley", "scripts", "out", "rival.js"), "\"use strict\";\nhook(\"volley.misfires\", function () { return true; });");
+        scratch.Write(Path.Combine("modules", "ext-a", "module.json"), """
+            {
+              "format": 1,
+              "id": "ext-a",
+              "kind": "extension",
+              "version": "0.1.0",
+              "title": "Ext A",
+              "requires": [{ "id": "volley", "version": "^0.1.0" }],
+              "provenance": "Test.",
+              "scripts": { "files": ["scripts/a.ts"] }
+            }
+            """);
+        scratch.Write(Path.Combine("modules", "ext-a", "scripts", "a.ts"), "hook(\"volley.misfires\", () => false);");
+        scratch.Write(Path.Combine("modules", "ext-a", "scripts", "out", "a.js"), "\"use strict\";\nhook(\"volley.misfires\", function () { return false; });");
 
-        (int code, string output) = Tales(scratch, "play", "--campaign", tale, "--seed", "3", "--script", "none.script");
+        scratch.Write(Path.Combine("modules", "ext-b", "module.json"), """
+            {
+              "format": 1,
+              "id": "ext-b",
+              "kind": "extension",
+              "version": "0.1.0",
+              "title": "Ext B",
+              "requires": [{ "id": "volley", "version": "^0.1.0" }],
+              "provenance": "Test.",
+              "scripts": { "files": ["scripts/b.ts"] }
+            }
+            """);
+        scratch.Write(Path.Combine("modules", "ext-b", "scripts", "b.ts"), "hook(\"volley.misfires\", () => true);");
+        scratch.Write(Path.Combine("modules", "ext-b", "scripts", "out", "b.js"), "\"use strict\";\nhook(\"volley.misfires\", function () { return true; });");
+
+        (int code, string output) = Tales(scratch, "play", "--campaign", tale, "--extension", "ext-a", "--extension", "ext-b", "--seed", "3", "--script", "none.script");
         Assert.NotEqual(0, code);
         Assert.Contains("script.hook-twice", output, StringComparison.Ordinal);
-        Assert.Contains("one module answers a hook", output, StringComparison.Ordinal);
+        Assert.Contains("have no requires relationship to order them", output, StringComparison.Ordinal);
     }
 
     /// <summary>A test domain whose hook point hands scripts a record and a list of records, as a targeting or AI hook does.</summary>
