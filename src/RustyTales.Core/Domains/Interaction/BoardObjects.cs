@@ -288,9 +288,9 @@ public sealed class BoardObjects(CampaignRunner runner)
     /// <summary>
     /// Removes the object whose board key is <paramref name="objectKey"/> from play for a removal that isn't
     /// <c>destroy_object</c> (a systemic <c>remove_object</c>, a removal spell): a runtime object is deleted outright,
-    /// and either way its behavior state and timers go. True when nothing authored is left under the key: it was a
-    /// runtime object of its own. A promoted copy back in its home area shares the key with the authored object it
-    /// came from, so the caller still marks that removed (or keeps its marker).
+    /// and either way its behavior state and timers go. True when no authored object has the key, so nothing is left
+    /// to mark. A runtime object can share an authored object's key (a promoted copy back home, a replacement spawned
+    /// after the authored one was destroyed); then the caller marks the authored one removed, or keeps its marker.
     /// </summary>
     public bool RemoveByKey(string objectKey, List<PlayFact>? facts)
     {
@@ -301,7 +301,8 @@ public sealed class BoardObjects(CampaignRunner runner)
                 && string.Equals(a.Id, dyn.Id, StringComparison.Ordinal));
             facts?.Add(new BoardObjectFact("destroy", dyn.Id, dyn.Kind, dyn.AreaId, dyn.X, dyn.Y));
             ForgetBehaviors(objectKey, facts);
-            return dyn.PromotedFrom != dyn.AreaId;
+            return runner.Rules.Find(DefinitionTypes.Area, dyn.AreaId, out _) is not Definition home
+                || AuthoredObject(home, dyn.Id) is null;
         }
 
         ForgetBehaviors(objectKey, facts);

@@ -733,6 +733,12 @@ public sealed class ScriptBehaviorsTests
         Assert.Equal("New Crate", runner.Board.Find(runner.State.Area, "box")!.Name);
         Assert.Empty(scripts.Behaviors);
 
+        // Vanishing the replacement leaves the destroyed Box destroyed: neither comes back, then or after a reload.
+        runner.State.Party[0].Spells.Add(runner.Rules.Find(DefinitionTypes.Spell, "bx-rules:vanish", out _)!);
+        Assert.Contains(runner.Execute("cast 1 vanish at new crate", DeterministicRandom.Shared), fact => fact is BoardObjectFact { Action: "destroy", ObjectId: "box" });
+        Assert.Null(runner.Board.FindExisting(runner.State.Area, "box"));
+        Assert.Null(Reload(set, runner).Board.FindExisting(runner.State.Area, "box"));
+
         // Carried to the cellar by an operation earlier in its own handler: the effects follow it there.
         runner.Execute("carry crate", DeterministicRandom.Shared);
         runner.Execute("haul crate", DeterministicRandom.Shared);
