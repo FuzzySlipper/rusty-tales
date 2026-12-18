@@ -869,12 +869,7 @@ public sealed partial class CampaignRunner
 
         if (_state.PendingAsk is not null && !plainLook && verb is not ("ask" or "tell" or "topics" or "bye" or "leave" or "view" or "status" or "journal" or "codex" or "inspect" or "help"))
         {
-            if (verb == "give" && AreaObjects.CanAutoCloseAskForGive(command))
-            {
-                _state.PendingAsk = null;
-                _state.DiscoveredAskKeywords.Clear();
-            }
-            else
+            if (verb != "give" || !AreaObjects.CanAutoCloseAskForGive(command))
             {
                 facts.Add(new RefusedFact("finish talking first: use ask <topic> or bye."));
                 return facts;

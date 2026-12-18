@@ -784,6 +784,12 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
               "provenance": "Test."
             }
             """);
+        scratch.Write("tiny-art/healer_sprite.json", """
+            { "type": "asset", "id": "healer_sprite", "media": "sheet", "file": "healer.png", "frame_size": [1, 1], "frame_count": 1, "faces": "right", "height": 0.75, "animations": { "idle": { "frames": [0], "fps": 1 } } }
+            """);
+        File.WriteAllBytes(
+            Path.Combine(scratch.Root, "tiny-art", "healer.png"),
+            Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
 
         scratch.Manifest("own-rules", """
             {
@@ -955,6 +961,12 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
               "provenance": "Test."
             }
             """);
+        scratch.Write("tiny-art/healer_sprite.json", """
+            { "type": "asset", "id": "healer_sprite", "media": "sheet", "file": "healer.png", "frame_size": [1, 1], "frame_count": 1, "faces": "right", "height": 0.75, "animations": { "idle": { "frames": [0], "fps": 1 } } }
+            """);
+        File.WriteAllBytes(
+            Path.Combine(scratch.Root, "tiny-art", "healer.png"),
+            Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
 
         scratch.Manifest("theft-rules", """
             {
@@ -1193,6 +1205,12 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
               "provenance": "Test."
             }
             """);
+        scratch.Write("tiny-art/healer_sprite.json", """
+            { "type": "asset", "id": "healer_sprite", "media": "sheet", "file": "healer.png", "frame_size": [1, 1], "frame_count": 1, "faces": "right", "height": 0.75, "animations": { "idle": { "frames": [0], "fps": 1 } } }
+            """);
+        File.WriteAllBytes(
+            Path.Combine(scratch.Root, "tiny-art", "healer.png"),
+            Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
 
         scratch.Manifest("spell-rules", """
             {
@@ -1420,6 +1438,12 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
               "provenance": "Test."
             }
             """);
+        scratch.Write("tiny-art/healer_sprite.json", """
+            { "type": "asset", "id": "healer_sprite", "media": "sheet", "file": "healer.png", "frame_size": [1, 1], "frame_count": 1, "faces": "right", "height": 0.75, "animations": { "idle": { "frames": [0], "fps": 1 } } }
+            """);
+        File.WriteAllBytes(
+            Path.Combine(scratch.Root, "tiny-art", "healer.png"),
+            Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
 
         scratch.Manifest("drop-rules", """
             {
@@ -1677,5 +1701,197 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         Assert.Equal(TalesCli.Ok, badCode);
         Assert.Contains("op() can't run here", badOut, StringComparison.Ordinal);
         Assert.DoesNotContain("summary unavailable", badOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Refused_give_extension_preserves_open_conversation_while_passing_give_auto_closes_it()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("tiny-art", """
+            {
+              "format": 1,
+              "id": "tiny-art",
+              "kind": "assets",
+              "version": "0.1.0",
+              "title": "Tiny Art",
+              "requires": [],
+              "provenance": "Test."
+            }
+            """);
+        scratch.Write("tiny-art/healer_sprite.json", """
+            { "type": "asset", "id": "healer_sprite", "media": "sheet", "file": "healer.png", "frame_size": [1, 1], "frame_count": 1, "faces": "right", "height": 0.75, "animations": { "idle": { "frames": [0], "fps": 1 } } }
+            """);
+        File.WriteAllBytes(
+            Path.Combine(scratch.Root, "tiny-art", "healer.png"),
+            Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
+
+        scratch.Manifest("give-rules", """
+            {
+              "format": 1,
+              "id": "give-rules",
+              "kind": "ruleset",
+              "version": "0.1.0",
+              "title": "Give Rules",
+              "requires": [],
+              "provenance": "Test."
+            }
+            """);
+
+        scratch.Write("give-rules/core.json", """
+            [
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 12 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
+              { "type": "item", "id": "gold_ring", "name": "Gold Ring", "kind": "gear", "weight": 1, "cost": 10, "currency": "gold" }
+            ]
+            """);
+
+        scratch.Manifest("give-camp", """
+            {
+              "format": 1,
+              "id": "give-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Give Camp",
+              "requires": [
+                { "id": "give-rules", "version": "^0.1.0" },
+                { "id": "tiny-art", "version": "^0.1.0" }
+              ],
+              "provenance": "Test.",
+              "scripts": {
+                "files": ["scripts/give_ext.ts"],
+                "state": { "block_give": true }
+              }
+            }
+            """);
+
+        scratch.Write("give-camp/campaign.json", """
+            [
+              { "type": "variable", "id": "ring_returned", "scope": "campaign", "value_type": "boolean", "initial": "false" },
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "name": "Hero",
+                  "creation": "give-rules:standard",
+                  "race": "give-rules:human",
+                  "levels": [{ "class": "give-rules:fighter", "gain": 10 }],
+                  "experience": 0,
+                  "attributes": { "str": 12 },
+                  "tracks": { "hp": { "current": 10, "max": 10 } },
+                  "balances": { "gold": 50 },
+                  "equipment": [],
+                  "pack": [{ "item": "give-rules:gold_ring" }],
+                  "spells": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "event",
+                "id": "healer_talk",
+                "kind": "ask",
+                "text": "Good day, traveler. Ask about my ring or herbs.",
+                "topics": [
+                  { "keywords": ["ring"], "text": "A magpie stole my wedding ring.", "unlocks": ["magpie"] },
+                  { "keywords": ["herbs"], "text": "Fresh sage grows by the brook." }
+                ],
+                "default_text": "I mostly tend herbs here."
+              },
+              {
+                "type": "event",
+                "id": "ring_thanks",
+                "kind": "text",
+                "text": "Bless you for returning my ring!"
+              },
+              {
+                "type": "area",
+                "id": "glade",
+                "name": "Healer's Glade",
+                "map": ["+--+--+", "|     |", "+  +  +", "|     |", "+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } },
+                "actors": [
+                  { "id": "maren", "name": "Healer Maren", "at": [0, 1], "sprite": "tiny-art:healer_sprite", "event": "healer_talk" }
+                ],
+                "objects": [
+                  {
+                    "id": "healer_counter",
+                    "name": "Healer's Counter",
+                    "at": [0, 0],
+                    "aliases": ["counter", "healer"],
+                    "verbs": [
+                      {
+                        "verb": "give",
+                        "once": true,
+                        "requires_item": "give-rules:gold_ring",
+                        "consume_item": true,
+                        "set": { "ring_returned": "true" },
+                        "event": "ring_thanks"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Main",
+                "start": { "area": "glade", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+
+        scratch.Write("give-camp/scripts/give_ext.ts", """
+            extendCommand("give", {
+                decide: (_words, state) => {
+                    if (state.block_give) {
+                        return { kind: "refuse", reason: "Keep the ring" };
+                    }
+                    return "pass";
+                },
+                run: () => {},
+            });
+            command("allow-give", () => {
+                set("block_give", false);
+            });
+            """);
+
+        (int valCode, string valOut) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "give-camp"));
+        Assert.True(valCode == TalesCli.Ok, valOut);
+
+        (RuleSet rules, CampaignRunner runner) = StartCampaign(scratch, "give-camp", seed: 31);
+        runner.State.Inventory.Add(rules.Find(DefinitionTypes.Item, "give-rules:gold_ring", out _)!);
+
+        // 1. Open conversation with Maren and discover the "magpie" topic.
+        runner.Execute("talk to maren", DeterministicRandom.Shared);
+        Assert.NotNull(runner.State.PendingAsk);
+        runner.Execute("ask ring", DeterministicRandom.Shared);
+        Assert.Contains("magpie", runner.State.DiscoveredAskKeywords, StringComparer.OrdinalIgnoreCase);
+
+        // 2. Refused `give` extension MUST preserve PendingAsk and DiscoveredAskKeywords!
+        List<PlayFact> refusedGive = runner.Execute("give gold_ring to healer", DeterministicRandom.Shared);
+        Assert.Contains(refusedGive.OfType<RefusedFact>(), f => f.Reason == "Keep the ring");
+        Assert.NotNull(runner.State.PendingAsk);
+        Assert.Contains("magpie", runner.State.DiscoveredAskKeywords, StringComparer.OrdinalIgnoreCase);
+        Assert.False(runner.State.Variables["ring_returned"].Boolean);
+
+        // Conversation is still active and answers follow-up topics normally.
+        List<PlayFact> followUpAsk = runner.Execute("ask herbs", DeterministicRandom.Shared);
+        Assert.Contains(followUpAsk.OfType<TextFact>(), f => f.Text.Contains("Fresh sage", StringComparison.Ordinal));
+
+        // 3. When the extension passes, the normal gift path still auto-closes PendingAsk and completes the gift!
+        runner.Execute("bye", DeterministicRandom.Shared);
+        runner.Execute("allow-give", DeterministicRandom.Shared);
+        runner.Execute("talk to maren", DeterministicRandom.Shared);
+        Assert.NotNull(runner.State.PendingAsk);
+        List<PlayFact> passedGive = runner.Execute("give gold_ring to healer", DeterministicRandom.Shared);
+        Assert.DoesNotContain(passedGive, f => f is RefusedFact);
+        Assert.Null(runner.State.PendingAsk);
+        Assert.Empty(runner.State.DiscoveredAskKeywords);
+        Assert.True(runner.State.Variables["ring_returned"].Boolean);
     }
 }

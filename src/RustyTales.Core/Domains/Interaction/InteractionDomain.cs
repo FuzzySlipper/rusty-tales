@@ -394,12 +394,18 @@ public sealed class InteractionDomain : ITalesDomain
 
         public override void Run(DomainContext context, string payload)
         {
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (campaign.Campaign.PendingAsk is not null)
+            {
+                campaign.Campaign.PendingAsk = null;
+                campaign.Campaign.DiscoveredAskKeywords.Clear();
+            }
+
             if (VerbNoun(context, payload))
             {
                 return;
             }
 
-            CampaignContext campaign = CampaignContext.Of(context);
             campaign.FactSink.Add(new RefusedFact("give what to whom? Use `give <item> to <target>`."));
             campaign.Runner.PartyStatus.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
         }
