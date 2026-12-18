@@ -279,6 +279,8 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
             renamed.AdvancementBonuses[id] = bonus;
         }
 
+        renamed.KeyedModifiers.AddRange(Creature.KeyedModifiers);
+
         renamed.Equipment.AddCopies(Creature.Equipment.Copies);
         renamed.Row = Creature.Row;
         renamed.Depth = Creature.Depth;

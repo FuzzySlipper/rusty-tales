@@ -239,7 +239,10 @@ in its `module.json`) for module-specific hooks, lifecycle handlers, timers, and
 custom commands — all running in stock Tales with zero custom C# build step.
 A module can also declare reusable behaviors (`scripts.behaviors`) that a
 campaign attaches to board objects with per-placement config; `tales module
-inspect <module> behaviors` lists them with an attachment example.
+inspect <module> behaviors` lists them with an attachment example. Scripts
+read the map through `world.cell`, `world.path`, `world.raycast`,
+`world.in_sight` and `world.nearby`, and `set_modifier`/`clear_modifier`
+keep keyed runtime modifiers on stats, checks, prices, XP and loot.
 `tales module validate` generates a typed `scripts/out/tales.d.ts` from the
 registered domains and loaded definitions and compiles to git-ignored
 `scripts/out/` with the pinned TypeScript via `npx` (Node.js 20+); playing needs

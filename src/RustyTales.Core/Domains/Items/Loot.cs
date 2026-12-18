@@ -297,12 +297,13 @@ public sealed class Loot(CampaignRunner runner)
             RustyTales.Sdk.RpgHooks.LootCurrencyMultiplier,
             new CampaignContext(runner, dice, facts),
             new RustyTales.Sdk.LootCurrencyMultiplierQuery(source, currency.QualifiedId, amount))?.Multiplier;
-        if (mult is not decimal factor)
+        decimal hooked = mult is decimal factor ? checked(amount * Math.Max(0m, factor)) : amount;
+        decimal scaled = ModifiersDomain.Apply(State.Domains, ModifiersDomain.Loot, hooked, currency.QualifiedId, source);
+        if (mult is null && scaled == amount)
         {
             return amount;
         }
 
-        decimal scaled = checked(amount * Math.Max(0m, factor));
         return amount == decimal.Truncate(amount)
             ? decimal.Floor(scaled)
             : Math.Round(scaled, 2, MidpointRounding.AwayFromZero);

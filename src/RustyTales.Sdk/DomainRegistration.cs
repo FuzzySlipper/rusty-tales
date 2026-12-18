@@ -47,6 +47,8 @@ public sealed class DomainRegistration
 
     public IReadOnlyList<ScriptQuery> ScriptQueries => _scriptQueries;
 
+    public IReadOnlyList<ScriptNamespaceQuery> ScriptNamespaceQueries => _scriptNamespaceQueries;
+
     public IReadOnlyList<ScriptOperation> ScriptOperations => _scriptOperations;
 
     public IReadOnlyList<DefinitionType> InlineOperations => _inlineOperations;
@@ -114,6 +116,8 @@ public sealed class DomainRegistration
 
     private readonly List<ScriptQuery> _scriptQueries = [];
 
+    private readonly List<ScriptNamespaceQuery> _scriptNamespaceQueries = [];
+
     private readonly List<ScriptOperation> _scriptOperations = [];
 
     private readonly List<DefinitionType> _inlineOperations = [];
@@ -175,6 +179,9 @@ public sealed class DomainRegistration
 
     /// <summary>A read-only query function scripts call to inspect structured game state.</summary>
     public void ScriptQuery(ScriptQuery query) => _scriptQueries.Add(query);
+
+    /// <summary>Registers a read-only query scripts call as <c>&lt;namespace&gt;.&lt;name&gt;(...)</c> with schema-typed arguments.</summary>
+    public void ScriptNamespaceQuery(ScriptNamespaceQuery query) => _scriptNamespaceQueries.Add(query);
 
     public void ScriptOperation(ScriptOperation operation) => _scriptOperations.Add(operation);
 

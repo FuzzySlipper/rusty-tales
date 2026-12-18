@@ -271,6 +271,23 @@ public static class ScriptDeclarations
                 .Append("): ").Append(FieldType(query.Returns, types)).AppendLine(";");
         }
 
+        foreach (IGrouping<string, ScriptNamespaceQuery> group in registry.ScriptNamespaceQueries.GroupBy(query => query.Namespace))
+        {
+            text.Append("/** Read-only ").Append(group.Key).AppendLine(" queries: they read live state and change nothing, so they are safe in read-only hooks and decide phases. */");
+            text.Append("declare namespace ").Append(group.Key).AppendLine(" {");
+            foreach (ScriptNamespaceQuery query in group)
+            {
+                text.Append("    /** ").Append(query.Description.Replace("*/", "* /", StringComparison.Ordinal))
+                    .Append(" Example: `").Append(query.Example.Replace("*/", "* /", StringComparison.Ordinal)).AppendLine("` */");
+                int requiredCount = Math.Max(0, query.Parameters.Count - query.OptionalCount);
+                text.Append("    function ").Append(query.Name).Append('(')
+                    .Append(string.Join(", ", query.Parameters.Select((param, index) => $"{param.Name}{(index >= requiredCount ? "?" : "")}: {param.Type.ToTypeScript(optionalNullableFields: true)}")))
+                    .Append("): ").Append(FieldType(query.Returns, types)).AppendLine(";");
+            }
+
+            text.AppendLine("}");
+        }
+
         return text.ToString();
     }
 
@@ -591,10 +608,10 @@ public static class ScriptDeclarations
     }
 
     /// <summary>Every record the hook points', event points' and query functions' fields name, nested ones included, each once, in the order they are first named.</summary>
-    public static IReadOnlyList<ScriptRecord> Records(DomainRegistry registry) => Records(registry.HookPoints, registry.EventPoints, registry.ScriptQueries);
+    public static IReadOnlyList<ScriptRecord> Records(DomainRegistry registry) => Records(registry.HookPoints, registry.EventPoints, registry.ScriptQueries, registry.ScriptNamespaceQueries);
 
     /// <inheritdoc cref="Records(DomainRegistry)"/>
-    public static IReadOnlyList<ScriptRecord> Records(IEnumerable<HookPoint> hookPoints, IEnumerable<EventPoint> eventPoints, IEnumerable<ScriptQuery>? queries = null)
+    public static IReadOnlyList<ScriptRecord> Records(IEnumerable<HookPoint> hookPoints, IEnumerable<EventPoint> eventPoints, IEnumerable<ScriptQuery>? queries = null, IEnumerable<ScriptNamespaceQuery>? namespaceQueries = null)
     {
         List<ScriptRecord> records = [];
         void Visit(IEnumerable<ScriptField> fields)
@@ -617,6 +634,11 @@ public static class ScriptDeclarations
         foreach (EventPoint point in eventPoints)
         {
             Visit(point.Fields);
+        }
+
+        if (namespaceQueries is not null)
+        {
+            Visit(namespaceQueries.Select(query => query.Returns));
         }
 
         if (queries is not null)

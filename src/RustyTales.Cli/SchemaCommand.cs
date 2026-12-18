@@ -952,6 +952,14 @@ internal static class SchemaCommand
                 roots = domains.ScriptRoots.Select(root => new { name = root.Name, description = root.Description, members = root.Members }),
                 functions = domains.ScriptFunctions.Select(function => new { name = function.Name, description = function.Description, parameters = function.Parameters.Select(ScriptValues.TypeName), returns = ScriptValues.TypeName(function.Returns) }),
                 queries = domains.ScriptQueries.Select(query => new { name = query.Name, description = query.Description, parameters = query.Parameters.Select(p => new { name = p.Name, type = ScriptValues.TypeName(p.Type) }), returns = ScriptFieldJson(query.Returns) }),
+                namespaceQueries = domains.ScriptNamespaceQueries.Select(query => new
+                {
+                    name = query.QualifiedName,
+                    description = query.Description,
+                    parameters = query.Parameters.Select((p, index) => new { name = p.Name, type = p.Type.ToTypeScript(optionalNullableFields: true), optional = index >= query.Parameters.Count - query.OptionalCount }),
+                    returns = ScriptFieldJson(query.Returns),
+                    example = query.Example,
+                }),
                 slices = domains.Slices.Select(slice => new { key = slice.Key, typeName = string.IsNullOrWhiteSpace(slice.ScriptType) ? null : ScriptDeclarations.SliceTypeName(slice.Key), type = slice.ScriptType ?? "unknown" }),
                 extensibleCommands = domains.ExtensibleVerbs.Order(StringComparer.Ordinal).ToArray(),
                 behaviors = new
@@ -1041,6 +1049,18 @@ internal static class SchemaCommand
             {
                 string parameters = string.Join(", ", query.Parameters.Select(p => $"{p.Name}: {ScriptValues.TypeName(p.Type)}"));
                 output.Line($"  {query.Name}({parameters}) => {ScriptTypeText(query.Returns)}: {query.Description}");
+            }
+        }
+
+        foreach (IGrouping<string, ScriptNamespaceQuery> group in domains.ScriptNamespaceQueries.GroupBy(query => query.Namespace))
+        {
+            output.Line($"{group.Key}.* queries (read-only; safe in read-only hooks and decide phases):");
+            foreach (ScriptNamespaceQuery query in group)
+            {
+                int required = query.Parameters.Count - query.OptionalCount;
+                string parameters = string.Join(", ", query.Parameters.Select((p, index) => $"{p.Name}{(index >= required ? "?" : "")}: {p.Type.ToTypeScript(optionalNullableFields: true)}"));
+                output.Line($"  {query.QualifiedName}({parameters}) => {ScriptTypeText(query.Returns)}: {query.Description}");
+                output.Line($"    example: {query.Example}");
             }
         }
 

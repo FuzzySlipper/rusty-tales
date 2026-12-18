@@ -399,6 +399,29 @@ public static class OperationTypes
         ],
         """{ "op": "spawn_object", "kind": "sapling", "at": [3, 4], "blocking": true, "tags": ["plant"] }""");
 
+    public static DefinitionType SetModifier { get; } = new(
+        "set_modifier",
+        "Sets a runtime modifier keyed by its source tag, saved with the game: scope \"stat\" adds value to a party member's stat (target: the stat ID) and \"check\" to a check's modifiers (target: the check ID), for one member or the whole party; \"price\", \"xp\" and \"loot\" scale shop prices, experience awards and currency awards campaign-wide, after their formula hooks (shop.price_multiplier, progression.xp_multiplier, loot.currency_multiplier). Setting the same source, scope, target/on (and member) again replaces the value.",
+        [
+            new("source", new TextKind(), true, "The source tag that owns the modifier (for example \"blessing\" or \"banker_guild\"); clear_modifier removes everything a source set."),
+            new("scope", new EnumKind(["stat", "check", "price", "xp", "loot"]), true, "What it modifies."),
+            new("target", new TextKind(), false, "stat or check scope: the stat ID or the check's qualified ID it modifies (required)."),
+            new("member", new TextKind(), false, "stat or check scope: the party member's name; omit for every current member."),
+            new("on", new TextKind(), false, "price, xp or loot scope: narrows it to one key; omit for all. price: \"buy\", \"sell\", an item or a shop event ID; xp: the award's source (\"experience\", \"combat\", ...); loot: a currency ID or the award's source (\"treasure\", \"loot_table\", \"corpse\", \"pickup\", \"tactics\")."),
+            new("mode", new EnumKind(["multiply", "add"]), false, "price, xp or loot scope: \"multiply\" (default) scales the amount by value; \"add\" adds value after every multiplier. stat and check modifiers always add."),
+            new("value", new NumberKind(), true, "The amount added, or the factor (nonnegative) a multiply modifier scales by."),
+        ],
+        """{ "op": "set_modifier", "source": "banker_guild", "scope": "loot", "value": 1.5 }""");
+
+    public static DefinitionType ClearModifier { get; } = new(
+        "clear_modifier",
+        "Removes every runtime modifier a source tag set (optionally only one scope), from the campaign and from every party member.",
+        [
+            new("source", new TextKind(), true, "The source tag whose modifiers are removed."),
+            new("scope", new EnumKind(["stat", "check", "price", "xp", "loot"]), false, "Only remove this scope's modifiers."),
+        ],
+        """{ "op": "clear_modifier", "source": "banker_guild" }""");
+
     public static DefinitionType DestroyObject { get; } = new(
         "destroy_object",
         "Removes an active static or runtime-spawned board object from the area (and detaches it if carried by the party).",
@@ -748,14 +771,14 @@ public static class OperationTypes
         Damage, Heal, SetTrack, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState,
         AlterStat, SetStat, AlterLevel, AdvanceTime, JournalEntry, Check, If,
         SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState,
-        MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject,
+        MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetModifier, ClearModifier,
         SetObjectVisibility, TransferItem, CopyItem, EnchantItem,
         GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, SetTransport,
         MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty,
         MoveActor, PushParty, SetActorState, InscribeSpell,
     ];
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, SetTrack, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, SetStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty, MoveActor, PushParty, SetActorState, InscribeSpell];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, SetTrack, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, SetStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetModifier, ClearModifier, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty, MoveActor, PushParty, SetActorState, InscribeSpell];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

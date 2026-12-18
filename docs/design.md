@@ -824,6 +824,23 @@ first, in attachment order, with the `extendCommand()` pass/take/refuse
 decision, so two behavior modules on different objects never contend for a
 module-wide hook.
 
+Scripts read the world through read-only `world.*` queries over the owners
+that already answer them, with no spatial state of their own: `world.cell`
+(a cell's passability, sight, label, edges with locks, ground, light and
+occupants), `world.path` (a deterministic cheapest path over the edges,
+doors and tile passability, avoiding occupants by default), `world.raycast`
+and `world.in_sight` (the spatial world's traced line and sight), and
+`world.nearby` (objects, actors, tactical bodies, doors and lights within a
+radius, optionally only those in sight). They are safe in read-only hooks
+and decide phases.
+
+Runtime modifiers are keyed by a source tag: `set_modifier` sets one
+(`stat` and `check` on party members; `price`, `xp` and `loot` campaign-wide,
+applied after their formula hooks, multipliers then additions, optionally
+narrowed by `on`) and replaces the same source's earlier value;
+`clear_modifier` removes what a source set. Both save with the game. A
+formula hook stays the place for a rule a flat modifier can't express.
+
 Checking is a tool-boundary step. `tales module validate`, `module pack` and
 `workspace build` generate `scripts/out/tales.d.ts` from the registered
 domains (hooks, events, operations, roots, functions) and the loaded

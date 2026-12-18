@@ -19,6 +19,7 @@ public static class TalesDomains
     [
         new GenerationDomain(),
         new VaultDomain(),
+        new ModifiersDomain(),
         new ActorsDomain(),
         new WorldInteractionDomain(),
         new AutomapDomain(),

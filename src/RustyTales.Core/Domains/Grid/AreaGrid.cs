@@ -61,7 +61,7 @@ internal sealed class AreaGrid(CampaignRunner runner, Definition area) : IGridTo
         return effective == Edge.Door && !IsDoorLocked(x, y, facing);
     }
 
-    private bool IsDoorLocked(int x, int y, Facing facing)
+    internal bool IsDoorLocked(int x, int y, Facing facing)
     {
         if (!area.Json.TryGetProperty("doors", out JsonElement doors))
         {

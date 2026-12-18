@@ -39,6 +39,7 @@ public sealed class DomainRegistry
         ScriptRoots = registrations.SelectMany(registration => registration.ScriptRoots).ToList();
         ScriptFunctions = registrations.SelectMany(registration => registration.ScriptFunctions).ToList();
         ScriptQueries = registrations.SelectMany(registration => registration.ScriptQueries).ToList();
+        ScriptNamespaceQueries = registrations.SelectMany(registration => registration.ScriptNamespaceQueries).ToList();
         ScriptOperations = registrations.SelectMany(registration => registration.ScriptOperations).ToList();
         InlineOperations = registrations.SelectMany(registration => registration.InlineOperations).ToList();
         InlineEvents = registrations.SelectMany(registration => registration.InlineEvents).ToList();
@@ -99,6 +100,9 @@ public sealed class DomainRegistry
 
     public IReadOnlyList<ScriptQuery> ScriptQueries { get; }
 
+    /// <summary>Read-only queries scripts call in a namespace, <c>world.cell(...)</c>, in registration order.</summary>
+    public IReadOnlyList<ScriptNamespaceQuery> ScriptNamespaceQueries { get; }
+
     public IReadOnlyList<ScriptOperation> ScriptOperations { get; }
 
     public IReadOnlyList<DefinitionType> InlineOperations { get; }
@@ -149,6 +153,13 @@ public sealed class DomainRegistry
         Unique(registrations, registration => registration.GeneratorSteps.Select(step => step.Shape.Name), "generator step");
         Unique(registrations, registration => registration.ScriptRoots.Select(root => root.Name), "script root");
         Unique(registrations, registration => registration.ScriptFunctions.Select(function => function.Name).Concat(registration.ScriptQueries.Select(query => query.Name)), "script function/query");
+        Unique(registrations, registration => registration.ScriptNamespaceQueries.Select(query => query.QualifiedName), "script namespace query");
+        foreach (string clash in registrations.SelectMany(registration => registration.ScriptNamespaceQueries.Select(query => query.Namespace))
+            .Intersect(registrations.SelectMany(registration => registration.ScriptFunctions.Select(function => function.Name).Concat(registration.ScriptQueries.Select(query => query.Name)))))
+        {
+            throw new InvalidOperationException($"'{clash}' is both a script function/query and a script query namespace.");
+        }
+
         Unique(registrations, registration => registration.ScriptOperations.Select(operation => operation.Shape.Name), "script operation");
         Unique(registrations, registration => registration.Gates.Select(gate => gate.Kind), "gate");
         Unique(registrations, registration => registration.Worlds.Select(world => world.Id), "spatial world");
@@ -166,7 +177,8 @@ public sealed class DomainRegistry
         foreach (IGrouping<string, ScriptRecord> named in ScriptDeclarations.Records(
             registrations.SelectMany(registration => registration.HookPoints),
             registrations.SelectMany(registration => registration.EventPoints),
-            registrations.SelectMany(registration => registration.ScriptQueries))
+            registrations.SelectMany(registration => registration.ScriptQueries),
+            registrations.SelectMany(registration => registration.ScriptNamespaceQueries))
             .GroupBy(record => record.Name).Where(group => group.Count() > 1))
         {
             throw new InvalidOperationException($"Two different script records are called '{named.Key}'; a record's name is its TypeScript interface, so share one declaration or rename one.");

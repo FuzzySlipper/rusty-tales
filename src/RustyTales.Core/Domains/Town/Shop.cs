@@ -145,12 +145,13 @@ public sealed class Shop(CampaignRunner runner)
             RustyTales.Sdk.RpgHooks.ShopPriceMultiplier,
             new CampaignContext(runner, null, []),
             new RustyTales.Sdk.ShopPriceMultiplierQuery(shop.QualifiedId, action, item.QualifiedId, basePrice, currency.QualifiedId))?.Multiplier;
-        if (mult is not decimal factor)
+        decimal hooked = mult is decimal factor ? checked(basePrice * Math.Max(0m, factor)) : basePrice;
+        decimal scaled = ModifiersDomain.Apply(State.Domains, ModifiersDomain.Price, hooked, action, item.QualifiedId, shop.QualifiedId);
+        if (mult is null && scaled == basePrice)
         {
             return basePrice;
         }
 
-        decimal scaled = checked(basePrice * Math.Max(0m, factor));
         return scaled == decimal.Truncate(scaled)
             ? decimal.Truncate(scaled)
             : Math.Round(scaled, 2, MidpointRounding.AwayFromZero);

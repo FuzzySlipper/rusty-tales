@@ -1616,6 +1616,8 @@ public sealed partial class CombatRunner
             clone.AdvancementBonuses[key] = value;
         }
 
+        clone.KeyedModifiers.AddRange(source.KeyedModifiers);
+
         source.ActiveConditions.CopyInto(clone.ActiveConditions);
 
         foreach ((string key, int value) in source.Rolled)

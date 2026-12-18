@@ -1764,6 +1764,38 @@ public sealed class ScriptSet
                 return ToScript(engine, query.Call(context, values));
             });
         }
+
+        foreach (IGrouping<string, ScriptNamespaceQuery> group in _registry.ScriptNamespaceQueries.GroupBy(query => query.Namespace))
+        {
+            JsObject space = new(engine);
+            foreach (ScriptNamespaceQuery query in group)
+            {
+                int requiredCount = Math.Max(0, query.Parameters.Count - query.OptionalCount);
+                space.Set(query.Name, new ClrFunction(engine, query.Name, (_, args) =>
+                {
+                    onExternalRead?.Invoke();
+                    List<JsonElement> values = [];
+                    for (int index = 0; index < query.Parameters.Count; index++)
+                    {
+                        ScriptRecordField parameter = query.Parameters[index];
+                        JsValue raw = Arg(args, index);
+                        if (index >= requiredCount && (raw.IsUndefined() || raw.IsNull()))
+                        {
+                            values.Add(ScriptSchema.NullElement);
+                            continue;
+                        }
+
+                        values.Add(ScriptSchema.FromScript(raw, parameter.Type, $"{query.QualifiedName}'s argument {parameter.Name}"));
+                    }
+
+                    return ToScript(engine, query.Call(context, values));
+                }, requiredCount));
+            }
+
+            space.PreventExtensions();
+            Freeze(engine, space);
+            engine.SetValue(group.Key, space);
+        }
     }
 
     /// <summary>Reads <c>after(ms, name, { payload?, tag? })</c>'s options.</summary>
@@ -2276,6 +2308,17 @@ public sealed class ScriptSet
         }
 
         InstallRefusing(engine, names, name => $"{name}() runs only inside a hook, event, timer, command, query or action handler, not at a script's top level");
+        foreach (IGrouping<string, ScriptNamespaceQuery> group in registry?.ScriptNamespaceQueries.GroupBy(query => query.Namespace) ?? [])
+        {
+            JsObject space = new(engine);
+            foreach (ScriptNamespaceQuery query in group)
+            {
+                space.Set(query.Name, new ClrFunction(engine, query.Name, (_, _) =>
+                    throw new ScriptValueException($"{query.QualifiedName}() runs only inside a hook, event, timer, command, query or action handler, not at a script's top level"), 0));
+            }
+
+            engine.SetValue(group.Key, space);
+        }
     }
 
     private static void InstallRefusing(Engine engine, IEnumerable<string> names, Func<string, string> reason)

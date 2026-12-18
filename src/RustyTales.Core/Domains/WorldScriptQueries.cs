@@ -1,0 +1,474 @@
+using System.Text.Json;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains.Tactics;
+using RustyTales.Core.Grids;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Grids;
+using RustyTales.Kernel.Scripts;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Domains;
+
+/// <summary>
+/// The read-only <c>world.*</c> script queries over the owners that already answer them:
+/// a cell's traits, edges, ground and light (<see cref="AreaGrid"/>, the spatial world,
+/// <see cref="BoardObjects"/>, the actors), a deterministic path (<see cref="GridSearch"/>),
+/// a sight line and line of sight (<see cref="ISpatialWorld.Trace"/> and
+/// <see cref="ISpatialWorld.InSight"/>), and what is near a point (objects, actors,
+/// tactical bodies, doors and lights). Nothing here keeps its own spatial state.
+/// </summary>
+internal static class WorldScriptQueries
+{
+    private const string Namespace = "world";
+
+    private static readonly ScriptListType PointType = new(ScriptPrimitiveType.Number);
+
+    private static readonly ScriptPrimitiveType OptionalText = new(ScriptPrimitive.String, Nullable: true);
+
+    private static readonly ScriptPrimitiveType OptionalBoolean = new(ScriptPrimitive.Boolean, Nullable: true);
+
+    private static readonly ScriptPrimitiveType OptionalNumber = new(ScriptPrimitive.Number, Nullable: true);
+
+    public static ScriptRecord EdgeInfo { get; } = new(
+        "WorldEdge",
+        "One side of a grid cell.",
+        [
+            new("kind", ExprType.Text, "The edge as the map has it now: open, wall, door, secret, illusory or one_way_<facing> (found secrets and opened doors applied)."),
+            new("locked", ExprType.Boolean, "True for a door that is locked and not yet opened."),
+            new("crossable", ExprType.Boolean, "True when an actor or body may cross it now: open, or a door that is open or unlocked."),
+        ]);
+
+    public static ScriptRecord EdgesInfo { get; } = new(
+        "WorldEdges",
+        "The four sides of a grid cell.",
+        [
+            ScriptField.RecordOf("north", EdgeInfo, "The north side."),
+            ScriptField.RecordOf("east", EdgeInfo, "The east side."),
+            ScriptField.RecordOf("south", EdgeInfo, "The south side."),
+            ScriptField.RecordOf("west", EdgeInfo, "The west side."),
+        ]);
+
+    public static ScriptRecord CellInfo { get; } = new(
+        "WorldCell",
+        "One grid cell of an area as it is now.",
+        [
+            new("area", ExprType.Text, "The area's qualified ID."),
+            new("x", ExprType.Number, "Cell X (east)."),
+            new("y", ExprType.Number, "Cell Y (south)."),
+            new("passable", ExprType.Boolean, "True when the cell's ground can be stood on (a tilemap tile may refuse); occupants are reported apart."),
+            new("blocks_sight", ExprType.Boolean, "True when the cell blocks line of sight through it."),
+            new("label", ExprType.Text, "The cell's tile or terrain label, or null.", Nullable: true),
+            ScriptField.RecordOf("edges", EdgesInfo, "The cell's four sides."),
+            new("ground", ExprType.Number, "Ground height under the cell's centre in the spatial world's units (0 on flat ground)."),
+            new("light", ExprType.Number, "Illumination in [0, 1] at the cell's centre, or null for a cell outside the party's area.", Nullable: true),
+            new("party", ExprType.Boolean, "True when the party stands on the cell."),
+            new("object", ExprType.Text, "The board object on the cell (the blocking one first), or null.", Nullable: true),
+            new("object_blocks", ExprType.Boolean, "True when a blocking board object covers the cell."),
+            new("actor", ExprType.Text, "The area actor standing on the cell, or null.", Nullable: true),
+        ]);
+
+    public static ScriptRecord PathInfo { get; } = new(
+        "WorldPath",
+        "The cheapest path between two cells.",
+        [
+            new("cost", ExprType.Number, "Total movement cost (one per ordinary step)."),
+            ScriptField.RecordOf("steps", FormationHooks.Point, "The cells stepped into, in order: not the start, the goal last.", list: true),
+        ]);
+
+    public static ScriptRecord RayInfo { get; } = new(
+        "WorldRay",
+        "What a straight line from one point toward another passes.",
+        [
+            new("blocked", ExprType.Boolean, "True when something that blocks sight stopped the line before the end."),
+            ScriptField.RecordOf("points", TacticsHooks.Point3D, "The points the line passes in order (a grid's cells, not the start; the end when reached).", list: true),
+        ]);
+
+    public static ScriptRecord ThingInfo { get; } = new(
+        "WorldThing",
+        "Something near a point.",
+        [
+            new("kind", ExprType.Text, "object, actor, body, door or light."),
+            new("id", ExprType.Text, "Its ID: a board object, actor or tactical body ID, a door's edge key (\"x,y,facing\"), or a place_mesh light ID."),
+            new("name", ExprType.Text, "Display name."),
+            new("x", ExprType.Number, "X (a cell on a grid, world units for a continuous body or a light)."),
+            new("y", ExprType.Number, "Y."),
+            new("distance", ExprType.Number, "Straight-line distance from the asked point, rounded to 3 places."),
+            new("visible", ExprType.Boolean, "True when it is in line of sight from the asked point."),
+        ]);
+
+    public static void Register(DomainRegistration domain)
+    {
+        domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
+            Namespace,
+            "cell",
+            "Returns one grid cell as it is now (passability, sight, tile label, the four edges with locks, ground height, light, and who stands on it), or null outside the area's map. area defaults to the party's area.",
+            "const c = world.cell(3, 4); if (c && c.edges.north.crossable) say(\"the way north is open\");",
+            [
+                new("x", ScriptPrimitiveType.Number),
+                new("y", ScriptPrimitiveType.Number),
+                new("area", OptionalText),
+            ],
+            ScriptField.RecordOf("cell", CellInfo, "The cell, or null.", nullable: true),
+            (context, args) => Cell(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+
+        domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
+            Namespace,
+            "path",
+            "Returns the cheapest deterministic path from one cell to another over the area's edges, doors actors may cross and tile passability, or null when there is none. opts: area (default the party's), avoid_occupied (default true: cells with a blocking object or an actor, except the goal, are avoided), max_cost.",
+            "const p = world.path([1, 1], [5, 3], { avoid_occupied: false }); if (p) say(`${p.steps.length} steps`);",
+            [
+                new("from", PointType),
+                new("to", PointType),
+                new("opts", new ScriptRecordType(
+                [
+                    new("area", OptionalText),
+                    new("avoid_occupied", OptionalBoolean),
+                    new("max_cost", OptionalNumber),
+                ], Nullable: true)),
+            ],
+            ScriptField.RecordOf("path", PathInfo, "The path, or null.", nullable: true),
+            (context, args) => Path(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+
+        domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
+            Namespace,
+            "raycast",
+            "Traces a straight line from one point toward another through the spatial world (grid cells, or a continuous world's own units) and returns the points it passes up to whatever blocks sight. Points are [x, y] or [x, y, z]; area defaults to the party's.",
+            "const ray = world.raycast([1, 1], [6, 1]); if (ray.blocked) say(`stopped after ${ray.points.length}`);",
+            [
+                new("from", PointType),
+                new("to", PointType),
+                new("area", OptionalText),
+            ],
+            ScriptField.RecordOf("ray", RayInfo, "The sight line."),
+            (context, args) => Raycast(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+
+        domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
+            Namespace,
+            "in_sight",
+            "Whether point b can be seen from point a through the spatial world: nothing that blocks sight lies between them. Points are [x, y] or [x, y, z]; area defaults to the party's.",
+            "if (world.in_sight([1, 1], [4, 1])) say(\"seen\");",
+            [
+                new("a", PointType),
+                new("b", PointType),
+                new("area", OptionalText),
+            ],
+            new ScriptField("seen", ExprType.Boolean, "True when b is in sight of a."),
+            (context, args) => InSight(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+
+        domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
+            Namespace,
+            "nearby",
+            "Lists board objects, area actors, tactical bodies, doors and place_mesh lights within radius of a point, sorted by (distance, kind, id). filter: kinds (any of object, actor, body, door, light), in_sight (only those in line of sight), area (default the party's).",
+            "for (const t of world.nearby([2, 2], 3, { kinds: [\"object\", \"actor\"], in_sight: true })) say(`${t.kind} ${t.id} at ${t.distance}`);",
+            [
+                new("pos", PointType),
+                new("radius", ScriptPrimitiveType.Number),
+                new("filter", new ScriptRecordType(
+                [
+                    new("kinds", new ScriptListType(new ScriptEnumType(["object", "actor", "body", "door", "light"]), Nullable: true)),
+                    new("in_sight", OptionalBoolean),
+                    new("area", OptionalText),
+                ], Nullable: true)),
+            ],
+            ScriptField.RecordOf("things", ThingInfo, "What is near, nearest first.", list: true),
+            (context, args) => Nearby(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+    }
+
+    private static ScriptArg Cell(CampaignContext campaign, IReadOnlyList<JsonElement> args)
+    {
+        Definition area = AreaOf(campaign, args[2], "world.cell");
+        int x = Whole(args[0], "world.cell's x");
+        int y = Whole(args[1], "world.cell's y");
+        CampaignRunner runner = campaign.Runner;
+        AreaMap map = runner.Grid.Map(area);
+        if (!map.Contains(x, y))
+        {
+            return ScriptArg.Null;
+        }
+
+        AreaGrid grid = new(runner, area);
+        CellTraits traits = grid.TraitsAt(new GridCell(x, y));
+        string? label = null;
+        bool passable = traits.Passable;
+        if (runner.Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))
+        {
+            passable = runner.Grid.IsTilemapCellPassable(area, tilemap, x, y, out TileGlyph? glyph) && passable;
+            label = glyph?.Name;
+        }
+
+        label ??= traits.Label;
+        BoardObject? obj = runner.Board.At(area, x, y);
+        ActiveActor? actor = runner.Actors.At(area, x, y).FirstOrDefault();
+        bool here = campaign.Campaign.Area == area;
+        double? light = here ? TacticsScriptQueries.ComputeLightAt(campaign, x + 0.5, y + 0.5) : null;
+        return ScriptArg.Record(
+            ("area", ScriptArg.Of(area.QualifiedId)),
+            ("x", ScriptArg.Of(x)),
+            ("y", ScriptArg.Of(y)),
+            ("passable", ScriptArg.Of(passable)),
+            ("blocks_sight", ScriptArg.Of(traits.BlocksSight)),
+            ("label", label is null ? ScriptArg.Null : ScriptArg.Of(label)),
+            ("edges", ScriptArg.Record(
+                ("north", Edge(runner, grid, map, x, y, Facing.North)),
+                ("east", Edge(runner, grid, map, x, y, Facing.East)),
+                ("south", Edge(runner, grid, map, x, y, Facing.South)),
+                ("west", Edge(runner, grid, map, x, y, Facing.West)))),
+            ("ground", ScriptArg.Of(Round(runner.World.Ground(GridWorld.Point(area, x, y))))),
+            ("light", light is double level ? ScriptArg.Of(Round(level)) : ScriptArg.Null),
+            ("party", ScriptArg.Of(here && campaign.Campaign.Party.Count > 0 && campaign.Campaign.X == x && campaign.Campaign.Y == y)),
+            ("object", obj is null ? ScriptArg.Null : ScriptArg.Of(obj.Id)),
+            ("object_blocks", ScriptArg.Of(obj?.Blocking == true)),
+            ("actor", actor is null ? ScriptArg.Null : ScriptArg.Of(actor.Id)));
+    }
+
+    private static ScriptArg Edge(CampaignRunner runner, AreaGrid grid, AreaMap map, int x, int y, Facing facing)
+    {
+        Edge edge = AreaMap.EffectiveEdge(runner.Grid.EdgeFor(map, x, y, facing), facing);
+        bool locked = edge == Campaigns.Edge.Door && grid.IsDoorLocked(x, y, facing);
+        return ScriptArg.Record(
+            ("kind", ScriptArg.Of(EdgeNames.Name(runner.Grid.EdgeFor(map, x, y, facing)))),
+            ("locked", ScriptArg.Of(locked)),
+            ("crossable", ScriptArg.Of(grid.CanCross(x, y, facing))));
+    }
+
+    private static ScriptArg Path(CampaignContext campaign, IReadOnlyList<JsonElement> args)
+    {
+        JsonElement opts = args[2];
+        Definition area = AreaOf(campaign, Field(opts, "area"), "world.path");
+        GridCell from = CellOf(args[0], "world.path's from");
+        GridCell to = CellOf(args[1], "world.path's to");
+        bool avoidOccupied = Field(opts, "avoid_occupied").ValueKind != JsonValueKind.False;
+        int budget = Field(opts, "max_cost") is { ValueKind: JsonValueKind.Number } maxCost
+            ? (int)Math.Floor(Math.Clamp(maxCost.GetDouble(), 0, int.MaxValue))
+            : int.MaxValue;
+
+        CampaignRunner runner = campaign.Runner;
+        AreaGrid grid = new(runner, area);
+        if (!grid.Contains(from) || !grid.Contains(to))
+        {
+            return ScriptArg.Null;
+        }
+
+        HashSet<GridCell> blocked = [];
+        if (runner.Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))
+        {
+            for (int y = 0; y < grid.Height; y++)
+            {
+                for (int x = 0; x < grid.Width; x++)
+                {
+                    if (!runner.Grid.IsTilemapCellPassable(area, tilemap, x, y, out _))
+                    {
+                        blocked.Add(new GridCell(x, y));
+                    }
+                }
+            }
+        }
+
+        if (avoidOccupied)
+        {
+            foreach ((int x, int y) in runner.Board.BlockingCells(area))
+            {
+                blocked.Add(new GridCell(x, y));
+            }
+
+            foreach (ActiveActor actor in runner.Actors.InArea(area).Where(actor => !actor.Passable))
+            {
+                blocked.Add(new GridCell(actor.X, actor.Y));
+            }
+
+            blocked.Remove(to);
+        }
+
+        blocked.Remove(from);
+        Dictionary<GridCell, (int Cost, IReadOnlyList<GridCell> Path)> reachable = GridSearch.ReachableWithin(grid, from, budget, blocked);
+        if (!reachable.TryGetValue(to, out (int Cost, IReadOnlyList<GridCell> Path) found))
+        {
+            return ScriptArg.Null;
+        }
+
+        return ScriptArg.Record(
+            ("cost", ScriptArg.Of(found.Cost)),
+            ("steps", ScriptArg.Records(found.Path.Select(cell => (IReadOnlyList<(string Name, ScriptArg Value)>)[("x", ScriptArg.Of(cell.X)), ("y", ScriptArg.Of(cell.Y))]))));
+    }
+
+    private static ScriptArg Raycast(CampaignContext campaign, IReadOnlyList<JsonElement> args)
+    {
+        Definition area = AreaOf(campaign, args[2], "world.raycast");
+        WorldPoint from = PointOf(area, args[0], "world.raycast's from");
+        WorldPoint to = PointOf(area, args[1], "world.raycast's to");
+        SightLine line = campaign.Runner.World.Trace(from, to);
+        return ScriptArg.Record(
+            ("blocked", ScriptArg.Of(line.Blocked)),
+            ("points", ScriptArg.Records(line.Points.Select(point => (IReadOnlyList<(string Name, ScriptArg Value)>)
+                [("x", ScriptArg.Of(Round(point.X))), ("y", ScriptArg.Of(Round(point.Y))), ("z", ScriptArg.Of(Round(point.Z)))]))));
+    }
+
+    private static ScriptArg InSight(CampaignContext campaign, IReadOnlyList<JsonElement> args)
+    {
+        Definition area = AreaOf(campaign, args[2], "world.in_sight");
+        WorldPoint a = PointOf(area, args[0], "world.in_sight's a");
+        WorldPoint b = PointOf(area, args[1], "world.in_sight's b");
+        return ScriptArg.Of(campaign.Runner.World.InSight(a, b));
+    }
+
+    private static ScriptArg Nearby(CampaignContext campaign, IReadOnlyList<JsonElement> args)
+    {
+        JsonElement filter = args[2];
+        Definition area = AreaOf(campaign, Field(filter, "area"), "world.nearby");
+        WorldPoint origin = PointOf(area, args[0], "world.nearby's pos");
+        double radius = args[1].GetDouble();
+        HashSet<string>? kinds = Field(filter, "kinds") is { ValueKind: JsonValueKind.Array } kindList
+            ? kindList.EnumerateArray().Select(kind => kind.GetString()!).ToHashSet(StringComparer.Ordinal)
+            : null;
+        bool sightOnly = Field(filter, "in_sight").ValueKind == JsonValueKind.True;
+        CampaignRunner runner = campaign.Runner;
+
+        List<(string Kind, string Id, string Name, double X, double Y)> candidates = [];
+        bool Wants(string kind) => kinds is null || kinds.Contains(kind);
+        if (Wants("object"))
+        {
+            candidates.AddRange(runner.Board.AllInArea(area).Select(obj => ("object", obj.Id, obj.Name, (double)obj.X, (double)obj.Y)));
+        }
+
+        if (Wants("actor"))
+        {
+            candidates.AddRange(runner.Actors.InArea(area).Select(actor => ("actor", actor.Id, actor.Name, (double)actor.X, (double)actor.Y)));
+        }
+
+        if (Wants("body") && campaign.Campaign.Area == area
+            && campaign.State.Find(TacticsDomain.Section) is TacticsState tactics
+            && TacticalWorld.OpenReadOnly(campaign, tactics.Now(campaign.Campaign.Clock)) is TacticalWorld bodies)
+        {
+            foreach (TacticalBody body in bodies.Bodies)
+            {
+                SpatialVec3 pos = bodies.WorldPosOf(body);
+                (double bx, double by) = bodies.IsContinuous ? (pos.X, pos.Y) : (body.X, body.Y);
+                candidates.Add(("body", body.Id, bodies.PlacementOf(body).Name, bx, by));
+            }
+        }
+
+        if (Wants("door") && area.Json.TryGetProperty("map", out _))
+        {
+            AreaMap map = runner.Grid.Map(area);
+            for (int y = 0; y < map.Height; y++)
+            {
+                for (int x = 0; x < map.Width; x++)
+                {
+                    foreach (Facing facing in new[] { Facing.North, Facing.East, Facing.South, Facing.West })
+                    {
+                        AreaEdge edge = new(x, y, facing);
+                        if (edge.Canonical != edge || runner.Grid.EdgeFor(map, x, y, facing) != Campaigns.Edge.Door)
+                        {
+                            continue;
+                        }
+
+                        candidates.Add(("door", edge.Key, "door", x, y));
+                    }
+                }
+            }
+        }
+
+        if (Wants("light") && PlaceMeshDomain.Find(campaign.State) is not null && CompiledPlaceMesh.HasPlaceMesh(area))
+        {
+            foreach (PlaceLightDef light in PlaceMeshDomain.MeshOf(runner, area).Lights)
+            {
+                candidates.Add(("light", light.Id, light.Id, light.PositionTales.X, light.PositionTales.Y));
+            }
+        }
+
+        List<(double Distance, string Kind, string Id, IReadOnlyList<(string Name, ScriptArg Value)> Record)> found = [];
+        foreach ((string kind, string id, string name, double x, double y) in candidates)
+        {
+            double distance = Math.Round(Math.Sqrt(((x - origin.X) * (x - origin.X)) + ((y - origin.Y) * (y - origin.Y))), 3);
+            if (distance > radius)
+            {
+                continue;
+            }
+
+            bool visible = runner.World.InSight(origin, SightPoint(origin, x, y));
+            if (sightOnly && !visible)
+            {
+                continue;
+            }
+
+            found.Add((distance, kind, id,
+            [
+                ("kind", ScriptArg.Of(kind)),
+                ("id", ScriptArg.Of(id)),
+                ("name", ScriptArg.Of(name)),
+                ("x", ScriptArg.Of(Round(x))),
+                ("y", ScriptArg.Of(Round(y))),
+                ("distance", ScriptArg.Of((decimal)distance)),
+                ("visible", ScriptArg.Of(visible)),
+            ]));
+        }
+
+        return ScriptArg.Records(found
+            .OrderBy(entry => entry.Distance)
+            .ThenBy(entry => entry.Kind, StringComparer.Ordinal)
+            .ThenBy(entry => entry.Id, StringComparer.Ordinal)
+            .Select(entry => entry.Record));
+    }
+
+    /// <summary>Asked from a whole cell, sight is between cells, so a light between cells counts from the cell it lies in; otherwise the point is taken as it is.</summary>
+    private static WorldPoint SightPoint(WorldPoint origin, double x, double y)
+    {
+        bool cells = origin.X == Math.Floor(origin.X) && origin.Y == Math.Floor(origin.Y);
+        return cells ? origin with { X = Math.Floor(x), Y = Math.Floor(y) } : origin with { X = x, Y = y };
+    }
+
+    private static Definition AreaOf(CampaignContext campaign, JsonElement area, string call)
+    {
+        if (area.ValueKind != JsonValueKind.String)
+        {
+            return campaign.Campaign.Area;
+        }
+
+        string id = area.GetString()!;
+        return campaign.Rules.Find(DefinitionTypes.Area, id, out _)
+            ?? throw new ScriptValueException($"{call}: no area \"{id}\" is loaded; name it as \"module:id\"");
+    }
+
+    private static JsonElement Field(JsonElement record, string name) =>
+        record.ValueKind == JsonValueKind.Object && record.TryGetProperty(name, out JsonElement value) ? value : ScriptSchema.NullElement;
+
+    private static int Whole(JsonElement number, string what)
+    {
+        double value = number.GetDouble();
+        if (value != Math.Floor(value) || value < int.MinValue || value > int.MaxValue)
+        {
+            throw new ScriptValueException($"{what} must be a whole cell number, but the script gave {value}");
+        }
+
+        return (int)value;
+    }
+
+    private static GridCell CellOf(JsonElement point, string what)
+    {
+        if (point.GetArrayLength() != 2)
+        {
+            throw new ScriptValueException($"{what} must be a cell [x, y], but the script gave {point.GetArrayLength()} numbers");
+        }
+
+        return new GridCell(Whole(point[0], what), Whole(point[1], what));
+    }
+
+    private static WorldPoint PointOf(Definition area, JsonElement point, string what)
+    {
+        int count = point.GetArrayLength();
+        if (count is < 2 or > 3)
+        {
+            throw new ScriptValueException($"{what} must be a point [x, y] or [x, y, z], but the script gave {count} numbers");
+        }
+
+        return new WorldPoint(area.QualifiedId, point[0].GetDouble(), point[1].GetDouble(), count == 3 ? point[2].GetDouble() : 0);
+    }
+
+    private static decimal Round(double value) => (decimal)Math.Round(value, 4);
+}

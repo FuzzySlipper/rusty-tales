@@ -77,7 +77,7 @@ interface Definitions {
     "material": DefinitionBase<"material", string> & { readonly name?: string; readonly tag: string; readonly overrides?: readonly (string)[]; readonly modifiers?: readonly (unknown)[]; readonly catches: readonly ({ readonly on: Ids["stimulus"]; readonly at_least: number; readonly becomes?: Ids["condition"]; readonly duration_ms?: number; readonly duration_seconds?: number; readonly duration_minutes?: number; readonly values?: Readonly<Record<string, number>>; readonly accumulate?: Ids["condition"]; readonly value?: string; readonly by?: number; readonly at?: number; readonly becomes_condition?: Ids["condition"]; readonly transform_to?: string; readonly text?: string; readonly when?: string; })[]; };
     "mesh_kit": DefinitionBase<"mesh_kit", string> & { readonly name: string; readonly cell_size?: number; readonly eye_height?: number; readonly edge_placement?: "shared" | "per_cell"; readonly default_material?: string; readonly materials?: Readonly<Record<string, { readonly texture?: string; readonly normal?: string; readonly normal_scale?: number; readonly color?: string; readonly roughness?: number; readonly metalness?: number; readonly glow?: string; readonly alpha_mode?: "opaque" | "mask" | "blend"; readonly alpha_cutoff?: number; readonly double_sided?: boolean; readonly foliage_lighting?: boolean; readonly ambient_lift?: number; readonly wind_bend?: number; readonly wind_flutter?: number; }>>; readonly pieces: Readonly<Record<string, { readonly mesh: string; readonly variants?: readonly (string)[]; readonly material?: string; readonly offset?: readonly (number)[]; readonly yaw?: number; readonly scale?: number; readonly light?: { readonly offset: readonly (number)[]; readonly color?: string; readonly intensity?: number; readonly range?: number; readonly when?: string; readonly mode?: "steady" | "flicker" | "pulse" | "strobe"; readonly speed?: number; readonly min_intensity?: number; }; readonly lights?: readonly ({ readonly offset: readonly (number)[]; readonly color?: string; readonly intensity?: number; readonly range?: number; readonly when?: string; readonly mode?: "steady" | "flicker" | "pulse" | "strobe"; readonly speed?: number; readonly min_intensity?: number; })[]; }>>; readonly roles?: Readonly<Record<string, string>>; readonly tiles?: Readonly<Record<string, { readonly piece?: string; readonly variants?: readonly (string)[]; readonly ceiling?: string; readonly overlay?: string; readonly yaw?: number; readonly random_yaw?: boolean; readonly elevation?: number; readonly autotile?: { readonly mode: "4bit_rotated" | "4bit"; readonly isolated?: string; readonly end?: string; readonly straight?: string; readonly corner?: string; readonly tee?: string; readonly cross?: string; readonly masks?: Readonly<Record<string, { readonly piece: string; readonly yaw?: number; }>>; readonly connects_to?: readonly (string)[]; readonly out_of_bounds?: "same" | "empty"; }; }>>; };
     "monster": DefinitionBase<"monster", Ids["monster"]> & { readonly name: string; readonly unknown_name?: string; readonly class?: string; readonly level?: number; readonly tracks?: Readonly<Record<string, string>>; readonly stats?: Readonly<Record<string, string>>; readonly location_defense?: Readonly<Record<string, string>>; readonly tags?: readonly (string)[]; readonly modifiers?: readonly (unknown)[]; readonly actions: readonly (unknown)[]; readonly behavior?: Ids["combat-behavior"]; readonly spells?: readonly ({ readonly spell: Ids["spell"]; readonly per_day?: number; })[]; readonly reactions?: readonly (string)[]; readonly partner?: { readonly monster: Ids["monster"]; readonly count: string; readonly chance: number; readonly row?: number; }; readonly loot_table?: string; readonly xp: number; };
-    "npc": DefinitionBase<"npc", string> & { readonly character: { readonly name: string; readonly race?: string; readonly creation: string; readonly lifepath?: string; readonly age?: number; readonly career_terms?: readonly ({ readonly career: string; readonly number: number; readonly age_before: number; readonly age_after: number; readonly rank_before: number; readonly rank_after: number; readonly qualification?: { readonly kind: string; readonly roll: number; readonly modifier: number; readonly total: number; readonly target: number; readonly success: boolean; }; readonly survival?: { readonly kind: string; readonly roll: number; readonly modifier: number; readonly total: number; readonly target: number; readonly success: boolean; }; readonly commission?: { readonly kind: string; readonly roll: number; readonly modifier: number; readonly total: number; readonly target: number; readonly success: boolean; }; readonly advancement?: { readonly kind: string; readonly roll: number; readonly modifier: number; readonly total: number; readonly target: number; readonly success: boolean; }; readonly aging?: { readonly kind: string; readonly roll: number; readonly modifier: number; readonly total: number; readonly target: number; readonly success: boolean; }; readonly ended: boolean; readonly benefits_lost: boolean; readonly choices: readonly (string)[]; readonly results: readonly (string)[]; })[]; readonly levels: readonly ({ readonly class?: string; readonly gain: number; readonly features?: readonly (string)[]; readonly boosts?: readonly (string)[]; })[]; readonly class_experience?: Readonly<Record<string, number>>; readonly left_classes?: readonly (string)[]; readonly experience: number; readonly attributes: Readonly<Record<string, number>>; readonly stat_bonuses?: Readonly<Record<string, number>>; readonly skill_allocations?: Readonly<Record<string, { readonly profession: number; readonly personal: number; }>>; readonly skill_point_options?: { readonly profession: number; readonly personal: number; readonly skills: readonly ({ readonly id: string; readonly base: number; readonly current: number; readonly profession: boolean; })[]; }; readonly skill_points_committed?: boolean; readonly skill_marks?: Readonly<Record<string, number>>; readonly skill_points?: number; readonly ranked_skills?: Readonly<Record<string, { readonly level: number; readonly tier: number; }>>; readonly promotions?: readonly (string)[]; readonly milestone_features?: readonly (string)[]; readonly tracks: Readonly<Record<string, { readonly current: number; readonly max?: number; }>>; readonly balances: Readonly<Record<string, number>>; readonly equipment: readonly (Ids["item"] | { item: Ids["item"]; count?: number; identified?: boolean; cursed?: boolean; charges?: number; state?: Record<string, number | boolean | string> })[]; readonly pack?: readonly (Ids["item"] | { item: Ids["item"]; count?: number; identified?: boolean; cursed?: boolean; charges?: number; state?: Record<string, number | boolean | string> } | null)[]; readonly spells?: readonly (Ids["spell"])[]; readonly memorised?: readonly (Ids["spell"])[]; readonly prepared?: readonly (Ids["spell"])[]; readonly conditions: readonly (Ids["condition"])[]; readonly condition_expiry_days?: Readonly<Record<string, number>>; readonly condition_expiry_steps?: Readonly<Record<string, number>>; readonly condition_rounds?: Readonly<Record<string, number>>; readonly condition_values?: Readonly<Record<string, Readonly<Record<string, number>>>>; readonly condition_expiry_ms?: Readonly<Record<string, number>>; readonly casts_left?: Readonly<Record<string, number>>; readonly portrait?: string; readonly look?: { readonly sprite?: string; readonly choices?: Readonly<Record<string, string>>; }; readonly perception?: { readonly scope: string; readonly mode: string; }; readonly uses_former_classes?: boolean; readonly forfeits_experience?: boolean; readonly combat_control?: "automatic" | "manual"; }; readonly behavior?: Ids["combat-behavior"]; readonly control?: "manual" | "automatic"; };
+    "npc": DefinitionBase<"npc", string> & { readonly character: { readonly name: string; readonly race?: string; readonly creation: string; readonly lifepath?: string; readonly age?: number; readonly career_terms?: readonly ({ readonly career: string; readonly number: number; readonly age_before: number; readonly age_after: number; readonly rank_before: number; readonly rank_after: number; readonly qualification?: { readonly kind: string; readonly roll: number; readonly modifier: number; readonly total: number; readonly target: number; readonly success: boolean; }; readonly survival?: { readonly kind: string; readonly roll: number; readonly modifier: number; readonly total: number; readonly target: number; readonly success: boolean; }; readonly commission?: { readonly kind: string; readonly roll: number; readonly modifier: number; readonly total: number; readonly target: number; readonly success: boolean; }; readonly advancement?: { readonly kind: string; readonly roll: number; readonly modifier: number; readonly total: number; readonly target: number; readonly success: boolean; }; readonly aging?: { readonly kind: string; readonly roll: number; readonly modifier: number; readonly total: number; readonly target: number; readonly success: boolean; }; readonly ended: boolean; readonly benefits_lost: boolean; readonly choices: readonly (string)[]; readonly results: readonly (string)[]; })[]; readonly levels: readonly ({ readonly class?: string; readonly gain: number; readonly features?: readonly (string)[]; readonly boosts?: readonly (string)[]; })[]; readonly class_experience?: Readonly<Record<string, number>>; readonly left_classes?: readonly (string)[]; readonly experience: number; readonly attributes: Readonly<Record<string, number>>; readonly stat_bonuses?: Readonly<Record<string, number>>; readonly keyed_modifiers?: readonly ({ readonly source: string; readonly scope: "stat" | "check"; readonly target: string; readonly value: number; })[]; readonly skill_allocations?: Readonly<Record<string, { readonly profession: number; readonly personal: number; }>>; readonly skill_point_options?: { readonly profession: number; readonly personal: number; readonly skills: readonly ({ readonly id: string; readonly base: number; readonly current: number; readonly profession: boolean; })[]; }; readonly skill_points_committed?: boolean; readonly skill_marks?: Readonly<Record<string, number>>; readonly skill_points?: number; readonly ranked_skills?: Readonly<Record<string, { readonly level: number; readonly tier: number; }>>; readonly promotions?: readonly (string)[]; readonly milestone_features?: readonly (string)[]; readonly tracks: Readonly<Record<string, { readonly current: number; readonly max?: number; }>>; readonly balances: Readonly<Record<string, number>>; readonly equipment: readonly (Ids["item"] | { item: Ids["item"]; count?: number; identified?: boolean; cursed?: boolean; charges?: number; state?: Record<string, number | boolean | string> })[]; readonly pack?: readonly (Ids["item"] | { item: Ids["item"]; count?: number; identified?: boolean; cursed?: boolean; charges?: number; state?: Record<string, number | boolean | string> } | null)[]; readonly spells?: readonly (Ids["spell"])[]; readonly memorised?: readonly (Ids["spell"])[]; readonly prepared?: readonly (Ids["spell"])[]; readonly conditions: readonly (Ids["condition"])[]; readonly condition_expiry_days?: Readonly<Record<string, number>>; readonly condition_expiry_steps?: Readonly<Record<string, number>>; readonly condition_rounds?: Readonly<Record<string, number>>; readonly condition_values?: Readonly<Record<string, Readonly<Record<string, number>>>>; readonly condition_expiry_ms?: Readonly<Record<string, number>>; readonly casts_left?: Readonly<Record<string, number>>; readonly portrait?: string; readonly look?: { readonly sprite?: string; readonly choices?: Readonly<Record<string, string>>; }; readonly perception?: { readonly scope: string; readonly mode: string; }; readonly uses_former_classes?: boolean; readonly forfeits_experience?: boolean; readonly combat_control?: "automatic" | "manual"; }; readonly behavior?: Ids["combat-behavior"]; readonly control?: "manual" | "automatic"; };
     "operations": DefinitionBase<"operations", Ids["operations"]> & { readonly operations: readonly (unknown)[]; };
     "panel": DefinitionBase<"panel", string> & { readonly title: string; readonly source: string; readonly when?: string; readonly key?: string; readonly placement?: "overlay" | "hud" | "fullscreen"; readonly pause?: boolean; readonly dock?: "controls" | "beside_log" | "bottom_hotbar" | "center_hud"; readonly body: readonly (Readonly<Record<string, unknown>>)[]; };
     "parahuman_bundle": DefinitionBase<"parahuman_bundle", string> & { readonly base: string; readonly overlay?: string; readonly overlays?: readonly (string)[]; readonly clips: string; readonly lod?: "low" | "medium"; readonly skin_texture_size?: number; readonly nearest?: boolean; readonly hips_joint?: string; readonly clip_producer?: string; readonly clip_license?: string; readonly default_clips?: Readonly<Record<string, { readonly clip: string; readonly loop?: boolean; }>>; readonly default_sockets?: Readonly<Record<string, { readonly joint: string; readonly offset?: readonly (number)[]; readonly rotation?: readonly (number)[]; readonly scale?: number; }>>; };
@@ -183,6 +183,92 @@ interface Point3D {
     readonly y: number;
     /** World Z coordinate (elevation). */
     readonly z: number;
+}
+
+/** One grid cell of an area as it is now. */
+interface WorldCell {
+    /** The area's qualified ID. */
+    readonly area: string;
+    /** Cell X (east). */
+    readonly x: number;
+    /** Cell Y (south). */
+    readonly y: number;
+    /** True when the cell's ground can be stood on (a tilemap tile may refuse); occupants are reported apart. */
+    readonly passable: boolean;
+    /** True when the cell blocks line of sight through it. */
+    readonly blocks_sight: boolean;
+    /** The cell's tile or terrain label, or null. */
+    readonly label: string | null;
+    /** The cell's four sides. */
+    readonly edges: WorldEdges;
+    /** Ground height under the cell's centre in the spatial world's units (0 on flat ground). */
+    readonly ground: number;
+    /** Illumination in [0, 1] at the cell's centre, or null for a cell outside the party's area. */
+    readonly light: number | null;
+    /** True when the party stands on the cell. */
+    readonly party: boolean;
+    /** The board object on the cell (the blocking one first), or null. */
+    readonly object: string | null;
+    /** True when a blocking board object covers the cell. */
+    readonly object_blocks: boolean;
+    /** The area actor standing on the cell, or null. */
+    readonly actor: string | null;
+}
+
+/** The four sides of a grid cell. */
+interface WorldEdges {
+    /** The north side. */
+    readonly north: WorldEdge;
+    /** The east side. */
+    readonly east: WorldEdge;
+    /** The south side. */
+    readonly south: WorldEdge;
+    /** The west side. */
+    readonly west: WorldEdge;
+}
+
+/** One side of a grid cell. */
+interface WorldEdge {
+    /** The edge as the map has it now: open, wall, door, secret, illusory or one_way_<facing> (found secrets and opened doors applied). */
+    readonly kind: string;
+    /** True for a door that is locked and not yet opened. */
+    readonly locked: boolean;
+    /** True when an actor or body may cross it now: open, or a door that is open or unlocked. */
+    readonly crossable: boolean;
+}
+
+/** The cheapest path between two cells. */
+interface WorldPath {
+    /** Total movement cost (one per ordinary step). */
+    readonly cost: number;
+    /** The cells stepped into, in order: not the start, the goal last. */
+    readonly steps: readonly (BoardPoint)[];
+}
+
+/** What a straight line from one point toward another passes. */
+interface WorldRay {
+    /** True when something that blocks sight stopped the line before the end. */
+    readonly blocked: boolean;
+    /** The points the line passes in order (a grid's cells, not the start; the end when reached). */
+    readonly points: readonly (Point3D)[];
+}
+
+/** Something near a point. */
+interface WorldThing {
+    /** object, actor, body, door or light. */
+    readonly kind: string;
+    /** Its ID: a board object, actor or tactical body ID, a door's edge key ("x,y,facing"), or a place_mesh light ID. */
+    readonly id: string;
+    /** Display name. */
+    readonly name: string;
+    /** X (a cell on a grid, world units for a continuous body or a light). */
+    readonly x: number;
+    /** Y. */
+    readonly y: number;
+    /** Straight-line distance from the asked point, rounded to 3 places. */
+    readonly distance: number;
+    /** True when it is in line of sight from the asked point. */
+    readonly visible: boolean;
 }
 
 /** An active systemic condition on a creature, object, item, actor, or tile. */
@@ -655,6 +741,8 @@ type InlineOp = { op: "damage"; amount: string; damage_type?: string; track?: ne
     | { op: "slide_object"; id: string; direction: "north" | "east" | "south" | "west" | "facing" | "back" | "left" | "right"; max_distance?: number; area?: string; }
     | { op: "attach_object"; id: string; dx?: number; dy?: number; }
     | { op: "detach_object"; id?: string; }
+    | { op: "set_modifier"; source: string; scope: "stat" | "check" | "price" | "xp" | "loot"; target?: string; member?: string; on?: string; mode?: "multiply" | "add"; value: number; }
+    | { op: "clear_modifier"; source: string; scope?: "stat" | "check" | "price" | "xp" | "loot"; }
     | { op: "set_object_visibility"; action: "remove" | "hide" | "reveal"; }
     | { op: "transfer_item"; from?: string; to?: string; item?: Ids["item"]; count?: string; policy?: "default" | "allow" | "refuse" | "ignore_owner"; set_owner?: string; check?: never; }
     | { op: "copy_item"; count?: string; }
@@ -737,7 +825,9 @@ type InlineEvent = { kind: "text"; text: string; next?: Ids["event"]; picture?: 
 
 /** Registered deterministic command verbs callable via op({ op: "command", line }): act, act_slot, add, answer, around, ask, automap, back, behaviors, board, bodies, buy, bye, camera, cancel, cast, choose, click, contents, craft, deposit, deposit-coin, disarm, discard, dismount, divvy, dodge, door, drop, east, end-move, equip, examine, eye, fly, focus, force, formation, former, forward, get, give, goto, grab, hotbar, identify, improve, inspect, interact, interrupt, jump, lead, leap, left, level, light, look, loot, map, members, memorise, milestone, mix, move, movement, north, open, pacing, pass, pick, pickup, pitch, place, pool, pose, press, promote, pull, quickspell, read, ready, recipes, reclass, recover, release, remove, reorder, repair, right, search, sell, serve, sight, skill, skills, south, spells, squad, steal, step, stow, strafe, swap, switch, take, talk, targets, teach, tell, throw, topics, train, turn, ui-drop, uncurse, unequip, unpack, use, verbose, verbs, view, wait-turn, west, withdraw, withdraw-coin. */
 /** The operations a script asks for with op({ op: name, ... }); they apply after the handler returns. */
-type Operation = { op: "advance_time"; minutes?: number; hours?: number; days?: number; reason?: string; }
+type Operation = { op: "set_modifier"; source: string; scope: "stat" | "check" | "price" | "xp" | "loot"; target?: string; member?: string; on?: string; mode?: "multiply" | "add"; value: number; }
+    | { op: "clear_modifier"; source: string; scope?: "stat" | "check" | "price" | "xp" | "loot"; }
+    | { op: "advance_time"; minutes?: number; hours?: number; days?: number; reason?: string; }
     | { op: "record_history"; text: string; category?: string; title?: string; }
     | { op: "advance_turn"; action?: string; cost?: number; }
     | { op: "deliver_stimulus"; stimulus: Ids["stimulus"]; amount: number; target: string; }
@@ -966,3 +1056,16 @@ declare function area_objects(filter?: string): readonly (AreaObjectInfo)[];
 declare function doors(area?: string): readonly (DoorInfo)[];
 /** Returns authored and runtime-spawned point lights in the current (or named) area with position, color, intensity, range, animation mode, and on/off state. */
 declare function lights(area?: string): readonly (AreaLightInfo)[];
+/** Read-only world queries: they read live state and change nothing, so they are safe in read-only hooks and decide phases. */
+declare namespace world {
+    /** Returns one grid cell as it is now (passability, sight, tile label, the four edges with locks, ground height, light, and who stands on it), or null outside the area's map. area defaults to the party's area. Example: `const c = world.cell(3, 4); if (c && c.edges.north.crossable) say("the way north is open");` */
+    function cell(x: number, y: number, area?: string | null): WorldCell | null;
+    /** Returns the cheapest deterministic path from one cell to another over the area's edges, doors actors may cross and tile passability, or null when there is none. opts: area (default the party's), avoid_occupied (default true: cells with a blocking object or an actor, except the goal, are avoided), max_cost. Example: `const p = world.path([1, 1], [5, 3], { avoid_occupied: false }); if (p) say(`${p.steps.length} steps`);` */
+    function path(from: readonly number[], to: readonly number[], opts?: { readonly area?: string | null; readonly avoid_occupied?: boolean | null; readonly max_cost?: number | null; } | null): WorldPath | null;
+    /** Traces a straight line from one point toward another through the spatial world (grid cells, or a continuous world's own units) and returns the points it passes up to whatever blocks sight. Points are [x, y] or [x, y, z]; area defaults to the party's. Example: `const ray = world.raycast([1, 1], [6, 1]); if (ray.blocked) say(`stopped after ${ray.points.length}`);` */
+    function raycast(from: readonly number[], to: readonly number[], area?: string | null): WorldRay;
+    /** Whether point b can be seen from point a through the spatial world: nothing that blocks sight lies between them. Points are [x, y] or [x, y, z]; area defaults to the party's. Example: `if (world.in_sight([1, 1], [4, 1])) say("seen");` */
+    function in_sight(a: readonly number[], b: readonly number[], area?: string | null): boolean;
+    /** Lists board objects, area actors, tactical bodies, doors and place_mesh lights within radius of a point, sorted by (distance, kind, id). filter: kinds (any of object, actor, body, door, light), in_sight (only those in line of sight), area (default the party's). Example: `for (const t of world.nearby([2, 2], 3, { kinds: ["object", "actor"], in_sight: true })) say(`${t.kind} ${t.id} at ${t.distance}`);` */
+    function nearby(pos: readonly number[], radius: number, filter?: { readonly kinds?: readonly ("object" | "actor" | "body" | "door" | "light")[] | null; readonly in_sight?: boolean | null; readonly area?: string | null; } | null): readonly (WorldThing)[];
+}

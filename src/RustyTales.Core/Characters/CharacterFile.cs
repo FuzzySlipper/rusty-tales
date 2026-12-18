@@ -73,6 +73,13 @@ public static class CharacterFile
         new("experience", new RustyTales.Kernel.Definitions.NumberKind(), true, "Total experience."),
         new("attributes", new RustyTales.Kernel.Definitions.MapKind(new Definitions.StatKind(true), new RustyTales.Kernel.Definitions.NumberKind()), true, "Final attribute scores, including racial adjustments and boosts."),
         new("stat_bonuses", new RustyTales.Kernel.Definitions.MapKind(new Definitions.StatKind(false), new RustyTales.Kernel.Definitions.NumberKind()), false, "Persistent bonuses from staged creation, milestones or improvement checks."),
+        new("keyed_modifiers", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ObjectKind(
+        [
+            new("source", new RustyTales.Kernel.Definitions.TextKind(), true, "The source tag that set it (clear_modifier removes by it)."),
+            new("scope", new RustyTales.Kernel.Definitions.EnumKind(["stat", "check"]), true, "What it modifies."),
+            new("target", new RustyTales.Kernel.Definitions.TextKind(), true, "The stat ID or the check's qualified ID."),
+            new("value", new RustyTales.Kernel.Definitions.NumberKind(), true, "Added to the stat or to the check's modifiers."),
+        ])), false, "Runtime stat and check modifiers a set_modifier operation put on the character, keyed by source tag."),
         new("skill_allocations", new RustyTales.Kernel.Definitions.MapKind(new Definitions.StatKind(false), new RustyTales.Kernel.Definitions.ObjectKind(
         [
             new("profession", new RustyTales.Kernel.Definitions.NumberKind(), true, "Profession points spent on the skill."),
@@ -269,6 +276,22 @@ public static class CharacterFile
                 }
 
                 writer.WriteEndObject();
+            }
+
+            if (character.KeyedModifiers.Count > 0)
+            {
+                writer.WriteStartArray("keyed_modifiers");
+                foreach (KeyedModifier keyed in character.KeyedModifiers)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("source", keyed.Source);
+                    writer.WriteString("scope", keyed.Scope);
+                    writer.WriteString("target", keyed.Target);
+                    writer.WriteNumber("value", keyed.Value);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
             }
 
             if (character.SkillAllocations.Count > 0)
@@ -830,6 +853,7 @@ public static class CharacterFile
             }
             ReadAttributes(root, character);
             ReadStatBonuses(root, character);
+            ReadKeyedModifiers(root, character);
             ReadSkillAllocations(root, character);
             ReadSkillPointOptions(root, character);
             ReadSkillMarks(root, character);
@@ -1456,6 +1480,43 @@ public static class CharacterFile
                 }
 
                 character.StatBonuses[entry.Name] = bonus;
+            }
+        }
+
+        private void ReadKeyedModifiers(JsonElement root, Character character)
+        {
+            if (!root.TryGetProperty("keyed_modifiers", out JsonElement list))
+            {
+                return;
+            }
+
+            if (list.ValueKind != JsonValueKind.Array)
+            {
+                Error("$.keyed_modifiers", "\"keyed_modifiers\" must be a list of { source, scope, target, value }.");
+                return;
+            }
+
+            int index = 0;
+            foreach (JsonElement entry in list.EnumerateArray())
+            {
+                string at = $"$.keyed_modifiers[{index++}]";
+                string? source = entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty("source", out JsonElement sourceEl) && sourceEl.ValueKind == JsonValueKind.String ? sourceEl.GetString() : null;
+                string? scope = entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty("scope", out JsonElement scopeEl) && scopeEl.ValueKind == JsonValueKind.String ? scopeEl.GetString() : null;
+                string? target = entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty("target", out JsonElement targetEl) && targetEl.ValueKind == JsonValueKind.String ? targetEl.GetString() : null;
+                if (string.IsNullOrWhiteSpace(source) || scope is not (KeyedModifier.StatScope or KeyedModifier.CheckScope) || string.IsNullOrWhiteSpace(target)
+                    || !entry.TryGetProperty("value", out JsonElement valueEl) || valueEl.ValueKind != JsonValueKind.Number || !valueEl.TryGetDecimal(out decimal value))
+                {
+                    Error(at, "A keyed modifier needs a source text, a scope of \"stat\" or \"check\", a target and a number value.");
+                    continue;
+                }
+
+                if (scope == KeyedModifier.StatScope ? !_rules.Stats.ContainsKey(target) : _rules.Find(DefinitionTypes.Check, target, out _) is null)
+                {
+                    Gone(at, $"'{target}' is not a {scope} of this module set; the modifier from '{source}' is left out.");
+                    continue;
+                }
+
+                character.KeyedModifiers.Add(new KeyedModifier(source, scope, target, value));
             }
         }
 

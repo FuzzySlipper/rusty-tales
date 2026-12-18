@@ -246,6 +246,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         }
 
         RpgScriptReads.Register(domain);
+        WorldScriptQueries.Register(domain);
     }
 
     private static string Text(JsonElement json, string field) =>

@@ -1107,6 +1107,20 @@ public sealed class SceneOperations(CampaignRunner runner)
 
                     break;
                 }
+                case "set_modifier":
+                {
+                    if (Domains.ModifiersDomain.Set(runner.Context(dice, facts), operation) is string modifierRefusal)
+                    {
+                        facts.Add(new RefusedFact(modifierRefusal));
+                    }
+
+                    break;
+                }
+                case "clear_modifier":
+                {
+                    Domains.ModifiersDomain.Clear(runner.Context(dice, facts), operation);
+                    break;
+                }
                 case "destroy_object":
                 {
                     Definition targetArea = ResolveAreaTarget(operation, State.Area);

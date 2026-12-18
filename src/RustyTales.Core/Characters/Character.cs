@@ -163,6 +163,9 @@ public sealed class Character
     /// <summary>Persistent bonuses added by staged creation, milestones or improvement checks.</summary>
     public Dictionary<string, decimal> StatBonuses { get; } = [];
 
+    /// <summary>Runtime stat and check modifiers <c>set_modifier</c> put on this character, keyed by source tag; saved with the character.</summary>
+    public List<KeyedModifier> KeyedModifiers { get; } = [];
+
     /// <summary>Spendable ranked-skill point pool granted on level-up (or creation/events).</summary>
     public int SkillPoints { get; set; }
 
@@ -279,6 +282,8 @@ public sealed class Character
             copy.StatBonuses.Add(entry.Key, entry.Value);
         }
 
+        copy.KeyedModifiers.AddRange(KeyedModifiers);
+
         foreach (var entry in SkillAllocations)
         {
             copy.SkillAllocations.Add(entry.Key, entry.Value);
@@ -349,6 +354,8 @@ public sealed class Character
         {
             creature.AdvancementBonuses[id] = bonus;
         }
+
+        creature.KeyedModifiers.AddRange(KeyedModifiers);
 
         creature.Features.AddRange(Features);
         foreach ((string id, RankedSkill ranked) in RankedSkills)

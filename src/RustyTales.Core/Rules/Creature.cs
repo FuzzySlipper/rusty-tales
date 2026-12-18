@@ -120,6 +120,9 @@ public sealed class Creature
     /// <summary>Persistent character advancement bonuses added after authored modifiers.</summary>
     public Dictionary<string, decimal> AdvancementBonuses { get; } = [];
 
+    /// <summary>Runtime stat and check modifiers <c>set_modifier</c> put on the character, keyed by source tag.</summary>
+    public List<KeyedModifier> KeyedModifiers { get; } = [];
+
     public ConditionSet ActiveConditions => Durable.ActiveConditions;
 
     public IReadOnlyList<Definition> Conditions => Durable.Conditions;

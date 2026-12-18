@@ -242,6 +242,12 @@ Records (fields above that are records, or lists of them):
   FormationStep { at: BoardPoint, world: BoardPoint, label: string, member: string, strikeable: boolean, on_line: boolean, roles: string[] }: One position a blow's cast reaches in a formation board, in the order the cast reaches them.
   TacticalFoe { body: string, name: string, faction: string, x: number, y: number, distance: number }: A body of another faction that a body with a behavior sees: in its sight, in view and not hidden.
   Point3D { x: number, y: number, z: number }: Continuous 3D world position [x, y, z] in Tales coordinates (X east, Y south, Z up).
+  WorldCell { area: string, x: number, y: number, passable: boolean, blocks_sight: boolean, label: string | null, edges: WorldEdges, ground: number, light: number | null, party: boolean, object: string | null, object_blocks: boolean, actor: string | null }: One grid cell of an area as it is now.
+  WorldEdges { north: WorldEdge, east: WorldEdge, south: WorldEdge, west: WorldEdge }: The four sides of a grid cell.
+  WorldEdge { kind: string, locked: boolean, crossable: boolean }: One side of a grid cell.
+  WorldPath { cost: number, steps: BoardPoint[] }: The cheapest path between two cells.
+  WorldRay { blocked: boolean, points: Point3D[] }: What a straight line from one point toward another passes.
+  WorldThing { kind: string, id: string, name: string, x: number, y: number, distance: number, visible: boolean }: Something near a point.
   SystemicConditionInfo { id: string, slot: string | null, expiry_kind: string, expiry_ms: number }: An active systemic condition on a creature, object, item, actor, or tile.
   SystemicVerbInfo { rule: string, verb: string, label: string }: An authored interaction verb rule currently applicable to a target entity.
   FormationInfo { id: string, reforming: boolean, positions: FormationSlot[] }: The party's committed formation board and whether a re-form is currently in progress.
@@ -260,6 +266,8 @@ Records (fields above that are records, or lists of them):
   DoorInfo { id: string, x: number, y: number, facing: string, edge_key: string, open: boolean, locked: boolean, key: string | null, surface: string | null, jamb_surface: string | null }: One authored map door in an area, with its canonical edge key, open/locked state, key item, and effective voxel leaf/jamb surfaces.
   AreaLightInfo { id: string, x: number, y: number, z: number, color: string, intensity: number, range: number, mode: string, speed: number, min_intensity: number, on: boolean, dynamic: boolean }: One authored or runtime-spawned point light in an area, with position, color, intensity, range, animation mode, and enabled state.
 Operations:
+  { "op": "set_modifier", "source": "banker_guild", "scope": "loot", "value": 1.5 }: Sets a runtime modifier keyed by its source tag, saved with the game: scope "stat" adds value to a party member's stat (target: the stat ID) and "check" to a check's modifiers (target: the check ID), for one member or the whole party; "price", "xp" and "loot" scale shop prices, experience awards and currency awards campaign-wide, after their formula hooks (shop.price_multiplier, progression.xp_multiplier, loot.currency_multiplier). Setting the same source, scope, target/on (and member) again replaces the value.
+  { "op": "clear_modifier", "source": "banker_guild" }: Removes every runtime modifier a source tag set (optionally only one scope), from the campaign and from every party member.
   { "op": "advance_time", "hours": 8, "reason": "rest" }: Jumps the unified game clock forward by minutes, hours, and/or days, notifying all clock-observing domains, timers, buff expiries, and periodic boundaries without running per-step loops.
   { "op": "record_history", "category": "milestone", "title": "Dragon Slain", "text": "The party defeated the red wyrm of Emerald Isle." }: Appends a dated entry stamped with the current calendar date/time to the campaign's persistent history log.
   { "op": "advance_turn", "action": "board_resolve", "cost": 1 }: Explicitly advances the persisted exploration action-turn counter by cost (default 1), runs per-turn condition/item upkeep and per_action area actors, and raises turn.after once (guarded against re-entrancy inside turn.after).
@@ -327,6 +335,17 @@ Queries:
   area_objects(filter: string) => AreaObjectInfo[]: Returns active static and runtime-spawned objects in the current area (position, blocking, tags, persisted state, distance, adjacent). Pass optional filter matching object id, kind, or tag.
   doors(area: string) => DoorInfo[]: Returns authored map doors in the current (or named) area with their open/locked state, key item, and effective voxel leaf/jamb surfaces.
   lights(area: string) => AreaLightInfo[]: Returns authored and runtime-spawned point lights in the current (or named) area with position, color, intensity, range, animation mode, and on/off state.
+world.* queries (read-only; safe in read-only hooks and decide phases):
+  world.cell(x: number, y: number, area?: string | null) => WorldCell | null: Returns one grid cell as it is now (passability, sight, tile label, the four edges with locks, ground height, light, and who stands on it), or null outside the area's map. area defaults to the party's area.
+    example: const c = world.cell(3, 4); if (c && c.edges.north.crossable) say("the way north is open");
+  world.path(from: readonly number[], to: readonly number[], opts?: { readonly area?: string | null; readonly avoid_occupied?: boolean | null; readonly max_cost?: number | null; } | null) => WorldPath | null: Returns the cheapest deterministic path from one cell to another over the area's edges, doors actors may cross and tile passability, or null when there is none. opts: area (default the party's), avoid_occupied (default true: cells with a blocking object or an actor, except the goal, are avoided), max_cost.
+    example: const p = world.path([1, 1], [5, 3], { avoid_occupied: false }); if (p) say(`${p.steps.length} steps`);
+  world.raycast(from: readonly number[], to: readonly number[], area?: string | null) => WorldRay: Traces a straight line from one point toward another through the spatial world (grid cells, or a continuous world's own units) and returns the points it passes up to whatever blocks sight. Points are [x, y] or [x, y, z]; area defaults to the party's.
+    example: const ray = world.raycast([1, 1], [6, 1]); if (ray.blocked) say(`stopped after ${ray.points.length}`);
+  world.in_sight(a: readonly number[], b: readonly number[], area?: string | null) => boolean: Whether point b can be seen from point a through the spatial world: nothing that blocks sight lies between them. Points are [x, y] or [x, y, z]; area defaults to the party's.
+    example: if (world.in_sight([1, 1], [4, 1])) say("seen");
+  world.nearby(pos: readonly number[], radius: number, filter?: { readonly kinds?: readonly ("object" | "actor" | "body" | "door" | "light")[] | null; readonly in_sight?: boolean | null; readonly area?: string | null; } | null) => WorldThing[]: Lists board objects, area actors, tactical bodies, doors and place_mesh lights within radius of a point, sorted by (distance, kind, id). filter: kinds (any of object, actor, body, door, light), in_sight (only those in line of sight), area (default the party's).
+    example: for (const t of world.nearby([2, 2], 3, { kinds: ["object", "actor"], in_sight: true })) say(`${t.kind} ${t.id} at ${t.distance}`);
 Projection slices (read via slice(key)):
   slice("vault") => unknown
   slice("roaming_parties") => RoamingPartiesSlice: { id: string; name: string; area: string; x: number; y: number; route_index: number; wait_remaining: number; state: string; faction: string | null; hostile: boolean; passable: boolean; members: string[]; items: string[]; currency: string | null; currency_amount: number }[]

@@ -159,6 +159,14 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 total = Add(total, advancementBonus, 1);
             }
 
+            foreach (KeyedModifier keyed in creature.KeyedModifiers)
+            {
+                if (keyed.Scope == KeyedModifier.StatScope && keyed.Target == name)
+                {
+                    total = Add(total, keyed.Value, 1);
+                }
+            }
+
             return Value.Of(total);
         }
         finally
@@ -199,6 +207,14 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 {
                     modifier = Add(modifier, Evaluate(entry.Value!, ModifierScope(self, source, itemCopy)).Number, 1);
                 }
+            }
+        }
+
+        foreach (KeyedModifier keyed in self.KeyedModifiers)
+        {
+            if (keyed.Scope == KeyedModifier.CheckScope && keyed.Target == check.QualifiedId)
+            {
+                modifier = Add(modifier, keyed.Value, 1);
             }
         }
 

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Scripts;
 
 namespace RustyTales.Sdk;
 
@@ -27,6 +28,26 @@ public sealed record ScriptQuery(
     ScriptField Returns,
     Func<DomainContext, IReadOnlyList<Value>, ScriptArg> Call,
     int OptionalCount = 0);
+
+/// <summary>
+/// A read-only query in a namespace, called as <c>&lt;namespace&gt;.&lt;name&gt;(...)</c> (<c>world.cell(x, y)</c>),
+/// whose arguments are schema-typed values such as points (<c>[x, y]</c>) and option records,
+/// checked where they enter the call; its answer is typed and frozen like a <see cref="ScriptQuery"/>'s.
+/// A trailing <paramref name="OptionalCount"/> arguments may be left out and reach
+/// <paramref name="Call"/> as JSON null. <paramref name="Example"/> is a line of TypeScript using it.
+/// </summary>
+public sealed record ScriptNamespaceQuery(
+    string Namespace,
+    string Name,
+    string Description,
+    string Example,
+    IReadOnlyList<ScriptRecordField> Parameters,
+    ScriptField Returns,
+    Func<DomainContext, IReadOnlyList<JsonElement>, ScriptArg> Call,
+    int OptionalCount = 0)
+{
+    public string QualifiedName => $"{Namespace}.{Name}";
+}
 
 /// <summary>
 /// An operation a domain exposes to data and scripts: its shape (the fields an
