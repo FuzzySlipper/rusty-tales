@@ -15,7 +15,7 @@ public static partial class DefinitionTypes
         Generator = GeneratorType();
         IReadOnlyList<DefinitionType> targetTypes =
         [
-            Attribute, Track, Currency, Derived, Table, Race, Class, Advancement, Npc, CombatBehavior,
+            Attribute, Track, Currency, Derived, Table, Data, Race, Class, Advancement, Npc, CombatBehavior,
             Feature, Reaction, Check, Condition, ItemState, Item, Slot, Economy, Spell, Monster, Action, Encounter, Combat,
             CharacterCreation, Variable, Asset, ParahumanBundle, SoundBank, SoundCue, Fx, FxCue, Attachment, Prefab, Vignette, Tileset, TopicTable, Transport, Area, Event, Scene, Campaign, Figure, Skin, Lifepath,
             Generator, Fragment,
@@ -39,6 +39,34 @@ public static partial class DefinitionTypes
             """);
         All = [.. targetTypes, Patch];
     }
+
+    public static DefinitionType Data { get; } = new(
+        "data",
+        "Typed module-owned data table or structured value validated against an explicit schema and readable from scripts via def(\"data\", \"module:id\").",
+        [
+            new("name", new TextKind(), false, "Optional display name for this data definition."),
+            new("schema", new ScriptSchemaKind(), true, "Schema declaring each row's type (when using \"rows\") or the value's type (when using \"value\")."),
+            new("rows", new ListKind(new AnyJsonKind()), false, "Array of entries validated against \"schema\". Provide either \"rows\" or \"value\", not both."),
+            new("value", new AnyJsonKind(), false, "Single structured value validated against \"schema\". Provide either \"rows\" or \"value\", not both."),
+        ],
+        """
+        {
+          "type": "data",
+          "id": "camp_catalog",
+          "name": "Camp Quartermaster Catalog",
+          "schema": {
+            "record": {
+              "item": "string",
+              "cost": "number",
+              "stock": "number?"
+            }
+          },
+          "rows": [
+            { "item": "delver-rules:torch", "cost": 5, "stock": 10 },
+            { "item": "delver-rules:ration", "cost": 12 }
+          ]
+        }
+        """);
 
     public static DefinitionType Patch { get; }
 

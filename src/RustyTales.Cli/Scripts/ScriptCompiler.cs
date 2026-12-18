@@ -4,8 +4,11 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
 using RustyTales.Sdk.Scripts;
 
@@ -34,38 +37,47 @@ internal static partial class ScriptCompiler
             return (false, problems);
         }
 
-        Dictionary<string, ModuleManifest> byId = set.LoadOrder.ToDictionary(loaded => loaded.Manifest.Id, loaded => loaded.Manifest, StringComparer.Ordinal);
+        IReadOnlyList<DefinitionType> allTypes = DefinitionReader.AllTypes(domains)
+            .Where(type => type.Name != DefinitionType.PatchName)
+            .ToList();
         foreach (LoadedModule loaded in set.LoadOrder)
         {
             if (loaded.Manifest.Scripts is not null && loaded.Manifest.Source is DirectoryModuleSource source)
             {
-                HashSet<string> visible = VisibleModules(loaded.Manifest, byId);
+                HashSet<string> visible = VisibleModules(loaded.Manifest);
                 List<(string, string)> definitions = set.Rules.Definitions
                     .Where(definition => visible.Contains(definition.Module))
                     .Select(definition => (definition.Type.Name, definition.QualifiedId))
                     .ToList();
-                ran |= CompileModule(loaded.Manifest, source.Directory, ScriptDeclarations.Generate(domains, definitions, loaded.Manifest), problems);
+                List<ScriptDataDefinition> dataDefinitions = [];
+                foreach (Definition data in set.Rules.OfType(DefinitionTypes.Data).Where(definition => visible.Contains(definition.Module)))
+                {
+                    if (data.Json.TryGetProperty("schema", out JsonElement schemaEl)
+                        && ScriptSchema.Parse(schemaEl, "$.schema", (_, _, _) => { }) is ScriptSchemaType schema)
+                    {
+                        dataDefinitions.Add(new ScriptDataDefinition(data.QualifiedId, schema, data.Json.TryGetProperty("rows", out _)));
+                    }
+                }
+
+                List<ModuleManifest> visibleManifests = set.LoadOrder
+                    .Select(entry => entry.Manifest)
+                    .Where(manifest => visible.Contains(manifest.Id))
+                    .ToList();
+                ScriptDeclarationContext context = new(allTypes, dataDefinitions, visibleManifests);
+                ran |= CompileModule(loaded.Manifest, source.Directory, ScriptDeclarations.Generate(domains, definitions, loaded.Manifest, context), problems);
             }
         }
 
         return (ran, problems);
     }
 
-    private static HashSet<string> VisibleModules(ModuleManifest root, IReadOnlyDictionary<string, ModuleManifest> byId)
+    /// <summary>Modules directly visible to <paramref name="root"/>: itself plus its direct <c>requires</c> (matching <c>RuleSetBuilder</c> and runtime <c>def()</c>/<c>query()</c>/<c>action()</c>).</summary>
+    private static HashSet<string> VisibleModules(ModuleManifest root)
     {
-        HashSet<string> visible = [root.Id];
-        Queue<ModuleManifest> pending = new();
-        pending.Enqueue(root);
-        while (pending.Count > 0)
+        HashSet<string> visible = new(StringComparer.Ordinal) { root.Id };
+        foreach (ModuleRequirement required in root.Requires)
         {
-            ModuleManifest current = pending.Dequeue();
-            foreach (ModuleRequirement required in current.Requires)
-            {
-                if (visible.Add(required.Id) && byId.TryGetValue(required.Id, out ModuleManifest? target))
-                {
-                    pending.Enqueue(target);
-                }
-            }
+            visible.Add(required.Id);
         }
 
         return visible;

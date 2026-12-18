@@ -516,7 +516,7 @@ internal sealed class GameSession(ModuleLibrary library)
         if (entry.Option.ScriptState is string fieldName)
         {
             RustyTales.Sdk.Scripts.ScriptState scripts = runner.State.Domains.Get(RustyTales.Sdk.Scripts.ScriptsSection.Instance);
-            scripts.Of(entry.ModuleId).Fields[fieldName] = value;
+            scripts.Of(entry.ModuleId).Fields[fieldName] = RustyTales.Kernel.Scripts.ScriptSchema.FromScalar(value);
         }
 
         if (entry.Option.Variable is string varId)
@@ -3145,6 +3145,7 @@ internal sealed class GameSession(ModuleLibrary library)
                     or VariableFact
                     or RustyTales.Sdk.Scripts.ScriptStateFact
                     or RustyTales.Sdk.Scripts.ScriptOperationFact
+                    or RustyTales.Sdk.Scripts.ScriptActionFact
                     or RustyTales.Sdk.Scripts.ScriptTimerSetFact
                     or RustyTales.Sdk.Scripts.ScriptTimerFact))
             {

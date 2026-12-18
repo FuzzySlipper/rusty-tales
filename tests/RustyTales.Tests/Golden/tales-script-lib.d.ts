@@ -10,17 +10,73 @@ type IteratorResult<T, TReturn = any> = IteratorYieldResult<T> | IteratorReturnR
 interface Iterator<T, TReturn = any> { next(): IteratorResult<T, TReturn>; }
 interface Iterable<T> { [Symbol.iterator](): Iterator<T>; }
 interface IterableIterator<T> extends Iterator<T> { [Symbol.iterator](): IterableIterator<T>; }
+interface ArrayLike<T> { readonly length: number; readonly [n: number]: T; }
 interface Object { }
-interface ObjectConstructor { keys(o: object): string[]; }
+interface ObjectConstructor {
+    keys(o: object): string[];
+    values<T>(o: { [s: string]: T } | ArrayLike<T>): T[];
+    values(o: object): unknown[];
+    entries<T>(o: { [s: string]: T } | ArrayLike<T>): [string, T][];
+    entries(o: object): [string, unknown][];
+    fromEntries<T = unknown>(entries: Iterable<readonly [string, T]>): Record<string, T>;
+}
 type Record<K extends string | number | symbol, T> = { [P in K]: T; };
 type Readonly<T> = { readonly [P in keyof T]: T[P]; };
 type Partial<T> = { [P in keyof T]?: T[P]; };
 declare var Object: ObjectConstructor;
+interface JSON {
+    parse(text: string): unknown;
+    stringify(value: unknown, replacer?: ((key: string, value: unknown) => unknown) | (string | number)[] | null, space?: string | number): string;
+}
+declare var JSON: JSON;
+interface ReadonlyMap<K, V> {
+    readonly size: number;
+    [Symbol.iterator](): IterableIterator<[K, V]>;
+    entries(): IterableIterator<[K, V]>;
+    keys(): IterableIterator<K>;
+    values(): IterableIterator<V>;
+    forEach(callbackfn: (value: V, key: K, map: ReadonlyMap<K, V>) => void): void;
+    get(key: K): V | undefined;
+    has(key: K): boolean;
+}
+interface Map<K, V> extends ReadonlyMap<K, V> {
+    clear(): void;
+    delete(key: K): boolean;
+    set(key: K, value: V): this;
+}
+interface MapConstructor {
+    new <K = unknown, V = unknown>(entries?: readonly (readonly [K, V])[] | Iterable<readonly [K, V]> | null): Map<K, V>;
+}
+declare var Map: MapConstructor;
+interface ReadonlySet<T> {
+    readonly size: number;
+    [Symbol.iterator](): IterableIterator<T>;
+    entries(): IterableIterator<[T, T]>;
+    keys(): IterableIterator<T>;
+    values(): IterableIterator<T>;
+    forEach(callbackfn: (value: T, value2: T, set: ReadonlySet<T>) => void): void;
+    has(value: T): boolean;
+}
+interface Set<T> extends ReadonlySet<T> {
+    add(value: T): this;
+    clear(): void;
+    delete(value: T): boolean;
+}
+interface SetConstructor {
+    new <T = unknown>(values?: readonly T[] | Iterable<T> | null): Set<T>;
+}
+declare var Set: SetConstructor;
 interface Function { }
 interface CallableFunction extends Function { }
 interface NewableFunction extends Function { }
 interface IArguments { readonly length: number; [index: number]: any; }
 interface RegExp { }
+interface Error { name: string; message: string; }
+interface ErrorConstructor {
+    new (message?: string): Error;
+    (message?: string): Error;
+}
+declare var Error: ErrorConstructor;
 interface Boolean { }
 interface Number { toFixed(digits?: number): string; toString(radix?: number): string; }
 interface NumberConstructor {
@@ -68,6 +124,7 @@ interface ReadonlyArray<T> {
     slice(start?: number, end?: number): T[];
     concat(...items: (T | ReadonlyArray<T>)[]): T[];
     map<U>(f: (item: T, index: number) => U): U[];
+    flatMap<U>(f: (item: T, index: number) => U | ReadonlyArray<U>): U[];
     filter(f: (item: T, index: number) => boolean): T[];
     reduce<U>(f: (total: U, item: T, index: number) => U, start: U): U;
     some(f: (item: T, index: number) => boolean): boolean;
@@ -83,9 +140,16 @@ interface Array<T> extends ReadonlyArray<T> {
     pop(): T | undefined;
     shift(): T | undefined;
     unshift(...items: T[]): number;
+    splice(start: number, deleteCount?: number, ...items: T[]): T[];
     sort(compare?: (a: T, b: T) => number): this;
     reverse(): T[];
 }
+interface ArrayConstructor {
+    isArray(arg: unknown): arg is unknown[];
+    from<T>(iterable: Iterable<T> | ArrayLike<T>): T[];
+    from<T, U>(iterable: Iterable<T> | ArrayLike<T>, mapfn: (v: T, k: number) => U): U[];
+}
+declare var Array: ArrayConstructor;
 interface TemplateStringsArray extends ReadonlyArray<string> { }
 interface Math {
     readonly PI: number;

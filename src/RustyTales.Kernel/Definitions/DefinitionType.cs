@@ -27,12 +27,19 @@ public sealed record DefinitionType(
         false,
         "Optional ID (\"id\" or \"module:id\") of another definition of the same type to inherit top-level fields from. Fields set here replace the parent's; set an optional field to null to remove it.");
 
+    /// <summary>Optional opaque JSON metadata bag accepted on every non-patch definition.</summary>
+    public static Field MetaField { get; } = new(
+        "meta",
+        new JsonObjectKind(),
+        false,
+        "Optional module-authored metadata object (arbitrary JSON object) readable by scripts via def(type, id).meta.");
+
     /// <summary>All fields accepted on a definition of <paramref name="type"/>.</summary>
     public static IReadOnlyList<Field> FieldsFor(DefinitionType type)
     {
         return type.Name == DefinitionType.PatchName
             ? [.. CommonFields, .. type.Fields]
-            : [.. CommonFields, ExtendsField, .. type.Fields];
+            : [.. CommonFields, ExtendsField, MetaField, .. type.Fields];
     }
 }
 

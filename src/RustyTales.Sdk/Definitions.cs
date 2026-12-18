@@ -23,6 +23,9 @@ public interface IDefinitionLookup
 
     /// <summary>The definition the reference at <paramref name="localPath"/> in <paramref name="from"/> names; module loading already checked it.</summary>
     IDefinition Reference(IDefinition from, string localPath);
+
+    /// <summary>The loaded modules' scripts, when available (used by save loading to validate and evolve persisted script state).</summary>
+    Scripts.ScriptSet? Scripts => null;
 }
 
 /// <summary>

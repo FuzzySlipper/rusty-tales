@@ -413,7 +413,7 @@ public static class CampaignTitleScreen
             if (option.ScriptState is string fieldName)
             {
                 RustyTales.Sdk.Scripts.ScriptState scripts = runner.State.Domains.Get(RustyTales.Sdk.Scripts.ScriptsSection.Instance);
-                scripts.Of(ownerModule).Fields[fieldName] = resolved;
+                scripts.Of(ownerModule).Fields[fieldName] = RustyTales.Kernel.Scripts.ScriptSchema.FromScalar(resolved);
             }
         }
     }

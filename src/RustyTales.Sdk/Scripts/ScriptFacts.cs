@@ -1,5 +1,6 @@
-using RustyTales.Kernel.Expressions;
+using System.Text.Json;
 using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Scripts;
 
 namespace RustyTales.Sdk.Scripts;
 
@@ -24,13 +25,13 @@ public sealed record ScriptFailedFact(string Module, string Call, string Reason)
 }
 
 /// <summary>A module's script set one of its state fields with <c>set(field, value)</c>.</summary>
-public sealed record ScriptStateFact(string Module, string Field, Value Value) : PlayFact
+public sealed record ScriptStateFact(string Module, string Field, JsonElement Value) : PlayFact
 {
     public override string Kind => "script_state";
 
-    public override string Describe() => $"{Module}: {Field} is now {Value}.";
+    public override string Describe() => $"{Module}: {Field} is now {ScriptSchema.FormatValue(Value)}.";
 
-    public override (string Key, object Value)? Details => ("script_state", new { module = Module, field = Field, value = Value.ToString() });
+    public override (string Key, object Value)? Details => ("script_state", new { module = Module, field = Field, value = ScriptSchema.FormatValue(Value) });
 }
 
 /// <summary>A module's script set a timer with <c>after(ms, name)</c>, due at <paramref name="AtMs"/> of game time.</summary>
@@ -61,6 +62,16 @@ public sealed record ScriptOperationFact(string Module, string Operation, string
     public override string Describe() => $"{Module}: {Json}.";
 
     public override (string Key, object Value)? Details => ("script_operation", new { module = Module, operation = Operation, json = Json });
+}
+
+/// <summary>A module's script queued an exported cross-module action with <c>action("module:name", args)</c>; the action's own facts follow.</summary>
+public sealed record ScriptActionFact(string Module, string Target, string Json) : PlayFact
+{
+    public override string Kind => "script_action";
+
+    public override string Describe() => $"{Module}: action {Target}({Json}).";
+
+    public override (string Key, object Value)? Details => ("script_action", new { module = Module, target = Target, json = Json });
 }
 
 /// <summary>

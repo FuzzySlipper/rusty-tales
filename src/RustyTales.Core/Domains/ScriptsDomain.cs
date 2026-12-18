@@ -1,5 +1,7 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
-using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
 using RustyTales.Sdk.Scripts;
 
@@ -21,7 +23,8 @@ public sealed class ScriptsDomain : ITalesDomain
         domain.StateSection(ScriptsSection.Instance);
         domain.Fact("script_said", "A line a module's script said with say(text).");
         domain.Fact("script_failed", "A module's script call failed (threw, ran past its statement budget, or gave the wrong type); nothing it did applied.");
-        domain.Fact("script_refused", "The game refused an operation a module's script asked for (an actor busy or down, an unknown event); the rest of what it did stands.");
+        domain.Fact("script_refused", "The game refused an operation or exported action a module's script asked for (an actor busy or down, an unknown event); the rest of what it did stands.");
+        domain.Fact("script_action", "A module's script queued an exported cross-module action with action(\"module:name\", args); the action's own facts follow.");
         domain.ProjectionSlice(new ProjectionSlice("scripts", Project));
         domain.ClockStep(new ClockStep(ClockPhase.Events, "scripts.timers", (context, tick) => context.Scripts?.RunTimers(context, tick.EndMs)));
     }
@@ -38,15 +41,10 @@ public sealed class ScriptsDomain : ITalesDomain
         foreach (ModuleScriptsLoaded module in scripts.Modules)
         {
             JsonObject fields = [];
-            foreach ((string name, Value _) in module.Declared.State)
+            foreach (ScriptStateField field in module.Declared.State)
             {
-                Value value = ScriptSet.Field(context, module, name);
-                fields[name] = value.Type switch
-                {
-                    ExprType.Number => JsonValue.Create(value.Number),
-                    ExprType.Boolean => JsonValue.Create(value.Boolean),
-                    _ => JsonValue.Create(value.Text),
-                };
+                JsonElement value = ScriptSet.Field(context, module, field.Name);
+                fields[field.Name] = ScriptSchema.ToJsonNode(value);
             }
 
             modules[module.Id] = fields;

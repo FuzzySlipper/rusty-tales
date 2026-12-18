@@ -7,6 +7,7 @@ using Jint.Native.Array;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
@@ -16,43 +17,60 @@ namespace RustyTales.Sdk.Scripts;
 
 /// <summary>
 /// The loaded modules' scripts, bound to the registered domains' script
-/// surface. Each call (a hook, an event, a timer) runs the module's compiled
-/// JavaScript in a fresh engine, calls the handler, and then applies what it
-/// asked for, in order: state it set, timers, operations and lines it said.
-/// A call that fails applies nothing and reports a <see cref="ScriptFailedFact"/>.
+/// surface. Each call (a hook, an event, a timer, a command, an exported
+/// query or action) runs the module's compiled JavaScript in a fresh engine,
+/// calls the handler, and then applies what it asked for, in order: state it
+/// set, timers, operations, exported actions, lines it said, and post-commit
+/// typed events. A call that fails applies nothing and reports a
+/// <see cref="ScriptFailedFact"/>.
 /// </summary>
 public sealed class ScriptSet
 {
-    /// <summary>Prefix for cross-module custom script signals (<c>on("signal:&lt;name&gt;", ...)</c> / <c>emit("&lt;name&gt;", payload)</c>).</summary>
+    /// <summary>Prefix for deprecated legacy cross-module script signals (<c>on("signal:&lt;name&gt;", ...)</c> / <c>emit("&lt;name&gt;", payload)</c>).</summary>
     public const string SignalPrefix = "signal:";
 
     private const int MaxSignalDepth = 8;
 
+    private const int MaxCrossModuleDepth = 8;
+
     private readonly List<ModuleScriptsLoaded> _modules;
+
+    private readonly Dictionary<string, ModuleScriptsLoaded> _byId;
 
     private readonly DomainRegistry _registry;
 
     private int _signalDepth;
 
+    private int _queryDepth;
+
+    private int _actionDepth;
+
     private ScriptSet(List<ModuleScriptsLoaded> modules, DomainRegistry registry)
     {
         _modules = modules;
+        _byId = modules.ToDictionary(module => module.Id, module => module, StringComparer.Ordinal);
         _registry = registry;
     }
 
     /// <summary>The modules with scripts, in load order.</summary>
     public IReadOnlyList<ModuleScriptsLoaded> Modules => _modules;
 
+    /// <summary>The loaded scripted module with ID <paramref name="moduleId"/>, or null.</summary>
+    public ModuleScriptsLoaded? FindModule(string moduleId) =>
+        _byId.TryGetValue(moduleId, out ModuleScriptsLoaded? module) ? module : null;
+
     /// <summary>
     /// Loads the compiled JavaScript of every module with <c>scripts</c>, runs
-    /// each once to learn the hooks, events and timers it handles, and checks
-    /// them against the registered surface. Problems name the module and file.
+    /// each once to learn the hooks, events, timers, commands and exports it
+    /// handles, and checks them against the registered surface and declared
+    /// module contracts. Problems name the module and file.
     /// </summary>
     /// <param name="hostVerbs">The host's own command verbs, which a script command may not take.</param>
     /// <param name="talesVersion">Optional Rusty Tales version override for compatibility checks; defaults to <see cref="TalesVersion.Current"/>.</param>
     public static ScriptSet Load(IReadOnlyList<ModuleManifest> modules, DomainRegistry registry, List<ModuleDiagnostic> problems, IReadOnlySet<string>? hostVerbs = null, ModuleVersion? talesVersion = null)
     {
         ModuleVersion runningTales = talesVersion ?? TalesVersion.Current;
+        Dictionary<string, ModuleManifest> manifestsById = modules.ToDictionary(manifest => manifest.Id, manifest => manifest, StringComparer.Ordinal);
         List<ModuleScriptsLoaded> loaded = [];
         Dictionary<string, string> hookOwners = new(StringComparer.Ordinal);
         Dictionary<string, string> commandOwners = new(StringComparer.Ordinal);
@@ -86,6 +104,7 @@ public sealed class ScriptSet
                         "$.tales"));
                 }
             }
+
             List<ScriptFile> files = [];
             foreach (string source in declared.Files)
             {
@@ -116,7 +135,13 @@ public sealed class ScriptSet
                 continue;
             }
 
-            ModuleScriptsLoaded module = new(manifest.Id, program, declared);
+            HashSet<string> visibleModules = new(StringComparer.Ordinal) { manifest.Id };
+            foreach (ModuleRequirement requirement in manifest.Requires)
+            {
+                visibleModules.Add(requirement.Id);
+            }
+
+            ModuleScriptsLoaded module = new(manifest.Id, program, declared, visibleModules);
             Engine engine = ScriptProgram.Open();
             Handlers handlers = Handlers.Install(engine);
             InstallRefusing(engine, registry);
@@ -149,24 +174,116 @@ public sealed class ScriptSet
 
             foreach (string scriptEvent in handlers.Events.Keys)
             {
-                if (scriptEvent.StartsWith(SignalPrefix, StringComparison.Ordinal))
+                int colon = scriptEvent.IndexOf(':', StringComparison.Ordinal);
+                if (colon > 0)
                 {
-                    if (scriptEvent.Length == SignalPrefix.Length)
+                    string targetModule = scriptEvent[..colon];
+                    string eventName = scriptEvent[(colon + 1)..];
+                    bool isDeclaredModule = manifestsById.TryGetValue(targetModule, out ModuleManifest? targetManifest);
+                    if (isDeclaredModule && visibleModules.Contains(targetModule))
                     {
-                        problems.Add(new ModuleDiagnostic("script.unknown-event", "on(\"signal:...\", ...) needs a non-empty signal name after \"signal:\".", manifest.Id, manifest.Source.Location));
+                        ModuleScriptExports targetExports = targetManifest!.Scripts?.ExportsOrEmpty ?? ModuleScriptExports.Empty;
+                        if (targetExports.Events.Any(ev => ev.Name == eventName))
+                        {
+                            module.ExportedEvents.Add(scriptEvent);
+                        }
+                        else
+                        {
+                            problems.Add(new ModuleDiagnostic(
+                                "script.unknown-event",
+                                $"The scripts handle exported event \"{scriptEvent}\", which module '{targetModule}' does not declare under scripts.exports.events. Declared events: {Names(targetExports.Events.Select(ev => ev.Name))}.",
+                                manifest.Id,
+                                manifest.Source.Location));
+                        }
+                    }
+                    else if (scriptEvent.StartsWith(SignalPrefix, StringComparison.Ordinal))
+                    {
+                        if (scriptEvent.Length == SignalPrefix.Length)
+                        {
+                            problems.Add(new ModuleDiagnostic("script.unknown-event", "on(\"signal:...\", ...) needs a non-empty signal name after \"signal:\".", manifest.Id, manifest.Source.Location));
+                        }
+                        else
+                        {
+                            module.Signals.Add(scriptEvent);
+                        }
                     }
                     else
                     {
-                        module.Signals.Add(scriptEvent);
+                        problems.Add(new ModuleDiagnostic(
+                            "script.event-visibility",
+                            $"on(\"{scriptEvent}\", ...) subscribes to module '{targetModule}', which '{manifest.Id}' does not directly require. Add '{targetModule}' to requires in module.json.",
+                            manifest.Id,
+                            manifest.Source.Location));
                     }
                 }
                 else if (registry.EventPoints.All(registered => registered.Name != scriptEvent))
                 {
-                    problems.Add(new ModuleDiagnostic("script.unknown-event", $"The scripts handle event \"{scriptEvent}\", which no registered domain raises. Events: {Names(registry.EventPoints.Select(e => e.Name))} (or \"signal:<name>\" for cross-module signals; `tales schema scripts`).", manifest.Id, manifest.Source.Location));
+                    problems.Add(new ModuleDiagnostic("script.unknown-event", $"The scripts handle event \"{scriptEvent}\", which no registered domain raises. Events: {Names(registry.EventPoints.Select(e => e.Name))} (or \"<module>:<event>\" for exported module events; `tales schema scripts`).", manifest.Id, manifest.Source.Location));
                 }
                 else
                 {
                     module.Events.Add(scriptEvent);
+                }
+            }
+
+            ModuleScriptExports declaredExports = declared.ExportsOrEmpty;
+            HashSet<string> declaredQueries = declaredExports.Queries.Select(q => q.Name).ToHashSet(StringComparer.Ordinal);
+            foreach (ScriptExportQuery query in declaredExports.Queries)
+            {
+                if (!handlers.ExportedQueries.ContainsKey(query.Name))
+                {
+                    problems.Add(new ModuleDiagnostic(
+                        "script.missing-export",
+                        $"Module '{manifest.Id}' declares exported query \"{query.Name}\" in module.json, but its scripts never register it with exportQuery(\"{query.Name}\", ...).",
+                        manifest.Id,
+                        manifest.ManifestPath,
+                        $"$.scripts.exports.queries.{query.Name}"));
+                }
+                else
+                {
+                    module.ExportedQueries.Add(query.Name);
+                }
+            }
+
+            foreach (string registeredQuery in handlers.ExportedQueries.Keys)
+            {
+                if (!declaredQueries.Contains(registeredQuery))
+                {
+                    problems.Add(new ModuleDiagnostic(
+                        "script.undeclared-export",
+                        $"The scripts register exportQuery(\"{registeredQuery}\", ...), which is not declared under scripts.exports.queries in module.json.",
+                        manifest.Id,
+                        manifest.Source.Location));
+                }
+            }
+
+            HashSet<string> declaredActions = declaredExports.Actions.Select(a => a.Name).ToHashSet(StringComparer.Ordinal);
+            foreach (ScriptExportAction action in declaredExports.Actions)
+            {
+                if (!handlers.ExportedActions.ContainsKey(action.Name))
+                {
+                    problems.Add(new ModuleDiagnostic(
+                        "script.missing-export",
+                        $"Module '{manifest.Id}' declares exported action \"{action.Name}\" in module.json, but its scripts never register it with exportAction(\"{action.Name}\", ...).",
+                        manifest.Id,
+                        manifest.ManifestPath,
+                        $"$.scripts.exports.actions.{action.Name}"));
+                }
+                else
+                {
+                    module.ExportedActions.Add(action.Name);
+                }
+            }
+
+            foreach (string registeredAction in handlers.ExportedActions.Keys)
+            {
+                if (!declaredActions.Contains(registeredAction))
+                {
+                    problems.Add(new ModuleDiagnostic(
+                        "script.undeclared-export",
+                        $"The scripts register exportAction(\"{registeredAction}\", ...), which is not declared under scripts.exports.actions in module.json.",
+                        manifest.Id,
+                        manifest.Source.Location));
                 }
             }
 
@@ -246,8 +363,8 @@ public sealed class ScriptSet
 
     /// <summary>
     /// Runs a module script command, setting <paramref name="mutated"/> to <see langword="true"/>
-    /// only when the handler committed at least one state mutation, timer, or operation (so
-    /// pure <c>say(...)</c> inspection commands do not consume active time).
+    /// only when the handler committed at least one state mutation, timer, operation, exported action,
+    /// or exported event (so pure <c>say(...)</c> inspection commands do not consume active time).
     /// </summary>
     public bool TryRunCommand(IReadOnlyList<string> words, DomainContext context, out bool mutated)
     {
@@ -296,7 +413,7 @@ public sealed class ScriptSet
         }
     }
 
-    /// <summary>Dispatches a cross-module script signal (<c>emit(name, payload)</c>) to every module listening with <c>on("signal:&lt;name&gt;", ...)</c>.</summary>
+    /// <summary>Dispatches a deprecated legacy cross-module script signal (<c>emit(name, payload)</c>) to every module listening with <c>on("signal:&lt;name&gt;", ...)</c>.</summary>
     private void DispatchSignal(DomainContext context, string senderModule, string signalKey, IReadOnlyList<(string Name, ScriptArg Value)> payload)
     {
         if (_signalDepth >= MaxSignalDepth)
@@ -317,6 +434,98 @@ public sealed class ScriptSet
         finally
         {
             _signalDepth--;
+        }
+    }
+
+    /// <summary>Dispatches a declared typed exported event (<c>emitEvent(name, payload)</c>) after the emitting handler commits.</summary>
+    private void DispatchExportedEvent(DomainContext context, string senderModule, string eventKey, JsonElement payload)
+    {
+        if (_signalDepth >= MaxSignalDepth)
+        {
+            context.Emit(new ScriptFailedFact(senderModule, $"emitEvent {eventKey}", $"event dispatch exceeded max recursion depth ({MaxSignalDepth})"));
+            return;
+        }
+
+        _signalDepth++;
+        try
+        {
+            foreach (ModuleScriptsLoaded target in _modules.Where(candidate => candidate.ExportedEvents.Contains(eventKey)))
+            {
+                Call(context, target, $"on {eventKey}", handlers => handlers.Events[eventKey], (engine, handler, state) =>
+                    engine.Call(handler, JsValue.Undefined, [ScriptSchema.ToScript(engine, payload), state]));
+            }
+        }
+        finally
+        {
+            _signalDepth--;
+        }
+    }
+
+    /// <summary>Runs one queued exported cross-module action against the owning module's committed state.</summary>
+    private void RunExportedAction(DomainContext context, string callerModule, ModuleScriptsLoaded targetModule, ScriptExportAction decl, string qualifiedName, JsonElement args)
+    {
+        if (_actionDepth >= MaxCrossModuleDepth)
+        {
+            context.Emit(new ScriptFailedFact(callerModule, $"action {qualifiedName}", $"action dispatch exceeded max recursion depth ({MaxCrossModuleDepth})"));
+            return;
+        }
+
+        context.Emit(new ScriptActionFact(callerModule, qualifiedName, args.GetRawText()));
+        _actionDepth++;
+        try
+        {
+            string? refusal = null;
+            Call(context, targetModule, $"action {qualifiedName}", handlers => handlers.ExportedActions[decl.Name], (engine, handler, state) =>
+            {
+                JsValue result = engine.Call(handler, JsValue.Undefined, [ScriptSchema.ToScript(engine, args), state]);
+                if (!result.IsUndefined() && !result.IsNull())
+                {
+                    refusal = result.IsString()
+                        ? result.AsString()
+                        : throw new ScriptValueException($"exported action {qualifiedName}'s handler returns nothing, or a text refusing it, but gave {result}");
+                }
+
+                return refusal is null;
+            });
+            if (refusal is not null)
+            {
+                context.Emit(new ScriptRefusedFact(targetModule.Id, $"action {qualifiedName}", refusal));
+            }
+        }
+        finally
+        {
+            _actionDepth--;
+        }
+    }
+
+    /// <summary>Executes a pure, synchronous, read-only exported query in a fresh engine for <paramref name="targetModule"/>.</summary>
+    private JsonElement RunExportedQuery(DomainContext context, ModuleScriptsLoaded targetModule, ScriptExportQuery decl, string qualifiedName, JsonElement args)
+    {
+        if (_queryDepth >= MaxCrossModuleDepth)
+        {
+            throw new ScriptValueException($"query(\"{qualifiedName}\", ...) exceeded max recursion depth ({MaxCrossModuleDepth})");
+        }
+
+        _queryDepth++;
+        try
+        {
+            List<(Action Apply, bool Mutates)> noEffects = [];
+            List<(string EventKey, JsonElement Payload)> noEvents = [];
+            Engine engine = ScriptProgram.Open();
+            Handlers handlers = Handlers.Install(engine);
+            InstallCall(engine, context, targetModule, noEffects, noEvents);
+            InstallReadOnlyRefusals(engine, $"exported query {qualifiedName} is read-only");
+            targetModule.Program.Run(engine);
+            JsValue result = engine.Call(handlers.ExportedQueries[decl.Name], JsValue.Undefined, [ScriptSchema.ToScript(engine, args), State(engine, context, targetModule)]);
+            return ScriptSchema.FromScript(result, decl.Returns, $"query {qualifiedName}'s return value");
+        }
+        catch (Exception error) when (ScriptProgram.Describe(error) is string reason)
+        {
+            throw new ScriptValueException($"query \"{qualifiedName}\" failed: {reason}");
+        }
+        finally
+        {
+            _queryDepth--;
         }
     }
 
@@ -345,12 +554,22 @@ public sealed class ScriptSet
         }
     }
 
-    /// <summary>The value of <paramref name="module"/>'s state field <paramref name="field"/>: what its scripts last set, else its declared start.</summary>
-    public static Value Field(DomainContext context, ModuleScriptsLoaded module, string field)
+    /// <summary>The value of <paramref name="module"/>'s state field <paramref name="field"/>: what its scripts last set (when it still conforms to the declared schema), else its declared start.</summary>
+    public static JsonElement Field(DomainContext context, ModuleScriptsLoaded module, string field)
     {
         ModuleScriptState state = context.State.Get(ScriptsSection.Instance).Of(module.Id);
-        Value start = module.Declared.State.First(declared => declared.Name == field).Start;
-        return state.Fields.TryGetValue(field, out Value value) && value.Type == start.Type ? value : start;
+        ScriptStateField declared = module.Declared.State.First(entry => entry.Name == field);
+        if (state.Fields.TryGetValue(field, out JsonElement value))
+        {
+            bool invalid = false;
+            JsonElement? normalized = ScriptSchema.NormalizeJson(value, declared.Type, field, (_, _) => invalid = true);
+            if (!invalid && normalized is JsonElement ok)
+            {
+                return ok;
+            }
+        }
+
+        return declared.Default;
     }
 
     /// <param name="readOnly">For a query hook, why the call may only read: the effect functions and roll() refuse.</param>
@@ -366,15 +585,16 @@ public sealed class ScriptSet
     private bool Call(DomainContext context, ModuleScriptsLoaded module, string call, Func<Handlers, JsValue> handlerOf, Func<Engine, JsValue, JsValue, bool> invoke, string? readOnly = null)
     {
         List<(Action Apply, bool Mutates)> effects = [];
+        List<(string EventKey, JsonElement Payload)> postCommitEvents = [];
         bool commit;
         try
         {
             Engine engine = ScriptProgram.Open();
             Handlers handlers = Handlers.Install(engine);
-            InstallCall(engine, context, module, effects);
+            InstallCall(engine, context, module, effects, postCommitEvents);
             if (readOnly is not null)
             {
-                InstallRefusing(engine, ["set", "after", "say", "op", "emit", "roll"], name => $"{name}() can't run here: {readOnly}, which may only read its state and input");
+                InstallReadOnlyRefusals(engine, readOnly);
             }
 
             module.Program.Run(engine);
@@ -398,35 +618,42 @@ public sealed class ScriptSet
             apply();
         }
 
+        foreach ((string eventKey, JsonElement payload) in postCommitEvents)
+        {
+            mutated = true;
+            DispatchExportedEvent(context, module.Id, eventKey, payload);
+        }
+
         return mutated;
     }
 
-    private void InstallCall(Engine engine, DomainContext context, ModuleScriptsLoaded module, List<(Action Apply, bool Mutates)> effects)
+    private static void InstallReadOnlyRefusals(Engine engine, string reason)
+    {
+        InstallRefusing(engine, ["set", "after", "say", "op", "emit", "emitEvent", "action", "roll"], name => $"{name}() can't run here: {reason}, which may only read its state and input");
+    }
+
+    private void InstallCall(
+        Engine engine,
+        DomainContext context,
+        ModuleScriptsLoaded module,
+        List<(Action Apply, bool Mutates)> effects,
+        List<(string EventKey, JsonElement Payload)> postCommitEvents)
     {
         ModuleScriptState state = context.State.Get(ScriptsSection.Instance).Of(module.Id);
         Function(engine, "set", 2, args =>
         {
             string field = Text(args, 0, "set's field");
-            Value? declaredStart = null;
-            foreach ((string name, Value start) in module.Declared.State)
-            {
-                if (name == field)
-                {
-                    declaredStart = start;
-                    break;
-                }
-            }
-
-            if (declaredStart is not Value startValue)
+            ScriptStateField? declared = module.Declared.State.FirstOrDefault(entry => entry.Name == field);
+            if (declared is null)
             {
                 throw new ScriptValueException($"set(\"{field}\", ...) names no state field of {module.Id}; its fields are {Names(module.Declared.State.Select(entry => entry.Name))}");
             }
 
-            Value value = ScriptValues.FromScript(Arg(args, 1), startValue.Type, $"state field {field}");
+            JsonElement normalized = ScriptSchema.FromScript(Arg(args, 1), declared.Type, $"state field {field}");
             effects.Add((() =>
             {
-                state.Fields[field] = value;
-                context.Emit(new ScriptStateFact(module.Id, field, value));
+                state.Fields[field] = normalized;
+                context.Emit(new ScriptStateFact(module.Id, field, normalized));
             }, true));
             return JsValue.Undefined;
         });
@@ -545,6 +772,78 @@ public sealed class ScriptSet
             effects.Add((() => DispatchSignal(context, module.Id, signalKey, payload), true));
             return JsValue.Undefined;
         });
+        Function(engine, "emitEvent", 1, args =>
+        {
+            string name = Text(args, 0, "emitEvent's event name");
+            ScriptExportEvent? decl = module.Declared.ExportsOrEmpty.Events.FirstOrDefault(ev => ev.Name == name);
+            if (decl is null)
+            {
+                throw new ScriptValueException($"emitEvent(\"{name}\", ...) names no exported event declared by '{module.Id}'; events: {Names(module.Declared.ExportsOrEmpty.Events.Select(ev => ev.Name))}");
+            }
+
+            JsValue rawPayload = Arg(args, 1);
+            JsonElement normalized = NormalizeOptionalSchemaArg(engine, rawPayload, decl.Payload, $"emitEvent(\"{name}\") payload");
+            postCommitEvents.Add(($"{module.Id}:{name}", normalized));
+            return JsValue.Undefined;
+        });
+        Function(engine, "query", 1, args =>
+        {
+            string qualified = Text(args, 0, "query's name");
+            (ModuleScriptsLoaded targetModule, string queryName) = ResolveExportTarget(module, qualified, "query");
+            ScriptExportQuery? decl = targetModule.Declared.ExportsOrEmpty.Queries.FirstOrDefault(q => q.Name == queryName);
+            if (decl is null || !targetModule.ExportedQueries.Contains(queryName))
+            {
+                throw new ScriptValueException($"query(\"{qualified}\", ...) names no exported query of '{targetModule.Id}'; queries: {Names(targetModule.Declared.ExportsOrEmpty.Queries.Select(q => q.Name))}");
+            }
+
+            JsonElement normalizedArgs = NormalizeOptionalSchemaArg(engine, Arg(args, 1), decl.Params, $"query(\"{qualified}\") args");
+            JsonElement result = RunExportedQuery(context, targetModule, decl, qualified, normalizedArgs);
+            return ScriptSchema.ToScript(engine, result);
+        });
+        Function(engine, "action", 1, args =>
+        {
+            string qualified = Text(args, 0, "action's name");
+            (ModuleScriptsLoaded targetModule, string actionName) = ResolveExportTarget(module, qualified, "action");
+            ScriptExportAction? decl = targetModule.Declared.ExportsOrEmpty.Actions.FirstOrDefault(a => a.Name == actionName);
+            if (decl is null || !targetModule.ExportedActions.Contains(actionName))
+            {
+                throw new ScriptValueException($"action(\"{qualified}\", ...) names no exported action of '{targetModule.Id}'; actions: {Names(targetModule.Declared.ExportsOrEmpty.Actions.Select(a => a.Name))}");
+            }
+
+            JsonElement normalizedArgs = NormalizeOptionalSchemaArg(engine, Arg(args, 1), decl.Params, $"action(\"{qualified}\") args");
+            effects.Add((() => RunExportedAction(context, module.Id, targetModule, decl, qualified, normalizedArgs), true));
+            return JsValue.Undefined;
+        });
+        Function(engine, "def", 2, args =>
+        {
+            string type = Text(args, 0, "def's type");
+            string id = Text(args, 1, "def's id");
+            int colon = id.IndexOf(':', StringComparison.Ordinal);
+            if (colon <= 0 || colon == id.Length - 1)
+            {
+                throw new ScriptValueException($"def(\"{type}\", \"{id}\") expects a qualified definition ID \"module:id\"");
+            }
+
+            string targetMod = id[..colon];
+            if (!module.VisibleModules.Contains(targetMod))
+            {
+                throw new ScriptValueException($"def(\"{type}\", \"{id}\") refers to module '{targetMod}', which '{module.Id}' does not directly require");
+            }
+
+            IDefinition? found = context.Definitions.Find(type, id);
+            return found is null ? JsValue.Null : DefinitionToScript(engine, found);
+        });
+        Function(engine, "defs", 1, args =>
+        {
+            string type = Text(args, 0, "defs's type");
+            JsValue[] items = context.Definitions.OfType(type)
+                .Where(definition => module.VisibleModules.Contains(definition.Module))
+                .Select(definition => DefinitionToScript(engine, definition))
+                .ToArray();
+            JsArray list = new(engine, items);
+            Freeze(engine, list);
+            return list;
+        });
         Function(engine, "roll", 1, args =>
         {
             double sides = Arg(args, 0).IsNumber() ? Arg(args, 0).AsNumber() : 0;
@@ -610,6 +909,53 @@ public sealed class ScriptSet
                 return ToScript(engine, query.Call(context, values));
             });
         }
+    }
+
+    private (ModuleScriptsLoaded Target, string Member) ResolveExportTarget(ModuleScriptsLoaded caller, string qualified, string verb)
+    {
+        int colon = qualified.IndexOf(':', StringComparison.Ordinal);
+        if (colon <= 0 || colon == qualified.Length - 1)
+        {
+            throw new ScriptValueException($"{verb}(\"{qualified}\", ...) expects a qualified name \"module:name\"");
+        }
+
+        string targetMod = qualified[..colon];
+        string member = qualified[(colon + 1)..];
+        if (!caller.VisibleModules.Contains(targetMod))
+        {
+            throw new ScriptValueException($"{verb}(\"{qualified}\", ...) refers to module '{targetMod}', which '{caller.Id}' does not directly require");
+        }
+
+        if (!_byId.TryGetValue(targetMod, out ModuleScriptsLoaded? targetModule))
+        {
+            throw new ScriptValueException($"{verb}(\"{qualified}\", ...) names module '{targetMod}', which has no loaded scripts");
+        }
+
+        return (targetModule, member);
+    }
+
+    private static JsonElement NormalizeOptionalSchemaArg(Engine engine, JsValue raw, ScriptSchemaType schema, string path)
+    {
+        if (raw.IsUndefined() && schema is ScriptRecordType record && record.Fields.All(f => f.Type.Nullable))
+        {
+            return ScriptSchema.FromScript(new JsObject(engine), schema, path);
+        }
+
+        return ScriptSchema.FromScript(raw, schema, path);
+    }
+
+    private static JsValue DefinitionToScript(Engine engine, IDefinition definition)
+    {
+        JsObject obj = new(engine);
+        foreach (JsonProperty property in definition.Json.EnumerateObject())
+        {
+            obj.Set(property.Name, ScriptSchema.ToScript(engine, property.Value));
+        }
+
+        obj.Set("module", new JsString(definition.Module));
+        obj.Set("qualified_id", new JsString(definition.QualifiedId));
+        Freeze(engine, obj);
+        return obj;
     }
 
     private const int MaxOperationDepth = 32;
@@ -737,13 +1083,13 @@ public sealed class ScriptSet
     /// <summary>At load, the top level may only register handlers: the effect functions and live queries refuse.</summary>
     private static void InstallRefusing(Engine engine, DomainRegistry? registry = null)
     {
-        IEnumerable<string> names = ["set", "after", "say", "op", "emit", "roll", "read", "slice"];
+        IEnumerable<string> names = ["set", "after", "say", "op", "emit", "emitEvent", "query", "action", "def", "defs", "roll", "read", "slice"];
         if (registry is not null)
         {
             names = names.Concat(registry.ScriptQueries.Select(query => query.Name));
         }
 
-        InstallRefusing(engine, names, name => $"{name}() runs only inside a hook, event or timer handler, not at a script's top level");
+        InstallRefusing(engine, names, name => $"{name}() runs only inside a hook, event, timer, command, query or action handler, not at a script's top level");
     }
 
     private static void InstallRefusing(Engine engine, IEnumerable<string> names, Func<string, string> reason)
@@ -757,9 +1103,9 @@ public sealed class ScriptSet
     private static JsValue State(Engine engine, DomainContext context, ModuleScriptsLoaded module)
     {
         JsObject state = new(engine);
-        foreach ((string name, Value _) in module.Declared.State)
+        foreach (ScriptStateField field in module.Declared.State)
         {
-            state.Set(name, ScriptValues.ToScript(Field(context, module, name)));
+            state.Set(field.Name, ScriptSchema.ToScript(engine, Field(context, module, field.Name)));
         }
 
         state.PreventExtensions();
@@ -910,6 +1256,10 @@ public sealed class ScriptSet
 
         public Dictionary<string, JsValue> Commands { get; } = new(StringComparer.Ordinal);
 
+        public Dictionary<string, JsValue> ExportedQueries { get; } = new(StringComparer.Ordinal);
+
+        public Dictionary<string, JsValue> ExportedActions { get; } = new(StringComparer.Ordinal);
+
         public HashSet<string> HiddenCommands { get; } = new(StringComparer.Ordinal);
 
         public Dictionary<string, ScriptCommandInfo> CommandHelp { get; } = new(StringComparer.Ordinal);
@@ -920,6 +1270,8 @@ public sealed class ScriptSet
             Register(engine, "hook", handlers.Hooks);
             Register(engine, "on", handlers.Events);
             Register(engine, "timer", handlers.Timers);
+            Register(engine, "exportQuery", handlers.ExportedQueries);
+            Register(engine, "exportAction", handlers.ExportedActions);
             Function(engine, "command", 2, args =>
             {
                 string key = Text(args, 0, "command's name");
@@ -937,7 +1289,7 @@ public sealed class ScriptSet
                 JsValue options = Arg(args, 2);
                 if (options.IsObject() && !options.IsArray() && !options.IsCallable())
                 {
-                    Jint.Native.Object.ObjectInstance optObj = options.AsObject();
+                    ObjectInstance optObj = options.AsObject();
                     JsValue hidden = optObj.Get("hidden");
                     if (hidden.IsBoolean() && hidden.AsBoolean())
                     {
@@ -986,7 +1338,7 @@ public sealed class ScriptSet
 }
 
 /// <summary>One module's loaded scripts and what they handle.</summary>
-public sealed class ModuleScriptsLoaded(string id, ScriptProgram program, ModuleScripts declared)
+public sealed class ModuleScriptsLoaded(string id, ScriptProgram program, ModuleScripts declared, IReadOnlySet<string> visibleModules)
 {
     public string Id => id;
 
@@ -994,12 +1346,24 @@ public sealed class ModuleScriptsLoaded(string id, ScriptProgram program, Module
 
     public ModuleScripts Declared => declared;
 
+    /// <summary>Module IDs directly visible to this module's scripts (itself plus its direct <c>requires</c>).</summary>
+    public IReadOnlySet<string> VisibleModules => visibleModules;
+
     public HashSet<string> Hooks { get; } = new(StringComparer.Ordinal);
 
     public HashSet<string> Events { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>Cross-module custom signal names (<c>"signal:&lt;name&gt;"</c>) its scripts listen to via <c>on(...)</c>.</summary>
+    /// <summary>Deprecated legacy cross-module custom signal names (<c>"signal:&lt;name&gt;"</c>) its scripts listen to via <c>on(...)</c>.</summary>
     public HashSet<string> Signals { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Qualified exported typed event names (<c>"&lt;module&gt;:&lt;event&gt;"</c>) its scripts subscribe to via <c>on(...)</c>.</summary>
+    public HashSet<string> ExportedEvents { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Local names of pure read-only queries exported via <c>exportQuery(name, ...)</c>.</summary>
+    public HashSet<string> ExportedQueries { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Local names of queued actions exported via <c>exportAction(name, ...)</c>.</summary>
+    public HashSet<string> ExportedActions { get; } = new(StringComparer.Ordinal);
 
     public HashSet<string> Timers { get; } = new(StringComparer.Ordinal);
 

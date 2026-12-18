@@ -114,5 +114,29 @@ public sealed record TaggedKind(string Tag, string What, Func<IReadOnlyList<Defi
     public DefinitionType? Find(string name) => Shapes().FirstOrDefault(shape => shape.Name == name);
 }
 
+/// <summary>An opaque JSON object (such as a definition's optional <c>meta</c> bag).</summary>
+public sealed record JsonObjectKind : FieldKind
+{
+    public override string Describe() => "JSON object";
+
+    public override string ScriptType(Func<string, bool> hasType) => "Readonly<Record<string, unknown>>";
+}
+
+/// <summary>A typed <see cref="Scripts.ScriptSchema"/> declaration (used by <c>"type": "data"</c> definitions).</summary>
+public sealed record ScriptSchemaKind : FieldKind
+{
+    public override string Describe() => $"script schema ({Scripts.ScriptSchema.FormatDescription})";
+
+    public override string ScriptType(Func<string, bool> hasType) => "unknown";
+}
+
+/// <summary>Any deterministic JSON value validated dynamically against an accompanying schema (used by <c>"type": "data"</c>).</summary>
+public sealed record AnyJsonKind : FieldKind
+{
+    public override string Describe() => "JSON value matching the declared schema";
+
+    public override string ScriptType(Func<string, bool> hasType) => "unknown";
+}
+
 /// <summary>One field of a definition type or object.</summary>
 public sealed record Field(string Name, FieldKind Kind, bool Required, string Description);

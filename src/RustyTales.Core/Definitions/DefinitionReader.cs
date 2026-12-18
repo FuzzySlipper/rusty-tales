@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
 
 namespace RustyTales.Core.Definitions;
@@ -185,6 +186,12 @@ public static partial class DefinitionReader
             if (type == DefinitionTypes.Table && diagnostics.Count == _errorsBefore)
             {
                 CheckTableRows(root);
+            }
+
+            JsonElement? normalizedRoot = null;
+            if (type == DefinitionTypes.Data && diagnostics.Count == _errorsBefore)
+            {
+                normalizedRoot = CheckData(root);
             }
 
             if (type == DefinitionTypes.Class && diagnostics.Count == _errorsBefore)
@@ -384,7 +391,7 @@ public static partial class DefinitionReader
                 return null;
             }
 
-            Definition definition = new(type, id!, module, file, root.Clone(), _expressions, _references, rootPath, fieldOrigins);
+            Definition definition = new(type, id!, module, file, normalizedRoot ?? root.Clone(), _expressions, _references, rootPath, fieldOrigins);
             foreach (DefinitionReadHook hook in domains.ReadHooks.Where(hook => hook.Type == type.Name && (hook.Kind is null || hook.Kind == kindName)))
             {
                 hook.Check(definition, (path, message) => Error(hook.Rule, path, message));
@@ -639,6 +646,19 @@ public static partial class DefinitionReader
                     break;
                 case TaggedKind tagged:
                     ReadTagged(value, tagged, path);
+                    break;
+                case JsonObjectKind:
+                    if (ExpectKind(value, JsonValueKind.Object, path, kind))
+                    {
+                        ScriptSchema.NormalizeUntypedJson(value, path, (at, message) => Error("definition.meta", at, message));
+                    }
+
+                    break;
+                case ScriptSchemaKind:
+                    ScriptSchema.Parse(value, path, (rule, at, message) => Error(rule, at, message), "definition.schema");
+                    break;
+                case AnyJsonKind:
+                    ScriptSchema.NormalizeUntypedJson(value, path, (at, message) => Error("definition.data", at, message));
                     break;
                 case UseKind:
                     ReadUse(value, path);
@@ -990,6 +1010,81 @@ public static partial class DefinitionReader
             {
                 Error("definition.field-required", path, "A modifier needs \"value\": a number expression added to the stat, check roll or track maximum.");
             }
+        }
+
+        private JsonElement? CheckData(JsonElement root)
+        {
+            ScriptSchemaType? schema = ScriptSchema.Parse(root.GetProperty("schema"), "$.schema", (rule, at, message) => Error(rule, at, message), "definition.schema");
+            if (schema is null)
+            {
+                return null;
+            }
+
+            bool hasRows = root.TryGetProperty("rows", out JsonElement rowsEl);
+            bool hasValue = root.TryGetProperty("value", out JsonElement valueEl);
+            if (hasRows == hasValue)
+            {
+                Error("data.payload", "$", "A data definition must declare either \"rows\" (an array of entries matching \"schema\") or \"value\" (a single value matching \"schema\"), not both.");
+                return null;
+            }
+
+            List<JsonElement>? normalizedRows = null;
+            JsonElement? normalizedValue = null;
+            if (hasRows)
+            {
+                normalizedRows = [];
+                int index = 0;
+                foreach (JsonElement row in rowsEl.EnumerateArray())
+                {
+                    JsonElement? normalized = ScriptSchema.NormalizeJson(row, schema, $"$.rows[{index++}]", (at, message) => Error("data.row", at, message));
+                    if (normalized is JsonElement ok)
+                    {
+                        normalizedRows.Add(ok);
+                    }
+                }
+            }
+            else
+            {
+                normalizedValue = ScriptSchema.NormalizeJson(valueEl, schema, "$.value", (at, message) => Error("data.value", at, message));
+            }
+
+            if (diagnostics.Count > _errorsBefore)
+            {
+                return null;
+            }
+
+            using MemoryStream buffer = new();
+            using (Utf8JsonWriter writer = new(buffer, new JsonWriterOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+            {
+                writer.WriteStartObject();
+                foreach (JsonProperty property in root.EnumerateObject())
+                {
+                    writer.WritePropertyName(property.Name);
+                    if (property.Name == "rows" && normalizedRows is not null)
+                    {
+                        writer.WriteStartArray();
+                        foreach (JsonElement row in normalizedRows)
+                        {
+                            row.WriteTo(writer);
+                        }
+
+                        writer.WriteEndArray();
+                    }
+                    else if (property.Name == "value" && normalizedValue is JsonElement okValue)
+                    {
+                        okValue.WriteTo(writer);
+                    }
+                    else
+                    {
+                        property.Value.WriteTo(writer);
+                    }
+                }
+
+                writer.WriteEndObject();
+            }
+
+            using JsonDocument doc = JsonDocument.Parse(buffer.ToArray());
+            return doc.RootElement.Clone();
         }
 
         private void CheckTableRows(JsonElement root)

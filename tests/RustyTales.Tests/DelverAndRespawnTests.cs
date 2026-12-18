@@ -793,11 +793,11 @@ public sealed class DelverAndRespawnTests
             runner.Execute("ambush", DeterministicRandom.Shared);
             runner.Execute("probe", DeterministicRandom.Shared);
 
-            SortedDictionary<string, Value> scriptState = runner.State.Domains.Get(ScriptsSection.Instance).Modules["spn-camp"].Fields;
-            Assert.Equal(4.5m, scriptState["spawned_x"].Number);
-            Assert.Equal(12m, scriptState["spawned_hp"].Number);
-            Assert.True(scriptState["lit_level"].Number > scriptState["dark_level"].Number + 0.4m,
-                $"Expected lit_level ({scriptState["lit_level"].Number}) >> dark_level ({scriptState["dark_level"].Number})");
+            SortedDictionary<string, JsonElement> scriptState = runner.State.Domains.Get(ScriptsSection.Instance).Modules["spn-camp"].Fields;
+            Assert.Equal(4.5m, scriptState["spawned_x"].GetDecimal());
+            Assert.Equal(12m, scriptState["spawned_hp"].GetDecimal());
+            Assert.True(scriptState["lit_level"].GetDecimal() > scriptState["dark_level"].GetDecimal() + 0.4m,
+                $"Expected lit_level ({scriptState["lit_level"].GetDecimal()}) >> dark_level ({scriptState["dark_level"].GetDecimal()})");
 
             // Save/load round-trip preserves dynamically spawned body!
             string saved = SaveFile.ToJson(runner.State, set);

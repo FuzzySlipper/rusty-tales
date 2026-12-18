@@ -4,6 +4,7 @@ using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
 using RustyTales.Sdk.Scripts;
 
@@ -254,7 +255,31 @@ public sealed class TalesVersionAndSurfaceTests
                 "state": {
                   "counter": 0,
                   "active": false,
-                  "phase": "idle"
+                  "phase": "idle",
+                  "tags": { "type": "string[]", "default": [] },
+                  "scores": { "type": { "map": "number" }, "default": {} },
+                  "last_run": { "type": { "record": { "floor": "number", "note": "string?" }, "nullable": true }, "default": null }
+                },
+                "exports": {
+                  "queries": {
+                    "summary": {
+                      "description": "Returns the sample summary.",
+                      "params": { "include_tags": "boolean?" },
+                      "returns": { "record": { "counter": "number", "phase": "string" } }
+                    }
+                  },
+                  "actions": {
+                    "bump": {
+                      "description": "Increments the sample counter.",
+                      "params": { "amount": "number" }
+                    }
+                  },
+                  "events": {
+                    "bumped": {
+                      "description": "Emitted after the sample counter changes.",
+                      "payload": { "record": { "counter": "number" } }
+                    }
+                  }
                 }
               }
             }
@@ -269,6 +294,7 @@ public sealed class TalesVersionAndSurfaceTests
             ("combat-behavior", "surface-sample:aggressive"),
             ("condition", "surface-sample:burning"),
             ("currency", "surface-sample:gold"),
+            ("data", "surface-sample:catalog"),
             ("encounter", "surface-sample:goblins"),
             ("event", "surface-sample:intro"),
             ("fx", "surface-sample:spark"),
@@ -282,7 +308,23 @@ public sealed class TalesVersionAndSurfaceTests
             ("variable", "surface-sample:gate_open"),
         ];
 
-        string declarations = ScriptDeclarations.Generate(TalesDomains.Default, definitions, manifest);
+        ScriptDeclarationContext context = new(
+            Core.Definitions.DefinitionReader.AllTypes(TalesDomains.Default)
+                .Where(type => type.Name != Kernel.Definitions.DefinitionType.PatchName)
+                .ToList(),
+            [
+                new ScriptDataDefinition(
+                    "surface-sample:catalog",
+                    new ScriptRecordType([
+                        new ScriptRecordField("item", ScriptPrimitiveType.String),
+                        new ScriptRecordField("cost", ScriptPrimitiveType.Number),
+                        new ScriptRecordField("stock", new ScriptPrimitiveType(ScriptPrimitive.Number, Nullable: true)),
+                    ]),
+                    IsRows: true),
+            ],
+            [manifest]);
+
+        string declarations = ScriptDeclarations.Generate(TalesDomains.Default, definitions, manifest, context);
         Golden.Verify("tales-script-lib.d.ts", ScriptDeclarations.Library + "\n");
         Golden.Verify("tales-script-surface.d.ts", declarations);
     }

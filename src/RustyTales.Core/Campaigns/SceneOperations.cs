@@ -1752,29 +1752,26 @@ public sealed class SceneOperations(CampaignRunner runner)
             return null;
         }
 
-        Kernel.Expressions.Value? declaredStart = null;
-        foreach ((string name, Kernel.Expressions.Value start) in loaded.Declared.State)
-        {
-            if (string.Equals(name, field, StringComparison.Ordinal))
-            {
-                declaredStart = start;
-                break;
-            }
-        }
-
-        if (declaredStart is not Kernel.Expressions.Value startValue)
+        Kernel.Modules.ScriptStateField? declared = loaded.Declared.State
+            .FirstOrDefault(entry => string.Equals(entry.Name, field, StringComparison.Ordinal));
+        if (declared is null)
         {
             return null;
         }
 
+        JsonElement value = declared.Default;
         if (State.Domains.Find(Sdk.Scripts.ScriptsSection.Instance) is Sdk.Scripts.ScriptState scriptState
-            && scriptState.Of(loaded.Id).Fields.TryGetValue(field, out Kernel.Expressions.Value stored)
-            && stored.Type == startValue.Type)
+            && scriptState.Of(loaded.Id).Fields.TryGetValue(field, out JsonElement stored))
         {
-            return stored;
+            bool invalid = false;
+            JsonElement? normalized = Kernel.Scripts.ScriptSchema.NormalizeJson(stored, declared.Type, field, (_, _) => invalid = true);
+            if (!invalid && normalized is JsonElement ok)
+            {
+                value = ok;
+            }
         }
 
-        return startValue;
+        return Kernel.Scripts.ScriptSchema.TryToScalar(value);
     }
 
     private Definition ResolveAreaTarget(JsonElement operation, Definition fallback)

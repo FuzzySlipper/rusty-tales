@@ -416,7 +416,7 @@ public sealed class ScriptTests
         (int code, string output) = Tales(scratch, "play", "--campaign", tale, "--seed", "3", "--script", "none.script");
         Assert.NotEqual(0, code);
         Assert.Contains("error[script.load]", output, StringComparison.Ordinal);
-        Assert.Contains("say() runs only inside a hook, event or timer handler", output, StringComparison.Ordinal);
+        Assert.Contains("say() runs only inside a hook, event, timer, command, query or action handler", output, StringComparison.Ordinal);
 
         File.WriteAllText(Path.Combine(tale, "scripts", "out", "probe.js"), """hook("volley.reloads", function () { return true; });""");
         (code, output) = Tales(scratch, "play", "--campaign", tale, "--seed", "3", "--script", "none.script");
@@ -599,7 +599,7 @@ public sealed class ScriptTests
         Assert.Empty(set.Diagnostics);
         List<PlayFact> facts = Gallery(set).Facts;
 
-        Assert.Equal(0.333333m, Assert.Single(facts.OfType<ScriptStateFact>()).Value.Number);
+        Assert.Equal(0.333333m, Assert.Single(facts.OfType<ScriptStateFact>()).Value.GetDecimal());
         Assert.Equal(0.333333m, Assert.Single(facts.OfType<VariableFact>(), fact => fact.Variable == "third").Value.Number);
         ScriptFailedFact failed = Assert.Single(facts.OfType<ScriptFailedFact>());
         Assert.Contains("on campaign.event", failed.Call, StringComparison.Ordinal);
@@ -670,7 +670,9 @@ public sealed class ScriptTests
         Assert.Empty(problems);
         Assert.Equal(["scripts/a.ts", "scripts/deep/b.ts"], scripts.Files);
         Assert.Equal("scripts/out/deep/b.js", ModuleScripts.CompiledPath("scripts/deep/b.ts"));
-        Assert.Equal([("phase", Value.Of("idle")), ("count", Value.Of(0m)), ("lit", Value.Of(false))], scripts.State);
+        Assert.Equal(
+            [("phase", Value.Of("idle")), ("count", Value.Of(0m)), ("lit", Value.Of(false))],
+            scripts.State.Select(field => (field.Name, ScriptSchema.TryToScalar(field.Default)!.Value)));
 
         string bad = scratch.Manifest("bad", """
             { "format": 1, "id": "bad", "kind": "campaign", "version": "0.1.0", "title": "Bad", "requires": [], "provenance": "Test.",

@@ -14,7 +14,7 @@ internal static class InspectCommand
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--modules", "--extension"], ["--trace"]);
         if (error is null && parsed.Positionals.Count is < 1 or > 2)
         {
-            error = "Usage: tales module inspect <path> [<type> | <id> | <module>:<id>] [--trace] [--modules <dir>]... [--extension <id>]...";
+            error = "Usage: tales module inspect <path> [exports | <type> | <id> | <module>:<id>] [--trace] [--modules <dir>]... [--extension <id>]...";
         }
 
         if (error is not null)
@@ -41,13 +41,19 @@ internal static class InspectCommand
             }
             else
             {
-                output.DefinitionList(rules, rules.Definitions, includeStats: true);
+                output.DefinitionList(rules, rules.Definitions, includeStats: true, modules: set.LoadOrder);
             }
 
             return TalesCli.Ok;
         }
 
         string selector = parsed.Positionals[1];
+        if (selector == "exports")
+        {
+            output.ScriptExports(set.LoadOrder);
+            return TalesCli.Ok;
+        }
+
         DefinitionType? type = DefinitionReader.FindType(selector, rules.Domains);
         if (type is not null)
         {
@@ -70,7 +76,7 @@ internal static class InspectCommand
         if (matches.Count == 0)
         {
             string types = string.Join(", ", DefinitionTypes.All.Select(definitionType => definitionType.Name));
-            return output.UsageError($"Nothing matches '{selector}'. Select a definition type ({types}), an ID, or module:id. Run without a selector to list everything.");
+            return output.UsageError($"Nothing matches '{selector}'. Select \"exports\", a definition type ({types}), an ID, or module:id. Run without a selector to list everything.");
         }
 
         if (parsed.Has("--trace") && matches.All(definition => definition.Type == DefinitionTypes.CombatBehavior))

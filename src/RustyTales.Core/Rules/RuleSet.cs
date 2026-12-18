@@ -36,6 +36,8 @@ public sealed class RuleSet : IDefinitionLookup
 
     IDefinition IDefinitionLookup.Reference(IDefinition from, string localPath) => Reference((Definition)from, localPath);
 
+    ScriptSet? IDefinitionLookup.Scripts => Scripts;
+
     /// <summary>The modules these rules were built from.</summary>
     internal IReadOnlyList<Kernel.Modules.LoadedModule> Modules { get; set; } = [];
 

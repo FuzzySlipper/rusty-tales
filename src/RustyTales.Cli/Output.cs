@@ -817,8 +817,13 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         WriteRolls(seed, rolls);
     }
 
-    public void DefinitionList(RuleSet rules, IReadOnlyList<Definition> definitions, bool includeStats)
+    public void DefinitionList(RuleSet rules, IReadOnlyList<Definition> definitions, bool includeStats, IReadOnlyList<LoadedModule>? modules = null)
     {
+        List<ModuleManifest> exportModules = modules?
+            .Select(loaded => loaded.Manifest)
+            .Where(manifest => manifest.Scripts is not null && !manifest.Scripts.ExportsOrEmpty.IsEmpty)
+            .ToList() ?? [];
+
         if (json)
         {
             WriteJson(new
@@ -828,6 +833,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                 stats = includeStats
                     ? rules.Stats.Values.OrderBy(stat => stat.Id, StringComparer.Ordinal).Select(stat => new { id = stat.Id, kind = stat.Definition.Type.Name, type = ExprTypes.Name(stat.Type) })
                     : null,
+                exports = exportModules.Count > 0 ? exportModules.Select(ModuleExportsJson) : null,
             });
             return;
         }
@@ -849,6 +855,100 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                 writer.WriteLine($"  {stat.Id,-16} {stat.Definition.Type.Name,-10} {ExprTypes.Name(stat.Type)}");
             }
         }
+
+        if (exportModules.Count > 0)
+        {
+            WriteScriptExportsText(exportModules);
+        }
+    }
+
+    /// <summary>Prints the declared <c>scripts.exports</c> contracts (queries, actions, events) for loaded modules, including packed <c>.rpak</c> modules with zero <c>.ts</c> sources.</summary>
+    public void ScriptExports(IReadOnlyList<LoadedModule> modules)
+    {
+        List<ModuleManifest> exportModules = modules
+            .Select(loaded => loaded.Manifest)
+            .Where(manifest => manifest.Scripts is not null && !manifest.Scripts.ExportsOrEmpty.IsEmpty)
+            .ToList();
+        if (json)
+        {
+            WriteJson(new
+            {
+                ok = true,
+                exports = exportModules.Select(ModuleExportsJson),
+            });
+            return;
+        }
+
+        if (exportModules.Count == 0)
+        {
+            writer.WriteLine("No loaded module declares scripts.exports.");
+            return;
+        }
+
+        WriteScriptExportsText(exportModules);
+    }
+
+    private void WriteScriptExportsText(IReadOnlyList<ModuleManifest> exportModules)
+    {
+        writer.WriteLine("script exports (queries, actions and events declared in module.json):");
+        foreach (ModuleManifest manifest in exportModules)
+        {
+            ModuleScriptExports exports = manifest.Scripts!.ExportsOrEmpty;
+            writer.WriteLine($"  {manifest.Id} {manifest.Version}:");
+            foreach (ScriptExportQuery q in exports.Queries)
+            {
+                string desc = string.IsNullOrWhiteSpace(q.Description) ? "" : $"  — {q.Description}";
+                writer.WriteLine($"    query  {manifest.Id}:{q.Name}({q.Params.ToTypeScript(optionalNullableFields: true)}) => {q.Returns.ToTypeScript()}{desc}");
+            }
+
+            foreach (ScriptExportAction a in exports.Actions)
+            {
+                string desc = string.IsNullOrWhiteSpace(a.Description) ? "" : $"  — {a.Description}";
+                writer.WriteLine($"    action {manifest.Id}:{a.Name}({a.Params.ToTypeScript(optionalNullableFields: true)}) => string | void{desc}");
+            }
+
+            foreach (ScriptExportEvent ev in exports.Events)
+            {
+                string desc = string.IsNullOrWhiteSpace(ev.Description) ? "" : $"  — {ev.Description}";
+                writer.WriteLine($"    event  {manifest.Id}:{ev.Name} {ev.Payload.ToTypeScript()}{desc}");
+            }
+        }
+    }
+
+    private static object ModuleExportsJson(ModuleManifest manifest)
+    {
+        ModuleScriptExports exports = manifest.Scripts!.ExportsOrEmpty;
+        return new
+        {
+            module = manifest.Id,
+            version = manifest.Version.ToString(),
+            queries = exports.Queries.Select(q => new
+            {
+                name = q.Name,
+                qualified = $"{manifest.Id}:{q.Name}",
+                description = q.Description,
+                @params = q.Params.ToSchemaJson(),
+                params_ts = q.Params.ToTypeScript(optionalNullableFields: true),
+                returns = q.Returns.ToSchemaJson(),
+                returns_ts = q.Returns.ToTypeScript(),
+            }),
+            actions = exports.Actions.Select(a => new
+            {
+                name = a.Name,
+                qualified = $"{manifest.Id}:{a.Name}",
+                description = a.Description,
+                @params = a.Params.ToSchemaJson(),
+                params_ts = a.Params.ToTypeScript(optionalNullableFields: true),
+            }),
+            events = exports.Events.Select(ev => new
+            {
+                name = ev.Name,
+                qualified = $"{manifest.Id}:{ev.Name}",
+                description = ev.Description,
+                payload = ev.Payload.ToSchemaJson(),
+                payload_ts = ev.Payload.ToTypeScript(),
+            }),
+        };
     }
 
     public void Definitions(RuleSet rules, IReadOnlyList<Definition> definitions)
@@ -1414,6 +1514,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
     private static bool IsInternalScriptTrace(PlayFact fact) =>
         fact is RustyTales.Sdk.Scripts.ScriptStateFact
             or RustyTales.Sdk.Scripts.ScriptOperationFact
+            or RustyTales.Sdk.Scripts.ScriptActionFact
             or RustyTales.Sdk.Scripts.ScriptTimerSetFact
             or RustyTales.Sdk.Scripts.ScriptTimerFact;
 

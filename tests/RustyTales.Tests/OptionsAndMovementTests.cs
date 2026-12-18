@@ -63,7 +63,7 @@ public sealed class OptionsAndMovementTests
             }
 
             ScriptState scripts = session.Runner.State.Domains.Get(ScriptsSection.Instance);
-            Assert.Equal(1.5m, scripts.Of("opts-camp").Fields["difficulty_scale"].Number);
+            Assert.Equal(1.5m, scripts.Of("opts-camp").Fields["difficulty_scale"].GetDecimal());
 
             // Select option via console command `option`.
             using (JsonDocument consoleOpt = JsonDocument.Parse("""{"action":"console","command":"option music_style classic"}"""))

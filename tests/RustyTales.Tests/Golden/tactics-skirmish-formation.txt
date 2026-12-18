@@ -8,6 +8,8 @@ Fields:
       Local ID: lowercase letters, digits and underscores, starting with a letter, for example "fighter" or "save_spell". Other modules refer to it as "module:id".
   extends (optional): text
       Optional ID ("id" or "module:id") of another definition of the same type to inherit top-level fields from. Fields set here replace the parent's; set an optional field to null to remove it.
+  meta (optional): JSON object
+      Optional module-authored metadata object (arbitrary JSON object) readable by scripts via def(type, id).meta.
   name (required): text
       What the formation is called.
   positions (required): array of object { at, label?, roles?, fixed?, vital? }

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Scripts;
 
 namespace RustyTales.Kernel.Modules;
 
@@ -40,7 +41,17 @@ public static class ManifestReader
 
     private static readonly string[] NativeFields = ["domain", "game", "sdk"];
 
-    private static readonly string[] ScriptsFields = ["files", "state"];
+    private static readonly string[] ScriptsFields = ["files", "state", "exports"];
+
+    private static readonly string[] StateObjectFields = ["type", "default"];
+
+    private static readonly string[] ExportsFields = ["queries", "actions", "events"];
+
+    private static readonly string[] ExportQueryFields = ["description", "params", "returns"];
+
+    private static readonly string[] ExportActionFields = ["description", "params"];
+
+    private static readonly string[] ExportEventFields = ["description", "payload"];
 
     private static readonly string[] OptionFields = ["id", "label", "description", "kind", "default", "min", "max", "step", "choices", "command", "script_state", "variable"];
 
@@ -485,7 +496,7 @@ public static class ManifestReader
                 }
             }
 
-            List<(string, Value)> state = [];
+            List<ScriptStateField> state = [];
             if (value.TryGetProperty("state", out JsonElement stateValue))
             {
                 if (stateValue.ValueKind != JsonValueKind.Object)
@@ -497,31 +508,282 @@ public static class ManifestReader
                     foreach (JsonProperty field in stateValue.EnumerateObject())
                     {
                         string at = $"$.scripts.state.{field.Name}";
-                        Value? start = field.Value.ValueKind switch
-                        {
-                            JsonValueKind.Number => Value.Of(field.Value.GetDecimal()),
-                            JsonValueKind.True => Value.Of(true),
-                            JsonValueKind.False => Value.Of(false),
-                            JsonValueKind.String => Value.Of(field.Value.GetString()!),
-                            _ => null,
-                        };
                         if (!ModuleScripts.IsFieldName(field.Name))
                         {
                             Error("manifest.scripts.state", at, $"'{field.Name}' isn't a state field name: use a lowercase letter, then lowercase letters, digits and underscores.");
+                            continue;
                         }
-                        else if (start is null)
+
+                        if (ReadStateField(field.Name, field.Value, at) is ScriptStateField parsedField)
                         {
-                            Error("manifest.scripts.state", at, "A state field's starting value is a number, true or false, or a string; its type is the field's type.");
-                        }
-                        else
-                        {
-                            state.Add((field.Name, start.Value));
+                            state.Add(parsedField);
                         }
                     }
                 }
             }
 
-            return diagnostics.Count > errorsBefore ? null : new ModuleScripts(files, state);
+            ModuleScriptExports? exports = null;
+            if (value.TryGetProperty("exports", out JsonElement exportsValue))
+            {
+                exports = ReadScriptExports(exportsValue);
+            }
+
+            return diagnostics.Count > errorsBefore ? null : new ModuleScripts(files, state, exports);
+        }
+
+        private ScriptStateField? ReadStateField(string name, JsonElement value, string at)
+        {
+            if (ScriptSchema.InferScalar(value) is ScriptPrimitiveType primitive)
+            {
+                JsonElement? normalized = ScriptSchema.NormalizeJson(value, primitive, at, (path, message) => Error("manifest.scripts.state", path, message));
+                return normalized is JsonElement ok ? new ScriptStateField(name, primitive, ok) : null;
+            }
+
+            if (value.ValueKind != JsonValueKind.Object)
+            {
+                Error("manifest.scripts.state", at, "A state field is either a scalar default (number, true or false, or string) or an object { \"type\": <schema>, \"default\": <value> }.");
+                return null;
+            }
+
+            int before = diagnostics.Count;
+            foreach (JsonProperty property in value.EnumerateObject())
+            {
+                if (!StateObjectFields.Contains(property.Name))
+                {
+                    Error("manifest.scripts.state", $"{at}.{property.Name}", $"'{property.Name}' is not a typed state field key. Use {{ \"type\": <schema>, \"default\": <value> }}.");
+                }
+            }
+
+            ScriptSchemaType? schema = null;
+            if (!value.TryGetProperty("type", out JsonElement typeEl))
+            {
+                Error("manifest.scripts.state", at, "A structured state field needs \"type\" (its schema) and \"default\" (its starting value), like { \"type\": \"string[]\", \"default\": [] }.");
+            }
+            else
+            {
+                schema = ScriptSchema.Parse(typeEl, $"{at}.type", Error, "manifest.scripts.state");
+            }
+
+            if (!value.TryGetProperty("default", out JsonElement defaultEl))
+            {
+                Error("manifest.scripts.state", at, "A structured state field needs \"default\" (its starting value matching \"type\"), like { \"type\": \"string[]\", \"default\": [] }.");
+            }
+            else if (schema is not null && diagnostics.Count == before)
+            {
+                JsonElement? normalized = ScriptSchema.NormalizeJson(defaultEl, schema, $"{at}.default", (path, message) => Error("manifest.scripts.state", path, message));
+                if (normalized is JsonElement ok && diagnostics.Count == before)
+                {
+                    return new ScriptStateField(name, schema, ok);
+                }
+            }
+
+            return null;
+        }
+
+        private ModuleScriptExports? ReadScriptExports(JsonElement value)
+        {
+            if (value.ValueKind != JsonValueKind.Object)
+            {
+                Error("manifest.field-type", "$.scripts.exports", $"\"exports\" must be an object with optional \"queries\", \"actions\", and \"events\", but it is {JsonFiles.Describe(value.ValueKind)}.");
+                return null;
+            }
+
+            int before = diagnostics.Count;
+            foreach (JsonProperty property in value.EnumerateObject())
+            {
+                if (!ExportsFields.Contains(property.Name))
+                {
+                    Error("manifest.unknown-field", $"$.scripts.exports.{property.Name}", $"'{property.Name}' is not a scripts.exports field. Fields are: {string.Join(", ", ExportsFields)}.");
+                }
+            }
+
+            List<ScriptExportQuery> queries = [];
+            if (value.TryGetProperty("queries", out JsonElement queriesEl))
+            {
+                if (queriesEl.ValueKind != JsonValueKind.Object)
+                {
+                    Error("manifest.field-type", "$.scripts.exports.queries", $"\"queries\" must be an object mapping query names to {{ \"params\"?, \"returns\", \"description\"? }}, but it is {JsonFiles.Describe(queriesEl.ValueKind)}.");
+                }
+                else
+                {
+                    foreach (JsonProperty entry in queriesEl.EnumerateObject())
+                    {
+                        string at = $"$.scripts.exports.queries.{entry.Name}";
+                        if (!ModuleScripts.IsFieldName(entry.Name))
+                        {
+                            Error("manifest.scripts.exports", at, $"'{entry.Name}' isn't a valid export name: use a lowercase letter, then lowercase letters, digits and underscores.");
+                            continue;
+                        }
+
+                        if (ReadExportQuery(entry.Name, entry.Value, at) is ScriptExportQuery query)
+                        {
+                            queries.Add(query);
+                        }
+                    }
+                }
+            }
+
+            List<ScriptExportAction> actions = [];
+            if (value.TryGetProperty("actions", out JsonElement actionsEl))
+            {
+                if (actionsEl.ValueKind != JsonValueKind.Object)
+                {
+                    Error("manifest.field-type", "$.scripts.exports.actions", $"\"actions\" must be an object mapping action names to {{ \"params\"?, \"description\"? }}, but it is {JsonFiles.Describe(actionsEl.ValueKind)}.");
+                }
+                else
+                {
+                    foreach (JsonProperty entry in actionsEl.EnumerateObject())
+                    {
+                        string at = $"$.scripts.exports.actions.{entry.Name}";
+                        if (!ModuleScripts.IsFieldName(entry.Name))
+                        {
+                            Error("manifest.scripts.exports", at, $"'{entry.Name}' isn't a valid export name: use a lowercase letter, then lowercase letters, digits and underscores.");
+                            continue;
+                        }
+
+                        if (ReadExportAction(entry.Name, entry.Value, at) is ScriptExportAction action)
+                        {
+                            actions.Add(action);
+                        }
+                    }
+                }
+            }
+
+            List<ScriptExportEvent> events = [];
+            if (value.TryGetProperty("events", out JsonElement eventsEl))
+            {
+                if (eventsEl.ValueKind != JsonValueKind.Object)
+                {
+                    Error("manifest.field-type", "$.scripts.exports.events", $"\"events\" must be an object mapping event names to {{ \"payload\"?, \"description\"? }}, but it is {JsonFiles.Describe(eventsEl.ValueKind)}.");
+                }
+                else
+                {
+                    foreach (JsonProperty entry in eventsEl.EnumerateObject())
+                    {
+                        string at = $"$.scripts.exports.events.{entry.Name}";
+                        if (!ModuleScripts.IsFieldName(entry.Name))
+                        {
+                            Error("manifest.scripts.exports", at, $"'{entry.Name}' isn't a valid export name: use a lowercase letter, then lowercase letters, digits and underscores.");
+                            continue;
+                        }
+
+                        if (ReadExportEvent(entry.Name, entry.Value, at) is ScriptExportEvent ev)
+                        {
+                            events.Add(ev);
+                        }
+                    }
+                }
+            }
+
+            return diagnostics.Count > before ? null : new ModuleScriptExports(queries, actions, events);
+        }
+
+        private ScriptExportQuery? ReadExportQuery(string name, JsonElement value, string at)
+        {
+            if (value.ValueKind != JsonValueKind.Object)
+            {
+                Error("manifest.scripts.exports", at, $"Exported query '{name}' must be an object {{ \"params\"?, \"returns\", \"description\"? }}, but it is {JsonFiles.Describe(value.ValueKind)}.");
+                return null;
+            }
+
+            int before = diagnostics.Count;
+            foreach (JsonProperty property in value.EnumerateObject())
+            {
+                if (!ExportQueryFields.Contains(property.Name))
+                {
+                    Error("manifest.unknown-field", $"{at}.{property.Name}", $"'{property.Name}' is not an exported query field. Fields are: {string.Join(", ", ExportQueryFields)}.");
+                }
+            }
+
+            string? description = ReadOptionalDescription(value, at);
+            ScriptRecordType? parameters = value.TryGetProperty("params", out JsonElement paramsEl)
+                ? ScriptSchema.ParseFieldMap(paramsEl, $"{at}.params", Error, "manifest.scripts.exports")
+                : ScriptRecordType.Empty;
+
+            ScriptSchemaType? returns = null;
+            if (!value.TryGetProperty("returns", out JsonElement returnsEl))
+            {
+                Error("manifest.scripts.exports", at, $"Exported query '{name}' needs \"returns\" (a schema type, such as \"number\" or {{ \"record\": {{ ... }} }}).");
+            }
+            else
+            {
+                returns = ScriptSchema.Parse(returnsEl, $"{at}.returns", Error, "manifest.scripts.exports");
+            }
+
+            return diagnostics.Count > before || parameters is null || returns is null
+                ? null
+                : new ScriptExportQuery(name, parameters, returns, description);
+        }
+
+        private ScriptExportAction? ReadExportAction(string name, JsonElement value, string at)
+        {
+            if (value.ValueKind != JsonValueKind.Object)
+            {
+                Error("manifest.scripts.exports", at, $"Exported action '{name}' must be an object {{ \"params\"?, \"description\"? }}, but it is {JsonFiles.Describe(value.ValueKind)}.");
+                return null;
+            }
+
+            int before = diagnostics.Count;
+            foreach (JsonProperty property in value.EnumerateObject())
+            {
+                if (!ExportActionFields.Contains(property.Name))
+                {
+                    Error("manifest.unknown-field", $"{at}.{property.Name}", $"'{property.Name}' is not an exported action field. Fields are: {string.Join(", ", ExportActionFields)}.");
+                }
+            }
+
+            string? description = ReadOptionalDescription(value, at);
+            ScriptRecordType? parameters = value.TryGetProperty("params", out JsonElement paramsEl)
+                ? ScriptSchema.ParseFieldMap(paramsEl, $"{at}.params", Error, "manifest.scripts.exports")
+                : ScriptRecordType.Empty;
+
+            return diagnostics.Count > before || parameters is null
+                ? null
+                : new ScriptExportAction(name, parameters, description);
+        }
+
+        private ScriptExportEvent? ReadExportEvent(string name, JsonElement value, string at)
+        {
+            if (value.ValueKind != JsonValueKind.Object)
+            {
+                Error("manifest.scripts.exports", at, $"Exported event '{name}' must be an object {{ \"payload\"?, \"description\"? }}, but it is {JsonFiles.Describe(value.ValueKind)}.");
+                return null;
+            }
+
+            int before = diagnostics.Count;
+            foreach (JsonProperty property in value.EnumerateObject())
+            {
+                if (!ExportEventFields.Contains(property.Name))
+                {
+                    Error("manifest.unknown-field", $"{at}.{property.Name}", $"'{property.Name}' is not an exported event field. Fields are: {string.Join(", ", ExportEventFields)}.");
+                }
+            }
+
+            string? description = ReadOptionalDescription(value, at);
+            ScriptSchemaType? payload = value.TryGetProperty("payload", out JsonElement payloadEl)
+                ? ScriptSchema.Parse(payloadEl, $"{at}.payload", Error, "manifest.scripts.exports")
+                : ScriptRecordType.Empty;
+
+            return diagnostics.Count > before || payload is null
+                ? null
+                : new ScriptExportEvent(name, payload, description);
+        }
+
+        private string? ReadOptionalDescription(JsonElement obj, string at)
+        {
+            if (!obj.TryGetProperty("description", out JsonElement descEl))
+            {
+                return null;
+            }
+
+            if (descEl.ValueKind != JsonValueKind.String)
+            {
+                Error("manifest.field-type", $"{at}.description", $"\"description\" must be a string, but it is {JsonFiles.Describe(descEl.ValueKind)}.");
+                return null;
+            }
+
+            string text = descEl.GetString()!.Trim();
+            return text.Length == 0 ? null : text;
         }
 
         private IReadOnlyList<ModuleOption>? ReadOptions(JsonElement value)

@@ -1,5 +1,6 @@
 using System.Text.Json;
-using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Scripts;
 
 namespace RustyTales.Sdk.Scripts;
 
@@ -9,7 +10,7 @@ public sealed record ScriptTimer(long AtMs, string Name);
 /// <summary>One module's script state: the fields its scripts have set (the rest are at their declared start) and its pending timers, in the order they were set.</summary>
 public sealed class ModuleScriptState
 {
-    public SortedDictionary<string, Value> Fields { get; } = new(StringComparer.Ordinal);
+    public SortedDictionary<string, JsonElement> Fields { get; } = new(StringComparer.Ordinal);
 
     public List<ScriptTimer> Timers { get; } = [];
 }
@@ -36,6 +37,10 @@ public sealed class ScriptState
 /// calls, <c>{ "module": { "state": { field: value }, "timers": [{ "at_ms", "timer" }] } }</c>.
 /// A script has nowhere else to keep anything, since every call runs in a
 /// fresh engine, so a save taken at any step reloads to the same play.
+/// Fields may be scalars, records, lists, maps, or nullable values conforming
+/// to the module's declared <c>scripts.state</c> schema; if a saved field no
+/// longer matches its declared schema, it is reset to its declared default with
+/// a warning rather than refusing the save.
 /// </summary>
 public sealed class ScriptsSection : StateSection<ScriptState>
 {
@@ -58,20 +63,10 @@ public sealed class ScriptsSection : StateSection<ScriptState>
 
             writer.WriteStartObject(module);
             writer.WriteStartObject("state");
-            foreach ((string field, Value value) in moduleState.Fields)
+            foreach ((string field, JsonElement value) in moduleState.Fields)
             {
-                switch (value.Type)
-                {
-                    case ExprType.Number:
-                        writer.WriteNumber(field, value.Number);
-                        break;
-                    case ExprType.Boolean:
-                        writer.WriteBoolean(field, value.Boolean);
-                        break;
-                    default:
-                        writer.WriteString(field, value.Text);
-                        break;
-                }
+                writer.WritePropertyName(field);
+                value.WriteTo(writer);
             }
 
             writer.WriteEndObject();
@@ -92,6 +87,7 @@ public sealed class ScriptsSection : StateSection<ScriptState>
     public override ScriptState Read(JsonElement json, StateReadContext context)
     {
         ScriptState state = new();
+        ScriptSet? loadedScripts = context.Definitions.Scripts;
         foreach (JsonProperty module in json.EnumerateObject())
         {
             ModuleScriptState moduleState = state.Of(module.Name);
@@ -101,6 +97,7 @@ public sealed class ScriptsSection : StateSection<ScriptState>
                 continue;
             }
 
+            ModuleScriptsLoaded? loadedModule = loadedScripts?.FindModule(module.Name);
             if (module.Value.TryGetProperty("state", out JsonElement fields))
             {
                 if (fields.ValueKind != JsonValueKind.Object)
@@ -111,21 +108,40 @@ public sealed class ScriptsSection : StateSection<ScriptState>
                 {
                     foreach (JsonProperty field in fields.EnumerateObject())
                     {
-                        Value? value = field.Value.ValueKind switch
+                        string fieldPath = $"$.{module.Name}.state.{field.Name}";
+                        if (loadedModule is not null)
                         {
-                            JsonValueKind.Number when field.Value.TryGetDecimal(out decimal number) => Value.Of(number),
-                            JsonValueKind.True => Value.Of(true),
-                            JsonValueKind.False => Value.Of(false),
-                            JsonValueKind.String => Value.Of(field.Value.GetString()!),
-                            _ => null,
-                        };
-                        if (value is null)
-                        {
-                            context.Error($"$.{module.Name}.state.{field.Name}", "A script state field is a number, true or false, or a string.");
+                            ScriptStateField? declared = loadedModule.Declared.State.FirstOrDefault(entry => entry.Name == field.Name);
+                            if (declared is null)
+                            {
+                                context.Dropped(fieldPath, $"Module '{module.Name}' no longer declares script state field '{field.Name}'.");
+                                continue;
+                            }
+
+                            List<string> mismatches = [];
+                            JsonElement? normalized = ScriptSchema.NormalizeJson(field.Value, declared.Type, fieldPath, (at, message) => mismatches.Add($"{at}: {message}"));
+                            if (normalized is JsonElement ok && mismatches.Count == 0)
+                            {
+                                moduleState.Fields[field.Name] = ok;
+                            }
+                            else
+                            {
+                                string detail = mismatches.Count > 0 ? mismatches[0] : "shape mismatch";
+                                context.Dropped(fieldPath, $"Script state field '{module.Name}.{field.Name}' no longer matches its declared type ({declared.Type.Describe()}): {detail} Resetting it to its declared default.");
+                            }
                         }
                         else
                         {
-                            moduleState.Fields[field.Name] = value.Value;
+                            List<string> problems = [];
+                            JsonElement? normalized = ScriptSchema.NormalizeUntypedJson(field.Value, fieldPath, (at, message) => problems.Add($"{at}: {message}"));
+                            if (normalized is JsonElement ok && problems.Count == 0)
+                            {
+                                moduleState.Fields[field.Name] = ok;
+                            }
+                            else
+                            {
+                                context.Error(fieldPath, problems.Count > 0 ? problems[0] : "A script state field must be a deterministic JSON value.");
+                            }
                         }
                     }
                 }
