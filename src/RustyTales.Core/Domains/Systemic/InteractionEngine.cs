@@ -1325,13 +1325,18 @@ public static class InteractionEngine
 
         facts.Add(new InteractionRuleFact(rule.Id, verb, subject?.Name, target.Name, renderedText));
 
-        bool hasAuthoredOps = rule.Owner.Json.TryGetProperty("operations", out JsonElement ops)
-            && ops.ValueKind == JsonValueKind.Array
-            && ops.GetArrayLength() > 0;
-        if (hasAuthoredOps)
+        bool hasAuthoredEffects = false;
+        if (rule.Owner.Json.TryGetProperty("operations", out JsonElement ops) && ops.ValueKind == JsonValueKind.Array)
         {
             foreach (JsonElement opEl in ops.EnumerateArray())
             {
+                if (opEl.TryGetProperty("op", out JsonElement opKind)
+                    && opKind.ValueKind == JsonValueKind.String
+                    && !string.Equals(opKind.GetString(), "text", StringComparison.Ordinal))
+                {
+                    hasAuthoredEffects = true;
+                }
+
                 ExecuteInteractionOp(runner, rule.Owner, opEl, subject, target, nowMs, dice, index, facts);
             }
         }
@@ -1364,9 +1369,9 @@ public static class InteractionEngine
                 if (claimed && handleAnswer is null)
                 {
                     // An accepted two-phase interaction.handle hook failed (ScriptFailedFact already emitted,
-                    // queued effects discarded). Preserve the subject on handler-only rules, but still
-                    // consume it on mixed rules whose authored operations already executed.
-                    if (!hasAuthoredOps)
+                    // queued effects discarded). Preserve the subject when no authored gameplay effects ran
+                    // (including narration-only `text` ops), but still consume it when authored effects did run.
+                    if (!hasAuthoredEffects)
                     {
                         return;
                     }

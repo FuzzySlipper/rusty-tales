@@ -2113,6 +2113,7 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
                 "subject": { "kind": "item", "tags": ["ingredient"] },
                 "target": { "kind": "object", "tags": ["oven"] },
                 "consume_subject": true,
+                "operations": [{ "op": "text", "text": "You start the recipe." }],
                 "handler": "chem-camp:bake_herb"
               },
               {
