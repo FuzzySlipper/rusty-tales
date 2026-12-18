@@ -1,0 +1,459 @@
+using System.Text;
+using System.Text.Json;
+using RustyTales.Cli;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
+using RustyTales.Sdk.Scripts;
+
+namespace RustyTales.Tests;
+
+/// <summary>
+/// Verification for Milestone 1.3 (#11925): backwards-compatible <c>(state, payload?)</c>
+/// timer handlers, deterministic payloads, tag replacement and <c>cancel_timer(tag)</c>,
+/// global chronological cross-module timer ordering with <c>(AtMs, load order, insertion order)</c>
+/// tie-breaking, same-tick live liveness checks, and single-step scheduling semantics.
+/// </summary>
+public sealed class ScriptTimerOrderingAndPayloadTests
+{
+    private static readonly DomainRegistry BuiltIn = TalesDomains.Default;
+
+    private sealed class TimedContext(DomainState state, IDefinitionLookup definitions, DomainRegistry domains, List<PlayFact> facts, ScriptSet scripts, long nowMs)
+        : DomainContext(state, definitions, domains, new DiceRoller(DeterministicRandom.Shared, 1, "timer.test"), facts, scripts)
+    {
+        public long CurrentMs { get; set; } = nowMs;
+
+        public override long NowMs => CurrentMs;
+    }
+
+    private static (int Code, string Output) RunCli(TempModules scratch, params string[] args)
+    {
+        using StringWriter output = new();
+        int code = TalesCli.Run(args, output, scratch.Root, BuiltIn);
+        return (code, output.ToString());
+    }
+
+    private static (string RulesDir, string CampDir) CreatePair(
+        TempModules scratch,
+        string rulesId,
+        string campId,
+        string? rulesScriptsJson,
+        string campScriptsJson)
+    {
+        if (!Directory.Exists(Path.Combine(scratch.Root, "tiny-art")))
+        {
+            scratch.Manifest("tiny-art", """
+                { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+                """);
+        }
+
+        string rulesScripts = rulesScriptsJson is null ? "" : $",\n  \"scripts\": {rulesScriptsJson}";
+        string rulesDir = scratch.Manifest(rulesId, $$"""
+            {
+              "format": 1,
+              "id": "{{rulesId}}",
+              "kind": "ruleset",
+              "version": "0.1.0",
+              "title": "{{rulesId}}",
+              "requires": [],
+              "provenance": "Test."{{rulesScripts}}
+            }
+            """);
+        scratch.Write(Path.Combine(rulesId, "core.json"), """
+            [
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 12 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" }
+            ]
+            """);
+
+        string campDir = scratch.Manifest(campId, $$"""
+            {
+              "format": 1,
+              "id": "{{campId}}",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "{{campId}}",
+              "requires": [
+                { "id": "{{rulesId}}", "version": "^0.1.0" },
+                { "id": "tiny-art", "version": "^0.1.0" }
+              ],
+              "provenance": "Test.",
+              "scripts": {{campScriptsJson}}
+            }
+            """);
+        scratch.Write(Path.Combine(campId, "campaign.json"), """
+            [
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Hall",
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "campaign",
+                "id": "quest",
+                "name": "Quest",
+                "start": { "area": "hall", "entry": "start" },
+                "party": { "min": 1, "max": 4 }
+              }
+            ]
+            """);
+        return (rulesDir, campDir);
+    }
+
+    private static CampaignRunner StartCampaign(ModuleSet set, string rulesId, string campId)
+    {
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.Find(DefinitionTypes.Campaign, $"{campId}:quest", out _)!;
+        List<ModuleDiagnostic> problems = [];
+        Character hero = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("Hero", $"{rulesId}:fighter", $"{rulesId}:human", Attributes: new Dictionary<string, decimal> { ["str"] = 12 }),
+            new DiceRoller(DeterministicRandom.Shared, 7, "test.hero"),
+            problems)!;
+        Assert.Empty(problems);
+        CampaignState state = CampaignRunner.NewState(rules, campaign, [hero], seed: 7);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        return runner;
+    }
+
+    [Fact]
+    public void Backwards_compat_compiled_timer_reading_state_as_arg_0_runs_alongside_payload_timers()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = CreatePair(
+            scratch,
+            "bc-rules",
+            "bc-camp",
+            rulesScriptsJson: """
+            {
+              "files": ["scripts/legacy.ts"],
+              "state": { "smoke": true, "shots": 4 }
+            }
+            """,
+            campScriptsJson: """
+            {
+              "files": ["scripts/modern.ts"],
+              "state": { "label": "camp" }
+            }
+            """);
+
+        // Compile bc-camp first, then replace bc-rules' compiled JS with a hand-written legacy
+        // (state)-only script and delete legacy.ts to prove an existing pre-compiled module runs
+        // without recompiling alongside new (state, payload) timers.
+        scratch.Write(Path.Combine("bc-rules", "scripts", "legacy.ts"), """
+            command("arm-legacy", () => { after(500, "clear_smoke"); });
+            timer("clear_smoke", (state) => { set("smoke", !state.smoke); });
+            """);
+
+        // Modern TypeScript compiled with tsc using (state, payload) signature.
+        scratch.Write(Path.Combine("bc-camp", "scripts", "modern.ts"), """
+            command("arm-modern", () => {
+                after(750, "detonate", { payload: { target: "door", power: 1 / 3 }, tag: "charge" });
+            });
+
+            timer("detonate", (state, payload) => {
+                const data = payload as { target: string; power: number };
+                let frozen = false;
+                try {
+                    data.power = 999;
+                } catch {
+                    frozen = true;
+                }
+
+                say(`modern:${state.label}:${data.target}:${data.power}:frozen=${frozen}`);
+            });
+            """);
+
+        (int valCode, string valOut) = RunCli(scratch, "module", "validate", campDir);
+        Assert.True(valCode == TalesCli.Ok, valOut);
+
+        File.Delete(Path.Combine(scratch.Root, "bc-rules", "scripts", "legacy.ts"));
+        File.WriteAllText(Path.Combine(scratch.Root, "bc-rules", "scripts", "out", "legacy.js"), """
+            "use strict";
+            command("arm-legacy", function () {
+                after(500, "clear_smoke");
+            });
+            timer("clear_smoke", function (state) {
+                set("smoke", false);
+                say("legacy:smoke=" + state.smoke + ":shots=" + state.shots + ":argc=" + arguments.length);
+            });
+            """);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: BuiltIn);
+        Assert.Empty(set.Diagnostics);
+
+        DomainState domains = DomainState.New(BuiltIn);
+        List<PlayFact> facts = [];
+        TimedContext ctx = new(domains, set.Rules!, BuiltIn, facts, set.Rules!.Scripts, nowMs: 100);
+        Assert.True(set.Rules!.Scripts.TryRunCommand(["arm-legacy"], ctx));
+        Assert.True(set.Rules!.Scripts.TryRunCommand(["arm-modern"], ctx));
+
+        ctx.CurrentMs = 1000;
+        set.Rules!.Scripts.RunTimers(ctx, 1000);
+
+        List<string> said = facts.OfType<ScriptSaidFact>().Select(f => f.Text).ToList();
+        Assert.Equal(["legacy:smoke=true:shots=4:argc=2", "modern:camp:door:0.333333:frozen=true"], said);
+    }
+
+    [Fact]
+    public void Timers_accept_payloads_replace_by_tag_cancel_by_tag_and_round_trip_through_saves()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = CreatePair(
+            scratch,
+            "tag-rules",
+            "tag-camp",
+            rulesScriptsJson: null,
+            campScriptsJson: """
+            {
+              "files": ["scripts/timers.ts"],
+              "state": { "fired": { "type": "string[]", "default": [] } }
+            }
+            """);
+
+        scratch.Write(Path.Combine("tag-camp", "scripts", "timers.ts"), """
+            command("schedule", () => {
+                after(1000, "fuse", { tag: "bomb", payload: { who: "old", dmg: 1 / 3 } });
+                after(1200, "fuse", { tag: "decoy", payload: { who: "decoy", dmg: 1 } });
+                after(1500, "fuse", { payload: { who: "untagged", dmg: 0.1 + 0.2 } });
+            });
+
+            command("replace-and-cancel", () => {
+                // Replaces "bomb" with a later deadline and new payload; cancels "decoy".
+                after(2000, "fuse", { tag: "bomb", payload: { who: "new", dmg: 7 } });
+                cancel_timer("decoy");
+            });
+
+            timer("fuse", (state, payload) => {
+                const p = payload as { who: string; dmg: number };
+                const entry = `${p.who}:${p.dmg}`;
+                set("fired", [...state.fired, entry]);
+                say(`fired=${entry}`);
+            });
+            """);
+
+        (int valCode, string valOut) = RunCli(scratch, "module", "validate", campDir);
+        Assert.True(valCode == TalesCli.Ok, valOut);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: BuiltIn);
+        Assert.Empty(set.Diagnostics);
+        CampaignRunner runner = StartCampaign(set, "tag-rules", "tag-camp");
+
+        runner.Execute("schedule", DeterministicRandom.Shared);
+        IReadOnlyList<PlayFact> replaceFacts = runner.Execute("replace-and-cancel", DeterministicRandom.Shared);
+        Assert.Contains(replaceFacts, f => f is ScriptTimerCancelledFact { Module: "tag-camp", Tag: "decoy", Count: 1 });
+
+        // Save mid-timer and verify tag + normalized payload persist cleanly.
+        string savedJson = SaveFile.ToJson(runner.State, set);
+        Assert.Contains("\"tag\": \"bomb\"", savedJson, StringComparison.Ordinal);
+        Assert.Contains("\"who\": \"new\"", savedJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"decoy\"", savedJson, StringComparison.Ordinal);
+
+        List<ModuleDiagnostic> problems = [];
+        List<ModuleDiagnostic> warnings = [];
+        CampaignState? reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "mid-timer.save.json", set, problems, warnings);
+        Assert.Empty(problems);
+        Assert.Empty(warnings);
+        Assert.NotNull(reloaded);
+
+        List<PlayFact> fireFacts = [];
+        TimedContext ctx = new(reloaded!.Domains, set.Rules!, BuiltIn, fireFacts, set.Rules!.Scripts, nowMs: 2500);
+        set.Rules!.Scripts.RunTimers(ctx, 2500);
+
+        // Second tick at 3000ms must NOT refire any already-fired timer!
+        ctx.CurrentMs = 3000;
+        set.Rules!.Scripts.RunTimers(ctx, 3000);
+
+        List<string> fired = fireFacts.OfType<ScriptSaidFact>().Select(f => f.Text).ToList();
+        Assert.Equal(["fired=untagged:0.3", "fired=new:7"], fired);
+    }
+
+    [Fact]
+    public void Cross_module_clock_jump_fires_in_global_chronological_order_and_breaks_ties_deterministically()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = CreatePair(
+            scratch,
+            "ord-rules",
+            "ord-camp",
+            rulesScriptsJson: """{ "files": ["scripts/r.ts"] }""",
+            campScriptsJson: """{ "files": ["scripts/c.ts"] }""");
+
+        scratch.Write(Path.Combine("ord-rules", "scripts", "r.ts"), """
+            command("arm-rules", () => {
+                after(5000, "r_late");
+                after(2000, "r_tie_1");
+                after(2000, "r_tie_2");
+            });
+            timer("r_late", () => say("r_late@5000"));
+            timer("r_tie_1", () => say("r_tie_1@2000"));
+            timer("r_tie_2", () => say("r_tie_2@2000"));
+            """);
+
+        scratch.Write(Path.Combine("ord-camp", "scripts", "c.ts"), """
+            command("arm-camp", () => {
+                after(1000, "c_early");
+                after(2000, "c_tie");
+            });
+            timer("c_early", () => say("c_early@1000"));
+            timer("c_tie", () => say("c_tie@2000"));
+            """);
+
+        (int valCode, string valOut) = RunCli(scratch, "module", "validate", campDir);
+        Assert.True(valCode == TalesCli.Ok, valOut);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: BuiltIn);
+        Assert.Empty(set.Diagnostics);
+
+        DomainState domains = DomainState.New(BuiltIn);
+        List<PlayFact> facts = [];
+        TimedContext ctx = new(domains, set.Rules!, BuiltIn, facts, set.Rules!.Scripts, nowMs: 0);
+        Assert.True(set.Rules!.Scripts.TryRunCommand(["arm-rules"], ctx));
+        Assert.True(set.Rules!.Scripts.TryRunCommand(["arm-camp"], ctx));
+
+        // Discrete clock jump straight from 0 -> 6000ms!
+        // ord-camp's 1000ms timer MUST fire before ord-rules' 5000ms timer;
+        // 2000ms ties break by (module load order: ord-rules then ord-camp, then in-module insertion order).
+        ctx.CurrentMs = 6000;
+        set.Rules!.Scripts.RunTimers(ctx, 6000);
+
+        List<string> order = facts.OfType<ScriptSaidFact>().Select(f => f.Text).ToList();
+        Assert.Equal(["c_early@1000", "r_tie_1@2000", "r_tie_2@2000", "c_tie@2000", "r_late@5000"], order);
+    }
+
+    [Fact]
+    public void Dual_fuse_same_tick_cancellation_and_cross_module_owner_destruction_suppress_second_timer()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = CreatePair(
+            scratch,
+            "fuse-rules",
+            "fuse-camp",
+            rulesScriptsJson: """
+            {
+              "files": ["scripts/fuse_r.ts"],
+              "exports": {
+                "events": {
+                  "owner_destroyed": { "payload": { "record": { "tag": "string" } } }
+                }
+              }
+            }
+            """,
+            campScriptsJson: """{ "files": ["scripts/fuse_c.ts"] }""");
+
+        scratch.Write(Path.Combine("fuse-rules", "scripts", "fuse_r.ts"), """
+            command("arm-cross", () => {
+                after(2000, "primary_blast", { tag: "f1" });
+            });
+            timer("primary_blast", () => {
+                say("rules:primary_blast");
+                emitEvent("owner_destroyed", { tag: "camp_fuse" });
+            });
+            """);
+
+        scratch.Write(Path.Combine("fuse-camp", "scripts", "fuse_c.ts"), """
+            on("fuse-rules:owner_destroyed", (ev) => {
+                cancel_timer(ev.tag);
+            });
+
+            command("arm-local", () => {
+                after(1000, "fuse_first", { tag: "local_1" });
+                after(1000, "fuse_second", { tag: "local_2" });
+                after(2000, "camp_secondary", { tag: "camp_fuse" });
+            });
+
+            timer("fuse_first", () => {
+                say("camp:fuse_first");
+                cancel_timer("local_2");
+            });
+            timer("fuse_second", () => {
+                say("camp:fuse_second_SHOULD_NOT_FIRE");
+            });
+            timer("camp_secondary", () => {
+                say("camp:secondary_SHOULD_NOT_FIRE");
+            });
+            """);
+
+        (int valCode, string valOut) = RunCli(scratch, "module", "validate", campDir);
+        Assert.True(valCode == TalesCli.Ok, valOut);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: BuiltIn);
+        Assert.Empty(set.Diagnostics);
+
+        DomainState domains = DomainState.New(BuiltIn);
+        List<PlayFact> facts = [];
+        TimedContext ctx = new(domains, set.Rules!, BuiltIn, facts, set.Rules!.Scripts, nowMs: 0);
+        Assert.True(set.Rules!.Scripts.TryRunCommand(["arm-cross"], ctx));
+        Assert.True(set.Rules!.Scripts.TryRunCommand(["arm-local"], ctx));
+
+        ctx.CurrentMs = 3000;
+        set.Rules!.Scripts.RunTimers(ctx, 3000);
+
+        List<string> fired = facts.OfType<ScriptSaidFact>().Select(f => f.Text).ToList();
+        Assert.Equal(["camp:fuse_first", "rules:primary_blast"], fired);
+    }
+
+    [Fact]
+    public void Timer_scheduled_from_inside_firing_timer_callback_waits_for_next_clock_step()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = CreatePair(
+            scratch,
+            "step-rules",
+            "step-camp",
+            rulesScriptsJson: null,
+            campScriptsJson: """{ "files": ["scripts/chain.ts"] }""");
+
+        scratch.Write(Path.Combine("step-camp", "scripts", "chain.ts"), """
+            command("arm-chain", () => {
+                after(1000, "first");
+            });
+            timer("first", () => {
+                say("first_fired");
+                // Scheduled while first is firing: even though AtMs (1000 + 100 = 1100) <= untilMs (5000),
+                // it MUST wait for the next clock step (single-step scheduling rule).
+                after(100, "second", { payload: "deferred" });
+            });
+            timer("second", (_state, payload) => {
+                say(`second_fired:${payload}`);
+            });
+            """);
+
+        (int valCode, string valOut) = RunCli(scratch, "module", "validate", campDir);
+        Assert.True(valCode == TalesCli.Ok, valOut);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: BuiltIn);
+        Assert.Empty(set.Diagnostics);
+
+        DomainState domains = DomainState.New(BuiltIn);
+        List<PlayFact> step1Facts = [];
+        TimedContext ctx = new(domains, set.Rules!, BuiltIn, step1Facts, set.Rules!.Scripts, nowMs: 0);
+        Assert.True(set.Rules!.Scripts.TryRunCommand(["arm-chain"], ctx));
+
+        // Step 1: NowMs = 1000, untilMs = 5000 -> `first` fires and schedules `second` at 1100ms.
+        ctx.CurrentMs = 1000;
+        set.Rules!.Scripts.RunTimers(ctx, 5000);
+        Assert.Equal(["first_fired"], step1Facts.OfType<ScriptSaidFact>().Select(f => f.Text).ToList());
+
+        // Step 2: Next clock step fires `second`!
+        List<PlayFact> step2Facts = [];
+        TimedContext ctx2 = new(domains, set.Rules!, BuiltIn, step2Facts, set.Rules!.Scripts, nowMs: 5000);
+        set.Rules!.Scripts.RunTimers(ctx2, 5000);
+        Assert.Equal(["second_fired:deferred"], step2Facts.OfType<ScriptSaidFact>().Select(f => f.Text).ToList());
+    }
+}

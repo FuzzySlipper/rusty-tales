@@ -530,26 +530,56 @@ public sealed class ScriptSet
     }
 
     /// <summary>
-    /// Fires the timers due by <paramref name="untilMs"/>, earliest first (in the
-    /// order they were set when two are due together), module by module. A
-    /// timer set while they fire waits for a later call.
+    /// Fires all timers due by <paramref name="untilMs"/> in global chronological order across
+    /// all loaded modules, breaking same-<see cref="ScriptTimer.AtMs"/> ties deterministically by
+    /// <c>(module load order, in-module insertion order)</c>. Live presence is re-checked before
+    /// firing each timer so same-tick cancellation or tag replacement prevents a stale timer from
+    /// firing; any timer scheduled while timers are firing waits for the next clock step.
     /// </summary>
     public void RunTimers(DomainContext context, long untilMs)
     {
         ScriptState all = context.State.Get(ScriptsSection.Instance);
-        foreach (ModuleScriptsLoaded module in _modules)
+        List<(ModuleScriptsLoaded Module, ModuleScriptState State, ScriptTimer Timer)> due = [];
+        for (int moduleIndex = 0; moduleIndex < _modules.Count; moduleIndex++)
         {
+            ModuleScriptsLoaded module = _modules[moduleIndex];
             ModuleScriptState state = all.Of(module.Id);
-            List<ScriptTimer> due = state.Timers.Where(timer => timer.AtMs <= untilMs).OrderBy(timer => timer.AtMs).ToList();
-            foreach (ScriptTimer timer in due)
+            for (int timerIndex = 0; timerIndex < state.Timers.Count; timerIndex++)
             {
-                state.Timers.Remove(timer);
-                if (module.Timers.Contains(timer.Name))
+                ScriptTimer timer = state.Timers[timerIndex];
+                if (timer.AtMs <= untilMs)
                 {
-                    context.Emit(new ScriptTimerFact(module.Id, timer.Name, timer.AtMs));
-                    Call(context, module, $"timer {timer.Name}", handlers => handlers.Timers[timer.Name], (engine, handler, scriptState) =>
-                        engine.Call(handler, JsValue.Undefined, [scriptState]));
+                    due.Add((module, state, timer));
                 }
+            }
+        }
+
+        if (due.Count == 0)
+        {
+            return;
+        }
+
+        // OrderBy is stable in .NET, so ties preserve (module load order, in-module order).
+        List<(ModuleScriptsLoaded Module, ModuleScriptState State, ScriptTimer Timer)> ordered = due
+            .OrderBy(entry => entry.Timer.AtMs)
+            .ToList();
+
+        foreach ((ModuleScriptsLoaded module, ModuleScriptState state, ScriptTimer timer) in ordered)
+        {
+            // Live liveness check: skip if an earlier callback in this step cancelled or replaced this timer.
+            if (!state.Timers.Remove(timer))
+            {
+                continue;
+            }
+
+            if (module.Timers.Contains(timer.Name))
+            {
+                context.Emit(new ScriptTimerFact(module.Id, timer.Name, timer.AtMs, timer.Tag));
+                Call(context, module, $"timer {timer.Name}", handlers => handlers.Timers[timer.Name], (engine, handler, scriptState) =>
+                {
+                    JsValue payload = timer.Payload is JsonElement p ? ScriptSchema.ToScript(engine, p) : JsValue.Undefined;
+                    engine.Call(handler, JsValue.Undefined, [scriptState, payload]);
+                });
             }
         }
     }
@@ -629,7 +659,7 @@ public sealed class ScriptSet
 
     private static void InstallReadOnlyRefusals(Engine engine, string reason)
     {
-        InstallRefusing(engine, ["set", "after", "say", "op", "emit", "emitEvent", "action", "roll"], name => $"{name}() can't run here: {reason}, which may only read its state and input");
+        InstallRefusing(engine, ["set", "after", "cancel_timer", "say", "op", "emit", "emitEvent", "action", "roll"], name => $"{name}() can't run here: {reason}, which may only read its state and input");
     }
 
     private void InstallCall(
@@ -671,11 +701,79 @@ public sealed class ScriptSet
                 throw new ScriptValueException($"after(ms, \"{name}\") names no timer of {module.Id}; its timers are {Names(module.Timers.Order(StringComparer.Ordinal))}");
             }
 
+            string? tag = null;
+            JsonElement? payload = null;
+            JsValue optionsVal = Arg(args, 2);
+            if (!optionsVal.IsUndefined() && !optionsVal.IsNull())
+            {
+                if (!optionsVal.IsObject() || optionsVal.IsArray() || optionsVal.IsCallable())
+                {
+                    throw new ScriptValueException($"after(ms, \"{name}\", options) expects an options object {{ payload?, tag? }}");
+                }
+
+                ObjectInstance optObj = optionsVal.AsObject();
+                foreach (JsValue key in optObj.GetOwnPropertyKeys(Types.String))
+                {
+                    if (!optObj.GetOwnProperty(key).Enumerable)
+                    {
+                        continue;
+                    }
+
+                    string propName = key.AsString();
+                    JsValue propVal = optObj.Get(propName);
+                    if (propVal.IsUndefined())
+                    {
+                        continue;
+                    }
+
+                    if (propName == "tag")
+                    {
+                        if (!propVal.IsString() || string.IsNullOrWhiteSpace(propVal.AsString()))
+                        {
+                            throw new ScriptValueException($"after(ms, \"{name}\", {{ tag }}) requires a non-empty string tag");
+                        }
+
+                        tag = propVal.AsString();
+                    }
+                    else if (propName == "payload")
+                    {
+                        payload = ScriptSchema.FromScriptUntyped(propVal, $"after(\"{name}\") payload");
+                    }
+                    else
+                    {
+                        throw new ScriptValueException($"after(ms, \"{name}\", options) has unknown option '{propName}'; allowed options: payload, tag");
+                    }
+                }
+            }
+
             long at = context.NowMs + (long)ms;
             effects.Add((() =>
             {
-                state.Timers.Add(new ScriptTimer(at, name));
-                context.Emit(new ScriptTimerSetFact(module.Id, name, at));
+                if (tag is not null)
+                {
+                    state.Timers.RemoveAll(existing => string.Equals(existing.Tag, tag, StringComparison.Ordinal));
+                }
+
+                state.Timers.Add(new ScriptTimer(at, name, tag, payload));
+                context.Emit(new ScriptTimerSetFact(module.Id, name, at, tag));
+            }, true));
+            return JsValue.Undefined;
+        });
+        Function(engine, "cancel_timer", 1, args =>
+        {
+            string tag = Text(args, 0, "cancel_timer's tag");
+            if (string.IsNullOrWhiteSpace(tag))
+            {
+                throw new ScriptValueException("cancel_timer(tag) requires a non-empty string tag");
+            }
+
+            effects.Add((() =>
+            {
+                int removed = state.Timers.RemoveAll(existing => string.Equals(existing.Tag, tag, StringComparison.Ordinal));
+                if (removed > 0)
+                {
+                    context.Emit(new ScriptTimerCancelledFact(module.Id, tag, removed));
+                }
             }, true));
             return JsValue.Undefined;
         });
@@ -1083,7 +1181,7 @@ public sealed class ScriptSet
     /// <summary>At load, the top level may only register handlers: the effect functions and live queries refuse.</summary>
     private static void InstallRefusing(Engine engine, DomainRegistry? registry = null)
     {
-        IEnumerable<string> names = ["set", "after", "say", "op", "emit", "emitEvent", "query", "action", "def", "defs", "roll", "read", "slice"];
+        IEnumerable<string> names = ["set", "after", "cancel_timer", "say", "op", "emit", "emitEvent", "query", "action", "def", "defs", "roll", "read", "slice"];
         if (registry is not null)
         {
             names = names.Concat(registry.ScriptQueries.Select(query => query.Name));

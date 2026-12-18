@@ -34,24 +34,38 @@ public sealed record ScriptStateFact(string Module, string Field, JsonElement Va
     public override (string Key, object Value)? Details => ("script_state", new { module = Module, field = Field, value = ScriptSchema.FormatValue(Value) });
 }
 
-/// <summary>A module's script set a timer with <c>after(ms, name)</c>, due at <paramref name="AtMs"/> of game time.</summary>
-public sealed record ScriptTimerSetFact(string Module, string Timer, long AtMs) : PlayFact
+/// <summary>A module's script set a timer with <c>after(ms, name, options?)</c>, due at <paramref name="AtMs"/> of game time.</summary>
+public sealed record ScriptTimerSetFact(string Module, string Timer, long AtMs, string? Tag = null) : PlayFact
 {
     public override string Kind => "script_timer_set";
 
-    public override string Describe() => $"{Module}: timer {Timer} is due at {AtMs} ms.";
+    public override string Describe() => Tag is null
+        ? $"{Module}: timer {Timer} is due at {AtMs} ms."
+        : $"{Module}: timer {Timer} (tag {Tag}) is due at {AtMs} ms.";
 
-    public override (string Key, object Value)? Details => ("script_timer", new { module = Module, timer = Timer, at_ms = AtMs });
+    public override (string Key, object Value)? Details => ("script_timer", new { module = Module, timer = Timer, at_ms = AtMs, tag = Tag });
 }
 
 /// <summary>A module's timer came due and its handler runs.</summary>
-public sealed record ScriptTimerFact(string Module, string Timer, long AtMs) : PlayFact
+public sealed record ScriptTimerFact(string Module, string Timer, long AtMs, string? Tag = null) : PlayFact
 {
     public override string Kind => "script_timer";
 
-    public override string Describe() => $"{Module}: timer {Timer} runs.";
+    public override string Describe() => Tag is null
+        ? $"{Module}: timer {Timer} runs."
+        : $"{Module}: timer {Timer} (tag {Tag}) runs.";
 
-    public override (string Key, object Value)? Details => ("script_timer", new { module = Module, timer = Timer, at_ms = AtMs });
+    public override (string Key, object Value)? Details => ("script_timer", new { module = Module, timer = Timer, at_ms = AtMs, tag = Tag });
+}
+
+/// <summary>A module's script cancelled pending timer(s) matching <paramref name="Tag"/> via <c>cancel_timer(tag)</c>.</summary>
+public sealed record ScriptTimerCancelledFact(string Module, string Tag, int Count) : PlayFact
+{
+    public override string Kind => "script_timer_cancelled";
+
+    public override string Describe() => $"{Module}: cancelled {Count} timer(s) tagged {Tag}.";
+
+    public override (string Key, object Value)? Details => ("script_timer_cancelled", new { module = Module, tag = Tag, count = Count });
 }
 
 /// <summary>A module's script asked for a domain operation with <c>op({ op, ... })</c>; the operation's own facts follow.</summary>

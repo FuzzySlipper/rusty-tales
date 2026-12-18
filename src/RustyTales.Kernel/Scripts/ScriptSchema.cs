@@ -324,6 +324,134 @@ public static class ScriptSchema
         return doc.RootElement.Clone();
     }
 
+    /// <summary>
+    /// Converts an arbitrary Jint <see cref="JsValue"/> into a deterministic cloned
+    /// <see cref="JsonElement"/> (6-decimal rounding, finite numbers, cycle rejection,
+    /// <see cref="MaxDepth"/> and <see cref="MaxNodes"/> bounds). Throws
+    /// <see cref="ScriptValueException"/> on functions, symbols, cycles, or out-of-range numbers.
+    /// </summary>
+    public static JsonElement FromScriptUntyped(JsValue value, string path)
+    {
+        HashSet<ObjectInstance> visiting = new(ReferenceEqualityComparer.Instance);
+        int nodes = 0;
+        using MemoryStream buffer = new();
+        using (Utf8JsonWriter writer = new(buffer, JsonWriterOptions))
+        {
+            WriteUntypedScript(writer, value, path, visiting, depth: 0, ref nodes);
+        }
+
+        using JsonDocument doc = JsonDocument.Parse(buffer.ToArray());
+        return doc.RootElement.Clone();
+    }
+
+    private static void WriteUntypedScript(Utf8JsonWriter writer, JsValue value, string path, HashSet<ObjectInstance> visiting, int depth, ref int nodes)
+    {
+        if (++nodes > MaxNodes)
+        {
+            throw new ScriptValueException($"{path} exceeds the structured script limit ({MaxNodes} values)");
+        }
+
+        if (value.IsNull())
+        {
+            writer.WriteNullValue();
+        }
+        else if (value.IsBoolean())
+        {
+            writer.WriteBooleanValue(value.AsBoolean());
+        }
+        else if (value.IsString())
+        {
+            writer.WriteStringValue(value.AsString());
+        }
+        else if (value.IsNumber())
+        {
+            writer.WriteNumberValue(ScriptValues.Number(value.AsNumber(), path));
+        }
+        else if (value.IsArray())
+        {
+            if (depth >= MaxDepth)
+            {
+                throw new ScriptValueException($"{path} is nested deeper than {MaxDepth} levels");
+            }
+
+            ArrayInstance array = value.AsArray();
+            if (!visiting.Add(array))
+            {
+                throw new ScriptValueException($"{path} contains a circular reference");
+            }
+
+            try
+            {
+                double rawLength = array.Get("length").AsNumber();
+                if (!double.IsFinite(rawLength) || rawLength < 0 || rawLength > MaxNodes || nodes + (long)rawLength > MaxNodes)
+                {
+                    throw new ScriptValueException($"{path} array length ({rawLength}) exceeds the structured script limit ({MaxNodes} values)");
+                }
+
+                uint length = (uint)rawLength;
+                writer.WriteStartArray();
+                for (uint index = 0; index < length; index++)
+                {
+                    JsValue item = array.Get(index.ToString(CultureInfo.InvariantCulture));
+                    WriteUntypedScript(writer, item.IsUndefined() ? JsValue.Null : item, $"{path}[{index}]", visiting, depth + 1, ref nodes);
+                }
+
+                writer.WriteEndArray();
+            }
+            finally
+            {
+                visiting.Remove(array);
+            }
+        }
+        else if (value.IsObject() && !value.IsCallable())
+        {
+            if (depth >= MaxDepth)
+            {
+                throw new ScriptValueException($"{path} is nested deeper than {MaxDepth} levels");
+            }
+
+            ObjectInstance obj = value.AsObject();
+            if (!visiting.Add(obj))
+            {
+                throw new ScriptValueException($"{path} contains a circular reference");
+            }
+
+            try
+            {
+                List<string> keys = [];
+                foreach (JsValue key in obj.GetOwnPropertyKeys(Types.String))
+                {
+                    if (obj.GetOwnProperty(key).Enumerable)
+                    {
+                        keys.Add(key.AsString());
+                    }
+                }
+
+                keys.Sort(StringComparer.Ordinal);
+                writer.WriteStartObject();
+                foreach (string key in keys)
+                {
+                    JsValue field = obj.Get(key);
+                    if (!field.IsUndefined())
+                    {
+                        writer.WritePropertyName(key);
+                        WriteUntypedScript(writer, field, $"{path}.{key}", visiting, depth + 1, ref nodes);
+                    }
+                }
+
+                writer.WriteEndObject();
+            }
+            finally
+            {
+                visiting.Remove(obj);
+            }
+        }
+        else
+        {
+            throw new ScriptValueException($"{path} must be a number, boolean, text, null, array or object, but the script gave {DescribeScript(value)}");
+        }
+    }
+
     /// <summary>Converts a <see cref="JsonElement"/> into a deep-frozen Jint value safe for read-only script access.</summary>
     public static JsValue ToScript(Engine engine, JsonElement element)
     {

@@ -4,8 +4,22 @@ using RustyTales.Kernel.Scripts;
 
 namespace RustyTales.Sdk.Scripts;
 
-/// <summary>A timer a script set with <c>after(ms, name)</c>: the game time it fires at, and the timer handler it calls.</summary>
-public sealed record ScriptTimer(long AtMs, string Name);
+/// <summary>
+/// A timer a script set with <c>after(ms, name, options?)</c>: the game time it fires at,
+/// the timer handler it calls, an optional replacement/cancellation tag, and an optional
+/// deterministic JSON payload passed as argument 1 to the handler. Reference-identity class
+/// so same-tick liveness checks distinguish live timers from replaced or newly scheduled ones.
+/// </summary>
+public sealed class ScriptTimer(long atMs, string name, string? tag = null, JsonElement? payload = null)
+{
+    public long AtMs { get; } = atMs;
+
+    public string Name { get; } = name;
+
+    public string? Tag { get; } = tag;
+
+    public JsonElement? Payload { get; } = payload;
+}
 
 /// <summary>One module's script state: the fields its scripts have set (the rest are at their declared start) and its pending timers, in the order they were set.</summary>
 public sealed class ModuleScriptState
@@ -76,6 +90,17 @@ public sealed class ScriptsSection : StateSection<ScriptState>
                 writer.WriteStartObject();
                 writer.WriteNumber("at_ms", timer.AtMs);
                 writer.WriteString("timer", timer.Name);
+                if (timer.Tag is string tag)
+                {
+                    writer.WriteString("tag", tag);
+                }
+
+                if (timer.Payload is JsonElement payload)
+                {
+                    writer.WritePropertyName("payload");
+                    payload.WriteTo(writer);
+                }
+
                 writer.WriteEndObject();
             }
 
@@ -158,15 +183,62 @@ public sealed class ScriptsSection : StateSection<ScriptState>
                     int index = 0;
                     foreach (JsonElement timer in timers.EnumerateArray())
                     {
+                        string timerPath = $"$.{module.Name}.timers[{index}]";
                         if (timer.ValueKind == JsonValueKind.Object
                             && timer.TryGetProperty("at_ms", out JsonElement at) && at.TryGetInt64(out long atMs)
                             && timer.TryGetProperty("timer", out JsonElement name) && name.ValueKind == JsonValueKind.String)
                         {
-                            moduleState.Timers.Add(new ScriptTimer(atMs, name.GetString()!));
+                            bool validTimer = true;
+                            string? tag = null;
+                            JsonElement? payload = null;
+                            foreach (JsonProperty prop in timer.EnumerateObject())
+                            {
+                                if (prop.Name is "at_ms" or "timer")
+                                {
+                                    continue;
+                                }
+
+                                if (prop.Name == "tag")
+                                {
+                                    if (prop.Value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(prop.Value.GetString()))
+                                    {
+                                        tag = prop.Value.GetString()!;
+                                    }
+                                    else
+                                    {
+                                        context.Error($"{timerPath}.tag", "A script timer's \"tag\" must be a non-empty string.");
+                                        validTimer = false;
+                                    }
+                                }
+                                else if (prop.Name == "payload")
+                                {
+                                    List<string> payloadProblems = [];
+                                    JsonElement? normalized = ScriptSchema.NormalizeUntypedJson(prop.Value, $"{timerPath}.payload", (p, msg) => payloadProblems.Add($"{p}: {msg}"));
+                                    if (normalized is JsonElement okPayload && payloadProblems.Count == 0)
+                                    {
+                                        payload = okPayload;
+                                    }
+                                    else
+                                    {
+                                        context.Error($"{timerPath}.payload", payloadProblems.Count > 0 ? payloadProblems[0] : "A script timer's \"payload\" must be a deterministic JSON value.");
+                                        validTimer = false;
+                                    }
+                                }
+                                else
+                                {
+                                    context.Error($"{timerPath}.{prop.Name}", $"'{prop.Name}' is not a script timer field. Fields: at_ms, timer, tag, payload.");
+                                    validTimer = false;
+                                }
+                            }
+
+                            if (validTimer)
+                            {
+                                moduleState.Timers.Add(new ScriptTimer(atMs, name.GetString()!, tag, payload));
+                            }
                         }
                         else
                         {
-                            context.Error($"$.{module.Name}.timers[{index}]", "A script timer is { \"at_ms\": <game time>, \"timer\": \"<timer name>\" }.");
+                            context.Error(timerPath, "A script timer is { \"at_ms\": <game time>, \"timer\": \"<timer name>\", \"tag\"?: \"<tag>\", \"payload\"?: <value> }.");
                         }
 
                         index++;

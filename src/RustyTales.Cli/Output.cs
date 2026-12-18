@@ -1516,7 +1516,8 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             or RustyTales.Sdk.Scripts.ScriptOperationFact
             or RustyTales.Sdk.Scripts.ScriptActionFact
             or RustyTales.Sdk.Scripts.ScriptTimerSetFact
-            or RustyTales.Sdk.Scripts.ScriptTimerFact;
+            or RustyTales.Sdk.Scripts.ScriptTimerFact
+            or RustyTales.Sdk.Scripts.ScriptTimerCancelledFact;
 
     public void PlayTranscript(CampaignState state, IReadOnlyList<PlayStep> transcript, bool includeScriptTraces = false)
     {
