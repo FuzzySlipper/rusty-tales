@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { formatParserRoomContext } from "./parser-router-core.ts";
 import {
   DEFAULT_DELEGATE_STOP_ON,
   PRUNED_OBSERVE_STUB,
@@ -47,6 +48,7 @@ import {
   planStaleObservePrunes,
   runMoveStepLoop,
   shouldTriggerSirFallback,
+  validateSirRewrite,
   validateTraceRecord,
   verifyTraceSessionAlignment,
 } from "./pi-tales-core.ts";
@@ -1711,4 +1713,31 @@ test("shouldTriggerSirFallback fires on parser/syntax/target misses but skips mo
   assert.equal(shouldTriggerSirFallback("save slot-1", true, "Can't: save slot failed."), false);
   assert.equal(shouldTriggerSirFallback("buy 1", true, "Can't: not enough gold (need 50, have 12)."), false);
   assert.equal(shouldTriggerSirFallback("open chest", true, "Can't: already open."), false);
+});
+
+test("validateSirRewrite blocks polarity flips and bare vertical-to-cardinal guesses while allowing valid rewrites", () => {
+  assert.deepEqual(validateSirRewrite("no", ["ask yes"]), { ok: false, reason: "polarity_flip_blocked" });
+  assert.deepEqual(validateSirRewrite("yes", ["ask no"]), { ok: false, reason: "polarity_flip_blocked" });
+  assert.deepEqual(validateSirRewrite("up", ["east"]), { ok: false, reason: "vertical_cardinal_guess_blocked" });
+  assert.deepEqual(validateSirRewrite("down", ["south"]), { ok: false, reason: "vertical_cardinal_guess_blocked" });
+  assert.deepEqual(validateSirRewrite("bye", ["bye"]), { ok: false, reason: "noop_or_blocked" });
+
+  assert.deepEqual(validateSirRewrite("no", ["ask no"]), { ok: true, cmds: ["ask no"] });
+  assert.deepEqual(validateSirRewrite("yes", ["ask yes"]), { ok: true, cmds: ["ask yes"] });
+  assert.deepEqual(validateSirRewrite("up", ["act climb_to_lord_british"]), { ok: true, cmds: ["act climb_to_lord_british"] });
+  assert.deepEqual(validateSirRewrite("up", ["climb lcb_1_ladder_3_3"]), { ok: true, cmds: ["climb lcb_1_ladder_3_3"] });
+  assert.deepEqual(validateSirRewrite("leave town", ["act leave_town"]), { ok: true, cmds: ["act leave_town"] });
+});
+
+test("formatParserRoomContext surfaces campaignActions with act <id> syntax", () => {
+  const ctx = formatParserRoomContext({
+    screen: "play",
+    position: { area: "u4-bench:lcb_1", name: "Castle Britannia", x: 3, y: 3, facing: "north" },
+    campaignActions: [
+      { id: "u4-bench:climb_to_lord_british", label: "Climb to Lord British" },
+      { id: "leave_town", label: "Leave Town" },
+    ],
+  });
+  assert.match(ctx, /CAMPAIGN_ACTIONS: act climb_to_lord_british\("Climb to Lord British"\) \| act leave_town\("Leave Town"\)/);
+  assert.match(ctx, /SYNTAX:.*act <action_id>/);
 });

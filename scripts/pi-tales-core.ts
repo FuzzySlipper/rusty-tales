@@ -4199,3 +4199,44 @@ export function shouldTriggerSirFallback(command: string, refused: boolean, outp
   }
   return true;
 }
+
+/**
+ * Safety gate on Sir's proposed command rewrite before auto-execution:
+ * - blocks cheat commands and no-op echoes,
+ * - prevents yes/no polarity flips (`no` -> `ask yes` or `yes` -> `ask no`),
+ * - prevents bare vertical movement (`up`/`down`/`ascend`/`descend`) from being
+ *   guessed as a random horizontal cardinal (`north`/`east`/`south`/`west`).
+ */
+export function validateSirRewrite(
+  rawCommand: string,
+  cmds: string[],
+): { ok: true; cmds: string[] } | { ok: false; reason: string } {
+  const raw = rawCommand.trim();
+  const safeCmds = cmds.map((c) => c.trim()).filter((c) => c.length > 0 && !isDisallowedCheatCommand(c));
+  if (safeCmds.length === 0) {
+    return { ok: false, reason: "noop_or_blocked" };
+  }
+  if (safeCmds.length === 1 && safeCmds[0].toLowerCase() === raw.toLowerCase()) {
+    return { ok: false, reason: "noop_or_blocked" };
+  }
+
+  const rawLower = raw.toLowerCase();
+  const isNegativeInput = /^(?:no|n|nope|nah|decline|refuse|cancel)(?:\s|$)/.test(rawLower);
+  const isAffirmativeInput = /^(?:yes|y|yeah|yep|accept|agree|confirm)(?:\s|$)/.test(rawLower);
+  for (const c of safeCmds) {
+    const cl = c.toLowerCase();
+    if (isNegativeInput && /^(?:ask\s+(?:[\w_-]+\s+about\s+)?)?(?:yes|accept|agree|confirm)\b/.test(cl)) {
+      return { ok: false, reason: "polarity_flip_blocked" };
+    }
+    if (isAffirmativeInput && /^(?:ask\s+(?:[\w_-]+\s+about\s+)?)?(?:no|decline|refuse|cancel)\b/.test(cl)) {
+      return { ok: false, reason: "polarity_flip_blocked" };
+    }
+  }
+
+  const isBareVertical = /^(?:up|down|u|d|ascend|descend)$/i.test(rawLower);
+  if (isBareVertical && safeCmds.every((c) => isMovementOnlyCommand(c))) {
+    return { ok: false, reason: "vertical_cardinal_guess_blocked" };
+  }
+
+  return { ok: true, cmds: safeCmds };
+}

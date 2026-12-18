@@ -348,8 +348,23 @@ export function formatParserRoomContext(obs: any): string {
       }
     }
 
+    // Campaign actions (e.g. `act leave_town`, `act climb_to_lord_british`)
+    if (Array.isArray(obs.campaignActions) && obs.campaignActions.length > 0) {
+      const caParts = obs.campaignActions
+        .filter((a: any) => a && typeof a.id === "string" && a.id.trim())
+        .slice(0, 12)
+        .map((a: any) => {
+          const aid = stripModulePrefix(a.id);
+          const lbl = typeof a.label === "string" && a.label.trim() ? `("${a.label.trim()}")` : "";
+          return `act ${aid}${lbl}`;
+        });
+      if (caParts.length > 0) {
+        lines.push(`CAMPAIGN_ACTIONS: ${caParts.join(" | ")}`);
+      }
+    }
+
     lines.push(
-      "SYNTAX: north, south, east, west, look, map, search, journal, codex, inv, take <item>, drop <item>, equip <member> <slot|item>, unequip <member> <item|slot>, use <member> <item>, cast <member> <spell>, talk <id|dir>, ask <topic>, ask <npc> about <topic>, bye, choose <n>, buy <n>, sell <n>, leave, look at <obj>, <verb> <obj>, use <item> on <obj>, throw <item> at <obj>, give <item> to <obj>, save <slot>, load <slot>, wait <sec>",
+      "SYNTAX: north, south, east, west, look, map, search, journal, codex, inv, act <action_id>, take <item>, drop <item>, equip <member> <slot|item>, unequip <member> <item|slot>, use <member> <item>, cast <member> <spell>, talk <id|dir>, ask <topic>, ask <npc> about <topic>, bye, choose <n>, buy <n>, sell <n>, leave, look at <obj>, <verb> <obj>, use <item> on <obj>, throw <item> at <obj>, give <item> to <obj>, save <slot>, load <slot>, wait <sec>",
     );
   }
 

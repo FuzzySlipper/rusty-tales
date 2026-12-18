@@ -88,6 +88,7 @@ import {
   planStaleObservePrunes,
   runMoveStepLoop,
   shouldTriggerSirFallback,
+  validateSirRewrite,
 } from "./pi-tales-core.ts";
 
 const THIS_HARNESS_PATH = fileURLToPath(import.meta.url);
@@ -278,7 +279,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
   const sirUrl = (process.env.TALES_SIR_URL || "").trim().replace(/\/+$/, "");
   const sirModel = (process.env.TALES_SIR_MODEL || "sir").trim() || "sir";
   const SIR_OBSERVE_SECTIONS =
-    "screen,status,endedText,position,hud,menu,ask,actors,objects,floorItems,systemic,party,packs,inventory,shop,tavern,temple,vault,training,fight,terrainMap";
+    "screen,status,endedText,position,hud,menu,ask,actors,objects,floorItems,campaignActions,systemic,party,packs,inventory,shop,tavern,temple,vault,training,fight,terrainMap";
   const sirLogPath = traceFile ? traceFile.replace(/\.jsonl$/i, ".sir.jsonl") : "";
 
   function appendSirLog(record: Record<string, unknown>): void {
@@ -372,11 +373,8 @@ export default function talesHarness(pi: ExtensionAPI): void {
 
     const val = parsedOut.value;
     if (val.kind === "command") {
-      const safeCmds = val.cmds.filter((c) => !isDisallowedCheatCommand(c));
-      if (
-        safeCmds.length === 0 ||
-        (safeCmds.length === 1 && safeCmds[0].toLowerCase() === rawCommand.trim().toLowerCase())
-      ) {
+      const checked = validateSirRewrite(rawCommand, val.cmds);
+      if (!checked.ok) {
         appendSirLog({
           ts: new Date().toISOString(),
           raw_command: rawCommand,
@@ -386,10 +384,11 @@ export default function talesHarness(pi: ExtensionAPI): void {
           ok: true,
           kind: "command",
           cmds: val.cmds,
-          skipped: "noop_or_blocked",
+          skipped: checked.reason,
         });
         return { handled: false };
       }
+      const safeCmds = checked.cmds;
 
       const outputs: string[] = [];
       const executedCmds: string[] = [];
