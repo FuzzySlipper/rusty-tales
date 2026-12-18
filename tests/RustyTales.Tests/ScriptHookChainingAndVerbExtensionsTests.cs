@@ -1098,6 +1098,9 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
                     if (state.mode === "throw_after_roll") {
                         throw new Error("boom in theft run");
                     }
+                    if (state.mode === "caught") {
+                        return false;
+                    }
                     return true;
                 },
             });
@@ -1161,5 +1164,232 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         Assert.Equal(1, okRng.RollCalls);
         Assert.Contains(okFacts.OfType<ScriptSaidFact>(), f => f.Text.StartsWith("hook_draw=", StringComparison.Ordinal));
         Assert.Equal(1, ScriptSet.Field(campCtx, campRules.Scripts.FindModule("theft-camp")!, "leaked").GetInt32());
+
+        // `false` remains a valid terminal caught answer for two-phase `shop.theft` (not a pass!).
+        campRunner.Execute("leave", DeterministicRandom.Shared);
+        campRunner.Execute("set-mode caught", DeterministicRandom.Shared);
+        campRunner.RunEvent(campRules.Find(DefinitionTypes.Event, "theft-camp:bazaar", out _)!, DeterministicRandom.Shared);
+        CountingRandom caughtRng = new(DeterministicRandom.Shared);
+        List<PlayFact> caughtFacts = campRunner.Execute("steal 1", caughtRng);
+        ShopTheftFact caughtTheft = Assert.Single(caughtFacts.OfType<ShopTheftFact>());
+        Assert.False(caughtTheft.Succeeded);
+        Assert.Empty(caughtTheft.Rolls); // Decided by hook (`false` = caught), not theft.check.
+        Assert.Equal(1, caughtRng.RollCalls);
+        Assert.Equal(2, ScriptSet.Field(campCtx, campRules.Scripts.FindModule("theft-camp")!, "leaked").GetInt32());
+    }
+
+    [Fact]
+    public void Two_phase_false_delegating_hooks_reject_false_and_preserve_fallback_rng()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("tiny-art", """
+            {
+              "format": 1,
+              "id": "tiny-art",
+              "kind": "assets",
+              "version": "0.1.0",
+              "title": "Tiny Art",
+              "requires": [],
+              "provenance": "Test."
+            }
+            """);
+
+        scratch.Manifest("spell-rules", """
+            {
+              "format": 1,
+              "id": "spell-rules",
+              "kind": "ruleset",
+              "version": "0.1.0",
+              "title": "Spell Rules",
+              "requires": [],
+              "provenance": "Test."
+            }
+            """);
+
+        scratch.Write("spell-rules/core.json", """
+            [
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 12 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "class", "id": "cleric", "name": "Cleric", "levels": [{ "xp": 0, "hp": "20" }] },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
+              {
+                "type": "spell",
+                "id": "mend",
+                "name": "Mend",
+                "lists": { "cleric": 1 },
+                "range": "self",
+                "duration": "instant",
+                "area": "party",
+                "casting_time": "1 round",
+                "description": "Heals 1d8 HP.",
+                "field": {
+                  "target": "ally",
+                  "text": "Fallback heal runs.",
+                  "operations": [{ "op": "heal", "track": "spell-rules:hp", "amount": "1d8" }]
+                }
+              }
+            ]
+            """);
+
+        const string CampaignDefsJson = """
+            [
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "name": "Hero",
+                  "creation": "spell-rules:standard",
+                  "race": "spell-rules:human",
+                  "levels": [{ "class": "spell-rules:cleric", "gain": 20 }],
+                  "experience": 0,
+                  "attributes": { "str": 12 },
+                  "tracks": { "hp": { "current": 5, "max": 20 } },
+                  "balances": { "gold": 50 },
+                  "equipment": [],
+                  "pack": [],
+                  "spells": ["spell-rules:mend"],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "area",
+                "id": "chapel",
+                "name": "Chapel",
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Main",
+                "start": { "area": "chapel", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """;
+
+        // 1. Baseline campaign with no spell.field_cast hook.
+        scratch.Manifest("spell-base", """
+            {
+              "format": 1,
+              "id": "spell-base",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Spell Base",
+              "requires": [
+                { "id": "spell-rules", "version": "^0.1.0" },
+                { "id": "tiny-art", "version": "^0.1.0" }
+              ],
+              "provenance": "Test."
+            }
+            """);
+        scratch.Write("spell-base/campaign.json", CampaignDefsJson);
+        (int baseVal, string baseValOut) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "spell-base"));
+        Assert.True(baseVal == TalesCli.Ok, baseValOut);
+
+        // 2. Typed two-phase spell.field_cast hook returning `false` MUST fail TypeScript validation!
+        scratch.Manifest("spell-camp", """
+            {
+              "format": 1,
+              "id": "spell-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Spell Camp",
+              "requires": [
+                { "id": "spell-rules", "version": "^0.1.0" },
+                { "id": "tiny-art", "version": "^0.1.0" }
+              ],
+              "provenance": "Test.",
+              "scripts": {
+                "files": ["scripts/spell.ts"],
+                "state": { "mode": "pass", "leaked": 0 }
+              }
+            }
+            """);
+        scratch.Write("spell-camp/campaign.json", CampaignDefsJson);
+        scratch.Write("spell-camp/scripts/spell.ts", """
+            hook("spell.field_cast", {
+                when: () => true,
+                run: () => {
+                    roll(8);
+                    say("leaked");
+                    return false;
+                },
+            });
+            """);
+        (int badFalseVal, string badFalseOut) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "spell-camp"));
+        Assert.Equal(TalesCli.Invalid, badFalseVal);
+        Assert.Contains("script.ts", badFalseOut, StringComparison.Ordinal);
+
+        // 3. Runtime check: passing (`when: false`) preserves exact 1d8 heal draw; runtime `false` escape or throw
+        //    after `roll(8)` discards queued effects, emits ScriptFailedFact, and does NOT run the authored 1d8 heal!
+        scratch.Write("spell-camp/scripts/spell.ts", """
+            hook("spell.field_cast", {
+                when: (_q, state) => state.mode !== "pass",
+                run: (_q, state) => {
+                    const drawn = roll(8);
+                    set("leaked", state.leaked + 1);
+                    say(`hook_roll=${drawn}`);
+                    if (state.mode === "false_after_roll") {
+                        return false as unknown as true;
+                    }
+                    if (state.mode === "throw_after_roll") {
+                        throw new Error("boom in field_cast");
+                    }
+                    return true;
+                },
+            });
+            command("set-mode", (words) => {
+                set("mode", words[1] ?? "pass");
+            });
+            """);
+        (int campVal, string campValOut) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "spell-camp"));
+        Assert.True(campVal == TalesCli.Ok, campValOut);
+
+        (_, CampaignRunner baseRunner) = StartCampaign(scratch, "spell-base", seed: 321);
+        (RuleSet campRules, CampaignRunner campRunner) = StartCampaign(scratch, "spell-camp", seed: 321);
+
+        // Passing two-phase hook (`when` returns false) produces the exact same 1d8 heal as baseline!
+        CountingRandom baseCastRng = new(DeterministicRandom.Shared);
+        CountingRandom passCastRng = new(DeterministicRandom.Shared);
+        List<PlayFact> baseCastFacts = baseRunner.Execute("cast 1 mend 1", baseCastRng);
+        List<PlayFact> passCastFacts = campRunner.Execute("cast 1 mend 1", passCastRng);
+        Assert.Equal(baseRunner.State.Party[0].Tracks["hp"].Current, campRunner.State.Party[0].Tracks["hp"].Current);
+        Assert.True(campRunner.State.Party[0].Tracks["hp"].Current > 5m);
+        Assert.Equal(baseCastRng.RollCalls, passCastRng.RollCalls);
+        Assert.Contains(passCastFacts.OfType<TextFact>(), f => f.Text == "Fallback heal runs.");
+        DomainContext campCtx = new(campRunner.State.Domains, campRules, BuiltIn, null, [], campRules.Scripts);
+        Assert.Equal(0, ScriptSet.Field(campCtx, campRules.Scripts.FindModule("spell-camp")!, "leaked").GetInt32());
+
+        // Accepted two-phase hook that rolls 1d8 then returns `false` (escaped) or throws MUST discard effects,
+        // emit ScriptFailedFact, and NEVER fall back to the authored 1d8 heal on the mutated stream!
+        foreach (string failMode in new[] { "false_after_roll", "throw_after_roll" })
+        {
+            campRunner.Execute($"set-mode {failMode}", DeterministicRandom.Shared);
+            decimal hpBefore = campRunner.State.Party[0].Tracks["hp"].Current!.Value;
+            CountingRandom failRng = new(DeterministicRandom.Shared);
+            List<PlayFact> failFacts = campRunner.Execute("cast 1 mend 1", failRng);
+
+            Assert.Contains(failFacts.OfType<ScriptFailedFact>(), f => f.Call == "hook spell.field_cast");
+            Assert.DoesNotContain(failFacts.OfType<ScriptSaidFact>(), f => f.Text.StartsWith("hook_roll=", StringComparison.Ordinal));
+            Assert.DoesNotContain(failFacts.OfType<TextFact>(), f => f.Text == "Fallback heal runs.");
+            Assert.Equal(hpBefore, campRunner.State.Party[0].Tracks["hp"].Current);
+            Assert.Equal(1, failRng.RollCalls); // Only the hook's own roll(8); authored 1d8 heal did NOT run!
+            Assert.Equal(0, ScriptSet.Field(campCtx, campRules.Scripts.FindModule("spell-camp")!, "leaked").GetInt32());
+        }
+
+        // Accepted two-phase hook returning `true` commits effects and skips authored field block cleanly.
+        campRunner.Execute("set-mode handle", DeterministicRandom.Shared);
+        decimal hpBeforeHandle = campRunner.State.Party[0].Tracks["hp"].Current!.Value;
+        CountingRandom handleRng = new(DeterministicRandom.Shared);
+        List<PlayFact> handleFacts = campRunner.Execute("cast 1 mend 1", handleRng);
+        Assert.Contains(handleFacts.OfType<ScriptSaidFact>(), f => f.Text.StartsWith("hook_roll=", StringComparison.Ordinal));
+        Assert.DoesNotContain(handleFacts.OfType<TextFact>(), f => f.Text == "Fallback heal runs.");
+        Assert.Equal(hpBeforeHandle, campRunner.State.Party[0].Tracks["hp"].Current);
+        Assert.Equal(1, handleRng.RollCalls);
+        Assert.Equal(1, ScriptSet.Field(campCtx, campRules.Scripts.FindModule("spell-camp")!, "leaked").GetInt32());
     }
 }

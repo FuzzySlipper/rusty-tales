@@ -1286,9 +1286,13 @@ public sealed class HotbarDomain : ITalesDomain
             if (runner.Rules.Domains.HookPoints.Contains(UiHooks.UiDrop))
             {
                 UiDropQuery query = new(p.SourceKind, p.SourceId, p.SourceMember, p.SourceSlot, p.TargetKind, p.TargetId, areaId, x, y);
-                if (runner.Rules.Domains.Ask(UiHooks.UiDrop, campaign, query)?.CommandOrHandled is string answer
-                    && !string.IsNullOrWhiteSpace(answer))
+                if (runner.Rules.Domains.TryAsk(UiHooks.UiDrop, campaign, query, out UiDropAnswer? dropAnswer))
                 {
+                    if (dropAnswer?.CommandOrHandled is not string answer || string.IsNullOrWhiteSpace(answer))
+                    {
+                        return;
+                    }
+
                     if (!answer.Equals("handled", StringComparison.OrdinalIgnoreCase))
                     {
                         runner.ExecuteNestedCommand(answer, context.Dice, campaign.FactSink);

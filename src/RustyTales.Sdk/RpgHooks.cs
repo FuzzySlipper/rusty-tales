@@ -316,7 +316,8 @@ public static class RpgHooks
         ExprType.Boolean,
         answer => new AreaObjectVerbAnswer(answer?.Boolean),
         answerMayBeNull: true,
-        nullPasses: true);
+        nullPasses: true,
+        falsePasses: true);
 
     /// <summary>Raised when a turn-based combat finishes (win, lose, flee, or draw).</summary>
     public static EventPoint<CombatEndedRaised> CombatEnded { get; } = new(
@@ -368,7 +369,8 @@ public static class RpgHooks
         ExprType.Boolean,
         answer => new SpellFieldCastAnswer(answer?.Boolean),
         answerMayBeNull: true,
-        nullPasses: true);
+        nullPasses: true,
+        falsePasses: true);
 
     /// <summary>Raised after any field spell cast finishes resolving.</summary>
     public static EventPoint<SpellCastRaised> SpellCast { get; } = new(
@@ -456,7 +458,8 @@ public static class RpgHooks
         ExprType.Boolean,
         answer => new BoardCellClickedAnswer(answer?.Boolean),
         answerMayBeNull: true,
-        nullPasses: true);
+        nullPasses: true,
+        falsePasses: true);
 
     /// <summary>Raised whenever the party enters an area (initial start, exits/doors, teleports, pits, travel, or wipe/respawn).</summary>
     public static EventPoint<AreaEnteredRaised> AreaEntered { get; } = new(

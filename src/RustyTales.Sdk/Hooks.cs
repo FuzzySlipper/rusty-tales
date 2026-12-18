@@ -21,7 +21,7 @@ namespace RustyTales.Sdk;
 /// set, schedule, say, ask for operations or roll. The generated
 /// <c>tales.d.ts</c> and <c>tales schema scripts</c> are built from it.
 /// </remarks>
-public abstract class HookPoint(string name, string description, IReadOnlyList<ScriptField> query, ExprType answer, bool answerMayBeNull, bool readOnly, bool nullPasses = false)
+public abstract class HookPoint(string name, string description, IReadOnlyList<ScriptField> query, ExprType answer, bool answerMayBeNull, bool readOnly, bool nullPasses = false, bool falsePasses = false)
 {
     public string Name { get; } = name;
 
@@ -45,6 +45,16 @@ public abstract class HookPoint(string name, string description, IReadOnlyList<S
     /// </summary>
     public bool NullPasses { get; } = nullPasses;
 
+    /// <summary>
+    /// Whether returning <c>false</c> from a boolean hook script means "not handled — pass / fall
+    /// back to the next handler or the domain's built-in rule" (as on <c>area.object_verb</c>,
+    /// <c>spell.field_cast</c>, and <c>board.cell_clicked</c>), rather than a terminal <c>false</c>
+    /// outcome (as on <c>shop.theft</c>). When <see langword="true"/>, single-function hooks returning
+    /// <c>false</c> discard queued effects and pass without rolling dice, and two-phase
+    /// <c>{ when, run }</c> hooks must return <c>true</c> from <c>run</c>.
+    /// </summary>
+    public bool FalsePasses { get; } = falsePasses;
+
     /// <summary>Whether a script answering it may only read.</summary>
     public bool ReadOnly { get; } = readOnly;
 
@@ -67,8 +77,9 @@ public sealed class HookPoint<TQuery, TAnswer>(
     Func<Value?, TAnswer> answerFromScript,
     bool answerMayBeNull = false,
     bool readOnly = false,
-    bool nullPasses = false)
-    : HookPoint(name, description, query, answer, answerMayBeNull, readOnly, nullPasses)
+    bool nullPasses = false,
+    bool falsePasses = false)
+    : HookPoint(name, description, query, answer, answerMayBeNull, readOnly, nullPasses, falsePasses)
     where TAnswer : class
 {
     internal override object AnswerFromScript(Value? answer) => answerFromScript(answer);
