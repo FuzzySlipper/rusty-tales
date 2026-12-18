@@ -62,6 +62,7 @@ class BackendState:
     priority: int = 1
     max_inflight: int | None = None
     serves_models: list[str] = field(default_factory=list)
+    model_map: dict[str, str] = field(default_factory=dict)
     healthy: bool = True
     cooldown_until: float = 0.0
     inflight: int = 0
@@ -78,13 +79,19 @@ class BackendState:
     def is_available(self, now: float) -> bool:
         return self.healthy and now >= self.cooldown_until
 
+    def map_model(self, model: str | None) -> str | None:
+        if not model:
+            return model
+        return self.model_map.get(model, model)
+
     def supports_model(self, model: str | None) -> bool:
         if not model:
             return True
         if self.serves_models:
             return model in self.serves_models
+        mapped = self.map_model(model)
         if self.models:
-            return model in self.models
+            return model in self.models or (mapped is not None and mapped in self.models)
         return True
 
     def has_capacity(self) -> bool:
@@ -130,12 +137,14 @@ class RouterPool:
             prio = int(entry.get("priority", 1))
             max_inf = int(entry["max_inflight"]) if entry.get("max_inflight") is not None else None
             serves = [str(m) for m in (entry.get("serves_models") or []) if str(m).strip()]
+            mmap = {str(k): str(v) for k, v in (entry.get("model_map") or {}).items()}
             prev = old_by_id.get(bid)
             if prev is not None and prev.url == url:
                 prev.resource_host = rhost
                 prev.priority = prio
                 prev.max_inflight = max_inf
                 prev.serves_models = serves
+                prev.model_map = mmap
                 new_backends.append(prev)
             else:
                 new_backends.append(
@@ -146,6 +155,7 @@ class RouterPool:
                         priority=prio,
                         max_inflight=max_inf,
                         serves_models=serves,
+                        model_map=mmap,
                     )
                 )
         self.backends = new_backends
@@ -454,17 +464,15 @@ def make_handler(pool: RouterPool) -> type[BaseHTTPRequestHandler]:
             raw_body = self.rfile.read(content_len) if content_len > 0 else b""
 
             # Rewrite model alias transparently if JSON payload has a "model" field.
-            forward_body = raw_body
+            parsed_payload: dict[str, Any] | None = None
             target_model: str | None = None
             if raw_body:
                 try:
-                    payload = json.loads(raw_body.decode("utf-8"))
-                    if isinstance(payload, dict) and isinstance(payload.get("model"), str):
-                        resolved = pool.resolve_model(payload["model"])
-                        target_model = resolved
-                        if resolved != payload["model"]:
-                            payload["model"] = resolved
-                            forward_body = json.dumps(payload).encode("utf-8")
+                    p = json.loads(raw_body.decode("utf-8"))
+                    if isinstance(p, dict):
+                        parsed_payload = p
+                        if isinstance(p.get("model"), str):
+                            target_model = pool.resolve_model(p["model"])
                 except Exception:
                     pass
 
@@ -479,10 +487,17 @@ def make_handler(pool: RouterPool) -> type[BaseHTTPRequestHandler]:
                 tried.add(backend.id)
                 t0 = time.monotonic()
                 target_url = f"{backend.url}{norm}"
+                send_body = raw_body
+                if parsed_payload is not None and target_model is not None:
+                    backend_model = backend.map_model(target_model)
+                    if backend_model != parsed_payload.get("model"):
+                        mut = dict(parsed_payload)
+                        mut["model"] = backend_model
+                        send_body = json.dumps(mut).encode("utf-8")
                 try:
                     req = urllib.request.Request(
                         target_url,
-                        data=forward_body,
+                        data=send_body,
                         method="POST",
                         headers={
                             "Content-Type": self.headers.get("Content-Type", "application/json"),
