@@ -83,6 +83,25 @@ public sealed class ScriptState
         return instance;
     }
 
+    /// <summary>Whether <paramref name="instance"/> is still the one kept for its owner and behavior (not removed or replaced).</summary>
+    public bool IsLive(BehaviorInstanceState instance) => FindInstance(instance.Owner, instance.Behavior) == instance;
+
+    /// <summary>Drops one behavior instance, with its pending timers, when it is still kept.</summary>
+    public void RemoveInstance(BehaviorInstanceState instance)
+    {
+        if (!IsLive(instance))
+        {
+            return;
+        }
+
+        SortedDictionary<string, BehaviorInstanceState> byBehavior = Behaviors[instance.Owner];
+        byBehavior.Remove(instance.Behavior);
+        if (byBehavior.Count == 0)
+        {
+            Behaviors.Remove(instance.Owner);
+        }
+    }
+
     /// <summary>
     /// Drops every behavior instance kept for <paramref name="owner"/>, with its pending timers;
     /// the owner was destroyed or removed. Returns the instances and timers dropped.
@@ -99,7 +118,7 @@ public sealed class ScriptState
 
     /// <summary>
     /// Moves every behavior instance kept for <paramref name="from"/> to <paramref name="to"/>, timers and all
-    /// (a carried board object changing areas). Instances already at <paramref name="to"/> are replaced.
+    /// (a carried board object changing areas). The caller makes sure nothing is kept at <paramref name="to"/>.
     /// Returns the instances and timers moved.
     /// </summary>
     public (int Instances, int Timers) MoveOwner(string from, string to)

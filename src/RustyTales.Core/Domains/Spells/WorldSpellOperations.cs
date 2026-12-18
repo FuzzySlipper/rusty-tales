@@ -939,6 +939,7 @@ internal static class WorldSpellOperations
             case "remove":
                 objState.Removed = true;
                 objState.Hidden = true;
+                runner.Board.ForgetBehaviors(target.Key, facts);
                 facts.Add(new TextFact($"{target.Label} vanishes from the world."));
                 break;
             case "hide":

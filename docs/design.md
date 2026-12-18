@@ -812,17 +812,23 @@ so a `.ts`-stripped packed module still describes them) and implement each
 with `behavior(name, { verb?, timers? })`. Data attaches a behavior to an
 owner with per-placement config, `[{ "id": "module:behavior", "config": {...} }]`
 on an area object, a `spawn_object` operation or a generator's emitted
-object; the attaching module must be the declaring one or require it, and
+object; the attaching module must be the declaring one or require it (for a
+runtime `spawn_object`, the module whose data or script runs it), and
 `tales module validate` checks each config against the declaration down to
 `behaviors[j].config.<field>`. Each attachment is an instance keyed by the
 owner (`board_object:<area>@<object>`) and the qualified behavior ID, with its
 own declared state and timers, whose tags are scoped to the instance; the
-`scripts` section keeps them under `@behaviors`. A carried object moves its
-instances with it, and a destroyed object's instances and pending timers are
-dropped, the same tick. A verb aimed at an object reaches its own behaviors
-first, in attachment order, with the `extendCommand()` pass/take/refuse
-decision, so two behavior modules on different objects never contend for a
-module-wide hook.
+`scripts` section keeps them under `@behaviors`. An instance lives as long as
+its object exists: hiding it keeps it, while destroying or removing it (any
+operation or spell that does) drops its state and pending timers the same
+tick. A carried object moves its instances with it, unless the destination
+already has an object by that ID, which leaves the carried one behind. A
+handler's queued `self` effects commit to the instance itself, so they follow
+it when an earlier operation carries the owner and are dropped when one
+removes or replaces it. A verb aimed at an object, through the object verbs or
+a systemic `interaction` rule, reaches its own behaviors first, in attachment
+order, with the `extendCommand()` pass/take/refuse decision, so two behavior
+modules on different objects never contend for a module-wide hook.
 
 Scripts read the world through read-only `world.*` queries over the owners
 that already answer them, with no spatial state of their own: `world.cell`

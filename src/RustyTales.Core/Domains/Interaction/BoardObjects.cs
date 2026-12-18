@@ -148,10 +148,12 @@ public sealed class BoardObjects(CampaignRunner runner)
     }
 
     /// <summary>
-    /// Reads a <c>spawn_object</c> operation's <c>behaviors</c> against the loaded behavior declarations.
+    /// Reads a <c>spawn_object</c> operation's <c>behaviors</c> against the loaded behavior declarations, as
+    /// <paramref name="attachingModule"/> (the module whose data or script runs the operation) may name them:
+    /// its own behaviors and those of modules it requires directly, as for authored attachments.
     /// Returns the refusal naming every problem, or null with the attachments (null when the field is absent).
     /// </summary>
-    public static string? SpawnBehaviors(RuleSet rules, JsonElement operation, string label, out List<BehaviorAttachment>? behaviors)
+    public static string? SpawnBehaviors(RuleSet rules, string? attachingModule, JsonElement operation, string label, out List<BehaviorAttachment>? behaviors)
     {
         behaviors = null;
         if (!operation.TryGetProperty("behaviors", out JsonElement list))
@@ -166,9 +168,31 @@ public sealed class BoardObjects(CampaignRunner runner)
             "spawn_object.behaviors",
             ScriptBehavior.BoardObjectOwner,
             found => scripts?.FindBehavior(found),
-            visible: null,
+            VisibleTo(rules, attachingModule),
             (at, message) => problems.Add($"{at}: {message}"));
         return problems.Count == 0 ? null : $"cannot spawn '{label}': {string.Join(" ", problems)}";
+    }
+
+    /// <summary>
+    /// Whether <paramref name="id"/> names an object of <paramref name="area"/> already: an authored one (even
+    /// removed, since its saved state stays under the key), a runtime one, or behavior state kept under the key.
+    /// </summary>
+    private bool IdTakenIn(Definition area, string id) =>
+        AuthoredObject(area, id) is not null
+        || State.Features.DynamicObjects.ContainsKey(KeyOf(area.QualifiedId, id))
+        || State.Domains.Get(ScriptsSection.Instance).Behaviors.ContainsKey(BehaviorOwnerKey(area.QualifiedId, id));
+
+    /// <summary>The modules <paramref name="module"/>'s data and scripts may name: itself and its direct requirements; null (any) for no module.</summary>
+    private static HashSet<string>? VisibleTo(RuleSet rules, string? module)
+    {
+        if (module is null || rules.Modules.FirstOrDefault(loaded => loaded.Manifest.Id == module) is not LoadedModule loaded)
+        {
+            return null;
+        }
+
+        HashSet<string> visible = new(StringComparer.Ordinal) { module };
+        visible.UnionWith(loaded.Manifest.Requires.Select(requirement => requirement.Id));
+        return visible;
     }
 
     private static JsonElement? AuthoredObject(Definition area, string id)
@@ -192,14 +216,16 @@ public sealed class BoardObjects(CampaignRunner runner)
     /// <summary>What a behavior on a board object sees as <c>self.owner</c>, and its attachments; null when the object is gone.</summary>
     public BehaviorOwnerView? BehaviorOwnerView(string ownerId)
     {
-        int at = ownerId.LastIndexOf('@');
+        // Qualified area IDs never contain '@'; an object ID may, so the area ends at the first one.
+        int at = ownerId.IndexOf('@');
         if (at <= 0 || Rules.Find(DefinitionTypes.Area, ownerId[..at], out _) is not Definition area)
         {
             return null;
         }
 
+        // The owner lives as long as the object exists: hiding it or its when going false keeps its behaviors.
         string id = ownerId[(at + 1)..];
-        if (Find(area, id) is not BoardObject obj)
+        if (AllInArea(area, includeConcealed: true).FirstOrDefault(o => string.Equals(o.Id, id, StringComparison.Ordinal)) is not BoardObject obj)
         {
             return null;
         }
@@ -219,6 +245,23 @@ public sealed class BoardObjects(CampaignRunner runner)
         return new BehaviorOwnerView(BehaviorsOf(area, id), JsonSerializer.SerializeToElement(info));
     }
 
+    /// <summary>
+    /// Offers <paramref name="verb"/> on board object <paramref name="id"/> to the behaviors attached to it, in
+    /// attachment order, for a command path that doesn't go through the object verb parser (a systemic
+    /// interaction rule). True when one took or refused it; then nothing else may run the verb.
+    /// </summary>
+    public bool DispatchAttachedVerb(Definition area, string id, string verb, string? item, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (Find(area, id) is not BoardObject obj || BehaviorsOf(area, id).Count == 0)
+        {
+            return false;
+        }
+
+        CampaignContext context = runner.Context(dice, facts);
+        Sdk.AreaObjectVerbQuery query = new(area.QualifiedId, obj.Id, obj.Name, obj.Kind, obj.Tags, obj.X, obj.Y, verb, item, null, obj.State);
+        return context.Scripts?.DispatchBehaviorVerb(context, BehaviorOwnerKey(area.QualifiedId, obj.Id), Sdk.RpgHooks.AreaObjectVerb.ScriptFieldsOf(query)) == true;
+    }
+
     /// <summary>Moves the behavior state and pending timers kept for an object from one area's key to another's.</summary>
     private void MoveBehaviors(string fromArea, string toArea, string id, List<PlayFact>? facts)
     {
@@ -232,13 +275,21 @@ public sealed class BoardObjects(CampaignRunner runner)
     }
 
     /// <summary>Drops the behavior state and pending timers kept for a removed object.</summary>
-    private void ForgetBehaviors(string areaId, string id, List<PlayFact> facts)
+    private void ForgetBehaviors(string areaId, string id, List<PlayFact>? facts) =>
+        ForgetBehaviors(KeyOf(areaId, id), facts);
+
+    /// <summary>
+    /// Drops the behavior state and pending timers kept for the object whose board key is <paramref name="objectKey"/>
+    /// (<c>&lt;area&gt;@&lt;id&gt;</c>). Every path that removes an object from the world calls it, so a removed object's
+    /// state never stays in the save and a later reveal starts it fresh.
+    /// </summary>
+    public void ForgetBehaviors(string objectKey, List<PlayFact>? facts)
     {
-        string key = BehaviorOwnerKey(areaId, id);
+        string key = BehaviorOwner.KeyOf(ScriptBehavior.BoardObjectOwner, objectKey);
         (int instances, int timers) = State.Domains.Get(ScriptsSection.Instance).RemoveOwner(key);
         if (instances > 0)
         {
-            facts.Add(new BehaviorOwnerFact("clear", key, null, instances, timers));
+            facts?.Add(new BehaviorOwnerFact("clear", key, null, instances, timers));
         }
     }
 
@@ -413,7 +464,13 @@ public sealed class BoardObjects(CampaignRunner runner)
     }
 
     /// <summary>Returns all active static and runtime-spawned board objects in <paramref name="area"/>, sorted deterministically.</summary>
-    public List<BoardObject> AllInArea(Definition area)
+    public List<BoardObject> AllInArea(Definition area) => AllInArea(area, includeConcealed: false);
+
+    /// <summary>
+    /// The board objects in <paramref name="area"/>; with <paramref name="includeConcealed"/>, also those that
+    /// still exist but are hidden or whose <c>when</c> is false now (only removed and destroyed ones are gone).
+    /// </summary>
+    private List<BoardObject> AllInArea(Definition area, bool includeConcealed)
     {
         List<BoardObject> list = [];
         bool defaultBlock = AreaObjectsBlockByDefault(area);
@@ -432,13 +489,16 @@ public sealed class BoardObjects(CampaignRunner runner)
             foreach (JsonElement obj in objects.EnumerateArray())
             {
                 int objIdx = index++;
-                if (obj.TryGetProperty("when", out _) && !runner.IsTrue(area, $"$.objects[{objIdx}].when"))
+                if (!includeConcealed && obj.TryGetProperty("when", out _) && !runner.IsTrue(area, $"$.objects[{objIdx}].when"))
                 {
                     continue;
                 }
 
                 string id = obj.GetProperty("id").GetString()!;
-                if (runner.AreaObjects.IsObjectConcealed(area, id, obj))
+                bool gone = includeConcealed
+                    ? State.Features.ObjectStates.TryGetValue(KeyOf(area.QualifiedId, id), out WorldObjectState? removedState) && removedState.Removed
+                    : runner.AreaObjects.IsObjectConcealed(area, id, obj);
+                if (gone)
                 {
                     continue;
                 }
@@ -1046,6 +1106,15 @@ public sealed class BoardObjects(CampaignRunner runner)
             int targetX = destPartyX + att.Dx;
             int targetY = destPartyY + att.Dy;
             string oldKey = KeyOf(fromArea.QualifiedId, att.Id);
+            if (IdTakenIn(toArea, att.Id))
+            {
+                // The destination already has an object by this ID (authored, spawned, or behavior state
+                // kept under its key): leave the carried one behind, as for a blocked footprint, so neither
+                // object's state or behaviors are overwritten.
+                State.Features.AttachedObjects.Remove(att);
+                continue;
+            }
+
             if (State.Features.DynamicObjects.TryGetValue(oldKey, out DynamicWorldObject? dyn))
             {
                 if (!IsFootprintClear(toArea, targetX, targetY, dyn.Width, dyn.Height, attachedIds, checkParty: true, out _, out _))

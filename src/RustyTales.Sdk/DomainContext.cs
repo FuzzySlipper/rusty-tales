@@ -59,6 +59,12 @@ public class DomainContext(DomainState state, IDefinitionLookup definitions, Dom
     /// <summary>The loaded modules' scripts, or null where the host runs none (a projection).</summary>
     public ScriptSet? Scripts => scripts;
 
+    /// <summary>
+    /// The module whose script <c>op(...)</c> is applying an operation now, or null when no script is;
+    /// an operation that names definitions checks it against that module and its direct requirements.
+    /// </summary>
+    public string? OperatingModule { get; internal set; }
+
     /// <summary>The game time now, in milliseconds: when a script's <c>after(ms, ...)</c> counts from.</summary>
     public virtual long NowMs => 0;
 

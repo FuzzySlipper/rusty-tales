@@ -38,9 +38,14 @@ public sealed class ScriptBehaviorsTests
                     if (q.verb === "douse") {
                         return self.state.armed ? "take" : "pass";
                     }
-                    return "pass";
+                    return q.verb === "plant" ? "take" : "pass";
                 },
                 run: (q, self) => {
+                    if (q.verb === "plant") {
+                        op({ op: "spawn_object", id: "planted", kind: "plate", name: "Planted Plate", at: [0, 2],
+                             behaviors: [{ id: "pkg-traps:pressure_plate", config: { damage: 7 } }] });
+                        return;
+                    }
                     if (q.verb === "douse") {
                         self.cancel_timer("fuse");
                         self.set("armed", false);
@@ -67,6 +72,28 @@ public sealed class ScriptBehaviorsTests
         """;
 
     private const string TrapsScript = """
+        behavior("fragile", {
+            verb: {
+                decide: (q, self) => q.verb === "smash" || q.verb === "swap" || q.verb === "haul" ? "take" : "pass",
+                run: (q, self) => {
+                    if (q.verb === "smash") {
+                        op({ op: "destroy_object", id: self.owner.object, area: self.owner.area });
+                    } else if (q.verb === "swap") {
+                        op({ op: "destroy_object", id: self.owner.object, area: self.owner.area });
+                        op({ op: "spawn_object", id: self.owner.object, kind: "crate", name: "New Crate", at: [2, 2],
+                             behaviors: [{ id: "pkg-traps:fragile" }] });
+                    } else {
+                        // A campaign event this module can't name in its types: the test's way to carry the owner mid-handler.
+                        op({ op: "run_event", event: "bx-camp:to_cellar" as never });
+                    }
+                    self.set("hits", self.state.hits + 1);
+                    self.after(100, "echo");
+                },
+            },
+            timers: {
+                echo: (self) => { say(`echo ${self.owner.object}@${self.owner.area} hits=${self.state.hits}`); },
+            },
+        });
         behavior("pressure_plate", {
             verb: {
                 decide: (q, self) => q.verb === "light" || q.verb === "push" ? "take" : "pass",
@@ -133,6 +160,10 @@ public sealed class ScriptBehaviorsTests
                   "pressure_plate": {
                     "config": { "damage": "number" },
                     "state": { "sprung": false }
+                  },
+                  "fragile": {
+                    "description": "smash and swap remove the object, haul carries it to the cellar; each then queues self effects.",
+                    "state": { "hits": 0 }
                   }
                 }
               }
@@ -532,5 +563,166 @@ public sealed class ScriptBehaviorsTests
         Assert.Contains(facts, fact => fact is BehaviorOwnerFact { Action: "clear", Owner: "board_object:bx-camp:hall@barrel_2", Timers: 1 });
         Assert.Empty(reloaded.State.Domains.Get(ScriptsSection.Instance).Behaviors);
         Assert.Empty(Said(Fire(set, reloaded, 5000)));
+    }
+
+    private static Definition Area(CampaignRunner runner, string id) => runner.Rules.Find(DefinitionTypes.Area, $"bx-camp:{id}", out _)!;
+
+    [Fact]
+    public void Runtime_spawn_attachments_obey_the_spawning_modules_direct_requirements()
+    {
+        using TempModules scratch = new();
+        string campDir = CreateFixture(scratch);
+        (_, CampaignRunner runner) = Start(scratch, campDir);
+
+        // pkg-explosives' script names pkg-traps:pressure_plate, but pkg-explosives doesn't require pkg-traps.
+        List<PlayFact> refused = runner.Execute("plant red barrel", DeterministicRandom.Shared);
+        Assert.Contains(refused, fact => fact is ScriptRefusedFact r && r.Reason.Contains("which this module does not require", StringComparison.Ordinal));
+        Assert.Null(runner.Board.Find(runner.State.Area, "planted"));
+
+        // Requiring it directly admits the same spawn.
+        string manifest = Path.Combine(scratch.Root, "pkg-explosives", "module.json");
+        File.WriteAllText(manifest, File.ReadAllText(manifest).Replace(
+            "[{ \"id\": \"bx-rules\", \"version\": \"^0.1.0\" }]",
+            "[{ \"id\": \"bx-rules\", \"version\": \"^0.1.0\" }, { \"id\": \"pkg-traps\", \"version\": \"^0.1.0\" }]",
+            StringComparison.Ordinal));
+        (_, runner) = Start(scratch, campDir);
+        runner.Execute("plant red barrel", DeterministicRandom.Shared);
+        Assert.NotNull(runner.Board.Find(runner.State.Area, "planted"));
+        Assert.Equal("pkg-traps:pressure_plate", Assert.Single(runner.Board.BehaviorsOf(runner.State.Area, "planted")).Behavior);
+    }
+
+    [Fact]
+    public void Systemic_interaction_verbs_reach_the_target_objects_behaviors_before_the_rule_and_its_hook()
+    {
+        using TempModules scratch = new();
+        string campDir = CreateFixture(scratch, campaignScript: """
+            hook("interaction.handle", (q) => { say(`hook ${q.verb} ${q.target}`); return "The rule ran."; });
+            """);
+        scratch.Write(Path.Combine("bx-camp", "systemic.json"), """
+            [
+              { "type": "interaction", "id": "light_barrel", "verbs": ["light", "douse"],
+                "target": { "kind": "object", "id": "barrel_1" }, "handler": "bx-camp:barrel" }
+            ]
+            """);
+        (_, CampaignRunner runner) = Start(scratch, campDir);
+
+        // take: the barrel's behavior lights it; the rule's module-wide hook never runs.
+        Assert.Equal(["lit barrel_1@bx-camp:hall fuse=1000 cue=hiss"], Said(runner.Execute("light red barrel", DeterministicRandom.Shared)));
+
+        // refuse: the behavior's refusal stands, still without the hook.
+        List<PlayFact> again = runner.Execute("light red barrel", DeterministicRandom.Shared);
+        Assert.Empty(Said(again));
+        Assert.Contains(again, fact => fact is RefusedFact r && r.Reason.Contains("Red Barrel is already lit", StringComparison.Ordinal));
+
+        // pass: an unlit barrel's behavior passes douse, so the interaction rule and its hook run as before.
+        runner.Execute("hall", DeterministicRandom.Shared);
+        Assert.Equal(["doused barrel_1@bx-camp:hall"], Said(runner.Execute("douse red barrel", DeterministicRandom.Shared)));
+        List<PlayFact> passed = runner.Execute("douse red barrel", DeterministicRandom.Shared);
+        Assert.Contains("hook douse", Said(passed).Select(text => text[..Math.Min(text.Length, 10)]));
+    }
+
+    [Fact]
+    public void Object_ids_containing_an_at_sign_keep_their_behaviors_across_dispatch_and_reload()
+    {
+        using TempModules scratch = new();
+        string campDir = CreateFixture(scratch, campaignScript: """
+            command("drop-mine", () => {
+                op({ op: "spawn_object", id: "mine@west", kind: "mine", name: "Iron Mine", at: [1, 1],
+                     behaviors: [{ id: "pkg-explosives:timed_explosive", config: { fuse_ms: 700, radius: 5 } }] });
+            });
+            """);
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, campDir);
+
+        runner.Execute("drop-mine", DeterministicRandom.Shared);
+        Assert.Equal(["lit mine@west@bx-camp:hall fuse=700 cue=none"], Said(runner.Execute("light iron mine", DeterministicRandom.Shared)));
+        CampaignRunner reloaded = Reload(set, runner);
+        Assert.Equal(["boom mine@west@bx-camp:hall r=5 lit=1"], Said(Fire(set, reloaded, 1000)));
+        Assert.Empty(reloaded.State.Domains.Get(ScriptsSection.Instance).Behaviors);
+    }
+
+    [Fact]
+    public void Hiding_an_object_keeps_its_behaviors_and_removing_it_clears_them_at_once()
+    {
+        using TempModules scratch = new();
+        string campDir = CreateFixture(scratch);
+        scratch.Write(Path.Combine("bx-camp", "systemic.json"), """
+            [
+              { "type": "interaction", "id": "kick_away", "verbs": ["kick"],
+                "target": { "kind": "object", "id": "barrel_2" }, "operations": [{ "op": "remove_object", "to": "target" }] }
+            ]
+            """);
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, campDir);
+        Definition hall = Area(runner, "hall");
+
+        // A hidden barrel still exists: its fuse runs out and it explodes.
+        runner.Execute("light red barrel", DeterministicRandom.Shared);
+        runner.State.Features.ObjectStates[BoardObjects.KeyOf(hall.QualifiedId, "barrel_1")] = new() { Hidden = true };
+        Assert.Null(runner.Board.Find(hall, "barrel_1"));
+        Assert.Equal(["boom barrel_1@bx-camp:hall r=2 lit=1"], Said(Fire(set, runner, 2000)));
+
+        // A removed barrel is gone: its state and fuse leave the save straight away, not when the fuse comes due.
+        runner.Execute("light blue barrel", DeterministicRandom.Shared);
+        List<PlayFact> kicked = runner.Execute("kick blue barrel", DeterministicRandom.Shared);
+        Assert.Contains(kicked, fact => fact is BehaviorOwnerFact { Action: "clear", Owner: "board_object:bx-camp:hall@barrel_2", Timers: 1 });
+        Assert.DoesNotContain("board_object:bx-camp:hall@barrel_2", SaveFile.ToJson(runner.State, set), StringComparison.Ordinal);
+        Assert.Empty(Said(Fire(set, runner, 9000)));
+    }
+
+    [Fact]
+    public void Carrying_an_object_into_an_area_with_the_same_id_leaves_it_behind_and_both_keep_their_state()
+    {
+        using TempModules scratch = new();
+        string campDir = CreateFixture(scratch);
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, campDir);
+
+        runner.Execute("cellar", DeterministicRandom.Shared);
+        Assert.Equal(["lit barrel_1@bx-camp:cellar fuse=3000 cue=none"], Said(runner.Execute("light cellar barrel", DeterministicRandom.Shared)));
+        runner.Execute("hall", DeterministicRandom.Shared);
+        Assert.Equal(["lit barrel_1@bx-camp:hall fuse=1000 cue=hiss"], Said(runner.Execute("light red barrel", DeterministicRandom.Shared)));
+        runner.Execute("carry barrel_1", DeterministicRandom.Shared);
+        List<PlayFact> moved = runner.Execute("cellar", DeterministicRandom.Shared);
+        Assert.DoesNotContain(moved, fact => fact is BehaviorOwnerFact);
+
+        // The hall barrel stayed in the hall; the cellar's own barrel_1 is untouched.
+        Assert.NotNull(runner.Board.Find(Area(runner, "hall"), "barrel_1"));
+        Assert.Equal("Cellar Barrel", runner.Board.Find(Area(runner, "cellar"), "barrel_1")!.Name);
+        Assert.Empty(runner.State.Features.DynamicObjects);
+
+        CampaignRunner reloaded = Reload(set, runner);
+        Assert.Equal(["boom barrel_1@bx-camp:hall r=2 lit=1"], Said(Fire(set, reloaded, 2000)));
+        Assert.Equal(["boom barrel_1@bx-camp:cellar r=9 lit=1"], Said(Fire(set, reloaded, 4000)));
+    }
+
+    [Fact]
+    public void Queued_self_effects_follow_the_live_instance_and_die_with_a_removed_owner()
+    {
+        using TempModules scratch = new();
+        string campDir = CreateFixture(scratch, hallObjects: """
+            [
+              { "id": "crate", "name": "Crate", "at": [1, 0], "behaviors": [{ "id": "pkg-traps:fragile" }] },
+              { "id": "jar", "name": "Jar", "at": [0, 1], "behaviors": [{ "id": "pkg-traps:fragile" }] },
+              { "id": "box", "name": "Box", "at": [2, 1], "behaviors": [{ "id": "pkg-traps:fragile" }] }
+            ]
+            """);
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, campDir);
+        ScriptState scripts = runner.State.Domains.Get(ScriptsSection.Instance);
+
+        // Destroyed by its own verb: the self.set and self.after queued after the destroy don't bring it back.
+        runner.Execute("smash jar", DeterministicRandom.Shared);
+        Assert.Null(runner.Board.Find(runner.State.Area, "jar"));
+        Assert.Empty(scripts.Behaviors);
+
+        // Destroyed and replaced by a new object of the same ID: the old handler's effects don't arm the replacement.
+        runner.Execute("swap box", DeterministicRandom.Shared);
+        Assert.Equal("New Crate", runner.Board.Find(runner.State.Area, "box")!.Name);
+        Assert.Empty(scripts.Behaviors);
+
+        // Carried to the cellar by an operation earlier in its own handler: the effects follow it there.
+        runner.Execute("carry crate", DeterministicRandom.Shared);
+        runner.Execute("haul crate", DeterministicRandom.Shared);
+        Assert.Equal("bx-camp:cellar", runner.State.Area.QualifiedId);
+        Assert.Equal(["board_object:bx-camp:cellar@crate"], scripts.Behaviors.Keys);
+        CampaignRunner reloaded = Reload(set, runner);
+        Assert.Equal(["echo crate@bx-camp:cellar hits=1"], Said(Fire(set, reloaded, 1000)));
     }
 }

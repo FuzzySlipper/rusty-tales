@@ -1282,15 +1282,7 @@ public sealed class ScriptSet
         BehaviorAttachment? attachment = view?.Attachments.FirstOrDefault(candidate => candidate.Behavior == instance.Behavior);
         if (view is null || attachment is null)
         {
-            if (all.Behaviors.TryGetValue(ownerKey, out SortedDictionary<string, BehaviorInstanceState>? byBehavior))
-            {
-                byBehavior.Remove(instance.Behavior);
-                if (byBehavior.Count == 0)
-                {
-                    all.Behaviors.Remove(ownerKey);
-                }
-            }
-
+            all.RemoveInstance(instance);
             context.Emit(new BehaviorOwnerFact("clear", ownerKey, null, 1, instance.Timers.Count));
             return;
         }
@@ -1527,6 +1519,8 @@ public sealed class ScriptSet
             effects.Add(() =>
             {
                 effectContext.Emit(new ScriptOperationFact(module.Id, name, fields.GetRawText()));
+                string? outerModule = effectContext.OperatingModule;
+                effectContext.OperatingModule = module.Id;
                 try
                 {
                     registered.Apply(effectContext, fields);
@@ -1541,6 +1535,10 @@ public sealed class ScriptSet
                 {
                     effectContext.Emit(new ScriptRefusedFact(module.Id, $"op {name}", refused.Message));
                     return false;
+                }
+                finally
+                {
+                    effectContext.OperatingModule = outerModule;
                 }
             });
             return JsValue.Undefined;
@@ -1869,6 +1867,11 @@ public sealed class ScriptSet
     {
         ScriptState all = context.State.Get(ScriptsSection.Instance);
         BehaviorInstanceState? existing = all.FindInstance(owner, behavior.QualifiedId);
+
+        // Effects commit to this very instance, wherever its owner is keyed when they run: an operation
+        // earlier in the handler that carries the owner elsewhere takes the instance along, and one that
+        // removes the owner (or replaces it with a new object of the same ID) drops the effects.
+        BehaviorInstanceState? bound = readOnly is null ? existing ?? all.InstanceOf(owner, behavior.QualifiedId) : existing;
         string label = behavior.QualifiedId;
         JsObject self = new(engine);
         self.Set("behavior", behavior.QualifiedId);
@@ -1899,8 +1902,13 @@ public sealed class ScriptSet
             JsonElement normalized = ScriptSchema.FromScript(Arg(args, 1), declared.Type, $"{label} state field {field}");
             effects.Add(() =>
             {
-                all.InstanceOf(owner, behavior.QualifiedId).Fields[field] = normalized;
-                effectContext.Emit(new BehaviorStateFact(behavior.QualifiedId, owner, field, normalized));
+                if (!all.IsLive(bound!))
+                {
+                    return false;
+                }
+
+                bound!.Fields[field] = normalized;
+                effectContext.Emit(new BehaviorStateFact(behavior.QualifiedId, bound.Owner, field, normalized));
                 return true;
             });
             return JsValue.Undefined;
@@ -1928,14 +1936,18 @@ public sealed class ScriptSet
             long at = context.NowMs + (long)ms;
             effects.Add(() =>
             {
-                BehaviorInstanceState instance = all.InstanceOf(owner, behavior.QualifiedId);
-                if (tag is not null)
+                if (!all.IsLive(bound!))
                 {
-                    instance.Timers.RemoveAll(timer => string.Equals(timer.Tag, tag, StringComparison.Ordinal));
+                    return false;
                 }
 
-                instance.Timers.Add(new ScriptTimer(at, name, tag, payload));
-                effectContext.Emit(new BehaviorTimerFact("set", behavior.QualifiedId, owner, name, at, tag));
+                if (tag is not null)
+                {
+                    bound!.Timers.RemoveAll(timer => string.Equals(timer.Tag, tag, StringComparison.Ordinal));
+                }
+
+                bound!.Timers.Add(new ScriptTimer(at, name, tag, payload));
+                effectContext.Emit(new BehaviorTimerFact("set", behavior.QualifiedId, bound.Owner, name, at, tag));
                 return true;
             });
             return JsValue.Undefined;
@@ -1955,14 +1967,18 @@ public sealed class ScriptSet
 
             effects.Add(() =>
             {
-                BehaviorInstanceState? instance = all.FindInstance(owner, behavior.QualifiedId);
-                int removed = instance?.Timers.RemoveAll(timer => string.Equals(timer.Tag, tag, StringComparison.Ordinal)) ?? 0;
+                if (bound is null || !all.IsLive(bound))
+                {
+                    return false;
+                }
+
+                int removed = bound.Timers.RemoveAll(timer => string.Equals(timer.Tag, tag, StringComparison.Ordinal));
                 if (removed == 0)
                 {
                     return false;
                 }
 
-                effectContext.Emit(new BehaviorTimerFact("cancel", behavior.QualifiedId, owner, null, context.NowMs, tag, removed));
+                effectContext.Emit(new BehaviorTimerFact("cancel", behavior.QualifiedId, bound.Owner, null, context.NowMs, tag, removed));
                 return true;
             });
             return JsValue.Undefined;
@@ -2053,6 +2069,11 @@ public sealed class ScriptSet
                 return true;
             }
 
+            // The run phase binds its effects to the instance (made now when the owner has none yet; dropped
+            // again below if the handler left it empty, so a verb that sets nothing keeps nothing).
+            ScriptState all = context.State.Get(ScriptsSection.Instance);
+            bool fresh = all.FindInstance(ownerKey, behavior.QualifiedId) is null;
+            BehaviorInstanceState instance = all.InstanceOf(ownerKey, behavior.QualifiedId);
             string? refusal = null;
             ObjectInstance? runSelf = null;
             Call(context, module, $"behavior {behavior.QualifiedId} on {ownerKey} (run {verb})", handlers => handlers.Behaviors[localName].Verb!.Run, (engine, run, _) =>
@@ -2068,6 +2089,11 @@ public sealed class ScriptSet
                 return refusal is null;
             }, prepare: (engine, effects, readContext, effectContext) =>
                 runSelf = Self(engine, readContext, effectContext, effects, behavior, ownerKey, view, attachment, null));
+            if (fresh && instance.Fields.Count == 0 && instance.Timers.Count == 0)
+            {
+                all.RemoveInstance(instance);
+            }
+
             if (refusal is not null)
             {
                 context.Emit(new RefusedFact(refusal));

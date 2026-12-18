@@ -1094,7 +1094,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                         }
                     }
 
-                    if (Domains.BoardObjects.SpawnBehaviors(Rules, operation, objId ?? kind, out List<Sdk.Scripts.BehaviorAttachment>? behaviors) is string behaviorProblem)
+                    if (Domains.BoardObjects.SpawnBehaviors(Rules, owner.Module, operation, objId ?? kind, out List<Sdk.Scripts.BehaviorAttachment>? behaviors) is string behaviorProblem)
                     {
                         facts.Add(new RefusedFact(behaviorProblem));
                         break;

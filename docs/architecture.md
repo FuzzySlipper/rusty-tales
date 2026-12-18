@@ -657,12 +657,19 @@ with per-placement config on `area.objects[i].behaviors`, `spawn_object`'s
 `board_object` owner kind (key `board_object:<area>@<object>`, so the same
 object ID in two areas has separate instances); `BoardObjects` moves an
 instance's state and timers when a carried object (dynamic, or a static one
-promoted to dynamic) changes area and drops them when the object is destroyed
-or respawned. `AreaObjects.ExecuteObjectVerb` hands a verb to the target's own
-behaviors, in attachment order, before the module-wide `area.object_verb` hook,
-with the same pass/take/refuse two-phase decision as `extendCommand()`.
-`ScriptSet.RunTimers` fires behavior timers after module timers and drops an
-instance whose owner or attachment is gone.
+promoted to dynamic) changes area, leaves a carried object behind when the
+destination already uses its ID, and drops them when the object is destroyed,
+respawned or removed (`BoardObjects.ForgetBehaviors`, also called by the
+systemic `remove_object` and the spell visibility `remove`). An owner exists
+while its object does, hidden or not. `AreaObjects.ExecuteObjectVerb` and
+`InteractionEngine.TryExecuteVerb` (for a board object target, before the
+winning rule and its `interaction.handle` hook) hand a verb to the target's
+own behaviors, in attachment order, with the same pass/take/refuse two-phase
+decision as `extendCommand()`. A handler's `self` effects commit to the
+instance object, not its key. `ScriptSet.RunTimers` fires behavior timers
+after module timers and drops an instance whose owner or attachment is gone.
+A script's `spawn_object` checks attachments against the running module's
+direct requirements (`DomainContext.OperatingModule`).
 
 The other runner partials that belonged to a domain are classes over the
 runner in that domain's folder: `StepEvents` (`runner.StepEvents`, features:

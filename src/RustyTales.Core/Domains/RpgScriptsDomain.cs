@@ -544,7 +544,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
             }
         }
 
-        Refused(BoardObjects.SpawnBehaviors(campaign.Runner.Rules, json, id ?? kind, out List<BehaviorAttachment>? behaviors));
+        Refused(BoardObjects.SpawnBehaviors(campaign.Runner.Rules, context.OperatingModule, json, id ?? kind, out List<BehaviorAttachment>? behaviors));
         Refused(campaign.Runner.Board.Spawn(area, id, kind, name, x, y, w, h, blocking, movable, sprite, tags, state, force, campaign.FactSink, out _, behaviors));
     }
 
