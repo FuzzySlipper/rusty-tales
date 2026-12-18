@@ -620,14 +620,17 @@ public sealed class ScriptSet
             Call(context, module, $"hook {point.Name}", handlers => handlers.Hooks[point.Name].Run, (engine, handler, state) =>
             {
                 JsValue result = engine.Call(handler, JsValue.Undefined, [Fields(engine, queryFields), state]);
+                bool isBlankPass = point.NullPasses && point.Answer == ExprType.Text
+                    && result.IsString() && string.IsNullOrWhiteSpace(result.AsString());
                 bool isPass = result.IsUndefined()
                     || (result.IsNull() && point.NullPasses)
-                    || (result.IsBoolean() && !result.AsBoolean() && point.FalsePasses);
+                    || (result.IsBoolean() && !result.AsBoolean() && point.FalsePasses)
+                    || isBlankPass;
                 if (isPass)
                 {
                     if (twoPhase)
                     {
-                        string what = result.IsUndefined() ? "undefined" : result.IsNull() ? "null" : "false";
+                        string what = result.IsUndefined() ? "undefined" : result.IsNull() ? "null" : isBlankPass ? "a blank string" : "false";
                         throw new ScriptValueException($"hook {point.Name}'s run handler returned {what} after when() returned true; return false from when() to pass without running");
                     }
 

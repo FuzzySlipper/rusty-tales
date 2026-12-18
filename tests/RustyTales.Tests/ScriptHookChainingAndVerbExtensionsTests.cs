@@ -1392,4 +1392,226 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         Assert.Equal(1, handleRng.RollCalls);
         Assert.Equal(1, ScriptSet.Field(campCtx, campRules.Scripts.FindModule("spell-camp")!, "leaked").GetInt32());
     }
+
+    private sealed class BlankUiDropHookDomain : ITalesDomain
+    {
+        public string Id => "test-blank-ui-drop";
+
+        public string Description => "Test native blank ui.drop hook.";
+
+        public void Register(DomainRegistration domain)
+        {
+            domain.Hook(UiHooks.UiDrop, "test.blank-ui-drop", "Returns blank string to fall through.", (_, _) => new UiDropAnswer("   "));
+        }
+    }
+
+    [Fact]
+    public void Ui_drop_blank_answers_fall_through_for_single_function_and_native_hooks_and_fail_cleanly_for_two_phase()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("tiny-art", """
+            {
+              "format": 1,
+              "id": "tiny-art",
+              "kind": "assets",
+              "version": "0.1.0",
+              "title": "Tiny Art",
+              "requires": [],
+              "provenance": "Test."
+            }
+            """);
+
+        scratch.Manifest("drop-rules", """
+            {
+              "format": 1,
+              "id": "drop-rules",
+              "kind": "ruleset",
+              "version": "0.1.0",
+              "title": "Drop Rules",
+              "requires": [],
+              "provenance": "Test."
+            }
+            """);
+
+        scratch.Write("drop-rules/core.json", """
+            [
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 12 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "class", "id": "cleric", "name": "Cleric", "levels": [{ "xp": 0, "hp": "20" }] },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
+              {
+                "type": "spell",
+                "id": "mend",
+                "name": "Mend",
+                "lists": { "cleric": 1 },
+                "range": "self",
+                "duration": "instant",
+                "area": "party",
+                "casting_time": "1 round",
+                "description": "Heals 1d8 HP.",
+                "field": {
+                  "target": "ally",
+                  "operations": [{ "op": "heal", "track": "drop-rules:hp", "amount": "1d8" }]
+                }
+              }
+            ]
+            """);
+
+        const string CampaignDefsJson = """
+            [
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "name": "Hero",
+                  "creation": "drop-rules:standard",
+                  "race": "drop-rules:human",
+                  "levels": [{ "class": "drop-rules:cleric", "gain": 20 }],
+                  "experience": 0,
+                  "attributes": { "str": 12 },
+                  "tracks": { "hp": { "current": 5, "max": 20 } },
+                  "balances": { "gold": 50 },
+                  "equipment": [],
+                  "pack": [],
+                  "spells": ["drop-rules:mend"],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Hall",
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Main",
+                "start": { "area": "hall", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """;
+
+        // 1. Single-function ui.drop returning "" falls through cleanly to built-in hotbar binding and raises ui.drop.
+        scratch.Manifest("drop-single", """
+            {
+              "format": 1,
+              "id": "drop-single",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Drop Single",
+              "requires": [
+                { "id": "drop-rules", "version": "^0.1.0" },
+                { "id": "tiny-art", "version": "^0.1.0" }
+              ],
+              "provenance": "Test.",
+              "scripts": {
+                "files": ["scripts/drops.ts"],
+                "state": { "leaked": 0, "last_outcome": "" }
+              }
+            }
+            """);
+        scratch.Write("drop-single/campaign.json", CampaignDefsJson);
+        scratch.Write("drop-single/scripts/drops.ts", """
+            hook("ui.drop", (_q, state) => {
+                set("leaked", state.leaked + 1);
+                say("SHOULD BE DISCARDED");
+                return "";
+            });
+            on("ui.drop", (ev) => {
+                set("last_outcome", ev.outcome);
+            });
+            """);
+        (int singleVal, string singleValOut) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "drop-single"));
+        Assert.True(singleVal == TalesCli.Ok, singleValOut);
+
+        (RuleSet singleRules, CampaignRunner singleRunner) = StartCampaign(scratch, "drop-single", seed: 9);
+        List<PlayFact> singleFacts = singleRunner.Execute("ui-drop spell drop-rules:mend hotbar 3 1 -", DeterministicRandom.Shared);
+        Assert.Equal("drop-rules:mend", HotbarDomain.StateOf(singleRunner.State.Domains).SlotsForMember(1)[3].Id);
+        Assert.DoesNotContain(singleFacts.OfType<ScriptSaidFact>(), f => f.Text == "SHOULD BE DISCARDED");
+        DomainContext singleCtx = new(singleRunner.State.Domains, singleRules, BuiltIn, null, [], singleRules.Scripts);
+        Assert.Equal(0, ScriptSet.Field(singleCtx, singleRules.Scripts.FindModule("drop-single")!, "leaked").GetInt32());
+        Assert.Equal("hotbar", ScriptSet.Field(singleCtx, singleRules.Scripts.FindModule("drop-single")!, "last_outcome").GetString());
+
+        // 2. Native C# Hook returning blank string falls through cleanly to built-in hotbar binding.
+        scratch.Manifest("drop-native", """
+            {
+              "format": 1,
+              "id": "drop-native",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Drop Native",
+              "requires": [
+                { "id": "drop-rules", "version": "^0.1.0" },
+                { "id": "tiny-art", "version": "^0.1.0" }
+              ],
+              "provenance": "Test."
+            }
+            """);
+        scratch.Write("drop-native/campaign.json", CampaignDefsJson);
+        DomainRegistry registryWithBlankDrop = DomainRegistry.Build(
+            BuiltIn.Domains.Concat([new BlankUiDropHookDomain()]),
+            defaultWorld: BuiltIn.World?.Id);
+        ModuleSet nativeSet = ModuleLoader.Load(Path.Combine(scratch.Root, "drop-native"), [scratch.Root], domains: registryWithBlankDrop);
+        Assert.Empty(nativeSet.Diagnostics);
+        RuleSet nativeRules = nativeSet.Rules!;
+        Definition nativeCamp = nativeRules.OfType(DefinitionTypes.Campaign).First();
+        CampaignState nativeState = CampaignRunner.NewState(nativeRules, nativeCamp, CampaignRunner.StartingParty(nativeRules, nativeCamp)!, seed: 9);
+        CampaignRunner nativeRunner = new(nativeRules, nativeState);
+        nativeRunner.Begin(DeterministicRandom.Shared);
+        nativeRunner.Execute("ui-drop spell drop-rules:mend hotbar 4 1 -", DeterministicRandom.Shared);
+        Assert.Equal("drop-rules:mend", HotbarDomain.StateOf(nativeRunner.State.Domains).SlotsForMember(1)[4].Id);
+
+        // 3. Two-phase ui.drop returning blank string after roll() emits ScriptFailedFact, discards queued effects,
+        //    and aborts without invoking built-in portrait heal on the mutated dice stream!
+        scratch.Manifest("drop-two-phase", """
+            {
+              "format": 1,
+              "id": "drop-two-phase",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Drop Two Phase",
+              "requires": [
+                { "id": "drop-rules", "version": "^0.1.0" },
+                { "id": "tiny-art", "version": "^0.1.0" }
+              ],
+              "provenance": "Test.",
+              "scripts": {
+                "files": ["scripts/drops.ts"],
+                "state": { "leaked": 0 }
+              }
+            }
+            """);
+        scratch.Write("drop-two-phase/campaign.json", CampaignDefsJson);
+        scratch.Write("drop-two-phase/scripts/drops.ts", """
+            hook("ui.drop", {
+                when: () => true,
+                run: (_q, state) => {
+                    const r = roll(6);
+                    set("leaked", state.leaked + 1);
+                    say(`leaked_roll=${r}`);
+                    return "   ";
+                },
+            });
+            """);
+        (int tpVal, string tpValOut) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "drop-two-phase"));
+        Assert.True(tpVal == TalesCli.Ok, tpValOut);
+
+        (RuleSet tpRules, CampaignRunner tpRunner) = StartCampaign(scratch, "drop-two-phase", seed: 9);
+        CountingRandom tpRng = new(DeterministicRandom.Shared);
+        List<PlayFact> tpFacts = tpRunner.Execute("ui-drop spell drop-rules:mend portrait 1 1 -", tpRng);
+        Assert.Contains(tpFacts.OfType<ScriptFailedFact>(), f =>
+            f.Call == "hook ui.drop"
+            && f.Reason.Contains("a blank string", StringComparison.Ordinal));
+        Assert.DoesNotContain(tpFacts.OfType<ScriptSaidFact>(), f => f.Text.StartsWith("leaked_roll=", StringComparison.Ordinal));
+        Assert.Equal(5m, tpRunner.State.Party[0].Tracks["hp"].Current); // Built-in portrait mend (1d8) did NOT run!
+        Assert.Equal(1, tpRng.RollCalls); // Only the hook's own roll(6)!
+        DomainContext tpCtx = new(tpRunner.State.Domains, tpRules, BuiltIn, null, [], tpRules.Scripts);
+        Assert.Equal(0, ScriptSet.Field(tpCtx, tpRules.Scripts.FindModule("drop-two-phase")!, "leaked").GetInt32());
+    }
 }

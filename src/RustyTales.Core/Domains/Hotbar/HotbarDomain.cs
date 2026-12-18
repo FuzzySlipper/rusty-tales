@@ -1288,18 +1288,23 @@ public sealed class HotbarDomain : ITalesDomain
                 UiDropQuery query = new(p.SourceKind, p.SourceId, p.SourceMember, p.SourceSlot, p.TargetKind, p.TargetId, areaId, x, y);
                 if (runner.Rules.Domains.TryAsk(UiHooks.UiDrop, campaign, query, out UiDropAnswer? dropAnswer))
                 {
-                    if (dropAnswer?.CommandOrHandled is not string answer || string.IsNullOrWhiteSpace(answer))
+                    if (dropAnswer is null)
                     {
+                        // An accepted two-phase ui.drop hook failed (ScriptFailedFact already emitted);
+                        // abort without invoking built-in drop handling on a potentially mutated dice stream.
                         return;
                     }
 
-                    if (!answer.Equals("handled", StringComparison.OrdinalIgnoreCase))
+                    if (dropAnswer.CommandOrHandled is string answer && !string.IsNullOrWhiteSpace(answer))
                     {
-                        runner.ExecuteNestedCommand(answer, context.Dice, campaign.FactSink);
-                    }
+                        if (!answer.Equals("handled", StringComparison.OrdinalIgnoreCase))
+                        {
+                            runner.ExecuteNestedCommand(answer, context.Dice, campaign.FactSink);
+                        }
 
-                    RaiseDropped(campaign, p, "script", areaId, x, y);
-                    return;
+                        RaiseDropped(campaign, p, "script", areaId, x, y);
+                        return;
+                    }
                 }
             }
 
