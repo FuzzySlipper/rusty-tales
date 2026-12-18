@@ -233,7 +233,12 @@ public sealed class Advancement(CampaignRunner runner)
             amount = decimal.Floor(checked(amount * Math.Max(0m, factor)));
         }
 
-        amount = decimal.Floor(ModifiersDomain.Apply(State.Domains, ModifiersDomain.Xp, amount, source));
+        // A keyed xp modifier rounds its result down, as the hook's multiplier does; without one the award stands.
+        decimal modified = ModifiersDomain.Apply(State.Domains, ModifiersDomain.Xp, amount, source);
+        if (modified != amount)
+        {
+            amount = decimal.Floor(modified);
+        }
 
         string? to = Rules.Advancement?.Json.TryGetProperty("experience_to", out JsonElement split) == true ? split.GetString() : null;
         each = each || to == "each";

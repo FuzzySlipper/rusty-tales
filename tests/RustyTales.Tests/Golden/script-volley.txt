@@ -247,7 +247,7 @@ Records (fields above that are records, or lists of them):
   WorldEdge { kind: string, locked: boolean, crossable: boolean }: One side of a grid cell.
   WorldPath { cost: number, steps: BoardPoint[] }: The cheapest path between two cells.
   WorldRay { blocked: boolean, points: Point3D[] }: What a straight line from one point toward another passes.
-  WorldThing { kind: string, id: string, name: string, x: number, y: number, distance: number, visible: boolean }: Something near a point.
+  WorldThing { kind: string, id: string, name: string, x: number, y: number, z: number, distance: number, visible: boolean }: Something near a point.
   SystemicConditionInfo { id: string, slot: string | null, expiry_kind: string, expiry_ms: number }: An active systemic condition on a creature, object, item, actor, or tile.
   SystemicVerbInfo { rule: string, verb: string, label: string }: An authored interaction verb rule currently applicable to a target entity.
   FormationInfo { id: string, reforming: boolean, positions: FormationSlot[] }: The party's committed formation board and whether a re-form is currently in progress.
@@ -344,7 +344,7 @@ world.* queries (read-only; safe in read-only hooks and decide phases):
     example: const ray = world.raycast([1, 1], [6, 1]); if (ray.blocked) say(`stopped after ${ray.points.length}`);
   world.in_sight(a: readonly number[], b: readonly number[], area?: string | null) => boolean: Whether point b can be seen from point a through the spatial world: nothing that blocks sight lies between them. Points are [x, y] or [x, y, z]; area defaults to the party's.
     example: if (world.in_sight([1, 1], [4, 1])) say("seen");
-  world.nearby(pos: readonly number[], radius: number, filter?: { readonly kinds?: readonly ("object" | "actor" | "body" | "door" | "light")[] | null; readonly in_sight?: boolean | null; readonly area?: string | null; } | null) => WorldThing[]: Lists board objects, area actors, tactical bodies, doors and place_mesh lights within radius of a point, sorted by (distance, kind, id). filter: kinds (any of object, actor, body, door, light), in_sight (only those in line of sight), area (default the party's).
+  world.nearby(pos: readonly number[], radius: number, filter?: { readonly kinds?: readonly ("object" | "actor" | "body" | "door" | "light")[] | null; readonly in_sight?: boolean | null; readonly area?: string | null; } | null) => WorldThing[]: Lists board objects, area actors, tactical bodies, doors and lights (where they are now) within radius of a point, height included, sorted by (distance, kind, id). filter: kinds (any of object, actor, body, door, light), in_sight (only those in line of sight), area (default the party's).
     example: for (const t of world.nearby([2, 2], 3, { kinds: ["object", "actor"], in_sight: true })) say(`${t.kind} ${t.id} at ${t.distance}`);
 Projection slices (read via slice(key)):
   slice("vault") => unknown

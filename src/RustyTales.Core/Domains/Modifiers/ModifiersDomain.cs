@@ -177,8 +177,8 @@ public sealed class ModifiersDomain : ITalesDomain
 
     /// <summary>
     /// <paramref name="amount"/> after the campaign's <paramref name="scope"/> modifiers whose
-    /// <c>on</c> is unset or one of <paramref name="keys"/>: every multiplier, then every addition.
-    /// Rounding stays with the caller.
+    /// <c>on</c> is unset or one of <paramref name="keys"/>: every multiplier, then every addition, never below 0.
+    /// With none of them it is <paramref name="amount"/> unchanged. Rounding stays with the caller.
     /// </summary>
     public static decimal Apply(DomainState state, string scope, decimal amount, params string?[] keys)
     {
@@ -190,6 +190,11 @@ public sealed class ModifiersDomain : ITalesDomain
         List<CampaignModifier> applying = modifiers.Entries
             .Where(entry => entry.Scope == scope && (entry.On is null || keys.Contains(entry.On, StringComparer.Ordinal)))
             .ToList();
+        if (applying.Count == 0)
+        {
+            return amount;
+        }
+
         foreach (CampaignModifier entry in applying.Where(entry => entry.Mode == "multiply"))
         {
             amount = checked(amount * entry.Value);

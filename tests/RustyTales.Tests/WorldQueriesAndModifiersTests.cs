@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using Rusty.Engine.Testing;
 using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
@@ -10,6 +11,8 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Presentation.Spatial;
+using RustyTales.Sdk;
 using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Tests;
@@ -41,11 +44,15 @@ public sealed class WorldQueriesAndModifiersTests
         string artDir = Path.Combine(scratch.Root, "wq-art");
         Directory.CreateDirectory(Path.Combine(artDir, "art"));
         File.WriteAllBytes(Path.Combine(artDir, "art", "npc.png"), SolidPng(16, 16));
+        File.WriteAllBytes(Path.Combine(artDir, "art", "tiles.png"), SolidPng(32, 16));
         scratch.Write("wq-art/module.json", """
             { "format": 1, "id": "wq-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Original test fixture." }
             """);
         scratch.Write("wq-art/assets.json", """
-            [{ "type": "asset", "id": "npc", "media": "sheet", "file": "art/npc.png", "frame_size": [16, 16], "faces": "right", "height": 0.9 }]
+            [
+              { "type": "asset", "id": "npc", "media": "sheet", "file": "art/npc.png", "frame_size": [16, 16], "faces": "right", "height": 0.9 },
+              { "type": "asset", "id": "tiles", "media": "sheet", "file": "art/tiles.png", "frame_size": [16, 16] }
+            ]
             """);
 
         scratch.Write("wq-rules/module.json", $$"""
@@ -392,5 +399,164 @@ public sealed class WorldQueriesAndModifiersTests
 
         crc ^= 0xFFFFFFFFu;
         dst.Write([(byte)(crc >> 24), (byte)(crc >> 16), (byte)(crc >> 8), (byte)crc]);
+    }
+
+    /// <summary>Calls a registered <c>world.*</c> query from C#, with JSON arguments (missing trailing ones are null).</summary>
+    private static ScriptArg World(CampaignRunner runner, string name, string argsJson)
+    {
+        ScriptNamespaceQuery query = runner.Rules.Domains.ScriptNamespaceQueries.Single(candidate => candidate.QualifiedName == name);
+        using System.Text.Json.JsonDocument document = System.Text.Json.JsonDocument.Parse(argsJson);
+        List<System.Text.Json.JsonElement> args = document.RootElement.EnumerateArray().Select(arg => arg.Clone()).ToList();
+        while (args.Count < query.Parameters.Count)
+        {
+            args.Add(RustyTales.Kernel.Scripts.ScriptSchema.NullElement);
+        }
+
+        return query.Call(new CampaignContext(runner, null, []), args);
+    }
+
+    private static ScriptArg Field(ScriptArg record, string name) => record.RecordFields!.First(field => field.Name == name).Value;
+
+    private static ScriptArg Field(IReadOnlyList<(string Name, ScriptArg Value)> record, string name) => record.First(field => field.Name == name).Value;
+
+    private const string Annex = """
+        [
+          { "type": "variable", "id": "bridge_down", "value_type": "boolean", "initial": "false" },
+          {
+            "type": "tileset", "id": "annex_tiles", "name": "Annex Tiles", "sheet": "wq-art:tiles",
+            "tiles": {
+              ".": { "name": "Flagstone", "passable": true, "tile": 0 },
+              "B": { "name": "Drawbridge", "passable": false, "passable_when": "campaign.var.bridge_down", "tile": 1 }
+            }
+          },
+          {
+            "type": "area", "id": "annex", "name": "Annex", "map": HALL,
+            "tilemap": { "tileset": "annex_tiles", "layers": [["B....", ".....", "....."]] },
+            "entries": { "start": { "at": [0, 1], "facing": "east" } },
+            "doors": [{ "id": "gate", "at": [1, 1], "facing": "east", "locked": true, "pick": "wq-rules:sneak" }]
+          }
+        ]
+        """;
+
+    [Fact]
+    public void World_queries_read_the_asked_areas_doors_live_locks_and_named_impassable_tiles()
+    {
+        using TempModules scratch = new();
+        string campDir = CreateFixture(scratch, "");
+        scratch.Write("wq-camp/annex.json", Annex.Replace("HALL", Hall, StringComparison.Ordinal));
+        (_, CampaignRunner runner) = Start(scratch, campDir);
+        Definition hall = runner.Rules.Find(DefinitionTypes.Area, "wq-camp:hall", out _)!;
+        Definition annex = runner.Rules.Find(DefinitionTypes.Area, "wq-camp:annex", out _)!;
+        AreaEdge gate = new AreaEdge(1, 1, Facing.East).Canonical;
+        ScriptArg EastOf(string area) => Field(Field(World(runner, "world.cell", $$"""[1, 1, "{{area}}"]"""), "edges"), "east");
+
+        // The hall's gate is open; the annex's identical gate is still shut and locked, so a path goes the long way round.
+        runner.State.OpenedDoors.Add(runner.State.EdgeKey(hall, gate));
+        Assert.Equal("open", Field(EastOf("wq-camp:hall"), "kind").One!.Value.Text);
+        Assert.Equal("door", Field(EastOf("wq-camp:annex"), "kind").One!.Value.Text);
+        Assert.True(Field(EastOf("wq-camp:annex"), "locked").One!.Value.Boolean);
+        Assert.Equal(6m, Field(World(runner, "world.path", """[[0, 1], [2, 1], { "area": "wq-camp:annex" }]"""), "cost").One!.Value.Number);
+
+        // Unlocking the annex gate in place (as set_lock records it) opens the way at once.
+        runner.State.Features.UnlockedDoors.Add(runner.State.EdgeKey(annex, gate));
+        Assert.False(Field(EastOf("wq-camp:annex"), "locked").One!.Value.Boolean);
+        Assert.True(Field(EastOf("wq-camp:annex"), "crossable").One!.Value.Boolean);
+        Assert.Equal(1m, Field(World(runner, "world.path", """[[1, 1], [2, 1], { "area": "wq-camp:annex" }]"""), "cost").One!.Value.Number);
+
+        // A walkable named tile keeps its name; the raised drawbridge is named and impassable.
+        ScriptArg flag = World(runner, "world.cell", """[1, 0, "wq-camp:annex"]""");
+        Assert.Equal("Flagstone", Field(flag, "label").One!.Value.Text);
+        Assert.True(Field(flag, "passable").One!.Value.Boolean);
+        ScriptArg bridge = World(runner, "world.cell", """[0, 0, "wq-camp:annex"]""");
+        Assert.Equal("Drawbridge", Field(bridge, "label").One!.Value.Text);
+        Assert.False(Field(bridge, "passable").One!.Value.Boolean);
+
+        // An impassable goal tile is unreachable whether or not occupants are avoided, until the bridge comes down.
+        Assert.Null(World(runner, "world.path", """[[0, 1], [0, 0], { "area": "wq-camp:annex" }]""").RecordFields);
+        Assert.Null(World(runner, "world.path", """[[0, 1], [0, 0], { "area": "wq-camp:annex", "avoid_occupied": false }]""").RecordFields);
+        runner.State.Variables["bridge_down"] = RustyTales.Kernel.Expressions.Value.Of(true);
+        Assert.Equal(1m, Field(World(runner, "world.path", """[[0, 1], [0, 0], { "area": "wq-camp:annex" }]"""), "cost").One!.Value.Number);
+    }
+
+    [Fact]
+    public void World_nearby_in_a_continuous_area_keeps_height_finds_place_mesh_doors_and_reads_lights_where_they_are_now()
+    {
+        using TempModules scratch = new();
+        string campDir = PlaceMesh3DTests.WriteIndoorDungeonFixture(scratch);
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 19))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            runner.Begin(DeterministicRandom.Shared);
+            List<string> Near(string argsJson) => World(runner, "world.nearby", argsJson).RecordList!
+                .Select(thing => $"{Field(thing, "kind").One!.Value.Text}:{Field(thing, "id").One!.Value.Text}@{Field(thing, "distance").One!.Value.Number}")
+                .ToList();
+
+            // brazier_near hangs at [2, 5, 2.2]: within 1 of a point at its height, not of the floor below it.
+            Assert.Contains("light:brazier_near@0", Near("""[[2, 5, 2.2], 1, { "kinds": ["light"] }]"""));
+            Assert.DoesNotContain(Near("""[[2, 5, 0], 1, { "kinds": ["light"] }]"""), entry => entry.StartsWith("light:brazier_near", StringComparison.Ordinal));
+            Assert.Contains("light:brazier_near@2.2", Near("""[[2, 5, 0], 3, { "kinds": ["light"] }]"""));
+
+            // A light moved at runtime is found where it is now, and a runtime light is found at all.
+            runner.State.Features.LightOverrides["pm:dungeon@brazier_near"] = new() { PosX = 60, PosY = 5, PosZ = 2.2 };
+            runner.State.Features.LightOverrides["pm:dungeon@lantern"] = new() { Dynamic = true, PosX = 2, PosY = 5, PosZ = 1 };
+            List<string> moved = Near("""[[2, 5, 1], 1.5, { "kinds": ["light"] }]""");
+            Assert.DoesNotContain(moved, entry => entry.StartsWith("light:brazier_near", StringComparison.Ordinal));
+            Assert.Contains("light:lantern@0", moved);
+            Assert.Contains("light:brazier_near@0", Near("""[[60, 5, 2.2], 0.5, { "kinds": ["light"] }]"""));
+
+            // The mapless area's place_mesh door comes from the continuous interaction owner.
+            Assert.Contains(Near("""[[2, 5, 0], 100, { "kinds": ["door"] }]"""), entry => entry.StartsWith("door:portcullis@", StringComparison.Ordinal));
+        });
+    }
+
+    [Fact]
+    public void A_data_effects_later_checks_see_keyed_modifiers_it_set_or_cleared()
+    {
+        using TempModules scratch = new();
+        string campDir = CreateFixture(scratch, "");
+        scratch.Write("wq-camp/steady.json", """
+            [
+              {
+                "type": "event", "id": "steady", "kind": "effect",
+                "operations": [
+                  { "op": "check", "check": "wq-rules:sneak", "by": "self", "outcomes": { "success": [{ "op": "give_currency", "currency": "wq-rules:gold", "amount": "1" }] } },
+                  { "op": "set_modifier", "source": "focus", "scope": "check", "target": "wq-rules:sneak", "value": 2 },
+                  { "op": "check", "check": "wq-rules:sneak", "by": "self", "outcomes": { "success": [{ "op": "give_currency", "currency": "wq-rules:gold", "amount": "10" }] } },
+                  { "op": "clear_modifier", "source": "focus" },
+                  { "op": "check", "check": "wq-rules:sneak", "by": "self", "outcomes": { "success": [{ "op": "give_currency", "currency": "wq-rules:gold", "amount": "100" }] } }
+                ]
+              }
+            ]
+            """);
+        (_, CampaignRunner runner) = Start(scratch, campDir);
+
+        // Sneak rolls 10 against 12: it fails, passes with the +2 the effect just set, and fails again once it clears.
+        Run(runner, "steady");
+        Assert.Equal(10m, Gold(runner));
+        Assert.Empty(runner.State.Party[0].KeyedModifiers);
+    }
+
+    [Fact]
+    public void Experience_awards_keep_fractions_without_an_xp_modifier_even_beside_other_modifiers()
+    {
+        using TempModules scratch = new();
+        string campDir = CreateFixture(scratch, """
+            command("charm", () => { op({ op: "set_modifier", source: "charm", scope: "price", value: 0.5 }); });
+            """);
+        scratch.Write("wq-camp/bit.json", """
+            [{ "type": "event", "id": "bit_xp", "kind": "experience", "text": "A little wiser.", "amount": "2.5", "each": true }]
+            """);
+        (_, CampaignRunner runner) = Start(scratch, campDir);
+        runner.Execute("charm", DeterministicRandom.Shared);
+        Run(runner, "bit_xp");
+        Assert.Equal(2.5m, runner.State.Party[0].Experience);
     }
 }

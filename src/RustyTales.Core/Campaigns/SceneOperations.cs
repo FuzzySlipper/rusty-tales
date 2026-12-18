@@ -237,6 +237,24 @@ public sealed class SceneOperations(CampaignRunner runner)
     {
         Scope CurrentScope() => Scope(self, target) with { Check = check, Outer = outer, Item = item?.Seen, Use = useParameters };
 
+        // The list's creatures were made from their characters before it ran; a keyed stat or check modifier
+        // set or cleared on a character reaches them, so later operations in the same list see it.
+        void SyncKeyedModifiers()
+        {
+            void Copy(Character? from, Creature? to)
+            {
+                if (from is not null && to is not null)
+                {
+                    to.KeyedModifiers.Clear();
+                    to.KeyedModifiers.AddRange(from.KeyedModifiers);
+                }
+            }
+
+            Copy(character, creature);
+            Copy(selfCharacter, self);
+            Copy(character, target);
+        }
+
         (Character? AffectedCharacter, int AffectedMember, Creature AffectedCreature) ResolveRecipient(JsonElement operation)
         {
             bool targetsSelf = target is null
@@ -1114,11 +1132,13 @@ public sealed class SceneOperations(CampaignRunner runner)
                         facts.Add(new RefusedFact(modifierRefusal));
                     }
 
+                    SyncKeyedModifiers();
                     break;
                 }
                 case "clear_modifier":
                 {
                     Domains.ModifiersDomain.Clear(runner.Context(dice, facts), operation);
+                    SyncKeyedModifiers();
                     break;
                 }
                 case "destroy_object":

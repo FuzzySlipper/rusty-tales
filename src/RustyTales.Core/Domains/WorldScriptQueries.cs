@@ -89,11 +89,12 @@ internal static class WorldScriptQueries
         "Something near a point.",
         [
             new("kind", ExprType.Text, "object, actor, body, door or light."),
-            new("id", ExprType.Text, "Its ID: a board object, actor or tactical body ID, a door's edge key (\"x,y,facing\"), or a place_mesh light ID."),
+            new("id", ExprType.Text, "Its ID: a board object, actor or tactical body ID, a map door's edge key (\"x,y,facing\"), a continuous door's ID, or a light ID."),
             new("name", ExprType.Text, "Display name."),
-            new("x", ExprType.Number, "X (a cell on a grid, world units for a continuous body or a light)."),
+            new("x", ExprType.Number, "X (a cell on a grid, world units in a continuous area)."),
             new("y", ExprType.Number, "Y."),
-            new("distance", ExprType.Number, "Straight-line distance from the asked point, rounded to 3 places."),
+            new("z", ExprType.Number, "Height: its own in a continuous area; on a grid, the asked point's."),
+            new("distance", ExprType.Number, "Straight-line distance from the asked point, height included, rounded to 3 places."),
             new("visible", ExprType.Boolean, "True when it is in line of sight from the asked point."),
         ]);
 
@@ -163,7 +164,7 @@ internal static class WorldScriptQueries
         domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
             Namespace,
             "nearby",
-            "Lists board objects, area actors, tactical bodies, doors and place_mesh lights within radius of a point, sorted by (distance, kind, id). filter: kinds (any of object, actor, body, door, light), in_sight (only those in line of sight), area (default the party's).",
+            "Lists board objects, area actors, tactical bodies, doors and lights (where they are now) within radius of a point, height included, sorted by (distance, kind, id). filter: kinds (any of object, actor, body, door, light), in_sight (only those in line of sight), area (default the party's).",
             "for (const t of world.nearby([2, 2], 3, { kinds: [\"object\", \"actor\"], in_sight: true })) say(`${t.kind} ${t.id} at ${t.distance}`);",
             [
                 new("pos", PointType),
@@ -198,8 +199,9 @@ internal static class WorldScriptQueries
         bool passable = traits.Passable;
         if (runner.Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))
         {
-            passable = runner.Grid.IsTilemapCellPassable(area, tilemap, x, y, out TileGlyph? glyph) && passable;
-            label = glyph?.Name;
+            // The blocking tile names an impassable cell; otherwise the top tile does, as inspect reports it.
+            passable = runner.Grid.IsTilemapCellPassable(area, tilemap, x, y, out TileGlyph? blocker) && passable;
+            label = blocker?.Name ?? runner.Lighting.TopTileGlyphAt(area, tilemap, x, y)?.Name;
         }
 
         label ??= traits.Label;
@@ -229,10 +231,10 @@ internal static class WorldScriptQueries
 
     private static ScriptArg Edge(CampaignRunner runner, AreaGrid grid, AreaMap map, int x, int y, Facing facing)
     {
-        Edge edge = AreaMap.EffectiveEdge(runner.Grid.EdgeFor(map, x, y, facing), facing);
-        bool locked = edge == Campaigns.Edge.Door && grid.IsDoorLocked(x, y, facing);
+        Edge raw = runner.Grid.EdgeFor(grid.Area, map, x, y, facing);
+        bool locked = AreaMap.EffectiveEdge(raw, facing) == Campaigns.Edge.Door && grid.IsDoorLocked(x, y, facing);
         return ScriptArg.Record(
-            ("kind", ScriptArg.Of(EdgeNames.Name(runner.Grid.EdgeFor(map, x, y, facing)))),
+            ("kind", ScriptArg.Of(EdgeNames.Name(raw))),
             ("locked", ScriptArg.Of(locked)),
             ("crossable", ScriptArg.Of(grid.CanCross(x, y, facing))));
     }
@@ -255,6 +257,7 @@ internal static class WorldScriptQueries
             return ScriptArg.Null;
         }
 
+        // Impassable tiles stay blocked, the goal too; only occupants give way at the start and the goal.
         HashSet<GridCell> blocked = [];
         if (runner.Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))
         {
@@ -272,20 +275,21 @@ internal static class WorldScriptQueries
 
         if (avoidOccupied)
         {
+            HashSet<GridCell> occupied = [];
             foreach ((int x, int y) in runner.Board.BlockingCells(area))
             {
-                blocked.Add(new GridCell(x, y));
+                occupied.Add(new GridCell(x, y));
             }
 
             foreach (ActiveActor actor in runner.Actors.InArea(area).Where(actor => !actor.Passable))
             {
-                blocked.Add(new GridCell(actor.X, actor.Y));
+                occupied.Add(new GridCell(actor.X, actor.Y));
             }
 
-            blocked.Remove(to);
+            occupied.Remove(to);
+            blocked.UnionWith(occupied);
         }
 
-        blocked.Remove(from);
         Dictionary<GridCell, (int Cost, IReadOnlyList<GridCell> Path)> reachable = GridSearch.ReachableWithin(grid, from, budget, blocked);
         if (!reachable.TryGetValue(to, out (int Cost, IReadOnlyList<GridCell> Path) found))
         {
@@ -329,16 +333,19 @@ internal static class WorldScriptQueries
         bool sightOnly = Field(filter, "in_sight").ValueKind == JsonValueKind.True;
         CampaignRunner runner = campaign.Runner;
 
-        List<(string Kind, string Id, string Name, double X, double Y)> candidates = [];
+        // A continuous area keeps every coordinate as it is, height included; a grid area's things stand on
+        // the origin's level and are seen cell to cell.
+        bool continuous = ContinuousAreaConfig.IsContinuous(area);
+        List<(string Kind, string Id, string Name, double X, double Y, double Z)> candidates = [];
         bool Wants(string kind) => kinds is null || kinds.Contains(kind);
         if (Wants("object"))
         {
-            candidates.AddRange(runner.Board.AllInArea(area).Select(obj => ("object", obj.Id, obj.Name, (double)obj.X, (double)obj.Y)));
+            candidates.AddRange(runner.Board.AllInArea(area).Select(obj => ("object", obj.Id, obj.Name, (double)obj.X, (double)obj.Y, origin.Z)));
         }
 
         if (Wants("actor"))
         {
-            candidates.AddRange(runner.Actors.InArea(area).Select(actor => ("actor", actor.Id, actor.Name, (double)actor.X, (double)actor.Y)));
+            candidates.AddRange(runner.Actors.InArea(area).Select(actor => ("actor", actor.Id, actor.Name, (double)actor.X, (double)actor.Y, origin.Z)));
         }
 
         if (Wants("body") && campaign.Campaign.Area == area
@@ -348,12 +355,24 @@ internal static class WorldScriptQueries
             foreach (TacticalBody body in bodies.Bodies)
             {
                 SpatialVec3 pos = bodies.WorldPosOf(body);
-                (double bx, double by) = bodies.IsContinuous ? (pos.X, pos.Y) : (body.X, body.Y);
-                candidates.Add(("body", body.Id, bodies.PlacementOf(body).Name, bx, by));
+                (double bx, double by, double bz) = bodies.IsContinuous ? (pos.X, pos.Y, pos.Z) : (body.X, body.Y, origin.Z);
+                candidates.Add(("body", body.Id, bodies.PlacementOf(body).Name, bx, by, bz));
             }
         }
 
-        if (Wants("door") && area.Json.TryGetProperty("map", out _))
+        if (Wants("door") && continuous)
+        {
+            // The continuous interaction owner's doors: authored door interactables, place_mesh doors at their
+            // current bounds, and map doors.
+            ContinuousAreaConfig config = ContinuousAreaConfig.Read(area);
+            List<WorldInteraction.Candidate> interactables = WorldInteraction.CollectCandidates(
+                runner, area, config, config.Reticle ?? ContinuousReticleConfig.Default, WorldInteractionDomain.StateOf(campaign.State), includeUndiscoveredSecrets: false);
+            foreach (WorldInteraction.Candidate door in interactables.Where(candidate => candidate.Kind == "door"))
+            {
+                candidates.Add(("door", door.MapDoorEdge?.Key ?? door.DoorId ?? door.Id, door.Name, door.X, door.Y, door.Z));
+            }
+        }
+        else if (Wants("door") && area.Json.TryGetProperty("map", out _))
         {
             AreaMap map = runner.Grid.Map(area);
             for (int y = 0; y < map.Height; y++)
@@ -368,30 +387,37 @@ internal static class WorldScriptQueries
                             continue;
                         }
 
-                        candidates.Add(("door", edge.Key, "door", x, y));
+                        candidates.Add(("door", edge.Key, "door", x, y, origin.Z));
                     }
                 }
             }
         }
 
-        if (Wants("light") && PlaceMeshDomain.Find(campaign.State) is not null && CompiledPlaceMesh.HasPlaceMesh(area))
+        if (Wants("light") && PlaceMeshDomain.Find(campaign.State) is not null)
         {
-            foreach (PlaceLightDef light in PlaceMeshDomain.MeshOf(runner, area).Lights)
+            // Authored and runtime lights where they are now (moved or spawned by script included).
+            foreach (AreaLightSnapshot light in PlaceMeshDomain.InspectLights(runner, area))
             {
-                candidates.Add(("light", light.Id, light.Id, light.PositionTales.X, light.PositionTales.Y));
+                candidates.Add(("light", light.Id, light.Id, light.X, light.Y, continuous ? light.Z : origin.Z));
             }
         }
 
         List<(double Distance, string Kind, string Id, IReadOnlyList<(string Name, ScriptArg Value)> Record)> found = [];
-        foreach ((string kind, string id, string name, double x, double y) in candidates)
+        foreach ((string kind, string id, string name, double x, double y, double z) in candidates)
         {
-            double distance = Math.Round(Math.Sqrt(((x - origin.X) * (x - origin.X)) + ((y - origin.Y) * (y - origin.Y))), 3);
+            double dx = x - origin.X;
+            double dy = y - origin.Y;
+            double dz = z - origin.Z;
+            double distance = Math.Round(Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz)), 3);
             if (distance > radius)
             {
                 continue;
             }
 
-            bool visible = runner.World.InSight(origin, SightPoint(origin, x, y));
+            WorldPoint target = continuous
+                ? origin with { X = x, Y = y, Z = z }
+                : SightPoint(origin, x, y);
+            bool visible = runner.World.InSight(origin, target);
             if (sightOnly && !visible)
             {
                 continue;
@@ -404,6 +430,7 @@ internal static class WorldScriptQueries
                 ("name", ScriptArg.Of(name)),
                 ("x", ScriptArg.Of(Round(x))),
                 ("y", ScriptArg.Of(Round(y))),
+                ("z", ScriptArg.Of(Round(z))),
                 ("distance", ScriptArg.Of((decimal)distance)),
                 ("visible", ScriptArg.Of(visible)),
             ]));
@@ -416,7 +443,7 @@ internal static class WorldScriptQueries
             .Select(entry => entry.Record));
     }
 
-    /// <summary>Asked from a whole cell, sight is between cells, so a light between cells counts from the cell it lies in; otherwise the point is taken as it is.</summary>
+    /// <summary>On a grid, asked from a whole cell, sight is between cells, so a light between cells counts from the cell it lies in; otherwise the point is taken as it is.</summary>
     private static WorldPoint SightPoint(WorldPoint origin, double x, double y)
     {
         bool cells = origin.X == Math.Floor(origin.X) && origin.Y == Math.Floor(origin.Y);

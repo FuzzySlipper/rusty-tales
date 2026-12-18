@@ -381,7 +381,7 @@ public sealed class PlaceMesh3DTests
         Assert.Contains("place_mesh", rendererSchema.ToString(), StringComparison.Ordinal);
     }
 
-    private static string WriteIndoorDungeonFixture(TempModules scratch)
+    internal static string WriteIndoorDungeonFixture(TempModules scratch)
     {
         Rules.WriteSmallRuleset(scratch);
         scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
