@@ -572,11 +572,19 @@ public sealed class ScriptSet
     /// non-<c>undefined</c> answer. Returning <c>undefined</c> discards all queued effects so a
     /// passing hook never leaks partial state or burned RNG draws.
     /// </summary>
-    internal object? Answer(DomainContext context, HookPoint point, object query)
+    /// <summary>
+    /// Runs every loaded module's script hook for <paramref name="point"/> in dependent-first
+    /// <c>requires</c> order until one answers or a two-phase hook's <c>when</c> guard claims the
+    /// invocation. Returns <see langword="true"/> when a script claimed the hook (either answering it
+    /// or failing in an accepted two-phase <c>run</c>, in which case <paramref name="answer"/> is
+    /// <see langword="null"/> and the caller must not fall through to lower-precedence handlers).
+    /// </summary>
+    internal bool Answer(DomainContext context, HookPoint point, object query, out object? answer)
     {
+        answer = null;
         if (!_hookChains.TryGetValue(point.Name, out List<ModuleScriptsLoaded>? chain) || chain.Count == 0)
         {
-            return null;
+            return false;
         }
 
         bool chained = chain.Count > 1;
@@ -604,7 +612,7 @@ public sealed class ScriptSet
                 }
             }
 
-            object? answer = null;
+            object? produced = null;
             bool answered = false;
             string? noDiceReason = !point.ReadOnly && chained && !twoPhase
                 ? $"chained single-function hook {point.Name} may pass to another module; use hook(\"{point.Name}\", {{ when, run }}) so a read-only when guard decides before run rolls dice"
@@ -623,17 +631,27 @@ public sealed class ScriptSet
                 }
 
                 Value? value = result.IsNull() && point.AnswerMayBeNull ? null : ScriptValues.FromScript(result, point.Answer, $"hook {point.Name}'s answer");
-                answer = point.AnswerFromScript(value);
+                produced = point.AnswerFromScript(value);
                 answered = true;
                 return true;
             }, readOnly: point.ReadOnly ? $"hook {point.Name} is a query" : null, noDiceReason: noDiceReason);
             if (answered)
             {
-                return answer;
+                answer = produced;
+                return true;
+            }
+
+            if (twoPhase)
+            {
+                // Phase 1 (`when`) accepted ownership and Phase 2 (`run`) may have drawn dice
+                // before failing. Surface the ScriptFailedFact without falling through to
+                // lower-precedence script modules or C# hooks on a mutated dice stream.
+                answer = null;
+                return true;
             }
         }
 
-        return null;
+        return false;
     }
 
     /// <summary>

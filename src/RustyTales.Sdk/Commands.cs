@@ -34,6 +34,14 @@ public interface ICommand
     bool Extensible => false;
 
     /// <summary>
+    /// Whether <paramref name="words"/> match this command's syntax and context without running or
+    /// mutating anything. Defaults to a verb check for direct <see cref="ICommand"/> implementations;
+    /// <see cref="Command{TPayload}"/> delegates to <see cref="Command{TPayload}.TryParse"/>.
+    /// </summary>
+    bool Matches(IReadOnlyList<string> words, DomainContext context) =>
+        words.Count > 0 && words[0].Equals(Verb, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Parses and runs the words if they are this command's syntax. Returns
     /// false, changing nothing, when they aren't, so the host goes on to its
     /// own commands; when they are, the command either refuses (a refused fact
@@ -54,6 +62,8 @@ public abstract class Command<TPayload> : ICommand
     public virtual bool CostsTime(IReadOnlyList<string> words) => true;
 
     public virtual bool Extensible => false;
+
+    public bool Matches(IReadOnlyList<string> words, DomainContext context) => TryParse(words, context, out _);
 
     /// <summary>
     /// Parses the words (the verb is <c>words[0]</c>) into the payload; false

@@ -192,19 +192,23 @@ public sealed class DomainRegistry
 
     /// <summary>
     /// Asks <paramref name="point"/>, in this order until one answers: the
-    /// loaded module whose script answers it (<paramref name="context"/>'s
-    /// scripts), then the C# hooks registered for it, the last registered
-    /// first (a baked module's hook before the owner's data rule). A script
-    /// returning <c>undefined</c> or failing, and a hook returning null, pass
-    /// the question on. Null when nothing answers.
+    /// loaded modules' scripts in dependent-first <c>requires</c> order
+    /// (<paramref name="context"/>'s scripts), then the C# hooks registered for
+    /// it, the last registered first (a baked module's hook before the owner's
+    /// data rule). A single-function script returning <c>undefined</c> or failing,
+    /// a two-phase hook whose <c>when</c> guard returns <c>false</c> or fails,
+    /// and a C# hook returning null pass the question on. Once a two-phase hook's
+    /// <c>when</c> guard returns <c>true</c>, that module owns the invocation:
+    /// if its <c>run</c> fails, it emits <c>script_failed</c> and returns null
+    /// without falling through to lower-precedence handlers. Null when nothing answers.
     /// </summary>
     public TAnswer? Ask<TQuery, TAnswer>(HookPoint<TQuery, TAnswer> point, DomainContext context, TQuery query)
         where TAnswer : class
         where TQuery : notnull
     {
-        if (context.Scripts?.Answer(context, point, query) is TAnswer scripted)
+        if (context.Scripts is ScriptSet scripts && scripts.Answer(context, point, query, out object? scripted))
         {
-            return scripted;
+            return scripted as TAnswer;
         }
 
         for (int index = Hooks.Count - 1; index >= 0; index--)
@@ -292,16 +296,22 @@ public sealed class DomainRegistry
         }
 
         string verb = words[0].ToLowerInvariant();
-        if (context.Scripts is ScriptSet extensions
-            && extensions.TryRunCommandExtension(words, context, out bool extensionCostsTime))
-        {
-            costsTime = extensionCostsTime;
-            return true;
-        }
-
         foreach (ICommand command in Commands)
         {
-            if (command.Verb == verb && command.TryRun(words, context))
+            if (command.Verb != verb || !command.Matches(words, context))
+            {
+                continue;
+            }
+
+            if (command.Extensible
+                && context.Scripts is ScriptSet extensions
+                && extensions.TryRunCommandExtension(words, context, out bool extensionCostsTime))
+            {
+                costsTime = extensionCostsTime;
+                return true;
+            }
+
+            if (command.TryRun(words, context))
             {
                 costsTime = command.CostsTime(words);
                 return true;

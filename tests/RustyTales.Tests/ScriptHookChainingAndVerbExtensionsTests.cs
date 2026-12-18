@@ -104,6 +104,7 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         scratch.Write(Path.Combine(rulesId, "core.json"), """
             [
               { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "economy", "id": "standard", "sell_fraction": 0.5 },
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 12 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "race", "id": "human", "name": "Human" },
@@ -370,9 +371,7 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         scratch.Write("base-camp/scripts/probe.ts", """
             on("turn.after", (_ev, state) => {
                 set("turns", state.turns + 1);
-            });
-            command("roll-probe", () => {
-                say(`probe=${roll(1000)},${roll(1000)},${roll(1000)}`);
+                say(`turn_roll=${roll(1000)}`);
             });
             """);
         (int baseVal, string baseValOut) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "base-camp"));
@@ -418,14 +417,11 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         scratch.Write("ext-camp/scripts/camp_ext.ts", """
             on("turn.after", (_ev, state) => {
                 set("turns", state.turns + 1);
+                say(`turn_roll=${roll(1000)}`);
             });
 
             command("set-mode", (words) => {
                 set("mode", words[1] ?? "pass");
-            });
-
-            command("roll-probe", () => {
-                say(`probe=${roll(1000)},${roll(1000)},${roll(1000)}`);
             });
 
             extendCommand("pass", {
@@ -434,8 +430,11 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
                         const r = roll(6);
                         return r > 0 ? "take" : "pass";
                     }
-                    if (state.mode === "bad_op") {
+                    if (state.mode === "bad_set") {
                         set("bad_writes", state.bad_writes + 1);
+                        return "take";
+                    }
+                    if (state.mode === "bad_op") {
                         op({ op: "advance_time", minutes: 1 });
                         return "take";
                     }
@@ -471,28 +470,38 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         Assert.True(extVal == TalesCli.Ok, extValOut);
 
         // 1. Seeded bit-for-bit invariance when extensions return "pass":
-        //    built-in command output, next RNG draw, ElapsedTurns, and Commands match baseline identically!
+        //    built-in command output, same-command RNG stream position (via turn.after roll),
+        //    draw count, ElapsedTurns, and Commands match baseline identically!
         (_, CampaignRunner baseRunner) = StartCampaign(scratch, "base-camp", seed: 777);
         (RuleSet extRules, CampaignRunner extRunner) = StartCampaign(scratch, "ext-camp", seed: 777);
 
-        List<PlayFact> basePassFacts = baseRunner.Execute("pass", DeterministicRandom.Shared);
-        List<PlayFact> extPassFacts = extRunner.Execute("pass", DeterministicRandom.Shared);
+        CountingRandom basePassRng = new(DeterministicRandom.Shared);
+        CountingRandom extPassRng = new(DeterministicRandom.Shared);
+        List<PlayFact> basePassFacts = baseRunner.Execute("pass", basePassRng);
+        List<PlayFact> extPassFacts = extRunner.Execute("pass", extPassRng);
         Assert.Equal(
             basePassFacts.Select(f => f.Describe()),
             extPassFacts.Select(f => f.Describe().Replace("ext-camp:", "base-camp:", StringComparison.Ordinal)));
+        string basePassRoll = Assert.Single(basePassFacts.OfType<ScriptSaidFact>(), f => f.Text.StartsWith("turn_roll=", StringComparison.Ordinal)).Text;
+        string extPassRoll = Assert.Single(extPassFacts.OfType<ScriptSaidFact>(), f => f.Text.StartsWith("turn_roll=", StringComparison.Ordinal)).Text;
+        Assert.Equal(basePassRoll, extPassRoll);
+        Assert.Equal(basePassRng.RollCalls, extPassRng.RollCalls);
+        Assert.Equal(1, extPassRng.RollCalls);
         Assert.Equal(baseRunner.State.ElapsedTurns, extRunner.State.ElapsedTurns);
         Assert.Equal(baseRunner.State.Commands, extRunner.State.Commands);
 
-        List<PlayFact> baseSearchFacts = baseRunner.Execute("search", DeterministicRandom.Shared);
-        List<PlayFact> extSearchFacts = extRunner.Execute("search", DeterministicRandom.Shared);
+        CountingRandom baseSearchRng = new(DeterministicRandom.Shared);
+        CountingRandom extSearchRng = new(DeterministicRandom.Shared);
+        List<PlayFact> baseSearchFacts = baseRunner.Execute("search", baseSearchRng);
+        List<PlayFact> extSearchFacts = extRunner.Execute("search", extSearchRng);
         Assert.Equal(
             baseSearchFacts.Select(f => f.Describe()),
             extSearchFacts.Select(f => f.Describe().Replace("ext-camp:", "base-camp:", StringComparison.Ordinal)));
+        string baseSearchRoll = Assert.Single(baseSearchFacts.OfType<ScriptSaidFact>(), f => f.Text.StartsWith("turn_roll=", StringComparison.Ordinal)).Text;
+        string extSearchRoll = Assert.Single(extSearchFacts.OfType<ScriptSaidFact>(), f => f.Text.StartsWith("turn_roll=", StringComparison.Ordinal)).Text;
+        Assert.Equal(baseSearchRoll, extSearchRoll);
+        Assert.Equal(baseSearchRng.RollCalls, extSearchRng.RollCalls);
         Assert.Equal(baseRunner.State.ElapsedTurns, extRunner.State.ElapsedTurns);
-
-        string baseRoll = Assert.Single(baseRunner.Execute("roll-probe", DeterministicRandom.Shared).OfType<ScriptSaidFact>()).Text;
-        string extRoll = Assert.Single(extRunner.Execute("roll-probe", DeterministicRandom.Shared).OfType<ScriptSaidFact>()).Text;
-        Assert.Equal(baseRoll, extRoll);
 
         // 2. Dependent passes -> required ruleset extension returns "take" -> runs with RNG + mutation and advances turn!
         long turnsBeforeTake = extRunner.State.ElapsedTurns;
@@ -515,18 +524,33 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         Assert.Equal(turnsBeforeRefuse, extRunner.State.ElapsedTurns);
         Assert.Equal(0, refuseCounting.RollCalls);
 
-        // 5. Attempting roll() or set()/op() during `decide` fails cleanly without mutating state or burning RNG, and falls through to built-in `pass`!
-        foreach (string badMode in new[] { "bad_roll", "bad_op" })
+        // 5. Attempting roll(), set(), or op() during `decide` fails cleanly with the specific refusal diagnostic
+        //    without mutating state, advancing the clock via advance_time, or burning extra RNG, and falls through to built-in `pass`!
+        long normalPassElapsedDelta;
         {
-            extRunner.Execute($"set-mode {badMode}", DeterministicRandom.Shared);
-            CountingRandom badCounting = new(DeterministicRandom.Shared);
-            List<PlayFact> badFacts = extRunner.Execute("pass", badCounting);
-            Assert.Contains(badFacts.OfType<ScriptFailedFact>(), f => f.Reason.Contains("decide phase is read-only", StringComparison.Ordinal));
-            Assert.Contains(badFacts.OfType<TextFact>(), f => f.Text == "You pass a turn.");
-            Assert.Equal(0, badCounting.RollCalls);
+            long beforeNormalPass = extRunner.State.Clock.ElapsedMs;
+            extRunner.Execute("set-mode pass", DeterministicRandom.Shared);
+            extRunner.Execute("pass", DeterministicRandom.Shared);
+            normalPassElapsedDelta = extRunner.State.Clock.ElapsedMs - beforeNormalPass;
         }
 
-        // Verify `bad_writes` was NOT incremented by `bad_op` (still 1 from earlier `camp_take`).
+        foreach ((string badMode, string expectedFn) in new[] { ("bad_roll", "roll()"), ("bad_set", "set()"), ("bad_op", "op()") })
+        {
+            extRunner.Execute($"set-mode {badMode}", DeterministicRandom.Shared);
+            long elapsedBefore = extRunner.State.Clock.ElapsedMs;
+            CountingRandom badCounting = new(DeterministicRandom.Shared);
+            List<PlayFact> badFacts = extRunner.Execute("pass", badCounting);
+            Assert.Contains(badFacts.OfType<ScriptFailedFact>(), f =>
+                f.Reason.Contains($"{expectedFn} can't run here", StringComparison.Ordinal)
+                && f.Reason.Contains("decide phase is read-only", StringComparison.Ordinal));
+            Assert.Contains(badFacts.OfType<TextFact>(), f => f.Text == "You pass a turn.");
+            // Exactly 1 draw from turn.after of built-in `pass`; 0 draws from decide!
+            Assert.Equal(1, badCounting.RollCalls);
+            // `bad_op` tried op({ op: "advance_time", minutes: 1 }) (+60,000 ms), which must NOT apply!
+            Assert.Equal(normalPassElapsedDelta, extRunner.State.Clock.ElapsedMs - elapsedBefore);
+        }
+
+        // Verify `bad_writes` was NOT incremented by `bad_set` (still 1 from earlier `camp_take`).
         DomainContext checkCtx = new(extRunner.State.Domains, extRules, BuiltIn, null, [], extRules.Scripts);
         Assert.Equal(1, ScriptSet.Field(checkCtx, extRules.Scripts.FindModule("ext-camp")!, "bad_writes").GetInt32());
 
@@ -629,5 +653,290 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         Assert.Contains(conflictSet.Diagnostics, d => d.Rule == "script.command-extend-conflict"
             && d.Message.Contains("vext-a", StringComparison.Ordinal)
             && d.Message.Contains("vext-b", StringComparison.Ordinal));
+    }
+
+    private sealed class SentinelDefeatHookDomain(Action onHook) : ITalesDomain
+    {
+        public string Id => "test-sentinel-defeat-hook";
+
+        public string Description => "Test sentinel defeat hook.";
+
+        public void Register(DomainRegistration domain)
+        {
+            domain.Hook(RpgHooks.PartyDefeat, "test.sentinel-party-defeat", "Sentinel defeat hook.", (_, _) =>
+            {
+                onHook();
+                return new PartyDefeatAnswer("fail-camp:hall/start");
+            });
+        }
+    }
+
+    [Fact]
+    public void Two_phase_hook_failure_after_roll_owns_outcome_and_does_not_fall_through_to_module_or_csharp_hooks()
+    {
+        using TempModules scratch = new();
+        WriteMinimalBase(
+            scratch,
+            "fail-rules",
+            "fail-camp",
+            rulesScriptsJson: """
+                {
+                  "files": ["scripts/rules.ts"],
+                  "state": { "fallback_runs": 0 }
+                }
+                """,
+            campScriptsJson: """
+                {
+                  "files": ["scripts/camp.ts"],
+                  "state": { "mode": "undefined_after_roll", "leaked": 0 }
+                }
+                """);
+
+        // Required module fallback that rolls on the same stream if reached.
+        scratch.Write("fail-rules/scripts/rules.ts", """
+            hook("party.defeat", {
+                when: () => true,
+                run: (_q, state) => {
+                    const fallbackRoll = roll(6);
+                    set("fallback_runs", state.fallback_runs + 1);
+                    say(`rules fallback roll=${fallbackRoll}`);
+                    return "fail-camp:hall/start";
+                },
+            });
+            """);
+
+        // Dependent two-phase hook whose `when` accepts and whose `run` rolls before failing
+        // (either returning undefined via a missing map lookup or throwing an error).
+        scratch.Write("fail-camp/scripts/camp.ts", """
+            const destinations = new Map<string, string>();
+            hook("party.defeat", {
+                when: () => true,
+                run: (_q, state) => {
+                    const consumed = roll(6);
+                    set("leaked", state.leaked + 1);
+                    say(`MUST BE DISCARDED roll=${consumed}`);
+                    if (state.mode === "throw_after_roll") {
+                        throw new Error("boom after roll");
+                    }
+                    return destinations.get("missing")!;
+                },
+            });
+            command("set-mode", (words) => {
+                set("mode", words[1] ?? "undefined_after_roll");
+            });
+            """);
+
+        (int valCode, string valOut) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "fail-camp"));
+        Assert.True(valCode == TalesCli.Ok, valOut);
+
+        int csharpFallbackCalls = 0;
+        DomainRegistry registryWithCsharpHook = DomainRegistry.Build(
+            BuiltIn.Domains.Concat([new SentinelDefeatHookDomain(() => csharpFallbackCalls++)]),
+            defaultWorld: BuiltIn.World?.Id);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "fail-camp"), [scratch.Root], domains: registryWithCsharpHook);
+        Assert.Empty(set.Diagnostics);
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).First();
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 99);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+
+        foreach (string mode in new[] { "undefined_after_roll", "throw_after_roll" })
+        {
+            runner.Execute($"set-mode {mode}", DeterministicRandom.Shared);
+
+            CountingRandom counting = new(DeterministicRandom.Shared);
+            using ITalesRandomStream stream = counting.CreateScoped(99, $"test:{mode}");
+            DiceRoller dice = new(counting, stream);
+            List<PlayFact> facts = [];
+            DomainContext ctx = new(state.Domains, rules, registryWithCsharpHook, dice, facts, rules.Scripts);
+
+            PartyDefeatAnswer? answer = registryWithCsharpHook.Ask(
+                RpgHooks.PartyDefeat,
+                ctx,
+                new PartyDefeatQuery("fail-camp:hall", 0));
+
+            Assert.Null(answer);
+            Assert.Contains(facts.OfType<ScriptFailedFact>(), f => f.Call == "hook party.defeat");
+            Assert.DoesNotContain(facts.OfType<ScriptSaidFact>(), f => f.Text.Contains("MUST BE DISCARDED", StringComparison.Ordinal));
+            Assert.DoesNotContain(facts.OfType<ScriptSaidFact>(), f => f.Text.Contains("rules fallback", StringComparison.Ordinal));
+            Assert.Equal(0, ScriptSet.Field(ctx, rules.Scripts.FindModule("fail-camp")!, "leaked").GetInt32());
+            Assert.Equal(0, ScriptSet.Field(ctx, rules.Scripts.FindModule("fail-rules")!, "fallback_runs").GetInt32());
+            Assert.Equal(0, csharpFallbackCalls);
+            // Only the accepted phase's own roll ran; no fallback rolled on the mutated stream.
+            Assert.Equal(1, counting.RollCalls);
+        }
+    }
+
+    [Fact]
+    public void Command_extensions_honor_opt_in_of_owning_command_not_shared_verb_name()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("tiny-art", """
+            {
+              "format": 1,
+              "id": "tiny-art",
+              "kind": "assets",
+              "version": "0.1.0",
+              "title": "Tiny Art",
+              "requires": [],
+              "provenance": "Test."
+            }
+            """);
+
+        scratch.Manifest("own-rules", """
+            {
+              "format": 1,
+              "id": "own-rules",
+              "kind": "ruleset",
+              "version": "0.1.0",
+              "title": "Own Rules",
+              "requires": [],
+              "provenance": "Test."
+            }
+            """);
+
+        scratch.Write("own-rules/core.json", """
+            [
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "economy", "id": "standard", "sell_fraction": 0.5 },
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 12 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
+              { "type": "item", "id": "relic", "name": "Relic", "unknown_name": "Strange Trinket", "kind": "gear", "weight": 1, "cost": 100, "currency": "gold" },
+              { "type": "body", "id": "party_body", "name": "Party", "faction": "party", "step_ms": 200 }
+            ]
+            """);
+
+        scratch.Manifest("own-camp", """
+            {
+              "format": 1,
+              "id": "own-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Own Camp",
+              "requires": [
+                { "id": "own-rules", "version": "^0.1.0" },
+                { "id": "tiny-art", "version": "^0.1.0" }
+              ],
+              "provenance": "Test.",
+              "scripts": { "files": ["scripts/ext.ts"] }
+            }
+            """);
+
+        scratch.Write("own-camp/campaign.json", """
+            [
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "name": "Hero",
+                  "creation": "own-rules:standard",
+                  "race": "own-rules:human",
+                  "levels": [{ "class": "own-rules:fighter", "gain": 10 }],
+                  "experience": 0,
+                  "attributes": { "str": 12 },
+                  "tracks": { "hp": { "current": 10, "max": 10 } },
+                  "balances": { "gold": 100 },
+                  "equipment": [],
+                  "pack": [{ "item": "own-rules:relic", "state": { "identified": false } }],
+                  "spells": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "event",
+                "id": "curio_shop",
+                "kind": "shop",
+                "text": "Welcome to the Curio Shop.",
+                "items": [{ "item": "own-rules:relic" }],
+                "identify_fraction": 0.1
+              },
+              {
+                "type": "event",
+                "id": "go_arena",
+                "kind": "teleport",
+                "area": "arena",
+                "entry": "start"
+              },
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Hall",
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "area",
+                "id": "arena",
+                "name": "Arena",
+                "clock": { "mode": "real_time" },
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "tactics",
+                "id": "arena_tactics",
+                "area": "arena",
+                "bodies": [{ "id": "party", "body": "own-rules:party_body", "party": true }]
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Main",
+                "start": { "area": "hall", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+
+        scratch.Write("own-camp/scripts/ext.ts", """
+            extendCommand("identify", {
+                decide: () => "take",
+                run: () => {
+                    say("ext-identify-handled");
+                },
+            });
+            extendCommand("pass", {
+                decide: () => "take",
+                run: () => {
+                    say("ext-pass-handled");
+                },
+            });
+            """);
+
+        (int valCode, string valOut) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "own-camp"));
+        Assert.True(valCode == TalesCli.Ok, valOut);
+
+        (RuleSet rules, CampaignRunner runner) = StartCampaign(scratch, "own-camp", seed: 17);
+
+        // 1. In an open shop, `identify 1` belongs to ShopDomain (not opted in), NOT EquipmentDomain!
+        Definition shopEvt = rules.Find(DefinitionTypes.Event, "own-camp:curio_shop", out _)!;
+        runner.RunEvent(shopEvt, DeterministicRandom.Shared);
+        List<PlayFact> shopIdFacts = runner.Execute("identify 1", DeterministicRandom.Shared);
+        Assert.Contains(shopIdFacts, f => f is ItemIdentifiedFact);
+        Assert.DoesNotContain(shopIdFacts.OfType<ScriptSaidFact>(), f => f.Text == "ext-identify-handled");
+
+        // 2. Outside the shop, `identify Hero` belongs to EquipmentDomain (opted in), so the extension intercepts it!
+        runner.Execute("leave", DeterministicRandom.Shared);
+        List<PlayFact> fieldIdFacts = runner.Execute("identify Hero", DeterministicRandom.Shared);
+        Assert.Contains(fieldIdFacts.OfType<ScriptSaidFact>(), f => f.Text == "ext-identify-handled");
+
+        // 3. In a non-tactical exploration area, `pass` belongs to ClockDomain (opted in), so the extension intercepts it!
+        List<PlayFact> explorePassFacts = runner.Execute("pass", DeterministicRandom.Shared);
+        Assert.Contains(explorePassFacts.OfType<ScriptSaidFact>(), f => f.Text == "ext-pass-handled");
+
+        // 4. In a tactical area, `pass` belongs to TacticsCommands (not opted in), so the extension must NOT intercept it!
+        Definition goArenaEvt = rules.Find(DefinitionTypes.Event, "own-camp:go_arena", out _)!;
+        runner.RunEvent(goArenaEvt, DeterministicRandom.Shared);
+        runner.Execute("pacing turn_based", DeterministicRandom.Shared);
+        List<PlayFact> tacPassFacts = runner.Execute("pass", DeterministicRandom.Shared);
+        Assert.DoesNotContain(tacPassFacts.OfType<ScriptSaidFact>(), f => f.Text == "ext-pass-handled");
+        Assert.DoesNotContain(tacPassFacts.OfType<TextFact>(), f => f.Text == "You pass a turn.");
+        Assert.Contains(tacPassFacts, f => f is RustyTales.Core.Domains.Tactics.TacticsPacingFact || (f is RefusedFact r && r.Reason.Contains("turn-based", StringComparison.Ordinal)));
     }
 }
