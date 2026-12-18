@@ -34,7 +34,7 @@ public sealed class ScriptErgonomicsTests
 
         Assert.Contains("declare function on(name: `signal:${string}`", dts, StringComparison.Ordinal);
         Assert.Contains("declare function emit(name: string, payload?:", dts, StringComparison.Ordinal);
-        Assert.Contains("options?: { hidden?: boolean }", dts, StringComparison.Ordinal);
+        Assert.Contains("options?: { hidden?: boolean; usage?: string; description?: string }", dts, StringComparison.Ordinal);
         Assert.Contains("declare function expr_text(a1: string): string;", dts, StringComparison.Ordinal);
         Assert.Contains("readonly slot: string | null;", dts, StringComparison.Ordinal);
         Assert.Contains("readonly state: Readonly<Record<string, number | boolean | string>>;", dts, StringComparison.Ordinal);

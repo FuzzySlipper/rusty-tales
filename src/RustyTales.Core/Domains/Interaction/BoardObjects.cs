@@ -755,7 +755,7 @@ public sealed class BoardObjects(CampaignRunner runner)
     }
 
     /// <summary>Checks whether moving a footprint one step in <paramref name="direction"/> can cross all traversed cell edges without hitting walls or closed doors.</summary>
-    private bool CanStepFootprintEdge(Definition area, AreaMap map, int fromX, int fromY, int width, int height, Facing direction, out string stoppedBy)
+    private bool CanStepFootprintEdge(Definition area, AreaMap map, int fromX, int fromY, int width, int height, Facing direction, out string stoppedBy, bool allowUnlockedDoors = false)
     {
         for (int dy = 0; dy < height; dy++)
         {
@@ -771,10 +771,26 @@ public sealed class BoardObjects(CampaignRunner runner)
                 }
 
                 Edge edge = AreaMap.EffectiveEdge(runner.Grid.EdgeFor(area, map, sx, sy, direction), direction);
-                if (edge is Edge.Wall or Edge.Secret or Edge.Door)
+                if (edge is Edge.Wall or Edge.Secret)
                 {
-                    stoppedBy = edge == Edge.Door ? "door" : "wall";
+                    stoppedBy = "wall";
                     return false;
+                }
+
+                if (edge == Edge.Door)
+                {
+                    if (!allowUnlockedDoors)
+                    {
+                        stoppedBy = "door";
+                        return false;
+                    }
+
+                    (_, bool locked, _, _) = runner.Doors.DescribeEdge(area, new AreaEdge(sx, sy, direction));
+                    if (locked)
+                    {
+                        stoppedBy = "locked door";
+                        return false;
+                    }
                 }
             }
         }
@@ -810,7 +826,7 @@ public sealed class BoardObjects(CampaignRunner runner)
             int oldY = fromY + att.Dy;
             int newX = toX + att.Dx;
             int newY = toY + att.Dy;
-            if (!CanStepFootprintEdge(area, map, oldX, oldY, obj.Width, obj.Height, direction, out string edgeStop))
+            if (!CanStepFootprintEdge(area, map, oldX, oldY, obj.Width, obj.Height, direction, out string edgeStop, allowUnlockedDoors: true))
             {
                 refusal = $"carrying {obj.Name} is blocked by a {edgeStop} to the {Facings.Name(direction)}.";
                 return false;
@@ -836,6 +852,7 @@ public sealed class BoardObjects(CampaignRunner runner)
     /// <summary>Repositions all party-attached objects in <paramref name="area"/> to follow the party's new cell.</summary>
     public void MoveAttachmentsWithParty(Definition area, int newPartyX, int newPartyY)
     {
+        AreaMap? map = area.Json.TryGetProperty("map", out _) ? runner.Grid.Map(area) : null;
         foreach (AttachedBoardObject att in State.Features.AttachedObjects)
         {
             if (!string.Equals(att.AreaId, area.QualifiedId, StringComparison.Ordinal))
@@ -843,7 +860,43 @@ public sealed class BoardObjects(CampaignRunner runner)
                 continue;
             }
 
-            SetObjectPositionInternal(area, att.Id, newPartyX + att.Dx, newPartyY + att.Dy);
+            int targetX = newPartyX + att.Dx;
+            int targetY = newPartyY + att.Dy;
+            if (map is not null && Find(area, att.Id) is BoardObject obj)
+            {
+                int stepDx = targetX - obj.X;
+                int stepDy = targetY - obj.Y;
+                Facing? stepDir = (stepDx, stepDy) switch
+                {
+                    (0, -1) => Facing.North,
+                    (1, 0) => Facing.East,
+                    (0, 1) => Facing.South,
+                    (-1, 0) => Facing.West,
+                    _ => null,
+                };
+                if (stepDir is Facing dir)
+                {
+                    for (int dy = 0; dy < obj.Height; dy++)
+                    {
+                        for (int dx = 0; dx < obj.Width; dx++)
+                        {
+                            int sx = obj.X + dx;
+                            int sy = obj.Y + dy;
+                            if (runner.Grid.BaseEdgeFor(area, map, sx, sy, dir) == Edge.Door)
+                            {
+                                AreaEdge canonical = new AreaEdge(sx, sy, dir).Canonical;
+                                (_, bool locked, _, _) = runner.Doors.DescribeEdge(area, canonical);
+                                if (!locked)
+                                {
+                                    State.OpenedDoors.Add(State.EdgeKey(area, canonical));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            SetObjectPositionInternal(area, att.Id, targetX, targetY);
         }
     }
 

@@ -422,7 +422,7 @@ public sealed class ScriptTests
         (code, output) = Tales(scratch, "play", "--campaign", tale, "--seed", "3", "--script", "none.script");
         Assert.NotEqual(0, code);
         Assert.Contains("error[script.unknown-hook]", output, StringComparison.Ordinal);
-        Assert.Contains("Hooks: interaction.handle, ui.drop, tactics.may_move, tactics.interrupt, tactics.follow_up, tactics.select_target, tactics.screen, tactics.behavior_guard, tactics.behavior_score, party.defeat, combat.guard, combat.rank, shop.theft, shop.price_multiplier, loot.currency_multiplier, progression.xp_multiplier, area.object_verb, spell.field_cast, board.cell_clicked, volley.misfires", output, StringComparison.Ordinal);
+        Assert.Contains("Hooks: interaction.handle, ui.drop, tactics.may_move, tactics.interrupt, tactics.follow_up, tactics.select_target, tactics.screen, tactics.behavior_guard, tactics.behavior_score, party.defeat, combat.guard, combat.rank, shop.theft, shop.price_multiplier, loot.currency_multiplier, progression.xp_multiplier, area.object_verb, spell.field_cast, board.cell_clicked, crafting.recipes, volley.misfires", output, StringComparison.Ordinal);
     }
 
     private const string EventTactics = """

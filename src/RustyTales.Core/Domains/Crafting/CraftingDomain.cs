@@ -179,7 +179,7 @@ public sealed class CraftingDomain : ITalesDomain
         public override void Run(DomainContext context, bool payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
-            campaign.Runner.Crafting.ListRecipes(campaign.FactSink);
+            campaign.Runner.Crafting.ListRecipes(campaign.FactSink, context.Dice);
         }
     }
 }

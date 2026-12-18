@@ -79,6 +79,9 @@ public sealed class Projectile
 
     public double SplashRadius { get; init; }
 
+    /// <summary>Whether this projectile was fired with <c>target.hits: "foes"</c> and skips non-hostile/allied bodies.</summary>
+    public bool FoesOnly { get; init; }
+
     public long LastStepMs { get; set; }
 
     /// <summary>Charge fraction (0..1) captured from a held windup action when this shot was loosed.</summary>
@@ -201,6 +204,7 @@ public sealed partial class TacticsSection
                     writer.WriteNumber("max_distance", shot.MaxDistance);
                     writer.WriteNumber("traveled", shot.TraveledDistance);
                     if (shot.SplashRadius > 0) writer.WriteNumber("splash_radius", shot.SplashRadius);
+                    if (shot.FoesOnly) writer.WriteBoolean("foes_only", true);
                     writer.WriteNumber("last_step_ms", shot.LastStepMs);
                 }
 
@@ -334,6 +338,7 @@ public sealed partial class TacticsSection
                 MaxDistance = maxDist,
                 TraveledDistance = traveled,
                 SplashRadius = splash,
+                FoesOnly = isCont && entry.TryGetProperty("foes_only", out JsonElement foesEl) && foesEl.ValueKind == JsonValueKind.True,
                 LastStepMs = lastStepMs,
                 Charge = entry.TryGetProperty("charge", out JsonElement chargeEl) && chargeEl.TryGetDecimal(out decimal ch) ? Math.Clamp(ch, 0m, 1m) : 0m,
                 HeldMs = entry.TryGetProperty("held_ms", out JsonElement heldEl) && heldEl.TryGetInt64(out long hm) && hm >= 0 ? hm : 0,

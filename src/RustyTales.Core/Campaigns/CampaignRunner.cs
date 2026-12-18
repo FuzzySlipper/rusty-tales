@@ -625,6 +625,10 @@ public sealed partial class CampaignRunner
             face));
     }
 
+    /// <summary>Asks <see cref="RpgHooks.RecipesList"/> when <c>recipes</c> finds no static crafting definitions.</summary>
+    internal RecipesListAnswer? AskRecipesList(DiceRoller dice, List<PlayFact> facts) =>
+        Context(dice, facts).Ask(RpgHooks.RecipesList, new RecipesListQuery(_state.Area.QualifiedId));
+
     /// <summary>Runs a registered deterministic command invoked from a bounded script (<c>op({ op: "command", line })</c>), guarded against recursive script loops.</summary>
     internal void ExecuteNestedCommand(string line, DiceRoller dice, List<PlayFact> facts)
     {
@@ -1039,8 +1043,9 @@ public sealed partial class CampaignRunner
             .FirstOrDefault(m => m.Commands.Contains(query));
         if (scriptOwner is not null)
         {
-            facts.Add(new TextFact($"Usage: {query} [args...]"));
-            facts.Add(new TextFact($"Module script command registered by '{scriptOwner.Id}'."));
+            scriptOwner.CommandHelp.TryGetValue(query, out ScriptCommandInfo? help);
+            facts.Add(new TextFact($"Usage: {help?.Usage ?? $"{query} [args...]"}"));
+            facts.Add(new TextFact(help?.Description ?? $"Module script command registered by '{scriptOwner.Id}'."));
             return;
         }
 

@@ -148,7 +148,7 @@ public static class ScriptDeclarations
         text.AppendLine("/** Handles a timer set with after(). */");
         text.AppendLine("declare function timer(name: string, handler: (state: State) => void): void;");
         text.AppendLine("/** A command line the game takes from the player, a panel, the console or `tales play`: the handler gets its words (the verb first) and the state; returning a text refuses it with that reason. Pass { hidden: true } for internal/test verbs. */");
-        text.AppendLine("declare function command(verb: string, handler: (words: readonly string[], state: State) => string | void, options?: { hidden?: boolean }): void;");
+        text.AppendLine("declare function command(verb: string, handler: (words: readonly string[], state: State) => string | void, options?: { hidden?: boolean; usage?: string; description?: string }): void;");
         text.AppendLine("/** Sets a state field when the handler returns. */");
         text.AppendLine("declare function set<K extends keyof State>(field: K, value: State[K]): void;");
         text.AppendLine("/** Calls the timer handler `name` once `ms` milliseconds of game time have passed (on the kernel clock, in a real-time area). */");

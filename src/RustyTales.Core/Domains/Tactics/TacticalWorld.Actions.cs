@@ -181,7 +181,7 @@ internal sealed partial class TacticalWorld
         }
 
         ActorState state = StateOf(actor);
-        if (Unready(actor, state, action, out int? slot, out ItemCopy? item) is string why)
+        if (Unready(actor, state, action, out int? slot, out ItemCopy? item, checkAim: at is null) is string why)
         {
             return $"{actor.Name} can't {action.Name}: {why}.";
         }
@@ -437,7 +437,7 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>Why <paramref name="actor"/> can't start <paramref name="action"/> now (a clause, such as "cooling down until 900 ms"), setting aside an action in progress; null when it can.</summary>
-    private string? Unready(Actor actor, ActorState state, TimedAction action, out int? slot, out ItemCopy? item)
+    private string? Unready(Actor actor, ActorState state, TimedAction action, out int? slot, out ItemCopy? item, bool checkAim = true)
     {
         slot = null;
         item = null;
@@ -461,7 +461,7 @@ internal sealed partial class TacticalWorld
             return capReason;
         }
 
-        return CantAim(actor, action);
+        return checkAim ? CantAim(actor, action) : null;
     }
 
     private long Milliseconds(TimedAction action, string path, Actor actor, ItemCopy? item)

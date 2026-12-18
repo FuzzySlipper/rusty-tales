@@ -1082,6 +1082,11 @@ public sealed partial class AreaActors(CampaignRunner runner)
             List<(ActiveActor Actor, Facing Direction)> inDirection = adjacent.Where(entry => entry.Direction == requestedDir).ToList();
             if (inDirection.Count == 0)
             {
+                if (runner.AreaObjects.TryExecuteVerbNoun($"talk {trimmed}", dice, facts, reportNearMiss: false))
+                {
+                    return;
+                }
+
                 facts.Add(new RefusedFact($"there is no one {Facings.Name(requestedDir)} to talk to."));
                 return;
             }
@@ -1108,6 +1113,11 @@ public sealed partial class AreaActors(CampaignRunner runner)
                 return;
             }
             facts.Add(new RefusedFact($"{distant.Name} is too far away; move adjacent to talk."));
+            return;
+        }
+
+        if (runner.AreaObjects.TryExecuteVerbNoun($"talk {trimmed}", dice, facts, reportNearMiss: true))
+        {
             return;
         }
 

@@ -6,6 +6,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
 
@@ -137,12 +138,28 @@ public sealed class Crafting(CampaignRunner runner)
         return prefixMatches.Count == 1 ? prefixMatches[0] : null;
     }
 
-    internal void ListRecipes(List<PlayFact> facts)
+    internal void ListRecipes(List<PlayFact> facts, DiceRoller? dice = null)
     {
         IReadOnlyList<RecipeSummary> recipes = Recipes();
         List<RecipeSummary> visible = recipes.Where(r => r.Available).ToList();
         if (visible.Count == 0)
         {
+            if (dice is not null && Rules.Domains.HookPoints.Contains(RpgHooks.RecipesList))
+            {
+                int before = facts.Count;
+                RecipesListAnswer? custom = runner.AskRecipesList(dice, facts);
+                if (custom?.Text is string text && !string.IsNullOrWhiteSpace(text))
+                {
+                    facts.Add(new TextFact(text));
+                    return;
+                }
+
+                if (facts.Count > before)
+                {
+                    return;
+                }
+            }
+
             facts.Add(new TextFact("No recipes are currently available."));
             return;
         }
@@ -156,7 +173,7 @@ public sealed class Crafting(CampaignRunner runner)
     {
         if (args.Length == 0)
         {
-            ListRecipes(facts);
+            ListRecipes(facts, dice);
             return;
         }
 

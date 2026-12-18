@@ -522,6 +522,21 @@ public static class RpgHooks
             ("face", ScriptArg.Of(raised.Face)),
         ]);
 
+    /// <summary>Optional fallback hook invoked by <c>recipes</c> when a campaign has no static crafting recipes available.</summary>
+    public static HookPoint<RecipesListQuery, RecipesListAnswer> RecipesList { get; } = new(
+        "crafting.recipes",
+        "Optional hook invoked by `recipes` when no static ruleset crafting recipes are available, allowing board-puzzle or custom campaigns to supply their own recipe list text (or call say() and return a string).",
+        [
+            new("area", ExprType.Text, "Current area qualified ID (module:id).", "area"),
+        ],
+        query =>
+        [
+            ("area", ScriptArg.Of(query.Area)),
+        ],
+        ExprType.Text,
+        answer => new RecipesListAnswer(answer?.Text),
+        answerMayBeNull: true);
+
     private static IReadOnlyList<ScriptField> RuleQuery(ScriptField own) =>
     [
         new("behavior", ExprType.Text, "The combat behavior (module:id).", "combat-behavior"),
@@ -729,3 +744,9 @@ public sealed record VoxelSupportLostRaised(
     int WallX,
     int WallY,
     string Face);
+
+/// <summary>Query passed to <see cref="RpgHooks.RecipesList"/> when <c>recipes</c> finds no static crafting recipes.</summary>
+public sealed record RecipesListQuery(string Area);
+
+/// <summary>Answer from <see cref="RpgHooks.RecipesList"/> (<c>null</c> falls back to default empty text).</summary>
+public sealed record RecipesListAnswer(string? Text);

@@ -63,6 +63,7 @@ public sealed class Doors(CampaignRunner runner)
     {
         AreaMap map = runner.Grid.Map(State.Area);
         AreaEdge canonical = rawEdge.Canonical;
+        Facing partySideFacing = ResolvePartySideFacing(canonical);
         if (!map.ContainsEdge(canonical.X, canonical.Y, canonical.Facing))
         {
             facts.Add(new RefusedFact("there is no door there."));
@@ -76,7 +77,7 @@ public sealed class Doors(CampaignRunner runner)
             {
                 if (ContinuousWorldDomain.IsActive(State) && State.OpenedDoors.Add(State.EdgeKey(State.Area, canonical)))
                 {
-                    facts.Add(new DoorFact(canonical.Facing, method, true));
+                    facts.Add(new DoorFact(partySideFacing, method, true));
                 }
 
                 return true;
@@ -86,17 +87,37 @@ public sealed class Doors(CampaignRunner runner)
             return false;
         }
 
-        DoorInfo door = DoorForEdge(canonical);
+        DoorInfo door = DoorForEdge(canonical, partySideFacing);
         return OpenDoorInfo(door, method, dice, facts);
     }
 
-    /// <summary>Returns optional descriptor metadata (id, locked, trapped) for a canonical map door edge.</summary>
-    internal (string? Id, bool Locked, bool Trapped) DescribeEdge(Definition area, AreaEdge rawEdge)
+    private Facing ResolvePartySideFacing(AreaEdge canonical)
+    {
+        if (ContinuousWorldDomain.IsActive(State) && ContinuousWorldDomain.Find(State.Domains) is ContinuousPoseState pose)
+        {
+            return canonical.Facing switch
+            {
+                Facing.North => pose.Y >= canonical.Y ? Facing.North : Facing.South,
+                Facing.South => pose.Y <= canonical.Y + 1.0 ? Facing.South : Facing.North,
+                Facing.West => pose.X >= canonical.X ? Facing.West : Facing.East,
+                _ => pose.X <= canonical.X + 1.0 ? Facing.East : Facing.West,
+            };
+        }
+
+        return State.X == canonical.X && State.Y == canonical.Y
+            ? canonical.Facing
+            : Facings.Opposite(canonical.Facing);
+    }
+
+    /// <summary>Returns optional descriptor metadata (id, locked, trapped, keyName) for a canonical map door edge.</summary>
+    internal (string? Id, bool Locked, bool Trapped, string? KeyName) DescribeEdge(Definition area, AreaEdge rawEdge)
     {
         AreaEdge canonical = rawEdge.Canonical;
         JsonElement descriptor = default;
+        int descriptorIndex = -1;
         if (area.Json.TryGetProperty("doors", out JsonElement doors))
         {
+            int idx = 0;
             foreach (JsonElement entry in doors.EnumerateArray())
             {
                 JsonElement at = entry.GetProperty("at");
@@ -104,8 +125,11 @@ public sealed class Doors(CampaignRunner runner)
                 if (new AreaEdge(at[0].GetInt32(), at[1].GetInt32(), facing).Canonical == canonical)
                 {
                     descriptor = entry;
+                    descriptorIndex = idx;
                     break;
                 }
+
+                idx++;
             }
         }
 
@@ -115,7 +139,16 @@ public sealed class Doors(CampaignRunner runner)
             : null;
         bool locked = IsDoorLocked(edgeKey, descriptor);
         bool trapped = EffectiveDoorTrap(edgeKey, descriptor) is { Armed: true };
-        return (id, locked, trapped);
+        string? keyName = null;
+        if (descriptorIndex >= 0
+            && descriptor.ValueKind == JsonValueKind.Object
+            && descriptor.TryGetProperty("key", out _)
+            && Rules.TryReference(area, $"$.doors[{descriptorIndex}].key") is Definition keyDef)
+        {
+            keyName = keyDef.Name;
+        }
+
+        return (id, locked, trapped, keyName);
     }
 
     private bool OpenDoorInfo(DoorInfo door, string method, DiceRoller dice, List<PlayFact> facts)
@@ -192,6 +225,11 @@ public sealed class Doors(CampaignRunner runner)
             return false;
         }
 
+        string? requiredKeyName = door.Descriptor.TryGetProperty("key", out _)
+            && Rules.TryReference(State.Area, $"$.doors[{door.Index}].key") is Definition keyDef
+            ? keyDef.Name
+            : null;
+
         List<string> alternatives = [];
         if (door.Descriptor.TryGetProperty("pick", out _))
         {
@@ -203,7 +241,22 @@ public sealed class Doors(CampaignRunner runner)
             alternatives.Add($"force {Facings.Name(direction)}");
         }
 
-        string ways = alternatives.Count == 0 ? "no key, check or event opens it" : $"try {string.Join(" or ", alternatives)}";
+        string ways;
+        if (requiredKeyName is not null)
+        {
+            ways = alternatives.Count == 0
+                ? $"requires {requiredKeyName}"
+                : $"requires {requiredKeyName}, or try {string.Join(" or ", alternatives)}";
+        }
+        else if (alternatives.Count > 0)
+        {
+            ways = $"try {string.Join(" or ", alternatives)}";
+        }
+        else
+        {
+            ways = "no key, check or event opens it";
+        }
+
         facts.Add(new RefusedFact($"the door {Facings.Name(direction)} is locked; {ways}."));
         return false;
     }

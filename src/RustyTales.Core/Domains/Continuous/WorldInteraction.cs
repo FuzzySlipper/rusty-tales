@@ -1295,7 +1295,7 @@ public static class WorldInteraction
                             continue;
                         }
 
-                        (string? descId, bool doorLocked, bool doorTrapped) = runner.Doors.DescribeEdge(area, canonical);
+                        (string? descId, bool doorLocked, bool doorTrapped, string? keyName) = runner.Doors.DescribeEdge(area, canonical);
                         string id = descId ?? $"map_door_{canonical.X}_{canonical.Y}_{Facings.Name(canonical.Facing)}";
                         if (boundDoors.Contains(id))
                         {
@@ -1318,7 +1318,9 @@ public static class WorldInteraction
                         };
 
                         string name = descId is not null ? $"Door ({descId})" : "Door";
-                        string label = descId is not null ? $"Open {descId}" : "Open Door";
+                        string label = doorLocked
+                            ? (keyName is not null ? $"Locked (requires {keyName})" : "Locked")
+                            : (descId is not null ? $"Open {descId}" : "Open Door");
                         result.Add(new Candidate(
                             id,
                             name,

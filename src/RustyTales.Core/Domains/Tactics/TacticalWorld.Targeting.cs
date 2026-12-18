@@ -212,7 +212,56 @@ internal sealed partial class TacticalWorld
             return null;
         }
 
-        return Aimable(actor, shape).Count == 0 ? "nothing in reach" : null;
+        if (Aimable(actor, shape).Count > 0)
+        {
+            return null;
+        }
+
+        return ContinuousOutsideAimCone(actor, shape) is string outsideName
+            ? $"{outsideName} is outside aim cone (turn to face target)"
+            : "nothing in reach";
+    }
+
+    private string? ContinuousOutsideAimCone(Actor actor, TargetShape shape)
+    {
+        if (!IsContinuous || shape.IsSphere)
+        {
+            return null;
+        }
+
+        TacticalBody self = actor.Body;
+        SpatialVec3 from = WorldPosOf(self);
+        HashSet<string> inShapeIds = Reaches(actor, shape).Select(r => r.Body.Id).ToHashSet(StringComparer.Ordinal);
+        string? nearestName = null;
+        double nearestDist = double.MaxValue;
+        foreach (TacticalBody body in _bodies.Values)
+        {
+            if (body == self || inShapeIds.Contains(body.Id))
+            {
+                continue;
+            }
+
+            if (shape.Foes && !IsHostile(self, body))
+            {
+                continue;
+            }
+
+            BodyPlacement placement = PlacementOf(body);
+            SpatialVec3 to = WorldPosOf(body);
+            double horiz = Math.Sqrt(((to.X - from.X) * (to.X - from.X)) + ((to.Y - from.Y) * (to.Y - from.Y)));
+            if (horiz <= shape.Range + placement.Radius && horiz < nearestDist)
+            {
+                if (shape.Sight && !SeesContinuous(self, body).Seen)
+                {
+                    continue;
+                }
+
+                nearestDist = horiz;
+                nearestName = placement.Name;
+            }
+        }
+
+        return nearestName;
     }
 
     /// <summary>Members of <paramref name="actor"/>'s own body that an ally-targeted action can affect.</summary>
@@ -309,7 +358,14 @@ internal sealed partial class TacticalWorld
                 return (chosen, null);
             }
 
-            return shape.RequireTarget ? (null, "nothing in reach") : (null, null);
+            if (!shape.RequireTarget)
+            {
+                return (null, null);
+            }
+
+            return ContinuousOutsideAimCone(actor, shape) is string outsideName
+                ? (null, $"{outsideName} is outside aim cone (turn to face target)")
+                : (null, "nothing in reach");
         }
 
         if (Body(at) is null)
@@ -323,10 +379,30 @@ internal sealed partial class TacticalWorld
         }
 
         Reach? reached = Reaches(actor, shape).FirstOrDefault(reach => reach.Body.Id == at);
-        string name = PlacementOf(Body(at)!).Name;
-        return (null, reached is null
-            ? (shape.Foes && PlacementOf(Body(at)!).Faction == PlacementOf(actor.Body).Faction ? $"{name} isn't a foe" : $"{name} is out of reach")
-            : $"{name} can't be seen past {(reached.BlockedBy == "wall" ? "the wall" : PlacementOf(Body(reached.BlockedBy!)!).Name)}");
+        TacticalBody targetBody = Body(at)!;
+        string name = PlacementOf(targetBody).Name;
+        if (reached is not null)
+        {
+            return (null, $"{name} can't be seen past {(reached.BlockedBy == "wall" ? "the wall" : PlacementOf(Body(reached.BlockedBy!)!).Name)}");
+        }
+
+        if (shape.Foes && PlacementOf(targetBody).Faction == PlacementOf(actor.Body).Faction)
+        {
+            return (null, $"{name} isn't a foe");
+        }
+
+        if (IsContinuous)
+        {
+            SpatialVec3 from = WorldPosOf(actor.Body);
+            SpatialVec3 to = WorldPosOf(targetBody);
+            double horiz = Math.Sqrt(((to.X - from.X) * (to.X - from.X)) + ((to.Y - from.Y) * (to.Y - from.Y)));
+            if (horiz <= shape.Range + PlacementOf(targetBody).Radius)
+            {
+                return (null, $"{name} is outside aim cone (turn to face target)");
+            }
+        }
+
+        return (null, $"{name} is out of reach");
     }
 
     /// <summary>

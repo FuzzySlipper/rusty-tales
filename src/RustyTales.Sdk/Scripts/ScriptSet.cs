@@ -170,6 +170,11 @@ public sealed class ScriptSet
                     {
                         module.HiddenCommands.Add(verb);
                     }
+
+                    if (handlers.CommandHelp.TryGetValue(verb, out ScriptCommandInfo? help))
+                    {
+                        module.CommandHelp[verb] = help;
+                    }
                 }
             }
 
@@ -883,6 +888,8 @@ public sealed class ScriptSet
 
         public HashSet<string> HiddenCommands { get; } = new(StringComparer.Ordinal);
 
+        public Dictionary<string, ScriptCommandInfo> CommandHelp { get; } = new(StringComparer.Ordinal);
+
         public static Handlers Install(Engine engine)
         {
             Handlers handlers = new();
@@ -906,10 +913,24 @@ public sealed class ScriptSet
                 JsValue options = Arg(args, 2);
                 if (options.IsObject() && !options.IsArray() && !options.IsCallable())
                 {
-                    JsValue hidden = options.AsObject().Get("hidden");
+                    Jint.Native.Object.ObjectInstance optObj = options.AsObject();
+                    JsValue hidden = optObj.Get("hidden");
                     if (hidden.IsBoolean() && hidden.AsBoolean())
                     {
                         handlers.HiddenCommands.Add(key);
+                    }
+
+                    JsValue usageVal = optObj.Get("usage");
+                    string? usage = usageVal.IsString() && !string.IsNullOrWhiteSpace(usageVal.AsString())
+                        ? usageVal.AsString().Trim()
+                        : null;
+                    JsValue descVal = optObj.Get("description");
+                    string? description = descVal.IsString() && !string.IsNullOrWhiteSpace(descVal.AsString())
+                        ? descVal.AsString().Trim()
+                        : null;
+                    if (usage is not null || description is not null)
+                    {
+                        handlers.CommandHelp[key] = new ScriptCommandInfo(usage, description);
                     }
                 }
 
@@ -963,4 +984,10 @@ public sealed class ModuleScriptsLoaded(string id, ScriptProgram program, Module
 
     /// <summary>Subset of <see cref="Commands"/> registered with <c>{ hidden: true }</c> (callable, omitted from player-facing command lists).</summary>
     public HashSet<string> HiddenCommands { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Optional <c>usage</c> and <c>description</c> metadata registered via <c>command(verb, handler, options)</c> for <c>help &lt;verb&gt;</c>.</summary>
+    public Dictionary<string, ScriptCommandInfo> CommandHelp { get; } = new(StringComparer.Ordinal);
 }
+
+/// <summary>Optional help text registered on a module script command.</summary>
+public sealed record ScriptCommandInfo(string? Usage, string? Description);

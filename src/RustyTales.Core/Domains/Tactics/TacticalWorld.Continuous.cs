@@ -409,6 +409,7 @@ internal sealed partial class TacticalWorld
             MaxDistance = maxDist,
             TraveledDistance = 0,
             SplashRadius = shape.Radius,
+            FoesOnly = shape.Foes,
             LastStepMs = NowMs,
             Charge = _state.ActiveActionCharge,
             HeldMs = _state.ActiveActionHeldMs,
@@ -530,7 +531,7 @@ internal sealed partial class TacticalWorld
                 anyBodyHit = true;
                 if (shape.Radius > 0)
                 {
-                    ApplySplashHit(impactPoint, shape.Radius, self.Id, action.Definition, actor, 0);
+                    ApplySplashHit(impactPoint, shape.Radius, self.Id, action.Definition, actor, 0, foesOnly: shape.Foes);
                 }
                 else
                 {
@@ -658,6 +659,7 @@ internal sealed partial class TacticalWorld
             MaxDistance = maxDist,
             TraveledDistance = 0,
             SplashRadius = shape.Radius,
+            FoesOnly = shape.Foes,
             LastStepMs = NowMs,
             Charge = _state.ActiveActionCharge,
             HeldMs = _state.ActiveActionHeldMs,
@@ -998,6 +1000,7 @@ internal sealed partial class TacticalWorld
                 + ((endPoint.Z - prev.Z) * (endPoint.Z - prev.Z)));
 
             // 2. Check closest non-shooter body intersected along segment [prev -> endPoint].
+            TacticalBody? shooterBody = shot.Body is string sbId ? Body(sbId) : null;
             TacticalBody? struck = null;
             double bestT = double.PositiveInfinity;
             WorldPoint impactPoint = endPoint;
@@ -1005,6 +1008,11 @@ internal sealed partial class TacticalWorld
             foreach (TacticalBody candidate in _bodies.Values)
             {
                 if (candidate.Id == shot.Body || !Stops(candidate, "shots"))
+                {
+                    continue;
+                }
+
+                if (shot.FoesOnly && shooterBody is not null && !IsHostile(shooterBody, candidate))
                 {
                     continue;
                 }
@@ -1041,7 +1049,7 @@ internal sealed partial class TacticalWorld
                 {
                     if (shot.SplashRadius > 0)
                     {
-                        ApplySplashHit(impactPoint, shot.SplashRadius, shot.Body, source, by, shot.Id);
+                        ApplySplashHit(impactPoint, shot.SplashRadius, shot.Body, source, by, shot.Id, foesOnly: shot.FoesOnly);
                     }
                     else
                     {
@@ -1069,7 +1077,7 @@ internal sealed partial class TacticalWorld
                         ? ActorsOf(shooter).FirstOrDefault(a => a.Id == shot.Actor)
                         : null;
                     int splashHits = 0;
-                    WithActionCharge(shot.Charge, shot.HeldMs, () => splashHits = ApplySplashHit(endPoint, shot.SplashRadius, shot.Body, sourceDef, by, shot.Id));
+                    WithActionCharge(shot.Charge, shot.HeldMs, () => splashHits = ApplySplashHit(endPoint, shot.SplashRadius, shot.Body, sourceDef, by, shot.Id, foesOnly: shot.FoesOnly));
                     if (splashHits == 0)
                     {
                         _context.Emit(new ProjectileStoppedFact(
@@ -1147,10 +1155,12 @@ internal sealed partial class TacticalWorld
         }
     }
 
-    private int ApplySplashHit(WorldPoint center, double radius, string? shooterBodyId, Definition source, Actor? by, long projectileId)
+    private int ApplySplashHit(WorldPoint center, double radius, string? shooterBodyId, Definition source, Actor? by, long projectileId, bool foesOnly = false)
     {
+        TacticalBody? shooterBody = shooterBodyId is not null ? Body(shooterBodyId) : null;
         List<TacticalBody> victims = _bodies.Values
             .Where(b => b.Id != shooterBodyId)
+            .Where(b => !foesOnly || shooterBody is null || IsHostile(shooterBody, b))
             .Where(b =>
             {
                 WorldPoint bc = CenterPointOf(b);
