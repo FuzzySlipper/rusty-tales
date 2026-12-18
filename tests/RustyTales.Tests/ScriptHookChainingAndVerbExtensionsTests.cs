@@ -1323,7 +1323,7 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
               "provenance": "Test.",
               "scripts": {
                 "files": ["scripts/spell.ts"],
-                "state": { "mode": "pass", "leaked": 0 }
+                "state": { "mode": "pass", "leaked": 0, "cast_events": 0, "script_handled_casts": 0 }
               }
             }
             """);
@@ -1360,6 +1360,13 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
                     return true;
                 },
             });
+            on("spell.cast", (ev, state) => {
+                set("cast_events", state.cast_events + 1);
+                if (ev.handled_by_script) {
+                    set("script_handled_casts", state.script_handled_casts + 1);
+                }
+                say(`spell_cast_event=${ev.spell}:handled=${ev.handled_by_script}`);
+            });
             command("set-mode", (words) => {
                 set("mode", words[1] ?? "pass");
             });
@@ -1379,11 +1386,14 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         Assert.True(campRunner.State.Party[0].Tracks["hp"].Current > 5m);
         Assert.Equal(baseCastRng.RollCalls, passCastRng.RollCalls);
         Assert.Contains(passCastFacts.OfType<TextFact>(), f => f.Text == "Fallback heal runs.");
+        Assert.Contains(passCastFacts.OfType<ScriptSaidFact>(), f => f.Text == "spell_cast_event=spell-rules:mend:handled=false");
         DomainContext campCtx = new(campRunner.State.Domains, campRules, BuiltIn, null, [], campRules.Scripts);
         Assert.Equal(0, ScriptSet.Field(campCtx, campRules.Scripts.FindModule("spell-camp")!, "leaked").GetInt32());
+        Assert.Equal(1, ScriptSet.Field(campCtx, campRules.Scripts.FindModule("spell-camp")!, "cast_events").GetInt32());
+        Assert.Equal(0, ScriptSet.Field(campCtx, campRules.Scripts.FindModule("spell-camp")!, "script_handled_casts").GetInt32());
 
         // Accepted two-phase hook that rolls 1d8 then returns `false` (escaped) or throws MUST discard effects,
-        // emit ScriptFailedFact, and NEVER fall back to the authored 1d8 heal on the mutated stream!
+        // emit ScriptFailedFact, NEVER fall back to the authored 1d8 heal, and NEVER raise `spell.cast` completion!
         foreach (string failMode in new[] { "false_after_roll", "throw_after_roll" })
         {
             campRunner.Execute($"set-mode {failMode}", DeterministicRandom.Shared);
@@ -1393,22 +1403,28 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
 
             Assert.Contains(failFacts.OfType<ScriptFailedFact>(), f => f.Call == "hook spell.field_cast");
             Assert.DoesNotContain(failFacts.OfType<ScriptSaidFact>(), f => f.Text.StartsWith("hook_roll=", StringComparison.Ordinal));
+            Assert.DoesNotContain(failFacts.OfType<ScriptSaidFact>(), f => f.Text.StartsWith("spell_cast_event=", StringComparison.Ordinal));
             Assert.DoesNotContain(failFacts.OfType<TextFact>(), f => f.Text == "Fallback heal runs.");
             Assert.Equal(hpBefore, campRunner.State.Party[0].Tracks["hp"].Current);
             Assert.Equal(1, failRng.RollCalls); // Only the hook's own roll(8); authored 1d8 heal did NOT run!
             Assert.Equal(0, ScriptSet.Field(campCtx, campRules.Scripts.FindModule("spell-camp")!, "leaked").GetInt32());
+            Assert.Equal(1, ScriptSet.Field(campCtx, campRules.Scripts.FindModule("spell-camp")!, "cast_events").GetInt32());
+            Assert.Equal(0, ScriptSet.Field(campCtx, campRules.Scripts.FindModule("spell-camp")!, "script_handled_casts").GetInt32());
         }
 
-        // Accepted two-phase hook returning `true` commits effects and skips authored field block cleanly.
+        // Accepted two-phase hook returning `true` commits effects, skips authored field block, and raises `spell.cast` with handled_by_script=true.
         campRunner.Execute("set-mode handle", DeterministicRandom.Shared);
         decimal hpBeforeHandle = campRunner.State.Party[0].Tracks["hp"].Current!.Value;
         CountingRandom handleRng = new(DeterministicRandom.Shared);
         List<PlayFact> handleFacts = campRunner.Execute("cast 1 mend 1", handleRng);
         Assert.Contains(handleFacts.OfType<ScriptSaidFact>(), f => f.Text.StartsWith("hook_roll=", StringComparison.Ordinal));
+        Assert.Contains(handleFacts.OfType<ScriptSaidFact>(), f => f.Text == "spell_cast_event=spell-rules:mend:handled=true");
         Assert.DoesNotContain(handleFacts.OfType<TextFact>(), f => f.Text == "Fallback heal runs.");
         Assert.Equal(hpBeforeHandle, campRunner.State.Party[0].Tracks["hp"].Current);
         Assert.Equal(1, handleRng.RollCalls);
         Assert.Equal(1, ScriptSet.Field(campCtx, campRules.Scripts.FindModule("spell-camp")!, "leaked").GetInt32());
+        Assert.Equal(2, ScriptSet.Field(campCtx, campRules.Scripts.FindModule("spell-camp")!, "cast_events").GetInt32());
+        Assert.Equal(1, ScriptSet.Field(campCtx, campRules.Scripts.FindModule("spell-camp")!, "script_handled_casts").GetInt32());
     }
 
     private sealed class BlankUiDropHookDomain : ITalesDomain

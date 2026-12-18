@@ -334,7 +334,14 @@ public sealed class Spells(CampaignRunner runner)
             Sdk.RpgHooks.SpellFieldCast,
             new Sdk.SpellFieldCastQuery(caster.Name, spell.QualifiedId, targetLabel, rawArg, State.Area.QualifiedId, State.X, State.Y, facingName),
             out Sdk.SpellFieldCastAnswer? hookAnswer);
-        bool handledByScript = hookAnswer?.Handled == true || (hookClaimed && hookAnswer is null);
+        if (hookClaimed && hookAnswer is null)
+        {
+            // An accepted two-phase spell.field_cast hook failed (ScriptFailedFact already emitted);
+            // abort cleanly without running the authored fallback or firing spell.cast completion.
+            return;
+        }
+
+        bool handledByScript = hookAnswer?.Handled == true;
 
         if (!handledByScript)
         {
