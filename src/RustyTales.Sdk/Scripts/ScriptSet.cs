@@ -45,6 +45,8 @@ public sealed class ScriptSet
 
     private int _actionDepth;
 
+    private bool _runningTimers;
+
     private ScriptSet(List<ModuleScriptsLoaded> modules, DomainRegistry registry)
     {
         _modules = modules;
@@ -538,49 +540,64 @@ public sealed class ScriptSet
     /// </summary>
     public void RunTimers(DomainContext context, long untilMs)
     {
-        ScriptState all = context.State.Get(ScriptsSection.Instance);
-        List<(ModuleScriptsLoaded Module, ModuleScriptState State, ScriptTimer Timer)> due = [];
-        for (int moduleIndex = 0; moduleIndex < _modules.Count; moduleIndex++)
-        {
-            ModuleScriptsLoaded module = _modules[moduleIndex];
-            ModuleScriptState state = all.Of(module.Id);
-            for (int timerIndex = 0; timerIndex < state.Timers.Count; timerIndex++)
-            {
-                ScriptTimer timer = state.Timers[timerIndex];
-                if (timer.AtMs <= untilMs)
-                {
-                    due.Add((module, state, timer));
-                }
-            }
-        }
-
-        if (due.Count == 0)
+        if (_runningTimers)
         {
             return;
         }
 
-        // OrderBy is stable in .NET, so ties preserve (module load order, in-module order).
-        List<(ModuleScriptsLoaded Module, ModuleScriptState State, ScriptTimer Timer)> ordered = due
-            .OrderBy(entry => entry.Timer.AtMs)
-            .ToList();
-
-        foreach ((ModuleScriptsLoaded module, ModuleScriptState state, ScriptTimer timer) in ordered)
+        _runningTimers = true;
+        try
         {
-            // Live liveness check: skip if an earlier callback in this step cancelled or replaced this timer.
-            if (!state.Timers.Remove(timer))
+            ScriptState all = context.State.Get(ScriptsSection.Instance);
+            List<(ModuleScriptsLoaded Module, ModuleScriptState State, ScriptTimer Timer)> due = [];
+            for (int moduleIndex = 0; moduleIndex < _modules.Count; moduleIndex++)
             {
-                continue;
+                ModuleScriptsLoaded module = _modules[moduleIndex];
+                ModuleScriptState state = all.Of(module.Id);
+                for (int timerIndex = 0; timerIndex < state.Timers.Count; timerIndex++)
+                {
+                    ScriptTimer timer = state.Timers[timerIndex];
+                    if (timer.AtMs <= untilMs)
+                    {
+                        due.Add((module, state, timer));
+                    }
+                }
             }
 
-            if (module.Timers.Contains(timer.Name))
+            if (due.Count == 0)
             {
-                context.Emit(new ScriptTimerFact(module.Id, timer.Name, timer.AtMs, timer.Tag));
-                Call(context, module, $"timer {timer.Name}", handlers => handlers.Timers[timer.Name], (engine, handler, scriptState) =>
-                {
-                    JsValue payload = timer.Payload is JsonElement p ? ScriptSchema.ToScript(engine, p) : JsValue.Undefined;
-                    engine.Call(handler, JsValue.Undefined, [scriptState, payload]);
-                });
+                return;
             }
+
+            // OrderBy is stable in .NET, so ties preserve (module load order, in-module order).
+            List<(ModuleScriptsLoaded Module, ModuleScriptState State, ScriptTimer Timer)> ordered = due
+                .OrderBy(entry => entry.Timer.AtMs)
+                .ToList();
+
+            foreach ((ModuleScriptsLoaded module, ModuleScriptState state, ScriptTimer timer) in ordered)
+            {
+                // Live liveness check: skip if an earlier callback in this step cancelled or replaced this timer.
+                if (!state.Timers.Remove(timer))
+                {
+                    continue;
+                }
+
+                if (module.Timers.Contains(timer.Name))
+                {
+                    context.Emit(new ScriptTimerFact(module.Id, timer.Name, timer.AtMs, timer.Tag));
+                    Call(context, module, $"timer {timer.Name}", handlers => handlers.Timers[timer.Name], (engine, handler, scriptState) =>
+                    {
+                        JsValue[] args = timer.Payload is JsonElement p
+                            ? [scriptState, ScriptSchema.ToScript(engine, p)]
+                            : [scriptState];
+                        engine.Call(handler, JsValue.Undefined, args);
+                    });
+                }
+            }
+        }
+        finally
+        {
+            _runningTimers = false;
         }
     }
 

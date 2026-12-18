@@ -164,6 +164,7 @@ public sealed class ScriptTimerOrderingAndPayloadTests
         scratch.Write(Path.Combine("bc-camp", "scripts", "modern.ts"), """
             command("arm-modern", () => {
                 after(750, "detonate", { payload: { target: "door", power: 1 / 3 }, tag: "charge" });
+                after(800, "explicit_null", { payload: null, tag: "null_payload" });
             });
 
             timer("detonate", (state, payload) => {
@@ -176,6 +177,10 @@ public sealed class ScriptTimerOrderingAndPayloadTests
                 }
 
                 say(`modern:${state.label}:${data.target}:${data.power}:frozen=${frozen}`);
+            });
+
+            timer("explicit_null", function (state, payload) {
+                say(`null:${state.label}:isNull=${payload === null}:argc=${arguments.length}`);
             });
             """);
 
@@ -207,7 +212,11 @@ public sealed class ScriptTimerOrderingAndPayloadTests
         set.Rules!.Scripts.RunTimers(ctx, 1000);
 
         List<string> said = facts.OfType<ScriptSaidFact>().Select(f => f.Text).ToList();
-        Assert.Equal(["legacy:smoke=true:shots=4:argc=2", "modern:camp:door:0.333333:frozen=true"], said);
+        Assert.Equal([
+            "legacy:smoke=true:shots=4:argc=1",
+            "modern:camp:door:0.333333:frozen=true",
+            "null:camp:isNull=true:argc=2",
+        ], said);
     }
 
     [Fact]
@@ -455,5 +464,152 @@ public sealed class ScriptTimerOrderingAndPayloadTests
         TimedContext ctx2 = new(domains, set.Rules!, BuiltIn, step2Facts, set.Rules!.Scripts, nowMs: 5000);
         set.Rules!.Scripts.RunTimers(ctx2, 5000);
         Assert.Equal(["second_fired:deferred"], step2Facts.OfType<ScriptSaidFact>().Select(f => f.Text).ToList());
+    }
+
+    [Fact]
+    public void Timer_callback_advancing_time_does_not_fire_newly_scheduled_timer_or_bypass_same_tick_cancel()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = CreatePair(
+            scratch,
+            "reenter-rules",
+            "reenter-camp",
+            rulesScriptsJson: null,
+            campScriptsJson: """
+            {
+              "files": ["scripts/reenter.ts"],
+              "state": { "log": { "type": "string[]", "default": [] } }
+            }
+            """);
+
+        scratch.Write(Path.Combine("reenter-camp", "scripts", "reenter.ts"), """
+            command("arm", () => {
+                after(1000, "first");
+                after(1000, "fuse", { tag: "fuse" });
+            });
+
+            command("step-time", () => {
+                op({ op: "advance_time", minutes: 1 });
+            });
+
+            timer("first", (state) => {
+                set("log", [...state.log, "first"]);
+                say("first_ran");
+                // Schedule `second`, then jump the clock inside the same callback, then cancel same-tick `fuse`.
+                after(100, "second", { payload: "after_jump" });
+                op({ op: "advance_time", minutes: 1 });
+                cancel_timer("fuse");
+            });
+
+            timer("fuse", (state) => {
+                set("log", [...state.log, "fuse_BAD"]);
+                say("fuse_SHOULD_NOT_FIRE");
+            });
+
+            timer("second", (state, payload) => {
+                set("log", [...state.log, `second:${payload}`]);
+                say(`second_ran:${payload}`);
+            });
+            """);
+
+        (int valCode, string valOut) = RunCli(scratch, "module", "validate", campDir);
+        Assert.True(valCode == TalesCli.Ok, valOut);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: BuiltIn);
+        Assert.Empty(set.Diagnostics);
+        CampaignRunner runner = StartCampaign(set, "reenter-rules", "reenter-camp");
+
+        runner.Execute("arm", DeterministicRandom.Shared);
+
+        // First independent clock advance triggers `first`. Its nested `advance_time` must NOT re-enter
+        // RunTimers to fire `second` early or fire `fuse` before `cancel_timer("fuse")` runs.
+        List<PlayFact> pass1 = runner.Execute("step-time", DeterministicRandom.Shared);
+        List<string> said1 = pass1.OfType<ScriptSaidFact>().Select(f => f.Text).ToList();
+        Assert.Equal(["first_ran"], said1);
+
+        // `second` must still be pending and `fuse` must be gone.
+        List<ScriptTimer> pendingAfterPass1 = runner.State.Domains.Get(ScriptsSection.Instance).Of("reenter-camp").Timers;
+        ScriptTimer remaining = Assert.Single(pendingAfterPass1);
+        Assert.Equal("second", remaining.Name);
+
+        // Second independent clock advance fires `second`!
+        List<PlayFact> pass2 = runner.Execute("step-time", DeterministicRandom.Shared);
+        List<string> said2 = pass2.OfType<ScriptSaidFact>().Select(f => f.Text).ToList();
+        Assert.Equal(["second_ran:after_jump"], said2);
+        Assert.Empty(runner.State.Domains.Get(ScriptsSection.Instance).Of("reenter-camp").Timers);
+    }
+
+    [Fact]
+    public void Timer_payload_rejects_map_set_and_non_plain_objects_at_compile_and_runtime()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = CreatePair(
+            scratch,
+            "badpay-rules",
+            "badpay-camp",
+            rulesScriptsJson: null,
+            campScriptsJson: """{ "files": ["scripts/bad.ts"] }""");
+
+        // 1. TypeScript authoring surface rejects Map and Set payloads (top-level and nested).
+        scratch.Write(Path.Combine("badpay-camp", "scripts", "bad.ts"), """
+            timer("fuse", (_state, _payload) => {});
+            command("bad-map", () => {
+                after(100, "fuse", { payload: new Map([["charges", 2]]) });
+            });
+            command("bad-set", () => {
+                after(100, "fuse", { payload: { nested: new Set([1, 2]) } });
+            });
+            """);
+
+        (int badTsCode, string badTsOut) = RunCli(scratch, "module", "validate", campDir);
+        Assert.NotEqual(TalesCli.Ok, badTsCode);
+        Assert.Contains("Map", badTsOut, StringComparison.Ordinal);
+        Assert.Contains("Set", badTsOut, StringComparison.Ordinal);
+
+        // 2. Runtime normalization also rejects Map/Set (top-level, nested in plain object, nested in array)
+        //    if compiled JS bypasses TypeScript checking.
+        scratch.Write(Path.Combine("badpay-camp", "scripts", "bad.ts"), """
+            timer("fuse", (_state, _payload) => {});
+            command("ok", () => {
+                after(100, "fuse", { payload: { ok: true, items: [1, null, "x"] } });
+            });
+            """);
+        (int okCode, string okOut) = RunCli(scratch, "module", "validate", campDir);
+        Assert.True(okCode == TalesCli.Ok, okOut);
+
+        File.WriteAllText(Path.Combine(scratch.Root, "badpay-camp", "scripts", "out", "bad.js"), """
+            "use strict";
+            timer("fuse", function (_state, _payload) {});
+            command("rt-map", function () {
+                after(100, "fuse", { payload: new Map([["charges", 2]]) });
+            });
+            command("rt-set", function () {
+                after(100, "fuse", { payload: new Set([1, 2]) });
+            });
+            command("rt-nested-map", function () {
+                after(100, "fuse", { payload: { bag: new Map([["k", 1]]) } });
+            });
+            command("rt-array-set", function () {
+                after(100, "fuse", { payload: [1, new Set(["a"])] });
+            });
+            """);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: BuiltIn);
+        Assert.Empty(set.Diagnostics);
+        CampaignRunner runner = StartCampaign(set, "badpay-rules", "badpay-camp");
+
+        foreach ((string cmd, string expectedType) in new[]
+        {
+            ("rt-map", "Map"),
+            ("rt-set", "Set"),
+            ("rt-nested-map", "Map"),
+            ("rt-array-set", "Set"),
+        })
+        {
+            List<PlayFact> facts = runner.Execute(cmd, DeterministicRandom.Shared);
+            ScriptFailedFact failed = Assert.Single(facts.OfType<ScriptFailedFact>());
+            Assert.Contains(expectedType, failed.Reason, StringComparison.Ordinal);
+            Assert.Empty(runner.State.Domains.Get(ScriptsSection.Instance).Of("badpay-camp").Timers);
+        }
     }
 }

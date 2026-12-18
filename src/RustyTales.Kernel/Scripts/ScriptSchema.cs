@@ -403,7 +403,7 @@ public static class ScriptSchema
                 visiting.Remove(array);
             }
         }
-        else if (value.IsObject() && !value.IsCallable())
+        else if (IsPlainObject(value))
         {
             if (depth >= MaxDepth)
             {
@@ -448,7 +448,7 @@ public static class ScriptSchema
         }
         else
         {
-            throw new ScriptValueException($"{path} must be a number, boolean, text, null, array or object, but the script gave {DescribeScript(value)}");
+            throw new ScriptValueException($"{path} must be a number, boolean, text, null, array or plain object, but the script gave {DescribeScript(value)}");
         }
     }
 
@@ -1114,7 +1114,7 @@ public static class ScriptSchema
                 return;
 
             case ScriptMapType mapType:
-                if (!value.IsObject() || value.IsArray() || value.IsCallable())
+                if (!IsPlainObject(value))
                 {
                     throw new ScriptValueException($"{path} must be {mapType.Describe()}, but the script gave {DescribeScript(value)}");
                 }
@@ -1165,7 +1165,7 @@ public static class ScriptSchema
                 return;
 
             case ScriptRecordType recordType:
-                if (!value.IsObject() || value.IsArray() || value.IsCallable())
+                if (!IsPlainObject(value))
                 {
                     throw new ScriptValueException($"{path} must be {recordType.Describe()}, but the script gave {DescribeScript(value)}");
                 }
@@ -1322,6 +1322,19 @@ public static class ScriptSchema
         _ => value.ValueKind.ToString().ToLowerInvariant(),
     };
 
+    private static bool IsPlainObject(JsValue value)
+    {
+        if (!value.IsObject() || value.IsArray() || value.IsCallable())
+        {
+            return false;
+        }
+
+        // Plain object literals and Object.create(null) are exact JsObject instances in Jint.
+        // Specialized built-ins (Map, Set, Date, RegExp, Error, Promise, TypedArray, boxed primitives)
+        // are distinct ObjectInstance subclasses whose internal slots cannot be preserved as JSON objects.
+        return value.AsObject().GetType() == typeof(JsObject);
+    }
+
     private static string DescribeScript(JsValue value)
     {
         if (value.IsUndefined())
@@ -1342,6 +1355,21 @@ public static class ScriptSchema
         if (value.IsString())
         {
             return $"the string \"{value.AsString()}\"";
+        }
+
+        if (value.IsObject() && !value.IsCallable() && value.AsObject().GetType() != typeof(JsObject))
+        {
+            string typeName = value.AsObject().GetType().Name;
+            if (typeName.StartsWith("Js", StringComparison.Ordinal) && typeName.Length > 2)
+            {
+                typeName = typeName[2..];
+            }
+            else if (typeName.EndsWith("Instance", StringComparison.Ordinal) && typeName.Length > 8)
+            {
+                typeName = typeName[..^8];
+            }
+
+            return $"a {typeName}";
         }
 
         return $"{value.Type.ToString().ToLowerInvariant()} {value}";

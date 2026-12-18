@@ -808,8 +808,11 @@ declare function on<K extends keyof ExportedEvents>(name: K, handler: (event: Ex
 declare function on(name: `signal:${string}`, handler: (payload: Readonly<Record<string, number | boolean | string | null>>, state: State) => void): void;
 /** @deprecated Use declared scripts.exports.events with emitEvent() instead. Emits a legacy untyped cross-module signal. */
 declare function emit(name: string, payload?: Record<string, number | boolean | string | null>): void;
+/** Deterministic JSON-compatible structured value supported by untyped script payloads (plain objects, arrays, numbers, booleans, strings, null — not Map, Set, functions or symbols). */
+type ScriptJsonObject = { readonly [key: string]: ScriptJsonValue | undefined };
+type ScriptJsonValue = number | boolean | string | null | readonly ScriptJsonValue[] | ScriptJsonObject;
 /** Handles a timer set with after(). `state` is argument 0 (preserving compatibility with existing timers); optional payload passed to after() is argument 1. */
-declare function timer(name: string, handler: (state: State, payload?: unknown) => void): void;
+declare function timer(name: string, handler: (state: State, payload?: ScriptJsonValue) => void): void;
 /** A command line the game takes from the player, a panel, the console or `tales play`: the handler gets its words (the verb first) and the state; returning a text refuses it with that reason. Pass { hidden: true } for internal/test verbs. */
 declare function command(verb: string, handler: (words: readonly string[], state: State) => string | void, options?: { hidden?: boolean; usage?: string; description?: string }): void;
 /** Registers the pure, read-only handler for a query declared in this module's scripts.exports.queries. */
@@ -827,8 +830,8 @@ declare function query(name: "surface-sample:summary", args?: { readonly include
 declare function action(name: "surface-sample:bump", args: { readonly amount: number; }): void;
 /** Sets a state field when the handler returns. */
 declare function set<K extends keyof State>(field: K, value: State[K]): void;
-/** Calls the timer handler `name` once `ms` milliseconds of game time have passed (on the kernel clock, in a real-time area). Optional `tag` replaces any pending timer with the same tag; optional `payload` is passed as argument 1 to the handler. */
-declare function after(ms: number, name: string, options?: { readonly payload?: unknown; readonly tag?: string }): void;
+/** Calls the timer handler `name` once `ms` milliseconds of game time have passed (on the kernel clock, in a real-time area). Optional `tag` replaces any pending timer with the same tag; optional JSON-compatible `payload` is passed as argument 1 to the handler. */
+declare function after(ms: number, name: string, options?: { readonly payload?: ScriptJsonValue; readonly tag?: string }): void;
 /** Cancels any pending timer in this module scheduled with `tag`. */
 declare function cancel_timer(tag: string): void;
 /** Says a line in the game log and transcripts. */
