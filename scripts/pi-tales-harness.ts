@@ -1763,10 +1763,10 @@ export default function talesHarness(pi: ExtensionAPI): void {
 
         // Fast in-process Porter-Nemotron discrete-choice delegate loop (~130ms/step, 0% syntax refusals).
         if (porterUrl) {
-          const porterLogPath = traceOutPath
-            ? (traceOutPath.endsWith(".jsonl")
-                ? traceOutPath.replace(/\.jsonl$/, ".porter.jsonl")
-                : `${traceOutPath}.porter.jsonl`)
+          const porterLogPath = traceFile
+            ? (traceFile.endsWith(".jsonl")
+                ? traceFile.replace(/\.jsonl$/, ".porter.jsonl")
+                : `${traceFile}.porter.jsonl`)
             : null;
           const appendPorterLog = (rec: Record<string, any>) => {
             if (!porterLogPath) return;
