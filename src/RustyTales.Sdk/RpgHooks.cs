@@ -33,7 +33,8 @@ public static class RpgHooks
         query => [("area", ScriptArg.Of(query.Area)), ("now_ms", ScriptArg.Of(query.NowMs))],
         ExprType.Text,
         answer => new PartyDefeatAnswer(answer?.Text),
-        answerMayBeNull: true);
+        answerMayBeNull: true,
+        nullPasses: true);
 
     /// <summary>Raised when the whole party is defeated, in any kind of fight.</summary>
     public static EventPoint<PartyDefeatedRaised> PartyDefeated { get; } = new(
@@ -123,7 +124,8 @@ public static class RpgHooks
         ],
         ExprType.Boolean,
         answer => new ShopTheftAnswer(answer?.Boolean),
-        answerMayBeNull: true);
+        answerMayBeNull: true,
+        nullPasses: true);
 
     /// <summary>Raised after a shop theft attempt resolves (whether decided by shop.theft or theft.check).</summary>
     public static EventPoint<ShopTheftResolvedRaised> ShopTheftResolved { get; } = new(
@@ -167,7 +169,8 @@ public static class RpgHooks
         ExprType.Number,
         answer => new MultiplierAnswer(answer?.Number),
         readOnly: true,
-        answerMayBeNull: true);
+        answerMayBeNull: true,
+        nullPasses: true);
 
     /// <summary>Asked when currency is awarded from treasure, loot tables, corpses, pickups, or tactical spoils; return a nonnegative multiplier or null for 1.0.</summary>
     public static HookPoint<LootCurrencyMultiplierQuery, MultiplierAnswer> LootCurrencyMultiplier { get; } = new(
@@ -187,7 +190,8 @@ public static class RpgHooks
         ExprType.Number,
         answer => new MultiplierAnswer(answer?.Number),
         readOnly: true,
-        answerMayBeNull: true);
+        answerMayBeNull: true,
+        nullPasses: true);
 
     /// <summary>Asked when experience is awarded to the party; return a nonnegative multiplier or null for 1.0.</summary>
     public static HookPoint<ProgressionXpMultiplierQuery, MultiplierAnswer> ProgressionXpMultiplier { get; } = new(
@@ -207,7 +211,8 @@ public static class RpgHooks
         ExprType.Number,
         answer => new MultiplierAnswer(answer?.Number),
         readOnly: true,
-        answerMayBeNull: true);
+        answerMayBeNull: true,
+        nullPasses: true);
 
     /// <summary>Raised after a rest event finishes or is interrupted by a wandering encounter or camp ambush.</summary>
     public static EventPoint<RestCompletedRaised> RestCompleted { get; } = new(
@@ -310,7 +315,8 @@ public static class RpgHooks
         ],
         ExprType.Boolean,
         answer => new AreaObjectVerbAnswer(answer?.Boolean),
-        answerMayBeNull: true);
+        answerMayBeNull: true,
+        nullPasses: true);
 
     /// <summary>Raised when a turn-based combat finishes (win, lose, flee, or draw).</summary>
     public static EventPoint<CombatEndedRaised> CombatEnded { get; } = new(
@@ -361,7 +367,8 @@ public static class RpgHooks
         ],
         ExprType.Boolean,
         answer => new SpellFieldCastAnswer(answer?.Boolean),
-        answerMayBeNull: true);
+        answerMayBeNull: true,
+        nullPasses: true);
 
     /// <summary>Raised after any field spell cast finishes resolving.</summary>
     public static EventPoint<SpellCastRaised> SpellCast { get; } = new(
@@ -448,7 +455,8 @@ public static class RpgHooks
         ],
         ExprType.Boolean,
         answer => new BoardCellClickedAnswer(answer?.Boolean),
-        answerMayBeNull: true);
+        answerMayBeNull: true,
+        nullPasses: true);
 
     /// <summary>Raised whenever the party enters an area (initial start, exits/doors, teleports, pits, travel, or wipe/respawn).</summary>
     public static EventPoint<AreaEnteredRaised> AreaEntered { get; } = new(

@@ -330,10 +330,11 @@ public sealed class Spells(CampaignRunner runner)
         string targetLabel = recordedTargetName ?? "";
         string rawArg = targetToken?.Trim() ?? "";
         string facingName = Facings.Name(State.Facing);
-        Sdk.SpellFieldCastAnswer? hookAnswer = runner.Context(dice, facts).Ask(
+        bool hookClaimed = runner.Context(dice, facts).TryAsk(
             Sdk.RpgHooks.SpellFieldCast,
-            new Sdk.SpellFieldCastQuery(caster.Name, spell.QualifiedId, targetLabel, rawArg, State.Area.QualifiedId, State.X, State.Y, facingName));
-        bool handledByScript = hookAnswer?.Handled == true;
+            new Sdk.SpellFieldCastQuery(caster.Name, spell.QualifiedId, targetLabel, rawArg, State.Area.QualifiedId, State.X, State.Y, facingName),
+            out Sdk.SpellFieldCastAnswer? hookAnswer);
+        bool handledByScript = hookAnswer?.Handled == true || (hookClaimed && hookAnswer is null);
 
         if (!handledByScript)
         {

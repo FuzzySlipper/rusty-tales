@@ -56,6 +56,12 @@ public class DomainContext(DomainState state, IDefinitionLookup definitions, Dom
     /// <summary>The registered domains: ask a hook point or raise an event point through them.</summary>
     public DomainRegistry Domains => domains;
 
+    /// <summary>Asks <paramref name="point"/> (see <see cref="DomainRegistry.TryAsk{TQuery, TAnswer}"/>), distinguishing an unclaimed pass from a claimed two-phase failure.</summary>
+    public bool TryAsk<TQuery, TAnswer>(HookPoint<TQuery, TAnswer> point, TQuery query, out TAnswer? answer)
+        where TAnswer : class
+        where TQuery : notnull
+        => domains.TryAsk(point, this, query, out answer);
+
     /// <summary>Asks <paramref name="point"/> (see <see cref="DomainRegistry.Ask{TQuery, TAnswer}"/>): a module's script, then C# hooks; null when nothing answers.</summary>
     public TAnswer? Ask<TQuery, TAnswer>(HookPoint<TQuery, TAnswer> point, TQuery query)
         where TAnswer : class

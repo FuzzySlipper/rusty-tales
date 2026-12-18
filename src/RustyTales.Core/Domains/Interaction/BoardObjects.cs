@@ -180,7 +180,7 @@ public sealed class BoardObjects(CampaignRunner runner)
         int dist = Math.Abs(x - State.X) + Math.Abs(y - State.Y);
         bool passable = dist == 1 && CanStepToAdjacentCell(area, x, y);
 
-        Sdk.BoardCellClickedAnswer? hookAnswer = runner.Context(dice, facts).Ask(
+        bool hookClaimed = runner.Context(dice, facts).TryAsk(
             Sdk.RpgHooks.BoardCellClicked,
             new Sdk.BoardCellClickedQuery(
                 area.QualifiedId,
@@ -191,8 +191,9 @@ public sealed class BoardObjects(CampaignRunner runner)
                 dist,
                 obj?.Id ?? "",
                 actor?.Id ?? "",
-                passable));
-        if (hookAnswer?.Handled == true)
+                passable),
+            out Sdk.BoardCellClickedAnswer? hookAnswer);
+        if (hookAnswer?.Handled == true || (hookClaimed && hookAnswer is null))
         {
             return;
         }

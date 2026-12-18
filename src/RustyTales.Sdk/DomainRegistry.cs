@@ -195,32 +195,46 @@ public sealed class DomainRegistry
     /// loaded modules' scripts in dependent-first <c>requires</c> order
     /// (<paramref name="context"/>'s scripts), then the C# hooks registered for
     /// it, the last registered first (a baked module's hook before the owner's
-    /// data rule). A single-function script returning <c>undefined</c> or failing,
-    /// a two-phase hook whose <c>when</c> guard returns <c>false</c> or fails,
-    /// and a C# hook returning null pass the question on. Once a two-phase hook's
-    /// <c>when</c> guard returns <c>true</c>, that module owns the invocation:
-    /// if its <c>run</c> fails, it emits <c>script_failed</c> and returns null
-    /// without falling through to lower-precedence handlers. Null when nothing answers.
+    /// data rule). Returns <see langword="true"/> when a handler claimed the
+    /// invocation (either producing a typed <paramref name="answer"/> or failing
+    /// inside an accepted two-phase hook's <c>run</c>, in which case
+    /// <paramref name="answer"/> is <see langword="null"/> and the caller must not
+    /// invoke a built-in RNG fallback on a mutated dice stream). Returns
+    /// <see langword="false"/> when every handler passed cleanly with no effects
+    /// or draws.
     /// </summary>
-    public TAnswer? Ask<TQuery, TAnswer>(HookPoint<TQuery, TAnswer> point, DomainContext context, TQuery query)
+    public bool TryAsk<TQuery, TAnswer>(HookPoint<TQuery, TAnswer> point, DomainContext context, TQuery query, out TAnswer? answer)
         where TAnswer : class
         where TQuery : notnull
     {
         if (context.Scripts is ScriptSet scripts && scripts.Answer(context, point, query, out object? scripted))
         {
-            return scripted as TAnswer;
+            answer = scripted as TAnswer;
+            return true;
         }
 
         for (int index = Hooks.Count - 1; index >= 0; index--)
         {
-            if (Hooks[index].Point == point && Hooks[index].Answer(context, query) is TAnswer answer)
+            if (Hooks[index].Point == point && Hooks[index].Answer(context, query) is TAnswer hookAnswer)
             {
-                return answer;
+                answer = hookAnswer;
+                return true;
             }
         }
 
-        return null;
+        answer = null;
+        return false;
     }
+
+    /// <summary>
+    /// Asks <paramref name="point"/> (see <see cref="TryAsk{TQuery, TAnswer}"/>), returning
+    /// the typed answer when a handler produced one, or <see langword="null"/> when nothing
+    /// answered or an accepted two-phase hook failed.
+    /// </summary>
+    public TAnswer? Ask<TQuery, TAnswer>(HookPoint<TQuery, TAnswer> point, DomainContext context, TQuery query)
+        where TAnswer : class
+        where TQuery : notnull
+        => TryAsk(point, context, query, out TAnswer? answer) ? answer : null;
 
     /// <summary>
     /// Whether a loaded module's script or a C# hook answers <paramref name="point"/>:

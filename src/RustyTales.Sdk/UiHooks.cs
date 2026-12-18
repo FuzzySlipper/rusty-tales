@@ -37,7 +37,8 @@ public static class UiHooks
         ],
         ExprType.Text,
         answer => new UiDropAnswer(answer?.Text),
-        answerMayBeNull: true);
+        answerMayBeNull: true,
+        nullPasses: true);
 
     /// <summary>Raised after a UI drag-and-drop action completes (via script or default Core handling).</summary>
     public static EventPoint<UiDropRaised> UiDropped { get; } = new(

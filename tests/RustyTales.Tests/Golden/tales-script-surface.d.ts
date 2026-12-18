@@ -821,11 +821,12 @@ interface ViewSlices {
     "balances": BalancesSlice;
 }
 
+type NullPassingHook = "ui.drop" | "party.defeat" | "shop.theft" | "shop.price_multiplier" | "loot.currency_multiplier" | "progression.xp_multiplier" | "area.object_verb" | "spell.field_cast" | "board.cell_clicked";
 type HookQueryOf<F> = F extends (query: infer Q, state: State) => any ? Q : never;
-type HookAnswerOf<F> = F extends (query: any, state: State) => infer R ? (R extends undefined ? never : R) : never;
-/** Answers a hook point, before any C# hook and the domain's own rule; returning undefined passes the question on (dependent-first along requires, then C#) and discards queued effects. A read-only query hook may not mutate or roll; for chained mutating hooks that need roll(), pass { when, run } so the read-only when guard decides before run rolls dice. */
+type HookAnswerOf<K extends keyof Hooks> = Hooks[K] extends (query: any, state: State) => infer R ? (K extends NullPassingHook ? (R extends null | undefined ? never : R) : (R extends undefined ? never : R)) : never;
+/** Answers a hook point, before any C# hook and the domain's own rule; returning undefined (or null on fallback-delegating hooks) passes the question on (dependent-first along requires, then C#) and discards queued effects. A read-only query hook may not mutate or roll; for chained or fallback-delegating mutating hooks that need roll(), pass { when, run } so the read-only when guard decides before run rolls dice and returns a concrete answer. */
 declare function hook<K extends keyof Hooks>(name: K, handler: Hooks[K]): void;
-declare function hook<K extends keyof Hooks>(name: K, handler: { readonly when: (query: HookQueryOf<Hooks[K]>, state: State) => boolean; readonly run: (query: HookQueryOf<Hooks[K]>, state: State) => HookAnswerOf<Hooks[K]> }): void;
+declare function hook<K extends keyof Hooks>(name: K, handler: { readonly when: (query: HookQueryOf<Hooks[K]>, state: State) => boolean; readonly run: (query: HookQueryOf<Hooks[K]>, state: State) => HookAnswerOf<K> }): void;
 /** Built-in domain command verbs that explicitly opted into two-phase script extensions. */
 type ExtensibleCommandVerb = "ask" | "cast" | "craft" | "disarm" | "drop" | "equip" | "examine" | "force" | "get" | "give" | "grab" | "identify" | "interact" | "mix" | "open" | "pass" | "pick" | "pickup" | "press" | "pull" | "read" | "search" | "take" | "talk" | "tell" | "throw" | "unequip" | "use";
 type CommandExtensionDecision = "pass" | "take" | { readonly kind: "pass" } | { readonly kind: "take" } | { readonly kind: "refuse"; readonly reason: string };

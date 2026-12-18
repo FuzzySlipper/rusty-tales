@@ -503,15 +503,23 @@ public sealed class Shop(CampaignRunner runner)
         }
 
         CampaignContext context = new(runner, dice, facts);
-        bool? hookOutcome = Rules.Domains.Ask(
+        bool claimed = Rules.Domains.TryAsk(
             RustyTales.Sdk.RpgHooks.ShopTheft,
             context,
-            new RustyTales.Sdk.ShopTheftQuery(shop.QualifiedId, actor.Name, offer.Item.QualifiedId, offer.Price))?.Succeeded;
+            new RustyTales.Sdk.ShopTheftQuery(shop.QualifiedId, actor.Name, offer.Item.QualifiedId, offer.Price),
+            out RustyTales.Sdk.ShopTheftAnswer? hookAnswer);
 
         bool succeeded;
         int before = dice.Rolls.Count;
-        if (hookOutcome is bool decided)
+        if (claimed)
         {
+            if (hookAnswer?.Succeeded is not bool decided)
+            {
+                // An accepted two-phase shop.theft hook failed (ScriptFailedFact already emitted);
+                // abort without falling back to the shop's declared theft.check on a mutated dice stream.
+                return;
+            }
+
             succeeded = decided;
         }
         else if (Rules.References.TryGetValue((shop, "$.theft.check"), out Definition? check))

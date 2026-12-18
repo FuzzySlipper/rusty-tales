@@ -939,4 +939,227 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         Assert.DoesNotContain(tacPassFacts.OfType<TextFact>(), f => f.Text == "You pass a turn.");
         Assert.Contains(tacPassFacts, f => f is RustyTales.Core.Domains.Tactics.TacticsPacingFact || (f is RefusedFact r && r.Reason.Contains("turn-based", StringComparison.Ordinal)));
     }
+
+    [Fact]
+    public void Two_phase_shop_theft_hook_rejects_null_delegation_and_never_shifts_fallback_check_draw()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("tiny-art", """
+            {
+              "format": 1,
+              "id": "tiny-art",
+              "kind": "assets",
+              "version": "0.1.0",
+              "title": "Tiny Art",
+              "requires": [],
+              "provenance": "Test."
+            }
+            """);
+
+        scratch.Manifest("theft-rules", """
+            {
+              "format": 1,
+              "id": "theft-rules",
+              "kind": "ruleset",
+              "version": "0.1.0",
+              "title": "Theft Rules",
+              "requires": [],
+              "provenance": "Test."
+            }
+            """);
+
+        scratch.Write("theft-rules/core.json", """
+            [
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "economy", "id": "standard", "sell_fraction": 0.5 },
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 12 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
+              { "type": "item", "id": "blade", "name": "Steel Blade", "kind": "gear", "weight": 3, "cost": 100, "currency": "gold" },
+              { "type": "check", "id": "bazaar_steal", "name": "Bazaar Steal", "roll": "1d20", "target": "15", "succeeds": "at-least" }
+            ]
+            """);
+
+        const string CampaignDefsJson = """
+            [
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "name": "Hero",
+                  "creation": "theft-rules:standard",
+                  "race": "theft-rules:human",
+                  "levels": [{ "class": "theft-rules:fighter", "gain": 10 }],
+                  "experience": 0,
+                  "attributes": { "str": 12 },
+                  "tracks": { "hp": { "current": 10, "max": 10 } },
+                  "balances": { "gold": 50 },
+                  "equipment": [],
+                  "pack": [],
+                  "spells": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "area",
+                "id": "market",
+                "name": "Market",
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "event",
+                "id": "bazaar",
+                "kind": "shop",
+                "text": "Welcome to the Bazaar.",
+                "items": [{ "item": "theft-rules:blade" }],
+                "theft": {
+                  "check": "theft-rules:bazaar_steal",
+                  "close_on_caught": false
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Main",
+                "start": { "area": "market", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """;
+
+        // 1. Baseline campaign with no shop.theft hook.
+        scratch.Manifest("theft-base", """
+            {
+              "format": 1,
+              "id": "theft-base",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Theft Base",
+              "requires": [
+                { "id": "theft-rules", "version": "^0.1.0" },
+                { "id": "tiny-art", "version": "^0.1.0" }
+              ],
+              "provenance": "Test."
+            }
+            """);
+        scratch.Write("theft-base/campaign.json", CampaignDefsJson);
+        (int baseVal, string baseValOut) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "theft-base"));
+        Assert.True(baseVal == TalesCli.Ok, baseValOut);
+
+        // 2. Typed two-phase shop.theft hook returning `null` MUST fail TypeScript validation!
+        scratch.Manifest("theft-camp", """
+            {
+              "format": 1,
+              "id": "theft-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Theft Camp",
+              "requires": [
+                { "id": "theft-rules", "version": "^0.1.0" },
+                { "id": "tiny-art", "version": "^0.1.0" }
+              ],
+              "provenance": "Test.",
+              "scripts": {
+                "files": ["scripts/theft.ts"],
+                "state": { "mode": "pass", "leaked": 0 }
+              }
+            }
+            """);
+        scratch.Write("theft-camp/campaign.json", CampaignDefsJson);
+        scratch.Write("theft-camp/scripts/theft.ts", """
+            hook("shop.theft", {
+                when: () => true,
+                run: () => {
+                    roll(20);
+                    return null;
+                },
+            });
+            """);
+        (int badNullVal, string badNullOut) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "theft-camp"));
+        Assert.Equal(TalesCli.Invalid, badNullVal);
+        Assert.Contains("script.ts", badNullOut, StringComparison.Ordinal);
+
+        // 3. Valid two-phase shop.theft hook covering: pass (when: false), runtime null escape after roll,
+        //    throw after roll, and terminal boolean success after roll.
+        scratch.Write("theft-camp/scripts/theft.ts", """
+            hook("shop.theft", {
+                when: (_q, state) => state.mode !== "pass",
+                run: (_q, state) => {
+                    const drawn = roll(20);
+                    set("leaked", state.leaked + 1);
+                    say(`hook_draw=${drawn}`);
+                    if (state.mode === "null_after_roll") {
+                        return null as unknown as boolean;
+                    }
+                    if (state.mode === "throw_after_roll") {
+                        throw new Error("boom in theft run");
+                    }
+                    return true;
+                },
+            });
+            command("set-mode", (words) => {
+                set("mode", words[1] ?? "pass");
+            });
+            """);
+        (int campVal, string campValOut) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "theft-camp"));
+        Assert.True(campVal == TalesCli.Ok, campValOut);
+
+        (RuleSet baseRules, CampaignRunner baseRunner) = StartCampaign(scratch, "theft-base", seed: 123);
+        (RuleSet campRules, CampaignRunner campRunner) = StartCampaign(scratch, "theft-camp", seed: 123);
+
+        baseRunner.RunEvent(baseRules.Find(DefinitionTypes.Event, "theft-base:bazaar", out _)!, DeterministicRandom.Shared);
+        campRunner.RunEvent(campRules.Find(DefinitionTypes.Event, "theft-camp:bazaar", out _)!, DeterministicRandom.Shared);
+
+        // Passing two-phase hook (`when` returns false) leaves built-in `theft.check` on exact baseline 1d20 draw!
+        CountingRandom baseStealRng = new(DeterministicRandom.Shared);
+        CountingRandom passStealRng = new(DeterministicRandom.Shared);
+        List<PlayFact> baseStealFacts = baseRunner.Execute("steal 1", baseStealRng);
+        List<PlayFact> passStealFacts = campRunner.Execute("steal 1", passStealRng);
+        ShopTheftFact baseTheft = Assert.Single(baseStealFacts.OfType<ShopTheftFact>());
+        ShopTheftFact passTheft = Assert.Single(passStealFacts.OfType<ShopTheftFact>());
+        Assert.Equal(baseTheft.Succeeded, passTheft.Succeeded);
+        Assert.Single(baseTheft.Rolls);
+        Assert.Single(passTheft.Rolls);
+        Assert.Equal(baseTheft.Rolls[0].Faces, passTheft.Rolls[0].Faces);
+        Assert.Equal(baseStealRng.RollCalls, passStealRng.RollCalls);
+        DomainContext campCtx = new(campRunner.State.Domains, campRules, BuiltIn, null, [], campRules.Scripts);
+        Assert.Equal(0, ScriptSet.Field(campCtx, campRules.Scripts.FindModule("theft-camp")!, "leaked").GetInt32());
+
+        // Accepted two-phase hook that rolls and returns null or throws MUST discard effects,
+        // surface ScriptFailedFact, and NEVER fall back to `theft.check` on the mutated RNG stream!
+        foreach (string failMode in new[] { "null_after_roll", "throw_after_roll" })
+        {
+            campRunner.Execute("leave", DeterministicRandom.Shared);
+            campRunner.Execute($"set-mode {failMode}", DeterministicRandom.Shared);
+            campRunner.RunEvent(campRules.Find(DefinitionTypes.Event, "theft-camp:bazaar", out _)!, DeterministicRandom.Shared);
+
+            int packCountBefore = campRunner.State.Party[0].Pack.Copies.Count();
+            CountingRandom failRng = new(DeterministicRandom.Shared);
+            List<PlayFact> failFacts = campRunner.Execute("steal 1", failRng);
+
+            Assert.Contains(failFacts.OfType<ScriptFailedFact>(), f => f.Call == "hook shop.theft");
+            Assert.DoesNotContain(failFacts.OfType<ScriptSaidFact>(), f => f.Text.StartsWith("hook_draw=", StringComparison.Ordinal));
+            Assert.Empty(failFacts.OfType<ShopTheftFact>());
+            Assert.Equal(1, failRng.RollCalls); // Only the hook's own roll(20); theft.check did NOT run!
+            Assert.Equal(0, ScriptSet.Field(campCtx, campRules.Scripts.FindModule("theft-camp")!, "leaked").GetInt32());
+            Assert.Equal(packCountBefore, campRunner.State.Party[0].Pack.Copies.Count());
+        }
+
+        // Accepted two-phase hook returning a concrete boolean (`true`) commits effects and resolves cleanly without theft.check.
+        campRunner.Execute("leave", DeterministicRandom.Shared);
+        campRunner.Execute("set-mode succeed", DeterministicRandom.Shared);
+        campRunner.RunEvent(campRules.Find(DefinitionTypes.Event, "theft-camp:bazaar", out _)!, DeterministicRandom.Shared);
+        CountingRandom okRng = new(DeterministicRandom.Shared);
+        List<PlayFact> okFacts = campRunner.Execute("steal 1", okRng);
+        ShopTheftFact okTheft = Assert.Single(okFacts.OfType<ShopTheftFact>());
+        Assert.True(okTheft.Succeeded);
+        Assert.Empty(okTheft.Rolls); // Decided by hook, not theft.check.
+        Assert.Equal(1, okRng.RollCalls);
+        Assert.Contains(okFacts.OfType<ScriptSaidFact>(), f => f.Text.StartsWith("hook_draw=", StringComparison.Ordinal));
+        Assert.Equal(1, ScriptSet.Field(campCtx, campRules.Scripts.FindModule("theft-camp")!, "leaked").GetInt32());
+    }
 }

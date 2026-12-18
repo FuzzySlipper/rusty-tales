@@ -1319,7 +1319,7 @@ public sealed class AreaObjects(CampaignRunner runner)
                 ? tagsEl.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String).Select(t => t.GetString()!).ToList()
                 : []);
         IReadOnlyDictionary<string, string> objState = boardObj?.State ?? new Dictionary<string, string>(StringComparer.Ordinal);
-        Sdk.AreaObjectVerbAnswer? hookAnswer = runner.Context(dice, facts).Ask(
+        bool hookClaimed = runner.Context(dice, facts).TryAsk(
             Sdk.RpgHooks.AreaObjectVerb,
             new Sdk.AreaObjectVerbQuery(
                 State.Area.QualifiedId,
@@ -1332,8 +1332,9 @@ public sealed class AreaObjects(CampaignRunner runner)
                 parsed.Verb,
                 parsed.ItemToken,
                 parsed.SpellToken,
-                objState));
-        if (hookAnswer?.Handled == true)
+                objState),
+            out Sdk.AreaObjectVerbAnswer? hookAnswer);
+        if (hookAnswer?.Handled == true || (hookClaimed && hookAnswer is null))
         {
             return;
         }

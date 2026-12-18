@@ -174,11 +174,13 @@ public static class ScriptDeclarations
 
         text.AppendLine("}");
         text.AppendLine();
+        string nullPassingHooks = string.Join(" | ", registry.HookPoints.Where(point => point.NullPasses).Select(point => Quote(point.Name)));
+        text.Append("type NullPassingHook = ").Append(string.IsNullOrEmpty(nullPassingHooks) ? "never" : nullPassingHooks).AppendLine(";");
         text.AppendLine("type HookQueryOf<F> = F extends (query: infer Q, state: State) => any ? Q : never;");
-        text.AppendLine("type HookAnswerOf<F> = F extends (query: any, state: State) => infer R ? (R extends undefined ? never : R) : never;");
-        text.AppendLine("/** Answers a hook point, before any C# hook and the domain's own rule; returning undefined passes the question on (dependent-first along requires, then C#) and discards queued effects. A read-only query hook may not mutate or roll; for chained mutating hooks that need roll(), pass { when, run } so the read-only when guard decides before run rolls dice. */");
+        text.AppendLine("type HookAnswerOf<K extends keyof Hooks> = Hooks[K] extends (query: any, state: State) => infer R ? (K extends NullPassingHook ? (R extends null | undefined ? never : R) : (R extends undefined ? never : R)) : never;");
+        text.AppendLine("/** Answers a hook point, before any C# hook and the domain's own rule; returning undefined (or null on fallback-delegating hooks) passes the question on (dependent-first along requires, then C#) and discards queued effects. A read-only query hook may not mutate or roll; for chained or fallback-delegating mutating hooks that need roll(), pass { when, run } so the read-only when guard decides before run rolls dice and returns a concrete answer. */");
         text.AppendLine("declare function hook<K extends keyof Hooks>(name: K, handler: Hooks[K]): void;");
-        text.AppendLine("declare function hook<K extends keyof Hooks>(name: K, handler: { readonly when: (query: HookQueryOf<Hooks[K]>, state: State) => boolean; readonly run: (query: HookQueryOf<Hooks[K]>, state: State) => HookAnswerOf<Hooks[K]> }): void;");
+        text.AppendLine("declare function hook<K extends keyof Hooks>(name: K, handler: { readonly when: (query: HookQueryOf<Hooks[K]>, state: State) => boolean; readonly run: (query: HookQueryOf<Hooks[K]>, state: State) => HookAnswerOf<K> }): void;");
         string extensibleUnion = registry.ExtensibleVerbs.Count == 0
             ? "never"
             : string.Join(" | ", registry.ExtensibleVerbs.Order(StringComparer.Ordinal).Select(Quote));

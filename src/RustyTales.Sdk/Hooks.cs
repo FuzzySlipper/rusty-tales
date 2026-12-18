@@ -21,7 +21,7 @@ namespace RustyTales.Sdk;
 /// set, schedule, say, ask for operations or roll. The generated
 /// <c>tales.d.ts</c> and <c>tales schema scripts</c> are built from it.
 /// </remarks>
-public abstract class HookPoint(string name, string description, IReadOnlyList<ScriptField> query, ExprType answer, bool answerMayBeNull, bool readOnly)
+public abstract class HookPoint(string name, string description, IReadOnlyList<ScriptField> query, ExprType answer, bool answerMayBeNull, bool readOnly, bool nullPasses = false)
 {
     public string Name { get; } = name;
 
@@ -35,6 +35,15 @@ public abstract class HookPoint(string name, string description, IReadOnlyList<S
 
     /// <summary>Whether a script may answer null (a real answer: "none"), as well as a value.</summary>
     public bool AnswerMayBeNull { get; } = answerMayBeNull;
+
+    /// <summary>
+    /// Whether returning <c>null</c> from a script means "pass / fall back to the next handler or
+    /// the domain's built-in rule" (just like <c>undefined</c>), rather than a terminal "none" answer.
+    /// When <see langword="true"/>, single-function hooks returning <c>null</c> discard queued effects
+    /// and pass without rolling dice, and two-phase <c>{ when, run }</c> hooks must return a non-null
+    /// value from <c>run</c> (returning <c>false</c> from <c>when</c> to pass instead).
+    /// </summary>
+    public bool NullPasses { get; } = nullPasses;
 
     /// <summary>Whether a script answering it may only read.</summary>
     public bool ReadOnly { get; } = readOnly;
@@ -57,8 +66,9 @@ public sealed class HookPoint<TQuery, TAnswer>(
     ExprType answer,
     Func<Value?, TAnswer> answerFromScript,
     bool answerMayBeNull = false,
-    bool readOnly = false)
-    : HookPoint(name, description, query, answer, answerMayBeNull, readOnly)
+    bool readOnly = false,
+    bool nullPasses = false)
+    : HookPoint(name, description, query, answer, answerMayBeNull, readOnly, nullPasses)
     where TAnswer : class
 {
     internal override object AnswerFromScript(Value? answer) => answerFromScript(answer);
