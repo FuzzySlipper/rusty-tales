@@ -1006,17 +1006,22 @@ public sealed class CombatChoreography : IDisposable
                     _decalAtlasBound = true;
                 }
 
-                Vector3 size = EnvironmentalFx.OptionalVec3(d, "size", new Vector3(0.95f, 0.5f, 0.95f));
+                Vector3 rawSize = EnvironmentalFx.OptionalVec3(d, "size", new Vector3(0.95f, 0.5f, 0.95f));
+                Vector3 size = new(
+                    MathF.Max(0.05f, float.IsFinite(rawSize.X) ? rawSize.X : 0.95f),
+                    MathF.Max(0.05f, float.IsFinite(rawSize.Y) ? rawSize.Y : 0.5f),
+                    MathF.Max(0.05f, float.IsFinite(rawSize.Z) ? rawSize.Z : 0.95f));
                 Vector3 localOff = EnvironmentalFx.OptionalVec3(d, "offset", Vector3.Zero);
                 Color color = EnvironmentalFx.ParseColor(d, "color", new Color(1f, 1f, 1f, 0.9f));
-                Vector3 emission = d.TryGetProperty("emission", out JsonElement emEl)
-                    ? EnvironmentalFx.ParseRgb(emEl.GetString()!) * EnvironmentalFx.OptionalFloat(d, "emission_intensity", 1f)
+                Vector3 rawEmission = d.TryGetProperty("emission", out JsonElement emEl)
+                    ? EnvironmentalFx.ParseRgb(emEl.GetString()!) * MathF.Max(0f, EnvironmentalFx.OptionalFloat(d, "emission_intensity", 1f))
                     : Vector3.Zero;
+                Vector3 emission = new(MathF.Max(0f, rawEmission.X), MathF.Max(0f, rawEmission.Y), MathF.Max(0f, rawEmission.Z));
                 float yawRad = EnvironmentalFx.OptionalFloat(d, "rotation", 0f) * MathF.PI / 180f;
                 ulong decalId = AllocDecalId();
                 Vector3 floorCenter = new(anchor.X + localOff.X, 0.02f + localOff.Y, anchor.Z + localOff.Z);
-                float life = decalDuration > 0f ? decalDuration : 0f;
-                float fade = decalDuration > 0f ? MathF.Min(1.2f, decalDuration * 0.35f) : 0f;
+                float life = decalDuration > 0f && float.IsFinite(decalDuration) ? decalDuration : 0f;
+                float fade = life > 0f ? MathF.Min(life, MathF.Min(1.2f, life * 0.35f)) : 0f;
                 _engine.CameraView.SetDecal(new DecalRequest(
                     decalId,
                     floorCenter,

@@ -210,7 +210,9 @@ internal sealed partial class TacticalWorld
             TimedAction current = ActionNamed(busy.Action);
             if (!MayCutShort(actor, busy, current, action))
             {
-                return $"{actor.Name} is busy: {current.Name} {busy.PhaseName} until {busy.PhaseEndMs} ms.";
+                return busy.PhaseEndMs == long.MaxValue
+                    ? $"{actor.Name} is holding {current.Name} {busy.PhaseName} (use 'release' to execute)."
+                    : $"{actor.Name} is busy: {current.Name} {busy.PhaseName} until {busy.PhaseEndMs} ms.";
             }
 
             CutShort(actor, state, current, "action", action.Id);
@@ -383,12 +385,30 @@ internal sealed partial class TacticalWorld
                 return $"no {tag} to use";
             }
 
-            for (int index = 0; index < member.Equipment.Count; index++)
+            var rules = CampaignContext.RulesOf(_context.Definitions);
+            if (HotbarDomain.ResolveActiveSlot(rules, _context.Campaign, member, out ItemCopy? activeItem) is not null
+                && activeItem is not null
+                && rules.HasTag(activeItem.Item, tag))
             {
-                if (CampaignContext.RulesOf(_context.Definitions).HasTag(member.Equipment[index], tag))
+                for (int index = 0; index < member.Equipment.Count; index++)
                 {
-                    (slot, item) = (index, member.Equipment.CopyAt(index));
-                    break;
+                    if (ReferenceEquals(member.Equipment.CopyAt(index), activeItem))
+                    {
+                        (slot, item) = (index, activeItem);
+                        break;
+                    }
+                }
+            }
+
+            if (slot is null)
+            {
+                for (int index = 0; index < member.Equipment.Count; index++)
+                {
+                    if (rules.HasTag(member.Equipment[index], tag))
+                    {
+                        (slot, item) = (index, member.Equipment.CopyAt(index));
+                        break;
+                    }
                 }
             }
 

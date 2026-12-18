@@ -1739,7 +1739,7 @@ public sealed class AreaObjects(CampaignRunner runner)
         {
             foreach (JsonElement cell in openCells.EnumerateArray())
             {
-                runner.Puzzles.OpenCellOverride(State.Area, cell[0].GetInt32(), cell[1].GetInt32());
+                runner.Puzzles.OpenCellOverride(State.Area, cell[0].GetInt32(), cell[1].GetInt32(), dice, facts);
             }
         }
 
@@ -1753,7 +1753,7 @@ public sealed class AreaObjects(CampaignRunner runner)
 
         if (container.TryGetProperty("set_walls", out JsonElement setWalls))
         {
-            runner.Puzzles.ApplyEdgeRewrites(State.Area, setWalls, State.Area, $"{path}.set_walls");
+            runner.Puzzles.ApplyEdgeRewrites(State.Area, setWalls, State.Area, $"{path}.set_walls", dice, facts);
         }
 
         if (container.TryGetProperty("set_tiles", out JsonElement setTiles))

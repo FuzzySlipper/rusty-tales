@@ -66,6 +66,10 @@ public static partial class DefinitionTypes
                 .Where(field => field.Name is not ("at" or "party" or "route"))
                 .Select(field => field.Name == "id" ? field with { Required = false } : field),
             new("patrol", new IntegerKind(), false, "Optional out-and-back patrol loop length (at least 2 cells) walked along open edges from the feature cell."),
+            new("mount", new EnumKind(["floor", "wall"]), false, "Placement mode: \"floor\" (default, cell center on floor) or \"wall\" (snaps flush to an adjacent solid voxel wall face and records wall_mount)."),
+            new("mount_height", new NumberKind(), false, "With mount: \"wall\": vertical elevation above the cell's floor in world units (default 0.65)."),
+            new("mount_offset", new NumberKind(), false, "With mount: \"wall\": inset off the wall face into the room in cells (default 0.06)."),
+            new("wall_face", new EnumKind(["auto", "north", "south", "east", "west"]), false, "With mount: \"wall\": wall side of the cell to snap to (default \"auto\", picking the first adjacent solid wall)."),
         ]);
         ObjectKind emittedTacticsParty = new(
         [
@@ -101,9 +105,14 @@ public static partial class DefinitionTypes
         ObjectKind emittedInteractable = new(
         [
             .. areaInteractable.Fields
-                .Where(field => field.Name is not ("pos" or "height"))
+                .Where(field => field.Name is not "pos")
                 .Select(field => field.Name == "id" ? field with { Required = false } : field),
-            new("height", new NumberKind(), false, "Optional height in world units above the cell's floor (default 0.5)."),
+            new("z_offset", new NumberKind(), false, "Optional vertical elevation offset in world units above the cell's floor when mount is \"floor\" (default 0.0, snapping grounded props/pickups flush to floor_z)."),
+            new("sprite_height", new NumberKind(), false, "Optional alias for visual billboard height in world units when height is omitted."),
+            new("mount", new EnumKind(["floor", "wall"]), false, "Placement mode: \"floor\" (default, cell center at floor_z + z_offset) or \"wall\" (snaps flush to an adjacent solid voxel wall face at floor_z + mount_height and records wall_mount)."),
+            new("mount_height", new NumberKind(), false, "With mount: \"wall\": vertical elevation above the cell's floor in world units (default 0.65)."),
+            new("mount_offset", new NumberKind(), false, "With mount: \"wall\": inset off the wall face into the room in cells (default 0.06)."),
+            new("wall_face", new EnumKind(["auto", "north", "south", "east", "west"]), false, "With mount: \"wall\": wall side of the cell to snap to (default \"auto\", picking the first adjacent solid wall)."),
         ]);
         ObjectKind emittedLight = new(
         [
@@ -117,6 +126,10 @@ public static partial class DefinitionTypes
             new("mode", new EnumKind(["steady", "flicker", "pulse", "strobe"]), false, "Optional client-side animation mode: \"steady\" (default), \"flicker\" (torch/faulty lamp), \"pulse\" (slow sine breathing), or \"strobe\" (periodic blink)."),
             new("speed", new NumberKind(), false, "Optional animation speed multiplier (> 0; default 1.0)."),
             new("min_intensity", new NumberKind(), false, "Optional minimum intensity fraction during animation (0..1; default 0.35)."),
+            new("mount", new EnumKind(["floor", "wall"]), false, "Placement mode: \"floor\" (default, cell center at floor_z + height) or \"wall\" (snaps flush to an adjacent solid voxel wall face and records wall_mount)."),
+            new("mount_height", new NumberKind(), false, "With mount: \"wall\": vertical elevation above the cell's floor in world units (defaults to height, else 0.75)."),
+            new("mount_offset", new NumberKind(), false, "With mount: \"wall\": inset off the wall face into the room in cells (default 0.06)."),
+            new("wall_face", new EnumKind(["auto", "north", "south", "east", "west"]), false, "With mount: \"wall\": wall side of the cell to snap to (default \"auto\", picking the first adjacent solid wall)."),
         ]);
         ObjectKind emittedVoxels = new(
         [
@@ -177,8 +190,8 @@ public static partial class DefinitionTypes
                     new("actors", new MapKind(new TextKind(), emittedActor), false, "Feature names to the area.actors entry emitted at every feature of that kind (IDs auto-numbered deterministically when more than one is placed)."),
                     new("mesh_kit_cells", new MapKind(new TextKind(), emittedMeshKitCell), false, "With emit.area.mesh_kit: feature names to area.mesh_kit.cells overrides ({ floor?, ceiling?, overlay?, yaw?, elevation? }), merged cleanly with any explicit area.mesh_kit.cells."),
                     new("voxels", emittedVoxels, false, "With emit.area.renderer = \"voxels\": maps terrain, features, and numeric floor/ceiling channels into area.voxels.profiles and area.voxels.cells."),
-                    new("interactables", new MapKind(new TextKind(), emittedInteractable), false, "Feature names to area.interactables entries emitted at each feature's 3D world position [x + 0.5, y + 0.5, floor_z + height]."),
-                    new("lights", new MapKind(new TextKind(), emittedLight), false, "Feature names to area.place_mesh.lights entries emitted at each feature's 3D world position [x + 0.5, y + 0.5, floor_z + height]."),
+                    new("interactables", new MapKind(new TextKind(), emittedInteractable), false, "Feature names to area.interactables entries emitted at each feature's 3D world position (ground-snapped at [x + 0.5, y + 0.5, floor_z + z_offset] by default, or wall-snapped with mount: \"wall\")."),
+                    new("lights", new MapKind(new TextKind(), emittedLight), false, "Feature names to area.place_mesh.lights entries emitted at each feature's 3D world position ([x + 0.5, y + 0.5, floor_z + height], or wall-snapped with mount: \"wall\")."),
                     new("doors", EmittedDoor, false, "Default area door fields applied to every door edge the generator marks (such as locked, key, open_when, pick, force or event); edge-level door_fields override these."),
                     new("tactics", emittedTactics, false, "Emits a companion tactics definition for the generated area, placing its party body and tactical bodies at named features."),
                 ]), true, "How the finished canvas becomes an area."),

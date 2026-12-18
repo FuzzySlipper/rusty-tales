@@ -1068,11 +1068,36 @@ internal sealed partial class TacticalWorld
                     Actor? by = shot.Body is string bId && Body(bId) is TacticalBody shooter
                         ? ActorsOf(shooter).FirstOrDefault(a => a.Id == shot.Actor)
                         : null;
-                    WithActionCharge(shot.Charge, shot.HeldMs, () => ApplySplashHit(endPoint, shot.SplashRadius, shot.Body, sourceDef, by, shot.Id));
+                    int splashHits = 0;
+                    WithActionCharge(shot.Charge, shot.HeldMs, () => splashHits = ApplySplashHit(endPoint, shot.SplashRadius, shot.Body, sourceDef, by, shot.Id));
+                    if (splashHits == 0)
+                    {
+                        _context.Emit(new ProjectileStoppedFact(
+                            Area.QualifiedId,
+                            shot.Id,
+                            (int)Math.Floor(endPoint.X),
+                            (int)Math.Floor(endPoint.Y),
+                            "wall",
+                            endMs,
+                            shot.Source,
+                            endPoint.X,
+                            endPoint.Y,
+                            endPoint.Z));
+                    }
                 }
                 else
                 {
-                    _context.Emit(new ProjectileStoppedFact(Area.QualifiedId, shot.Id, (int)Math.Floor(endPoint.X), (int)Math.Floor(endPoint.Y), hitWall ? "wall" : "range", endMs));
+                    _context.Emit(new ProjectileStoppedFact(
+                        Area.QualifiedId,
+                        shot.Id,
+                        (int)Math.Floor(endPoint.X),
+                        (int)Math.Floor(endPoint.Y),
+                        hitWall ? "wall" : "range",
+                        endMs,
+                        shot.Source,
+                        endPoint.X,
+                        endPoint.Y,
+                        endPoint.Z));
                 }
 
                 if (hitWall && sourceDef is not null && !shot.FromEvent)
@@ -1122,7 +1147,7 @@ internal sealed partial class TacticalWorld
         }
     }
 
-    private void ApplySplashHit(WorldPoint center, double radius, string? shooterBodyId, Definition source, Actor? by, long projectileId)
+    private int ApplySplashHit(WorldPoint center, double radius, string? shooterBodyId, Definition source, Actor? by, long projectileId)
     {
         List<TacticalBody> victims = _bodies.Values
             .Where(b => b.Id != shooterBodyId)
@@ -1138,6 +1163,7 @@ internal sealed partial class TacticalWorld
             .OrderBy(b => b.Id, StringComparer.Ordinal)
             .ToList();
 
+        int hits = 0;
         foreach (TacticalBody victim in victims)
         {
             if (Over || !_bodies.ContainsKey(victim.Id))
@@ -1146,7 +1172,10 @@ internal sealed partial class TacticalWorld
             }
 
             HitArea(victim, source, by);
+            hits++;
         }
+
+        return hits;
     }
 
     private static bool SegmentHitsSphere(WorldPoint a, WorldPoint b, WorldPoint center, double radius, out double tHit)

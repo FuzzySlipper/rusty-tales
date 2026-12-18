@@ -371,6 +371,9 @@ internal static partial class SessionProjection
             (bool holdingWindup, double actionCharge) = TacticsDomain.LeaderHoldState(runner);
             WorldCameraSpec worldCam = WorldCameraDomain.ResolveFor(runner);
 
+            string? activeHotbarSlot = TacticsDomain.ActiveLeader(state) is Character activeLeaderForSlot
+                ? HotbarDomain.ResolveActiveSlot(runner.Rules, state, activeLeaderForSlot, out _)
+                : null;
             projection["camera"] = new JsonObject
             {
                 ["fov"] = cameraFov,
@@ -381,6 +384,7 @@ internal static partial class SessionProjection
                 ["actionCharge"] = actionCharge,
                 ["mouseSensitivity"] = ContinuousAreaConfig.ResolveMouseSensitivity(state.Campaign),
                 ["invertY"] = ContinuousAreaConfig.ResolveInvertY(state.Campaign),
+                ["activeSlot"] = activeHotbarSlot,
                 ["hotbarItems"] = ProjectFpsHotbarItems(runner, state, imageUrl),
                 ["preset"] = worldCam.Preset,
                 ["projection"] = worldCam.Projection,
@@ -2034,6 +2038,13 @@ internal static partial class SessionProjection
                 return null;
             }
 
+            if (HotbarDomain.ResolveActiveSlot(runner.Rules, state, leader, out ItemCopy? activeSlotItem) is not null
+                && activeSlotItem is not null
+                && MatchFor([activeSlotItem]) is string activeSlotAction)
+            {
+                return activeSlotAction;
+            }
+
             IEnumerable<ItemCopy> weapons = leader.Equipment.Copies.Where(copy =>
                 copy.Item.Json.TryGetProperty("kind", out JsonElement k)
                 && string.Equals(k.GetString(), "weapon", StringComparison.Ordinal));
@@ -2059,14 +2070,54 @@ internal static partial class SessionProjection
             return result;
         }
 
-        IReadOnlyList<string>? configured = ContinuousAreaConfig.Read(state.Area).HotbarItems;
+        ContinuousAreaConfig cfg = ContinuousAreaConfig.Read(state.Area);
+        RuleSet rules = runner.Rules;
+        Character? leader = TacticsDomain.ActiveLeader(state);
+
+        if (cfg.HotbarSlots is { Count: > 0 } configuredSlots)
+        {
+            string? activeSlot = leader is not null
+                ? HotbarDomain.ResolveActiveSlot(rules, state, leader, out _)
+                : null;
+            for (int i = 0; i < configuredSlots.Count; i++)
+            {
+                string slotId = configuredSlots[i];
+                ItemCopy? slotted = leader is not null ? HotbarDomain.EquippedInSlot(rules, leader, slotId) : null;
+                Definition? def = slotted?.Item;
+                bool isActive = slotted is not null
+                    && activeSlot is not null
+                    && string.Equals(activeSlot, slotId, StringComparison.OrdinalIgnoreCase);
+                JsonObject? icon = null;
+                if (def is not null
+                    && ((def.Json.TryGetProperty("icon", out JsonElement iEl) && iEl.ValueKind == JsonValueKind.String && rules.Find(DefinitionTypes.Asset, iEl.GetString()!, out _, def.Module) is Definition iAsset)
+                        || (def.Json.TryGetProperty("picture", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String && rules.Find(DefinitionTypes.Asset, pEl.GetString()!, out _, def.Module) is Definition iAsset2 && (iAsset = iAsset2) is not null)))
+                {
+                    icon = Picture(rules, iAsset, imageUrl);
+                }
+
+                result.Add((JsonNode)new JsonObject
+                {
+                    ["slot"] = i + 1,
+                    ["slotId"] = slotId,
+                    ["token"] = slotId,
+                    ["id"] = def?.QualifiedId ?? slotId,
+                    ["name"] = slotted?.DisplayName ?? def?.Name ?? slotId,
+                    ["owned"] = slotted is not null,
+                    ["equipped"] = isActive,
+                    ["active"] = isActive,
+                    ["charges"] = slotted?.Charges,
+                    ["icon"] = icon,
+                });
+            }
+
+            return result;
+        }
+
+        IReadOnlyList<string>? configured = cfg.HotbarItems;
         if (configured is null || configured.Count == 0)
         {
             return result;
         }
-
-        RuleSet rules = runner.Rules;
-        Character? leader = TacticsDomain.ActiveLeader(state);
         for (int i = 0; i < configured.Count; i++)
         {
             string token = configured[i];
@@ -2113,11 +2164,20 @@ internal static partial class SessionProjection
             return null;
         }
 
-        ItemCopy? equipped = leader.Equipment.Copies.FirstOrDefault(copy =>
-                rules.ViewmodelSourceOf(copy.Item) is not null
-                && copy.Item.Json.TryGetProperty("kind", out JsonElement k)
-                && string.Equals(k.GetString(), "weapon", StringComparison.Ordinal))
-            ?? leader.Equipment.Copies.FirstOrDefault(copy => rules.ViewmodelSourceOf(copy.Item) is not null);
+        ItemCopy? equipped;
+        string? activeSlotId = HotbarDomain.ResolveActiveSlot(rules, state, leader, out ItemCopy? activeSlotItem);
+        if (activeSlotId is not null && activeSlotItem is not null)
+        {
+            equipped = rules.ViewmodelSourceOf(activeSlotItem.Item) is not null ? activeSlotItem : null;
+        }
+        else
+        {
+            equipped = leader.Equipment.Copies.FirstOrDefault(copy =>
+                    rules.ViewmodelSourceOf(copy.Item) is not null
+                    && copy.Item.Json.TryGetProperty("kind", out JsonElement k)
+                    && string.Equals(k.GetString(), "weapon", StringComparison.Ordinal))
+                ?? leader.Equipment.Copies.FirstOrDefault(copy => rules.ViewmodelSourceOf(copy.Item) is not null);
+        }
         if (equipped is null
             || rules.ViewmodelSourceOf(equipped.Item) is not Definition vmSource
             || !vmSource.Json.TryGetProperty("viewmodel", out JsonElement vm))

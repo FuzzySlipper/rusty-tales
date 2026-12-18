@@ -222,6 +222,7 @@ public sealed class TacticalFigures : IDisposable
 
             drawn.Figure.Retire(_retired);
             _bodies.Remove(id);
+            _pending.RemoveAll(p => p.Body == drawn);
             CancelBodyLunges(id);
         }
 
@@ -373,7 +374,9 @@ public sealed class TacticalFigures : IDisposable
                         _pendingCameraKick = hitKick;
                     }
 
-                    if (_bodies.TryGetValue(hit.Struck, out Drawn? struckDrawn) && !struckDrawn.Dead)
+                    if (bodies.ContainsKey(hit.Struck)
+                        && _bodies.TryGetValue(hit.Struck, out Drawn? struckDrawn)
+                        && !struckDrawn.Dead)
                     {
                         string? painClip = struckDrawn.Figure.HasAnimation("pain") ? "pain"
                             : struckDrawn.Figure.HasAnimation("hit") ? "hit"
@@ -412,6 +415,12 @@ public sealed class TacticalFigures : IDisposable
                     }
 
                     PlayHit(scene, hit, new Vector3(hit.X + 0.5f, groundAt(hit.X + 0.5f, hit.Y + 0.5f), hit.Y + 0.5f), hit.Struck == partyBody ? eye + (look * 0.45f) : null);
+                    break;
+                case ProjectileStoppedFact stopped when stopped.Area == areaId && stopped.Reason == "wall":
+                    PlayWorldHit(scene, stopped.Source, stopped.HitX, stopped.HitY, stopped.HitZ, stopped.X, stopped.Y, groundAt);
+                    break;
+                case ActionMissedFact missed when missed.Area == areaId && missed.Reason == "wall":
+                    PlayWorldHit(scene, missed.Action, missed.ImpactX, missed.ImpactY, missed.ImpactZ, null, null, groundAt);
                     break;
             }
         }
@@ -556,7 +565,10 @@ public sealed class TacticalFigures : IDisposable
 
         foreach (Pending pending in _pending)
         {
-            if (pending.Elapsed >= pending.Seconds || pending.Body.Figure.Objects.Count == 0)
+            if (pending.Elapsed >= pending.Seconds
+                || pending.Body.Dead
+                || !_bodies.ContainsValue(pending.Body)
+                || pending.Body.Figure.Objects.Count == 0)
             {
                 continue;
             }
@@ -569,18 +581,29 @@ public sealed class TacticalFigures : IDisposable
                 float reach = pending.Seconds * (pending.HitRecoil > 0f ? 0.28f : 0.35f);
                 segments.Add(TweenSegment.Move(Vector3.Zero, lunge, reach, TweenEasingKind.QuadOut));
                 segments.Add(TweenSegment.Move(lunge, Vector3.Zero, pending.Seconds - reach, TweenEasingKind.QuadInOut).At(reach));
+
+                TweenSegment[]? scaleSegments = null;
                 if (pending.HitRecoil > 0f)
                 {
                     float squash = Math.Clamp(pending.HitRecoil, 0f, 1f) * 0.16f;
                     Vector3 squashed = new(1f + squash, 1f - squash, 1f);
-                    segments.Add(TweenSegment.Scale(Vector3.One, squashed, reach, TweenEasingKind.QuadOut));
-                    segments.Add(TweenSegment.Scale(squashed, Vector3.One, pending.Seconds - reach, TweenEasingKind.QuadOut).At(reach));
+                    scaleSegments =
+                    [
+                        TweenSegment.Scale(Vector3.One, squashed, reach, TweenEasingKind.QuadOut),
+                        TweenSegment.Scale(squashed, Vector3.One, pending.Seconds - reach, TweenEasingKind.QuadOut).At(reach),
+                    ];
                 }
 
                 foreach (ulong objectId in figure.Objects)
                 {
                     TweenReadout started = _engine.Tween.Start(new TweenStartRequest(objectId, segments.ToArray(), ReadOnlyMemory<TweenMarker>.Empty, 1, false, false, TweenClock.World, TweenStart.Layer, pending.Elapsed));
                     _started.Add(started);
+                    if (scaleSegments is not null)
+                    {
+                        TweenReadout squashStarted = _engine.Tween.Start(new TweenStartRequest(objectId, scaleSegments, ReadOnlyMemory<TweenMarker>.Empty, 1, false, false, TweenClock.World, TweenStart.Layer, pending.Elapsed));
+                        _started.Add(squashStarted);
+                    }
+
                     if (pending.Owner is (string, string) owner)
                     {
                         if (!_lunges.TryGetValue(owner, out List<TweenHandle>? handles))
@@ -973,6 +996,44 @@ public sealed class TacticalFigures : IDisposable
         {
             Vector3 at = party
                 ?? (_bodies.TryGetValue(hit.Struck, out Drawn? drawn) ? drawn.Figure.Anchor(beat.TryGetProperty("socket", out JsonElement socket) ? socket.GetString() : null) : cell + new Vector3(0f, 0.6f, 0f));
+            float decal = beat.TryGetProperty("decal_duration", out JsonElement decalEl) ? (float)decalEl.GetDouble() : 6f;
+            _fx.Play(rules, ctx.Set, fx, at, PhaseFxSeconds, decal);
+        }
+
+        if (rules.TryReference(cue, "$.hit.sound") is Definition sound)
+        {
+            _playSound(ctx.Set, sound);
+        }
+    }
+
+    private void PlayWorldHit(AreaScene scene, string? source, double? hitX, double? hitY, double? hitZ, int? cellX, int? cellY, Func<float, float, float> groundAt)
+    {
+        if (string.IsNullOrWhiteSpace(source))
+        {
+            return;
+        }
+
+        if (hitX is null && cellX is null)
+        {
+            return;
+        }
+
+        GameAreaContext ctx = scene.Game();
+        RuleSet rules = ctx.Rules;
+        if (rules.Find(TacticsActionTypes.TimedAction, source, out _) is not Definition action
+            || !rules.TimedActionFxCues.TryGetValue(action, out Definition? cue)
+            || !cue.Json.TryGetProperty("hit", out JsonElement beat))
+        {
+            return;
+        }
+
+        float wx = hitX is double hx ? (float)hx : (cellX ?? 0) + 0.5f;
+        float wz = hitY is double hy ? (float)hy : (cellY ?? 0) + 0.5f;
+        float wy = hitZ is double hz ? (float)hz : groundAt(wx, wz) + 0.5f;
+        Vector3 at = new(wx, wy, wz);
+
+        if (rules.TryReference(cue, "$.hit.fx") is Definition fx)
+        {
             float decal = beat.TryGetProperty("decal_duration", out JsonElement decalEl) ? (float)decalEl.GetDouble() : 6f;
             _fx.Play(rules, ctx.Set, fx, at, PhaseFxSeconds, decal);
         }

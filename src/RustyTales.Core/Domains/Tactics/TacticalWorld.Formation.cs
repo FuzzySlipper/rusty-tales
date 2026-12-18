@@ -34,7 +34,9 @@ internal sealed partial class TacticalWorld
 
             if (state.Action is RunningAction busy && !MayCutShort(actor, busy, ActionNamed(busy.Action), change))
             {
-                return $"{actor.Name} is busy: {ActionNamed(busy.Action).Name} {busy.PhaseName} until {busy.PhaseEndMs} ms.";
+                return busy.PhaseEndMs == long.MaxValue
+                    ? $"{actor.Name} is holding {ActionNamed(busy.Action).Name} {busy.PhaseName} (use 'release' to execute)."
+                    : $"{actor.Name} is busy: {ActionNamed(busy.Action).Name} {busy.PhaseName} until {busy.PhaseEndMs} ms.";
             }
         }
 

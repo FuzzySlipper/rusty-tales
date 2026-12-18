@@ -278,6 +278,12 @@ public static partial class GenSteps
         JsonElement? loopDoorFields = hasLoopDoorFields
             ? givenLoopDoorFields
             : (hasLoopDoors || hasLoopEdge ? null : doorFields);
+        int minCorridorLength = run.Json.TryGetProperty("min_corridor_length", out JsonElement minCorrEl)
+            ? Math.Max(0, minCorrEl.GetInt32())
+            : 0;
+        bool noDoubleDoors = run.Json.TryGetProperty("no_double_doors", out JsonElement noDblEl)
+            && noDblEl.ValueKind == JsonValueKind.True;
+        int effectiveMinCorridor = noDoubleDoors ? Math.Max(3, minCorridorLength) : minCorridorLength;
         int dig = Math.Max(1, (int)decimal.Floor(run.Number("dig", 4)));
 
         Dictionary<int, List<(int X, int Y)>> regions = [];
@@ -361,9 +367,26 @@ public static partial class GenSteps
             }
         }
 
+        static bool CellTouchesDoor(GenCanvas c, int cx, int cy)
+        {
+            (int Dx, int Dy)[] adj = [(0, -1), (1, 0), (0, 1), (-1, 0)];
+            foreach ((int dx, int dy) in adj)
+            {
+                int nx = cx + dx;
+                int ny = cy + dy;
+                if (c.InBounds(nx, ny) && c.EdgeBetween(cx, cy, nx, ny) is GenEdge.Door or GenEdge.Secret)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         foreach ((int a, int b, bool isLoop) in dug)
         {
             List<(int X, int Y)> path = Dig(canvas, centres[a], centres[b], dig);
+            int lastDoorIndex = -10000;
             for (int i = 0; i < path.Count; i++)
             {
                 (int x, int y) = path[i];
@@ -380,13 +403,16 @@ public static partial class GenSteps
                 (int px, int py) = path[i - 1];
                 if (canvas.RegionAt(px, py) != canvas.RegionAt(x, y) && canvas.EdgeBetween(px, py, x, y) is null)
                 {
+                    bool blockedBySpacing = (effectiveMinCorridor > 0 && (i - lastDoorIndex) < effectiveMinCorridor)
+                        || (noDoubleDoors && (CellTouchesDoor(canvas, px, py) || CellTouchesDoor(canvas, x, y)));
                     if (isLoop)
                     {
-                        bool markLoopDoor = loopEdgeKind != "open" && run.Random.Draw($"door.{px}.{py}.{x}.{y}", (uint)Fixed.One) < loopDoors;
+                        bool markLoopDoor = !blockedBySpacing && loopEdgeKind != "open" && run.Random.Draw($"door.{px}.{py}.{x}.{y}", (uint)Fixed.One) < loopDoors;
                         if (markLoopDoor)
                         {
                             GenEdge edge = loopEdgeKind == "secret" ? GenEdge.Secret : GenEdge.Door;
                             canvas.MarkEdge(px, py, x, y, edge, edge == GenEdge.Door ? loopDoorFields : null);
+                            lastDoorIndex = i;
                         }
                         else
                         {
@@ -395,10 +421,187 @@ public static partial class GenSteps
                     }
                     else
                     {
-                        bool door = run.Random.Draw($"door.{px}.{py}.{x}.{y}", (uint)Fixed.One) < doors;
+                        bool door = !blockedBySpacing && run.Random.Draw($"door.{px}.{py}.{x}.{y}", (uint)Fixed.One) < doors;
                         canvas.MarkEdge(px, py, x, y, door ? GenEdge.Door : GenEdge.Open, door ? doorFields : null);
+                        if (door)
+                        {
+                            lastDoorIndex = i;
+                        }
                     }
                 }
+            }
+        }
+    }
+
+    internal static void MarkPath(GenLayer run)
+    {
+        GenCanvas canvas = run.Canvas;
+        string fromKind = run.Json.GetProperty("from").GetString()!;
+        string toKind = run.Json.GetProperty("to").GetString()!;
+        string channel = run.Json.TryGetProperty("channel", out JsonElement chEl) && chEl.ValueKind == JsonValueKind.String
+            ? chEl.GetString()!
+            : "main_path";
+        string? feature = run.Json.TryGetProperty("feature", out JsonElement featEl) && featEl.ValueKind == JsonValueKind.String
+            ? featEl.GetString()
+            : null;
+        long markValue = Fixed.From(run.Number("value", 1));
+        int radius = run.Json.TryGetProperty("radius", out JsonElement radEl) ? Math.Max(0, radEl.GetInt32()) : 0;
+        bool throughDoors = !run.Json.TryGetProperty("through_doors", out JsonElement tdEl) || tdEl.GetBoolean();
+        bool avoidLocked = run.Json.TryGetProperty("avoid_locked_doors", out JsonElement alEl) && alEl.GetBoolean();
+
+        List<(int X, int Y)> starts = canvas.Features
+            .Where(f => f.Kind == fromKind && canvas.Passable(f.X, f.Y))
+            .Select(f => (f.X, f.Y))
+            .Distinct()
+            .ToList();
+        HashSet<(int X, int Y)> goals = canvas.Features
+            .Where(f => f.Kind == toKind && canvas.Passable(f.X, f.Y))
+            .Select(f => (f.X, f.Y))
+            .ToHashSet();
+        if (starts.Count == 0 || goals.Count == 0)
+        {
+            return;
+        }
+
+        static bool IsLockedDoor(JsonElement? fields)
+        {
+            if (fields is not JsonElement f || f.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            if (f.TryGetProperty("locked", out JsonElement lEl) && lEl.ValueKind == JsonValueKind.False)
+            {
+                return false;
+            }
+
+            return (f.TryGetProperty("locked", out JsonElement lTrue) && lTrue.ValueKind == JsonValueKind.True)
+                || f.TryGetProperty("key", out _)
+                || f.TryGetProperty("open_when", out _);
+        }
+
+        bool CanStep((int X, int Y) a, (int X, int Y) b)
+        {
+            if (!canvas.InBounds(b.X, b.Y) || !canvas.Passable(b.X, b.Y))
+            {
+                return false;
+            }
+
+            GenEdge? edge = canvas.EdgeBetween(a.X, a.Y, b.X, b.Y);
+            if (edge == GenEdge.Wall)
+            {
+                return false;
+            }
+
+            if (edge is null && canvas.RegionWalls && canvas.RegionAt(a.X, a.Y) != canvas.RegionAt(b.X, b.Y))
+            {
+                return false;
+            }
+
+            if (edge is GenEdge marked && GenCanvas.IsOneWay(marked))
+            {
+                return GenCanvas.AllowsDirection(marked, a, b) && throughDoors;
+            }
+
+            if (edge == GenEdge.Secret)
+            {
+                return throughDoors;
+            }
+
+            if (edge == GenEdge.Door)
+            {
+                if (!throughDoors)
+                {
+                    return false;
+                }
+
+                if (avoidLocked && IsLockedDoor(canvas.EdgeFieldsBetween(a.X, a.Y, b.X, b.Y)))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        Queue<(int X, int Y)> queue = new();
+        Dictionary<(int X, int Y), (int X, int Y)?> parent = [];
+        foreach ((int X, int Y) s in starts)
+        {
+            parent[s] = null;
+            queue.Enqueue(s);
+        }
+
+        (int X, int Y)? reached = null;
+        (int Dx, int Dy)[] dirs = [(0, -1), (1, 0), (0, 1), (-1, 0)];
+        while (queue.Count > 0)
+        {
+            (int X, int Y) cur = queue.Dequeue();
+            if (goals.Contains(cur))
+            {
+                reached = cur;
+                break;
+            }
+
+            foreach ((int dx, int dy) in dirs)
+            {
+                (int X, int Y) next = (cur.X + dx, cur.Y + dy);
+                if (!parent.ContainsKey(next) && CanStep(cur, next))
+                {
+                    parent[next] = cur;
+                    queue.Enqueue(next);
+                }
+            }
+        }
+
+        if (reached is not (int gx, int gy))
+        {
+            return;
+        }
+
+        HashSet<(int X, int Y)> markedCells = [];
+        (int X, int Y)? cursor = (gx, gy);
+        while (cursor is (int cx, int cy))
+        {
+            markedCells.Add((cx, cy));
+            cursor = parent[(cx, cy)];
+        }
+
+        if (radius > 0)
+        {
+            List<(int X, int Y)> basePath = markedCells.ToList();
+            foreach ((int px, int py) in basePath)
+            {
+                for (int dy = -radius; dy <= radius; dy++)
+                {
+                    for (int dx = -radius; dx <= radius; dx++)
+                    {
+                        if (Math.Abs(dx) + Math.Abs(dy) > radius)
+                        {
+                            continue;
+                        }
+
+                        int nx = px + dx;
+                        int ny = py + dy;
+                        if (canvas.InBounds(nx, ny) && canvas.Passable(nx, ny))
+                        {
+                            markedCells.Add((nx, ny));
+                        }
+                    }
+                }
+            }
+        }
+
+        foreach ((int mx, int my) in markedCells.OrderBy(c => c.Y).ThenBy(c => c.X))
+        {
+            if (!string.IsNullOrWhiteSpace(channel))
+            {
+                canvas.SetChannel(channel, mx, my, markValue);
+            }
+
+            if (!string.IsNullOrWhiteSpace(feature) && !canvas.Features.Any(f => f.X == mx && f.Y == my && f.Kind == feature))
+            {
+                canvas.AddFeature(feature!, mx, my);
             }
         }
     }

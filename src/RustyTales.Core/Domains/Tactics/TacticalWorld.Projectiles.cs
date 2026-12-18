@@ -51,7 +51,7 @@ internal sealed partial class TacticalWorld
         _context.Emit(new ProjectileMotionFact(Area.QualifiedId, shot.Id, shot.Body, shot.Actor, shot.Source, from.X, from.Y, toX, toY, cellMs, shot.StartMs, shot.EndMs - shot.StartMs));
         if (path.Count == 0)
         {
-            _context.Emit(new ProjectileStoppedFact(Area.QualifiedId, shot.Id, from.X, from.Y, walled ? "wall" : "range", NowMs));
+            _context.Emit(new ProjectileStoppedFact(Area.QualifiedId, shot.Id, from.X, from.Y, walled ? "wall" : "range", NowMs, shot.Source));
             return;
         }
 
@@ -117,7 +117,7 @@ internal sealed partial class TacticalWorld
         if (shot.Next == shot.Path.Count)
         {
             _state.Projectiles.Remove(shot);
-            _context.Emit(new ProjectileStoppedFact(Area.QualifiedId, shot.Id, x, y, shot.Walled ? "wall" : "range", NowMs));
+            _context.Emit(new ProjectileStoppedFact(Area.QualifiedId, shot.Id, x, y, shot.Walled ? "wall" : "range", NowMs, shot.Source));
         }
     }
 }

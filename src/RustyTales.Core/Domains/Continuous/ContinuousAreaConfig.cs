@@ -97,7 +97,8 @@ public sealed record ContinuousAreaConfig(
     IReadOnlyList<string>? HotbarItems = null,
     double? GroundAcceleration = null,
     double? GroundBraking = null,
-    double? GroundFriction = null)
+    double? GroundFriction = null,
+    IReadOnlyList<string>? HotbarSlots = null)
 {
     public double BodyCenterHeight => BodyHeight * 0.5;
 
@@ -379,6 +380,19 @@ public sealed record ContinuousAreaConfig(
             }
         }
 
+        List<string>? hotbarSlots = null;
+        if (cont.TryGetProperty("hotbar_slots", out JsonElement hbsEl) && hbsEl.ValueKind == JsonValueKind.Array)
+        {
+            hotbarSlots = [];
+            foreach (JsonElement entry in hbsEl.EnumerateArray())
+            {
+                if (entry.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(entry.GetString()))
+                {
+                    hotbarSlots.Add(entry.GetString()!);
+                }
+            }
+        }
+
         double? groundAccel = cont.TryGetProperty("ground_acceleration", out JsonElement gaEl) && gaEl.ValueKind == JsonValueKind.Number && gaEl.GetDouble() > 0
             ? gaEl.GetDouble()
             : null;
@@ -395,7 +409,7 @@ public sealed record ContinuousAreaConfig(
             maxSlope, stepHeight, jumpSpeed, gravity, airControl, indoor,
             flight, fall, surfaces, geometry, reticle,
             controls, fov, sprintScale, sprintSpeed, primaryAction, hotbar,
-            groundAccel, groundBraking, groundFriction);
+            groundAccel, groundBraking, groundFriction, hotbarSlots);
     }
 
     /// <summary>Resolves a continuous arrival <see cref="WorldPose"/> from an area's named entry.</summary>

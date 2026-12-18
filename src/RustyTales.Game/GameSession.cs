@@ -3039,7 +3039,7 @@ internal sealed class GameSession(ModuleLibrary library)
                 LastRefusal = refused.Reason;
             }
 
-            if (fact is BodyMotionFact or BodyCancelledFact or ActionPhaseFact or ActionInterruptedFact or ActionDoneFact or BodyHitFact or ScriptFxCueFact)
+            if (fact is BodyMotionFact or BodyCancelledFact or ActionPhaseFact or ActionInterruptedFact or ActionDoneFact or BodyHitFact or ProjectileStoppedFact or ActionMissedFact or ScriptFxCueFact)
             {
                 _sceneFacts.Add(fact);
             }
@@ -3140,6 +3140,7 @@ internal sealed class GameSession(ModuleLibrary library)
             if (fact is MediaFact or ScriptSoundCueFact or ScriptFxCueFact
                 || (quiet && fact is MovedFact or TurnedFact)
                 || (!VerboseJournal && fact is ContinuousMovedFact
+                    or BehaviorStateFact
                     or ClockPeriodicFact
                     or VariableFact
                     or RustyTales.Sdk.Scripts.ScriptStateFact

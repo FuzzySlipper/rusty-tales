@@ -311,9 +311,17 @@ internal sealed partial class TacticalWorld
             return null;
         }
 
+        ItemCopy? activeItem = null;
+        bool hasActiveSlot = HotbarDomain.ResolveActiveSlot(_context.Rules, _context.Campaign, member, out activeItem) is not null && activeItem is not null;
+
         if (source.Json.TryGetProperty("uses", out System.Text.Json.JsonElement usesEl) && usesEl.ValueKind == System.Text.Json.JsonValueKind.String)
         {
             string tag = usesEl.GetString()!;
+            if (hasActiveSlot && _context.Rules.HasTag(activeItem!.Item, tag))
+            {
+                return activeItem;
+            }
+
             for (int i = 0; i < member.Equipment.Count; i++)
             {
                 if (_context.Rules.HasTag(member.Equipment[i], tag))
@@ -321,6 +329,11 @@ internal sealed partial class TacticalWorld
                     return member.Equipment.CopyAt(i);
                 }
             }
+        }
+
+        if (hasActiveSlot)
+        {
+            return activeItem;
         }
 
         for (int i = 0; i < member.Equipment.Count; i++)

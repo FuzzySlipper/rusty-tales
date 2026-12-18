@@ -37,6 +37,9 @@ public sealed class HotbarState
     /// <summary>Per-member assigned Quick Spell qualified IDs, keyed by 1-based member index.</summary>
     public Dictionary<int, string> QuickSpells { get; } = [];
 
+    /// <summary>Per-member active equipment slot ID (for <c>area.continuous.hotbar_slots</c> multi-slot switching), keyed by 1-based member index.</summary>
+    public Dictionary<int, string> ActiveSlots { get; } = [];
+
     /// <summary>Optional runtime override for active hotbar slot count (1..12), persisted in saves.</summary>
     public int? SlotCountOverride { get; set; }
 
@@ -68,7 +71,7 @@ public sealed class HotbarState
         return slots;
     }
 
-    public bool HasAnyBindings() => Shared.Count > 0 || Members.Values.Any(m => m.Count > 0) || QuickSpells.Count > 0;
+    public bool HasAnyBindings() => Shared.Count > 0 || Members.Values.Any(m => m.Count > 0) || QuickSpells.Count > 0 || ActiveSlots.Count > 0;
 }
 
 /// <summary>
@@ -133,6 +136,7 @@ public sealed class HotbarDomain : ITalesDomain
     {
         domain.StateSection(Section);
         domain.Command(new HotbarCommand());
+        domain.Command(new ActSlotCommand());
         domain.Command(new QuickSpellCommand());
         domain.Command(new UiDropCommand());
         domain.HookPoint(UiHooks.UiDrop);
@@ -604,6 +608,84 @@ public sealed class HotbarDomain : ITalesDomain
         }
     }
 
+    /// <summary>Finds the first equipped <see cref="ItemCopy"/> occupying the given equipment slot ID on <paramref name="character"/>.</summary>
+    public static ItemCopy? EquippedInSlot(RuleSet rules, Character character, string slotId)
+    {
+        if (string.IsNullOrWhiteSpace(slotId) || rules.Slots.Count == 0 || character.Equipment.Copies.Count == 0)
+        {
+            return null;
+        }
+
+        SlotPlacement?[] placements = EquipmentSlots.Place(rules, character.Equipment);
+        for (int i = 0; i < placements.Length && i < character.Equipment.Copies.Count; i++)
+        {
+            if (placements[i] is SlotPlacement placement
+                && (string.Equals(placement.Slot.Id, slotId, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(placement.Slot.QualifiedId, slotId, StringComparison.OrdinalIgnoreCase)))
+            {
+                return character.Equipment.Copies[i];
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Resolves the active equipment slot ID (and its currently equipped item) for <paramref name="leader"/>
+    /// when the current area declares <c>continuous.hotbar_slots</c> or an explicit active slot is persisted.
+    /// Returns null if the area does not use multi-slot selection and no persisted active slot is occupied.
+    /// </summary>
+    public static string? ResolveActiveSlot(RuleSet rules, CampaignState state, Character leader, out ItemCopy? activeItem)
+    {
+        activeItem = null;
+        IReadOnlyList<string>? configuredSlots = ContinuousAreaConfig.IsContinuous(state.Area)
+            ? ContinuousAreaConfig.Read(state.Area).HotbarSlots
+            : null;
+        HotbarState? hotbar = Find(state.Domains);
+
+        int memberIndex = -1;
+        for (int i = 0; i < state.Party.Count; i++)
+        {
+            if (ReferenceEquals(state.Party[i], leader))
+            {
+                memberIndex = i;
+                break;
+            }
+        }
+
+        int memberNum = memberIndex >= 0 ? memberIndex + 1 : Tactics.TacticsDomain.ActiveLeaderIndex(state) + 1;
+        if (hotbar is not null
+            && hotbar.ActiveSlots.TryGetValue(memberNum, out string? selectedSlot)
+            && !string.IsNullOrWhiteSpace(selectedSlot))
+        {
+            if (configuredSlots is null || configuredSlots.Count == 0
+                || configuredSlots.Any(s => string.Equals(s, selectedSlot, StringComparison.OrdinalIgnoreCase)))
+            {
+                ItemCopy? item = EquippedInSlot(rules, leader, selectedSlot);
+                if (item is not null)
+                {
+                    activeItem = item;
+                    return selectedSlot;
+                }
+            }
+        }
+
+        if (configuredSlots is { Count: > 0 })
+        {
+            foreach (string slotId in configuredSlots)
+            {
+                ItemCopy? item = EquippedInSlot(rules, leader, slotId);
+                if (item is not null)
+                {
+                    activeItem = item;
+                    return slotId;
+                }
+            }
+        }
+
+        return null;
+    }
+
     private static void ExecuteLegacyContinuousHotbar(CampaignRunner runner, int slot, List<PlayFact> facts)
     {
         int leaderIndex = Tactics.TacticsDomain.ActiveLeaderIndex(runner.State);
@@ -613,6 +695,28 @@ public sealed class HotbarDomain : ITalesDomain
         if (ContinuousAreaConfig.IsContinuous(runner.State.Area))
         {
             ContinuousAreaConfig cfg = runner.Continuous.ConfigOf(runner.State.Area);
+            if (cfg.HotbarSlots is { Count: > 0 } configuredSlots)
+            {
+                if (slot > configuredSlots.Count)
+                {
+                    facts.Add(new RefusedFact($"nothing is bound to hotbar slot {slot}."));
+                    return;
+                }
+
+                string slotId = configuredSlots[slot - 1];
+                ItemCopy? slotted = EquippedInSlot(runner.Rules, leader, slotId);
+                if (slotted is null)
+                {
+                    facts.Add(new RefusedFact($"{leader.Name} has nothing equipped in slot '{slotId}'."));
+                    return;
+                }
+
+                HotbarState hotbar = StateOf(runner.State.Domains);
+                hotbar.ActiveSlots[leaderIndex + 1] = slotId;
+                facts.Add(new TextFact($"{leader.Name} readies {slotted.DisplayName} ({slotId})."));
+                return;
+            }
+
             if (cfg.HotbarItems is { Count: > 0 } configured && slot <= configured.Count)
             {
                 targetItemId = configured[slot - 1];
@@ -839,6 +943,80 @@ public sealed class HotbarDomain : ITalesDomain
                     campaign.FactSink.Add(new RefusedFact($"Unknown hotbar action '{sub}'. Use: bind, use, clear, swap, select, or list."));
                     return;
             }
+        }
+    }
+
+    private sealed class ActSlotCommand : Command<IReadOnlyList<string>>
+    {
+        public override string Verb => "act_slot";
+
+        public override bool CostsTime(IReadOnlyList<string> words) => true;
+
+        public override IReadOnlyList<string> Syntax => ["act_slot <slot_id> [args...]"];
+
+        public override string Description => "Triggers the matching timed_action (or item use effect) for whichever item the active party leader currently has equipped in <slot_id>, without switching active_slot or unequipping.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out IReadOnlyList<string> payload)
+        {
+            payload = words;
+            return words.Count >= 2 && words[0].Equals(Verb, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public override void Run(DomainContext context, IReadOnlyList<string> words)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignRunner runner = campaign.Runner;
+            if (runner.State.Party.Count == 0)
+            {
+                campaign.FactSink.Add(new RefusedFact("There is no active party member."));
+                return;
+            }
+
+            int leaderIndex = Tactics.TacticsDomain.ActiveLeaderIndex(runner.State);
+            Character leader = runner.State.Party[leaderIndex];
+            string slotId = words[1];
+            ItemCopy? equipped = EquippedInSlot(runner.Rules, leader, slotId);
+            if (equipped is null)
+            {
+                campaign.FactSink.Add(new RefusedFact($"{leader.Name} has nothing equipped in slot '{slotId}'."));
+                return;
+            }
+
+            if (Tactics.TacticsDomain.Find(runner.State.Domains) is not null)
+            {
+                Definition? areaTactics = runner.Rules.OfType(Tactics.TacticsTypes.Tactics)
+                    .FirstOrDefault(t => runner.Rules.Reference(t, "$.area") == runner.State.Area);
+                if (areaTactics is not null)
+                {
+                    Tactics.TacticsArea setup = Tactics.TacticsArea.Read(runner.Rules, areaTactics, runner.State.Area);
+                    if (setup.Placements.FirstOrDefault(p => p.Party) is Tactics.BodyPlacement partyPlacement)
+                    {
+                        IReadOnlyList<Tactics.TimedAction> actions = Tactics.TimedAction.Of(runner.Rules, partyPlacement.Body);
+                        Tactics.TimedAction? matched = actions.FirstOrDefault(a =>
+                            a.Uses is string tag && runner.Rules.HasTag(equipped.Item, tag));
+                        if (matched is not null)
+                        {
+                            string tail = words.Count > 2 ? " " + string.Join(' ', words.Skip(2)) : "";
+                            runner.ExecuteNestedCommand($"act {matched.Definition.Id}{tail}", context.Dice, campaign.FactSink);
+                            return;
+                        }
+                    }
+                }
+            }
+
+            if (equipped.Item.Json.TryGetProperty("use", out _))
+            {
+                runner.ItemUse.Use(leaderIndex + 1, equipped.Item.QualifiedId, null, context.Dice, campaign.FactSink, allowEquipped: true);
+                return;
+            }
+
+            if (equipped.Item.Json.TryGetProperty("combat_use", out _))
+            {
+                runner.ExecuteNestedCommand($"use {leaderIndex + 1} {equipped.Item.QualifiedId}", context.Dice, campaign.FactSink);
+                return;
+            }
+
+            campaign.FactSink.Add(new RefusedFact($"{equipped.DisplayName} in slot '{slotId}' has no matching timed_action or use effect."));
         }
     }
 
@@ -1494,6 +1672,20 @@ public sealed class HotbarSection : StateSection<HotbarState>
 
             writer.WriteEndObject();
         }
+
+        if (state.ActiveSlots.Count > 0)
+        {
+            writer.WriteStartObject("active_slots");
+            foreach ((int member, string slotId) in state.ActiveSlots.OrderBy(e => e.Key))
+            {
+                if (!string.IsNullOrWhiteSpace(slotId))
+                {
+                    writer.WriteString(member.ToString(CultureInfo.InvariantCulture), slotId);
+                }
+            }
+
+            writer.WriteEndObject();
+        }
     }
 
     private static void WriteSlot(Utf8JsonWriter writer, string key, HotbarSlot entry)
@@ -1559,6 +1751,20 @@ public sealed class HotbarSection : StateSection<HotbarState>
                     && !string.IsNullOrWhiteSpace(prop.Value.GetString()))
                 {
                     state.QuickSpells[member] = prop.Value.GetString()!;
+                }
+            }
+        }
+
+        if (json.TryGetProperty("active_slots", out JsonElement asEl) && asEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty prop in asEl.EnumerateObject())
+            {
+                if (int.TryParse(prop.Name, NumberStyles.Integer, CultureInfo.InvariantCulture, out int member)
+                    && member >= 1
+                    && prop.Value.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(prop.Value.GetString()))
+                {
+                    state.ActiveSlots[member] = prop.Value.GetString()!;
                 }
             }
         }

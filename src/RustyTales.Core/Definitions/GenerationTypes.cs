@@ -121,6 +121,8 @@ public static class GenerationTypes
             new("loop_doors", LayerNumber, false, "Optional chance (0 to 1) that a loop corridor's threshold is marked with loop_edge instead of an opening (defaults to doors)."),
             new("loop_edge", new EnumKind(["open", "door", "secret"]), false, "Optional edge kind placed at loop corridor thresholds when loop_doors hits: \"door\" (default), \"open\", or \"secret\" (SS/S)."),
             new("loop_door_fields", DefinitionTypes.EmittedDoor, false, "Optional area door fields for loop door edges when loop_edge is \"door\" (overrides door_fields for loops; setting loop_doors or loop_edge without loop_door_fields leaves loop doors unlocked)."),
+            new("min_corridor_length", new IntegerKind(), false, "Optional minimum corridor length (in cells) between two doors along a dug connection; shorter spans place at most one door and leave the other threshold open (default 0)."),
+            new("no_double_doors", new BooleanKind(), false, "If true, prevents back-to-back double-door vestibules by enforcing at least max(3, min_corridor_length) cells between doors along a corridor and never placing two doors touching the same cell (default false)."),
             new("dig", LayerNumber, false, "Cost of digging through a solid cell, against 1 for walking a passable one (default 4); higher reuses passages more."),
         ],
         """{ "id": "halls", "step": "connect", "terrain": "floor", "loops": 0.2, "doors": 1 }""");
@@ -251,8 +253,23 @@ public static class GenerationTypes
         ],
         """{ "id": "grid", "step": "room_grid", "cols": "2", "rows": "2", "room_width": 5, "room_height": 4, "terrain": "floor", "locked_doors": "1", "locked_door_fields": { "locked": true, "open_when": "has_group('crystal', 3)" } }""");
 
+    public static DefinitionType MarkPath { get; } = new(
+        "mark_path",
+        "Finds the shortest walkable path between a \"from\" feature and a \"to\" feature and marks every cell along it in a numeric canvas channel (default \"main_path\" = 1) and/or with a feature tag, so later place/scatter steps can filter with cell.value.main_path == 0.",
+        [
+            new("from", new TextKind(), true, $"Origin feature kind ({DefinitionIds.FormatDescription}), such as \"entry\"."),
+            new("to", new TextKind(), true, $"Destination feature kind ({DefinitionIds.FormatDescription}), such as \"exit\"."),
+            new("channel", new TextKind(), false, "Numeric canvas channel written on path cells (default \"main_path\"). Queryable as cell.value.<channel>."),
+            new("feature", new TextKind(), false, "Optional feature kind also added on each marked path cell."),
+            new("value", LayerNumber, false, "Numeric value written into channel on marked path cells (default 1)."),
+            new("radius", new IntegerKind(), false, "Optional Manhattan dilation radius in passable cells around the path to also mark (default 0)."),
+            new("through_doors", new BooleanKind(), false, "Whether pathfinding may cross door/secret edges (default true)."),
+            new("avoid_locked_doors", new BooleanKind(), false, "Whether pathfinding avoids locked door edges (default false)."),
+        ],
+        """{ "id": "critical_path", "step": "mark_path", "from": "entry", "to": "exit", "channel": "main_path" }""");
+
     /// <summary>The built-in steps' shapes, in the order the generation domain registers them.</summary>
-    public static IReadOnlyList<DefinitionType> BuiltInSteps { get; } = [Fill, Noise, Cellular, Regions, Rooms, Connect, Shortcut, Stamp, Scatter, Place, Wfc, Populate, RoomGrid];
+    public static IReadOnlyList<DefinitionType> BuiltInSteps { get; } = [Fill, Noise, Cellular, Regions, Rooms, Connect, Shortcut, Stamp, Scatter, Place, Wfc, Populate, RoomGrid, MarkPath];
 
     public static DefinitionType ValueNoise { get; } = new(
         "value",

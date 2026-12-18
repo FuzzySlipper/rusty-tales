@@ -544,7 +544,7 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
         Vector3 position,
         float maxDistance)
     {
-        return new AudioSourceDescriptor(clip, bus, volume, pitch, false, 1f, MathF.Max(1f, maxDistance), AudioRolloff.Linear, 0f, AudioEmitterKind.World3d, position, 0, Vector3.Zero, AudioAcoustics.Dry);
+        return new AudioSourceDescriptor(clip, bus, volume, pitch, false, 1f, MathF.Max(1.5f, maxDistance), AudioRolloff.Linear, 0f, AudioEmitterKind.World3d, position, 0, Vector3.Zero, AudioAcoustics.Dry);
     }
 
     /// <summary>A 3D world-positioned looping emitter with distance attenuation and acoustics.</summary>

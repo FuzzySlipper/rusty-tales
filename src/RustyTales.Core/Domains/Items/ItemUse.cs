@@ -19,7 +19,7 @@ public sealed class ItemUse(CampaignRunner runner)
 
     private RuleSet Rules => runner.Rules;
 
-    internal void Use(int member, string itemId, int? targetMember, DiceRoller dice, List<PlayFact> facts)
+    internal void Use(int member, string itemId, int? targetMember, DiceRoller dice, List<PlayFact> facts, bool allowEquipped = false)
     {
         if (!runner.Equipment.TryPartyMember(member, "use", out Character character, facts))
         {
@@ -28,12 +28,18 @@ public sealed class ItemUse(CampaignRunner runner)
 
         Pack pack = runner.Packs.PackOf(State, character);
         Definition item;
-        int inventoryIndex;
+        int inventoryIndex = -1;
+        int equipmentIndex = -1;
         if (Rules.Find(DefinitionTypes.Item, itemId, out string? problem) is Definition foundItem)
         {
             item = foundItem;
             inventoryIndex = pack.IndexOf(item);
-            if (inventoryIndex < 0)
+            if (inventoryIndex < 0 && allowEquipped)
+            {
+                equipmentIndex = character.Equipment.IndexOf(item);
+            }
+
+            if (inventoryIndex < 0 && equipmentIndex < 0)
             {
                 facts.Add(new RefusedFact($"{item.Name} is not in {runner.Equipment.PackLabel(character)}. Use use <member> <item-id> [target] with a usable carried item. Carried: {Equipment.ItemChoices(pack)}"));
                 return;
@@ -155,10 +161,22 @@ public sealed class ItemUse(CampaignRunner runner)
             });
         }
 
-        ItemCopy copy = pack.CopyAt(inventoryIndex)!;
+        bool fromEquipment = equipmentIndex >= 0;
+        ItemCopy copy = fromEquipment ? character.Equipment.CopyAt(equipmentIndex) : pack.CopyAt(inventoryIndex)!;
         bool trackedUses = copy.Charges is not null || ItemProperties.DecayChance(item) is not null;
         (ItemCopy? remaining, Definition? decayedTo) = ItemProperties.ConsumeOneUse(Rules, copy, dice);
-        if (remaining is null)
+        if (fromEquipment)
+        {
+            if (remaining is null)
+            {
+                character.Equipment.RemoveAt(equipmentIndex);
+            }
+            else
+            {
+                character.Equipment.SetCopy(equipmentIndex, remaining);
+            }
+        }
+        else if (remaining is null)
         {
             pack.RemoveAt(inventoryIndex);
         }
@@ -182,12 +200,32 @@ public sealed class ItemUse(CampaignRunner runner)
         {
             // The used copy, while it is still in its cell as this item; a consumed or decayed copy has no state left to set,
             // but the use's expressions still read it as it was used.
-            Pack usedPack = pack;
-            int usedCell = inventoryIndex;
-            HeldItem used = new(
-                () => remaining is not null && remaining.Item == item && usedPack.CopyAt(usedCell) is ItemCopy current && current.Item == item ? current : null,
-                changed => usedPack.Put(usedCell, changed),
-                copy);
+            HeldItem used;
+            if (fromEquipment)
+            {
+                ItemList worn = character.Equipment;
+                int wornIndex = equipmentIndex;
+                used = new HeldItem(
+                    () => remaining is not null && remaining.Item == item && wornIndex < worn.Count && worn.CopyAt(wornIndex).Item == item ? worn.CopyAt(wornIndex) : null,
+                    changed =>
+                    {
+                        if (wornIndex < worn.Count)
+                        {
+                            worn.SetCopy(wornIndex, changed);
+                        }
+                    },
+                    copy);
+            }
+            else
+            {
+                Pack usedPack = pack;
+                int usedCell = inventoryIndex;
+                used = new HeldItem(
+                    () => remaining is not null && remaining.Item == item && usedPack.CopyAt(usedCell) is ItemCopy current && current.Item == item ? current : null,
+                    changed => usedPack.Put(usedCell, changed),
+                    copy);
+            }
+
             foreach ((Character recipient, int recipientMember) in recipients)
             {
                 runner.Operations.Apply(item, "$.use.operations", operations, recipient, recipientMember, dice, facts, durationDays, character, member, durationSteps, item: used);

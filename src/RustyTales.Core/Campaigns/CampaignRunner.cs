@@ -594,6 +594,37 @@ public sealed partial class CampaignRunner
             firstTime));
     }
 
+    /// <summary>Raises <see cref="RpgHooks.VoxelSupportLost"/> when runtime wall removal removes support behind a wall-mounted entity.</summary>
+    internal void RaiseVoxelSupportLost(
+        string id,
+        string kind,
+        Definition area,
+        double x,
+        double y,
+        double z,
+        int wallX,
+        int wallY,
+        string face,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        if (!Rules.Domains.EventPoints.Contains(RpgHooks.VoxelSupportLost))
+        {
+            return;
+        }
+
+        Context(dice, facts).Raise(RpgHooks.VoxelSupportLost, new VoxelSupportLostRaised(
+            id,
+            kind,
+            area.QualifiedId,
+            x,
+            y,
+            z,
+            wallX,
+            wallY,
+            face));
+    }
+
     /// <summary>Runs a registered deterministic command invoked from a bounded script (<c>op({ op: "command", line })</c>), guarded against recursive script loops.</summary>
     internal void ExecuteNestedCommand(string line, DiceRoller dice, List<PlayFact> facts)
     {

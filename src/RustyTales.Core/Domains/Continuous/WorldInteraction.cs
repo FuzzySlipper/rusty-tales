@@ -1177,6 +1177,20 @@ public static class WorldInteraction
                 string name = item.GetProperty("name").GetString()!;
                 string kind = item.TryGetProperty("kind", out JsonElement kEl) ? kEl.GetString()! : "fixture";
                 SpatialVec3 pos = ReadPos(item.GetProperty("pos"));
+                double aimZ = pos.Z;
+                if (item.TryGetProperty("sprite", out _) || item.TryGetProperty("height", out _))
+                {
+                    double baseHeight = item.TryGetProperty("height", out JsonElement hEl)
+                        ? hEl.GetDouble()
+                        : item.TryGetProperty("sprite", out _)
+                            && runner.Rules.TryReference(area, $"{path}.sprite") is Definition spriteAsset
+                            && spriteAsset.Json.TryGetProperty("height", out JsonElement ahEl)
+                            ? ahEl.GetDouble()
+                            : 0.75;
+                    double scale = item.TryGetProperty("scale", out JsonElement scEl) ? scEl.GetDouble() : 1.0;
+                    aimZ = pos.Z + (Math.Max(0.05, baseHeight * scale) * 0.5);
+                }
+
                 double radius = item.TryGetProperty("radius", out JsonElement radEl) ? radEl.GetDouble() : 0.5;
                 double reach = item.TryGetProperty("reach", out JsonElement rEl) ? rEl.GetDouble() : reticle.Reach;
                 bool sight = !item.TryGetProperty("sight", out JsonElement sEl) || sEl.GetBoolean();
@@ -1198,7 +1212,7 @@ public static class WorldInteraction
                 string? desc = item.TryGetProperty("description", out JsonElement descEl) ? descEl.GetString() : null;
 
                 result.Add(new Candidate(
-                    id, name, kind, pos.X, pos.Y, pos.Z, radius, reach, sight,
+                    id, name, kind, pos.X, pos.Y, aimZ, radius, reach, sight,
                     label, desc, doorId, switchId, locked, trapped, opened, once,
                     currentIdx, item, IsCorpse: false, IsAutoDoor: false));
             }

@@ -360,6 +360,131 @@ public static class GenEmitter
         return (double)floor / resolution;
     }
 
+    private static double WallInset(JsonObject? area)
+    {
+        if (area?["voxels"] is not JsonObject voxelsObj)
+        {
+            return 0.0;
+        }
+
+        int resolution = Math.Max(1, voxelsObj["resolution"]?.GetValue<int>() ?? 8);
+        int thickness = Math.Max(0, voxelsObj["wall_thickness"]?.GetValue<int>() ?? 1);
+        return (double)thickness / resolution;
+    }
+
+    private sealed record ResolvedWallMount(
+        double X,
+        double Y,
+        double Z,
+        int WallX,
+        int WallY,
+        string Face,
+        string Facing,
+        double Yaw);
+
+    private static ResolvedWallMount? TryResolveWallMount(GenCanvas canvas, JsonObject? area, int x, int y, JsonElement template, double defaultHeight)
+    {
+        if (!template.TryGetProperty("mount", out JsonElement mountEl)
+            || !string.Equals(mountEl.GetString(), "wall", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        double mountHeight = template.TryGetProperty("mount_height", out JsonElement mhEl) ? mhEl.GetDouble() : defaultHeight;
+        double mountOffset = template.TryGetProperty("mount_offset", out JsonElement moEl) ? moEl.GetDouble() : 0.06;
+        string requestedFace = template.TryGetProperty("wall_face", out JsonElement wfEl) && wfEl.ValueKind == JsonValueKind.String
+            ? wfEl.GetString()!.ToLowerInvariant()
+            : "auto";
+
+        (string Face, int Dx, int Dy, string OutFacing, double OutYaw)[] dirs =
+        [
+            ("north", 0, -1, "south", 180.0),
+            ("east", 1, 0, "west", 270.0),
+            ("south", 0, 1, "north", 0.0),
+            ("west", -1, 0, "east", 90.0),
+        ];
+
+        (string Face, int Dx, int Dy, string OutFacing, double OutYaw)? chosen = null;
+        if (requestedFace != "auto")
+        {
+            foreach (var dir in dirs)
+            {
+                if (dir.Face == requestedFace)
+                {
+                    chosen = dir;
+                    break;
+                }
+            }
+        }
+        else
+        {
+            // First prefer an adjacent solid cell (or map boundary) with a wall edge.
+            foreach (var dir in dirs)
+            {
+                int nx = x + dir.Dx;
+                int ny = y + dir.Dy;
+                if (Edge(canvas, (x, y), (nx, ny)) == Side.Wall
+                    && (!canvas.InBounds(nx, ny) || canvas.TerrainAt(nx, ny).Solid))
+                {
+                    chosen = dir;
+                    break;
+                }
+            }
+
+            // Otherwise pick any adjacent wall edge (such as a partition wall between regions).
+            if (chosen is null)
+            {
+                foreach (var dir in dirs)
+                {
+                    int nx = x + dir.Dx;
+                    int ny = y + dir.Dy;
+                    if (Edge(canvas, (x, y), (nx, ny)) == Side.Wall)
+                    {
+                        chosen = dir;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (chosen is null)
+        {
+            return null;
+        }
+
+        (string face, int dx, int dy, string outFacing, double outYaw) = chosen.Value;
+        double inset = WallInset(area) + mountOffset;
+        double px = face switch
+        {
+            "east" => x + 1.0 - inset,
+            "west" => x + inset,
+            _ => x + 0.5,
+        };
+        double py = face switch
+        {
+            "north" => y + inset,
+            "south" => y + 1.0 - inset,
+            _ => y + 0.5,
+        };
+        double pz = CellFloorZ(area, x, y) + mountHeight;
+        return new ResolvedWallMount(
+            Math.Round(px, 4),
+            Math.Round(py, 4),
+            Math.Round(pz, 4),
+            x + dx,
+            y + dy,
+            face,
+            outFacing,
+            outYaw);
+    }
+
+    private static JsonObject WallMountJson(int atX, int atY, ResolvedWallMount mount) => new()
+    {
+        ["at"] = new JsonArray(atX, atY),
+        ["wall_cell"] = new JsonArray(mount.WallX, mount.WallY),
+        ["face"] = mount.Face,
+    };
+
     private static void ApplyEmittedInteractables(JsonElement emit, GenCanvas canvas, JsonObject area)
     {
         if (!emit.TryGetProperty("interactables", out JsonElement byFeature) || byFeature.ValueKind != JsonValueKind.Object)
@@ -401,13 +526,13 @@ public static class GenEmitter
                 : NextUniqueId(baseId, usedIds, ref ordinal);
             counts[feature.Kind] = Math.Max(counts[feature.Kind], ordinal - 1);
 
-            double height = template.TryGetProperty("height", out JsonElement hEl) ? hEl.GetDouble() : 0.5;
             double floorZ = CellFloorZ(area, feature.X, feature.Y);
+            ResolvedWallMount? wallMount = TryResolveWallMount(canvas, area, feature.X, feature.Y, template, defaultHeight: 0.65);
 
             JsonObject entry = new() { ["id"] = itemId };
             foreach (JsonProperty prop in template.EnumerateObject())
             {
-                if (prop.Name is "id" or "pos" or "height")
+                if (prop.Name is "id" or "pos" or "z_offset" or "sprite_height" or "mount" or "mount_height" or "mount_offset" or "wall_face")
                 {
                     continue;
                 }
@@ -415,7 +540,26 @@ public static class GenEmitter
                 entry[prop.Name] = JsonNode.Parse(prop.Value.GetRawText());
             }
 
-            entry["pos"] = new JsonArray(feature.X + 0.5, feature.Y + 0.5, Math.Round(floorZ + height, 4));
+            if (!entry.ContainsKey("height") && template.TryGetProperty("sprite_height", out JsonElement shEl))
+            {
+                entry["height"] = JsonNode.Parse(shEl.GetRawText());
+            }
+
+            if (wallMount is not null)
+            {
+                entry["pos"] = new JsonArray(wallMount.X, wallMount.Y, wallMount.Z);
+                entry["wall_mount"] = WallMountJson(feature.X, feature.Y, wallMount);
+            }
+            else
+            {
+                double zOffset = template.TryGetProperty("z_offset", out JsonElement zEl)
+                    ? zEl.GetDouble()
+                    : (template.TryGetProperty("mount", out JsonElement mEl) && string.Equals(mEl.GetString(), "wall", StringComparison.Ordinal)
+                        ? (template.TryGetProperty("mount_height", out JsonElement mhEl) ? mhEl.GetDouble() : 0.65)
+                        : 0.0);
+                entry["pos"] = new JsonArray(feature.X + 0.5, feature.Y + 0.5, Math.Round(floorZ + zOffset, 4));
+            }
+
             list.Add((JsonNode?)entry);
         }
 
@@ -469,11 +613,12 @@ public static class GenEmitter
 
             double height = template.TryGetProperty("height", out JsonElement hEl) ? hEl.GetDouble() : 0.75;
             double floorZ = CellFloorZ(area, feature.X, feature.Y);
+            ResolvedWallMount? wallMount = TryResolveWallMount(canvas, area, feature.X, feature.Y, template, defaultHeight: height);
 
             JsonObject entry = new() { ["id"] = lightId };
             foreach (JsonProperty prop in template.EnumerateObject())
             {
-                if (prop.Name is "id" or "pos" or "height")
+                if (prop.Name is "id" or "pos" or "height" or "mount" or "mount_height" or "mount_offset" or "wall_face")
                 {
                     continue;
                 }
@@ -481,7 +626,16 @@ public static class GenEmitter
                 entry[prop.Name] = JsonNode.Parse(prop.Value.GetRawText());
             }
 
-            entry["pos"] = new JsonArray(feature.X + 0.5, feature.Y + 0.5, Math.Round(floorZ + height, 4));
+            if (wallMount is not null)
+            {
+                entry["pos"] = new JsonArray(wallMount.X, wallMount.Y, wallMount.Z);
+                entry["wall_mount"] = WallMountJson(feature.X, feature.Y, wallMount);
+            }
+            else
+            {
+                entry["pos"] = new JsonArray(feature.X + 0.5, feature.Y + 0.5, Math.Round(floorZ + height, 4));
+            }
+
             list.Add((JsonNode?)entry);
         }
 
@@ -787,7 +941,7 @@ public static class GenEmitter
                 JsonObject entry = new() { ["id"] = bodyId };
                 foreach (JsonProperty prop in template.EnumerateObject())
                 {
-                    if (prop.Name is "id" or "patrol")
+                    if (prop.Name is "id" or "patrol" or "mount" or "mount_height" or "mount_offset" or "wall_face")
                     {
                         continue;
                     }
@@ -818,29 +972,43 @@ public static class GenEmitter
                     }
                 }
 
+                ResolvedWallMount? wallMount = TryResolveWallMount(canvas, heightArea, feature.X, feature.Y, template, defaultHeight: 0.65);
+
                 entry["at"] = new JsonArray(feature.X, feature.Y);
                 if (!entry.ContainsKey("facing"))
                 {
-                    entry["facing"] = FirstOpenFacing(canvas, view, feature.X, feature.Y);
+                    entry["facing"] = wallMount?.Facing ?? FirstOpenFacing(canvas, view, feature.X, feature.Y);
+                }
+
+                if (wallMount is not null)
+                {
+                    entry["wall_mount"] = WallMountJson(feature.X, feature.Y, wallMount);
                 }
 
                 if (isContinuous)
                 {
                     if (!entry.ContainsKey("pos"))
                     {
-                        double floorZ = CellFloorZ(heightArea, feature.X, feature.Y);
-                        entry["pos"] = new JsonArray(feature.X + 0.5, feature.Y + 0.5, Math.Round(floorZ, 4));
+                        if (wallMount is not null)
+                        {
+                            entry["pos"] = new JsonArray(wallMount.X, wallMount.Y, wallMount.Z);
+                        }
+                        else
+                        {
+                            double floorZ = CellFloorZ(heightArea, feature.X, feature.Y);
+                            entry["pos"] = new JsonArray(feature.X + 0.5, feature.Y + 0.5, Math.Round(floorZ, 4));
+                        }
                     }
 
                     if (!entry.ContainsKey("yaw"))
                     {
-                        double yaw = entry["facing"]?.GetValue<string>() switch
+                        double yaw = wallMount?.Yaw ?? (entry["facing"]?.GetValue<string>() switch
                         {
                             "east" => 90.0,
                             "south" => 180.0,
                             "west" => 270.0,
                             _ => 0.0,
-                        };
+                        });
                         entry["yaw"] = yaw;
                     }
                 }

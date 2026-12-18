@@ -764,7 +764,7 @@ public sealed class Puzzles(CampaignRunner runner)
 
         if (releaseHandledCells)
         {
-            ApplyTriggerCellChanges(area, onRelease);
+            ApplyTriggerCellChanges(area, onRelease, dice, facts);
         }
         else
         {
@@ -781,13 +781,13 @@ public sealed class Puzzles(CampaignRunner runner)
             {
                 foreach (JsonElement cell in closedCells.EnumerateArray())
                 {
-                    OpenCellOverride(area, cell[0].GetInt32(), cell[1].GetInt32());
+                    OpenCellOverride(area, cell[0].GetInt32(), cell[1].GetInt32(), dice, facts);
                 }
             }
 
             if (trigger.TryGetProperty("set_walls", out JsonElement pushedWalls))
             {
-                ReverseEdgeRewrites(area, pushedWalls);
+                ReverseEdgeRewrites(area, pushedWalls, dice, facts);
             }
         }
 
@@ -818,11 +818,12 @@ public sealed class Puzzles(CampaignRunner runner)
         }
     }
 
-    internal void OpenCellOverride(Definition area, int cx, int cy)
+    internal void OpenCellOverride(Definition area, int cx, int cy, DiceRoller? dice = null, List<PlayFact>? facts = null)
     {
         string cellKey = State.CellKey(area, cx, cy);
         State.ClosedCells.Remove(cellKey);
         State.OpenedCells.Add(cellKey);
+        NotifyVoxelSupportLost(area, openedEdge: null, openedCell: (cx, cy), dice, facts);
     }
 
     internal void CloseCellOverride(Definition area, int cx, int cy)
@@ -837,7 +838,7 @@ public sealed class Puzzles(CampaignRunner runner)
         }
     }
 
-    internal void SetEdgeOverride(Definition area, AreaEdge edge, Edge target)
+    internal void SetEdgeOverride(Definition area, AreaEdge edge, Edge target, DiceRoller? dice = null, List<PlayFact>? facts = null)
     {
         string key = State.EdgeKey(area, edge);
         State.EdgeOverrides[key] = target;
@@ -846,9 +847,133 @@ public sealed class Puzzles(CampaignRunner runner)
         State.FoundIllusions.Remove(key);
         State.Features.LockedDoors.Remove(key);
         State.Features.UnlockedDoors.Remove(key);
+        if (target is Edge.Open or Edge.Door)
+        {
+            NotifyVoxelSupportLost(area, openedEdge: edge, openedCell: null, dice, facts);
+        }
     }
 
-    internal int ApplyEdgeRewrites(Definition area, JsonElement entries, Definition owner, string basePath)
+    private void NotifyVoxelSupportLost(Definition area, AreaEdge? openedEdge, (int X, int Y)? openedCell, DiceRoller? dice, List<PlayFact>? facts)
+    {
+        if (dice is null || facts is null || !Rules.Domains.EventPoints.Contains(RpgHooks.VoxelSupportLost))
+        {
+            return;
+        }
+
+        (int Dx, int Dy) edgeDelta = openedEdge is AreaEdge e ? Facings.Step(e.Facing) : (0, 0);
+        string? edgeFaceA = openedEdge is AreaEdge ea ? Facings.Name(ea.Facing) : null;
+        string? edgeFaceB = openedEdge is AreaEdge eb ? Facings.Name(Facings.Opposite(eb.Facing)) : null;
+
+        bool MatchesMount(JsonElement entry, out int wallX, out int wallY, out string face, out double px, out double py, out double pz)
+        {
+            wallX = 0;
+            wallY = 0;
+            face = "";
+            px = 0;
+            py = 0;
+            pz = 0;
+            if (!entry.TryGetProperty("wall_mount", out JsonElement wm) || wm.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            if (!wm.TryGetProperty("at", out JsonElement atEl) || atEl.ValueKind != JsonValueKind.Array || atEl.GetArrayLength() < 2
+                || !wm.TryGetProperty("wall_cell", out JsonElement wcEl) || wcEl.ValueKind != JsonValueKind.Array || wcEl.GetArrayLength() < 2
+                || !wm.TryGetProperty("face", out JsonElement faceEl) || faceEl.ValueKind != JsonValueKind.String)
+            {
+                return false;
+            }
+
+            int atX = atEl[0].GetInt32();
+            int atY = atEl[1].GetInt32();
+            wallX = wcEl[0].GetInt32();
+            wallY = wcEl[1].GetInt32();
+            face = faceEl.GetString()!;
+
+            bool hit = false;
+            if (openedCell is (int cx, int cy) && wallX == cx && wallY == cy)
+            {
+                hit = true;
+            }
+            else if (openedEdge is AreaEdge edge)
+            {
+                int nx = edge.X + edgeDelta.Dx;
+                int ny = edge.Y + edgeDelta.Dy;
+                if ((atX == edge.X && atY == edge.Y && string.Equals(face, edgeFaceA, StringComparison.OrdinalIgnoreCase))
+                    || (atX == nx && atY == ny && string.Equals(face, edgeFaceB, StringComparison.OrdinalIgnoreCase)))
+                {
+                    hit = true;
+                }
+            }
+
+            if (!hit)
+            {
+                return false;
+            }
+
+            if (entry.TryGetProperty("pos", out JsonElement posEl) && posEl.ValueKind == JsonValueKind.Array && posEl.GetArrayLength() >= 3)
+            {
+                px = posEl[0].GetDouble();
+                py = posEl[1].GetDouble();
+                pz = posEl[2].GetDouble();
+            }
+            else
+            {
+                px = atX + 0.5;
+                py = atY + 0.5;
+                pz = 0.0;
+            }
+
+            return true;
+        }
+
+        void ScanList(JsonElement list, string kind)
+        {
+            if (list.ValueKind != JsonValueKind.Array)
+            {
+                return;
+            }
+
+            foreach (JsonElement entry in list.EnumerateArray())
+            {
+                if (!entry.TryGetProperty("id", out JsonElement idEl) || idEl.ValueKind != JsonValueKind.String)
+                {
+                    continue;
+                }
+
+                if (MatchesMount(entry, out int wallX, out int wallY, out string face, out double px, out double py, out double pz))
+                {
+                    runner.RaiseVoxelSupportLost(idEl.GetString()!, kind, area, px, py, pz, wallX, wallY, face, dice, facts);
+                }
+            }
+        }
+
+        if (area.Json.TryGetProperty("interactables", out JsonElement interactables))
+        {
+            ScanList(interactables, "interactable");
+        }
+
+        if (area.Json.TryGetProperty("lights", out JsonElement areaLights))
+        {
+            ScanList(areaLights, "light");
+        }
+
+        if (area.Json.TryGetProperty("place_mesh", out JsonElement placeMesh)
+            && placeMesh.ValueKind == JsonValueKind.Object
+            && placeMesh.TryGetProperty("lights", out JsonElement pmLights))
+        {
+            ScanList(pmLights, "light");
+        }
+
+        Definition? areaTactics = Rules.OfType(Tactics.TacticsTypes.Tactics)
+            .FirstOrDefault(t => Rules.Reference(t, "$.area") == area);
+        if (areaTactics is not null && areaTactics.Json.TryGetProperty("bodies", out JsonElement bodies))
+        {
+            ScanList(bodies, "body");
+        }
+    }
+
+    internal int ApplyEdgeRewrites(Definition area, JsonElement entries, Definition owner, string basePath, DiceRoller? dice = null, List<PlayFact>? facts = null)
     {
         AreaMap map = runner.Grid.Map(area);
         int changed = 0;
@@ -880,14 +1005,14 @@ public sealed class Puzzles(CampaignRunner runner)
                 continue;
             }
 
-            SetEdgeOverride(area, edge, target);
+            SetEdgeOverride(area, edge, target, dice, facts);
             changed++;
         }
 
         return changed;
     }
 
-    private void ReverseEdgeRewrites(Definition area, JsonElement entries)
+    private void ReverseEdgeRewrites(Definition area, JsonElement entries, DiceRoller? dice = null, List<PlayFact>? facts = null)
     {
         AreaMap map = runner.Grid.Map(area);
         foreach (JsonElement entry in entries.EnumerateArray())
@@ -904,12 +1029,12 @@ public sealed class Puzzles(CampaignRunner runner)
                 Edge closedEdge = entry.TryGetProperty("closed_edge", out JsonElement closedEl) && EdgeNames.TryParse(closedEl.GetString(), out Edge parsedClosed)
                     ? parsedClosed
                     : Edge.Wall;
-                SetEdgeOverride(area, edge, current == Edge.Open ? closedEdge : Edge.Open);
+                SetEdgeOverride(area, edge, current == Edge.Open ? closedEdge : Edge.Open, dice, facts);
             }
             else if (entry.TryGetProperty("edge", out JsonElement edgeEl) && EdgeNames.TryParse(edgeEl.GetString(), out Edge pushed))
             {
                 Edge reversed = pushed == Edge.Open ? map.EdgeOf(edge.X, edge.Y, edge.Facing) : Edge.Open;
-                SetEdgeOverride(area, edge, reversed);
+                SetEdgeOverride(area, edge, reversed, dice, facts);
             }
         }
     }
@@ -1081,12 +1206,12 @@ public sealed class Puzzles(CampaignRunner runner)
         return (x, y);
     }
 
-    internal int ApplyTriggerCellChanges(Definition area, JsonElement container)
+    internal int ApplyTriggerCellChanges(Definition area, JsonElement container, DiceRoller? dice = null, List<PlayFact>? facts = null)
     {
         int cellsChanged = 0;
         if (container.TryGetProperty("set_walls", out JsonElement setWalls))
         {
-            ApplyEdgeRewrites(area, setWalls, area, "$.set_walls");
+            ApplyEdgeRewrites(area, setWalls, area, "$.set_walls", dice, facts);
         }
 
         if (container.TryGetProperty("set_tiles", out JsonElement setTiles))
@@ -1098,7 +1223,7 @@ public sealed class Puzzles(CampaignRunner runner)
         {
             foreach (JsonElement cell in openCells.EnumerateArray())
             {
-                OpenCellOverride(area, cell[0].GetInt32(), cell[1].GetInt32());
+                OpenCellOverride(area, cell[0].GetInt32(), cell[1].GetInt32(), dice, facts);
                 cellsChanged++;
             }
         }
@@ -1132,7 +1257,7 @@ public sealed class Puzzles(CampaignRunner runner)
                     }
                     else
                     {
-                        OpenCellOverride(area, cx, cy);
+                        OpenCellOverride(area, cx, cy, dice, facts);
                     }
 
                     cellsChanged++;

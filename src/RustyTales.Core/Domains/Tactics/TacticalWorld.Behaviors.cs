@@ -320,7 +320,30 @@ internal sealed partial class TacticalWorld
         string from = mind.State;
         (mind.State, mind.SinceMs) = (best.State, NowMs);
         string? targetName = mind.Target is string target && Body(target) is TacticalBody after ? PlacementOf(after).Name : null;
-        _context.Emit(new BehaviorStateFact(Area.QualifiedId, body.Id, PlacementOf(body).Name, behavior.Definition.QualifiedId, from, best.State, mind.Target, targetName, NowMs));
+        EmitBehaviorStateOnce(body.Id, PlacementOf(body).Name, behavior.Definition.QualifiedId, from, best.State, mind.Target, targetName);
+    }
+
+    private void EmitBehaviorStateOnce(string bodyId, string name, string behaviorId, string from, string to, string? target, string? targetName)
+    {
+        if (string.Equals(from, to, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        for (int i = _context.FactSink.Count - 1; i >= 0; i--)
+        {
+            if (_context.FactSink[i] is BehaviorStateFact prev
+                && prev.AtMs == NowMs
+                && string.Equals(prev.Area, Area.QualifiedId, StringComparison.Ordinal)
+                && string.Equals(prev.Body, bodyId, StringComparison.Ordinal)
+                && string.Equals(prev.From, from, StringComparison.Ordinal)
+                && string.Equals(prev.To, to, StringComparison.Ordinal))
+            {
+                return;
+            }
+        }
+
+        _context.Emit(new BehaviorStateFact(Area.QualifiedId, bodyId, name, behaviorId, from, to, target, targetName, NowMs));
     }
 
     /// <summary>What <paramref name="body"/> knows as it thinks: the values its guards and scores read as behavior.&lt;name&gt;.</summary>
@@ -437,7 +460,7 @@ internal sealed partial class TacticalWorld
         {
             string from = mind.State;
             (mind.State, mind.SinceMs) = (nextState, NowMs);
-            _context.Emit(new BehaviorStateFact(Area.QualifiedId, body.Id, PlacementOf(body).Name, behavior.Definition.QualifiedId, from, nextState, null, null, NowMs));
+            EmitBehaviorStateOnce(body.Id, PlacementOf(body).Name, behavior.Definition.QualifiedId, from, nextState, null, null);
         }
 
         return true;

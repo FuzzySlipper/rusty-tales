@@ -494,6 +494,34 @@ public static class RpgHooks
             ("first_time", ScriptArg.Of(raised.FirstTime)),
         ]);
 
+    /// <summary>Raised whenever runtime wall removal or cell opening removes the supporting wall behind a wall-mounted interactable, light, or tactical body.</summary>
+    public static EventPoint<VoxelSupportLostRaised> VoxelSupportLost { get; } = new(
+        "voxel.support_lost",
+        "Raised when set_walls or cell opening removes the solid wall backing a wall-mounted interactable, light, or tactical body (declared with mount: \"wall\" or wall_mount), letting a module script drop, extinguish, break, or relocate it.",
+        [
+            new("id", ExprType.Text, "ID of the wall-mounted interactable, light, or tactical body."),
+            new("kind", ExprType.Text, "Mounted entity kind: \"interactable\", \"light\", or \"body\"."),
+            new("area", ExprType.Text, "Qualified area ID (module:id) where the wall was removed.", "area"),
+            new("x", ExprType.Number, "World X position of the mounted entity."),
+            new("y", ExprType.Number, "World Y position of the mounted entity."),
+            new("z", ExprType.Number, "World Z elevation of the mounted entity."),
+            new("wall_x", ExprType.Number, "Grid X coordinate of the supporting wall cell."),
+            new("wall_y", ExprType.Number, "Grid Y coordinate of the supporting wall cell."),
+            new("face", ExprType.Text, "Wall face on the entity's cell that lost support: \"north\", \"east\", \"south\", or \"west\"."),
+        ],
+        raised =>
+        [
+            ("id", ScriptArg.Of(raised.Id)),
+            ("kind", ScriptArg.Of(raised.Kind)),
+            ("area", ScriptArg.Of(raised.Area)),
+            ("x", ScriptArg.Of((decimal)raised.X)),
+            ("y", ScriptArg.Of((decimal)raised.Y)),
+            ("z", ScriptArg.Of((decimal)raised.Z)),
+            ("wall_x", ScriptArg.Of(raised.WallX)),
+            ("wall_y", ScriptArg.Of(raised.WallY)),
+            ("face", ScriptArg.Of(raised.Face)),
+        ]);
+
     private static IReadOnlyList<ScriptField> RuleQuery(ScriptField own) =>
     [
         new("behavior", ExprType.Text, "The combat behavior (module:id).", "combat-behavior"),
@@ -689,3 +717,15 @@ public sealed record DialogueTopicAskedRaised(
     string Area,
     int Attitude,
     bool FirstTime);
+
+/// <summary>Raised when runtime wall destruction or cell opening removes the supporting wall behind a wall-mounted entity.</summary>
+public sealed record VoxelSupportLostRaised(
+    string Id,
+    string Kind,
+    string Area,
+    double X,
+    double Y,
+    double Z,
+    int WallX,
+    int WallY,
+    string Face);

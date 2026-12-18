@@ -612,6 +612,7 @@ public sealed class RealTimeClockTests
             {
                 GameSession session = new(new ModuleLibrary(_ => packs.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList()));
                 session.Recorder.LogDirectory = sessionsDir;
+                session.SetVerboseJournal(true);
                 session.Refresh();
                 string bundle = Assert.Single(session.Campaigns).Bundle;
                 using (JsonDocument open = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "42" })))
@@ -754,6 +755,7 @@ public sealed class RealTimeClockTests
             {
                 GameSession session = new(new ModuleLibrary(_ => packs.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList()));
                 session.Recorder.LogDirectory = Path.Combine(scratch.Root, "sessions");
+                session.SetVerboseJournal(true);
                 session.Refresh();
                 string bundle = Assert.Single(session.Campaigns).Bundle;
                 Input(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "42" }));
@@ -814,6 +816,7 @@ public sealed class RealTimeClockTests
             {
                 GameSession session = new(new ModuleLibrary(_ => packs.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList()));
                 session.Recorder.LogDirectory = Path.Combine(scratch.Root, "sessions");
+                session.SetVerboseJournal(true);
                 session.Refresh();
                 string bundle = Assert.Single(session.Campaigns).Bundle;
                 Input(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "42" }));

@@ -20,6 +20,14 @@ public sealed class VoxelDomain : ITalesDomain
     /// <summary>The area renderer kind.</summary>
     public const string Kind = "voxels";
 
+    /// <summary>Optional wall-attachment support metadata shared by wall-mounted interactables, lights, and tactical bodies.</summary>
+    public static ObjectKind WallMountFieldKind { get; } = new(
+    [
+        new("at", new ListKind(new IntegerKind(), 2), true, "Open cell [x, y] the wall-mounted entity sits inside."),
+        new("wall_cell", new ListKind(new IntegerKind(), 2), true, "Adjacent supporting wall cell [wx, wy] behind the mounted face."),
+        new("face", new EnumKind(["north", "east", "south", "west"]), true, "Wall side of cell `at` the entity is mounted against (\"north\", \"east\", \"south\", or \"west\")."),
+    ]);
+
     public static DefinitionType SurfaceSet { get; } = new(
         "surface_set",
         "Named surfaces a voxel area's faces or a terrain's grounds are textured with: each a picture repeated across the faces it covers, at a size in metres, with a tint, roughness and glow. "

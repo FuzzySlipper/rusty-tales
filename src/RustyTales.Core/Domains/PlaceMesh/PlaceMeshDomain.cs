@@ -213,6 +213,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
         new("mode", new EnumKind(LightModes), false, "Optional client-side animation mode: \"steady\" (default), \"flicker\" (torch/faulty lamp), \"pulse\" (slow sine breathing), or \"strobe\" (periodic blink)."),
         new("speed", new NumberKind(), false, "Optional animation speed multiplier (> 0; default 1.0)."),
         new("min_intensity", new NumberKind(), false, "Optional minimum intensity fraction during animation (0..1; default 0.35)."),
+        new("wall_mount", VoxelDomain.WallMountFieldKind, false, "Optional wall-support metadata ({ at, wall_cell, face }) recorded for wall-mounted lights so removing the backing wall raises voxel.support_lost."),
     ]);
 
     private static readonly ObjectKind TravelFieldKind = new(

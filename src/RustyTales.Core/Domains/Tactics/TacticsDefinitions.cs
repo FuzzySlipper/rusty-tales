@@ -127,6 +127,7 @@ public static class TacticsTypes
                 new("corpse_ttl_ms", new IntegerKind(), false, "Optional corpse lifetime override in ms when defeated."),
                 new("corpse", new BooleanKind(), false, "Optional override for whether this body lingers as a corpse after its death animation finishes (defaults to the body definition's corpse flag, else true)."),
                 new("actor", new TextKind(), false, "Optional named area actor ID represented by this tactical body; attacking or defeating it emits actor-aware world.fault facts."),
+                new("wall_mount", VoxelDomain.WallMountFieldKind, false, "Optional wall-support metadata ({ at, wall_cell, face }) recorded for wall-mounted bodies/fixtures so removing the backing wall raises voxel.support_lost."),
                 TacticsBehaviors.PlacementBehavior,
                 TacticsMembers.PlacementMembers,
                 TacticsMembers.PlacementOnDefeat,

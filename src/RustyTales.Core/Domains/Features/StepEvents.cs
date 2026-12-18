@@ -147,7 +147,7 @@ public sealed class StepEvents(CampaignRunner runner)
             runner.Doors.OpenByEvent(area, doorEl.GetString()!, facts);
         }
 
-        runner.Puzzles.ApplyTriggerCellChanges(area, trigger);
+        runner.Puzzles.ApplyTriggerCellChanges(area, trigger, dice, facts);
 
         if (trigger.TryGetProperty("set", out JsonElement setMap))
         {

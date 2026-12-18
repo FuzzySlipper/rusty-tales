@@ -67,41 +67,113 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
 
     public ProductUpdateResult Update(ProductUpdate update)
     {
-        _view.Advance(update.Facts.SimulationStep, update.Facts.AdmittedStepCount, update.Facts.FixedDeltaSeconds, update.Facts.HostElapsedSeconds);
-        _session.ScenePreparing = _view.PollResourcePreparation();
-        bool changed = false;
-        foreach (ProductInputEvent input in update.Input)
+        try
         {
-            changed |= GameCommands.Apply(_session, _engine, input, _view);
+            _view.Advance(update.Facts.SimulationStep, update.Facts.AdmittedStepCount, update.Facts.FixedDeltaSeconds, update.Facts.HostElapsedSeconds);
+            _session.ScenePreparing = _view.PollResourcePreparation();
+            bool changed = false;
+            foreach (ProductInputEvent input in update.Input)
+            {
+                changed |= GameCommands.Apply(_session, _engine, input, _view);
+            }
+
+            changed |= _session.Installer.Tick(_engine);
+            changed = _session.Update(_engine, update.Facts.AdmittedStepCount, update.Facts.FixedDeltaSeconds, changed);
+            HoldWorld(_session.HoldsWorld);
+            _session.Wake.Tick(_engine);
+            if (_session.Installer.LibraryChanged)
+            {
+                _session.Installer.LibraryChanged = false;
+                _session.Refresh();
+                changed = true;
+            }
+
+            changed |= _video.Update(_session);
+
+            if (changed)
+            {
+                Publish();
+            }
+
+            _view.Tick();
+            if (_view.NeedsOverlayRepublish())
+            {
+                PublishUiProjection();
+            }
+
+            _audio.Update(_session);
+        }
+        catch (Exception ex)
+        {
+            ReportProductException("Update", ex);
         }
 
-        changed |= _session.Installer.Tick(_engine);
-        changed = _session.Update(_engine, update.Facts.AdmittedStepCount, update.Facts.FixedDeltaSeconds, changed);
-        HoldWorld(_session.HoldsWorld);
-        _session.Wake.Tick(_engine);
-        if (_session.Installer.LibraryChanged)
+        return ProductUpdateResult.None;
+    }
+
+    private string? _lastErrorSignature;
+    private long _lastErrorTicks;
+
+    private void ReportProductException(string phase, Exception ex)
+    {
+        string signature = $"{phase}:{ex.GetType().FullName}:{ex.Message}";
+        long nowTicks = Environment.TickCount64;
+        bool repeated = string.Equals(signature, _lastErrorSignature, StringComparison.Ordinal)
+            && (nowTicks - _lastErrorTicks) < 2000;
+        _lastErrorSignature = signature;
+        _lastErrorTicks = nowTicks;
+
+        string summary = $"[PRODUCT ERROR] {ex.GetType().Name} in {phase}: {ex.Message}";
+        string[] stackLines = (ex.StackTrace ?? "")
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Take(6)
+            .ToArray();
+
+        if (!repeated)
         {
-            _session.Installer.LibraryChanged = false;
-            _session.Refresh();
-            changed = true;
+            Console.Error.WriteLine(summary);
+            if (!string.IsNullOrWhiteSpace(ex.StackTrace))
+            {
+                Console.Error.WriteLine(ex.StackTrace);
+            }
+
+            _session.Notes.Clear();
+            _session.Notes.Add(summary);
+            _session.Log.Add(summary);
+            foreach (string frame in stackLines)
+            {
+                _session.Log.Add($"  {frame}");
+            }
+
+            if (_session.Log.Count > GameSession.LogLines)
+            {
+                _session.Log.RemoveRange(0, _session.Log.Count - GameSession.LogLines);
+            }
+
+            if (_session.Recorder.LogDirectory is string logDir && !string.IsNullOrWhiteSpace(logDir))
+            {
+                try
+                {
+                    Directory.CreateDirectory(logDir);
+                    File.AppendAllText(
+                        Path.Combine(logDir, "product-error.log"),
+                        $"[{DateTime.UtcNow:O}] {summary}\n{ex}\n\n");
+                }
+                catch
+                {
+                    // Best-effort diagnostics write.
+                }
+            }
         }
 
-        changed |= _video.Update(_session);
-
-        if (changed)
-        {
-            Publish();
-        }
-
-        _view.Tick();
-        if (_view.NeedsOverlayRepublish())
+        try
         {
             PublishUiProjection();
         }
-
-        _audio.Update(_session);
-
-        return ProductUpdateResult.None;
+        catch
+        {
+            // Avoid secondary crash while reporting an error to the UI stream.
+        }
     }
 
     /// <summary>Holds or runs the Engine's gameplay time with the campaign clock. Nothing is selected until the first hold.</summary>
@@ -182,16 +254,23 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
 
     private void Publish()
     {
-        _view.Show(_session);
-        _session.ScenePreparing = _view.IsPreparingScene;
-        HoldWorld(_session.HoldsWorld);
-        PendingTurn turn = _session.Wake.Observe(_session);
-        if (_session.Table is PartyTable table && !_session.Hosting.Active)
+        try
         {
-            table.ViewSent(_session, turn.TurnId);
-        }
+            _view.Show(_session);
+            _session.ScenePreparing = _view.IsPreparingScene;
+            HoldWorld(_session.HoldsWorld);
+            PendingTurn turn = _session.Wake.Observe(_session);
+            if (_session.Table is PartyTable table && !_session.Hosting.Active)
+            {
+                table.ViewSent(_session, turn.TurnId);
+            }
 
-        PublishUiProjection();
+            PublishUiProjection();
+        }
+        catch (Exception ex)
+        {
+            ReportProductException("Publish", ex);
+        }
     }
 
     private void PublishUiProjection()

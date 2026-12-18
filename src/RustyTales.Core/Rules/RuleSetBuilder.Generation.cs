@@ -337,6 +337,11 @@ public sealed partial class RuleSetBuilder
                     Error(generator, "generator.layer", $"{at}.loop_door_fields", "loop_door_fields applies only when loop_edge is \"door\".");
                 }
 
+                if (layer.TryGetProperty("min_corridor_length", out JsonElement minCorrEl) && minCorrEl.GetInt32() < 0)
+                {
+                    Error(generator, "generator.layer", $"{at}.min_corridor_length", "min_corridor_length is 0 or more.");
+                }
+
                 break;
             case "shortcut":
                 Solidity(generator, $"{at}.terrain", layer, "terrain", terrains, false);
@@ -379,6 +384,29 @@ public sealed partial class RuleSetBuilder
                 break;
             case "room_grid":
                 CheckRoomGrid(generator, layer, at, terrains);
+                break;
+            case "mark_path":
+                CheckFeatureName(generator, $"{at}.from", layer.GetProperty("from").GetString()!);
+                CheckFeatureName(generator, $"{at}.to", layer.GetProperty("to").GetString()!);
+                if (layer.TryGetProperty("channel", out JsonElement mpChEl))
+                {
+                    string mpCh = mpChEl.GetString()!;
+                    if (!string.IsNullOrEmpty(mpCh) && !DefinitionIds.IsValid(mpCh))
+                    {
+                        Error(generator, "generator.layer", $"{at}.channel", $"'{mpCh}' is not a valid channel name. Use {DefinitionIds.FormatDescription}.");
+                    }
+                }
+
+                if (layer.TryGetProperty("feature", out JsonElement mpFeatEl))
+                {
+                    CheckFeatureName(generator, $"{at}.feature", mpFeatEl.GetString()!);
+                }
+
+                if (layer.TryGetProperty("radius", out JsonElement mpRadEl) && mpRadEl.GetInt32() < 0)
+                {
+                    Error(generator, "generator.layer", $"{at}.radius", "radius is 0 or more.");
+                }
+
                 break;
         }
     }

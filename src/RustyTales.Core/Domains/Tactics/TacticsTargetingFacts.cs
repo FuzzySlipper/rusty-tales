@@ -131,7 +131,21 @@ public sealed record ProjectileMotionFact(string Area, long Projectile, string? 
 
 /// <summary>A shot stopped at (<c>X</c>, <c>Y</c>) at <c>AtMs</c> without striking a body.</summary>
 /// <param name="Reason"><c>wall</c> or <c>range</c>.</param>
-public sealed record ProjectileStoppedFact(string Area, long Projectile, int X, int Y, string Reason, long AtMs) : PlayFact
+/// <param name="Source">Optional qualified ID of the timed_action or event that fired this projectile, used to trigger world-hit <c>fx_cue.hit</c> visuals/audio.</param>
+/// <param name="HitX">Optional exact continuous 3D impact X coordinate (east).</param>
+/// <param name="HitY">Optional exact continuous 3D impact Y coordinate (south).</param>
+/// <param name="HitZ">Optional exact continuous 3D impact Z elevation (up).</param>
+public sealed record ProjectileStoppedFact(
+    string Area,
+    long Projectile,
+    int X,
+    int Y,
+    string Reason,
+    long AtMs,
+    string? Source = null,
+    double? HitX = null,
+    double? HitY = null,
+    double? HitZ = null) : PlayFact
 {
     public override string Kind => "projectile_stopped";
 

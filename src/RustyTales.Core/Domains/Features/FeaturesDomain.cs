@@ -177,10 +177,10 @@ public sealed class FeaturesDomain : ITalesDomain
         int edgesChanged = 0;
         if (rewrite.Json.TryGetProperty("edges", out JsonElement edges))
         {
-            edgesChanged = campaign.Runner.Puzzles.ApplyEdgeRewrites(area, edges, rewrite, "$.edges");
+            edgesChanged = campaign.Runner.Puzzles.ApplyEdgeRewrites(area, edges, rewrite, "$.edges", context.Dice, campaign.FactSink);
         }
 
-        int cellsChanged = campaign.Runner.Puzzles.ApplyTriggerCellChanges(area, rewrite.Json);
+        int cellsChanged = campaign.Runner.Puzzles.ApplyTriggerCellChanges(area, rewrite.Json, context.Dice, campaign.FactSink);
 
         if (rewrite.Json.TryGetProperty("set", out JsonElement setMap))
         {

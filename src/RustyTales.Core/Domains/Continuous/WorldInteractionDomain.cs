@@ -97,6 +97,7 @@ public sealed class WorldInteractionDomain : ITalesDomain
         new("event", new ReferenceKind("event"), false, "Optional event run when activated or talked to."),
         new("scene", new ReferenceKind("event"), false, "Optional lowered scene run when activated or talked to."),
         new("automap_landmark", new BooleanKind(), false, "Whether this interactable appears as a landmark on the continuous automap once explored (default true for non-secrets)."),
+        new("wall_mount", VoxelDomain.WallMountFieldKind, false, "Optional wall-support metadata ({ at, wall_cell, face }) recorded for wall-mounted props/switches so removing the backing wall raises voxel.support_lost."),
     ]));
 
     public string Id => "world_interaction";
