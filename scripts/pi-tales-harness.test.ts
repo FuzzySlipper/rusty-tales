@@ -1741,3 +1741,43 @@ test("formatParserRoomContext surfaces campaignActions with act <id> syntax", ()
   assert.match(ctx, /CAMPAIGN_ACTIONS: act climb_to_lord_british\("Climb to Lord British"\) \| act leave_town\("Leave Town"\)/);
   assert.match(ctx, /SYNTAX:.*act <action_id>/);
 });
+
+test("buildPorterCombatCandidates omits end_turn when closing move is only option, but restores it if move is excluded", () => {
+  const fightObs = {
+    screen: "combat",
+    fight: {
+      round: 1,
+      activeActorId: "side-1-member-1",
+      members: [
+        { id: "side-1-member-1", name: "Stranger", side: 0, value: 20, max: 20, position: { x: 0, y: 5 } },
+        { id: "side-2-member-1", name: "Python", side: 1, value: 10, max: 10, position: { x: 7, y: 5 } },
+      ],
+      decision: {
+        actorId: "side-1-member-1",
+        actions: [
+          {
+            id: "move_step",
+            actionId: "move_step",
+            name: "Move",
+            isMove: true,
+            freeMoves: [{ destination: { x: 3, y: 5 } }, { destination: { x: 1, y: 5 } }],
+          },
+        ],
+      },
+    },
+  };
+
+  const cands = buildPorterCombatCandidates(fightObs);
+  assert.deepEqual(
+    cands.map((c) => c.id),
+    ["move_advance_3_5"],
+    "melee character out of range must advance rather than pass turn",
+  );
+
+  // If the advance move was refused/excluded, end_turn becomes the fallback.
+  const fallback = buildPorterCombatCandidates(fightObs, new Set(["move_advance_3_5"]));
+  assert.deepEqual(
+    fallback.map((c) => c.id),
+    ["end_turn"],
+  );
+});

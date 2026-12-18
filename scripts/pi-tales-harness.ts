@@ -2432,6 +2432,14 @@ export default function talesHarness(pi: ExtensionAPI): void {
                 if (cmd === "search") searchedTiles.add(tileKey);
                 if (!accepted) {
                   consecutiveRefusals += 1;
+                  if (isCombat && combatTurnKey) {
+                    let rsetCombat = refusedCombatTurnIds.get(combatTurnKey);
+                    if (!rsetCombat) {
+                      rsetCombat = new Set<string>();
+                      refusedCombatTurnIds.set(combatTurnKey, rsetCombat);
+                    }
+                    rsetCombat.add(chosen.id);
+                  }
                   const bumpSource = res.ok ? res.output : (res.error || res.output);
                   let rset = refusedPlayCmdsByPose.get(poseKey);
                   if (!rset) {
@@ -2510,6 +2518,23 @@ export default function talesHarness(pi: ExtensionAPI): void {
                 }
                 recentHistory.push(`Prev Action: ${chosen.description}`);
                 if (resultLine) recentHistory.push(`Prev Result: ${resultLine}`);
+                if (candidates.length > 1) {
+                  appendPorterLog({
+                    head: isCombat ? "combat_action" : "play_action",
+                    source: "porter",
+                    screen: curObs?.screen,
+                    area: curObs?.position?.area ?? lastArea,
+                    state: stateText,
+                    instructions: chosenInstructions,
+                    criteria: chosenCrit,
+                    choice: chosen.id,
+                    confidence: chosenConf,
+                    probs: chosenProbs,
+                    command: JSON.stringify(chosen.exec.payload),
+                    accepted,
+                    result: resultLine,
+                  });
+                }
               }
             }
           } catch (err: any) {

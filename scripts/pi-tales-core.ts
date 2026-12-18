@@ -3833,7 +3833,14 @@ export function buildPorterCombatCandidates(
     }
   }
 
-  if (actorId) {
+  // Avoid offering a passive `end_turn` while a closing/retreat combat move is the only
+  // unspent option (prevents melee units from standing still and taking free hits while
+  // out of range). Once moved (freeMoves empty) or if all moves were refused/excluded,
+  // `out.length === 0` so `end_turn` is still offered cleanly.
+  const onlyCombatMovesAvailable =
+    out.length > 0 && out.every((c) => c.id.startsWith("move_advance_") || c.id.startsWith("move_retreat_"));
+
+  if (actorId && !onlyCombatMovesAvailable) {
     pushUnique({
       id: "end_turn",
       description: "End the current character's combat turn (no further useful action or movement remains).",
