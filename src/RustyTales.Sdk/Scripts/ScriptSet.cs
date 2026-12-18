@@ -1208,7 +1208,11 @@ public sealed class ScriptSet
 
     private bool Call(DomainContext context, ModuleScriptsLoaded module, string call, Func<Handlers, JsValue> handlerOf, Func<Engine, JsValue, JsValue, bool> invoke, string? readOnly = null, string? zeroCostReason = null, string? noDiceReason = null)
     {
-        DomainContext callContext = readOnly is not null || zeroCostReason is not null || noDiceReason is not null ? context.WithoutDice() : context;
+        List<PlayFact> readFacts = [];
+        DomainContext readContext = context.DetachedReadOnly(readFacts);
+        DomainContext callContext = readOnly is not null
+            ? readContext
+            : (zeroCostReason is not null || noDiceReason is not null ? context.WithoutDice() : context);
         List<Func<bool>> effects = [];
         List<(string EventKey, JsonElement Payload)> postCommitEvents = [];
         bool commit;
@@ -1216,7 +1220,7 @@ public sealed class ScriptSet
         {
             Engine engine = ScriptProgram.Open();
             Handlers handlers = Handlers.Install(engine);
-            InstallCall(engine, callContext, module, effects, postCommitEvents);
+            InstallCall(engine, callContext, module, effects, postCommitEvents, readContext: readContext);
             if (readOnly is not null)
             {
                 InstallReadOnlyRefusals(engine, readOnly);
@@ -1242,6 +1246,14 @@ public sealed class ScriptSet
         if (!commit)
         {
             return false;
+        }
+
+        if (readOnly is null)
+        {
+            foreach (PlayFact fact in readFacts)
+            {
+                context.Emit(fact);
+            }
         }
 
         bool mutated = false;
@@ -1274,8 +1286,10 @@ public sealed class ScriptSet
         ModuleScriptsLoaded module,
         List<Func<bool>> effects,
         List<(string EventKey, JsonElement Payload)> postCommitEvents,
-        Action? onExternalRead = null)
+        Action? onExternalRead = null,
+        DomainContext? readContext = null)
     {
+        DomainContext projectionContext = readContext ?? context;
         ModuleScriptState state = context.State.Get(ScriptsSection.Instance).Of(module.Id);
         Function(engine, "set", 2, args =>
         {
@@ -1515,7 +1529,7 @@ public sealed class ScriptSet
             }
 
             JsonElement normalizedArgs = NormalizeOptionalSchemaArg(engine, Arg(args, 1), decl.Params, $"query(\"{qualified}\") args");
-            JsonElement result = RunExportedQuery(context, targetModule, decl, qualified, normalizedArgs);
+            JsonElement result = RunExportedQuery(projectionContext, targetModule, decl, qualified, normalizedArgs);
             return ScriptSchema.ToScript(engine, result);
         });
         Function(engine, "action", 1, args =>
@@ -1612,7 +1626,7 @@ public sealed class ScriptSet
                 throw new ScriptValueException($"slice(\"{key}\") names no registered projection slice; slices: {Names(_registry.Slices.Select(candidate => candidate.Key))}");
             }
 
-            return JsonNodeToScript(engine, registered.Project(context));
+            return JsonNodeToScript(engine, registered.Project(projectionContext));
         });
         foreach (ScriptFunction function in _registry.ScriptFunctions)
         {

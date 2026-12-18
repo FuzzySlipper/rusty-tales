@@ -24,6 +24,9 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
     public override DomainContext WithoutDice() =>
         DiceOrNull is null ? this : new CampaignContext(runner, null, FactList);
 
+    public override DomainContext DetachedReadOnly(List<PlayFact> scratchFacts) =>
+        new CampaignContext(runner, null, scratchFacts);
+
     public CampaignRunner Runner => runner;
 
     public CampaignState Campaign => runner.State;

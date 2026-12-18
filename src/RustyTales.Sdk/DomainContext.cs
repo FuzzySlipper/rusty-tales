@@ -38,6 +38,15 @@ public class DomainContext(DomainState state, IDefinitionLookup definitions, Dom
     public virtual DomainContext WithoutDice() =>
         dice is null ? this : new DomainContext(state, definitions, domains, null, _facts, scripts);
 
+    /// <summary>
+    /// Returns a dice-free view of this context backed by <paramref name="scratchFacts"/> so
+    /// speculative read-only evaluations (such as <c>extendCommand</c> <c>decide</c> phases,
+    /// hook <c>when</c> guards, and projection reads before commit) cannot leak diagnostics into
+    /// the outer command's fact list unless the caller commits them.
+    /// </summary>
+    public virtual DomainContext DetachedReadOnly(List<PlayFact> scratchFacts) =>
+        new(state, definitions, domains, null, scratchFacts, scripts);
+
     /// <summary>The facts reported so far in this step.</summary>
     public IReadOnlyList<PlayFact> Facts => _facts;
 

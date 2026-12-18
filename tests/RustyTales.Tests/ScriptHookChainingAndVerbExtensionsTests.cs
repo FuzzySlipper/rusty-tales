@@ -1614,4 +1614,68 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         DomainContext tpCtx = new(tpRunner.State.Domains, tpRules, BuiltIn, null, [], tpRules.Scripts);
         Assert.Equal(0, ScriptSet.Field(tpCtx, tpRules.Scripts.FindModule("drop-two-phase")!, "leaked").GetInt32());
     }
+
+    [Fact]
+    public void Passing_extension_reading_failing_views_slice_does_not_leak_diagnostics_into_builtin_output()
+    {
+        using TempModules scratch = new();
+        WriteMinimalBase(
+            scratch,
+            "view-base-rules",
+            "view-base-camp",
+            campScriptsJson: """{ "files": ["scripts/view.ts"] }""");
+        scratch.Write("view-base-camp/scripts/view.ts", """
+            project("summary", () => {
+                throw new Error("summary unavailable");
+            });
+            """);
+        (int baseVal, string baseValOut) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "view-base-camp"));
+        Assert.True(baseVal == TalesCli.Ok, baseValOut);
+
+        WriteMinimalBase(
+            scratch,
+            "view-ext-rules",
+            "view-ext-camp",
+            campScriptsJson: """
+                {
+                  "files": ["scripts/view_ext.ts"],
+                  "state": { "mode": "pass" }
+                }
+                """);
+        scratch.Write("view-ext-camp/scripts/view_ext.ts", """
+            project("summary", () => {
+                throw new Error("summary unavailable");
+            });
+            command("set-mode", (words) => {
+                set("mode", words[1] ?? "pass");
+            });
+            extendCommand("pass", {
+                decide: (_words, state) => {
+                    slice("views");
+                    if (state.mode === "bad_op") {
+                        op({ op: "advance_time", minutes: 1 });
+                    }
+                    return "pass";
+                },
+                run: () => {},
+            });
+            """);
+        (int extVal, string extValOut) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "view-ext-camp"));
+        Assert.True(extVal == TalesCli.Ok, extValOut);
+
+        scratch.Write("pass.script", "pass\n");
+        (int baseCode, string baseOut) = RunCli(scratch, "play", "--campaign", Path.Combine(scratch.Root, "view-base-camp"), "--modules", scratch.Root, "--seed", "77", "--script", "pass.script");
+        (int extCode, string extOut) = RunCli(scratch, "play", "--campaign", Path.Combine(scratch.Root, "view-ext-camp"), "--modules", scratch.Root, "--seed", "77", "--script", "pass.script");
+        Assert.Equal(TalesCli.Ok, baseCode);
+        Assert.Equal(TalesCli.Ok, extCode);
+        Assert.DoesNotContain("summary unavailable", extOut, StringComparison.Ordinal);
+        Assert.Equal(baseOut, extOut.Replace("view-ext-camp", "view-base-camp", StringComparison.Ordinal));
+
+        // When `decide` itself fails (e.g. attempts op()), its own ScriptFailedFact MUST still be reported.
+        scratch.Write("bad_op.script", "set-mode bad_op\npass\n");
+        (int badCode, string badOut) = RunCli(scratch, "play", "--campaign", Path.Combine(scratch.Root, "view-ext-camp"), "--modules", scratch.Root, "--seed", "77", "--script", "bad_op.script");
+        Assert.Equal(TalesCli.Ok, badCode);
+        Assert.Contains("op() can't run here", badOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("summary unavailable", badOut, StringComparison.Ordinal);
+    }
 }
