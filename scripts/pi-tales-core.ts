@@ -822,14 +822,17 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
       lines.push(`Ready Tactical Actions: ${aParts.join(" | ")}`);
     }
 
-    const wiCandidates: any[] = Array.isArray(obs.world_interaction?.candidates)
+    const wiCandidates: any[] = (Array.isArray(obs.world_interaction?.candidates)
       ? obs.world_interaction.candidates
-      : [];
+      : []
+    ).filter((c: any) => c && c.in_sight !== false && !(c.kind === "door" && c.opened === true));
     if (wiCandidates.length > 0) {
       const wiParts = wiCandidates.slice(0, 6).map((c: any) => {
-        const verbs = Array.isArray(c.verbs) ? c.verbs.join("/") : (c.verb || "use");
+        const defaultVerb = c.kind === "door" ? "open" : c.kind === "npc" ? "talk" : c.kind === "corpse" ? "search" : "use";
+        const verbs = Array.isArray(c.verbs) ? c.verbs.join("/") : (c.verb || defaultVerb);
         const dStr = typeof c.distance === "number" ? ` d=${c.distance.toFixed(1)}u` : "";
-        return `${c.name || c.id}(${c.id}${dStr}; ${verbs})`;
+        const reachTag = c.in_reach === true ? " in-reach" : "";
+        return `${c.name || c.id}(${c.id}${dStr}${reachTag}; ${verbs})`;
       });
       lines.push(`World Interactions: ${wiParts.join(" | ")}`);
     }
@@ -3981,21 +3984,23 @@ export function buildPorterPlayCandidates(
     }
   }
 
-  // Continuous world_interaction candidates (doors, switches, pickups, corpses)
-  const wiCandidates: any[] = Array.isArray(obs?.world_interaction?.candidates)
+  // Continuous world_interaction candidates (only in-reach, in-sight doors, switches, pickups, corpses)
+  const wiCandidates: any[] = (Array.isArray(obs?.world_interaction?.candidates)
     ? obs.world_interaction.candidates
-    : [];
+    : []
+  ).filter((c: any) => c && c.id && c.in_reach !== false && c.in_sight !== false && !(c.kind === "door" && c.opened === true));
   for (const c of wiCandidates.slice(0, 3)) {
-    if (!c?.id) continue;
+    const defaultVerb = c.kind === "door" ? "open" : c.kind === "npc" ? "talk" : c.kind === "corpse" ? "search" : "use";
     const verbs: string[] = Array.isArray(c.verbs)
       ? c.verbs.map((v: any) => String(v).toLowerCase()).filter((v: string) => v && v !== "look")
-      : (typeof c.verb === "string" && c.verb.toLowerCase() !== "look" ? [c.verb.toLowerCase()] : ["use"]);
+      : (typeof c.verb === "string" && c.verb.toLowerCase() !== "look" ? [c.verb.toLowerCase()] : [defaultVerb]);
     const verb = verbs[0];
     if (!verb) continue;
     const cid = `wi_${verb}_${String(c.id).replace(/[^a-z0-9_]+/gi, "_")}`.slice(0, 40);
+    const labelSuffix = c.label ? ` — ${c.label}` : "";
     push({
       id: cid,
-      description: `${verb[0].toUpperCase()}${verb.slice(1)} reachable ${c.name || c.id} (${c.id}${typeof c.distance === "number" ? `, d=${c.distance.toFixed(1)}u` : ""}).`,
+      description: `${verb[0].toUpperCase()}${verb.slice(1)} reachable ${c.name || c.id} (${c.id}${typeof c.distance === "number" ? `, d=${c.distance.toFixed(1)}u` : ""})${labelSuffix}.`,
       exec: { kind: "play", command: `${verb} ${c.id}` },
     });
   }

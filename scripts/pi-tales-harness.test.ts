@@ -1595,8 +1595,12 @@ test("buildPorterPlayCandidates and formatPinnedLiveState support real-time Supe
       ],
     },
     world_interaction: {
-      focused: { id: "door_north", name: "Blast Door", distance: 2.1, verbs: ["open"] },
-      candidates: [{ id: "door_north", name: "Blast Door", distance: 2.1, verbs: ["open"] }],
+      focused: { id: "door_north", name: "Blast Door", kind: "door", distance: 2.1, in_reach: true, in_sight: true, opened: false, label: "Open Door" },
+      candidates: [
+        { id: "door_north", name: "Blast Door", kind: "door", distance: 2.1, in_reach: true, in_sight: true, opened: false, label: "Open Door" },
+        { id: "far_exit", name: "Sector Exit", kind: "lever", distance: 10.5, in_reach: false, in_sight: true, label: "Descend" },
+        { id: "open_door", name: "Open Door", kind: "door", distance: 1.5, in_reach: true, in_sight: true, opened: true },
+      ],
     },
     actors: [
       { id: "imp_1", name: "Imp #1", tactical: true, hostile: true, distance: 8 },
@@ -1629,7 +1633,9 @@ test("buildPorterPlayCandidates and formatPinnedLiveState support real-time Supe
   );
   assert.equal(maskedCands.some((c) => c.id === "act_fire_pistol_imp_1"), false, "refused command should be masked at current pose");
   assert.equal(ids.includes("dodge_left"), true, "incoming projectile should offer dodge");
-  assert.equal(ids.includes("wi_open_door_north"), true, "reachable world_interaction candidate should be offered");
+  assert.equal(ids.includes("wi_open_door_north"), true, "reachable world_interaction door should be offered");
+  assert.equal(ids.includes("wi_use_far_exit"), false, "out-of-reach world_interaction candidate must not be offered");
+  assert.equal(ids.includes("wi_open_open_door"), false, "already-opened door must not be offered");
 
   const pinned = formatPinnedLiveState(doomObs, null, null)!;
   assert.match(pinned, /Clock: real_time \| superhot=on/);
@@ -1637,5 +1643,5 @@ test("buildPorterPlayCandidates and formatPinnedLiveState support real-time Supe
   assert.doesNotMatch(pinned, /Hidden Breacher/);
   assert.match(pinned, /Projectiles: imp_fireball\(from=imp_1 d=5\.2u INCOMING!\)/);
   assert.match(pinned, /Ready Tactical Actions: Fire Pistol\(fire_pistol range=24u\)/);
-  assert.match(pinned, /World Interactions: Blast Door\(door_north d=2\.1u; open\)/);
+  assert.match(pinned, /World Interactions: Blast Door\(door_north d=2\.1u in-reach; open\)/);
 });
