@@ -532,6 +532,24 @@ public static class InteractionEngine
             matching.Add(rule);
         }
 
+        // Behaviors attached to a board object target answer first, as for the object verbs, before the
+        // winning rule (and its module-wide interaction.handle hook) commits. When every rule is spatially
+        // blocked, they still answer if the board verb parser can reach the object; if all pass, the rule's
+        // refusal stands.
+        if ((matching.Count > 0 || spatiallyBlocked.Count > 0)
+            && target.Place.Kind == EntityPlaceKind.AreaObject
+            && target.Place.AreaId is string objectArea
+            && target.Place.TargetId is string objectId
+            && runner.Rules.Find(DefinitionTypes.Area, objectArea, out _) is Definition area
+            && (matching.Count > 0 || runner.AreaObjects.IsInReach(area, objectId)))
+        {
+            List<PlayFact> attachedFacts = [];
+            if (runner.Board.DispatchAttachedVerb(area, objectId, normVerb, string.IsNullOrWhiteSpace(subjectToken) ? null : subjectToken.Trim(), dice, attachedFacts))
+            {
+                return attachedFacts;
+            }
+        }
+
         if (matching.Count == 0)
         {
             if (spatiallyBlocked.Count > 0)
@@ -552,18 +570,6 @@ public static class InteractionEngine
 
         CompiledInteractionRule winner = winners[0];
         List<PlayFact> facts = [];
-
-        // Behaviors attached to a board object target answer first, as for the object verbs, before the
-        // rule (and its module-wide interaction.handle hook) commits; when all pass, the rule runs.
-        if (target.Place.Kind == EntityPlaceKind.AreaObject
-            && target.Place.AreaId is string objectArea
-            && target.Place.TargetId is string objectId
-            && runner.Rules.Find(DefinitionTypes.Area, objectArea, out _) is Definition area
-            && runner.Board.DispatchAttachedVerb(area, objectId, normVerb, string.IsNullOrWhiteSpace(subjectToken) ? null : subjectToken.Trim(), dice, facts))
-        {
-            return facts;
-        }
-
         ExecuteRule(runner, winner, normVerb, subject, target, dice, index, facts, tsHandlers);
         return facts;
     }
@@ -1514,7 +1520,7 @@ public static class InteractionEngine
                         os.ActiveConditions.Clear();
                         if (rec.Kind == EntityPlaceKind.AreaObject && rec.AreaId is string removedArea && rec.TargetId is string removedId)
                         {
-                            runner.Board.ForgetBehaviors(BoardObjects.KeyOf(removedArea, removedId), facts);
+                            runner.Board.RemoveByKey(BoardObjects.KeyOf(removedArea, removedId), facts);
                         }
 
                         if (os.Lit == true)

@@ -128,7 +128,13 @@ public sealed class ScriptBehaviorsTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" }
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
+              {
+                "type": "spell", "id": "vanish", "name": "Vanish", "lists": { "fighter": 1 },
+                "range": "3", "duration": "instant", "area": "1 object", "casting_time": "1",
+                "field": { "target": "object", "range": "3", "operations": [{ "op": "set_object_visibility", "action": "remove" }] },
+                "description": "Removes an object."
+              }
             ]
             """);
 
@@ -644,7 +650,9 @@ public sealed class ScriptBehaviorsTests
     public void Hiding_an_object_keeps_its_behaviors_and_removing_it_clears_them_at_once()
     {
         using TempModules scratch = new();
-        string campDir = CreateFixture(scratch);
+        string campDir = CreateFixture(scratch, campaignScript: """
+            command("claim", (w) => { op({ op: "spawn_object", id: w[1] ?? "", kind: "crate", at: [0, 2] }); });
+            """);
         scratch.Write(Path.Combine("bx-camp", "systemic.json"), """
             [
               { "type": "interaction", "id": "kick_away", "verbs": ["kick"],
@@ -654,11 +662,19 @@ public sealed class ScriptBehaviorsTests
         (ModuleSet set, CampaignRunner runner) = Start(scratch, campDir);
         Definition hall = Area(runner, "hall");
 
-        // A hidden barrel still exists: its fuse runs out and it explodes.
+        // A hidden barrel still exists: its ID can't be claimed by a spawn, which would take its fuse.
         runner.Execute("light red barrel", DeterministicRandom.Shared);
         runner.State.Features.ObjectStates[BoardObjects.KeyOf(hall.QualifiedId, "barrel_1")] = new() { Hidden = true };
         Assert.Null(runner.Board.Find(hall, "barrel_1"));
-        Assert.Equal(["boom barrel_1@bx-camp:hall r=2 lit=1"], Said(Fire(set, runner, 2000)));
+        Assert.Contains(runner.Execute("claim barrel_1", DeterministicRandom.Shared), fact => fact is ScriptRefusedFact r && r.Reason.Contains("already exists", StringComparison.Ordinal));
+        Assert.Empty(runner.State.Features.DynamicObjects);
+
+        // Its fuse runs out: it explodes, and its own destroy_object takes it and its state away.
+        List<PlayFact> blast = Fire(set, runner, 2000);
+        Assert.Equal(["boom barrel_1@bx-camp:hall r=2 lit=1"], Said(blast));
+        Assert.DoesNotContain(blast, fact => fact is ScriptRefusedFact or ScriptFailedFact);
+        Assert.Null(runner.Board.FindExisting(hall, "barrel_1"));
+        Assert.False(runner.State.Domains.Get(ScriptsSection.Instance).Behaviors.ContainsKey("board_object:bx-camp:hall@barrel_1"));
 
         // A removed barrel is gone: its state and fuse leave the save straight away, not when the fuse comes due.
         runner.Execute("light blue barrel", DeterministicRandom.Shared);
@@ -724,5 +740,76 @@ public sealed class ScriptBehaviorsTests
         Assert.Equal(["board_object:bx-camp:cellar@crate"], scripts.Behaviors.Keys);
         CampaignRunner reloaded = Reload(set, runner);
         Assert.Equal(["echo crate@bx-camp:cellar hits=1"], Said(Fire(set, reloaded, 1000)));
+    }
+
+    [Fact]
+    public void A_carried_authored_object_can_return_to_its_own_area_and_detonates_once_there()
+    {
+        using TempModules scratch = new();
+        string campDir = CreateFixture(scratch);
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, campDir);
+
+        runner.Execute("light powder keg", DeterministicRandom.Shared);
+        runner.Execute("carry keg", DeterministicRandom.Shared);
+        Assert.Contains(runner.Execute("cellar", DeterministicRandom.Shared), fact => fact is BehaviorOwnerFact { Action: "move", Owner: "board_object:bx-camp:hall@keg", To: "board_object:bx-camp:cellar@keg" });
+
+        // Home again: the hall's removed authored keg is the one being carried, not another object.
+        CampaignRunner reloaded = Reload(set, runner);
+        Assert.Contains(reloaded.Execute("hall", DeterministicRandom.Shared), fact => fact is BehaviorOwnerFact { Action: "move", Owner: "board_object:bx-camp:cellar@keg", To: "board_object:bx-camp:hall@keg", Timers: 1 });
+        Assert.NotNull(reloaded.Board.Find(Area(reloaded, "hall"), "keg"));
+        Assert.Null(reloaded.Board.Find(Area(reloaded, "cellar"), "keg"));
+        Assert.Equal(["boom keg@bx-camp:hall r=1 lit=1"], Said(Fire(set, reloaded, 6000)));
+        Assert.Empty(Said(Fire(set, reloaded, 9000)));
+    }
+
+    [Fact]
+    public void A_removal_spell_takes_a_spawned_object_out_of_play_with_its_behaviors()
+    {
+        using TempModules scratch = new();
+        string campDir = CreateFixture(scratch, campaignScript: """
+            command("drop-mine", () => {
+                op({ op: "spawn_object", id: "mine", kind: "mine", name: "Iron Mine", at: [1, 1],
+                     behaviors: [{ id: "pkg-explosives:timed_explosive", config: { fuse_ms: 700, radius: 5 } }] });
+            });
+            """);
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, campDir);
+        runner.State.Party[0].Spells.Add(runner.Rules.Find(DefinitionTypes.Spell, "bx-rules:vanish", out _)!);
+
+        runner.Execute("drop-mine", DeterministicRandom.Shared);
+        runner.Execute("light iron mine", DeterministicRandom.Shared);
+        List<PlayFact> cast = runner.Execute("cast 1 vanish at iron mine", DeterministicRandom.Shared);
+        Assert.Contains(cast, fact => fact is BehaviorOwnerFact { Action: "clear", Owner: "board_object:bx-camp:hall@mine", Timers: 1 });
+
+        // Gone from play, not just its fuse: it can't be found or lit again, and the save keeps nothing of it.
+        Assert.Null(runner.Board.FindExisting(runner.State.Area, "mine"));
+        Assert.Empty(Said(runner.Execute("light iron mine", DeterministicRandom.Shared)));
+        string saved = SaveFile.ToJson(runner.State, set);
+        Assert.DoesNotContain("hall@mine", saved, StringComparison.Ordinal);
+        Assert.Empty(Said(Fire(set, Reload(set, runner), 5000)));
+    }
+
+    [Fact]
+    public void A_reachable_objects_behaviors_answer_before_a_spatially_blocked_systemic_rule()
+    {
+        using TempModules scratch = new();
+        string campDir = CreateFixture(scratch);
+        scratch.Write(Path.Combine("bx-camp", "systemic.json"), """
+            [
+              { "type": "interaction", "id": "light_facing", "verbs": ["light", "douse"],
+                "target": { "kind": "object", "id": "barrel_2", "facing": true }, "text": "The rule ran." }
+            ]
+            """);
+        (_, CampaignRunner runner) = Start(scratch, campDir);
+
+        // The party faces north at [1, 1]; the Blue Barrel at [2, 1] is in reach but not faced. Its behavior
+        // lights it although the facing-only rule is blocked...
+        Assert.Equal(["lit barrel_2@bx-camp:hall fuse=1000 cue=none"], Said(runner.Execute("light blue barrel", DeterministicRandom.Shared)));
+
+        // ...and once it passes (douse on an unlit barrel), the rule's own spatial refusal stands.
+        runner.Execute("douse blue barrel", DeterministicRandom.Shared);
+        List<PlayFact> passed = runner.Execute("douse blue barrel", DeterministicRandom.Shared);
+        Assert.Empty(Said(passed));
+        Assert.Contains(passed, fact => fact is RefusedFact);
+        Assert.DoesNotContain(passed, fact => fact is TextFact text && text.Text.Contains("The rule ran.", StringComparison.Ordinal));
     }
 }

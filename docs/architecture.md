@@ -657,14 +657,17 @@ with per-placement config on `area.objects[i].behaviors`, `spawn_object`'s
 `board_object` owner kind (key `board_object:<area>@<object>`, so the same
 object ID in two areas has separate instances); `BoardObjects` moves an
 instance's state and timers when a carried object (dynamic, or a static one
-promoted to dynamic) changes area, leaves a carried object behind when the
-destination already uses its ID, and drops them when the object is destroyed,
-respawned or removed (`BoardObjects.ForgetBehaviors`, also called by the
-systemic `remove_object` and the spell visibility `remove`). An owner exists
-while its object does, hidden or not. `AreaObjects.ExecuteObjectVerb` and
-`InteractionEngine.TryExecuteVerb` (for a board object target, before the
-winning rule and its `interaction.handle` hook) hand a verb to the target's
-own behaviors, in attachment order, with the same pass/take/refuse two-phase
+promoted to dynamic, recording `promoted_from` so it can come home) changes
+area, leaves a carried object behind when the destination already uses its ID
+for another object, and drops them when the object is destroyed, respawned or
+removed (`BoardObjects.RemoveByKey`, called by the systemic `remove_object` and
+the spell visibility `remove`, deletes a runtime object outright). An owner
+exists while its object does, hidden or not, and `FindExisting` is the lookup
+for changes by ID (destroying, claiming an ID). `AreaObjects.ExecuteObjectVerb`
+and `InteractionEngine.TryExecuteVerb` (for a board object target, before the
+winning rule and its `interaction.handle` hook, or before a spatial refusal
+when the object verb parser can reach it) hand a verb to the target's own
+behaviors, in attachment order, with the same pass/take/refuse two-phase
 decision as `extendCommand()`. A handler's `self` effects commit to the
 instance object, not its key. `ScriptSet.RunTimers` fires behavior timers
 after module timers and drops an instance whose owner or attachment is gone.

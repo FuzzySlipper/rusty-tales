@@ -937,9 +937,17 @@ internal static class WorldSpellOperations
         switch (action)
         {
             case "remove":
-                objState.Removed = true;
-                objState.Hidden = true;
-                runner.Board.ForgetBehaviors(target.Key, facts);
+                if (runner.Board.RemoveByKey(target.Key, facts))
+                {
+                    // A runtime object is gone outright; no state stays under its key.
+                    runner.State.Features.ObjectStates.Remove(target.Key);
+                }
+                else
+                {
+                    objState.Removed = true;
+                    objState.Hidden = true;
+                }
+
                 facts.Add(new TextFact($"{target.Label} vanishes from the world."));
                 break;
             case "hide":

@@ -822,7 +822,8 @@ own declared state and timers, whose tags are scoped to the instance; the
 its object exists: hiding it keeps it, while destroying or removing it (any
 operation or spell that does) drops its state and pending timers the same
 tick. A carried object moves its instances with it, unless the destination
-already has an object by that ID, which leaves the carried one behind. A
+already has another object by that ID, which leaves the carried one behind; an
+authored object carried away can always come home. A
 handler's queued `self` effects commit to the instance itself, so they follow
 it when an earlier operation carries the owner and are dropped when one
 removes or replaces it. A verb aimed at an object, through the object verbs or

@@ -428,6 +428,9 @@ public sealed class DynamicWorldObject
 
     /// <summary>Module behaviors attached to this object, in dispatch order (from <c>spawn_object</c>, or carried over from a promoted area object).</summary>
     public List<BehaviorAttachment> Behaviors { get; } = [];
+
+    /// <summary>The area whose authored object of the same ID this one was promoted from when carried out of it, or null.</summary>
+    public string? PromotedFrom { get; set; }
 }
 
 /// <summary>Generic persisted transform &amp; tween target for any rendered world entity (door, prop, object, prefab), driven by <c>tween_object</c>.</summary>
@@ -1247,6 +1250,11 @@ public sealed class FeaturesSection : StateSection<FeatureState>
                 BehaviorAttachments.Write(writer, obj.Behaviors);
             }
 
+            if (obj.PromotedFrom is not null)
+            {
+                writer.WriteString("promoted_from", obj.PromotedFrom);
+            }
+
             writer.WriteEndObject();
         }
 
@@ -1287,6 +1295,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
                 Blocking = !entry.Value.TryGetProperty("blocking", out JsonElement bEl) || bEl.ValueKind != JsonValueKind.False,
                 Movable = !entry.Value.TryGetProperty("movable", out JsonElement mEl) || mEl.ValueKind != JsonValueKind.False,
                 Sprite = entry.Value.TryGetProperty("sprite", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.String ? sEl.GetString() : null,
+                PromotedFrom = entry.Value.TryGetProperty("promoted_from", out JsonElement pfEl) && pfEl.ValueKind == JsonValueKind.String ? pfEl.GetString() : null,
             };
             if (entry.Value.TryGetProperty("tags", out JsonElement tagsEl) && tagsEl.ValueKind == JsonValueKind.Array)
             {

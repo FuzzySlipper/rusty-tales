@@ -174,13 +174,20 @@ public sealed class BoardObjects(CampaignRunner runner)
     }
 
     /// <summary>
-    /// Whether <paramref name="id"/> names an object of <paramref name="area"/> already: an authored one (even
+    /// Whether <paramref name="id"/> names another object of <paramref name="area"/> already: an authored one (even
     /// removed, since its saved state stays under the key), a runtime one, or behavior state kept under the key.
+    /// The authored object <paramref name="carried"/> was promoted from, carried back home, is not another object.
     /// </summary>
-    private bool IdTakenIn(Definition area, string id) =>
-        AuthoredObject(area, id) is not null
-        || State.Features.DynamicObjects.ContainsKey(KeyOf(area.QualifiedId, id))
-        || State.Domains.Get(ScriptsSection.Instance).Behaviors.ContainsKey(BehaviorOwnerKey(area.QualifiedId, id));
+    private bool IdTakenIn(Definition area, string id, DynamicWorldObject? carried)
+    {
+        string key = KeyOf(area.QualifiedId, id);
+        bool returningHome = carried?.PromotedFrom == area.QualifiedId
+            && State.Features.ObjectStates.TryGetValue(key, out WorldObjectState? vacated)
+            && vacated.Removed;
+        return (AuthoredObject(area, id) is not null && !returningHome)
+            || State.Features.DynamicObjects.ContainsKey(key)
+            || State.Domains.Get(ScriptsSection.Instance).Behaviors.ContainsKey(BehaviorOwnerKey(area.QualifiedId, id));
+    }
 
     /// <summary>The modules <paramref name="module"/>'s data and scripts may name: itself and its direct requirements; null (any) for no module.</summary>
     private static HashSet<string>? VisibleTo(RuleSet rules, string? module)
@@ -225,7 +232,7 @@ public sealed class BoardObjects(CampaignRunner runner)
 
         // The owner lives as long as the object exists: hiding it or its when going false keeps its behaviors.
         string id = ownerId[(at + 1)..];
-        if (AllInArea(area, includeConcealed: true).FirstOrDefault(o => string.Equals(o.Id, id, StringComparison.Ordinal)) is not BoardObject obj)
+        if (FindExisting(area, id) is not BoardObject obj)
         {
             return null;
         }
@@ -277,6 +284,27 @@ public sealed class BoardObjects(CampaignRunner runner)
     /// <summary>Drops the behavior state and pending timers kept for a removed object.</summary>
     private void ForgetBehaviors(string areaId, string id, List<PlayFact>? facts) =>
         ForgetBehaviors(KeyOf(areaId, id), facts);
+
+    /// <summary>
+    /// Removes the object whose board key is <paramref name="objectKey"/> from play for a removal that isn't
+    /// <c>destroy_object</c> (a systemic <c>remove_object</c>, a removal spell): a runtime object is deleted outright,
+    /// and either way its behavior state and timers go. True when it was a runtime object (nothing left to mark).
+    /// </summary>
+    public bool RemoveByKey(string objectKey, List<PlayFact>? facts)
+    {
+        if (State.Features.DynamicObjects.Remove(objectKey, out DynamicWorldObject? dyn))
+        {
+            State.Features.AttachedObjects.RemoveAll(a =>
+                string.Equals(a.AreaId, dyn.AreaId, StringComparison.Ordinal)
+                && string.Equals(a.Id, dyn.Id, StringComparison.Ordinal));
+            facts?.Add(new BoardObjectFact("destroy", dyn.Id, dyn.Kind, dyn.AreaId, dyn.X, dyn.Y));
+            ForgetBehaviors(objectKey, facts);
+            return true;
+        }
+
+        ForgetBehaviors(objectKey, facts);
+        return false;
+    }
 
     /// <summary>
     /// Drops the behavior state and pending timers kept for the object whose board key is <paramref name="objectKey"/>
@@ -638,6 +666,13 @@ public sealed class BoardObjects(CampaignRunner runner)
 
     public BoardObject? Find(Definition area, string id) =>
         AllInArea(area).FirstOrDefault(o => string.Equals(o.Id, id, StringComparison.Ordinal));
+
+    /// <summary>
+    /// The object <paramref name="id"/> of <paramref name="area"/> while it exists, hidden or not (only removed and
+    /// destroyed objects are gone): the lookup for changes by ID, such as destroying it or claiming its ID.
+    /// </summary>
+    public BoardObject? FindExisting(Definition area, string id) =>
+        AllInArea(area, includeConcealed: true).FirstOrDefault(o => string.Equals(o.Id, id, StringComparison.Ordinal));
 
     /// <summary>Returns the blocking board object occupying (<paramref name="x"/>, <paramref name="y"/>), if any.</summary>
     public BoardObject? BlockingAt(Definition area, int x, int y, HashSet<string>? ignoreIds = null)
@@ -1106,7 +1141,8 @@ public sealed class BoardObjects(CampaignRunner runner)
             int targetX = destPartyX + att.Dx;
             int targetY = destPartyY + att.Dy;
             string oldKey = KeyOf(fromArea.QualifiedId, att.Id);
-            if (IdTakenIn(toArea, att.Id))
+            State.Features.DynamicObjects.TryGetValue(oldKey, out DynamicWorldObject? carriedDyn);
+            if (IdTakenIn(toArea, att.Id, carriedDyn))
             {
                 // The destination already has an object by this ID (authored, spawned, or behavior state
                 // kept under its key): leave the carried one behind, as for a blocked footprint, so neither
@@ -1156,6 +1192,7 @@ public sealed class BoardObjects(CampaignRunner runner)
                     Blocking = staticObj.Blocking,
                     Movable = staticObj.Movable,
                     Sprite = staticObj.Sprite,
+                    PromotedFrom = fromArea.QualifiedId,
                 };
                 migrated.Tags.AddRange(staticObj.Tags);
                 foreach ((string k, string v) in staticObj.State)
@@ -1200,9 +1237,9 @@ public sealed class BoardObjects(CampaignRunner runner)
             id = $"obj_{State.Features.NextDynamicObjectSeq.ToString(CultureInfo.InvariantCulture)}";
         }
 
-        if (Find(area, id) is not null)
+        if (FindExisting(area, id) is not null)
         {
-            return $"an active object with id '{id}' already exists in {area.Name}.";
+            return $"an object with id '{id}' already exists in {area.Name} (hidden objects keep their IDs).";
         }
 
         if (!force && doesBlock && !IsFootprintClear(area, x, y, w, h, ignoreIds: null, checkParty: true, out string stop, out string? blocker))
@@ -1264,7 +1301,7 @@ public sealed class BoardObjects(CampaignRunner runner)
 
     public string? Destroy(Definition area, string id, List<PlayFact> facts)
     {
-        if (Find(area, id) is not BoardObject obj)
+        if (FindExisting(area, id) is not BoardObject obj)
         {
             return $"no active object '{id}' exists in {area.Name}.";
         }

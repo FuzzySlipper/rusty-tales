@@ -439,6 +439,10 @@ public sealed class AreaObjects(CampaignRunner runner)
         return result;
     }
 
+    /// <summary>Whether the object verb parser can reach active object <paramref name="id"/> of <paramref name="area"/> now.</summary>
+    internal bool IsInReach(Definition area, string id) =>
+        ActiveObjectsInArea(area, reachableOnly: true).Any(entry => string.Equals(entry.Id, id, StringComparison.Ordinal));
+
     internal List<AreaObjectEntry> ActiveObjectsInArea(Definition area, bool reachableOnly, bool includeConcealed = false)
     {
         AreaMap map = runner.Grid.Map(area);
