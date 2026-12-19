@@ -69,6 +69,6 @@ internal static class PackCommand
             return output.Problems([new ModuleDiagnostic("pack.failed", failure, root.Id, target)]);
         }
 
-        return output.Packed(root, target, CliContainerOpener.IdentityOf(target));
+        return output.Packed(root, target, ContentPacker.Identity(target));
     }
 }

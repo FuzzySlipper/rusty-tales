@@ -2,7 +2,6 @@ using System.Buffers;
 using System.Globalization;
 using Rusty.Engine;
 using Rusty.Engine.Persistence;
-using Rusty.Engine.Testing;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Persistence;
 
@@ -12,8 +11,11 @@ namespace RustyTales.Cli;
 /// Thin CLI bridge to <see cref="Rusty.Engine"/> strictly for reading packaged
 /// <c>.rpak</c> module containers and accessing Engine <c>--store</c> save slots.
 /// Containers are read in process, only the entries a load asks for, rather
-/// than through <c>rusty inspect-content</c> / <c>unpack-content</c>, which
-/// would unpack a whole art pack to read its JSON (rusty-goldbox #11933).
+/// than through <c>rusty unpack-content</c>, which would unpack a whole art
+/// pack to read its JSON; a container's identity alone, which <c>module pack</c>
+/// and <c>module release</c> need after running <c>rusty pack-content</c>, comes
+/// from <c>rusty inspect-content</c> (<see cref="ContentPacker.Identity"/>)
+/// (rusty-goldbox #11933).
 /// All CLI dice, combat simulation and campaign execution run on pure .NET
 /// <see cref="RustyTales.Kernel.Random.DeterministicRandom.Shared"/>.
 /// </summary>
@@ -72,24 +74,6 @@ internal sealed class CliBundleModuleSource : ModuleSource
 
 internal sealed class CliContainerOpener(IContentService content) : IModuleContainerOpener
 {
-    /// <summary>The Engine content identity of a packed container, read in a tool host of its own; null when it doesn't open.</summary>
-    public static string? IdentityOf(string container)
-    {
-        using EngineTestHost host = EngineTestHost.Create();
-        return host.Call(engine =>
-        {
-            try
-            {
-                using ProductContentBundle bundle = ProductContentBundle.OpenContainer(engine.Content, container);
-                return new CliBundleModuleSource(bundle).Identity;
-            }
-            catch (EngineCallException)
-            {
-                return null;
-            }
-        });
-    }
-
     public OpenedModuleContainer Open(string path)
     {
         try

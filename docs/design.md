@@ -1813,7 +1813,9 @@ regression checks for module and rules behavior.
   identical rolls, saves and combat continuations across CLI, desktop Game and
   any future web client. The CLI keeps `RustyEngineToolHost` strictly in
   `EngineBridge.cs` for reading `.rpak` containers, in process and one entry
-  at a time, and accessing `--store` Engine save slots.
+  at a time, and accessing `--store` Engine save slots; `module pack` and
+  `module release` read a packed container's identity with
+  `rusty inspect-content`.
 
 ## Non-goals
 

@@ -164,7 +164,7 @@ internal static class DistributionCommand
             return output.Problems([new ModuleDiagnostic("release.pack", failure, root.Id, container)]);
         }
 
-        if (CliContainerOpener.IdentityOf(container) is not string identity)
+        if (ContentPacker.Identity(container) is not string identity)
         {
             return output.Problems([new ModuleDiagnostic("release.pack", $"The packed {container} doesn't open as a module container.", root.Id, container)]);
         }

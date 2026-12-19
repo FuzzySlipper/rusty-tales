@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Text.Json;
 
 namespace RustyTales.Cli;
 
@@ -35,6 +36,39 @@ internal static class ContentPacker
         catch (System.ComponentModel.Win32Exception exception)
         {
             return $"Can't run {rusty}: {exception.Message}. Install the Engine's `rusty` (see README) and run `rusty install`.";
+        }
+    }
+
+    /// <summary>
+    /// The Engine content identity of a packed container, from <c>rusty inspect-content</c>, which
+    /// reads only its header and inventory; null when it doesn't open. The same identity the
+    /// Engine reports when it opens the container (<c>ProductContentBundle.Identity</c> as hex).
+    /// </summary>
+    public static string? Identity(string container)
+    {
+        ProcessStartInfo start = new(FindRusty(), ["inspect-content", container])
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        try
+        {
+            using Process process = Process.Start(start)!;
+            Task<string> errors = process.StandardError.ReadToEndAsync();
+            string printed = process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+            _ = errors.Result;
+            if (process.ExitCode != 0)
+            {
+                return null;
+            }
+
+            using JsonDocument inventory = JsonDocument.Parse(printed);
+            return inventory.RootElement.TryGetProperty("identity", out JsonElement identity) ? identity.GetString() : null;
+        }
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or JsonException)
+        {
+            return null;
         }
     }
 

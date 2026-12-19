@@ -239,12 +239,15 @@ Engine mechanisms this product relies on:
   seeded runs, saves and live combat continuations match across hosts.
 - **Engine services in the CLI.** `RustyTales.Cli` sets `RustyEngineToolHost`
   only for `.rpak` container reads (`CliContainerOpener`) and `--store` Engine
-  save slots (`CliEngineStateStore`) via `EngineBridge.cs`. Containers stay
-  read in process rather than through `rusty inspect-content` /
-  `unpack-content`: the in-process reader opens a container from its
-  inventory and reads only the entries asked for, so a module load reads an
-  857 MB art pack's JSON in about 3 ms where unpacking it takes about 390 ms
-  (#11933). Directory-based runs,
+  save slots (`CliEngineStateStore`) via `EngineBridge.cs`. Module loads read
+  containers in process rather than through `rusty unpack-content`: the
+  in-process reader opens a container from its inventory and reads only the
+  entries asked for, so a load reads an 857 MB art pack's JSON in about 3 ms
+  where unpacking it takes about 390 ms. `module pack` and `module release`,
+  which already run the pinned `rusty pack-content`, take the packed
+  container's identity from `rusty inspect-content`
+  (`ContentPacker.Identity`) instead of starting an Engine host (#11933).
+  Directory-based runs,
   `tales character`, `tales sim`, and file-backed `tales play` run purely in
   .NET without starting `EngineTestHost`.
 - **Module bundles and containers.** The Game's content root is `modules/`,

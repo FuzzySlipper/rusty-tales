@@ -10,7 +10,7 @@ modules/<id>/module.json + definition files
   -> RustyTales.Kernel (pure .NET: manifests, resolve, definition shapes, expressions, DeterministicRandom, grids, IStateStore)
   -> RustyTales.Sdk (domain contracts and the DomainRegistry)
   -> RustyTales.Core (pure .NET, the RPG: definitions, check, evaluate, characters, combat, campaigns)
-  -> RustyTales.Cli (`tales`: parse arguments, call Core, EngineBridge for .rpak/--store (containers read in process, entry by entry), print text or --json)
+  -> RustyTales.Cli (`tales`: parse arguments, call Core, EngineBridge for .rpak/--store (containers read in process, entry by entry; pack/release identity from `rusty inspect-content`), print text or --json)
 
 modules/<id>/ staged as Engine content bundles (or packed as containers)
   -> RustyTales.Game (C#: EngineAdapters, ModuleLibrary -> Core; GameSession; SessionProjection; RPG scene renderers)

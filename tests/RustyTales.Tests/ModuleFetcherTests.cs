@@ -314,6 +314,40 @@ public sealed class ModuleUpdateTests
     }
 
     [Fact]
+    public void Pack_and_release_report_the_identity_the_engine_opens_the_container_with()
+    {
+        // Both read it from `rusty inspect-content`; installs and hosted play check it against the
+        // Engine's own reading, so the two must agree.
+        using TempModules scratch = new();
+        string classic = Path.Combine(Rules.RepositoryRoot, "modules", "classic");
+        string packed = Path.Combine(scratch.Root, "classic.rpak");
+        (int packCode, string packJson) = CampaignTests.Run(scratch, "module", "pack", classic, "--output", packed, "--json");
+        Assert.True(packCode == TalesCli.Ok, packJson);
+        string? fromPack = JsonDocument.Parse(packJson).RootElement.GetProperty("identity").GetString();
+
+        string releases = Path.Combine(scratch.Root, "release");
+        (int releaseCode, string released) = CampaignTests.Run(scratch, "module", "release", classic, "--output", releases);
+        Assert.True(releaseCode == TalesCli.Ok, released);
+        string? fromRelease = JsonDocument.Parse(File.ReadAllText(Path.Combine(releases, ReleaseIndex.FileName)))
+            .RootElement.GetProperty("modules").EnumerateArray().Single().GetProperty("identity").GetString();
+
+        using Rusty.Engine.Testing.EngineTestHost host = Rusty.Engine.Testing.EngineTestHost.Create();
+        string? fromEngine = host.Call(engine =>
+        {
+            using OpenedModuleContainer opened = new CliContainerOpener(engine.Content).Open(packed);
+            return opened.Source.Identity;
+        });
+        Assert.Matches("^[0-9a-f]{64}$", fromEngine ?? "");
+        Assert.Equal(fromEngine, fromPack);
+        Assert.Equal(fromEngine, fromRelease);
+        Assert.Equal(fromEngine, ContentPacker.Identity(Path.Combine(releases, InstalledModules.FileName("classic", new ModuleVersion(0, 1, 0)))));
+
+        // Not a container: no identity.
+        File.WriteAllText(Path.Combine(scratch.Root, "not.rpak"), "plain text");
+        Assert.Null(ContentPacker.Identity(Path.Combine(scratch.Root, "not.rpak")));
+    }
+
+    [Fact]
     public void UpdatesListAndInstallNewerVersionsAndRemoveDropsOne()
     {
         using TempModules scratch = new();
