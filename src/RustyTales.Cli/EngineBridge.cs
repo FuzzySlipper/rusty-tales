@@ -10,8 +10,10 @@ namespace RustyTales.Cli;
 
 /// <summary>
 /// Thin CLI bridge to <see cref="Rusty.Engine"/> strictly for reading packaged
-/// <c>.rpak</c> module containers (pending standalone rpak tooling in
-/// <c>rusty-engine</c> #11155) and accessing Engine <c>--store</c> save slots.
+/// <c>.rpak</c> module containers and accessing Engine <c>--store</c> save slots.
+/// Containers are read in process, only the entries a load asks for, rather
+/// than through <c>rusty inspect-content</c> / <c>unpack-content</c>, which
+/// would unpack a whole art pack to read its JSON (rusty-goldbox #11933).
 /// All CLI dice, combat simulation and campaign execution run on pure .NET
 /// <see cref="RustyTales.Kernel.Random.DeterministicRandom.Shared"/>.
 /// </summary>

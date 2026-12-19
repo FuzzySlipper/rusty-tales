@@ -1812,9 +1812,8 @@ regression checks for module and rules behavior.
   desktop Game use `DeterministicRandom.Shared`, so a seed and script reproduce
   identical rolls, saves and combat continuations across CLI, desktop Game and
   any future web client. The CLI keeps `RustyEngineToolHost` strictly in
-  `EngineBridge.cs` for reading `.rpak` containers (until standalone `.rpak`
-  tooling lands upstream in `rusty-engine` #11155) and accessing `--store`
-  Engine save slots.
+  `EngineBridge.cs` for reading `.rpak` containers, in process and one entry
+  at a time, and accessing `--store` Engine save slots.
 
 ## Non-goals
 
