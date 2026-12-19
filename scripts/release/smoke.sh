@@ -180,6 +180,15 @@ grep -q '"scripts/out/rules.js"' "$work/rules-contents.json" || fail "the packed
 ! grep -q '"scripts/rules.ts"' "$work/rules-contents.json" || fail "the packed ruleset still carries scripts/rules.ts."
 tales play --campaign modules/smoke --modules exports --script scripts/smoke.txt --seed 1 --fail-on-refusal > /dev/null
 
+# On Windows the player writes its host's output to last-run.log in its data
+# directory, not the console.
+player_log() {
+  if [ "$windows" = 1 ] && [ -f "${LOCALAPPDATA:-}/rusty-tales/last-run.log" ]; then
+    printf '\n--- %s ---\n' "$LOCALAPPDATA/rusty-tales/last-run.log"
+    cat "$LOCALAPPDATA/rusty-tales/last-run.log"
+  fi
+}
+
 step "starting the desktop player on the workspace"
 tales workspace launch > "$work/launch.log" 2>&1 &
 launch=$!
@@ -199,7 +208,7 @@ if [ "$rid" = linux-x64 ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
   launch=""
 elif ! kill -0 "$launch" 2> /dev/null; then
   wait "$launch" || true
-  fail "the player exited within 20 seconds: $(cat "$work/launch.log")"
+  fail "the player exited within 20 seconds: $(cat "$work/launch.log")$(player_log)"
 fi
 
 if [ -z "$launch" ]; then
@@ -216,7 +225,7 @@ elif [ "$windows" = 1 ]; then
     [System.Drawing.Graphics]::FromImage(\$shot).CopyFromScreen(\$screen.Location, [System.Drawing.Point]::Empty, \$screen.Size)
     \$shot.Save('$(native "$work/player.png")')
     \$owned | ForEach-Object { \$_.ProcessName + ': ' + \$_.MainWindowTitle }")
-  [ -n "$window" ] || fail "the player opened no window; screenshot in $work/player.png"
+  [ -n "$window" ] || fail "the player opened no window; screenshot in $work/player.png$(player_log)"
   step "the player's window: $window (screenshot in $work/player.png)"
   taskkill //F //T //PID "$(cat "/proc/$launch/winpid")" > /dev/null
 else
