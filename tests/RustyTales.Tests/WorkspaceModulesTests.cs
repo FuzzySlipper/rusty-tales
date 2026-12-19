@@ -483,6 +483,45 @@ public sealed class WorkspaceModulesTests
     }
 
     [Fact]
+    public void AWebExportNamesEachContainerByItsModuleSoTwoAlikeNamedFilesStayTwo()
+    {
+        // #11922: classic and placeholder-art 0.1.1 are both packed as module.rpak, in folders of their own.
+        using TempModules scratch = new();
+        string repository = Path.Combine(Rules.RepositoryRoot, "modules");
+        string workspace = Path.Combine(scratch.Root, "workspace");
+        string crypt = Path.Combine(workspace, "modules", "sample-crypt");
+        CopyDirectory(Path.Combine(repository, "sample-crypt"), crypt);
+        JsonNode manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(crypt, "module.json")))!;
+        manifest["requires"]![0]!["version"] = "0.1.1";
+        manifest["requires"]![1]!["version"] = "0.1.1";
+        File.WriteAllText(Path.Combine(crypt, "module.json"), manifest.ToJsonString());
+        foreach ((string id, string folder) in new[] { ("classic", "deps-rules"), ("placeholder-art", "deps-art") })
+        {
+            string copy = Path.Combine(scratch.Root, "src", id);
+            CopyKept(Path.Combine(repository, id), copy);
+            SetVersion(copy, "0.1.1");
+            Directory.CreateDirectory(Path.Combine(workspace, folder));
+            EngineContentTests.Pack(copy, scratch, Path.Combine(workspace, folder, "module.rpak"));
+        }
+
+        WriteWorkspace(workspace, ["modules/sample-crypt"], "modules", "deps-rules", "deps-art");
+        string page = Path.Combine(scratch.Root, "page");
+        WritePage(scratch, TalesVersion.EngineVersion);
+        string product = Path.Combine(scratch.Root, "product");
+        CopyKept(Path.Combine(repository, "classic"), Path.Combine(product, "content", "classic"));
+        CopyKept(Path.Combine(repository, "placeholder-art"), Path.Combine(product, "content", "placeholder-art"));
+        Assert.Null(ContentPacker.Pack(product, Path.Combine(page, "product.rpak")));
+
+        string site = Path.Combine(scratch.Root, "site");
+        (int code, string printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
+        Assert.True(code == 0, printed);
+        Assert.Equal(["classic-0.1.1.rpak", "placeholder-art-0.1.1.rpak"], PageWorkspace.Read(Path.Combine(site, "modules"))!.Required.Order(StringComparer.Ordinal));
+        Assert.Equal(File.ReadAllBytes(Path.Combine(workspace, "deps-rules", "module.rpak")), File.ReadAllBytes(Path.Combine(site, "modules", "classic-0.1.1.rpak")));
+        Assert.Equal(File.ReadAllBytes(Path.Combine(workspace, "deps-art", "module.rpak")), File.ReadAllBytes(Path.Combine(site, "modules", "placeholder-art-0.1.1.rpak")));
+        Assert.False(File.Exists(Path.Combine(site, "modules", "module.rpak")));
+    }
+
+    [Fact]
     public void AWebExportOfAWorkspaceWithoutAnAuthoringSectionSaysWhatItLacks()
     {
         using TempModules scratch = new();

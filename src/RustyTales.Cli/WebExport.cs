@@ -72,13 +72,27 @@ internal static class WebExport
             return null;
         }
 
-        List<string> carried = [];
+        // Each container goes into the site as <id>-<version>.rpak, the name the exports have: two
+        // dependency files named alike (deps-rules/module.rpak, deps-art/module.rpak) stay two files.
+        // The page keeps one copy of each version, so two different containers of one version can't both go in.
+        List<(string Name, string Container)> carried = [];
         foreach ((ModuleManifest manifest, string container) in required)
         {
-            if (!authored.Contains(manifest.Id) && !carried.Contains(container))
+            string name = InstalledModules.FileName(manifest.Id, manifest.Version);
+            if (authored.Contains(manifest.Id) || carried.Contains((name, container)))
             {
-                carried.Add(container);
+                continue;
             }
+
+            if (carried.FirstOrDefault(entry => entry.Name == name) is { Container: string other })
+            {
+                diagnostics.Add(Problem(
+                    $"The campaigns load two different copies of {manifest.Id} {manifest.Version}, from {other} and {container}, and a page holds only one copy of a version. Keep one of them in the workspace's module folders, or give the other a version of its own.",
+                    workspace));
+                return null;
+            }
+
+            carried.Add((name, container));
         }
 
         // Only now, with everything to write known, is an earlier export's folder cleared.
@@ -102,16 +116,16 @@ internal static class WebExport
             }
 
             List<string> containers = [];
-            foreach (string container in exports.Select(export => export.Container))
+            foreach (WorkspaceExport export in exports)
             {
-                containers.Add(CopyContainer(container, target, written));
+                containers.Add(CopyContainer(export.Container, InstalledModules.FileName(export.Module.Id, export.Module.Version), target, written));
             }
 
             // Dependencies go beside the page's own versions: a campaign that needs a built-in version still finds it.
             List<string> dependencies = [];
-            foreach (string container in carried)
+            foreach ((string name, string container) in carried)
             {
-                dependencies.Add(CopyContainer(container, target, written));
+                dependencies.Add(CopyContainer(container, name, target, written));
             }
 
             PageWorkspace.Write(Path.Combine(target, "modules"), new PageWorkspaceList(containers, [], start, dependencies));
@@ -263,9 +277,8 @@ internal static class WebExport
         }
     }
 
-    private static string CopyContainer(string container, string target, List<string> written)
+    private static string CopyContainer(string container, string name, string target, List<string> written)
     {
-        string name = Path.GetFileName(container);
         Copy(container, target, Path.Combine("modules", name), written);
         return name;
     }

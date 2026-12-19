@@ -245,7 +245,8 @@ python3 -m http.server -d site 8080     # or any static file server
 `--web <dir>` copies the release's prebuilt browser page (`web/` in the
 release, built with `rusty build --web` and no `--live-debug`) into `<dir>`,
 and into `<dir>/modules/` the containers `export` just packed and each module
-they require that the page doesn't carry as it is. A dependency is left out
+they require that the page doesn't carry as it is, each named
+`<id>-<version>.rpak` whatever its file was called. A dependency is left out
 only when the page carries the same version with the same files; a copy of
 that version whose files differ (repainted art, say) goes into the site, so the
 browser plays what the workspace was checked with. A dependency must come from
