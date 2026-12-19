@@ -22,6 +22,8 @@ public sealed class ReleaseReplayTests
             }
         }
 
+        // The outside campaign calling powder-alarm's exported action.
+        data.Add("mines-drill", "11", "6-action-export");
         return data;
     }
 
@@ -56,7 +58,7 @@ public sealed class ReleaseReplayTests
     }
 
     [Fact]
-    public void Release_packed_behavior_module_describes_itself_without_its_typescript()
+    public void Release_packed_extensions_describe_themselves_without_their_typescript()
     {
         using TempModules scratch = new();
         string modules = Path.Combine(Fixture, "modules");
@@ -71,6 +73,11 @@ public sealed class ReleaseReplayTests
         Assert.Equal(0, exportsCode);
         Assert.Contains("query  powder-fuse:detonations", exports, StringComparison.Ordinal);
         Assert.Contains("event  powder-fuse:detonated", exports, StringComparison.Ordinal);
+
+        // An exported action of a TypeScript-free pack reads as v0.1.0 printed it.
+        (int alarmCode, string alarm) = CampaignTests.Run(scratch, "module", "inspect", Path.Combine(modules, "powder-alarm-0.1.0.rpak"), "exports", "--modules", modules);
+        Assert.Equal(0, alarmCode);
+        Assert.Equal(Read(Path.Combine(Fixture, "transcripts", "mines-drill", "inspect-exports.txt")), alarm.ReplaceLineEndings("\n"));
 
         // A campaign author sees what it may attach from the scoped schema too.
         (int schemaCode, string schema) = CampaignTests.Run(scratch, "schema", "--module", Path.Combine(modules, "mines-0.1.0.rpak"), "--modules", modules);

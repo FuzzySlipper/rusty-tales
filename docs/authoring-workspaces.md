@@ -322,7 +322,8 @@ scripts. List the directory that holds it in `tales.json`'s `modules` (for
 example `"modules": ["modules", "deps"]`) so `tales workspace build` and the
 desktop player find it, or pass it with `--modules` to a single command.
 The desktop player opens the `.rpak` files directly in each listed folder,
-in place of installed copies of the same modules. A browser page made with
+in place of an installed copy of the same version; other installed versions
+stay available to other campaigns and saves. A browser page made with
 `tales workspace pack` doesn't carry them yet: it lists only the workspace's
 own modules.
 

@@ -30,6 +30,20 @@ change, and keep the old answer or migrate it.
       `.rusty-exclude`. Its pack therefore also carries its `.ts` and
       compiler metadata (`tales.d.ts`, `tsconfig.json`, `checked`). Later
       builds write the standard `.rusty-exclude`.
+  - `powder-alarm`, a second extension packed without its TypeScript. It
+    declares one exported **action**, `powder-alarm:sound`
+    (`{ message: string, blasts: number }`, refused below one blast), and the
+    query `soundings`. It was added after the review of #11939 asked for an
+    exported action, made on the same unchanged v0.1.0 release. The other
+    packs came out byte-identical.
+  - `mines-drill`, a small campaign in the `mines` workspace. It found the
+    action only with `tales module inspect deps/powder-alarm-0.1.0.rpak exports`
+    (`transcripts/mines-drill/inspect-exports.txt` is what v0.1.0 printed).
+    Its first draft passed `blast: 2`, and v0.1.0's typecheck refused it:
+    "'blast' does not exist in type '{ readonly message: string; readonly
+    blasts: number; }'. Did you mean to write 'blasts'?". It calls the
+    action once successfully and once refused, then reads the count across
+    a save.
 - `scripts/<campaign>/`: the `tales play` scenario scripts. A `.a`/`.b` pair
   saves at the end of `.a`, and `.b` continues from that save.
   - `1-fuse-save`: save with a fuse half burnt; after loading it goes off exactly once.
@@ -41,13 +55,15 @@ change, and keep the old answer or migrate it.
     `advance_time` jump fires all three in time order.
   - `5-area-carry`: a lit object carried into another area keeps its fuse
     across the move and a save, and goes off there.
+  - `6-action-export` (`mines-drill`, seed 11): the exported action runs,
+    refuses with its reason, and its module's state survives a save.
 - `transcripts/<campaign>/`: what v0.1.0 printed for each script. On
   v0.1.0 the Linux and Windows releases printed the same.
 - `saves/<campaign>/`: the saves v0.1.0 wrote at the end of each `.a` script.
 - `source/`: the module sources the packs were made from, for reading only.
   Nothing loads them.
 
-Run headless on v0.1.0 (seed 7 for `powder`, 11 for `mines`):
+Run headless on v0.1.0 (seed 7 for `powder`, 11 for `mines` and `mines-drill`):
 
 ```bash
 tales play --campaign modules/powder-0.1.0.rpak --modules modules --seed 7 --script scripts/powder/3-same-tick.txt

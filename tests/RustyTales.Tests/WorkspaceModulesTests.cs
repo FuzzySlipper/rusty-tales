@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
 using RustyTales.Game;
+using RustyTales.Core.Modules;
 
 namespace RustyTales.Tests;
 
@@ -178,6 +179,88 @@ public sealed class WorkspaceModulesTests
             Assert.Equal("Minefield", minefield.Title);
             Assert.True(library.Load(minefield.Bundle, problems).IsValid, string.Join("\n", problems));
         });
+    }
+
+    [Fact]
+    public void AWorkspaceDependencyKeepsOtherInstalledVersionsOfItsModule()
+    {
+        // #11939 review: the workspace's deps/ holds classic 0.1.0 while the library holds classic 0.2.0
+        // and a campaign that needs it; both campaigns load with the workspace mounted.
+        using TempModules scratch = new();
+        string repository = Path.Combine(Rules.RepositoryRoot, "modules");
+        string newer = Path.Combine(scratch.Root, "src", "classic");
+        CopyDirectory(Path.Combine(repository, "classic"), newer);
+        SetVersion(newer, "0.2.0");
+        string later = Path.Combine(scratch.Root, "src", "later-crypt");
+        CopyDirectory(Path.Combine(repository, "sample-crypt"), later);
+        ReIdAndTitle(later, "later-crypt", "The Later Crypt");
+        JsonNode laterManifest = JsonNode.Parse(File.ReadAllText(Path.Combine(later, "module.json")))!;
+        laterManifest["requires"]![0]!["version"] = "^0.2.0";
+        File.WriteAllText(Path.Combine(later, "module.json"), laterManifest.ToJsonString());
+        Directory.CreateDirectory(Path.Combine(scratch.Root, "library"));
+        Directory.CreateDirectory(Path.Combine(scratch.Root, "art"));
+
+        // The art is both installed and in a workspace module folder: the same version, opened once.
+        List<string> installed =
+        [
+            EngineContentTests.Pack(newer, scratch, Path.Combine(scratch.Root, "library", "classic-0.2.0.rpak")),
+            EngineContentTests.Pack(Path.Combine(repository, "placeholder-art"), scratch, Path.Combine(scratch.Root, "art", "placeholder-art-0.1.0.rpak")),
+            PackWith(later, scratch, Path.Combine(scratch.Root, "library", "later-crypt-0.1.0.rpak"), Path.Combine(scratch.Root, "src"), repository),
+        ];
+
+        string workspace = Path.Combine(scratch.Root, "workspace");
+        CopyDirectory(Path.Combine(repository, "sample-crypt"), Path.Combine(workspace, "modules", "sample-crypt"));
+        Directory.CreateDirectory(Path.Combine(workspace, "deps"));
+        EngineContentTests.Pack(Path.Combine(repository, "classic"), scratch, Path.Combine(workspace, "deps", "classic-0.1.0.rpak"));
+        File.WriteAllText(Path.Combine(workspace, "tales.json"), """
+            {
+              "modules": ["modules", "deps", "../art"],
+              "authoring": { "modules": ["modules/sample-crypt"], "staging": ".tales/staged", "exports": "exports" }
+            }
+            """);
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            WorkspaceModules workspaces = new([workspace]);
+            int opened = 0;
+            ModuleLibrary library = new(
+                problems =>
+                {
+                    List<ProductContentBundle> modules = installed.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList();
+                    workspaces.Open(engine.Content, modules, problems);
+                    opened = modules.Count;
+                    return modules;
+                },
+                problems => workspaces.Prepare(engine.Content, problems));
+
+            List<string> problems = [];
+            IReadOnlyList<CampaignChoice> campaigns = library.Campaigns(problems);
+            Assert.Equal(5, opened); // classic 0.2.0, later-crypt, placeholder-art once, classic 0.1.0, sample-crypt
+            Assert.True(problems.Count == 0, string.Join("\n", problems));
+            foreach ((string title, string classic) in new[] { ("The Sample Crypt", "0.1.0"), ("The Later Crypt", "0.2.0") })
+            {
+                CampaignChoice choice = Assert.Single(campaigns, campaign => campaign.Title == title);
+                ModuleSet set = library.Load(choice.Bundle, []);
+                Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(diagnostic => diagnostic.Message)));
+                Assert.Equal(classic, set.LoadOrder.Single(module => module.Manifest.Id == "classic").Manifest.Version.ToString());
+            }
+        });
+    }
+
+    private static string PackWith(string directory, TempModules scratch, string output, params string[] modules)
+    {
+        (int code, string printed) = CampaignTests.Run(scratch, ["module", "pack", directory, "--output", output, .. modules.SelectMany(dir => new[] { "--modules", dir })]);
+        Assert.True(code == 0, printed);
+        return output;
+    }
+
+    private static void SetVersion(string module, string version)
+    {
+        string manifest = Path.Combine(module, "module.json");
+        JsonNode node = JsonNode.Parse(File.ReadAllText(manifest))!;
+        node["version"] = version;
+        File.WriteAllText(manifest, node.ToJsonString());
     }
 
     private static void ReIdAndTitle(string module, string id, string title)

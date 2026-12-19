@@ -1,0 +1,9 @@
+seed 11
+> tally
+  The alarm has sounded 1 time(s).
+> drill
+  Alarm 1/2: Clear the range!
+  Alarm 2/2: Clear the range!
+  You pull the drill cord.
+> tally
+  The alarm has sounded 2 time(s).

@@ -1,0 +1,258 @@
+{
+  "format": 2,
+  "modules": [
+    {
+      "id": "powder-rules",
+      "version": "0.1.0",
+      "identity": "3d812507f527af014e3ec591dfd3353ca9facfc71e5fd37269384fe835477958"
+    },
+    {
+      "id": "powder-art",
+      "version": "0.1.0",
+      "identity": "3be26210f740641abe0c73cd9a1e3daf0eca6bc8b8ba916a88e55013a3621d5d"
+    },
+    {
+      "id": "powder-alarm",
+      "version": "0.1.0",
+      "identity": "d2076447486754e96698a21fd9b8d09137a553e2a2462f2fce8fb29bf75cbba2"
+    },
+    {
+      "id": "mines-drill",
+      "version": "0.1.0",
+      "identity": "afa74e6fcda3108db5e5990d50a6de3fdb38eca0f42ff802578e3d73f599ca5a"
+    }
+  ],
+  "extensions": [],
+  "sections": {
+    "generated": {
+      "version": 1,
+      "state": {
+        "areas": []
+      }
+    },
+    "vault": {
+      "version": 1,
+      "state": {}
+    },
+    "modifiers": {
+      "version": 1,
+      "state": {}
+    },
+    "actors": {
+      "version": 1,
+      "state": {}
+    },
+    "world_interaction": {
+      "version": 1,
+      "state": {}
+    },
+    "automap": {
+      "version": 1,
+      "state": {}
+    },
+    "features": {
+      "version": 1,
+      "state": {
+        "explored_cells": [
+          "mines-drill:range@0,0",
+          "mines-drill:range@1,0"
+        ]
+      }
+    },
+    "events": {
+      "version": 1,
+      "state": {
+        "fired": []
+      }
+    },
+    "clock": {
+      "version": 1,
+      "state": {
+        "days": 0,
+        "turns": 1
+      }
+    },
+    "variables": {
+      "version": 1,
+      "state": {
+        "campaign": {},
+        "areas": {
+          "mines-drill:range": {},
+          "mines-drill:start": {}
+        }
+      }
+    },
+    "choice": {
+      "version": 1,
+      "state": {}
+    },
+    "systemic_runtime": {
+      "version": 1,
+      "state": {}
+    },
+    "ask": {
+      "version": 1,
+      "state": {}
+    },
+    "shop": {
+      "version": 1,
+      "state": {}
+    },
+    "temple": {
+      "version": 1,
+      "state": {}
+    },
+    "training": {
+      "version": 1,
+      "state": {}
+    },
+    "tavern": {
+      "version": 1,
+      "state": {}
+    },
+    "travel_service": {
+      "version": 1,
+      "state": {}
+    },
+    "party": {
+      "version": 1,
+      "state": {
+        "members": [
+          {
+            "format": 1,
+            "name": "Vell",
+            "npc": "mines-drill:sapper",
+            "modules": [
+              {
+                "id": "powder-rules",
+                "version": "0.1.0"
+              },
+              {
+                "id": "powder-art",
+                "version": "0.1.0"
+              },
+              {
+                "id": "powder-alarm",
+                "version": "0.1.0"
+              },
+              {
+                "id": "mines-drill",
+                "version": "0.1.0"
+              }
+            ],
+            "creation": "powder-rules:standard",
+            "levels": [
+              {
+                "class": "powder-rules:fighter",
+                "gain": 12
+              }
+            ],
+            "experience": 0,
+            "class_experience": {
+              "powder-rules:fighter": 0
+            },
+            "attributes": {
+              "str": 13,
+              "dex": 15,
+              "con": 14,
+              "wis": 11
+            },
+            "tracks": {
+              "hit_points": {
+                "current": 20,
+                "max": 20
+              },
+              "spells_1": {
+                "current": 0
+              }
+            },
+            "balances": {
+              "gold": 10
+            },
+            "equipment": [
+              "powder-rules:longsword"
+            ],
+            "conditions": [],
+            "portrait": "powder-art:hero_icon"
+          }
+        ],
+        "absent_npcs": []
+      }
+    },
+    "skill_teacher": {
+      "version": 1,
+      "state": {}
+    },
+    "pack": {
+      "version": 1,
+      "state": {
+        "cells": []
+      }
+    },
+    "hotbar": {
+      "version": 1,
+      "state": {
+        "active_member": 1,
+        "seeded": true
+      }
+    },
+    "loot": {
+      "version": 1,
+      "state": {}
+    },
+    "combat": {
+      "version": 1,
+      "state": {
+        "sequence": 0
+      }
+    },
+    "tactics": {
+      "version": 1,
+      "state": {
+        "areas": {}
+      }
+    },
+    "formation": {
+      "version": 1,
+      "state": {
+        "committed": {}
+      }
+    },
+    "place_mesh": {
+      "version": 1,
+      "state": {}
+    },
+    "continuous_position": {
+      "version": 1,
+      "state": {}
+    },
+    "position": {
+      "version": 1,
+      "state": {
+        "area": "mines-drill:range",
+        "x": 0,
+        "y": 0,
+        "facing": "east"
+      }
+    },
+    "world_camera": {
+      "version": 1,
+      "state": {}
+    },
+    "scripts": {
+      "version": 1,
+      "state": {
+        "powder-alarm": {
+          "state": {
+            "soundings": 1
+          },
+          "timers": []
+        }
+      }
+    }
+  },
+  "campaign": "mines-drill:campaign",
+  "seed": "11",
+  "commands": 3,
+  "ended": false
+}

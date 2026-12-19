@@ -1,0 +1,4 @@
+script exports (queries, actions and events declared in module.json):
+  powder-alarm 0.1.0:
+    query  powder-alarm:soundings(Record<string, never>) => number  — How many times the alarm has sounded in this game.
+    action powder-alarm:sound({ readonly message: string; readonly blasts: number; }) => string | void  — Sounds the camp alarm: says message once per blast and counts one sounding. Refused when blasts is less than 1.

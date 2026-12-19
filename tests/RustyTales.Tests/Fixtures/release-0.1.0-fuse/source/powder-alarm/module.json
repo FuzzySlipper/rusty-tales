@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "powder-alarm",
+  "kind": "extension",
+  "version": "0.1.0",
+  "tales": "0.1.0",
+  "title": "Powder alarm",
+  "requires": [
+    { "id": "powder-rules", "version": "^0.1.0" }
+  ],
+  "provenance": "Original content.",
+  "scripts": {
+    "files": ["scripts/alarm.ts"],
+    "state": { "soundings": 0 },
+    "exports": {
+      "queries": {
+        "soundings": { "description": "How many times the alarm has sounded in this game.", "params": {}, "returns": "number" }
+      },
+      "actions": {
+        "sound": {
+          "description": "Sounds the camp alarm: says message once per blast and counts one sounding. Refused when blasts is less than 1.",
+          "params": { "message": "string", "blasts": "number" }
+        }
+      }
+    }
+  }
+}

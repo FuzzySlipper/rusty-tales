@@ -98,7 +98,8 @@ internal sealed class WorkspaceModules
     /// workspace's copy is the one played: the containers directly in its
     /// <c>tales.json</c> module folders (packed modules it requires, such as
     /// a released extension in <c>deps/</c>, as <c>tales play</c> finds them),
-    /// then its own packed modules over those.
+    /// beside other installed versions of those modules and in place of the
+    /// same version, then its own packed modules over every copy of theirs.
     /// </summary>
     public void Open(IContentService content, List<ProductContentBundle> modules, List<string> problems)
     {
@@ -128,7 +129,7 @@ internal sealed class WorkspaceModules
             }
         }
 
-        Replace(modules, required);
+        AddVersions(modules, required);
         Replace(modules, authored);
     }
 
@@ -172,6 +173,26 @@ internal sealed class WorkspaceModules
 
         modules.AddRange(authored);
     }
+
+    /// <summary>
+    /// Adds <paramref name="required"/>, disposing only bundles that hold the same module at the same
+    /// version: the resolver picks among versions, so a campaign or save that needs another installed
+    /// version still finds it.
+    /// </summary>
+    private static void AddVersions(List<ProductContentBundle> modules, List<ProductContentBundle> required)
+    {
+        HashSet<string> versions = required.Select(ModuleVersionKey).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        foreach (ProductContentBundle replaced in modules.Where(bundle => ModuleVersionKey(bundle) is string key && versions.Contains(key)).ToList())
+        {
+            modules.Remove(replaced);
+            replaced.Dispose();
+        }
+
+        modules.AddRange(required);
+    }
+
+    private static string? ModuleVersionKey(ProductContentBundle bundle) =>
+        ManifestReader.Read(new BundleModuleSource(bundle), []) is ModuleManifest manifest ? $"{manifest.Id}@{manifest.Version}" : null;
 
     private static string PackedDirectory(string root) => WorkspacePacking.GameDirectory(root);
 
