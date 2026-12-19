@@ -46,9 +46,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # global.json pins the .NET 10 SDK: `rusty build --release` ships the
+      # runtime of the SDK that builds it, and the runner's default SDK can be
+      # a newer major than the net10.0 the player and CLI target.
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          global-json-file: global.json
 
       - name: Read the version
         id: version
