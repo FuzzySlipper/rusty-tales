@@ -174,7 +174,7 @@ internal static class ModuleSets
 
             if (diagnostics.Count == problems)
             {
-                Rehearse(engine.Content, page, builtIn, carry, checkedSets, domains, diagnostics);
+                Rehearse(engine.Content, page, builtIn, carry, checkedSets, containers, domains, diagnostics);
             }
 
             return carry;
@@ -195,9 +195,30 @@ internal static class ModuleSets
         Dictionary<string, string> builtIn,
         List<(ModuleManifest Manifest, string Container)> carry,
         List<(string Path, ModuleSet Set)> checkedSets,
+        Dictionary<string, (string Path, Dictionary<string, string> Digests)> checkedContainers,
         DomainRegistry domains,
         List<ModuleDiagnostic> diagnostics)
     {
+        // Each copy's files, read once: a container's from its inventory, the page's from its own, a directory's hashed.
+        Dictionary<string, Dictionary<string, string>> digests = new(StringComparer.Ordinal);
+        Dictionary<string, string> FilesOf(ModuleSource source)
+        {
+            string key = source.Identity ?? source.Location;
+            if (!digests.TryGetValue(key, out Dictionary<string, string>? files))
+            {
+                files = source switch
+                {
+                    _ when source.Identity is string identity && checkedContainers.TryGetValue(identity, out var recorded) => recorded.Digests,
+                    CliBundleModuleSource bundle => bundle.Digests(),
+                    FolderOfSource folder => folder.Digests(),
+                    _ => Digests(source),
+                };
+                digests[key] = files;
+            }
+
+            return files;
+        }
+
         CliContainerOpener opener = new(content);
         List<OpenedModuleContainer> opened = carry.Select(entry => entry.Container).Distinct(StringComparer.Ordinal).Select(opener.Open).ToList();
         try
@@ -231,9 +252,21 @@ internal static class ModuleSets
                 foreach (LoadedModule module in validated.LoadOrder)
                 {
                     ModuleManifest wanted = module.Manifest;
-                    ModuleVersion? got = browser.LoadOrder.FirstOrDefault(loaded => loaded.Manifest.Id == wanted.Id)?.Manifest.Version;
+                    ModuleManifest? loaded = browser.LoadOrder.FirstOrDefault(other => other.Manifest.Id == wanted.Id)?.Manifest;
+                    ModuleVersion? got = loaded?.Version;
                     if (got == wanted.Version)
                     {
+                        // The same version, but the page keeps one copy of each: another campaign's carried copy may have taken its place.
+                        if (authoredIds.Contains(wanted.Id) || SameFiles(FilesOf(wanted.Source), FilesOf(loaded!.Source)))
+                        {
+                            continue;
+                        }
+
+                        diagnostics.Add(new ModuleDiagnostic(
+                            "workspace.export.web",
+                            $"{campaign.Id} was checked with {wanted.Id} {wanted.Version} from {checkedContainers.GetValueOrDefault(wanted.Source.Identity ?? "").Path ?? wanted.Source.Location}, but in the browser it would load another copy of that version, from {loaded.Source.Location}: a page holds one copy of each version, and the campaigns this workspace authors were checked with different ones. Give the workspace one copy of {wanted.Id} {wanted.Version}, or give the other copy a version of its own.",
+                            campaign.Id,
+                            campaign.ManifestPath));
                         continue;
                     }
 
@@ -258,7 +291,7 @@ internal static class ModuleSets
     }
 
     /// <summary>One folder of a bundle as a module source of its own: the page's copy of a built-in module, under <c>content/&lt;folder&gt;/</c>.</summary>
-    private sealed class FolderOfSource(ModuleSource bundle, string prefix) : ModuleSource
+    private sealed class FolderOfSource(CliBundleModuleSource bundle, string prefix) : ModuleSource
     {
         public override string Location => bundle.PathOf(prefix);
 
@@ -275,6 +308,8 @@ internal static class ModuleSets
         public override byte[] Read(string relativePath) => bundle.Read(prefix + relativePath);
 
         public override string PathOf(string relativePath) => bundle.PathOf(prefix + relativePath);
+
+        public Dictionary<string, string> Digests() => bundle.Digests(prefix);
     }
 
     /// <summary>Each kept file of a module directory with its SHA-256.</summary>

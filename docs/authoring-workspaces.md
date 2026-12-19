@@ -264,7 +264,9 @@ or `--start <campaign>` when it authors several (with several and no
 it loads each authored campaign as the browser will, from the page's modules
 and the site's, and refuses the export when a campaign would load a version
 other than the one it was checked with (say a newer one built into the page
-that its requirement also allows): require the version it was made with. The page runs no debug
+that its requirement also allows): require the version it was made with. It
+also refuses campaigns checked with different copies of one version (from
+different `tales.json` folders), since a page holds one copy of each. The page runs no debug
 commands and can't be handed other containers: it plays only what its site
 lists.
 

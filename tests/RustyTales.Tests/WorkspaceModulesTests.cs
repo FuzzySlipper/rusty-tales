@@ -584,6 +584,48 @@ public sealed class WorkspaceModulesTests
     }
 
     [Fact]
+    public void AWebExportRefusesCampaignsCheckedWithDifferentCopiesOfOneVersion()
+    {
+        // #11922: campaign a is checked with the stock placeholder-art 0.1.0 (the page's own, so not carried) and
+        // campaign b with a repaint of 0.1.0, each from its own tales.json. The page can hold one copy: b's would replace a's.
+        using TempModules scratch = new();
+        string repository = Path.Combine(Rules.RepositoryRoot, "modules");
+        string workspace = Path.Combine(scratch.Root, "workspace");
+        string repaint = Path.Combine(scratch.Root, "src", "placeholder-art");
+        CopyKept(Path.Combine(repository, "placeholder-art"), repaint);
+        File.AppendAllText(Directory.EnumerateFiles(repaint, "*.png", SearchOption.AllDirectories).Order(StringComparer.Ordinal).First(), "repainted");
+        foreach ((string folder, string id, string art) in new[] { ("a", "sample-crypt", Path.Combine(repository, "placeholder-art")), ("b", "later-crypt", repaint) })
+        {
+            string campaign = Path.Combine(workspace, folder, id);
+            CopyDirectory(Path.Combine(repository, "sample-crypt"), campaign);
+            if (id != "sample-crypt")
+            {
+                ReIdAndTitle(campaign, id, "The Later Crypt");
+            }
+
+            Directory.CreateDirectory(Path.Combine(workspace, folder, "deps"));
+            EngineContentTests.Pack(Path.Combine(repository, "classic"), scratch, Path.Combine(workspace, folder, "deps", "classic-0.1.0.rpak"));
+            EngineContentTests.Pack(art, scratch, Path.Combine(workspace, folder, "deps", "placeholder-art-0.1.0.rpak"));
+            scratch.Write(Path.Combine("workspace", folder, "tales.json"), """{ "modules": ["deps"] }""");
+        }
+
+        WriteWorkspace(workspace, ["a/sample-crypt", "b/later-crypt"], "a", "b");
+        string page = Path.Combine(scratch.Root, "page");
+        WritePage(scratch, TalesVersion.EngineVersion);
+        string product = Path.Combine(scratch.Root, "product");
+        CopyKept(Path.Combine(repository, "classic"), Path.Combine(product, "content", "classic"));
+        CopyKept(Path.Combine(repository, "placeholder-art"), Path.Combine(product, "content", "placeholder-art"));
+        Assert.Null(ContentPacker.Pack(product, Path.Combine(page, "product.rpak")));
+
+        string site = Path.Combine(scratch.Root, "site");
+        (int code, string printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page, "--start", "sample-crypt");
+        Assert.Equal(TalesCli.Invalid, code);
+        Assert.Contains("sample-crypt was checked with placeholder-art 0.1.0", printed, StringComparison.Ordinal);
+        Assert.Contains("would load another copy of that version", printed, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(site, "index.html")));
+    }
+
+    [Fact]
     public void AWebExportOfAWorkspaceWithoutAnAuthoringSectionSaysWhatItLacks()
     {
         using TempModules scratch = new();
