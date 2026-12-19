@@ -6,10 +6,10 @@
 #
 #   1. $TALES_VERSION, when set;
 #   2. "tales": { "version" } in the tales.json of the workspace the command
-#      names: the first argument that is an existing directory inside one
-#      (`tales workspace build ../game`, `tales play --campaign
-#      ../game/modules/camp`), else an existing file inside one, else the
-#      current directory's (what `tales workspace new` writes);
+#      acts on: its --campaign or --module (`tales play --campaign
+#      ../game/modules/camp`), the path a `workspace` or `module` command
+#      names (`tales workspace build ../game`), else the current directory
+#      (what `tales workspace new` writes);
 #   3. the version `tales --install-release` installed last.
 #
 # and runs that release's own `tales` from the Tales cache
@@ -101,36 +101,53 @@ workspace_of() {
   done
 }
 
-# The tales.json whose pin picks the release, as the CLI's ReleasePin decides
-# it: the first argument naming an existing directory inside a workspace, else
-# the first naming an existing file inside one, else the current directory's.
-# Argument order and option names don't matter: `module pack --output x.rpak
-# ../game/modules/camp` and `play --campaign ../game/modules/camp` both use
-# ../game's pin.
-manifest() {
-  for kind in directory file; do
-    for arg in "$@"; do
-      case "$arg" in
-        -* | "") continue ;;
-        /*) full=$arg ;;
-        *) full="$(pwd)/$arg" ;;
-      esac
-
-      if [ "$kind" = directory ] && [ -d "$full" ]; then
-        directory=$(cd "$full" 2> /dev/null && pwd) || continue
-      elif [ "$kind" = file ] && [ -f "$full" ]; then
-        directory=$(cd "$(dirname "$full")" 2> /dev/null && pwd) || continue
-      else
-        continue
-      fi
-
-      if workspace_of "$directory"; then
-        return 0
-      fi
-    done
+# The path a command acts on, as the CLI's ReleasePin decides it: the value of
+# --campaign or --module; for `workspace` and `module` commands the first
+# operand after the subcommand (every option but --json, --install and --trace
+# takes a value); else the current directory. Dependency directories
+# (--modules) never decide.
+target() {
+  previous=""
+  for arg in "$@"; do
+    case "$previous" in
+      --campaign | --module) printf '%s\n' "$arg"; return 0 ;;
+    esac
+    previous=$arg
   done
 
-  workspace_of "$(pwd)"
+  case "${1:-}" in
+    workspace | module) ;;
+    *) pwd; return 0 ;;
+  esac
+
+  shift
+  [ $# -gt 0 ] && shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json | --install | --trace) shift ;;
+      -*) shift; [ $# -gt 0 ] && shift ;;
+      *) printf '%s\n' "$1"; return 0 ;;
+    esac
+  done
+
+  pwd
+}
+
+# The tales.json whose pin picks the release: the nearest one at or above the
+# command's target (a file's directory; a path that doesn't exist yet counts
+# from its nearest existing parent).
+manifest() {
+  path=$(target "$@")
+  case "$path" in
+    /*) ;;
+    *) path="$(pwd)/$path" ;;
+  esac
+
+  while [ ! -d "$path" ]; do
+    path=$(dirname "$path")
+  done
+
+  workspace_of "$(cd "$path" && pwd)"
 }
 
 pinned() {

@@ -119,29 +119,87 @@ public sealed class WorkspaceTests
         Assert.Null(ReleasePin.Check(["workspace", "build"], scratch.Root, fromRelease: true));
     }
 
-    [Fact]
-    public void The_pinned_workspace_is_the_one_a_command_names_in_any_argument_order_from_any_directory()
+    // ws-a pins 1.0.0 and ws-b 2.0.0; ws-0 pins 0.1.0 and holds a packed campaign. Each case is
+    // (directory under the scratch root to run from, arguments, the pin that should apply or null).
+    private static readonly (string From, string[] Args, string? Pin)[] PinCases =
+    [
+        ("ws-a", ["module", "pack", "../ws-b/modules/camp", "--output", "test.rpak"], "2.0.0"),
+        ("ws-a", ["module", "pack", "--output", "test.rpak", "../ws-b/modules/camp"], "2.0.0"),
+        ("ws-a", ["module", "inspect", "--trace", "--modules", "../ws-a/modules", "../ws-b/modules/camp"], "2.0.0"),
+        ("outside", ["play", "--modules", "../ws-a/modules", "--campaign", "../ws-b/modules/camp"], "2.0.0"),
+        ("outside", ["play", "--campaign", "../ws-b/modules/camp", "--modules", "../ws-a/modules"], "2.0.0"),
+        ("outside", ["play", "--campaign", "../ws-0/exports/smoke-0.1.0.rpak", "--modules", "../ws-b/modules"], "0.1.0"),
+        ("outside", ["play", "--modules", "../ws-b/modules", "--campaign", "../ws-0/exports/smoke-0.1.0.rpak"], "0.1.0"),
+        ("ws-a", ["sim", "duel", "--modules", "../ws-a/modules", "--module", "../ws-b/modules/camp"], "2.0.0"),
+        ("ws-a", ["workspace", "pack", "--out", "../ws-0/page", "../ws-b"], "2.0.0"),
+        ("ws-a", ["workspace", "new", "../ws-b/sub", "--kit", "tactical-dungeon"], "2.0.0"),
+        ("ws-a", ["workspace", "build"], "1.0.0"),
+        ("ws-a", ["play", "--modules", "../ws-b/modules", "--seed", "1"], "1.0.0"),
+        ("outside", ["schema"], null),
+    ];
+
+    private static string PinScratch(TempModules scratch)
     {
-        using TempModules scratch = new();
         scratch.Write("ws-a/tales.json", """{ "modules": ["modules"], "tales": { "version": "1.0.0" } }""");
         scratch.Write("ws-a/test.rpak", "an output from an earlier pack");
+        scratch.Write("ws-a/modules/rules/module.json", "{}");
         scratch.Write("ws-b/tales.json", """{ "modules": ["modules"], "tales": { "version": "2.0.0" } }""");
         scratch.Write("ws-b/modules/camp/module.json", "{}");
-        scratch.Write("ws-b/scripts/smoke.txt", "look");
-        string a = Path.Combine(scratch.Root, "ws-a");
-        string b = Path.Combine(scratch.Root, "ws-b", "tales.json");
+        scratch.Write("ws-0/tales.json", """{ "modules": ["modules"], "tales": { "version": "0.1.0" } }""");
+        scratch.Write("ws-0/exports/smoke-0.1.0.rpak", "a packed campaign");
+        scratch.Write("ws-0/page/index.html", "");
+        scratch.Write("outside/notes.txt", "");
+        return scratch.Root;
+    }
 
-        // From ws-a, whose own pin differs, wherever the module path sits among the options.
-        Assert.Equal(b, ReleasePin.Manifest(["module", "pack", "../ws-b/modules/camp", "--output", "test.rpak"], a));
-        Assert.Equal(b, ReleasePin.Manifest(["module", "pack", "--output", "test.rpak", "../ws-b/modules/camp"], a));
-        Assert.Equal(b, ReleasePin.Manifest(["play", "--campaign", "../ws-b/modules/camp", "--seed", "1"], a));
-        Assert.Equal(b, ReleasePin.Manifest(["play", "--seed", "1", "--script", "../ws-b/scripts/smoke.txt", "--campaign", "../ws-b/modules/camp"], a));
-        Assert.Equal(b, ReleasePin.Manifest(["workspace", "build", "../ws-b"], a));
+    [Fact]
+    public void The_pinned_workspace_is_the_one_the_command_acts_on_never_a_dependency_directory()
+    {
+        using TempModules scratch = new();
+        string root = PinScratch(scratch);
+        foreach ((string from, string[] args, string? pin) in PinCases)
+        {
+            string? manifest = ReleasePin.Manifest(args, Path.Combine(root, from));
+            string? found = manifest is null ? null : Workspace.Read(manifest, [])!.TalesRelease?.ToString();
+            Assert.True(pin == found, $"{string.Join(' ', args)} from {from}: expected {pin ?? "no pin"}, got {found ?? "no pin"}.");
+        }
+    }
 
-        // From outside any workspace, and with no path, the working directory decides.
-        Assert.Equal(b, ReleasePin.Manifest(["play", "--campaign", "ws-b/modules/camp"], scratch.Root));
-        Assert.Equal(Path.Combine(a, "tales.json"), ReleasePin.Manifest(["workspace", "build"], a));
-        Assert.Null(ReleasePin.Manifest(["schema"], scratch.Root));
+    [Fact]
+    public void The_shell_launcher_picks_the_release_the_cli_checks_against()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using TempModules scratch = new();
+        string root = PinScratch(scratch);
+        foreach (string version in new[] { "0.1.0", "1.0.0", "2.0.0", "9.9.9" })
+        {
+            scratch.Write($"cache/pairs/{version}/tales", $"#!/bin/sh\necho {version}\n");
+            File.SetUnixFileMode(Path.Combine(root, "cache", "pairs", version, "tales"), (UnixFileMode)0b111_101_101);
+        }
+
+        scratch.Write("cache/default", "9.9.9\n");
+        string launcher = Path.Combine(Rules.RepositoryRoot, "scripts", "release", "tales.sh");
+        foreach ((string from, string[] args, string? pin) in PinCases)
+        {
+            System.Diagnostics.ProcessStartInfo start = new("sh") { WorkingDirectory = Path.Combine(root, from), RedirectStandardOutput = true, RedirectStandardError = true };
+            start.ArgumentList.Add(launcher);
+            foreach (string arg in args)
+            {
+                start.ArgumentList.Add(arg);
+            }
+
+            start.Environment["TALES_CACHE"] = Path.Combine(root, "cache");
+            start.Environment.Remove("TALES_VERSION");
+            using System.Diagnostics.Process run = System.Diagnostics.Process.Start(start)!;
+            string ran = run.StandardOutput.ReadToEnd().Trim();
+            string errors = run.StandardError.ReadToEnd();
+            run.WaitForExit();
+            Assert.True((pin ?? "9.9.9") == ran, $"tales {string.Join(' ', args)} from {from} ran {ran}, expected {pin ?? "the default 9.9.9"}. {errors}");
+        }
     }
 
     [Fact]

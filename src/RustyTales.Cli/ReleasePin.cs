@@ -3,48 +3,74 @@ using RustyTales.Kernel.Modules;
 namespace RustyTales.Cli;
 
 /// <summary>
-/// Which workspace's <c>"tales": { "version" }</c> pin a command runs under,
-/// decided the way the <c>tales</c> launchers (<c>scripts/release/tales.sh</c>
-/// and <c>tales.ps1</c>) decide which release to run: the first argument
-/// naming an existing directory inside a workspace, else the first naming an
-/// existing file inside one, else the working directory's workspace. Argument
-/// order and option names don't matter, so <c>module pack --output x.rpak
-/// ../game/modules/camp</c> and <c>play --campaign ../game/modules/camp</c>
-/// both answer to <c>../game</c>.
+/// Which workspace's <c>"tales": { "version" }</c> pin a command runs under.
+/// The <c>tales</c> launchers (<c>scripts/release/tales.sh</c> and
+/// <c>tales.ps1</c>) pick the release by the same rule, and a test runs
+/// <c>tales.sh</c> against it. The command's target decides, never a
+/// dependency directory (<c>--modules</c>):
+/// <list type="number">
+///   <item>the value of <c>--campaign</c> or <c>--module</c> (<c>play</c>,
+///   <c>sim</c>, <c>character</c>, <c>eval</c>, <c>schema</c>, <c>map</c>,
+///   <c>workbench</c>);</item>
+///   <item>for <c>workspace</c> and <c>module</c> commands, the first operand
+///   after the subcommand, every option but <see cref="Flags"/> taking a
+///   value;</item>
+///   <item>else the working directory.</item>
+/// </list>
+/// The pin is that of the nearest <c>tales.json</c> at or above the target
+/// (a file's directory; a path that doesn't exist yet counts from its
+/// nearest existing parent), so a packed container in a workspace's
+/// <c>exports/</c> answers to that workspace.
 /// </summary>
 internal static class ReleasePin
 {
-    /// <summary>The <c>tales.json</c> whose pin applies to <paramref name="args"/>, or null outside any workspace.</summary>
-    public static string? Manifest(IReadOnlyList<string> args, string workingDirectory)
+    /// <summary>
+    /// The options of <c>workspace</c> and <c>module</c> commands that take no
+    /// value. Keep in step with those commands and with the launchers.
+    /// </summary>
+    public static readonly string[] Flags = ["--json", "--install", "--trace"];
+
+    /// <summary>The path a command acts on, or the working directory.</summary>
+    public static string Target(IReadOnlyList<string> args, string workingDirectory)
     {
-        foreach (bool directories in new[] { true, false })
+        for (int index = 0; index + 1 < args.Count; index++)
         {
-            foreach (string arg in args)
+            if (args[index] is "--campaign" or "--module")
             {
-                if (arg.Length == 0 || arg.StartsWith('-'))
+                return Path.GetFullPath(args[index + 1], workingDirectory);
+            }
+        }
+
+        if (args.Count >= 2 && args[0] is "workspace" or "module")
+        {
+            for (int index = 2; index < args.Count; index++)
+            {
+                string arg = args[index];
+                if (!arg.StartsWith('-'))
                 {
-                    continue;
+                    return Path.GetFullPath(arg, workingDirectory);
                 }
 
-                string full;
-                try
+                if (!Flags.Contains(arg))
                 {
-                    full = Path.GetFullPath(arg, workingDirectory);
-                }
-                catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
-                {
-                    continue;
-                }
-
-                bool named = directories ? Directory.Exists(full) : File.Exists(full);
-                if (named && Workspace.FindManifest(full) is string manifest)
-                {
-                    return manifest;
+                    index++;
                 }
             }
         }
 
-        return Workspace.FindManifest(workingDirectory);
+        return workingDirectory;
+    }
+
+    /// <summary>The <c>tales.json</c> whose pin applies to <paramref name="args"/>, or null outside any workspace.</summary>
+    public static string? Manifest(IReadOnlyList<string> args, string workingDirectory)
+    {
+        string target = Target(args, workingDirectory);
+        while (!File.Exists(target) && !Directory.Exists(target) && Path.GetDirectoryName(target) is string parent)
+        {
+            target = parent;
+        }
+
+        return Workspace.FindManifest(target);
     }
 
     /// <summary>

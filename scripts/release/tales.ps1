@@ -3,9 +3,9 @@
 # install-tales.ps1 puts this script and tales.cmd, which runs it, in
 # ~\.local\bin. The Windows counterpart of tales.sh: each run picks a Tales
 # version from $env:TALES_VERSION, else "tales": { "version" } in the tales.json
-# of the workspace the command names (the first argument that is an existing
-# directory inside one, else an existing file inside one, else the current
-# directory's), else the version
+# of the workspace the command acts on (its --campaign or --module, the path a
+# `workspace` or `module` command names, else the current directory), else the
+# version
 # `tales --install-release` installed last, and runs that release's own tales
 # from the Tales cache (%LOCALAPPDATA%\rusty-tales\pairs\<version>), fetching
 # it from the rusty-tales GitHub Releases the first time.
@@ -81,23 +81,35 @@ function Get-WorkspaceOf([string]$directory) {
     return ""
 }
 
-# The tales.json whose pin picks the release, as the CLI's ReleasePin decides
-# it: the first argument naming an existing directory inside a workspace, else
-# the first naming an existing file inside one, else the current directory's.
-function Get-Manifest([object[]]$arguments) {
+# The path a command acts on, as the CLI's ReleasePin decides it: the value of
+# --campaign or --module; for `workspace` and `module` commands the first
+# operand after the subcommand (every option but --json, --install and --trace
+# takes a value); else the current directory. Dependency directories
+# (--modules) never decide.
+function Get-Target([object[]]$arguments) {
     $here = (Get-Location).Path
-    foreach ($kind in @("Container", "Leaf")) {
-        foreach ($argument in $arguments) {
-            $text = [string]$argument
-            if (-not $text -or $text.StartsWith("-")) { continue }
-            try { $full = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($here, $text)) } catch { continue }
-            if (-not (Test-Path -LiteralPath $full -PathType $kind)) { continue }
-            $directory = if ($kind -eq "Container") { $full } else { Split-Path $full -Parent }
-            $manifest = Get-WorkspaceOf $directory
-            if ($manifest) { return $manifest }
+    for ($index = 0; $index + 1 -lt $arguments.Count; $index++) {
+        if (@("--campaign", "--module") -contains [string]$arguments[$index]) { return [string]$arguments[$index + 1] }
+    }
+    if ($arguments.Count -ge 2 -and @("workspace", "module") -contains [string]$arguments[0]) {
+        for ($index = 2; $index -lt $arguments.Count; $index++) {
+            $argument = [string]$arguments[$index]
+            if (-not $argument.StartsWith("-")) { return $argument }
+            if (@("--json", "--install", "--trace") -notcontains $argument) { $index++ }
         }
     }
-    return Get-WorkspaceOf $here
+    return $here
+}
+
+# The tales.json whose pin picks the release: the nearest one at or above the
+# command's target (a file's directory; a path that doesn't exist yet counts
+# from its nearest existing parent).
+function Get-Manifest([object[]]$arguments) {
+    $here = (Get-Location).Path
+    $path = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($here, (Get-Target $arguments)))
+    while ($path -and -not (Test-Path -LiteralPath $path -PathType Container)) { $path = Split-Path $path -Parent }
+    if (-not $path) { $path = $here }
+    return Get-WorkspaceOf $path
 }
 
 function Get-Pinned([object[]]$arguments) {

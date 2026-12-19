@@ -20,8 +20,10 @@
 #     and plays the campaign against the packed modules alone,
 #   - starts the desktop player on the workspace and checks it opens a
 #     window and stays up, saving a screenshot as player.png in the work
-#     folder. On Linux with no display it checks only that the player asks
-#     for a window, and says so.
+#     folder: on Windows a window the release's processes own; on macOS (or
+#     Linux with a display) the player still up with no host error. On Linux
+#     with no display it checks only that the player asks for a window, and
+#     says so.
 #
 # Run in CI by .github/workflows/release.yml; needs bash, curl, tar and sed,
 # and Git Bash on Windows.
@@ -162,7 +164,7 @@ step "starting the desktop player on the workspace"
 tales workspace launch > "$work/launch.log" 2>&1 &
 launch=$!
 sleep 20
-if [ "$windows" = 0 ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+if [ "$rid" = linux-x64 ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
   # No display: the player must fail asking for one; a streaming build keeps running instead.
   if kill -0 "$launch" 2> /dev/null; then
     pkill -f "$release/" || true
@@ -198,7 +200,17 @@ elif [ "$windows" = 1 ]; then
   step "the player's window: $window (screenshot in $work/player.png)"
   taskkill //F //T //PID "$(cat "/proc/$launch/winpid")" > /dev/null
 else
-  if command -v import > /dev/null; then import -window root "$work/player.png" || true; fi
+  # macOS, or Linux with a display: the player is still up with no host error,
+  # and a screenshot of the screen shows its window.
+  if grep -q "^Error:" "$work/launch.log"; then
+    fail "the player reported an error: $(cat "$work/launch.log")"
+  fi
+  if [ "$rid" = osx-arm64 ]; then
+    screencapture -x "$work/player.png" || true
+  elif command -v import > /dev/null; then
+    import -window root "$work/player.png" || true
+  fi
+  step "the player is up with no errors (screenshot in $work/player.png)"
   pkill -f "$release/" || true
   kill "$launch" 2> /dev/null || true
 fi
