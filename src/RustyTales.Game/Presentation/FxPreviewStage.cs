@@ -39,6 +39,7 @@ public sealed class FxPreviewStage : IDisposable
     private readonly List<PreviewEmitter> _emitters = [];
     private readonly List<PreviewLight> _lights = [];
     private readonly List<ulong> _activeDecals = [];
+    private readonly List<(RenderResource Texture, string Image, DecalRequest Request)> _waitingDecals = [];
     private readonly List<IDisposable> _ownedResources = [];
     private readonly List<IDisposable> _retiredResources = [];
 
@@ -254,6 +255,7 @@ public sealed class FxPreviewStage : IDisposable
         EnsureStageResources();
         ApplyStageCamera(camera);
         ApplyStageEnvironment();
+        PlaceWaitingDecals();
 
         // Floor slab
         facts.Add(new AppearanceFact(
@@ -368,7 +370,13 @@ public sealed class FxPreviewStage : IDisposable
     /// <summary>Advances lights, burst auto-replay, and projectile preview motion.</summary>
     public bool Tick(PlaybackFrames frames, double deltaSeconds)
     {
-        if (!IsActive || _timeScale <= 0.001f)
+        if (!IsActive)
+        {
+            return false;
+        }
+
+        PlaceWaitingDecals();
+        if (_timeScale <= 0.001f)
         {
             return false;
         }
@@ -656,12 +664,8 @@ public sealed class FxPreviewStage : IDisposable
                 float yawRad = EnvironmentalFx.OptionalFloat(d, "rotation", 0f) * MathF.PI / 180f;
                 ulong decalId = nextDecalId++;
                 _previewDecalIds.CheckUsedTo(nextDecalId);
-                if (!_fx.Decals.Place(decalId, tex, assetDef.QualifiedId))
-                {
-                    continue;
-                }
-
-                _engine.CameraView.SetDecal(new DecalRequest(
+                // Placed when the stage shows, once the scene it replaces has let go of the decal image.
+                _waitingDecals.Add((tex, assetDef.QualifiedId, new DecalRequest(
                     decalId,
                     new Vector3(baseAnchor.X, 0.02f, baseAnchor.Z) + localOffset,
                     Quaternion.CreateFromAxisAngle(Vector3.UnitY, yawRad),
@@ -675,8 +679,22 @@ public sealed class FxPreviewStage : IDisposable
                     OnVegetation: false,
                     OnAnimatedMeshes: false,
                     LifeSeconds: 0f,
-                    FadeSeconds: 0f));
-                _activeDecals.Add(decalId);
+                    FadeSeconds: 0f)));
+            }
+        }
+    }
+
+    /// <summary>Places the preview's decals that wait on the view's decal image.</summary>
+    private void PlaceWaitingDecals()
+    {
+        for (int index = 0; index < _waitingDecals.Count; index++)
+        {
+            (RenderResource texture, string image, DecalRequest request) = _waitingDecals[index];
+            if (_fx.Decals.Place(request.Id, texture, image))
+            {
+                _engine.CameraView.SetDecal(request);
+                _activeDecals.Add(request.Id);
+                _waitingDecals.RemoveAt(index--);
             }
         }
     }
@@ -814,6 +832,7 @@ public sealed class FxPreviewStage : IDisposable
         }
 
         _activeDecals.Clear();
+        _waitingDecals.Clear();
 
         _retiredResources.AddRange(_ownedResources);
         _ownedResources.Clear();

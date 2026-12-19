@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Rusty.Engine;
+using Rusty.Engine.Debugging;
 using Rusty.Engine.Testing;
 using RustyTales.Cli;
 using RustyTales.Core.Modules;
@@ -309,6 +310,74 @@ public sealed class FxPhase1Tests
             fx.Tick(new PlaybackFrames(engine.Graphics), 0.016);
             Assert.Equal("art:scorch", fx.Decals.Image);
             Assert.Equal(1, fx.Decals.Readout()["placed"]!.GetValue<int>());
+        });
+    }
+
+    [Fact]
+    public void TheFxPreviewShowsItsDecalOnTheFirstPublishOverAnAreaDecalOnAnotherImage()
+    {
+        // rusty-goldbox #11938 review round 3: a preview decal on another image than a visible area stamp
+        // was refused before the area let go of the view's decal image.
+        using TempModules modules = new();
+        string rulesDir = modules.Module("rules", "ruleset");
+        modules.Write("rules/attr.json", """{ "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 }""");
+        modules.Write("rules/hp.json", """{ "type": "track", "id": "hp", "name": "HP", "max": "10" }""");
+        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "array", "array": [12], "default": true }""");
+        string artDir = modules.Module("art", "assets");
+        File.WriteAllBytes(Path.Combine(artDir, "scorch.png"), RuntimeTileMutationTests.SolidPng(16, 16, 40, 30, 20));
+        File.WriteAllBytes(Path.Combine(artDir, "sigil.png"), RuntimeTileMutationTests.SolidPng(16, 16, 240, 220, 120));
+        modules.Write("art/assets.json", """
+            [
+              { "type": "asset", "id": "scorch", "media": "image", "file": "scorch.png" },
+              { "type": "asset", "id": "sigil", "media": "image", "file": "sigil.png" }
+            ]
+            """);
+        string taleDir = modules.Module("tale", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}");
+        modules.Write("tale/campaign.json", """
+            [
+              { "type": "campaign", "id": "tale", "name": "Decal Tale", "start": { "area": "yard", "entry": "in" }, "party": { "min": 1, "max": 1 } },
+              { "type": "area", "id": "yard", "name": "Yard", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } },
+              { "type": "fx", "id": "scorch", "name": "Scorch", "decals": [{ "asset": "art:scorch" }] }
+            ]
+            """);
+        string packedDir = Path.Combine(modules.Root, "packed");
+        Directory.CreateDirectory(packedDir);
+        List<string> containers = [];
+        foreach (string dir in new[] { rulesDir, artDir, taleDir })
+        {
+            string rpak = Path.Combine(packedDir, $"{Path.GetFileName(dir)}.rpak");
+            Assert.Null(ContentPacker.Pack(dir, rpak));
+            containers.Add(rpak);
+        }
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            session.Refresh();
+            Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = Assert.Single(session.Campaigns).Bundle, seed = "1" }));
+            Run(session, engine, """{ "action": "roll", "name": "Ada" }""");
+            Run(session, engine, """{ "action": "begin" }""");
+            Core.Definitions.Definition area = session.Runner!.State.Area;
+            session.Runner.State.Features.ScriptDecals[$"{area.QualifiedId}@burn"] = new Core.Domains.ScriptDecal("tale:scorch", 0, 0, 0);
+
+            using SceneView view = new(engine, library);
+            TalesDebugModule debug = new(session, engine, () => view.Show(session), view);
+            view.Show(session);
+            Assert.Equal("art:scorch", view.Decals.Image);
+
+            string sigil = """{ "id": "sigil", "decals": [{ "asset": "art:sigil" }] }""";
+            DebugCommandResult preview = debug.FxPreview("b64:" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(sigil)), null, null, null);
+            Assert.True(preview.Succeeded, preview.Message);
+            Assert.Equal("art:sigil", view.Decals.Image);
+            Assert.Equal(1, view.Decals.Readout()["placed"]!.GetValue<int>());
+            Assert.Empty(view.Decals.TakeWarnings());
+
+            // Leaving the preview gives the view back to the area's scorch.
+            Assert.True(debug.FxClear().Succeeded);
+            Assert.Equal("art:scorch", view.Decals.Image);
+            Assert.Empty(view.Decals.TakeWarnings());
         });
     }
 

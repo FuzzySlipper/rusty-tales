@@ -485,9 +485,11 @@ internal sealed class SceneView : IDisposable
             CampaignState state = runner.State;
             if (session.Screen == Screen.Combat && session.Combat is CombatObservation live && session.CombatMetadata is PendingCombatState pending)
             {
-                // The outgoing area lets go of the camera's decal image before the fight places its own.
+                // The outgoing area (its fx, prefabs and tactical action decals) lets go of the camera's decal image
+                // before the fight places its own.
                 _fx.Clear();
                 _prefabs.Clear();
+                _tactical.Clear();
                 _showingCombat = true;
                 combatLighting = live.Lighting;
                 RustyTales.Core.Grids.ProjectedBattlefield? projected = runner.Fights.ProjectedBattlefieldFor(pending);
