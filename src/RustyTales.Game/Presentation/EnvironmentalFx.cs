@@ -189,7 +189,15 @@ public sealed class EnvironmentalFx : IDisposable
         _atmosphereKey = key;
         if (!resolved.HasAny)
         {
-            if (_atmosphereApplied)
+            if (_atmosphereApplied && transition > 0)
+            {
+                // A script cleared the last of the atmosphere over time: fog and bloom ease out to clear air.
+                _atmosphereApplied = false;
+                StartEase(NoFog, NoBloom, transition);
+                _engine.CameraView.SetWind(new WindRequest(Vector2.UnitX, 0f, 0f));
+                _engine.CameraView.SetPrecipitation(new PrecipitationRequest(0, PrecipitationShape.Flake, Vector3.Zero, 0.01f, 0f, new Color(1, 1, 1, 0), false, 1f, 1f, 0f));
+            }
+            else if (_atmosphereApplied)
             {
                 ResetAtmosphere();
                 _atmosphereKey = key;
@@ -284,10 +292,13 @@ public sealed class EnvironmentalFx : IDisposable
 
     private static readonly BloomRequest NoBloom = new(1f, 0f);
 
-    /// <summary>Sends <paramref name="fog"/> and <paramref name="bloom"/> at once, or eases toward them over <paramref name="seconds"/>.</summary>
+    /// <summary>
+    /// Sends <paramref name="fog"/> and <paramref name="bloom"/> at once, or eases toward them over
+    /// <paramref name="seconds"/> from what is shown: clear air and no bloom when nothing has been sent yet.
+    /// </summary>
     private void StartEase(FogRequest fog, BloomRequest bloom, double seconds)
     {
-        if (seconds <= 0 || _fogShown is null || _bloomShown is null)
+        if (seconds <= 0)
         {
             _easeSeconds = 0;
             SendFog(fog);
@@ -295,8 +306,8 @@ public sealed class EnvironmentalFx : IDisposable
             return;
         }
 
-        _fogFrom = _fogShown;
-        _bloomFrom = _bloomShown;
+        _fogFrom = _fogShown ?? NoFog;
+        _bloomFrom = _bloomShown ?? NoBloom;
         _fogTo = fog;
         _bloomTo = bloom;
         _easeSeconds = seconds;
@@ -351,6 +362,9 @@ public sealed class EnvironmentalFx : IDisposable
         // The same fog with nothing in the air: no density, and a linear wall pushed out of sight.
         static FogRequest Clear(FogRequest fog) => fog with { Start = 400f, End = 500f, Density = 0f };
     }
+
+    /// <summary>The fog and bloom last sent to the camera (none before the first), for checks.</summary>
+    internal (FogRequest? Fog, BloomRequest? Bloom) Shown => (_fogShown, _bloomShown);
 
     private void SendFog(FogRequest fog)
     {

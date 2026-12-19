@@ -1193,8 +1193,22 @@ internal sealed class SceneView : IDisposable
                 aspect,
                 spec.IsClassicOverhead ? null : GroundUnder);
             descriptor = frame.Descriptor;
+
+            // A shake slides the view across the ground: an orthographic camera shows no movement along its own axis.
+            Vector3 shake = ShakeOffset();
+            if (shake != Vector3.Zero)
+            {
+                Vector3 across = new(shake.X, 0f, shake.Z);
+                descriptor = new CameraDescriptor(
+                    frame.Pose with { Position = frame.Pose.Position + across },
+                    CameraBasisMode.Derived,
+                    default,
+                    frame.Descriptor.Projection,
+                    frame.Descriptor.Viewport);
+            }
+
             _sceneEye.Position = frame.Pose.Position;
-            _lastPublishedCamera = frame.Descriptor;
+            _lastPublishedCamera = descriptor;
             _lastPublishedAspect = frame.Aspect;
             _lastPublishedTarget = frame.Target;
             _lastPublishedOrthoHeight = frame.OrthoHeight;
@@ -1204,20 +1218,11 @@ internal sealed class SceneView : IDisposable
             Vector3 finalEye = eye;
             double finalPitch = pitch;
             double finalYaw = yaw;
-            if (_realtimeShakeRemaining > 0f && _realtimeShakeDuration > 0f)
+            finalEye += ShakeOffset();
+            if (_realtimeShakeRemaining > 0f && _realtimeShakeDuration > 0f && MathF.Abs(_realtimeCameraKick) > 1e-4f)
             {
                 float decay = Math.Clamp(_realtimeShakeRemaining / _realtimeShakeDuration, 0f, 1f);
-                if (_realtimeShakeAmplitude > 0f)
-                {
-                    float phase = (float)(_worldSeconds * 48.0);
-                    float mag = _realtimeShakeAmplitude * decay;
-                    finalEye += new Vector3(MathF.Sin(phase) * mag, MathF.Cos(phase * 1.37f) * mag * 0.7f, MathF.Cos(phase * 0.83f) * mag);
-                }
-
-                if (MathF.Abs(_realtimeCameraKick) > 1e-4f)
-                {
-                    finalPitch += _realtimeCameraKick * 2.8 * decay;
-                }
+                finalPitch += _realtimeCameraKick * 2.8 * decay;
             }
 
             descriptor = Camera(new CameraPose(finalEye, finalPitch, finalYaw), _activeFieldOfView, _activeNearClip, _activeFarClip);
@@ -1231,6 +1236,20 @@ internal sealed class SceneView : IDisposable
         _lights.Carry(eye, _worldSeconds);
         _engine.CameraView.UpdateCameraSample(new CameraSampleRequest(_camera, descriptor, _worldSeconds, _stepSeconds, CameraInterpolation.Pose, (byte)(_cameraCut ? 1 : 0)));
         _cameraCut = false;
+    }
+
+    /// <summary>Where a running shake (a hit, or a script's camera_cue) moves the camera at this world time; zero when none runs.</summary>
+    private Vector3 ShakeOffset()
+    {
+        if (_realtimeShakeRemaining <= 0f || _realtimeShakeDuration <= 0f || _realtimeShakeAmplitude <= 0f)
+        {
+            return Vector3.Zero;
+        }
+
+        float decay = Math.Clamp(_realtimeShakeRemaining / _realtimeShakeDuration, 0f, 1f);
+        float phase = (float)(_worldSeconds * 48.0);
+        float mag = _realtimeShakeAmplitude * decay;
+        return new Vector3(MathF.Sin(phase) * mag, MathF.Cos(phase * 1.37f) * mag * 0.7f, MathF.Cos(phase * 0.83f) * mag);
     }
 
     private double ReadViewportAspect()

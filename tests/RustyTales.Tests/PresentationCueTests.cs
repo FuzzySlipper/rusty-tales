@@ -49,6 +49,12 @@ public sealed class PresentationCueTests
         command("bad-decal", function () {
           op({ op: "set_decal", id: "x", fx: "cue-test:plain_glow" });
         });
+        command("bad-fog", function () {
+          op({ op: "set_atmosphere", fog: { mode: "linear", color: "dusk" } });
+        });
+        command("bad-sky-after-clear", function () {
+          op({ op: "set_atmosphere", clear: ["fog", "precipitation"], sky: { color: "dusk" }, transition: 9 });
+        });
         command("bad-colour", function () {
           op({ op: "set_atmosphere", sky: { color: "dusk" } });
         });
@@ -57,6 +63,9 @@ public sealed class PresentationCueTests
         });
         command("bad-cell", function () {
           op({ op: "change_cells", open_cells: [[9, 0]] });
+        });
+        command("bad-wall-action", function () {
+          op({ op: "change_cells", set_walls: [{ at: [1, 0], facing: "east" }] });
         });
         command("bad-edge", function () {
           op({ op: "change_cells", set_walls: [{ id: "nowhere", edge: "open" }] });
@@ -117,10 +126,18 @@ public sealed class PresentationCueTests
         ulong revision = state.Features.PresentationRevision;
         Assert.Contains("declares no decals", Failure(runner, "bad-decal"));
         Assert.Contains("sky.color must be a hex colour", Failure(runner, "bad-colour"));
+        Assert.Contains("fog.color must be a hex colour", Failure(runner, "bad-fog"));
+        Assert.Contains("sky.color must be a hex colour", Failure(runner, "bad-sky-after-clear"));
+        Assert.Equal("#3a2a40", Resolve(runner, area).ResolvedFogColor);
+        Assert.Equal("exponential", Resolve(runner, area).Fog!.Value.GetProperty("mode").GetString());
+        Assert.Equal(600, Resolve(runner, area).Precipitation!.Value.GetProperty("drops").GetInt32());
+        Assert.Equal(4, state.Features.AtmosphereOverrides[area.QualifiedId].Transition);
+        Assert.Equal(revision, state.Features.PresentationRevision);
         Assert.Contains("$.strenght: 'strenght' isn't a field here", Failure(runner, "bad-field"));
         Assert.Contains("strength must be > 0 and at most 1", Failure(runner, "bad-shake"));
         Assert.Contains("$.open_cells[0] [9,0] is outside cue-test:yard, whose map is 3 by 1", Failure(runner, "bad-cell"));
         Assert.Contains("has no named edge or door \"nowhere\"", Failure(runner, "bad-edge"));
+        Assert.Contains("$.set_walls[0] needs \"edge\" (the edge to set), or \"toggle\": true", Failure(runner, "bad-wall-action"));
         Assert.Equal("#1a1024", runner.Lighting.EvaluateSky(area).Color);
         Assert.Single(state.Features.ScriptDecals);
 
@@ -144,6 +161,91 @@ public sealed class PresentationCueTests
         Assert.Null(Resolve(after, area).Precipitation);
         Assert.DoesNotContain(after.Execute("unscorch", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact);
         Assert.Empty(reloaded.Features.ScriptDecals);
+    }
+
+    private const string TileScript = """
+        command("wall-up", function () {
+          op({ op: "change_cells", set_tiles: [{ at: [1, 0], tile: "Stone Wall" }] });
+        });
+        command("bad-tile-name", function () {
+          op({ op: "change_cells", set_tiles: [{ at: [2, 0], tile: "#" }, { at: [1, 0], tile: "Lava" }] });
+        });
+        command("bad-tile-cell", function () {
+          op({ op: "change_cells", set_tiles: [{ at: [7, 0], tile: "." }] });
+        });
+        command("bad-tile-direction", function () {
+          op({ op: "change_cells", set_tiles: [{ direction: "west", tile: "." }] });
+        });
+        command("no-tile-action", function () {
+          op({ op: "change_cells", set_tiles: [{ at: [1, 0] }] });
+        });
+        command("restore", function () {
+          op({ op: "change_cells", set_tiles: [{ at: [1, 0], clear: true }] });
+        });
+        """;
+
+    [Fact]
+    public void Change_cells_refuses_tile_entries_it_would_skip_and_keeps_the_map()
+    {
+        using TempModules modules = new();
+        string moduleDir = modules.Manifest("tile-cue", """
+        {
+          "format": 1,
+          "id": "tile-cue",
+          "kind": "campaign",
+          "version": "1.0.0",
+          "title": "Tile cue test",
+          "provenance": "Original test fixture.",
+          "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "placeholder-art", "version": "^0.1.0" }],
+          "scripts": { "files": ["scripts/main.ts"] }
+        }
+        """);
+        File.WriteAllBytes(Path.Combine(moduleDir, "tiles.png"), RuntimeTileMutationTests.SolidPng(64, 32, 90, 110, 120));
+        modules.Write("tile-cue/map.json", """
+        [
+          { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] },
+          {
+            "type": "tileset",
+            "id": "tiles",
+            "name": "Tiles",
+            "sheet": "sheet",
+            "tiles": {
+              ".": { "name": "Floor", "tile": 0 },
+              "#": { "name": "Stone Wall", "tile": 1, "passable": false, "blocks_sight": true }
+            }
+          },
+          {
+            "type": "area",
+            "id": "hall",
+            "name": "Hall",
+            "view": "overhead",
+            "tilemap": { "tileset": "tiles", "layers": [["...", "..."]] },
+            "entries": { "start": { "at": [0, 0], "facing": "east" } }
+          },
+          { "type": "campaign", "id": "run", "name": "Run", "party": { "min": 1, "max": 4 }, "start": { "area": "hall", "entry": "start" } }
+        ]
+        """);
+        modules.Write("tile-cue/scripts/main.ts", TileScript);
+        modules.Write("tile-cue/scripts/out/main.js", TileScript);
+        ModuleSet set = ModuleLoader.Load(moduleDir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.Message)));
+        (CampaignState state, CampaignRunner runner) = Start(modules, set);
+        Definition area = set.Rules!.OfType(DefinitionTypes.Area).Single();
+        string wallCell = state.CellKey(area, 1, 0);
+
+        Assert.DoesNotContain(runner.Execute("wall-up", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact);
+        Assert.Equal('#', state.Features.TileOverrides[wallCell]);
+
+        // Each mistake names the entry and changes nothing: the wall stays, and [2, 0] isn't rewritten.
+        Assert.Contains("$.set_tiles[1].tile: \"Lava\" isn't a tile of tile-cue:hall's tileset. Tiles: Floor ('.'), Stone Wall ('#')", Failure(runner, "bad-tile-name"));
+        Assert.Contains("$.set_tiles[0] [7,0] is outside tile-cue:hall, whose tilemap is 3 by 2", Failure(runner, "bad-tile-cell"));
+        Assert.Contains("$.set_tiles[0] [-1,0] is outside tile-cue:hall", Failure(runner, "bad-tile-direction"));
+        Assert.Contains("$.set_tiles[0] needs \"tile\" (a glyph or tile name), or \"clear\": true", Failure(runner, "no-tile-action"));
+        Assert.Equal('#', state.Features.TileOverrides[wallCell]);
+        Assert.Single(state.Features.TileOverrides);
+
+        Assert.DoesNotContain(runner.Execute("restore", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact);
+        Assert.Empty(state.Features.TileOverrides);
     }
 
     private static ResolvedAreaAtmosphere Resolve(CampaignRunner runner, Definition area) => AreaAtmosphereResolver.Resolve(

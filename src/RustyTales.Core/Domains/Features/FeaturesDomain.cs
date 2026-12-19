@@ -521,6 +521,8 @@ public sealed class AtmosphereOverride
 
     /// <summary>Seconds presentation takes to ease from the previous atmosphere to this one (0: at once).</summary>
     public double Transition { get; set; }
+
+    public AtmosphereOverride Copy() => (AtmosphereOverride)MemberwiseClone();
 }
 
 /// <summary>A saved stamp of an fx definition's decals (and its lights and emitters) at a cell, from <c>set_decal</c>.</summary>

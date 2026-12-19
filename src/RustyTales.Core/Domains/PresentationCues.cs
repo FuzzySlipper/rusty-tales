@@ -91,14 +91,46 @@ internal static class PresentationCues
         CampaignContext campaign = CampaignContext.Of(context);
         Definition area = Area(campaign, json);
         FeatureState features = campaign.Campaign.Features;
-        features.PresentationRevision++;
         if (json.TryGetProperty("reset", out JsonElement reset) && reset.ValueKind == JsonValueKind.True)
         {
+            features.PresentationRevision++;
             features.AtmosphereOverrides.Remove(area.QualifiedId);
             return;
         }
 
-        AtmosphereOverride entry = features.AtmosphereOverrides.TryGetValue(area.QualifiedId, out AtmosphereOverride? existing) ? existing : new AtmosphereOverride();
+        // Check every value before changing anything, so a refused cue leaves the saved override as it was.
+        if (json.TryGetProperty("fog", out JsonElement fog) && fog.TryGetProperty("color", out JsonElement fogColor)
+            && !string.Equals(fogColor.GetString(), "horizon", StringComparison.OrdinalIgnoreCase))
+        {
+            Color(fogColor.GetString()!, "set_atmosphere fog.color");
+        }
+
+        string? skyColor = null;
+        string? skyHorizon = null;
+        if (json.TryGetProperty("sky", out JsonElement sky))
+        {
+            if (sky.TryGetProperty("color", out JsonElement color))
+            {
+                skyColor = Color(color.GetString()!, "set_atmosphere sky.color");
+            }
+
+            if (sky.TryGetProperty("horizon", out JsonElement horizon))
+            {
+                skyHorizon = Color(horizon.GetString()!, "set_atmosphere sky.horizon");
+            }
+        }
+
+        double? transitionSeconds = null;
+        if (json.TryGetProperty("transition", out JsonElement transition))
+        {
+            transitionSeconds = transition.GetDouble() >= 0
+                ? transition.GetDouble()
+                : throw new ScriptValueException("set_atmosphere transition must be >= 0 seconds.");
+        }
+
+        AtmosphereOverride entry = features.AtmosphereOverrides.TryGetValue(area.QualifiedId, out AtmosphereOverride? existing)
+            ? existing.Copy()
+            : new AtmosphereOverride();
         if (json.TryGetProperty("clear", out JsonElement clear))
         {
             foreach (JsonElement block in clear.EnumerateArray())
@@ -123,32 +155,10 @@ internal static class PresentationCues
             }
         }
 
-        if (json.TryGetProperty("fog", out JsonElement fog) && fog.TryGetProperty("color", out JsonElement fogColor)
-            && !string.Equals(fogColor.GetString(), "horizon", StringComparison.OrdinalIgnoreCase))
-        {
-            Color(fogColor.GetString()!, "set_atmosphere fog.color");
-        }
-
-        if (json.TryGetProperty("sky", out JsonElement sky))
-        {
-            if (sky.TryGetProperty("color", out JsonElement color))
-            {
-                entry.SkyColor = Color(color.GetString()!, "set_atmosphere sky.color");
-            }
-
-            if (sky.TryGetProperty("horizon", out JsonElement horizon))
-            {
-                entry.SkyHorizon = Color(horizon.GetString()!, "set_atmosphere sky.horizon");
-            }
-        }
-
-        if (json.TryGetProperty("transition", out JsonElement transition))
-        {
-            entry.Transition = transition.GetDouble() >= 0
-                ? transition.GetDouble()
-                : throw new ScriptValueException("set_atmosphere transition must be >= 0 seconds.");
-        }
-
+        entry.SkyColor = skyColor ?? entry.SkyColor;
+        entry.SkyHorizon = skyHorizon ?? entry.SkyHorizon;
+        entry.Transition = transitionSeconds ?? entry.Transition;
+        features.PresentationRevision++;
         features.AtmosphereOverrides[area.QualifiedId] = entry;
     }
 
@@ -165,9 +175,9 @@ internal static class PresentationCues
 
         FeatureState features = campaign.Campaign.Features;
         string key = BoardObjects.KeyOf(area.QualifiedId, id);
-        features.PresentationRevision++;
         if (json.TryGetProperty("remove", out JsonElement remove) && remove.ValueKind == JsonValueKind.True)
         {
+            features.PresentationRevision++;
             features.ScriptDecals.Remove(key);
             return;
         }
@@ -186,6 +196,7 @@ internal static class PresentationCues
             ? (at[0].GetInt32(), at[1].GetInt32())
             : (campaign.Campaign.X, campaign.Campaign.Y);
         double rotation = json.TryGetProperty("rotation", out JsonElement rot) ? rot.GetDouble() : 0;
+        features.PresentationRevision++;
         features.ScriptDecals[key] = new ScriptDecal(fx.QualifiedId, x, y, rotation);
     }
 
@@ -263,7 +274,18 @@ internal static class PresentationCues
                 {
                     throw new ScriptValueException($"change_cells {path} needs an \"id\", or \"at\" with \"facing\".");
                 }
+
+                bool toggles = wall.TryGetProperty("toggle", out JsonElement toggle) && toggle.ValueKind == JsonValueKind.True;
+                if (!toggles && !wall.TryGetProperty("edge", out _))
+                {
+                    throw new ScriptValueException($"change_cells {path} needs \"edge\" (the edge to set), or \"toggle\": true.");
+                }
             }
+        }
+
+        if (json.TryGetProperty("set_tiles", out JsonElement tiles))
+        {
+            CheckTiles(campaign, area, tiles);
         }
 
         foreach (string list in new[] { "open_cells", "close_cells", "toggle_cells" })
@@ -275,6 +297,56 @@ internal static class PresentationCues
                 {
                     Cell(at, $"$.{list}[{index++}]");
                 }
+            }
+        }
+    }
+
+    /// <summary>Refuses a tile entry a trigger would skip or misread: no tilemap, a cell off a map that doesn't wrap, an unknown tile, or neither tile nor clear.</summary>
+    private static void CheckTiles(CampaignContext campaign, Definition area, JsonElement tiles)
+    {
+        if (!campaign.Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))
+        {
+            throw new ScriptValueException($"change_cells $.set_tiles: {area.QualifiedId} has no tilemap; set_tiles changes tilemap cells (use set_walls or open_cells on other maps).");
+        }
+
+        bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
+        int index = 0;
+        foreach (JsonElement tile in tiles.EnumerateArray())
+        {
+            string path = $"$.set_tiles[{index++}]";
+            bool clears = tile.TryGetProperty("clear", out JsonElement clear) && clear.ValueKind == JsonValueKind.True;
+            if (tile.TryGetProperty("tile", out JsonElement name))
+            {
+                if (!tilemap.TryFindGlyph(name.GetString()!, out _))
+                {
+                    string known = string.Join(", ", tilemap.Tileset.Tiles.Values.Select(glyph => $"{glyph.Name} ('{glyph.Glyph}')"));
+                    throw new ScriptValueException($"change_cells {path}.tile: \"{name.GetString()}\" isn't a tile of {area.QualifiedId}'s tileset. Tiles: {known}.");
+                }
+            }
+            else if (!clears)
+            {
+                throw new ScriptValueException($"change_cells {path} needs \"tile\" (a glyph or tile name), or \"clear\": true to restore the authored cell.");
+            }
+
+            if (wrap)
+            {
+                continue;
+            }
+
+            (int x, int y) = tile.TryGetProperty("at", out JsonElement at)
+                ? (at[0].GetInt32(), at[1].GetInt32())
+                : tile.TryGetProperty("direction", out JsonElement direction)
+                    ? campaign.Runner.Puzzles.ResolveDirectionalCell(
+                        area,
+                        tilemap,
+                        direction.GetString()!,
+                        tile.TryGetProperty("distance", out JsonElement distance)
+                            ? Math.Max(0, distance.GetInt32())
+                            : string.Equals(direction.GetString(), "here", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                    : (campaign.Campaign.X, campaign.Campaign.Y);
+            if (x < 0 || y < 0 || x >= tilemap.Width || y >= tilemap.Height)
+            {
+                throw new ScriptValueException($"change_cells {path} [{x},{y}] is outside {area.QualifiedId}, whose tilemap is {tilemap.Width} by {tilemap.Height}.");
             }
         }
     }

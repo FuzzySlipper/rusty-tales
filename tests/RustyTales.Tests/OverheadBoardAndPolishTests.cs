@@ -765,6 +765,17 @@ public sealed class OverheadBoardAndPolishTests
             Assert.Equal(4.0f, view.CameraFocusWorldPosition!.Value.Z, 2);
             Assert.Equal(10.5f, view.PartyLeaderWorldPosition!.Value.X, 2);
             Assert.Equal(4.5f, view.PartyLeaderWorldPosition!.Value.Z, 2);
+
+            // 4. A script's camera_cue shake moves the orthographic camera across the ground (#11938 review),
+            // and leaves its focus where the room puts it.
+            JsonArray still = (JsonArray)view.CameraReadout()["pose"]!["position"]!;
+            view.ShakeCamera(0.3f, 1f);
+            view.Show(session);
+            JsonArray shaken = (JsonArray)view.CameraReadout()["pose"]!["position"]!;
+            double across = Math.Abs((double)shaken[0]! - (double)still[0]!) + Math.Abs((double)shaken[2]! - (double)still[2]!);
+            Assert.True(across > 0.05, $"The shake should move the overhead camera across the ground: {still.ToJsonString()} -> {shaken.ToJsonString()}");
+            Assert.Equal((double)still[1]!, (double)shaken[1]!, 4);
+            Assert.Equal(14.0f, view.CameraFocusWorldPosition!.Value.X, 2);
         });
     }
 

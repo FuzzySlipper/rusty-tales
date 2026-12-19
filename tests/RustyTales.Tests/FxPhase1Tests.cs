@@ -5,6 +5,8 @@ using RustyTales.Cli;
 using RustyTales.Core.Modules;
 using RustyTales.Game;
 using RustyTales.Game.Presentation;
+using RustyTales.Presentation;
+using RustyTales.Presentation.Scene;
 
 namespace RustyTales.Tests;
 
@@ -208,6 +210,85 @@ public sealed class FxPhase1Tests
             view.Show(session);
             Assert.Equal(0u, engine.Presentation.Read().ActiveEmitters);
             Assert.Equal(0u, engine.CameraView.ReadDecals().Decals);
+        });
+    }
+
+    [Fact]
+    public void ATimedFogAndBloomCueEasesInAndOutOfAClearArea()
+    {
+        // rusty-goldbox #11938 review: in an area with no atmosphere of its own, a set_atmosphere with a
+        // transition used to send its fog and bloom at once, and clearing it again snapped back.
+        using TempModules modules = new();
+        string rulesDir = modules.Module("rules", "ruleset");
+        modules.Write("rules/attr.json", """{ "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 }""");
+        modules.Write("rules/hp.json", """{ "type": "track", "id": "hp", "name": "HP", "max": "10" }""");
+        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "array", "array": [12], "default": true }""");
+        string artDir = modules.Module("art", "assets");
+        string taleDir = modules.Module("tale", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}");
+        modules.Write("tale/campaign.json", """
+            [
+              { "type": "campaign", "id": "tale", "name": "Clear Tale", "start": { "area": "yard", "entry": "in" }, "party": { "min": 1, "max": 1 } },
+              { "type": "area", "id": "yard", "name": "Yard", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }
+            ]
+            """);
+        string packedDir = Path.Combine(modules.Root, "packed");
+        Directory.CreateDirectory(packedDir);
+        List<string> containers = [];
+        foreach (string dir in new[] { rulesDir, artDir, taleDir })
+        {
+            string rpak = Path.Combine(packedDir, $"{Path.GetFileName(dir)}.rpak");
+            Assert.Null(ContentPacker.Pack(dir, rpak));
+            containers.Add(rpak);
+        }
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            session.Refresh();
+            Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = Assert.Single(session.Campaigns).Bundle, seed = "1" }));
+            Run(session, engine, """{ "action": "roll", "name": "Ada" }""");
+            Run(session, engine, """{ "action": "begin" }""");
+            Core.Campaigns.CampaignRunner runner = session.Runner!;
+            Core.Definitions.Definition area = runner.State.Area;
+
+            SceneIds ids = new();
+            SceneArt art = new(engine, library);
+            PlaybackFrames frames = new(engine.Graphics);
+            using EnvironmentalFx fx = new(engine, ids);
+            void Show(double transition) => fx.Show(
+                session.Rules!, session.Set!, runner, area, area.QualifiedId, art.TextureFor, false,
+                runner.Lighting.EvaluateLighting(area), [], transition: transition);
+
+            Show(0);
+            Assert.Null(fx.Shown.Fog);
+
+            using JsonDocument fog = JsonDocument.Parse("""{ "mode": "exponential", "color": "#3a2a40", "density": 0.3 }""");
+            using JsonDocument bloom = JsonDocument.Parse("""{ "threshold": 0.9, "intensity": 0.6 }""");
+            runner.State.Features.AtmosphereOverrides[area.QualifiedId] = new Core.Domains.AtmosphereOverride
+            {
+                Fog = fog.RootElement.Clone(),
+                Bloom = bloom.RootElement.Clone(),
+                Transition = 4,
+            };
+            Show(4);
+            fx.Tick(frames, 1);
+            Assert.InRange(fx.Shown.Fog!.Value.Density, 0.01f, 0.29f);
+            Assert.InRange(fx.Shown.Bloom!.Value.Intensity, 0.01f, 0.59f);
+            fx.Tick(frames, 3);
+            Assert.Equal(0.3f, fx.Shown.Fog!.Value.Density, 3);
+            Assert.Equal(0.6f, fx.Shown.Bloom!.Value.Intensity, 3);
+
+            // Clearing the blocks with a transition eases back out to clear air.
+            runner.State.Features.AtmosphereOverrides[area.QualifiedId] = new Core.Domains.AtmosphereOverride { Transition = 4 };
+            Show(4);
+            fx.Tick(frames, 1);
+            Assert.InRange(fx.Shown.Fog!.Value.Density, 0.01f, 0.29f);
+            Assert.InRange(fx.Shown.Bloom!.Value.Intensity, 0.01f, 0.59f);
+            fx.Tick(frames, 3);
+            Assert.Equal(0f, fx.Shown.Fog!.Value.Density, 3);
+            Assert.Equal(0f, fx.Shown.Bloom!.Value.Intensity, 3);
         });
     }
 
