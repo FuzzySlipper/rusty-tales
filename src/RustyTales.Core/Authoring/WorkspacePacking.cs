@@ -64,7 +64,11 @@ public static class WorkspacePacking
             }
         }
 
-        Dictionary<string, (string Container, string Stamp)> recorded = ReadStamp(stampPath, workspace.RootDirectory);
+        // The Game's own .tales/game sits inside the workspace, so its stamp is the workspace's even
+        // when written before stamps named their workspace; a folder the caller names must say so.
+        Dictionary<string, (string Container, string Stamp)> recorded = ReadStamp(
+            stampPath,
+            packedDirectory is null ? null : workspace.RootDirectory);
         bool allUnchanged = !hasDuplicateModule
             && stamps.Count == recorded.Count
             && stamps.All(entry => recorded.TryGetValue(entry.Key, out (string Container, string Stamp) was)
@@ -282,7 +286,11 @@ public static class WorkspacePacking
     /// and stamp. Empty when there is none, it doesn't read, or another
     /// workspace wrote it.
     /// </summary>
-    private static Dictionary<string, (string Container, string Stamp)> ReadStamp(string path, string workspaceRoot)
+    /// <summary>
+    /// Reads a stamp's module entries. With <paramref name="workspaceRoot"/>, a stamp whose first
+    /// line doesn't name that workspace records nothing; without it, any stamp is read.
+    /// </summary>
+    private static Dictionary<string, (string Container, string Stamp)> ReadStamp(string path, string? workspaceRoot)
     {
         Dictionary<string, (string Container, string Stamp)> recorded = new(StringComparer.Ordinal);
         if (!File.Exists(path))
@@ -291,12 +299,12 @@ public static class WorkspacePacking
         }
 
         string[] lines = File.ReadAllLines(path);
-        if (lines.Length == 0 || lines[0] != $"workspace\t{workspaceRoot}")
+        if (workspaceRoot is not null && (lines.Length == 0 || lines[0] != $"workspace\t{workspaceRoot}"))
         {
             return recorded;
         }
 
-        foreach (string line in lines.Skip(1))
+        foreach (string line in lines.Where(line => !line.StartsWith("workspace\t", StringComparison.Ordinal)))
         {
             string[] parts = line.Split('\t');
             if (parts.Length == 3)

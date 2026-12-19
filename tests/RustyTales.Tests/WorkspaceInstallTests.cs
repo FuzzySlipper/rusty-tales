@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using RustyTales.Cli;
 using RustyTales.Core.Authoring;
 using RustyTales.Core.Domains;
@@ -75,21 +76,31 @@ public sealed class WorkspaceInstallTests
     }
 
     [Fact]
-    public void The_games_own_folder_drops_an_older_version_even_from_a_stamp_written_before_stamps_named_their_workspace()
+    public void The_games_own_folder_reads_a_stamp_written_before_stamps_named_their_workspace()
     {
         using TempModules scratch = new();
         string root = Path.Combine(scratch.Root, "workspace");
         List<ModuleDiagnostic> diagnostics = [];
         Assert.NotNull(WorkspaceScaffold.Create(root, diagnostics));
         ModuleScaffold.Create(Path.Combine(root, "modules"), ModuleKind.Ruleset, "rules", "Rules", "Test fixture.", [], diagnostics);
+        ModuleScaffold.Create(Path.Combine(root, "modules"), ModuleKind.Ruleset, "broken", "Broken", "Test fixture.", [], diagnostics);
         Assert.Empty(diagnostics);
+        // A valid manifest that can't be built: it requires a module nobody has.
+        string brokenManifest = Path.Combine(root, "modules", "broken", "module.json");
+        JsonObject broken = JsonNode.Parse(File.ReadAllText(brokenManifest))!.AsObject();
+        broken["requires"] = new JsonArray(new JsonObject { ["id"] = "absent", ["version"] = "^1.0.0" });
+        File.WriteAllText(brokenManifest, broken.ToJsonString());
         File.WriteAllText(Path.Combine(root, Workspace.FileName), """
-            { "modules": ["modules"], "authoring": { "modules": ["modules/rules"], "staging": ".tales/staged", "exports": "exports" } }
+            { "modules": ["modules"], "authoring": { "modules": ["modules/rules", "modules/broken"], "staging": ".tales/staged", "exports": "exports" } }
             """);
         string game = WorkspacePacking.GameDirectory(root);
         Directory.CreateDirectory(game);
         File.WriteAllText(Path.Combine(game, "rules-0.0.9.rpak"), "an older version");
-        File.WriteAllText(Path.Combine(game, WorkspacePacking.StampFile), $"{Path.Combine(root, "modules", "rules")}\trules-0.0.9.rpak\told\n");
+        File.WriteAllText(Path.Combine(game, "broken-0.1.0.rpak"), "the last copy that built");
+        File.WriteAllText(
+            Path.Combine(game, WorkspacePacking.StampFile),
+            $"{Path.Combine(root, "modules", "rules")}\trules-0.0.9.rpak\told\n"
+            + $"{Path.Combine(root, "modules", "broken")}\tbroken-0.1.0.rpak\told\n");
 
         List<string> problems = [];
         WorkspacePacking.Prepare(
@@ -100,9 +111,12 @@ public sealed class WorkspaceInstallTests
             "test",
             problems);
 
-        Assert.Empty(problems);
-        Assert.Equal(["rules-0.1.0.rpak"], InstalledModules.In(game, []).Select(path => Path.GetFileName(path)));
-        Assert.Equal(["rules-0.1.0.rpak"], WorkspacePacking.Packed(game, root));
+        // The good module moves to its new version and the old one goes; the broken one keeps its
+        // last container, which the next stamp records under the workspace's name.
+        Assert.Contains(problems, problem => problem.Contains("absent", StringComparison.Ordinal));
+        Assert.Equal(["broken-0.1.0.rpak", "rules-0.1.0.rpak"], InstalledModules.In(game, []).Select(path => Path.GetFileName(path)).Order());
+        Assert.Equal("the last copy that built", File.ReadAllText(Path.Combine(game, "broken-0.1.0.rpak")));
+        Assert.Equal(["broken-0.1.0.rpak", "rules-0.1.0.rpak"], WorkspacePacking.Packed(game, root));
     }
 
     private sealed class NoContainers : IModuleContainerOpener
