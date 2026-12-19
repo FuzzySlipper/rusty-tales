@@ -150,7 +150,7 @@ internal sealed class WorkspaceModules
         // Only what the newest list names: the page keeps every container it was
         // ever handed, so an older version or a module the workspace dropped is
         // still there.
-        if (PageWorkspace.Read(installed) is not (List<string> listed, List<string> notes))
+        if (PageWorkspace.Read(installed) is not (List<string> listed, List<string> notes, _))
         {
             return;
         }

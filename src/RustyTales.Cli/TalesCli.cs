@@ -111,8 +111,9 @@ internal static class TalesCli
               Finds the nearest tales.json and lists dependency search paths, authored modules, editable roots and outputs.
           tales workspace build [<path>]
               Validates each authored runtime module and prepares a clean staging tree; canon, prompts and source art stay outside it.
-          tales workspace export [<path>]
+          tales workspace export [<path>] [--web <dir> [--page <page>] [--start <campaign>]]
               Builds the workspace, then independently packs each staged module into the configured exports directory.
+              --web <dir> also writes a browser page there that plays the campaign from any static web server.
           tales workspace install [<path>]
               Builds the workspace, then packs each staged module into the Game's module library
               (as module pack --install does); Refresh on the title screen then lists it.

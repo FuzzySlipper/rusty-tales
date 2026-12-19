@@ -3,7 +3,8 @@ name: release
 # Builds the prebuilt Tales release for each platform with
 # scripts/release/package.sh: the desktop player, the tales CLI, .NET, the
 # native TypeScript compiler and the pinned packer, which run where no .NET
-# SDK, Node.js, rusty or checkout is installed. A tales-v<TalesVersion> tag
+# SDK, Node.js, rusty or checkout is installed, and the browser page that
+# `tales workspace export --web` copies. A tales-v<TalesVersion> tag
 # publishes them as that tag's GitHub Release, where install-tales.sh and the
 # `tales` launcher fetch them; run by hand, it only builds them as workflow
 # artifacts and publishes nothing.
@@ -56,6 +57,10 @@ jobs:
             echo "The tag $GITHUB_REF_NAME doesn't name TalesVersion $version (Directory.Build.props)." >&2
             exit 1
           fi
+
+      # The release's browser page (web/) is compiled for the browser with Mono AOT.
+      - name: Install the wasm-tools workload
+        run: dotnet workload install wasm-tools
 
       - name: Get rusty and the pinned pair (Linux)
         if: runner.os != 'Windows'

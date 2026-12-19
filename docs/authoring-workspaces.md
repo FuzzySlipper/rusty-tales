@@ -194,6 +194,9 @@ Key workspace commands (`tales schema workspace --json` describes all of them):
 - `tales workspace export <path>` — runs `build` and packs each staged module
   independently into `<id>-<version>.rpak` via the pinned Engine
   `rusty pack-content`.
+- `tales workspace export <path> --web <dir>` — also writes a browser page
+  into `<dir>` that plays the exported campaign from any static web server
+  (see [Publishing a campaign as a web page](#publishing-a-campaign-as-a-web-page)).
 - `tales workspace install <path>` — builds and installs each `.rpak` into the
   Game's module library (`$TALES_MODULE_LIBRARY`, else XDG data dir). Press
   **Refresh** on the title screen to pick up updates without restarting.
@@ -231,6 +234,44 @@ newest list names, and only those, in place of the page's built-in copies and
 shows the notes; no page reload is needed. A container an older list named (an
 earlier version, a module since dropped) stays installed in the page but isn't
 opened. `tales.workspace <folder>` in a page says to do this instead.
+
+### Publishing a campaign as a web page
+
+```bash
+tales workspace export my-tale --web site
+python3 -m http.server -d site 8080     # or any static file server
+```
+
+`--web <dir>` copies the release's prebuilt browser page (`web/` in the
+release, built with `rusty build --web` and no `--live-debug`) into `<dir>`,
+and into `<dir>/modules/` the containers `export` just packed and each module
+they require that the page doesn't carry built in (from a `.rpak` in one of
+`tales.json`'s module folders; a dependency only found as a module directory
+is refused, since a page can't read one). It lists them in the page's
+`product-bootstrap.json` (`"containers"`), so the page installs them from its
+own site before Tales starts, and writes `modules/workspace.json`, whose
+`"start"` names the campaign the page opens on: the workspace's only campaign,
+or `--start <campaign>` when it authors several (with several and no
+`--start`, the page opens on its list of campaigns). The page runs no debug
+commands and can't be handed other containers: it plays only what its site
+lists.
+
+Give `--web` a new or empty folder. Exporting again into the same folder
+removes the files the earlier export wrote (they're listed in
+`tales-web-export.json`; a rebuilt page names its files anew) and leaves the
+rest, such as a `CNAME` you added; a folder holding other files is refused.
+A source build of `tales` has no prebuilt page: build one with
+`rusty build --project src/RustyTales.Game/RustyTales.Game.csproj --web <page>`
+and pass `--page <page>`. A page built with `--live-debug` is refused, since
+any script on it could run debug commands.
+
+The page needs a Chromium-family browser with WebGPU, a secure context
+(`https`, or `http://localhost`) and a host that serves `.mjs` as JavaScript
+and `.wasm` as `application/wasm`, as common static hosts and
+`python3 -m http.server` do. Every module it opens
+costs its size twice in the browser's memory (the Engine's web README,
+"Content containers"), so keep large art packs out of a published campaign's
+requirements where you can.
 
 From saving an edit to the edited campaign starting (a campaign's intro
 changed and its version raised, measured once on each route): about 0.7 s in a

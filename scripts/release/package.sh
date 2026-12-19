@@ -10,9 +10,12 @@
 #   tales / tales.cmd       the tales CLI (tools/RustyTales.Cli/, on dotnet/)
 #   typescript/             TypeScript's native compiler, which `tales module validate` runs
 #   bin/rusty               the pinned pair's rusty, which `tales module pack` packs with
+#   web/                    the browser page (`rusty build --web`, no live debug), which
+#                           `tales workspace export --web` copies beside a workspace's modules
 #   product.rpak, bin/, dotnet/, share/ ...   as `rusty build --release` writes them
 #
-# Run it from a Tales checkout with the pinned pair installed (`rusty install`).
+# Run it from a Tales checkout with the pinned pair installed (`rusty install`)
+# and .NET's wasm-tools workload (`dotnet workload install wasm-tools`) for the page.
 # The release workflow (.github/workflows/release.yml) archives the directory.
 set -euo pipefail
 
@@ -53,6 +56,12 @@ echo "Staging Tales $version ($rid, Engine pair $pair, TypeScript $typescript) i
 # the SDK's default, streaming to a browser page, for playtests.
 RustyEngineProductRenderOutput=window \
   rusty build --project "$root/src/RustyTales.Game/RustyTales.Game.csproj" --release "$release" --compress
+
+# The browser page, for `tales workspace export --web`: built without
+# --live-debug, so it runs no debug commands and plays only the modules its
+# site lists.
+rm -rf "$release/web"
+rusty build --project "$root/src/RustyTales.Game/RustyTales.Game.csproj" --web "$release/web"
 
 # The pinned pair's own rusty: `tales module pack` runs its pack-content.
 cache=${RUSTY_ENGINE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/rusty-engine}

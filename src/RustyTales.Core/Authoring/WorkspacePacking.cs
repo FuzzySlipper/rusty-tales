@@ -338,27 +338,35 @@ public static class WorkspacePacking
 /// containers it packs for a browser page: the container files, which the
 /// page installs (<c>talesWorkspace.reload()</c>), and the notes the desktop
 /// Game would show for the same workspace, which the page's Game shows.
+/// <c>tales workspace export --web</c> writes one too, naming the campaign
+/// the exported page opens when it starts.
 /// </summary>
 public static class PageWorkspace
 {
     public const string FileName = "workspace.json";
 
-    public static void Write(string directory, IReadOnlyList<string> containers, IReadOnlyList<string> notes)
+    /// <param name="start">The campaign a page opens when it starts (a web export's), or null for its title screen.</param>
+    public static void Write(string directory, IReadOnlyList<string> containers, IReadOnlyList<string> notes, string? start = null)
     {
         JsonObject list = new()
         {
             ["modules"] = new JsonArray(containers.Select(file => (JsonNode)file).ToArray()),
             ["notes"] = new JsonArray(notes.Select(note => (JsonNode)note).ToArray()),
         };
+        if (start is not null)
+        {
+            list["start"] = start;
+        }
+
         File.WriteAllText(Path.Combine(directory, FileName), list.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
     }
 
     /// <summary>
-    /// The list in <paramref name="directory"/>: the container files it names
-    /// and its notes. Null when there is no list; a list that doesn't read
-    /// names no containers and says why in its notes.
+    /// The list in <paramref name="directory"/>: the container files it names,
+    /// its notes and the campaign to start, if any. Null when there is no list;
+    /// a list that doesn't read names no containers and says why in its notes.
     /// </summary>
-    public static (List<string> Containers, List<string> Notes)? Read(string directory)
+    public static (List<string> Containers, List<string> Notes, string? Start)? Read(string directory)
     {
         string path = Path.Combine(directory, FileName);
         if (!File.Exists(path))
@@ -369,11 +377,12 @@ public static class PageWorkspace
         try
         {
             JsonNode? list = JsonNode.Parse(File.ReadAllText(path));
-            return (Strings(list?["modules"]), Strings(list?["notes"]));
+            string? start = list?["start"] is JsonValue value && value.TryGetValue(out string? campaign) ? campaign : null;
+            return (Strings(list?["modules"]), Strings(list?["notes"]), start);
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or IOException)
         {
-            return ([], [$"{path} doesn't read: {exception.Message}"]);
+            return ([], [$"{path} doesn't read: {exception.Message}"], null);
         }
     }
 

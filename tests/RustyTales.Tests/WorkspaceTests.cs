@@ -153,6 +153,8 @@ public sealed class WorkspaceTests
         ("outside", ["play", "--modules", "../ws-b/modules", "--campaign", "../ws-0/exports/smoke-0.1.0.rpak"], "0.1.0"),
         ("ws-a", ["sim", "duel", "--modules", "../ws-a/modules", "--module", "../ws-b/modules/camp"], "2.0.0"),
         ("ws-a", ["workspace", "pack", "--out", "../ws-0/page", "../ws-b"], "2.0.0"),
+        ("ws-a", ["workspace", "export", "--web", "../ws-0/site", "--page", "../ws-0/page", "../ws-b"], "2.0.0"),
+        ("ws-a", ["workspace", "--start", "camp", "export", "--web", "../ws-0/site", "../ws-b"], "2.0.0"),
         ("ws-a", ["workspace", "new", "../ws-b/sub", "--kit", "tactical-dungeon"], "2.0.0"),
         ("ws-a", ["module", "new", "ruleset", "new-rules", "--dir", "../ws-b/modules"], "2.0.0"),
         ("ws-a", ["module", "new", "--dir", "../ws-b/modules", "ruleset", "new-rules"], "2.0.0"),

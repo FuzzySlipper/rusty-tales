@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Rusty.Engine;
 using Rusty.Engine.Debugging;
+using RustyTales.Core.Authoring;
 using RustyTales.Game.Presentation;
 using RustyTales.Kernel.Modules;
 
@@ -62,7 +63,27 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
         _session.Refresh();
         PlayerSettings.Load(_engine, _session);
         CharacterStable.Load(_engine, _session);
+        OpenPageStart();
         Publish();
+    }
+
+    /// <summary>
+    /// A page exported with <c>tales workspace export --web</c> names its
+    /// campaign in the list it installs, and opens on that campaign's title
+    /// rather than the list of campaigns.
+    /// </summary>
+    private void OpenPageStart()
+    {
+        if (!OperatingSystem.IsBrowser())
+        {
+            return;
+        }
+
+        string installed = _engine.Host.ReadInstalledContentText();
+        if (installed.Length > 0 && PageWorkspace.Read(installed) is (_, _, string start))
+        {
+            _session.Open(start, (ulong)DateTime.UtcNow.Ticks);
+        }
     }
 
     public ProductUpdateResult Update(ProductUpdate update)

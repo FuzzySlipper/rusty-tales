@@ -1,6 +1,9 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
+using RustyTales.Cli;
+using RustyTales.Core.Authoring;
 using RustyTales.Game;
 using RustyTales.Core.Modules;
 
@@ -246,6 +249,80 @@ public sealed class WorkspaceModulesTests
                 Assert.Equal(classic, set.LoadOrder.Single(module => module.Manifest.Id == "classic").Manifest.Version.ToString());
             }
         });
+    }
+
+    [Fact]
+    public void AWebExportCopiesThePageAndListsTheModulesThePageDoesNotCarry()
+    {
+        // #11922: sample-crypt is authored, classic 0.1.1 is a packed dependency in deps/, and
+        // placeholder-art is built into the page, so the export carries only the first two.
+        using TempModules scratch = new();
+        string repository = Path.Combine(Rules.RepositoryRoot, "modules");
+        string workspace = Path.Combine(scratch.Root, "workspace");
+        CopyDirectory(Path.Combine(repository, "sample-crypt"), Path.Combine(workspace, "modules", "sample-crypt"));
+        string classic = Path.Combine(scratch.Root, "src", "classic");
+        CopyDirectory(Path.Combine(repository, "classic"), classic);
+        SetVersion(classic, "0.1.1");
+        Directory.CreateDirectory(Path.Combine(workspace, "deps"));
+        EngineContentTests.Pack(classic, scratch, Path.Combine(workspace, "deps", "classic-0.1.1.rpak"));
+        File.WriteAllText(Path.Combine(workspace, "tales.json"), new JsonObject
+        {
+            ["modules"] = new JsonArray("modules", "deps", repository),
+            ["authoring"] = new JsonObject { ["modules"] = new JsonArray("modules/sample-crypt"), ["staging"] = ".tales/staged", ["exports"] = "exports" },
+        }.ToJsonString());
+
+        // A stand-in for `rusty build --web`'s folder: its bootstrap, a file, and the product's built-in modules.
+        string page = Path.Combine(scratch.Root, "page");
+        scratch.Write("page/index.html", "<!doctype html>");
+        scratch.Write("page/_framework/dotnet.native.a.wasm", "wasm");
+        scratch.Write("page/product-bootstrap.json", """{ "engine": { "pair": "test" }, "liveDebug": false, "product": { "id": "rusty-tales", "title": "Rusty Tales" } }""");
+        foreach (string builtIn in new[] { "classic", "placeholder-art" })
+        {
+            scratch.Write($"product/content/{builtIn}/module.json", File.ReadAllText(Path.Combine(repository, builtIn, "module.json")));
+        }
+
+        Assert.Null(ContentPacker.Pack(Path.Combine(scratch.Root, "product"), Path.Combine(page, "product.rpak")));
+        string site = Path.Combine(scratch.Root, "site");
+        (int code, string printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page, "--json");
+        Assert.True(code == 0, printed);
+        using (JsonDocument json = JsonDocument.Parse(printed))
+        {
+            JsonElement web = json.RootElement.GetProperty("web");
+            Assert.Equal(["sample-crypt-0.1.0.rpak", "classic-0.1.1.rpak"], web.GetProperty("containers").EnumerateArray().Select(item => item.GetString()));
+            Assert.Equal("sample-crypt", web.GetProperty("start").GetString());
+        }
+
+        Assert.Equal("<!doctype html>", File.ReadAllText(Path.Combine(site, "index.html")));
+        Assert.True(File.Exists(Path.Combine(site, "_framework", "dotnet.native.a.wasm")));
+        Assert.Equal(File.ReadAllBytes(Path.Combine(workspace, "deps", "classic-0.1.1.rpak")), File.ReadAllBytes(Path.Combine(site, "modules", "classic-0.1.1.rpak")));
+        Assert.False(File.Exists(Path.Combine(site, "modules", "placeholder-art-0.1.0.rpak")));
+        JsonNode bootstrap = JsonNode.Parse(File.ReadAllText(Path.Combine(site, "product-bootstrap.json")))!;
+        Assert.Equal(
+            ["modules/sample-crypt-0.1.0.rpak", "modules/classic-0.1.1.rpak", "modules/workspace.json"],
+            bootstrap["containers"]!.AsArray().Select(item => item!.GetValue<string>()));
+        Assert.False(bootstrap["liveDebug"]!.GetValue<bool>());
+        Assert.Equal("sample-crypt", PageWorkspace.Read(Path.Combine(site, "modules"))!.Value.Start);
+
+        // A rebuilt page names its files anew: exporting again removes the earlier export's files and keeps the author's own.
+        File.Move(Path.Combine(page, "_framework", "dotnet.native.a.wasm"), Path.Combine(page, "_framework", "dotnet.native.b.wasm"));
+        scratch.Write("site/CNAME", "tales.example");
+        (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
+        Assert.True(code == 0, printed);
+        Assert.False(File.Exists(Path.Combine(site, "_framework", "dotnet.native.a.wasm")));
+        Assert.True(File.Exists(Path.Combine(site, "_framework", "dotnet.native.b.wasm")));
+        Assert.Equal("tales.example", File.ReadAllText(Path.Combine(site, "CNAME")));
+
+        // A playtest page would run debug commands for any script on it, and a folder of other files isn't the export's to clear.
+        scratch.Write("page/product-bootstrap.json", """{ "liveDebug": true, "product": { "id": "rusty-tales" } }""");
+        (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
+        Assert.Equal(TalesCli.Invalid, code);
+        Assert.Contains("--live-debug", printed, StringComparison.Ordinal);
+        scratch.Write("page/product-bootstrap.json", """{ "liveDebug": false, "product": { "id": "rusty-tales" } }""");
+        scratch.Write("other/notes.txt", "mine");
+        (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", Path.Combine(scratch.Root, "other"), "--page", page);
+        Assert.Equal(TalesCli.Invalid, code);
+        Assert.Contains("didn't write there", printed, StringComparison.Ordinal);
+        Assert.Equal("mine", File.ReadAllText(Path.Combine(scratch.Root, "other", "notes.txt")));
     }
 
     private static string PackWith(string directory, TempModules scratch, string output, params string[] modules)

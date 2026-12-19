@@ -22,6 +22,12 @@ internal static class TalesRelease
     /// <summary>The release's <c>rusty-product-host</c>, when it carries one.</summary>
     public static string? ProductHost => Existing("bin", Executable("rusty-product-host"));
 
+    /// <summary>
+    /// The release's prebuilt browser page (<c>web/</c>, <c>rusty build --web</c>
+    /// without live debug), which <c>tales workspace export --web</c> copies.
+    /// </summary>
+    public static string? Web => Root is not null && File.Exists(Path.Combine(Root, "web", "product-bootstrap.json")) ? Path.Combine(Root, "web") : null;
+
     /// <summary>The release's player launcher, when it carries one.</summary>
     public static string? Launcher => Existing(Executable("rusty-tales"));
 

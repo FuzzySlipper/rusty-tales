@@ -21,6 +21,8 @@
 #   - builds, plays the kit's smoke script, and exports,
 #   - checks the packed ruleset carries the compiled script and not its .ts,
 #     and plays the campaign against the packed modules alone,
+#   - exports the workspace as a browser page and checks the page carries and
+#     lists the campaign and isn't a playtest page (not that a browser plays it),
 #   - starts the desktop player on the workspace and checks it opens a
 #     window and stays up, saving a screenshot as player.png in the work
 #     folder: on Windows a window the release's processes own; on macOS (or
@@ -181,6 +183,14 @@ step "checking the packed ruleset carries compiled scripts and no TypeScript"
 grep -q '"scripts/out/rules.js"' "$work/rules-contents.json" || fail "the packed ruleset has no scripts/out/rules.js."
 ! grep -q '"scripts/rules.ts"' "$work/rules-contents.json" || fail "the packed ruleset still carries scripts/rules.ts."
 tales play --campaign modules/smoke --modules exports --script scripts/smoke.txt --seed 1 --fail-on-refusal > /dev/null
+
+step "exporting the workspace as a browser page"
+tales workspace export --web site
+[ -f site/index.html ] || fail "the browser export has no index.html."
+[ -f site/modules/smoke-0.1.0.rpak ] || fail "the browser export doesn't carry the campaign."
+tr -d '\n\r ' < site/product-bootstrap.json | grep -q '"containers":\["modules/smoke' \
+  || fail "the page's bootstrap doesn't list the campaign: $(cat site/product-bootstrap.json)"
+! tr -d '\n\r ' < site/product-bootstrap.json | grep -q '"liveDebug":true' || fail "the release's page is a playtest page."
 
 # On Windows the player writes its host's output to last-run.log in its data
 # directory, not the console.

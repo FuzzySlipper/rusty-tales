@@ -313,7 +313,8 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         WorkspaceBuildResult? result,
         IReadOnlyList<WorkspaceExport> exports,
         IReadOnlyList<ModuleDiagnostic> diagnostics,
-        string step = "export")
+        string step = "export",
+        WebExported? web = null)
     {
         List<ModuleDiagnostic> allDiagnostics = [.. diagnostics];
         if (result is not null)
@@ -336,6 +337,13 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                     kind = ModuleKinds.Name(export.Module.Kind),
                     container = Display(export.Container),
                 }),
+                web = web is null ? null : new
+                {
+                    directory = Display(web.Directory),
+                    page = Display(web.Page),
+                    containers = web.Containers,
+                    start = web.Start,
+                },
                 unresolvedDependencies = result?.UnresolvedDependencies.Select(DependencyJson) ?? [],
                 diagnostics = allDiagnostics.Select(ToJson),
             });
@@ -346,6 +354,12 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             foreach (WorkspaceExport export in exports)
             {
                 writer.WriteLine($"  {export.Module.Id} {export.Module.Version} ({ModuleKinds.Name(export.Module.Kind)}) -> {Display(export.Container)}");
+            }
+
+            if (web is not null)
+            {
+                string opens = web.Start is null ? "on its list of campaigns" : $"on {web.Start}";
+                writer.WriteLine($"Browser page: {Display(web.Directory)} (from {Display(web.Page)}), with {string.Join(", ", web.Containers)} in modules/; it opens {opens}. Serve the folder from any static web server and open it in a Chromium-family browser with WebGPU.");
             }
 
             WriteUnresolved(result.UnresolvedDependencies);

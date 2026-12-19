@@ -744,7 +744,7 @@ internal static class SchemaCommand
                 commands = new object[]
                 {
                     new { name = "workspace build", description = "Validate each explicit authored module and replace staging with its runtime files." },
-                    new { name = "workspace export", description = "Build first, then pack each staged module independently into exports as an Engine container." },
+                    new { name = "workspace export", description = "Build first, then pack each staged module independently into exports as an Engine container. With --web <dir>, also write a browser page there that plays them from any static web server: the release's prebuilt page (or --page <page>, built without --live-debug) with the exported containers, and any required module the page doesn't carry, in modules/, listed in product-bootstrap.json for the page to install, opening on the workspace's campaign (or --start <campaign>)." },
                     new { name = "workspace install", description = "Build first, then pack each staged module into the Game's module library, where the title screen's Refresh finds it." },
                     new { name = "workspace pair", description = "Record the Tales commit the workspace builds against (this tales's own, or --commit) and write the tales.mjs driver." },
                 },

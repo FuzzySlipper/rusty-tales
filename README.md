@@ -115,12 +115,23 @@ tales workspace build                  # validate, including compiling scripts
 tales play --campaign modules/my-game --modules modules --script scripts/smoke.txt --seed 1
 tales workspace launch                 # the desktop player, playing the workspace from source
 tales workspace export                 # packed .rpak modules in exports/
+tales workspace export --web site      # and a browser page in site/ that plays them
 ```
+
+`tales workspace export --web <dir>` writes a folder of static files: the
+release's prebuilt browser page with the exported modules (and any module they
+require that the page doesn't carry) in its `modules/`, listed in its
+`product-bootstrap.json` so the page installs them before Tales starts, and
+opening on the workspace's campaign. Serve it from any static web server
+(over `https`, or on `localhost`) and open it in a Chromium-family browser
+with WebGPU; the page runs no debug commands. A source build has no prebuilt page: pass one built with
+`rusty build --project src/RustyTales.Game/RustyTales.Game.csproj --web <page>`
+as `--page <page>`.
 
 `scripts/release/package.sh <out>` stages a release for the machine it runs
 on, and `scripts/release/smoke.sh` checks its archive as an author meets it:
 installed by the public installer, then offline with no Node.js, .NET SDK or
-rusty, through a TypeScript edit, play, export and the player, which must
+rusty, through a TypeScript edit, play, export (with a browser page) and the player, which must
 open its own window (`package.sh` builds it with window output; `rusty dev`
 keeps streaming to a browser page).
 `.github/workflows/release.yml` builds and checks every platform's release

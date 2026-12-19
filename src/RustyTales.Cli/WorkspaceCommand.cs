@@ -11,14 +11,14 @@ internal sealed record WorkspaceExport(ModuleManifest Module, string Container);
 internal static class WorkspaceCommand
 {
     /// <summary>Its options, before or after the subcommand: the first operand is the subcommand, the second the path.</summary>
-    public static readonly CommandOptions Options = new(["--kit", "--id", "--title", "--commit", "--repository", "--out"], []);
+    public static readonly CommandOptions Options = new(["--kit", "--id", "--title", "--commit", "--repository", "--out", "--web", "--page", "--start"], []);
 
     public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, Options);
         if (error is null && parsed.Positionals.Count == 0)
         {
-            error = "Usage: tales workspace new <dir> [--kit <id>] [--id <campaign-id>] [--title <title>] | inspect [<path>] | build [<path>] | export [<path>] | install [<path>] | pack [<path>] [--out <dir>] | launch [<path>] | pair [<path>] [--commit <sha>] [--repository <url>]";
+            error = "Usage: tales workspace new <dir> [--kit <id>] [--id <campaign-id>] [--title <title>] | inspect [<path>] | build [<path>] | export [<path>] [--web <dir> [--page <page>] [--start <campaign>]] | install [<path>] | pack [<path>] [--out <dir>] | launch [<path>] | pair [<path>] [--commit <sha>] [--repository <url>]";
         }
 
         if (error is not null)
@@ -42,13 +42,23 @@ internal static class WorkspaceCommand
             return output.UsageError("--commit and --repository only apply to `tales workspace pair`.");
         }
 
+        if (command != "export" && parsed.Single("--web") is not null)
+        {
+            return output.UsageError("--web only applies to `tales workspace export`.");
+        }
+
+        if (parsed.Single("--web") is null && (parsed.Single("--page") is not null || parsed.Single("--start") is not null))
+        {
+            return output.UsageError("--page and --start only apply to `tales workspace export --web <dir>`.");
+        }
+
         return command switch
         {
             "new" => New(parsed, output, workingDirectory),
             "inspect" => Inspect(parsed.Positionals.Skip(1), output, workingDirectory),
             "build" => Build(parsed.Positionals.Skip(1), output, workingDirectory, domains),
-            "export" => Export(parsed.Positionals.Skip(1), output, workingDirectory, domains, install: false),
-            "install" => Export(parsed.Positionals.Skip(1), output, workingDirectory, domains, install: true),
+            "export" => Export(parsed, output, workingDirectory, domains, install: false),
+            "install" => Export(parsed, output, workingDirectory, domains, install: true),
             "launch" => Launch(parsed.Positionals.Skip(1), output, workingDirectory),
             "pack" => Pack(parsed, output, workingDirectory, domains),
             "pair" => Pair(parsed, output, workingDirectory),
@@ -252,15 +262,17 @@ internal static class WorkspaceCommand
     /// <summary>
     /// Builds the workspace and packs each staged module: into its exports
     /// directory, or with <paramref name="install"/> into the Game's module
-    /// library, replacing the same versions installed before.
+    /// library, replacing the same versions installed before. With
+    /// <c>--web &lt;dir&gt;</c>, also writes a browser page that plays them
+    /// (<see cref="WebExport"/>).
     /// </summary>
-    private static int Export(IEnumerable<string> positionals, Output output, string workingDirectory, DomainRegistry domains, bool install)
+    private static int Export(Arguments parsed, Output output, string workingDirectory, DomainRegistry domains, bool install)
     {
         string step = install ? "install" : "export";
-        string[] values = positionals.ToArray();
+        string[] values = parsed.Positionals.Skip(1).ToArray();
         if (values.Length > 1)
         {
-            return output.UsageError($"Usage: tales workspace {step} [<path>]");
+            return output.UsageError(install ? "Usage: tales workspace install [<path>]" : "Usage: tales workspace export [<path>] [--web <dir> [--page <page>] [--start <campaign>]]");
         }
 
         List<ModuleDiagnostic> diagnostics = [];
@@ -314,7 +326,21 @@ internal static class WorkspaceCommand
             exports.Add(new WorkspaceExport(module.Manifest, target));
         }
 
-        return output.WorkspaceExported(result, exports, diagnostics, step);
+        WebExported? web = null;
+        if (diagnostics.Count == 0 && parsed.Single("--web") is string webDirectory)
+        {
+            web = WebExport.Write(
+                workspace,
+                result,
+                exports,
+                parsed.Single("--page") is string page ? Path.GetFullPath(page, workingDirectory) : null,
+                Path.GetFullPath(webDirectory, workingDirectory),
+                parsed.Single("--start"),
+                domains,
+                diagnostics);
+        }
+
+        return output.WorkspaceExported(result, exports, diagnostics, step, web);
     }
 
     private static bool PrepareLibrary(string library, string manifestPath, List<ModuleDiagnostic> diagnostics)
