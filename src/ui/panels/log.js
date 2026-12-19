@@ -173,6 +173,24 @@ export function createLog(send, ui) {
     }
   };
   window.addEventListener('keydown', onGlobalKey);
+  // While the command line is open it keeps the keyboard. A click on a HUD button (the clock, a
+  // journal tool) leaves focus on that button, where typed letters are gameplay hotkeys (#11858),
+  // so the next command would be lost and its w/a/d/e move or turn the party (#11966). A click
+  // that opened a panel or moved focus itself keeps it; a click on the view gives play the keys.
+  const onDocumentClick = (event) => {
+    const clicked = event.target instanceof Element ? event.target.closest('button') : null;
+    if (!clicked || clicked === cmdToggle || !promptOpen || prompt.hidden) {
+      return;
+    }
+    setTimeout(() => {
+      const active = document.activeElement;
+      const untouched = active === clicked || active === null || active === document.body;
+      if (untouched && promptOpen && !prompt.hidden && !ui?.isOpen?.()) {
+        command.focus({ preventScroll: true });
+      }
+    }, 0);
+  };
+  document.addEventListener('click', onDocumentClick);
   const prompt = element('label', { class: 'gb-prompt', hidden: '' }, element('span', {}, '>_'), command);
   const say = element('input', { 'aria-label': 'Chat or slash command', placeholder: 'chat with the table, or /command (e.g. /equip party1 C5, /combatmode auto, /help)', autocomplete: 'off', maxlength: '1000' });
   const sayHistory = [];
@@ -413,6 +431,7 @@ export function createLog(send, ui) {
     dispose: () => {
       resized.disconnect();
       window.removeEventListener('keydown', onGlobalKey);
+      document.removeEventListener('click', onDocumentClick);
     },
   };
 }
