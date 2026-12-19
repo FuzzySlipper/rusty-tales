@@ -37,6 +37,7 @@ public sealed class EnvironmentalFx : IDisposable
     private string? _areaKey;
     private string? _atmosphereKey;
     private bool _atmosphereApplied;
+    private string? _atmosphereArea;
     private double _elapsedSeconds;
 
     // Fog and bloom as last sent, and the ease a script's set_atmosphere transition runs toward new values.
@@ -85,6 +86,14 @@ public sealed class EnvironmentalFx : IDisposable
         _floor = floor;
         AtmosphereOverride? runtime = runner.State.Features.AtmosphereOverrides.GetValueOrDefault(area.QualifiedId);
         ResolvedAreaAtmosphere resolved = AreaAtmosphereResolver.Resolve(area, runner.State.Campaign, sky, runtime);
+        if (_atmosphereArea != area.QualifiedId)
+        {
+            // Another area: its atmosphere shows at once, and a fade the last one started ends here.
+            _atmosphereArea = area.QualifiedId;
+            transition = 0;
+            FinishEase();
+        }
+
         ApplyAtmosphere(resolved, areaKey, suppressFog, transition);
 
         // A script's set_decal stamps are built with the area's own fx, so they share its decal atlas.
@@ -131,6 +140,7 @@ public sealed class EnvironmentalFx : IDisposable
         foreach (FxInstance instance in _instances)
         {
             changed |= instance.Tick(_engine, frames, _elapsedSeconds);
+            instance.PlaceWaitingDecals(_engine);
         }
 
         return changed;
@@ -141,8 +151,10 @@ public sealed class EnvironmentalFx : IDisposable
     {
         ClearInstances();
         _areaKey = null;
-        if (_atmosphereApplied)
+        _atmosphereArea = null;
+        if (_atmosphereApplied || _easeSeconds > 0)
         {
+            // Includes a fade out to clear air still running: the next scene starts clear.
             ResetAtmosphere();
         }
     }
@@ -315,6 +327,17 @@ public sealed class EnvironmentalFx : IDisposable
         _bloomTo = bloom;
         _easeSeconds = seconds;
         _easeElapsed = 0;
+    }
+
+    /// <summary>Ends a running ease at its target.</summary>
+    private void FinishEase()
+    {
+        if (_easeSeconds > 0 && _fogTo is FogRequest fog && _bloomTo is BloomRequest bloom)
+        {
+            _easeSeconds = 0;
+            SendFog(fog);
+            SendBloom(bloom);
+        }
     }
 
     /// <summary>Moves a running ease on by <paramref name="deltaSeconds"/>; true when it sent new values.</summary>
@@ -1098,6 +1121,11 @@ public sealed class EnvironmentalFx : IDisposable
         public Vector3 Emission { get; } = emission;
         public Quaternion Rotation { get; } = rotation;
         public bool Placed { get; set; }
+
+        /// <summary>Whether the decal should show, and where, as of the last update.</summary>
+        public bool Wanted { get; set; }
+
+        public Vector3 Center { get; set; }
     }
 
     private sealed class FxInstance(
@@ -1169,12 +1197,30 @@ public sealed class EnvironmentalFx : IDisposable
 
             foreach (DecalSlot slot in decals)
             {
-                if (visible && !slot.Placed && decalImage.Place(slot.DecalId, slot.Texture, slot.Image))
+                slot.Wanted = visible;
+                slot.Center = anchor + slot.LocalOffset;
+                if (!visible && slot.Placed)
                 {
-                    Vector3 center = anchor + slot.LocalOffset;
+                    engine.CameraView.RemoveDecal(new DecalRemoval(slot.DecalId));
+                    decalImage.Removed(slot.DecalId);
+                    slot.Placed = false;
+                    activeDecals.Remove(slot.DecalId);
+                }
+            }
+
+            PlaceWaitingDecals(engine);
+        }
+
+        /// <summary>Places the decals that should show and aren't yet: at once, or once the view's decal image is free for theirs.</summary>
+        public void PlaceWaitingDecals(IEngineContext engine)
+        {
+            foreach (DecalSlot slot in decals)
+            {
+                if (slot.Wanted && !slot.Placed && decalImage.Place(slot.DecalId, slot.Texture, slot.Image))
+                {
                     engine.CameraView.SetDecal(new DecalRequest(
                         slot.DecalId,
-                        center,
+                        slot.Center,
                         slot.Rotation,
                         slot.Size,
                         new Vector4(0f, 0f, 1f, 1f),
@@ -1189,13 +1235,6 @@ public sealed class EnvironmentalFx : IDisposable
                         FadeSeconds: 0f));
                     slot.Placed = true;
                     activeDecals.Add(slot.DecalId);
-                }
-                else if (!visible && slot.Placed)
-                {
-                    engine.CameraView.RemoveDecal(new DecalRemoval(slot.DecalId));
-                    decalImage.Removed(slot.DecalId);
-                    slot.Placed = false;
-                    activeDecals.Remove(slot.DecalId);
                 }
             }
         }

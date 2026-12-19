@@ -295,6 +295,20 @@ public sealed class FxPhase1Tests
             stamps.Clear();
             Show();
             Assert.Null(fx.Decals.Image);
+
+            // Review round 2: a fight's impact decal still holds the sigil when the area shows again. The scorch
+            // waits, and is placed on the first tick after the impact goes.
+            stamps[$"{area.QualifiedId}@burn"] = new Core.Domains.ScriptDecal("tale:scorch", 0, 0, 0);
+            Core.Definitions.Definition sigil = session.Rules!.Find(Core.Definitions.DefinitionTypes.Asset, "art:sigil", out _)!;
+            Assert.True(fx.Decals.Place(ulong.MaxValue, art.TextureFor(session.Set!, sigil)!, "art:sigil"));
+            Show();
+            Assert.Equal("art:sigil", fx.Decals.Image);
+            Assert.Single(fx.Decals.TakeWarnings());
+            fx.Decals.Removed(ulong.MaxValue);
+            Assert.Null(fx.Decals.Image);
+            fx.Tick(new PlaybackFrames(engine.Graphics), 0.016);
+            Assert.Equal("art:scorch", fx.Decals.Image);
+            Assert.Equal(1, fx.Decals.Readout()["placed"]!.GetValue<int>());
         });
     }
 
@@ -313,7 +327,8 @@ public sealed class FxPhase1Tests
         modules.Write("tale/campaign.json", """
             [
               { "type": "campaign", "id": "tale", "name": "Clear Tale", "start": { "area": "yard", "entry": "in" }, "party": { "min": 1, "max": 1 } },
-              { "type": "area", "id": "yard", "name": "Yard", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }
+              { "type": "area", "id": "yard", "name": "Yard", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } },
+              { "type": "area", "id": "court", "name": "Court", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }
             ]
             """);
         string packedDir = Path.Combine(modules.Root, "packed");
@@ -374,6 +389,49 @@ public sealed class FxPhase1Tests
             fx.Tick(frames, 3);
             Assert.Equal(0f, fx.Shown.Fog!.Value.Density, 3);
             Assert.Equal(0f, fx.Shown.Bloom!.Value.Intensity, 3);
+
+            // Review round 2: leaving the scene part way through a fade out (into a fight) ends it in clear air.
+            void FogIn()
+            {
+                runner.State.Features.AtmosphereOverrides[area.QualifiedId] = new Core.Domains.AtmosphereOverride
+                {
+                    Fog = fog.RootElement.Clone(),
+                    Bloom = bloom.RootElement.Clone(),
+                    Transition = 4,
+                };
+                Show(4);
+                fx.Tick(frames, 4);
+                Assert.Equal(0.3f, fx.Shown.Fog!.Value.Density, 3);
+            }
+
+            void AssertClear()
+            {
+                Assert.Equal(FogMode.Off, fx.Shown.Fog!.Value.Mode);
+                Assert.Equal(0f, fx.Shown.Fog!.Value.Density, 3);
+                Assert.Equal(0f, fx.Shown.Bloom!.Value.Intensity, 3);
+            }
+
+            FogIn();
+            runner.State.Features.AtmosphereOverrides[area.QualifiedId] = new Core.Domains.AtmosphereOverride { Transition = 4 };
+            Show(4);
+            fx.Tick(frames, 1);
+            Assert.InRange(fx.Shown.Fog!.Value.Density, 0.01f, 0.29f);
+            fx.Clear();
+            AssertClear();
+            fx.Tick(frames, 1);
+            AssertClear();
+
+            // Walking into another clear area part way through a fade out shows it clear at once.
+            FogIn();
+            runner.State.Features.AtmosphereOverrides[area.QualifiedId] = new Core.Domains.AtmosphereOverride { Transition = 4 };
+            Show(4);
+            fx.Tick(frames, 1);
+            Assert.InRange(fx.Shown.Fog!.Value.Density, 0.01f, 0.29f);
+            Core.Definitions.Definition court = session.Rules!.Find(Core.Definitions.DefinitionTypes.Area, "tale:court", out _)!;
+            fx.Show(session.Rules!, session.Set!, runner, court, court.QualifiedId, art.TextureFor, false, runner.Lighting.EvaluateLighting(court), [], transition: 4);
+            AssertClear();
+            fx.Tick(frames, 1);
+            AssertClear();
         });
     }
 

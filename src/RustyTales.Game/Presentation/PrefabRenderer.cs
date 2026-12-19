@@ -352,6 +352,7 @@ public sealed class PrefabRenderer : IDisposable
         foreach (LivePrefab prefab in _live.Values)
         {
             changed |= prefab.Tick(_engine, frames, _elapsedSeconds);
+            prefab.PlaceWaitingDecals(_engine, _activeDecals, _fxHost.Decals);
         }
 
         return changed;
@@ -947,6 +948,11 @@ public sealed class PrefabRenderer : IDisposable
         public Quaternion Rotation { get; } = rotation;
 
         public bool Placed { get; set; }
+
+        /// <summary>Whether the decal should show, and where, as of the last update.</summary>
+        public bool Wanted { get; set; }
+
+        public Vector3 Center { get; set; }
     }
 
     private sealed class LivePrefab(
@@ -1026,11 +1032,30 @@ public sealed class PrefabRenderer : IDisposable
 
             foreach (DecalSlot d in decals)
             {
-                if (visible && !d.Placed && decalImage.Place(d.DecalId, d.Texture, d.Image))
+                d.Wanted = visible;
+                d.Center = worldPos + d.LocalOffset;
+                if (!visible && d.Placed)
+                {
+                    engine.CameraView.RemoveDecal(new DecalRemoval(d.DecalId));
+                    decalImage.Removed(d.DecalId);
+                    d.Placed = false;
+                    activeDecals.Remove(d.DecalId);
+                }
+            }
+
+            PlaceWaitingDecals(engine, activeDecals, decalImage);
+        }
+
+        /// <summary>Places the decals that should show and aren't yet: at once, or once the view's decal image is free for theirs.</summary>
+        public void PlaceWaitingDecals(IEngineContext engine, HashSet<ulong> activeDecals, DecalImage decalImage)
+        {
+            foreach (DecalSlot d in decals)
+            {
+                if (d.Wanted && !d.Placed && decalImage.Place(d.DecalId, d.Texture, d.Image))
                 {
                     engine.CameraView.SetDecal(new DecalRequest(
                         d.DecalId,
-                        worldPos + d.LocalOffset,
+                        d.Center,
                         d.Rotation,
                         d.Size,
                         new Vector4(0f, 0f, 1f, 1f),
@@ -1045,13 +1070,6 @@ public sealed class PrefabRenderer : IDisposable
                         FadeSeconds: 0f));
                     d.Placed = true;
                     activeDecals.Add(d.DecalId);
-                }
-                else if (!visible && d.Placed)
-                {
-                    engine.CameraView.RemoveDecal(new DecalRemoval(d.DecalId));
-                    decalImage.Removed(d.DecalId);
-                    d.Placed = false;
-                    activeDecals.Remove(d.DecalId);
                 }
             }
         }
