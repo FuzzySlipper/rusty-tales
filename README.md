@@ -120,7 +120,7 @@ tales workspace export --web site      # and a browser page in site/ that plays 
 
 `tales workspace export --web <dir>` writes a folder of static files: the
 release's prebuilt browser page with the exported modules (and any module they
-require that the page doesn't carry) in its `modules/`, listed in its
+require that the page doesn't carry with the same files) in its `modules/`, listed in its
 `product-bootstrap.json` so the page installs them before Tales starts, and
 opening on the workspace's campaign. Serve it from any static web server
 (over `https`, or on `localhost`) and open it in a Chromium-family browser

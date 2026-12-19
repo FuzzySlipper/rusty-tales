@@ -80,7 +80,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
         }
 
         string installed = _engine.Host.ReadInstalledContentText();
-        if (installed.Length > 0 && PageWorkspace.Read(installed) is (_, _, string start))
+        if (installed.Length > 0 && PageWorkspace.Read(installed)?.Start is string start)
         {
             _session.Open(start, (ulong)DateTime.UtcNow.Ticks);
         }

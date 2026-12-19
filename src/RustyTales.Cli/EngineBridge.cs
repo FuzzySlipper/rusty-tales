@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Globalization;
+using System.Security.Cryptography;
 using Rusty.Engine;
 using Rusty.Engine.Persistence;
 using RustyTales.Kernel.Modules;
@@ -67,6 +68,27 @@ internal sealed class CliBundleModuleSource : ModuleSource
     }
 
     public override string PathOf(string relativePath) => $"{Location}/{relativePath}";
+
+    /// <summary>
+    /// Each file under <paramref name="prefix"/>, by its path below it, with
+    /// its SHA-256 as lower-case hex: from the container's inventory, so
+    /// nothing is read.
+    /// </summary>
+    public Dictionary<string, string> Digests(string prefix = "")
+    {
+        Dictionary<string, string> digests = new(StringComparer.Ordinal);
+        foreach (ContentReferenceInfo entry in _bundle.Entries.Span)
+        {
+            if (entry.Path.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                digests[entry.Path[prefix.Length..]] = entry.HasSha256
+                    ? Hex(entry.Sha256)
+                    : Convert.ToHexStringLower(SHA256.HashData(Read(entry.Path)));
+            }
+        }
+
+        return digests;
+    }
 
     private static string Hex(ContentSha256 identity) =>
         string.Create(CultureInfo.InvariantCulture, $"{identity.Word0:x16}{identity.Word1:x16}{identity.Word2:x16}{identity.Word3:x16}");

@@ -61,7 +61,7 @@ internal static class WebExport
         }
 
         start ??= campaigns.Count == 1 ? campaigns[0].Id : null;
-        (HashSet<string> builtIn, List<(ModuleManifest Manifest, string Container)> required) = ModuleSets.WebDependencies(
+        List<(ModuleManifest Manifest, string Container)> required = ModuleSets.WebDependencies(
             Path.Combine(page, "product.rpak"),
             result.Modules.Select(module => module.SourceDirectory).ToList(),
             workspace.Authoring!.ModuleDirectories,
@@ -72,16 +72,13 @@ internal static class WebExport
             return null;
         }
 
-        List<(string Id, string Container)> carried = [];
+        List<string> carried = [];
         foreach ((ModuleManifest manifest, string container) in required)
         {
-            string key = $"{manifest.Id}@{manifest.Version}";
-            if (authored.Contains(manifest.Id) || builtIn.Contains(key) || carried.Any(entry => entry.Container == container))
+            if (!authored.Contains(manifest.Id) && !carried.Contains(container))
             {
-                continue;
+                carried.Add(container);
             }
-
-            carried.Add((manifest.Id, container));
         }
 
         // Only now, with everything to write known, is an earlier export's folder cleared.
@@ -105,27 +102,56 @@ internal static class WebExport
             }
 
             List<string> containers = [];
-            foreach (string container in exports.Select(export => export.Container).Concat(carried.Select(entry => entry.Container)))
+            foreach (string container in exports.Select(export => export.Container))
             {
-                string name = Path.GetFileName(container);
-                Copy(container, target, Path.Combine("modules", name), written);
-                containers.Add(name);
+                containers.Add(CopyContainer(container, target, written));
             }
 
-            PageWorkspace.Write(Path.Combine(target, "modules"), containers, [], start);
+            // Dependencies go beside the page's own versions: a campaign that needs a built-in version still finds it.
+            List<string> dependencies = [];
+            foreach (string container in carried)
+            {
+                dependencies.Add(CopyContainer(container, target, written));
+            }
+
+            PageWorkspace.Write(Path.Combine(target, "modules"), new PageWorkspaceList(containers, [], start, dependencies));
             written.Add(Path.Combine("modules", PageWorkspace.FileName));
-            ListContainers(Path.Combine(target, "product-bootstrap.json"), containers);
+            ListContainers(Path.Combine(target, "product-bootstrap.json"), [.. containers, .. dependencies]);
             File.WriteAllText(
                 Path.Combine(target, ListFile),
                 new JsonObject { ["files"] = new JsonArray(written.Select(file => (JsonNode)file.Replace('\\', '/')).ToArray()) }
                     .ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
-            return new WebExported(target, page, containers, start);
+            return new WebExported(target, page, [.. containers, .. dependencies], start);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             diagnostics.Add(Problem($"Can't write the browser export into {target}: {exception.Message}", workspace));
             return null;
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="target"/> may hold a site, checked before the
+    /// build: not in the workspace's staging or exports folder, which a build
+    /// empties, taking any site there (and files the author added to it) along.
+    /// </summary>
+    public static bool CheckTargetPlace(string target, Workspace workspace, List<ModuleDiagnostic> diagnostics)
+    {
+        string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(target));
+        AuthoringWorkspace authoring = workspace.Authoring!;
+        foreach ((string folder, string field) in new[] { (authoring.ExportsDirectory, "exports"), (authoring.StagingDirectory, "staging") })
+        {
+            string cleared = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+            if (string.Equals(full, cleared, StringComparison.Ordinal) || full.StartsWith(cleared + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            {
+                diagnostics.Add(Problem(
+                    $"--web {target} is inside the workspace's {field} folder ({cleared}), which every build empties, so the site and anything added to it would be deleted. Give the site a folder outside it, such as {Path.Combine(workspace.RootDirectory, "site")}.",
+                    workspace));
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>A page to copy: a Tales page built without live debug, which would let any script on the page run debug commands.</summary>
@@ -158,6 +184,17 @@ internal static class WebExport
         if (read["liveDebug"] is JsonValue live && live.TryGetValue(out bool liveDebug) && liveDebug)
         {
             diagnostics.Add(Problem($"{page} was built with --live-debug, so any script on it could run debug commands. Build the page to publish without it: `rusty build --project src/RustyTales.Game/RustyTales.Game.csproj --web <page>`.", workspace));
+            return false;
+        }
+
+        // The page must be this Tales' own: an older one neither installs the containers its site lists
+        // (an Engine before this pin) nor opens the campaign the export names, so it would show an empty title screen.
+        string? pair = read["engine"]?["pair"] is JsonValue pairValue && pairValue.TryGetValue(out string? text) ? text : null;
+        if (TalesVersion.EngineVersion.Length > 0 && pair != TalesVersion.EngineVersion)
+        {
+            diagnostics.Add(Problem(
+                $"{page} was built on Rusty Engine {pair ?? "(unrecorded)"}, but this tales {TalesVersion.Text} is on {TalesVersion.EngineVersion}. A page from another Tales may not install the exported modules or open the campaign. Use this release's web/ page (omit --page), or rebuild the page from the same Tales checkout: `rusty build --project src/RustyTales.Game/RustyTales.Game.csproj --web <page>`.",
+                workspace));
             return false;
         }
 
@@ -219,6 +256,13 @@ internal static class WebExport
             diagnostics.Add(Problem($"Can't clear the earlier export in {target}: {exception.Message}", workspace));
             return false;
         }
+    }
+
+    private static string CopyContainer(string container, string target, List<string> written)
+    {
+        string name = Path.GetFileName(container);
+        Copy(container, target, Path.Combine("modules", name), written);
+        return name;
     }
 
     private static void Copy(string source, string target, string relative, List<string> written)

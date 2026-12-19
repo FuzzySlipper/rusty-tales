@@ -173,7 +173,7 @@ internal static class WorkspaceCommand
         Directory.CreateDirectory(packed);
         ModuleSets.PackWorkspace(workspace, domains, packed, notes);
         List<string> containers = WorkspacePacking.Packed(packed, authoring.RootDirectory);
-        PageWorkspace.Write(packed, containers, notes);
+        PageWorkspace.Write(packed, new PageWorkspaceList(containers, notes));
         return output.WorkspacePacked(workspace, packed, containers, notes);
     }
 
@@ -283,6 +283,13 @@ internal static class WorkspaceCommand
             return output.WorkspaceExported(null, [], diagnostics, step);
         }
 
+        // Before anything is built or cleared: the build empties the staging and exports folders, so a site there would go with them.
+        string? webTarget = parsed.Single("--web") is string web ? Path.GetFullPath(web, workingDirectory) : null;
+        if (webTarget is not null && !WebExport.CheckTargetPlace(webTarget, workspace, diagnostics))
+        {
+            return output.WorkspaceExported(null, [], diagnostics, step);
+        }
+
         diagnostics.AddRange(ModuleSets.CompileWorkspaceScripts(workspace, domains));
         if (diagnostics.Count > 0)
         {
@@ -326,21 +333,21 @@ internal static class WorkspaceCommand
             exports.Add(new WorkspaceExport(module.Manifest, target));
         }
 
-        WebExported? web = null;
-        if (diagnostics.Count == 0 && parsed.Single("--web") is string webDirectory)
+        WebExported? webExported = null;
+        if (diagnostics.Count == 0 && webTarget is not null)
         {
-            web = WebExport.Write(
+            webExported = WebExport.Write(
                 workspace,
                 result,
                 exports,
                 parsed.Single("--page") is string page ? Path.GetFullPath(page, workingDirectory) : null,
-                Path.GetFullPath(webDirectory, workingDirectory),
+                webTarget,
                 parsed.Single("--start"),
                 domains,
                 diagnostics);
         }
 
-        return output.WorkspaceExported(result, exports, diagnostics, step, web);
+        return output.WorkspaceExported(result, exports, diagnostics, step, webExported);
     }
 
     private static bool PrepareLibrary(string library, string manifestPath, List<ModuleDiagnostic> diagnostics)

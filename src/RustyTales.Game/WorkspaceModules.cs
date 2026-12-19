@@ -136,9 +136,11 @@ internal sealed class WorkspaceModules
     /// <summary>
     /// In a browser page, which has no folders: the containers the newest
     /// list the page installed names (packed by <c>tales workspace pack</c>,
-    /// installed by <c>talesWorkspace.reload()</c>), in place of other copies
-    /// of the same modules, and the notes packed with them, which are the ones
-    /// the desktop Game shows for the same workspace.
+    /// installed by <c>talesWorkspace.reload()</c>, or listed by a site
+    /// <c>tales workspace export --web</c> wrote), in place of other copies
+    /// of the same modules; the list's dependencies beside the page's own
+    /// versions, replacing only the same version; and the notes packed with
+    /// them, which are the ones the desktop Game shows for the same workspace.
     /// </summary>
     public static void OpenInstalledByPage(IContentService content, string installed, List<ProductContentBundle> modules, List<string> problems)
     {
@@ -150,14 +152,20 @@ internal sealed class WorkspaceModules
         // Only what the newest list names: the page keeps every container it was
         // ever handed, so an older version or a module the workspace dropped is
         // still there.
-        if (PageWorkspace.Read(installed) is not (List<string> listed, List<string> notes, _))
+        if (PageWorkspace.Read(installed) is not PageWorkspaceList list)
         {
             return;
         }
 
+        // A web export's dependencies go beside the page's own versions, as the desktop Game adds the
+        // workspace's required containers, so a campaign that needs a built-in version still finds it.
+        List<ProductContentBundle> required = [];
+        EngineContainerOpener.Open(content, list.Required.Select(file => Path.Combine(installed, Path.GetFileName(file))), required, problems);
+        AddVersions(modules, required);
+
         List<ProductContentBundle> authored = [];
-        EngineContainerOpener.Open(content, listed.Select(file => Path.Combine(installed, Path.GetFileName(file))), authored, problems);
-        problems.AddRange(notes);
+        EngineContainerOpener.Open(content, list.Containers.Select(file => Path.Combine(installed, Path.GetFileName(file))), authored, problems);
+        problems.AddRange(list.Notes);
         Replace(modules, authored);
     }
 

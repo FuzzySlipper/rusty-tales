@@ -334,39 +334,53 @@ public static class WorkspacePacking
 }
 
 /// <summary>
+/// What a browser page's <c>workspace.json</c> lists: the authored module
+/// containers, which take the place of any other copy of their modules; the
+/// notes the desktop Game would show for the same workspace; the campaign the
+/// page opens when it starts (a web export's), or null for its title screen;
+/// and the containers of the modules they require that the page doesn't carry
+/// as they are, which go beside the page's own versions.
+/// </summary>
+public sealed record PageWorkspaceList(List<string> Containers, List<string> Notes, string? Start = null, List<string>? Dependencies = null)
+{
+    public IReadOnlyList<string> Required => Dependencies ?? [];
+}
+
+/// <summary>
 /// <c>workspace.json</c>, which <c>tales workspace pack</c> writes beside the
-/// containers it packs for a browser page: the container files, which the
-/// page installs (<c>talesWorkspace.reload()</c>), and the notes the desktop
-/// Game would show for the same workspace, which the page's Game shows.
-/// <c>tales workspace export --web</c> writes one too, naming the campaign
-/// the exported page opens when it starts.
+/// containers it packs for a browser page (<c>talesWorkspace.reload()</c>
+/// installs them), and <c>tales workspace export --web</c> into the site it
+/// writes: a <see cref="PageWorkspaceList"/>.
 /// </summary>
 public static class PageWorkspace
 {
     public const string FileName = "workspace.json";
 
-    /// <param name="start">The campaign a page opens when it starts (a web export's), or null for its title screen.</param>
-    public static void Write(string directory, IReadOnlyList<string> containers, IReadOnlyList<string> notes, string? start = null)
+    public static void Write(string directory, PageWorkspaceList list)
     {
-        JsonObject list = new()
+        JsonObject written = new()
         {
-            ["modules"] = new JsonArray(containers.Select(file => (JsonNode)file).ToArray()),
-            ["notes"] = new JsonArray(notes.Select(note => (JsonNode)note).ToArray()),
+            ["modules"] = new JsonArray(list.Containers.Select(file => (JsonNode)file).ToArray()),
+            ["notes"] = new JsonArray(list.Notes.Select(note => (JsonNode)note).ToArray()),
         };
-        if (start is not null)
+        if (list.Required.Count > 0)
         {
-            list["start"] = start;
+            written["dependencies"] = new JsonArray(list.Required.Select(file => (JsonNode)file).ToArray());
         }
 
-        File.WriteAllText(Path.Combine(directory, FileName), list.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+        if (list.Start is not null)
+        {
+            written["start"] = list.Start;
+        }
+
+        File.WriteAllText(Path.Combine(directory, FileName), written.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
     }
 
     /// <summary>
-    /// The list in <paramref name="directory"/>: the container files it names,
-    /// its notes and the campaign to start, if any. Null when there is no list;
+    /// The list in <paramref name="directory"/>, or null when there is none;
     /// a list that doesn't read names no containers and says why in its notes.
     /// </summary>
-    public static (List<string> Containers, List<string> Notes, string? Start)? Read(string directory)
+    public static PageWorkspaceList? Read(string directory)
     {
         string path = Path.Combine(directory, FileName);
         if (!File.Exists(path))
@@ -378,11 +392,11 @@ public static class PageWorkspace
         {
             JsonNode? list = JsonNode.Parse(File.ReadAllText(path));
             string? start = list?["start"] is JsonValue value && value.TryGetValue(out string? campaign) ? campaign : null;
-            return (Strings(list?["modules"]), Strings(list?["notes"]), start);
+            return new PageWorkspaceList(Strings(list?["modules"]), Strings(list?["notes"]), start, Strings(list?["dependencies"]));
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or IOException)
         {
-            return ([], [$"{path} doesn't read: {exception.Message}"], null);
+            return new PageWorkspaceList([], [$"{path} doesn't read: {exception.Message}"]);
         }
     }
 

@@ -245,25 +245,37 @@ python3 -m http.server -d site 8080     # or any static file server
 `--web <dir>` copies the release's prebuilt browser page (`web/` in the
 release, built with `rusty build --web` and no `--live-debug`) into `<dir>`,
 and into `<dir>/modules/` the containers `export` just packed and each module
-they require that the page doesn't carry built in (from a `.rpak` in one of
-`tales.json`'s module folders; a dependency only found as a module directory
-is refused, since a page can't read one). It lists them in the page's
-`product-bootstrap.json` (`"containers"`), so the page installs them from its
-own site before Tales starts, and writes `modules/workspace.json`, whose
-`"start"` names the campaign the page opens on: the workspace's only campaign,
+they require that the page doesn't carry as it is. A dependency is left out
+only when the page carries the same version with the same files; a copy of
+that version whose files differ (repainted art, say) goes into the site, so the
+browser plays what the workspace was checked with. A dependency must come from
+a `.rpak` in one of `tales.json`'s module folders: one found only as a module
+directory, which a page can't read, is refused unless the page carries it file
+for file. It lists them in the page's `product-bootstrap.json`
+(`"containers"`), so the page installs them from its own site before Tales
+starts, and writes `modules/workspace.json`, listing the exported campaign's
+modules under `"modules"` (they take the place of the page's own copies), the
+dependencies under `"dependencies"` (they go beside the page's own versions,
+so a campaign that needs a version built into the page still finds it), and
+under `"start"` the campaign the page opens on: the workspace's only campaign,
 or `--start <campaign>` when it authors several (with several and no
 `--start`, the page opens on its list of campaigns). The page runs no debug
 commands and can't be handed other containers: it plays only what its site
 lists.
 
-Give `--web` a new or empty folder. Exporting again into the same folder
-removes the files the earlier export wrote (they're listed in
-`tales-web-export.json`; a rebuilt page names its files anew) and leaves the
-rest, such as a `CNAME` you added; a folder holding other files is refused.
-A source build of `tales` has no prebuilt page: build one with
+Give `--web` a new or empty folder outside the workspace's `staging` and
+`exports` folders, which every build empties (a site there is refused before
+anything is built). Exporting again into the same folder removes the files
+the earlier export wrote (they're listed in `tales-web-export.json`; a rebuilt
+page names its files anew) and leaves the rest, such as a `CNAME` you added; a
+folder holding other files is refused. A source build of `tales` has no
+prebuilt page: build one from the same checkout with
 `rusty build --project src/RustyTales.Game/RustyTales.Game.csproj --web <page>`
-and pass `--page <page>`. A page built with `--live-debug` is refused, since
-any script on it could run debug commands.
+and pass `--page <page>`. The page must be built on the same Rusty Engine as
+the `tales` exporting it (its bootstrap's `engine.pair`): an older page
+neither installs the site's containers nor opens its campaign. A page built
+with `--live-debug` is refused, since any script on it could run debug
+commands.
 
 The page needs a Chromium-family browser with WebGPU, a secure context
 (`https`, or `http://localhost`) and a host that serves `.mjs` as JavaScript

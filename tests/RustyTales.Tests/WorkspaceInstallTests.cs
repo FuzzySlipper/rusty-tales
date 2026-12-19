@@ -59,7 +59,7 @@ public sealed class WorkspaceInstallTests
 
         Assert.Equal(goodArt, File.ReadAllBytes(art));
         Assert.Equal(rulesPacked, File.GetLastWriteTimeUtc(rules));
-        Assert.Contains(PageWorkspace.Read(page)!.Value.Notes, note => note.Contains("has module errors", StringComparison.Ordinal));
+        Assert.Contains(PageWorkspace.Read(page)!.Notes, note => note.Contains("has module errors", StringComparison.Ordinal));
         Assert.Equal(artPacked, File.GetLastWriteTimeUtc(art));
 
         // Fixed and moved to 0.2.0: the list names only the new container, and the old one is gone.
@@ -71,7 +71,7 @@ public sealed class WorkspaceInstallTests
             Assert.Equal(TalesCli.Ok, TalesCli.Run(["workspace", "pack", root, "--out", page], bumped, scratch.Root));
         }
 
-        Assert.Equal(["art-0.2.0.rpak", "rules-0.1.0.rpak"], PageWorkspace.Read(page)!.Value.Containers);
+        Assert.Equal(["art-0.2.0.rpak", "rules-0.1.0.rpak"], PageWorkspace.Read(page)!.Containers);
         Assert.False(File.Exists(art));
     }
 

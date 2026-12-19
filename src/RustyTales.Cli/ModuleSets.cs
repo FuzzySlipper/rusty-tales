@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Rusty.Engine.Testing;
 using Rusty.Engine;
@@ -86,13 +87,15 @@ internal static class ModuleSets
     }
 
     /// <summary>
-    /// For a browser export: the modules a page's <paramref name="productContainer"/>
-    /// carries built in (as <c>id@version</c>), and every module each of
-    /// <paramref name="authored"/> loads with that came from a container, with
-    /// the container's path. A module it loads from a directory that the page
-    /// doesn't carry can't go into the export, which says so.
+    /// For a browser export: every module the <paramref name="authored"/>
+    /// modules load with that the site must carry, with the container it came
+    /// from. A module the page's <paramref name="productContainer"/> carries
+    /// built in is left out only when the copy they load is the page's file for
+    /// file, so the browser draws and plays what the workspace was checked
+    /// with. A module loaded from a directory can't go into the site; unless
+    /// the page carries that very copy, the export says how to pack it.
     /// </summary>
-    public static (HashSet<string> BuiltIn, List<(ModuleManifest Manifest, string Container)> Required) WebDependencies(
+    public static List<(ModuleManifest Manifest, string Container)> WebDependencies(
         string productContainer,
         IReadOnlyList<string> authored,
         IReadOnlyList<string> searchDirectories,
@@ -102,70 +105,104 @@ internal static class ModuleSets
         using EngineTestHost host = EngineTestHost.Create();
         return host.Call(engine =>
         {
-            HashSet<string> builtIn = new(StringComparer.Ordinal);
-            using (ProductContentBundle product = ProductContentBundle.OpenContainer(engine.Content, productContainer))
+            using ProductContentBundle product = ProductContentBundle.OpenContainer(engine.Content, productContainer);
+            CliBundleModuleSource page = new(product);
+            Dictionary<string, string> builtIn = new(StringComparer.Ordinal);
+            foreach (string file in page.ListFiles(null, diagnostics))
             {
-                CliBundleModuleSource source = new(product);
-                foreach (string file in source.ListFiles(null, diagnostics))
+                string[] parts = file.Split('/');
+                if (parts is ["content", string folder, "module.json"])
                 {
-                    string[] parts = file.Split('/');
-                    if (parts is ["content", _, "module.json"])
+                    // The page's own modules, which Tales' build checked: their ID and version say which copy each is.
+                    JsonNode? manifest = JsonNode.Parse(page.Read(file));
+                    if (manifest?["id"]?.GetValue<string>() is string id
+                        && manifest["version"]?.GetValue<string>() is string text
+                        && ModuleVersion.TryParse(text, out ModuleVersion version))
                     {
-                        // The page's own modules, which Tales' build checked: only their ID and version matter here.
-                        JsonNode? manifest = JsonNode.Parse(source.Read(file));
-                        if (manifest?["id"]?.GetValue<string>() is string id
-                            && manifest["version"]?.GetValue<string>() is string text
-                            && ModuleVersion.TryParse(text, out ModuleVersion version))
-                        {
-                            builtIn.Add($"{id}@{version}");
-                        }
+                        builtIn[$"{id}@{version}"] = $"content/{folder}/";
                     }
                 }
             }
 
-            Dictionary<string, string> containerPaths = new(StringComparer.Ordinal);
-            RecordingOpener opener = new(new CliContainerOpener(engine.Content), containerPaths);
-            List<(ModuleManifest Manifest, string Container)> required = [];
+            Dictionary<string, (string Path, Dictionary<string, string> Digests)> containers = new(StringComparer.Ordinal);
+            RecordingOpener opener = new(new CliContainerOpener(engine.Content), containers);
+            List<(ModuleManifest Manifest, string Container)> carry = [];
             HashSet<string> authoredPaths = authored.Select(path => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path))).ToHashSet(StringComparer.Ordinal);
+            HashSet<string> compared = new(StringComparer.Ordinal);
             foreach (string module in authored)
             {
                 ModuleSet set = ModuleLoader.Load(module, searchDirectories, opener, domains: domains);
                 foreach (LoadedModule loaded in set.LoadOrder)
                 {
                     ModuleManifest manifest = loaded.Manifest;
-                    if (manifest.Source.Identity is string identity && containerPaths.TryGetValue(identity, out string? container))
+                    string key = $"{manifest.Id}@{manifest.Version}";
+                    bool isAuthored = manifest.Source.Identity is null
+                        && authoredPaths.Contains(Path.TrimEndingDirectorySeparator(Path.GetFullPath(manifest.Source.Location)));
+                    string where = manifest.Source.Identity ?? manifest.Source.Location;
+                    if (isAuthored || !compared.Add($"{key}:{where}"))
                     {
-                        required.Add((manifest, container));
+                        continue;
                     }
-                    else if (manifest.Source.Identity is null
-                        && !authoredPaths.Contains(Path.TrimEndingDirectorySeparator(Path.GetFullPath(manifest.Source.Location)))
-                        && !builtIn.Contains($"{manifest.Id}@{manifest.Version}"))
+
+                    (string Path, Dictionary<string, string> Digests)? packed =
+                        manifest.Source.Identity is string identity && containers.TryGetValue(identity, out var opened) ? opened : null;
+                    bool asBuilt = builtIn.TryGetValue(key, out string? pageCopy)
+                        && SameFiles(page.Digests(pageCopy), packed?.Digests ?? Digests(manifest.Source));
+                    if (packed is not null)
                     {
+                        if (!asBuilt)
+                        {
+                            carry.Add((manifest, packed.Value.Path));
+                        }
+                    }
+                    else if (!asBuilt)
+                    {
+                        string reason = pageCopy is null
+                            ? "and the page doesn't carry it built in"
+                            : "and its files differ from the copy of that version the page carries built in, which the browser would load instead";
                         diagnostics.Add(new ModuleDiagnostic(
                             "workspace.export.web",
-                            $"{manifest.Id} {manifest.Version} is required from the module directory {manifest.Source.Location}, which a browser page can't read, and the page doesn't carry it built in. Pack it (`tales module pack {manifest.Source.Location}`) into a folder tales.json's \"modules\" lists, or add it to authoring.modules.",
+                            $"{manifest.Id} {manifest.Version} is required from the module directory {manifest.Source.Location}, which a browser page can't read, {reason}. Pack it (`tales module pack {manifest.Source.Location}`) into a folder tales.json's \"modules\" lists, or add it to authoring.modules.",
                             manifest.Id,
                             manifest.ManifestPath));
                     }
                 }
             }
 
-            return (builtIn, required);
+            return carry;
         });
     }
 
-    /// <summary>Opens containers as the CLI does, noting which file each identity came from.</summary>
-    private sealed class RecordingOpener(IModuleContainerOpener inner, Dictionary<string, string> paths) : IModuleContainerOpener
+    /// <summary>Each kept file of a module directory with its SHA-256.</summary>
+    private static Dictionary<string, string> Digests(ModuleSource source)
+    {
+        Dictionary<string, string> digests = new(StringComparer.Ordinal);
+        foreach (string file in source.ListFiles(null, []))
+        {
+            digests[file] = Convert.ToHexStringLower(SHA256.HashData(source.Read(file)));
+        }
+
+        return digests;
+    }
+
+    private static bool SameFiles(Dictionary<string, string> left, Dictionary<string, string> right) =>
+        left.Count == right.Count && left.All(entry => right.TryGetValue(entry.Key, out string? digest) && digest == entry.Value);
+
+    /// <summary>
+    /// Opens containers as the CLI does, noting which file each identity came
+    /// from and its files' digests (the load closes the container after).
+    /// </summary>
+    private sealed class RecordingOpener(IModuleContainerOpener inner, Dictionary<string, (string Path, Dictionary<string, string> Digests)> opened) : IModuleContainerOpener
     {
         public OpenedModuleContainer Open(string path)
         {
-            OpenedModuleContainer opened = inner.Open(path);
-            if (opened.Source.Identity is string identity)
+            OpenedModuleContainer container = inner.Open(path);
+            if (container.Source is CliBundleModuleSource source)
             {
-                paths[identity] = path;
+                opened[source.Identity] = (path, source.Digests());
             }
 
-            return opened;
+            return container;
         }
     }
 
