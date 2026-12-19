@@ -129,9 +129,12 @@ internal static class ModuleSets
             List<(ModuleManifest Manifest, string Container)> carry = [];
             HashSet<string> authoredPaths = authored.Select(path => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path))).ToHashSet(StringComparer.Ordinal);
             HashSet<string> compared = new(StringComparer.Ordinal);
+            int problems = diagnostics.Count;
+            List<(string Path, ModuleSet Set)> checkedSets = [];
             foreach (string module in authored)
             {
                 ModuleSet set = ModuleLoader.Load(module, searchDirectories, opener, domains: domains);
+                checkedSets.Add((module, set));
                 foreach (LoadedModule loaded in set.LoadOrder)
                 {
                     ModuleManifest manifest = loaded.Manifest;
@@ -169,8 +172,109 @@ internal static class ModuleSets
                 }
             }
 
+            if (diagnostics.Count == problems)
+            {
+                Rehearse(engine.Content, page, builtIn, carry, checkedSets, domains, diagnostics);
+            }
+
             return carry;
         });
+    }
+
+    /// <summary>
+    /// Loads each authored campaign as the browser will: from the page's own
+    /// modules, the carried ones beside them (replacing only the same version)
+    /// and the authored ones in place of any copy of theirs. A campaign that
+    /// would load another version than the workspace checked it with (a newer
+    /// one built into the page that its requirement also allows) is a problem
+    /// the export names, rather than a page that won't open.
+    /// </summary>
+    private static void Rehearse(
+        IContentService content,
+        CliBundleModuleSource page,
+        Dictionary<string, string> builtIn,
+        List<(ModuleManifest Manifest, string Container)> carry,
+        List<(string Path, ModuleSet Set)> checkedSets,
+        DomainRegistry domains,
+        List<ModuleDiagnostic> diagnostics)
+    {
+        CliContainerOpener opener = new(content);
+        List<OpenedModuleContainer> opened = carry.Select(entry => entry.Container).Distinct(StringComparer.Ordinal).Select(opener.Open).ToList();
+        try
+        {
+            Dictionary<string, ModuleSource> catalog = builtIn.ToDictionary(entry => entry.Key, entry => (ModuleSource)new FolderOfSource(page, entry.Value), StringComparer.Ordinal);
+            foreach (OpenedModuleContainer container in opened)
+            {
+                if (ManifestReader.Read(container.Source, []) is ModuleManifest manifest)
+                {
+                    catalog[$"{manifest.Id}@{manifest.Version}"] = container.Source;
+                }
+            }
+
+            List<(ModuleSource Source, ModuleManifest Manifest)> authoredSources = checkedSets
+                .Select(entry => new DirectoryModuleSource(entry.Path))
+                .Select(source => (Source: (ModuleSource)source, Manifest: ManifestReader.Read(source, [])))
+                .Where(entry => entry.Manifest is not null)
+                .Select(entry => (entry.Source, entry.Manifest!))
+                .ToList();
+            HashSet<string> authoredIds = authoredSources.Select(entry => entry.Manifest.Id).ToHashSet(StringComparer.Ordinal);
+            List<ModuleSource> available = catalog
+                .Where(entry => !authoredIds.Contains(entry.Key[..entry.Key.IndexOf('@')]))
+                .Select(entry => entry.Value)
+                .Concat(authoredSources.Select(entry => entry.Source))
+                .ToList();
+
+            foreach ((ModuleSource root, ModuleManifest campaign) in authoredSources.Where(entry => entry.Manifest.Kind == ModuleKind.Campaign))
+            {
+                ModuleSet validated = checkedSets.Single(entry => Path.GetFullPath(entry.Path) == Path.GetFullPath(root.Location)).Set;
+                ModuleSet browser = ModuleLoader.Load(root, available, available.Select(source => source.Location).ToList(), "", domains: domains);
+                foreach (LoadedModule module in validated.LoadOrder)
+                {
+                    ModuleManifest wanted = module.Manifest;
+                    ModuleVersion? got = browser.LoadOrder.FirstOrDefault(loaded => loaded.Manifest.Id == wanted.Id)?.Manifest.Version;
+                    if (got == wanted.Version)
+                    {
+                        continue;
+                    }
+
+                    string instead = got is null
+                        ? "wouldn't find it"
+                        : $"would load {wanted.Id} {got} (built into the page, which its requirement also allows) instead";
+                    diagnostics.Add(new ModuleDiagnostic(
+                        "workspace.export.web",
+                        $"{campaign.Id} was checked with {wanted.Id} {wanted.Version}, but in the browser it {instead}, so the page might not open it. Require the version it was made with (\"version\": \"{wanted.Version}\" in {campaign.Id}'s requires, or in the module that requires {wanted.Id}){(got is null ? "" : $", or check it with {wanted.Id} {got}")}.",
+                        campaign.Id,
+                        campaign.ManifestPath));
+                }
+            }
+        }
+        finally
+        {
+            foreach (OpenedModuleContainer container in opened)
+            {
+                container.Dispose();
+            }
+        }
+    }
+
+    /// <summary>One folder of a bundle as a module source of its own: the page's copy of a built-in module, under <c>content/&lt;folder&gt;/</c>.</summary>
+    private sealed class FolderOfSource(ModuleSource bundle, string prefix) : ModuleSource
+    {
+        public override string Location => bundle.PathOf(prefix);
+
+        public override string? Identity => null;
+
+        public override IReadOnlyList<string> ListFiles(string? module, List<ModuleDiagnostic> diagnostics) =>
+            bundle.ListFiles(module, diagnostics)
+                .Where(file => file.StartsWith(prefix, StringComparison.Ordinal))
+                .Select(file => file[prefix.Length..])
+                .ToList();
+
+        public override bool Contains(string relativePath) => bundle.Contains(prefix + relativePath);
+
+        public override byte[] Read(string relativePath) => bundle.Read(prefix + relativePath);
+
+        public override string PathOf(string relativePath) => bundle.PathOf(prefix + relativePath);
     }
 
     /// <summary>Each kept file of a module directory with its SHA-256.</summary>

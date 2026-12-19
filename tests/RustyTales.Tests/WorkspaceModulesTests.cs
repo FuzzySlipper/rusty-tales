@@ -443,6 +443,57 @@ public sealed class WorkspaceModulesTests
         });
     }
 
+    [Fact]
+    public void AWebExportRefusesACampaignTheBrowserWouldLoadWithANewerBuiltInVersion()
+    {
+        // #11922: sample-crypt allows classic >=0.0.9 <0.2.0 and was checked with the packed 0.0.9, but the
+        // page carries 0.1.0, which the browser would pick instead: the export says so rather than writing a page that may not open.
+        using TempModules scratch = new();
+        string repository = Path.Combine(Rules.RepositoryRoot, "modules");
+        string workspace = Path.Combine(scratch.Root, "workspace");
+        string crypt = Path.Combine(workspace, "modules", "sample-crypt");
+        CopyDirectory(Path.Combine(repository, "sample-crypt"), crypt);
+        RequireClassic(crypt, ">=0.0.9 <0.2.0");
+        string classic = Path.Combine(scratch.Root, "src", "classic");
+        CopyDirectory(Path.Combine(repository, "classic"), classic);
+        SetVersion(classic, "0.0.9");
+        Directory.CreateDirectory(Path.Combine(workspace, "deps"));
+        EngineContentTests.Pack(classic, scratch, Path.Combine(workspace, "deps", "classic-0.0.9.rpak"));
+        CopyKept(Path.Combine(repository, "placeholder-art"), Path.Combine(scratch.Root, "art", "placeholder-art"));
+        WriteWorkspace(workspace, ["modules/sample-crypt"], "modules", "deps", Path.Combine(scratch.Root, "art"));
+
+        string page = Path.Combine(scratch.Root, "page");
+        WritePage(scratch, TalesVersion.EngineVersion);
+        string product = Path.Combine(scratch.Root, "product");
+        CopyKept(Path.Combine(repository, "classic"), Path.Combine(product, "content", "classic"));
+        CopyKept(Path.Combine(repository, "placeholder-art"), Path.Combine(product, "content", "placeholder-art"));
+        Assert.Null(ContentPacker.Pack(product, Path.Combine(page, "product.rpak")));
+
+        string site = Path.Combine(scratch.Root, "site");
+        (int code, string printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
+        Assert.Equal(TalesCli.Invalid, code);
+        Assert.Contains("sample-crypt was checked with classic 0.0.9, but in the browser it would load classic 0.1.0", printed, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(site, "index.html")));
+
+        // Required exactly, it goes beside the page's 0.1.0 and the export writes the page.
+        RequireClassic(crypt, "0.0.9");
+        (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
+        Assert.True(code == 0, printed);
+        Assert.Equal(["classic-0.0.9.rpak"], PageWorkspace.Read(Path.Combine(site, "modules"))!.Required);
+    }
+
+    [Fact]
+    public void AWebExportOfAWorkspaceWithoutAnAuthoringSectionSaysWhatItLacks()
+    {
+        using TempModules scratch = new();
+        scratch.Write("workspace/tales.json", """{ "modules": ["modules"] }""");
+        Directory.CreateDirectory(Path.Combine(scratch.Root, "workspace", "modules"));
+        (int code, string printed) = CampaignTests.Run(scratch, "workspace", "export", Path.Combine(scratch.Root, "workspace"), "--web", Path.Combine(scratch.Root, "site"), "--json");
+        Assert.Equal(TalesCli.Invalid, code);
+        using JsonDocument json = JsonDocument.Parse(printed);
+        Assert.Contains(json.RootElement.GetProperty("diagnostics").EnumerateArray(), diagnostic => diagnostic.GetProperty("rule").GetString() == "workspace.authoring.required");
+    }
+
     private static void WriteWorkspace(string workspace, string[] authored, params string[] modules)
     {
         File.WriteAllText(Path.Combine(workspace, "tales.json"), new JsonObject

@@ -137,8 +137,13 @@ internal static class WebExport
     /// </summary>
     public static bool CheckTargetPlace(string target, Workspace workspace, List<ModuleDiagnostic> diagnostics)
     {
+        // A workspace without an authoring section has no folders to clear: the build says what it lacks.
+        if (workspace.Authoring is not AuthoringWorkspace authoring)
+        {
+            return true;
+        }
+
         string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(target));
-        AuthoringWorkspace authoring = workspace.Authoring!;
         foreach ((string folder, string field) in new[] { (authoring.ExportsDirectory, "exports"), (authoring.StagingDirectory, "staging") })
         {
             string cleared = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));

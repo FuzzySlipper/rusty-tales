@@ -259,7 +259,11 @@ dependencies under `"dependencies"` (they go beside the page's own versions,
 so a campaign that needs a version built into the page still finds it), and
 under `"start"` the campaign the page opens on: the workspace's only campaign,
 or `--start <campaign>` when it authors several (with several and no
-`--start`, the page opens on its list of campaigns). The page runs no debug
+`--start`, the page opens on its list of campaigns). Before writing anything
+it loads each authored campaign as the browser will, from the page's modules
+and the site's, and refuses the export when a campaign would load a version
+other than the one it was checked with (say a newer one built into the page
+that its requirement also allows): require the version it was made with. The page runs no debug
 commands and can't be handed other containers: it plays only what its site
 lists.
 
