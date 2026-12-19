@@ -355,13 +355,27 @@ internal static class WebExport
         }
     }
 
-    /// <summary>Writes the list of the files an export owns in <paramref name="site"/>.</summary>
+    /// <summary>
+    /// Writes the list of the files an export owns in <paramref name="site"/>:
+    /// beside it first, then moved over it, so a write that fails (a full
+    /// disk) leaves the last list whole for the next export.
+    /// </summary>
     private static void WriteList(string site, IEnumerable<string> files)
     {
-        File.WriteAllText(
-            Path.Combine(site, ListFile),
-            new JsonObject { ["files"] = new JsonArray(files.Select(file => (JsonNode)file).ToArray()) }
-                .ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+        string list = Path.Combine(site, ListFile);
+        string next = list + ".next";
+        try
+        {
+            File.WriteAllText(
+                next,
+                new JsonObject { ["files"] = new JsonArray(files.Select(file => (JsonNode)file).ToArray()) }
+                    .ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+            File.Move(next, list, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(next);
+        }
     }
 
     private static string CopyContainer(string container, string name, string target, List<string> written)

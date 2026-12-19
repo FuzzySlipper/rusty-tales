@@ -375,6 +375,16 @@ public sealed class WorkspaceModulesTests
             Assert.False(File.Exists(Path.Combine(site, "zz-unreadable.bin")));
         }
 
+        // Nor does a list that can't be written (here a folder stands where it goes; a full disk alike) cost the last one.
+        string listed = File.ReadAllText(Path.Combine(site, WebExport.ListFile));
+        Directory.CreateDirectory(Path.Combine(site, WebExport.ListFile + ".next"));
+        (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
+        Assert.Equal(TalesCli.Invalid, code);
+        Assert.Equal(listed, File.ReadAllText(Path.Combine(site, WebExport.ListFile)));
+        Directory.Delete(Path.Combine(site, WebExport.ListFile + ".next"));
+        (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
+        Assert.True(code == 0, printed);
+
         // A site in the exports or staging folder would go with the next build's clean-up: refused before anything is written.
         scratch.Write("workspace/exports/site/CNAME", "tales.example");
         foreach (string inside in new[] { "exports/site", ".tales/staged/site" })
