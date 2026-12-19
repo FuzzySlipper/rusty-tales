@@ -464,6 +464,20 @@ test('The open console keeps the keyboard after HUD clicks and fights, and modul
   userClick(root.querySelector('[title="Party status"]'));
   assert.equal(document.activeElement, command, 'a HUD button click hands the keyboard back to the open console');
 
+  // The built-in hotbar is HUD too (the widescreen layout always shows it).
+  publish({
+    screen: 'play',
+    status: { area: 'Hall', campaign: 'Custom Forge' },
+    skin: { layoutPreset: 'widescreen_bar' },
+    hotbar: { active_member: 1, slot_count: 10, members: [{ member: 1, name: 'Ash', slots: [{ slot: 1, kind: 'item', id: 'torch', label: 'Torch' }] }] },
+    scripts: { 'custom-mod': { camping: false } },
+    panels: [panel, docked],
+  });
+  const slot = root.querySelector('[data-hotbar-slot="1"]');
+  assert.ok(slot, 'the widescreen layout draws the hotbar');
+  userClick(slot);
+  assert.equal(document.activeElement, command, 'a hotbar slot click hands the keyboard back to the open console');
+
   play(false, 'combat');
   play(false, 'play');
   assert.equal(document.activeElement, command, 'play to combat and back keeps the console focused');

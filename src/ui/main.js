@@ -115,9 +115,9 @@ export function mountProductUi(root, context) {
     },
     isOpen: () => open !== null,
     // Whether a control belongs to the play HUD itself (journal tools, the clock, status, movement, portraits,
-    // map), not to a module panel (which may dock among them) or an overlay that keeps its own keyboard controls.
+    // map, hotbar), not to a module panel (which may dock among them) or an overlay that keeps its own keys.
     isHudControl: (control) => !control.closest('[data-panel]')
-      && [status, fpsBar, log, controls, portraits, map].some((part) => part?.node?.contains(control)),
+      && [status, fpsBar, log, controls, portraits, map, hotbar].some((part) => part?.node?.contains(control)),
     // Draws again from the last projection, after a panel changed what it shows itself (a tab, a pick).
     refresh: () => rerender(),
     workbench: () => workbench.toggle(),
