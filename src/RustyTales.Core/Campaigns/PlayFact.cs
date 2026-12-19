@@ -164,6 +164,16 @@ public sealed record SceneConditionFact(int Member, string Who, string Condition
         : $"{Who} is no longer {Condition}.";
 }
 
+/// <summary>A set_palette operation repainted a party member's figure: the colours its look now paints, by zone.</summary>
+public sealed record ScenePaletteSetFact(int Member, string Who, IReadOnlyDictionary<string, string> Palette) : PlayFact
+{
+    public override string Kind => "palette_set";
+
+    public override string Describe() => Palette.Count == 0
+        ? $"{Who} wears the figure's own colours."
+        : $"{Who} is painted {string.Join(", ", Palette.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key} {pair.Value}"))}.";
+}
+
 /// <summary>A permanent stat, attribute, track maximum or age mutation applied outside combat.</summary>
 public sealed record SceneStatAlteredFact(int Member, string Who, string Stat, decimal Delta, decimal After) : PlayFact
 {

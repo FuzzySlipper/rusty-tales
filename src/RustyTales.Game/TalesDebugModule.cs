@@ -1161,6 +1161,52 @@ public sealed class TalesDebugModule : IDebugCommandModule
         return DebugCommandResult.Success($"Set {target.Name}'s look to {sprite}" + (parsed.Count > 0 ? $" ({string.Join(", ", parsed.Select(kv => $"{kv.Key}={kv.Value}"))})" : "") + ".");
     }
 
+    [DebugCommand("tales.palette", Description = "Paint a party member's model figure palette zones, as the set_palette operation does (e.g. `tales.palette 1 primary=#5f6e44,glow=#ffaa22`; `zone=` clears a zone, `clear` drops them all).")]
+    public DebugCommandResult Palette(int member, string colors = "")
+    {
+        if (_session.Runner is not CampaignRunner runner)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, "Start a campaign before using tales.palette.");
+        }
+
+        if (member < 1 || member > runner.State.Party.Count)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, $"Member {member} is out of range (1..{runner.State.Party.Count}).");
+        }
+
+        bool clear = false;
+        Dictionary<string, string> parsed = new(StringComparer.Ordinal);
+        foreach (string token in colors.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            int eq = token.IndexOf('=');
+            if (token == "clear")
+            {
+                clear = true;
+            }
+            else if (eq <= 0)
+            {
+                return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, $"'{token}' must be zone=#rrggbb, zone= to clear it, or clear.");
+            }
+            else
+            {
+                parsed[token[..eq]] = token[(eq + 1)..];
+            }
+        }
+
+        Character target = runner.State.Party[member - 1];
+        List<RustyTales.Kernel.Modules.ModuleDiagnostic> problems = [];
+        if (!CharacterFigure.SetPalette(target, parsed, clear, problems))
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, string.Join(" ", problems.Select(problem => problem.Message)));
+        }
+
+        _publish();
+        IReadOnlyDictionary<string, string> painted = target.Look?.Colors ?? new Dictionary<string, string>();
+        return DebugCommandResult.Success(painted.Count == 0
+            ? $"{target.Name} wears the figure's own colours."
+            : $"Painted {target.Name}: {string.Join(", ", painted.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key}={kv.Value}"))}.");
+    }
+
     [DebugCommand("tales.workbench", Description = "Show or update the local CLI Workbench URL for the in-game debug surface.")]
     public DebugCommandResult Workbench(string url = "")
     {

@@ -878,7 +878,7 @@ public sealed class CombatScene : IDisposable
             return null;
         }
 
-        return _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(look.Rules, look.Set, look.Asset, look.Params, FigureBillboard.Facing));
+        return _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(look.Rules, look.Set, look.Asset, look.Params, FigureBillboard.Facing, look.Palette));
     }
 
     private static float SolidYawFor(string presentation, Vector3 spot, bool faceRight, int width)
@@ -986,10 +986,11 @@ public sealed class CombatScene : IDisposable
     }
 }
 
-/// <summary>What a combatant or terrain piece is drawn with: its figure asset, the wardrobe params it wears, and what it holds on its sockets.</summary>
+/// <summary>What a combatant or terrain piece is drawn with: its figure asset, the wardrobe params it wears, what it holds on its sockets, and the palette colours it paints over the asset's own.</summary>
 public sealed record CombatLook(
     RuleSet Rules,
     ModuleSet Set,
     Definition Asset,
     IReadOnlyDictionary<string, int> Params,
-    IReadOnlyList<EquippedAttachment>? Attachments = null);
+    IReadOnlyList<EquippedAttachment>? Attachments = null,
+    IReadOnlyDictionary<string, string>? Palette = null);

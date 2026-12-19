@@ -4,6 +4,7 @@ using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Core.Rules;
 
@@ -715,6 +716,19 @@ public sealed partial class RuleSetBuilder
                 {
                     Error(definition, "operation.alter-stat", $"{path}.stat",
                         $"'{statName}' cannot be altered by {opName}. Use \"age\", a numeric stat/attribute, or \"max_<track>\". {_rules.StatList(false)}");
+                }
+            }
+
+            if (element.TryGetProperty("op", out op) && op.ValueKind == JsonValueKind.String && op.GetString() == "set_palette"
+                && element.TryGetProperty("palette", out JsonElement painted) && painted.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty zone in painted.EnumerateObject())
+                {
+                    string color = zone.Value.ValueKind == JsonValueKind.String ? zone.Value.GetString()! : "";
+                    if (color.Length > 0 && FigurePalette.Problem(color) is string wrong)
+                    {
+                        Error(definition, "operation.set-palette", $"{path}.palette.{zone.Name}", $"{wrong} An empty string clears the zone back to the figure's own colour.");
+                    }
                 }
             }
 

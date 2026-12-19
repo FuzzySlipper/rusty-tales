@@ -4,6 +4,7 @@ using RustyTales.Core.Combat;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Core.Characters;
 
@@ -13,9 +14,14 @@ public sealed record ModuleStamp(string Id, ModuleVersion Version);
 /// <summary>
 /// How a character's figure looks: the sheet drawn instead of its class
 /// figure's (a body type), when it names one, and the wardrobe choices it
-/// wears by param, such as head "braided".
+/// wears by param, such as head "braided", and the colours it paints its
+/// model's palette zones, such as primary "#5f6e44".
 /// </summary>
-public sealed record CharacterLook(Definition? Sprite, IReadOnlyDictionary<string, string> Choices);
+public sealed record CharacterLook(Definition? Sprite, IReadOnlyDictionary<string, string> Choices, IReadOnlyDictionary<string, string>? Palette = null)
+{
+    /// <summary>Its palette, empty when it paints nothing.</summary>
+    public IReadOnlyDictionary<string, string> Colors => Palette ?? FigurePalette.Empty;
+}
 
 /// <summary>
 /// One character level: the class it was taken in, what the level track

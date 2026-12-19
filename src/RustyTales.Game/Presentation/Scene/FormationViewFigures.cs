@@ -6,6 +6,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains.Tactics;
 using RustyTales.Kernel.Facts;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Presentation.Scene;
 
@@ -117,7 +118,7 @@ public sealed class FormationViewFigures : IDisposable
                     RetireSlot(name);
                 }
 
-                IFigure figure = (dress is null ? null : _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(ctx.Rules, ctx.Set, dress.Sheet, wardrobe, FigureBillboard.Upright)))
+                IFigure figure = (dress is null ? null : _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(ctx.Rules, ctx.Set, dress.Sheet, wardrobe, FigureBillboard.Upright, dress.Colors)))
                     ?? new BoxFigure(_engine.Graphics, _ids.Objects.Take(), new Color(0.28f, 0.55f, 0.92f, 1f), new Vector3(0.30f, 0.70f, 0.30f));
                 SocketAttachments attachments = new(_attachmentHost, _ids);
                 attachments.Sync(ctx.Rules, ctx.Set, dress?.MountedAttachments);
@@ -129,6 +130,7 @@ public sealed class FormationViewFigures : IDisposable
             {
                 slot.Position = pos;
                 slot.Figure.Wear(wardrobe, _retired);
+                slot.Figure.Paint(dress?.Colors ?? FigurePalette.Empty);
                 slot.Attachments.Sync(ctx.Rules, ctx.Set, dress?.MountedAttachments);
             }
         }

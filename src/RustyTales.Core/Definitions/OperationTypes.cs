@@ -744,6 +744,16 @@ public static class OperationTypes
         ],
         """{ "op": "set_stat", "stat": "attack", "value": "4" }""");
 
+    public static DefinitionType SetPalette { get; } = new(
+        "set_palette",
+        "Paints the recipient's model figure: sets the colours its look paints its figure's palette zones (the glTF materials named for each zone; see figure \"palette\" in `tales schema asset`), so recoloured squads and dyed gear show at once. The attachments it holds take the same colours unless they \"keep_colors\". The colours are saved with the character.",
+        [
+            new("palette", new MapKind(new TextKind(), new TextKind()), true, "Colours by zone, \"#rrggbb\" each; an empty string clears a zone back to the figure's own colour. Zones not named keep their colour."),
+            new("clear", new BooleanKind(), false, "Drop every colour the character paints before painting these (default false), so only the figure's own palette and these remain."),
+            To,
+        ],
+        """{ "op": "set_palette", "palette": { "primary": "#5f6e44", "secondary": "#384034", "glow": "#ffaa22" } }""");
+
     public static DefinitionType ClearInventory { get; } = new(
         "clear_inventory",
         "Clears carried pack items and/or equipped items, optionally keeping items matching keep_tags or keep_items (useful for roguelike/arena run resets).",
@@ -775,10 +785,10 @@ public static class OperationTypes
         SetObjectVisibility, TransferItem, CopyItem, EnchantItem,
         GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, SetTransport,
         MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty,
-        MoveActor, PushParty, SetActorState, InscribeSpell,
+        MoveActor, PushParty, SetActorState, InscribeSpell, SetPalette,
     ];
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, SetTrack, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, SetStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetModifier, ClearModifier, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty, MoveActor, PushParty, SetActorState, InscribeSpell];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, SetTrack, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, SetStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetModifier, ClearModifier, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty, MoveActor, PushParty, SetActorState, InscribeSpell, SetPalette];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

@@ -29,9 +29,9 @@ wrong way doesn't build.
 | Assembly | References | Holds |
 | --- | --- | --- |
 | `RustyTales.Kernel` | Jint (package) | Platform infrastructure with no RPG types and no `Rusty.Engine`: module manifests, kinds, versions, resolution, sources, containers, fetching and the `tales.json` workspace (`Modules/`); definition shapes (`DefinitionType`, `IDefinition`, `DefinitionIds` and the generic field kinds in `Definitions/`); the expression language (`Expressions/`); `ITalesRandom`, `DeterministicRandom` and `DiceRoller` (`Random/`); `IStateStore` (`Persistence/`); grid topology and search (`Grids/`); the generator canvas, random scopes, expression scope, noises and fixed-point arithmetic (`Generation/`); the `PlayFact` base record with `RefusedFact` and `TextFact` (`Facts/`); and the script engine over Jint (`Scripts/`). |
-| `RustyTales.Sdk` | `Kernel` | The domain contracts a built-in domain, a baked native module domain or a script registers against, and the `DomainRegistry` that holds them: see [Domains](#domains). It also holds `Presentation/` (`RendererKind`, `RendererKinds`, `AssetMedia`, `ISceneResources`), the Core-free presentation contracts shared between domains, Core, and Presentation. They name Kernel types (`PlayFact`, `DiceRoller`, `DefinitionType`, `IDefinition`, `GenCanvas`, `ModuleDiagnostic`), so the Sdk sits above the Kernel, and a native domain compiles against the Sdk and reaches the Kernel through it. |
+| `RustyTales.Sdk` | `Kernel` | The domain contracts a built-in domain, a baked native module domain or a script registers against, and the `DomainRegistry` that holds them: see [Domains](#domains). It also holds `Presentation/` (`RendererKind`, `RendererKinds`, `AssetMedia`, `ISceneResources`, `FigurePalette`), the Core-free presentation contracts shared between domains, Core, and Presentation. They name Kernel types (`PlayFact`, `DiceRoller`, `DefinitionType`, `IDefinition`, `GenCanvas`, `ModuleDiagnostic`), so the Sdk sits above the Kernel, and a native domain compiles against the Sdk and reaches the Kernel through it. |
 | `RustyTales.Core` | `Kernel`, `Sdk` | The RPG: definitions, rules, characters, combat, campaigns and RPG authoring, and the built-in domains (`Domains/`). Files here keep their `RustyTales.Core.*` namespaces. |
-| `RustyTales.Presentation` | `Rusty.Engine`, `Kernel`, `Sdk` | Core-free Engine presentation layer: the scene's renderer contracts and registry (`Scene/`: `IAreaRenderer`, `IFigureRenderer`, `RendererRegistry`, `SceneArt`, `SceneIds`, `SceneFacts`, `BoxFigure`), the built-in figure renderers (`BillboardFigures`, `VdtmFigures`, `RiggedGlbFigures`, `DirectionalStillsFigures`), generic art/mesh helpers (`SpriteArt`, `PictureArt`, `VdtmArt`, `TextureSampling`, `PlaybackFrames`, `BoxMesh`, `GlbMesh`, `IModuleReader`), and `Spatial/EngineSpatialBackend`. Zero `RustyTales.Core` dependency. |
+| `RustyTales.Presentation` | `Rusty.Engine`, `Kernel`, `Sdk` | Core-free Engine presentation layer: the scene's renderer contracts and registry (`Scene/`: `IAreaRenderer`, `IFigureRenderer`, `RendererRegistry`, `SceneArt`, `SceneIds`, `SceneFacts`, `BoxFigure`), the built-in figure renderers (`BillboardFigures`, `VdtmFigures`, `RiggedGlbFigures`, `DirectionalStillsFigures`), generic art/mesh helpers (`SpriteArt`, `PictureArt`, `VdtmArt`, `TextureSampling`, `PlaybackFrames`, `BoxMesh`, `GlbMesh`, `GlbMaterialSlot`, `IModuleReader`), and `Spatial/EngineSpatialBackend`. Zero `RustyTales.Core` dependency. |
 | `RustyTales.Inference` | *(none)* | Opt-in, NativeAOT-clean local specialist inference sidecar (`HelpersConfig`, `HelpersConfigStore`, `LocalInferenceClient`, `LlamaServerSidecar`, `SidecarInstaller`, `SpecialistRouter` for Sir/Osiris/Porter, `HelpersHost`). Disabled by default; keeps HTTP/process management out of `Kernel` and `Core` and stores binaries/weights in user app-data outside `.rpak` bundles. |
 
 Baked native module domains (see [Domains](#domains)) add two:
@@ -153,6 +153,19 @@ playing the glTF animations `figure.clips` maps, with `figure.sockets` riding
 joints through `MeshJointAttachment`. Core checks a model against its GLB
 (`Rules/GlbModel.cs`, `RuleSetBuilder.Renderers.cs`), and `tales schema
 renderers` lists the kinds.
+
+A rigged model is recoloured by palette (`IFigure.Paint`): a glTF material is
+in the zone its name starts with (`primary`, `primary.cloth`;
+`Sdk/Presentation/FigurePalette.cs`), and `figure.palette` with a
+character's `look.palette` over it gives each zone a colour. The figure hands
+the Engine one per-appearance factor set (`UpdateAnimatedMeshMaterialFactors`)
+replacing each painted slot's base colour, and the emission of one that glows,
+so the textures still shade it; `GlbMaterialSlot` reads the model's materials
+the first time a palette paints it, and a figure no palette paints makes no
+call. Mesh attachments take the wearer's `IFigure.Palette` the same way
+through `UpdateStaticMeshMaterialFactors`, unless they `keep_colors`. The
+`set_palette` operation (`CharacterFigure.SetPalette`) changes a member's
+colours in play, and they are saved with the character.
 
 `voxels` (`VoxelAreaRenderer.cs`, ported from Rusty Rifles' dungeon scene)
 builds an area from voxels over its map: `VoxelArchitecture` (plain C#)

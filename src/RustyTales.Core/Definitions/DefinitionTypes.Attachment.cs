@@ -28,6 +28,7 @@ public static partial class DefinitionTypes
             new("scale", new NumberKind(), false, "Uniform scale multiplier (> 0; defaults to 1.0)."),
             new("hand_pose", new EnumKind(AttachmentHandPoses), false, "VDTM hand pose override while holding this attachment: \"auto\" (default: fist for hand sockets), \"fist\", \"open\", or \"hidden\"."),
             new("tint", new TextKind(), false, "Optional hex tint color (#rgb, #rrggbb or #rrggbbaa)."),
+            new("keep_colors", new BooleanKind(), false, "A mesh attachment keeps its own material colours instead of taking the wearer's palette (true for scavenged or enemy-coloured gear). Without it, each of the mesh's glTF materials in a palette zone (named \"primary\" or \"primary.<anything>\") takes the colour the wearer's figure paints that zone; see figure \"palette\" in `tales schema asset`."),
             new("fx", new ReferenceKind("fx"), false, "Optional looping fx overlay mounted on this attachment (weapon enchantment flame/frost/holy glow, lit torch embers)."),
             new("fx_offset", new ListKind(new NumberKind(), 3), false, "[x, y, z] local offset from the attachment anchor to its fx overlay (for example along the blade; defaults to [0, 0.18, 0])."),
         ],

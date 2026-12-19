@@ -1870,6 +1870,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             stranded = fact is StrandedFact strandedFact ? new { area = strandedFact.Area, x = strandedFact.X, y = strandedFact.Y, names = strandedFact.Names } : null,
             recovered = fact is RecoveredFact recoveredFact ? new { who = recoveredFact.Who, area = recoveredFact.Area, x = recoveredFact.X, y = recoveredFact.Y } : null,
             statAltered = fact is SceneStatAlteredFact statAltered ? new { member = statAltered.Member, who = statAltered.Who, stat = statAltered.Stat, delta = statAltered.Delta, after = statAltered.After } : null,
+            paletteSet = fact is ScenePaletteSetFact paletteSet ? new { member = paletteSet.Member, who = paletteSet.Who, palette = paletteSet.Palette } : null,
             levelAltered = fact is SceneLevelAlteredFact levelAltered ? new { member = levelAltered.Member, who = levelAltered.Who, delta = levelAltered.Delta, newLevel = levelAltered.NewLevel } : null,
             reclass = fact is ReclassFact reclassFact ? new { member = reclassFact.Member, who = reclassFact.Who, previousClass = reclassFact.PreviousClass.QualifiedId, newClass = reclassFact.NewClass.QualifiedId, previousLevel = reclassFact.PreviousLevel, ageAdded = reclassFact.AgeAdded, newAge = reclassFact.NewAge, unequipped = reclassFact.Unequipped.Select(item => item.QualifiedId) } : null,
             shop = fact is ShopFact shop ? new

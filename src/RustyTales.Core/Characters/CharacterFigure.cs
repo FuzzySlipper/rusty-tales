@@ -2,6 +2,7 @@ using System.Text.Json;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Core.Characters;
 
@@ -11,16 +12,20 @@ public sealed record EquippedAttachment(string Socket, Definition Attachment, De
 /// <summary>
 /// What a character's figure wears: the sheet it is drawn with, each wardrobe
 /// choice by param with what chose it, the puppet param values those choices
-/// set on that sheet's puppet, and any decoupled socket attachments from
-/// equipped items.
+/// set on that sheet's puppet, any decoupled socket attachments from
+/// equipped items, and the palette colours its look paints.
 /// </summary>
 public sealed record FigureDress(
     Definition Sheet,
     IReadOnlyList<WornChoice> Worn,
     IReadOnlyDictionary<string, int> Params,
-    IReadOnlyList<EquippedAttachment>? Attachments = null)
+    IReadOnlyList<EquippedAttachment>? Attachments = null,
+    IReadOnlyDictionary<string, string>? Palette = null)
 {
     public IReadOnlyList<EquippedAttachment> MountedAttachments => Attachments ?? [];
+
+    /// <summary>The colours the character paints over its figure's own palette, by zone; empty when it paints none.</summary>
+    public IReadOnlyDictionary<string, string> Colors => Palette ?? FigurePalette.Empty;
 }
 
 /// <summary>One wardrobe choice on a figure: the param, the choice, and the item that put it on (null for the character's own look).</summary>
@@ -101,7 +106,7 @@ public static class CharacterFigure
             }
         }
 
-        return new FigureDress(sheet, shown, values, attachments);
+        return new FigureDress(sheet, shown, values, attachments, character.Look?.Palette);
     }
 
     /// <summary>A sheet's wardrobe: each param's choices in order (empty when it has none).</summary>
@@ -138,7 +143,7 @@ public static class CharacterFigure
             sheet = found;
         }
 
-        CharacterLook look = new(sheet, new Dictionary<string, string>(choices));
+        CharacterLook look = new(sheet, new Dictionary<string, string>(choices), character.Look?.Palette);
         List<(string Path, string Message)> wrong = LookProblems(rules, character, look);
         foreach ((string path, string message) in wrong)
         {
@@ -155,9 +160,46 @@ public static class CharacterFigure
     }
 
     /// <summary>
+    /// Paints <paramref name="colors"/> on <paramref name="character"/>'s
+    /// figure, keeping its sheet and wardrobe choices: each colour replaces its
+    /// zone's, and an empty one clears the zone back to the figure's own
+    /// colour. <paramref name="clear"/> first drops every colour the character
+    /// paints. Problems name a colour that isn't <c>#rrggbb</c>.
+    /// </summary>
+    public static bool SetPalette(Character character, IReadOnlyDictionary<string, string> colors, bool clear, List<ModuleDiagnostic> problems)
+    {
+        Dictionary<string, string> palette = clear ? new(StringComparer.Ordinal) : new(character.Look?.Colors ?? FigurePalette.Empty, StringComparer.Ordinal);
+        foreach ((string zone, string color) in colors)
+        {
+            if (color.Length == 0)
+            {
+                palette.Remove(zone);
+            }
+            else if (FigurePalette.Problem(color) is string wrong)
+            {
+                problems.Add(new ModuleDiagnostic("character.palette", wrong, JsonPath: $"$.palette.{zone}"));
+            }
+            else
+            {
+                palette[zone] = color;
+            }
+        }
+
+        if (problems.Count > 0)
+        {
+            return false;
+        }
+
+        CharacterLook look = (character.Look ?? new CharacterLook(null, new Dictionary<string, string>())) with { Palette = palette.Count == 0 ? null : palette };
+        character.Look = look.Sprite is null && look.Choices.Count == 0 && look.Palette is null ? null : look;
+        return true;
+    }
+
+    /// <summary>
     /// What is wrong with <paramref name="look"/> for <paramref name="character"/>,
     /// by JSON path under the character: its sprite must fill a figure slot,
-    /// and each choice must be in the wardrobe of the sheet it will be drawn with.
+    /// each choice must be in the wardrobe of the sheet it will be drawn with,
+    /// and each palette colour must be <c>#rrggbb</c>.
     /// </summary>
     public static List<(string Path, string Message)> LookProblems(RuleSet rules, Character character, CharacterLook look)
     {
@@ -166,6 +208,14 @@ public static class CharacterFigure
         {
             problems.Add(("$.look.sprite", notFigure));
             return problems;
+        }
+
+        foreach ((string zone, string color) in look.Colors)
+        {
+            if (FigurePalette.Problem(color) is string wrong)
+            {
+                problems.Add(($"$.look.palette.{zone}", wrong));
+            }
         }
 
         if (look.Choices.Count == 0)

@@ -130,6 +130,7 @@ public static class CharacterFile
         [
             new("sprite", new RustyTales.Kernel.Definitions.ReferenceKind("asset", "figure"), false, "The sheet the character's figure is drawn with instead of its class figure's, such as a body type (a figure slot)."),
             new("choices", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.TextKind()), false, "Wardrobe choices the figure wears by param, for example { \"head\": \"braided\" }, from that sheet's \"wardrobe\". Equipped items' figure wears take their place."),
+            new("palette", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.TextKind()), false, "Colours the character paints its model figure's palette zones, \"#rrggbb\" by zone, for example { \"primary\": \"#5f6e44\" }, over the figure's own \"palette\"; attachments it holds take them too unless they \"keep_colors\". The set_palette operation changes them in play."),
         ]), false, "How the character's figure looks; see `tales schema figure` for item wears."),
         new("perception", new RustyTales.Kernel.Definitions.ObjectKind(
         [
@@ -457,6 +458,17 @@ public static class CharacterFile
                     foreach ((string param, string choice) in look.Choices.OrderBy(pair => pair.Key, StringComparer.Ordinal))
                     {
                         writer.WriteString(param, choice);
+                    }
+
+                    writer.WriteEndObject();
+                }
+
+                if (look.Colors.Count > 0)
+                {
+                    writer.WriteStartObject("palette");
+                    foreach ((string zone, string color) in look.Colors.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+                    {
+                        writer.WriteString(zone, color);
                     }
 
                     writer.WriteEndObject();
@@ -1825,7 +1837,17 @@ public static class CharacterFile
                 }
             }
 
-            CharacterLook read = new(sprite, choices);
+            Dictionary<string, string>? palette = null;
+            if (look.TryGetProperty("palette", out JsonElement painted))
+            {
+                palette = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (JsonProperty zone in painted.EnumerateObject())
+                {
+                    palette[zone.Name] = zone.Value.GetString()!;
+                }
+            }
+
+            CharacterLook read = new(sprite, choices, palette is { Count: > 0 } ? palette : null);
             List<(string Path, string Message)> wrong = CharacterFigure.LookProblems(_rules, character, read);
             foreach ((string path, string message) in wrong)
             {

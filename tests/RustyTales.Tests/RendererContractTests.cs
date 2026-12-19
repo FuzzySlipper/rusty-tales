@@ -227,6 +227,19 @@ public sealed class RendererContractTests
             SocketAttachments held = new(attachmentHost, ids);
             held.Sync(rules, set, [new EquippedAttachment("hand_r", sword, broadsword)]);
 
+            // A palette paints the model's zones through the Engine's material factors, and repaints when it changes.
+            Assert.Empty(figure.Palette);
+            figure.Paint(new Dictionary<string, string> { ["brass"] = "#5f6e44", ["core"] = "#ffaa22", ["steel"] = "#aa2222" });
+            Assert.Equal("brass=#5f6e44;core=#ffaa22;steel=#aa2222", FigurePalette.Signature(figure.Palette));
+            figure.Paint(new Dictionary<string, string> { ["iron"] = "#454b52", ["steel"] = "#aa2222" });
+            Assert.Equal("iron=#454b52;steel=#aa2222", FigurePalette.Signature(figure.Palette));
+            IFigure painted = renderers.CreateFigure(GameAreaScene.CreateFigureRequest(rules, set, sentinel, new Dictionary<string, int>(), FigureBillboard.Facing, new Dictionary<string, string> { ["core"] = "#ff0000" }))!;
+            Assert.Equal("core=#ff0000", FigurePalette.Signature(painted.Palette));
+            List<IDisposable> paintedRetired = [];
+            painted.Retire(paintedRetired);
+            paintedRetired.ForEach(handle => handle.Dispose());
+
+            // The sword's "steel" material takes the wearer's steel colour as it is drawn.
             SceneFacts scene = new();
             figure.Emit(true, scene);
             held.EmitFacts(figure, faceRight: true, visible: true, scene);
@@ -254,6 +267,10 @@ public sealed class RendererContractTests
             Assert.True(CharacterFigure.SetLook(rules, session.Runner!.State.Party[0], sentinel.QualifiedId, new Dictionary<string, string>(), problems));
             using SceneView view = new(engine, library);
             session.ShowInventory(0);
+            view.Show(session);
+
+            // Painted in play, the member is repainted where it is drawn.
+            Assert.True(CharacterFigure.SetPalette(session.Runner.State.Party[0], new Dictionary<string, string> { ["brass"] = "#5f6e44" }, clear: false, problems));
             view.Show(session);
             session.ShowInventory(null);
             view.Show(session);

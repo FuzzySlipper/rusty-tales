@@ -7,7 +7,9 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Modules;
+using RustyTales.Presentation;
 using RustyTales.Presentation.Scene;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Presentation;
 
@@ -100,6 +102,7 @@ public sealed class SocketAttachments : IDisposable
         JointPoses poses = new(_host.Engine.Animation);
         foreach (Mounted m in _mounted)
         {
+            m.Paint(_host.Engine.Graphics, host.Palette);
             Vector3 fxWorldAnchor;
             if (host.Socket(m.Socket) is FigureSocket socket)
             {
@@ -251,6 +254,7 @@ public sealed class SocketAttachments : IDisposable
         Appearance? visual = null;
         SpritePlayback? playback = null;
         bool isSprite = false;
+        List<GlbMaterialSlot>? paintable = null;
 
         if (json.TryGetProperty("sprite", out _))
         {
@@ -342,7 +346,9 @@ public sealed class SocketAttachments : IDisposable
         }
         else if (json.TryGetProperty("mesh", out JsonElement meshEl))
         {
-            visual = LoadStaticMesh(set, att.Module, meshEl.GetString()!, tint, graphicsHandles);
+            // A mesh takes the wearer's palette on its named materials unless it keeps its own colours.
+            paintable = json.TryGetProperty("keep_colors", out JsonElement keep) && keep.GetBoolean() ? null : [];
+            visual = LoadStaticMesh(set, att.Module, meshEl.GetString()!, tint, graphicsHandles, paintable);
         }
         else if (json.TryGetProperty("vdtm", out JsonElement vdtmEl))
         {
@@ -372,14 +378,17 @@ public sealed class SocketAttachments : IDisposable
             graphicsHandles,
             fxEmitters,
             fxLights,
-            fxSprites);
+            fxSprites)
+        {
+            Slots = paintable is { Count: > 0 } ? paintable : [],
+        };
     }
 
-    private Appearance? LoadStaticMesh(ModuleSet set, string moduleId, string file, Color tint, List<IDisposable> graphicsHandles)
+    private Appearance? LoadStaticMesh(ModuleSet set, string moduleId, string file, Color tint, List<IDisposable> graphicsHandles, List<GlbMaterialSlot>? slots)
     {
         ModuleSource source = set.LoadOrder.First(loaded => loaded.Manifest.Id == moduleId).Manifest.Source;
         byte[]? bytes = _host.Library.ReadModule(source.Location, bundle => bundle.ReadBytes(file).ToArray());
-        return bytes is null ? null : LoadGlbStaticMesh(_host.Engine, bytes, tint, graphicsHandles);
+        return bytes is null ? null : LoadGlbStaticMesh(_host.Engine.Graphics, _host.Engine.Content, bytes, tint, graphicsHandles, materialOverride: null, slots);
     }
 
     internal static Appearance? LoadGlbStaticMesh(IGraphicsService graphics, byte[] bytes, Color tint, List<IDisposable> graphicsHandles) =>
@@ -399,7 +408,8 @@ public sealed class SocketAttachments : IDisposable
         byte[] bytes,
         Color tint,
         List<IDisposable> graphicsHandles,
-        Func<string?, (Material Material, bool HasNormalMap)?>? materialOverride = null)
+        Func<string?, (Material Material, bool HasNormalMap)?>? materialOverride = null,
+        List<GlbMaterialSlot>? slots = null)
     {
         GlbMesh? decoded = GlbMesh.Read(bytes, out _);
         if (decoded is null || decoded.Primitives.Count == 0)
@@ -517,6 +527,7 @@ public sealed class SocketAttachments : IDisposable
                         normalTex is not null ? new RenderResourceReference(normalTex) : default,
                         Math.Max(0f, matInfo.NormalScale)));
                     graphicsHandles.Add(material);
+                    slots?.Add(new GlbMaterialSlot(slot, matInfo.Name ?? "", matInfo.BaseColor.W * tint.A, matInfo.Emissive == Vector3.Zero ? null : 1f));
                 }
 
                 slotInfo = (slot, hasNormal);
@@ -607,7 +618,7 @@ public sealed class SocketAttachments : IDisposable
         int slash = vdtmPath.LastIndexOf('/');
         string dir = slash >= 0 ? vdtmPath[..(slash + 1)] : "";
         string glbPath = rel.Contains('/', StringComparison.Ordinal) || dir.Length == 0 ? rel : dir + rel;
-        return LoadStaticMesh(set, moduleId, glbPath, tint, graphicsHandles);
+        return LoadStaticMesh(set, moduleId, glbPath, tint, graphicsHandles, slots: null);
     }
 
     private void BuildFxOverlay(
@@ -965,6 +976,37 @@ public sealed class SocketAttachments : IDisposable
         List<FxLight> fxLights,
         List<FxSprite> fxSprites)
     {
+        private string _paintedSignature = "";
+        private bool _paintedAny;
+
+        /// <summary>The glTF materials of a mesh that takes its wearer's palette; empty for one that keeps its own colours, a sprite or a puppet.</summary>
+        public IReadOnlyList<GlbMaterialSlot> Slots { get; init; } = [];
+
+        /// <summary>Paints its materials with the wearer's <paramref name="palette"/> when that changed; a mesh no palette has painted makes no call.</summary>
+        public void Paint(IGraphicsService graphics, IReadOnlyDictionary<string, string> palette)
+        {
+            if (Slots.Count == 0 || Visual is not Appearance visual)
+            {
+                return;
+            }
+
+            string signature = FigurePalette.Signature(palette);
+            if (signature == _paintedSignature)
+            {
+                return;
+            }
+
+            _paintedSignature = signature;
+            MeshMaterialFactors[] factors = GlbMaterialSlot.PaintAll(Slots, palette);
+            if (factors.Length == 0 && !_paintedAny)
+            {
+                return;
+            }
+
+            graphics.UpdateStaticMeshMaterialFactors(new StaticMeshMaterialFactorsRequest(visual, factors));
+            _paintedAny = factors.Length > 0;
+        }
+
         public string Socket { get; } = socket;
 
         public ulong ObjectId { get; } = objectId;

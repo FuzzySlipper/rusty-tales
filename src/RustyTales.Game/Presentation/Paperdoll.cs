@@ -2,6 +2,7 @@ using System.Numerics;
 using Rusty.Engine;
 using RustyTales.Core.Definitions;
 using RustyTales.Presentation.Scene;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Presentation;
 
@@ -52,7 +53,7 @@ public sealed class Paperdoll : IDisposable
             _held = look?.Params ?? new Dictionary<string, int>();
             if (look is not null)
             {
-                _figure = _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(look.Rules, look.Set, look.Asset, _held, FigureBillboard.Facing));
+                _figure = _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(look.Rules, look.Set, look.Asset, _held, FigureBillboard.Facing, look.Palette));
                 _figure?.Play("idle", loop: true);
             }
         }
@@ -60,6 +61,11 @@ public sealed class Paperdoll : IDisposable
         {
             _held = look.Params;
             _figure?.Wear(_held, _retired);
+        }
+
+        if (look is not null)
+        {
+            _figure?.Paint(look.Palette ?? FigurePalette.Empty);
         }
 
         _attachments.Sync(look?.Rules, look?.Set, look?.Attachments);

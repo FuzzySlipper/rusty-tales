@@ -5,10 +5,10 @@ namespace RustyTales.Core.Rules;
 
 /// <summary>
 /// Reads what module validation needs from a binary glTF (.glb): its
-/// animations' names and its skins' joint names. The Engine opens a model as
+/// animations' names, its skins' joint names and its materials' names. The Engine opens a model as
 /// trusted content when the Game draws it, so a wrong model is caught here.
 /// </summary>
-internal sealed record GlbModel(IReadOnlyList<string> Animations, IReadOnlyList<IReadOnlyList<string>> Skins)
+internal sealed record GlbModel(IReadOnlyList<string> Animations, IReadOnlyList<IReadOnlyList<string>> Skins, IReadOnlyList<string> Materials)
 {
     /// <summary>The model in <paramref name="bytes"/>, or what is wrong with it in <paramref name="problem"/>.</summary>
     public static GlbModel? Read(ReadOnlySpan<byte> bytes, out string? problem)
@@ -69,7 +69,7 @@ internal sealed record GlbModel(IReadOnlyList<string> Animations, IReadOnlyList<
             }
 
             problem = null;
-            return new GlbModel(animations, skins);
+            return new GlbModel(animations, skins, Names(root, "materials", "material"));
         }
     }
 

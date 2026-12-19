@@ -32,12 +32,17 @@ public enum FigureBillboard
     Facing,
 }
 
-/// <summary>What a figure is made from: the asset, the wardrobe choices it wears (params of the asset's <c>wardrobe</c>), and how a flat one turns.</summary>
+/// <summary>
+/// What a figure is made from: the asset, the wardrobe choices it wears
+/// (params of the asset's <c>wardrobe</c>), how a flat one turns, and the
+/// palette colours painted over the asset's own (<see cref="IFigure.Paint"/>).
+/// </summary>
 public sealed record FigureRequest(
     ISceneResources Resources,
     IDefinition Asset,
     IReadOnlyDictionary<string, int> Wardrobe,
-    FigureBillboard Billboard);
+    FigureBillboard Billboard,
+    IReadOnlyDictionary<string, string>? Palette = null);
 
 /// <summary>
 /// Where a figure stands: its <paramref name="Ground"/> point, which way it
@@ -102,6 +107,18 @@ public interface IFigure
 
     /// <summary>Changes the wardrobe choices it wears; a figure without a wardrobe ignores it.</summary>
     void Wear(IReadOnlyDictionary<string, int> wardrobe, List<IDisposable> retired);
+
+    /// <summary>
+    /// Paints <paramref name="palette"/>'s colours, by zone, over the figure's
+    /// own palette; an empty one leaves its own. A figure without glTF
+    /// materials to paint ignores it.
+    /// </summary>
+    void Paint(IReadOnlyDictionary<string, string> palette)
+    {
+    }
+
+    /// <summary>The colours it paints, by zone (its own palette with <see cref="Paint"/>'s over it), for the meshes it holds to take; empty when it paints none.</summary>
+    IReadOnlyDictionary<string, string> Palette => FigurePalette.Empty;
 
     /// <summary>Adds its appearances at its placement.</summary>
     void Emit(bool visible, SceneFacts facts);

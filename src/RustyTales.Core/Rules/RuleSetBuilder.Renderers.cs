@@ -240,6 +240,11 @@ public sealed partial class RuleSetBuilder
 
         if (isParahuman)
         {
+            if (figure.TryGetProperty("palette", out _))
+            {
+                Error(asset, "asset.figure", "$.figure.palette", "A palette recolours a rigged_glb model's named glTF materials; a parahuman figure has none to recolour.");
+            }
+
             CheckParahumanModel(asset, source, file, figure);
             return;
         }
@@ -305,6 +310,33 @@ public sealed partial class RuleSetBuilder
                 {
                     Error(asset, "asset.figure", $"$.figure.sockets.{entry.Name}.joint", $"'{file}' has no skin joint '{joint}'; its joints are {string.Join(", ", joints.Select(name => $"'{name}'"))}.");
                 }
+            }
+        }
+
+        if (figure.TryGetProperty("palette", out JsonElement palette))
+        {
+            CheckPalette(asset, "$.figure.palette", palette, file, model.Materials);
+        }
+    }
+
+    /// <summary>
+    /// A model's palette: each colour is <c>#rrggbb</c>, and each zone is one
+    /// some material of the model is in, so a misspelt zone doesn't silently paint nothing.
+    /// </summary>
+    private void CheckPalette(Definition owner, string path, JsonElement palette, string file, IReadOnlyList<string> materials)
+    {
+        HashSet<string> zones = materials.Select(FigurePalette.ZoneOf).ToHashSet(StringComparer.Ordinal);
+        foreach (JsonProperty entry in palette.EnumerateObject())
+        {
+            if (FigurePalette.Problem(entry.Value.GetString()!) is string wrong)
+            {
+                Error(owner, "asset.figure", $"{path}.{entry.Name}", wrong);
+            }
+
+            if (!zones.Contains(entry.Name))
+            {
+                string has = materials.Count == 0 ? "it has no materials" : $"its materials are {string.Join(", ", materials.Select(name => $"'{name}'"))}";
+                Error(owner, "asset.figure", $"{path}.{entry.Name}", $"'{file}' has no material in zone '{entry.Name}' (a material named '{entry.Name}' or '{entry.Name}.<anything>'); {has}.");
             }
         }
     }

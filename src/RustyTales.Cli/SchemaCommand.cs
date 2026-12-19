@@ -1380,7 +1380,7 @@ internal static class SchemaCommand
 
     private const string SheetExample = """{ "type": "asset", "id": "fire", "media": "sheet", "file": "pictures/fire.png", "frame_size": [64, 64], "animations": { "burn": { "frames": [0, 1, 2, 3], "fps": 8 } } }""";
 
-    private const string ModelFigureExample = """{ "type": "asset", "id": "clockwork_sentinel", "media": "model", "file": "models/clockwork_sentinel.glb", "figure": { "kind": "rigged_glb", "height": 1.0, "clips": { "idle": { "clip": "idle" }, "attack": { "clip": "attack", "loop": false } }, "sockets": { "hand_r": { "joint": "hand_r", "offset": [0, -0.03, 0] } } } }""";
+    private const string ModelFigureExample = """{ "type": "asset", "id": "clockwork_sentinel", "media": "model", "file": "models/clockwork_sentinel.glb", "figure": { "kind": "rigged_glb", "height": 1.0, "clips": { "idle": { "clip": "idle" }, "attack": { "clip": "attack", "loop": false } }, "sockets": { "hand_r": { "joint": "hand_r", "offset": [0, -0.03, 0] } }, "palette": { "brass": "#b8863a", "core": "#73ebff" } } }""";
 
     private const string VoxelAreaExample = """{ "type": "area", "id": "crypt_ramp", "name": "Crypt Ramp", "renderer": "voxels", "map": ["+--+--+--+", "|        |", "+--+--+--+"], "voxels": { "surfaces": "art:crypt_stone", "walls": "stone", "floors": "flags", "doors": "oak", "ceiling": 12, "eye_height": 1.5, "profiles": { "r": { "shape": "slope", "rises": "east", "rise": 4 }, "u": { "floor": 4, "floors": "stone" } }, "cells": [".ru"] }, "entries": { "in": { "at": [0, 0], "facing": "east" } } }""";
 
@@ -1516,6 +1516,11 @@ internal static class SchemaCommand
         output.Line("A figure plays named animations (idle, walk, attack, hit, die, or any an action names): a sheet's \"animations\",");
         output.Line("a VDTM puppet's clips, or the glTF animations a model's \"figure.clips\" maps them to. Equipment and attachments");
         output.Line("are held on sockets (hand_r, hand_l, head, back): a VDTM bone, a model's \"figure.sockets\" joint, or beside a flat figure.");
+        output.Line("A rigged model is recoloured by palette instead of a texture per colour scheme: a glTF material is in the zone its name");
+        output.Line("starts with (\"primary\", or \"primary.cloth\" and \"primary.metal\"), \"figure.palette\" colours the zones (\"#rrggbb\"), and a");
+        output.Line("character's look \"palette\" (tales character new --palette primary=#384034) or the set_palette operation in play paints over it.");
+        output.Line("A colour replaces the zone's base colour factor, so a neutral grey value texture keeps its shading, and the emission of a");
+        output.Line("material that glows. Mesh attachments the character holds take the same zone colours unless they \"keep_colors\".");
         output.Line();
         output.Line($"Example rigged model figure: {ModelFigureExample}");
         output.Line($"Example directional_stills sheet (8 views of a figure, frame v seen from v * 45 degrees clockwise around its front): {DirectionalStillsExample}");

@@ -4,7 +4,9 @@ using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Core.Campaigns;
 
@@ -634,6 +636,29 @@ public sealed class SceneOperations(CampaignRunner runner)
                     facts.Add(new TextFact(alreadyPresent
                         ? $"{spellDef.Name} is already inscribed in {updatedBook!.DisplayName}."
                         : $"Inscribed {spellDef.Name} into {updatedBook!.DisplayName}."));
+                    break;
+                }
+                case "set_palette":
+                {
+                    (Character? painted, int paintedMember, _) = ResolveRecipient(operation);
+                    if (painted is null)
+                    {
+                        break;
+                    }
+
+                    Dictionary<string, string> colors = new(StringComparer.Ordinal);
+                    foreach (JsonProperty zone in operation.GetProperty("palette").EnumerateObject())
+                    {
+                        colors[zone.Name] = zone.Value.GetString()!;
+                    }
+
+                    bool clear = operation.TryGetProperty("clear", out JsonElement clearEl) && clearEl.GetBoolean();
+                    List<ModuleDiagnostic> problems = [];
+                    if (CharacterFigure.SetPalette(painted, colors, clear, problems))
+                    {
+                        facts.Add(new ScenePaletteSetFact(paintedMember, painted.Name, painted.Look?.Colors ?? FigurePalette.Empty));
+                    }
+
                     break;
                 }
                 case "clear_inventory":

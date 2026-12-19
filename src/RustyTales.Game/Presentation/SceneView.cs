@@ -14,6 +14,7 @@ using RustyTales.Kernel.Modules;
 using RustyTales.Presentation;
 using RustyTales.Presentation.Scene;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Game.Presentation;
 
@@ -668,7 +669,7 @@ internal sealed class SceneView : IDisposable
                 {
                     Character character = state.Party[member];
                     CombatLook? look = CharacterFigure.Dress(rules, character) is FigureDress dress
-                        ? new CombatLook(rules, session.Set, dress.Sheet, dress.Params, dress.MountedAttachments)
+                        ? new CombatLook(rules, session.Set, dress.Sheet, dress.Params, dress.MountedAttachments, dress.Colors)
                         : null;
                     if (look is not null)
                     {
@@ -1469,13 +1470,14 @@ internal sealed class SceneView : IDisposable
             RetirePartyLeader();
             _partyLeaderKey = key;
             FigureBillboard billboard = _isClassicOverhead ? FigureBillboard.Facing : FigureBillboard.Upright;
-            _partyLeader = (sheet is null ? null : _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(rules, set, sheet, held, billboard)))
+            _partyLeader = (sheet is null ? null : _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(rules, set, sheet, held, billboard, dress?.Colors)))
                 ?? new BoxFigure(_engine.Graphics, _ids.Objects.Take(), new Color(0.28f, 0.55f, 0.92f, 1f), new Vector3(0.42f, 0.72f, 0.42f));
             _partyLeader.Play("idle", loop: true);
         }
         else
         {
             _partyLeader!.Wear(held, _retired);
+            _partyLeader.Paint(dress?.Colors ?? FigurePalette.Empty);
         }
 
         _partyLeaderAttachments.Sync(rules, set, dress?.MountedAttachments);
@@ -2543,7 +2545,7 @@ internal sealed class SceneView : IDisposable
         if (source?.PartyIndex is int partyIndex && partyIndex < state.Party.Count)
         {
             return CharacterFigure.Dress(rules, state.Party[partyIndex]) is FigureDress dress
-                ? new CombatLook(rules, set, dress.Sheet, dress.Params, dress.MountedAttachments)
+                ? new CombatLook(rules, set, dress.Sheet, dress.Params, dress.MountedAttachments, dress.Colors)
                 : null;
         }
 

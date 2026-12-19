@@ -28,18 +28,23 @@ public sealed class RiggedGlbFigureRenderer(SceneServices services) : IFigureRen
         ulong objectId = services.Ids.Objects.Take();
         Appearance appearance = animation.CreateAnimatedMeshAppearance(new AnimatedMeshAppearanceRequest(art.Mesh));
         AnimationInstance instance = animation.CreateInstance(new AnimationInstanceRequest(appearance, objectId));
-        return new RiggedGlbFigure(animation, art, objectId, appearance, instance);
+        RiggedGlbFigure figure = new(animation, art, objectId, appearance, instance);
+        figure.Paint(request.Palette ?? FigurePalette.Empty);
+        return figure;
     }
 }
 
 /// <summary>
 /// A rigged model figure's art, opened once per asset content: the Engine's
-/// animated mesh, what the Engine read from it (bounds, clips, joints) and the
-/// asset's <c>figure</c> block (height, facing, clip map, sockets).
+/// animated mesh, what the Engine read from it (bounds, clips, joints), the
+/// asset's <c>figure</c> block (height, facing, clip map, sockets, palette)
+/// and, once a palette paints it, the model's glTF material slots.
 /// </summary>
 public sealed class RiggedGlbArt : IDisposable
 {
     private const float ToRadians = MathF.PI / 180f;
+
+    private readonly Lazy<IReadOnlyList<GlbMaterialSlot>> _slots;
 
     private RiggedGlbArt(
         RenderResource mesh,
@@ -49,8 +54,12 @@ public sealed class RiggedGlbArt : IDisposable
         float height,
         float facing,
         IReadOnlyDictionary<string, (string Clip, bool Loop)> clipMap,
-        IReadOnlyDictionary<string, (string Joint, Transform Grip)> sockets)
+        IReadOnlyDictionary<string, (string Joint, Transform Grip)> sockets,
+        IReadOnlyDictionary<string, string> palette,
+        Func<IReadOnlyList<GlbMaterialSlot>> readSlots)
     {
+        Palette = palette;
+        _slots = new Lazy<IReadOnlyList<GlbMaterialSlot>>(readSlots);
         Mesh = mesh;
         Info = info;
         Clips = clips;
@@ -86,6 +95,12 @@ public sealed class RiggedGlbArt : IDisposable
     public IReadOnlyDictionary<string, (string Clip, bool Loop)> ClipMap { get; }
 
     public IReadOnlyDictionary<string, (string Joint, Transform Grip)> Sockets { get; }
+
+    /// <summary>The figure's own colours by zone (<c>figure.palette</c>); empty when it has none.</summary>
+    public IReadOnlyDictionary<string, string> Palette { get; }
+
+    /// <summary>The model's glTF materials, read from the file the first time a palette paints it.</summary>
+    public IReadOnlyList<GlbMaterialSlot> Slots => _slots.Value;
 
     /// <summary>
     /// The Engine clip an animation plays, and whether it loops: the glTF
@@ -152,8 +167,20 @@ public sealed class RiggedGlbArt : IDisposable
             }
         }
 
+        Dictionary<string, string> palette = new(StringComparer.Ordinal);
+        if (figure.TryGetProperty("palette", out JsonElement paletteEl))
+        {
+            foreach (JsonProperty zone in paletteEl.EnumerateObject())
+            {
+                palette[zone.Name] = zone.Value.GetString()!;
+            }
+        }
+
+        IReadOnlyList<GlbMaterialSlot> ReadSlots() =>
+            library.ReadModule(source.Location, bundle => GlbMaterialSlot.Read(bundle.ReadBytes(file).Span)) ?? [];
+
         string[] joints = engine.Animation.ReadJoints(mesh).ToArray().Select(joint => joint.Id).ToArray();
-        return new RiggedGlbArt(mesh, engine.Animation.ReadMeshInfo(mesh), clips, joints, height, facing, clipMap, sockets) { Lengths = lengths };
+        return new RiggedGlbArt(mesh, engine.Animation.ReadMeshInfo(mesh), clips, joints, height, facing, clipMap, sockets, palette, ReadSlots) { Lengths = lengths };
     }
 
     public void Dispose() => Mesh.Dispose();
@@ -184,6 +211,8 @@ public sealed class RiggedGlbFigure : IFigure
     private bool _loop;
     private Vector3 _ground;
     private bool _faceRight = true;
+    private string _paintedSignature = "";
+    private bool _paintedAny;
 
     internal RiggedGlbFigure(IAnimationService animation, RiggedGlbArt art, ulong objectId, Appearance appearance, AnimationInstance instance)
     {
@@ -284,6 +313,35 @@ public sealed class RiggedGlbFigure : IFigure
 
     public void Wear(IReadOnlyDictionary<string, int> wardrobe, List<IDisposable> retired)
     {
+    }
+
+    public IReadOnlyDictionary<string, string> Palette { get; private set; } = FigurePalette.Empty;
+
+    /// <summary>
+    /// Paints the model's materials with its own palette and
+    /// <paramref name="palette"/> over it, through the Engine's per-appearance
+    /// material factors (the textures still multiply them). A figure no
+    /// palette has painted makes no call, and an unchanged palette none again.
+    /// </summary>
+    public void Paint(IReadOnlyDictionary<string, string> palette)
+    {
+        IReadOnlyDictionary<string, string> merged = FigurePalette.Merge(_art.Palette, palette);
+        string signature = FigurePalette.Signature(merged);
+        if (signature == _paintedSignature)
+        {
+            return;
+        }
+
+        _paintedSignature = signature;
+        Palette = merged;
+        MeshMaterialFactors[] factors = merged.Count == 0 ? [] : GlbMaterialSlot.PaintAll(_art.Slots, merged);
+        if (factors.Length == 0 && !_paintedAny)
+        {
+            return;
+        }
+
+        _animation.UpdateAnimatedMeshMaterialFactors(new AnimatedMeshMaterialFactorsRequest(_appearance, factors));
+        _paintedAny = factors.Length > 0;
     }
 
     public void Emit(bool visible, SceneFacts facts)

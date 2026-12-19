@@ -59,9 +59,10 @@ public static class GameAreaScene
         ModuleSet set,
         Definition asset,
         IReadOnlyDictionary<string, int> wardrobe,
-        FigureBillboard billboard)
+        FigureBillboard billboard,
+        IReadOnlyDictionary<string, string>? palette = null)
     {
-        return new FigureRequest(SceneResources.Of(rules, set), asset, wardrobe, billboard);
+        return new FigureRequest(SceneResources.Of(rules, set), asset, wardrobe, billboard, palette);
     }
 }
 

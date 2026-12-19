@@ -870,7 +870,7 @@ public sealed class TacticalFigures : IDisposable
             && compIdx >= 0
             && compIdx < ctx.Runner.State.Party.Count
             && CharacterFigure.Dress(ctx.Rules, ctx.Runner.State.Party[compIdx]) is FigureDress dress
-            && _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(ctx.Rules, ctx.Set, dress.Sheet, dress.Params, FigureBillboard.Upright)) is IFigure companionFigure)
+            && _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(ctx.Rules, ctx.Set, dress.Sheet, dress.Params, FigureBillboard.Upright, dress.Colors)) is IFigure companionFigure)
         {
             return companionFigure;
         }
