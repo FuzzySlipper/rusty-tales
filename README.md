@@ -95,9 +95,10 @@ This installs the `tales` command ([scripts/release/tales.sh](scripts/release/ta
 It runs the release that the workspace's `tales.json` pins (`"tales": { "version" }`,
 which `tales workspace new` writes) of the workspace the command acts on: its
 `--campaign` or `--module` (`tales play --campaign ../my-game/modules/my-game`,
-a packed `.rpak` counting where it sits), the path a `workspace` or `module`
-command names (`tales workspace build ../my-game`), else the current
-directory, or else the default one. Dependency directories (`--modules`)
+a packed `.rpak` counting where it sits; the last one when repeated), the path
+a `workspace` or `module` command names (`tales workspace build ../my-game`),
+`tales module new`'s `--dir`, else the current directory, or else the default
+one. Dependency directories (`--modules`)
 never decide. A
 release's own `tales` decides the workspace the same way and refuses any
 command on a workspace pinned to another release. It fetches a

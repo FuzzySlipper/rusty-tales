@@ -9,12 +9,15 @@ namespace RustyTales.Cli;
 /// <c>tales.sh</c> against it. The command's target decides, never a
 /// dependency directory (<c>--modules</c>):
 /// <list type="number">
+///   <item>for <c>module new</c>, its <c>--dir</c> destination, else the
+///   working directory;</item>
 ///   <item>the value of <c>--campaign</c> or <c>--module</c> (<c>play</c>,
 ///   <c>sim</c>, <c>character</c>, <c>eval</c>, <c>schema</c>, <c>map</c>,
-///   <c>workbench</c>);</item>
-///   <item>for <c>workspace</c> and <c>module</c> commands, the first operand
-///   after the subcommand, every option but <see cref="Flags"/> taking a
-///   value;</item>
+///   <c>workbench</c>), the last one when repeated, as the commands read
+///   it;</item>
+///   <item>for <c>workspace</c> commands and the <c>module</c> commands in
+///   <see cref="ModuleOperandCommands"/>, the first operand after the
+///   subcommand, every option but <see cref="Flags"/> taking a value;</item>
 ///   <item>else the working directory.</item>
 /// </list>
 /// The pin is that of the nearest <c>tales.json</c> at or above the target
@@ -30,18 +33,24 @@ internal static class ReleasePin
     /// </summary>
     public static readonly string[] Flags = ["--json", "--install", "--trace"];
 
+    /// <summary>The <c>module</c> subcommands whose first operand is a module directory or container.</summary>
+    public static readonly string[] ModuleOperandCommands = ["validate", "deps", "inspect", "graph", "stats", "pack", "release"];
+
     /// <summary>The path a command acts on, or the working directory.</summary>
     public static string Target(IReadOnlyList<string> args, string workingDirectory)
     {
-        for (int index = 0; index + 1 < args.Count; index++)
+        // `module new <kind> <id>` writes into --dir (its last value, as Arguments.Single reads it).
+        if (args.Count >= 2 && args[0] == "module" && args[1] == "new")
         {
-            if (args[index] is "--campaign" or "--module")
-            {
-                return Path.GetFullPath(args[index + 1], workingDirectory);
-            }
+            return Last(args, ["--dir"]) is string destination ? Path.GetFullPath(destination, workingDirectory) : workingDirectory;
         }
 
-        if (args.Count >= 2 && args[0] is "workspace" or "module")
+        if (Last(args, ["--campaign", "--module"]) is string target)
+        {
+            return Path.GetFullPath(target, workingDirectory);
+        }
+
+        if (args.Count >= 2 && (args[0] == "workspace" || (args[0] == "module" && ModuleOperandCommands.Contains(args[1]))))
         {
             for (int index = 2; index < args.Count; index++)
             {
@@ -59,6 +68,22 @@ internal static class ReleasePin
         }
 
         return workingDirectory;
+    }
+
+    /// <summary>The last value given to any of <paramref name="options"/>, as <see cref="Arguments.Single"/> reads a repeated option.</summary>
+    private static string? Last(IReadOnlyList<string> args, string[] options)
+    {
+        string? value = null;
+        for (int index = 0; index + 1 < args.Count; index++)
+        {
+            if (options.Contains(args[index]))
+            {
+                value = args[index + 1];
+                index++;
+            }
+        }
+
+        return value;
     }
 
     /// <summary>The <c>tales.json</c> whose pin applies to <paramref name="args"/>, or null outside any workspace.</summary>

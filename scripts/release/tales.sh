@@ -8,8 +8,8 @@
 #   2. "tales": { "version" } in the tales.json of the workspace the command
 #      acts on: its --campaign or --module (`tales play --campaign
 #      ../game/modules/camp`), the path a `workspace` or `module` command
-#      names (`tales workspace build ../game`), else the current directory
-#      (what `tales workspace new` writes);
+#      names (`tales workspace build ../game`), `module new`'s --dir, else the
+#      current directory (what `tales workspace new` writes);
 #   3. the version `tales --install-release` installed last.
 #
 # and runs that release's own `tales` from the Tales cache
@@ -101,22 +101,43 @@ workspace_of() {
   done
 }
 
-# The path a command acts on, as the CLI's ReleasePin decides it: the value of
-# --campaign or --module; for `workspace` and `module` commands the first
+# The last value given to any of the options in $1 (space-separated) among
+# the remaining arguments, as the CLI reads a repeated option; fails if none.
+last() {
+  names=" $1 "
+  shift
+  found=""
+  given=1
+  while [ $# -gt 1 ]; do
+    case "$names" in
+      *" $1 "*) found=$2; given=0; shift 2; continue ;;
+    esac
+    shift
+  done
+
+  [ "$given" = 0 ] && printf '%s\n' "$found"
+  return "$given"
+}
+
+# The path a command acts on, as the CLI's ReleasePin decides it: for
+# `module new`, its --dir destination; else the last value of --campaign or
+# --module; for `workspace` commands and the `module` commands that take a
+# module (validate, deps, inspect, graph, stats, pack, release), the first
 # operand after the subcommand (every option but --json, --install and --trace
 # takes a value); else the current directory. Dependency directories
 # (--modules) never decide.
 target() {
-  previous=""
-  for arg in "$@"; do
-    case "$previous" in
-      --campaign | --module) printf '%s\n' "$arg"; return 0 ;;
-    esac
-    previous=$arg
-  done
+  if [ "${1:-}" = module ] && [ "${2:-}" = new ]; then
+    last --dir "$@" || pwd
+    return 0
+  fi
 
-  case "${1:-}" in
-    workspace | module) ;;
+  if last "--campaign --module" "$@"; then
+    return 0
+  fi
+
+  case "${1:-} ${2:-}" in
+    "workspace "* | "module validate" | "module deps" | "module inspect" | "module graph" | "module stats" | "module pack" | "module release") ;;
     *) pwd; return 0 ;;
   esac
 

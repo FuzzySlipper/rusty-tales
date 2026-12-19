@@ -4,8 +4,8 @@
 # ~\.local\bin. The Windows counterpart of tales.sh: each run picks a Tales
 # version from $env:TALES_VERSION, else "tales": { "version" } in the tales.json
 # of the workspace the command acts on (its --campaign or --module, the path a
-# `workspace` or `module` command names, else the current directory), else the
-# version
+# `workspace` or `module` command names, `module new`'s --dir, else the current
+# directory), else the version
 # `tales --install-release` installed last, and runs that release's own tales
 # from the Tales cache (%LOCALAPPDATA%\rusty-tales\pairs\<version>), fetching
 # it from the rusty-tales GitHub Releases the first time.
@@ -81,17 +81,39 @@ function Get-WorkspaceOf([string]$directory) {
     return ""
 }
 
-# The path a command acts on, as the CLI's ReleasePin decides it: the value of
-# --campaign or --module; for `workspace` and `module` commands the first
+# The last value given to any of $names among $arguments, as the CLI reads a
+# repeated option, or $null.
+function Get-Last([string[]]$names, [object[]]$arguments) {
+    $found = $null
+    for ($index = 0; $index + 1 -lt $arguments.Count; $index++) {
+        if ($names -contains [string]$arguments[$index]) {
+            $found = [string]$arguments[$index + 1]
+            $index++
+        }
+    }
+    return $found
+}
+
+# The path a command acts on, as the CLI's ReleasePin decides it: for
+# `module new`, its --dir destination; else the last value of --campaign or
+# --module; for `workspace` commands and the `module` commands that take a
+# module (validate, deps, inspect, graph, stats, pack, release), the first
 # operand after the subcommand (every option but --json, --install and --trace
 # takes a value); else the current directory. Dependency directories
 # (--modules) never decide.
 function Get-Target([object[]]$arguments) {
     $here = (Get-Location).Path
-    for ($index = 0; $index + 1 -lt $arguments.Count; $index++) {
-        if (@("--campaign", "--module") -contains [string]$arguments[$index]) { return [string]$arguments[$index + 1] }
+    $first = if ($arguments.Count -ge 1) { [string]$arguments[0] } else { "" }
+    $second = if ($arguments.Count -ge 2) { [string]$arguments[1] } else { "" }
+    if ($first -eq "module" -and $second -eq "new") {
+        $destination = Get-Last @("--dir") $arguments
+        if ($null -ne $destination) { return $destination }
+        return $here
     }
-    if ($arguments.Count -ge 2 -and @("workspace", "module") -contains [string]$arguments[0]) {
+    $named = Get-Last @("--campaign", "--module") $arguments
+    if ($null -ne $named) { return $named }
+    $moduleOperand = @("validate", "deps", "inspect", "graph", "stats", "pack", "release")
+    if ($first -eq "workspace" -or ($first -eq "module" -and $moduleOperand -contains $second)) {
         for ($index = 2; $index -lt $arguments.Count; $index++) {
             $argument = [string]$arguments[$index]
             if (-not $argument.StartsWith("-")) { return $argument }
