@@ -59,7 +59,10 @@ function Install-Release([string]$version) {
         Fail "$name.tar.gz has SHA-256 $actual, but the release says $expected."
     }
 
-    tar -xzf (Join-Path $work "$name.tar.gz") -C $work
+    # Windows' own tar: a Git Bash GNU tar earlier on PATH reads C:\... as a remote host.
+    $tar = Join-Path $env:SystemRoot "System32\tar.exe"
+    if (-not (Test-Path $tar)) { $tar = "tar" }
+    & $tar -xzf (Join-Path $work "$name.tar.gz") -C $work
     if ($LASTEXITCODE -ne 0) { Fail "could not unpack $name.tar.gz." }
     if (Test-Path $target) { Remove-Item -Recurse -Force $target }
     Move-Item (Join-Path $work $name) $target

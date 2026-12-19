@@ -5,8 +5,9 @@
 #
 # <archive-dir> holds rusty-tales-<version>-<rid>.tar.gz and its .sha256, as
 # the release workflow makes them. The script serves them and the launchers
-# from a local HTTP mirror laid out like GitHub Releases, installs `tales` with
-# the public installer (install-tales.sh, or install-tales.ps1 on Windows),
+# from a local mirror laid out like GitHub Releases (HTTP where Python 3 runs,
+# file:// otherwise), installs `tales` with the public installer
+# (install-tales.sh, or install-tales.ps1 under Windows PowerShell),
 # then stops the mirror and puts stubs that refuse to run (and are checked
 # for at the end) first on PATH for Node.js, npx, the .NET SDK, rusty and
 # any other tsc. With only the installed release, it then:
@@ -19,8 +20,8 @@
 #     and plays the campaign against the packed modules alone,
 #   - starts the desktop player on the workspace and checks it stays up.
 #
-# Run in CI by .github/workflows/release.yml; needs bash, curl, tar, sed and
-# Python 3 (for the mirror), and pwsh on Windows.
+# Run in CI by .github/workflows/release.yml; needs bash, curl, tar and sed,
+# and Git Bash on Windows.
 set -euo pipefail
 
 archives=$(cd "$1" && pwd)
@@ -53,26 +54,41 @@ name="rusty-tales-$version-$rid"
 cp "$archives/$name.tar.gz" "$archives/$name.tar.gz.sha256" "$work/mirror/tales-v$version/"
 cp "$repo/scripts/release/tales.sh" "$repo/scripts/release/tales.ps1" "$work/mirror/"
 
-python=$(command -v python3 || command -v python) || fail "Python 3 is needed for the local release mirror."
-port=$("$python" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-"$python" -m http.server "$port" --bind 127.0.0.1 --directory "$(native "$work/mirror")" > "$work/mirror.log" 2>&1 &
-server=$!
-trap 'kill "$server" 2> /dev/null || true' EXIT
-for _ in $(seq 1 50); do
-  kill -0 "$server" 2> /dev/null || fail "the release mirror didn't start: $(cat "$work/mirror.log")"
-  curl -fsS "http://127.0.0.1:$port/tales-v$version/$name.tar.gz.sha256" > /dev/null 2>&1 && break
-  sleep 0.2
-done
+# Serve the mirror over HTTP, as GitHub does, where Python 3 runs; elsewhere
+# (a Windows machine with only the Store's python alias) read it as file://,
+# which curl and Windows PowerShell both fetch.
+server=""
+python=$(command -v python3 || command -v python || true)
+if [ -n "$python" ] && "$python" -c 'import http.server' > /dev/null 2>&1; then
+  port=$("$python" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+  "$python" -m http.server "$port" --bind 127.0.0.1 --directory "$(native "$work/mirror")" > "$work/mirror.log" 2>&1 &
+  server=$!
+  trap 'kill "$server" 2> /dev/null || true' EXIT
+  for _ in $(seq 1 50); do
+    kill -0 "$server" 2> /dev/null || fail "the release mirror didn't start: $(cat "$work/mirror.log")"
+    curl -fsS "http://127.0.0.1:$port/tales-v$version/$name.tar.gz.sha256" > /dev/null 2>&1 && break
+    sleep 0.2
+  done
+  mirror="http://127.0.0.1:$port"
+elif [ "$windows" = 1 ]; then
+  mirror="file:///$(cygpath -m "$work/mirror")"
+else
+  mirror="file://$work/mirror"
+fi
 
-mirror="http://127.0.0.1:$port"
 export TALES_RELEASES="$mirror"
 export TALES_CACHE
 TALES_CACHE=$(native "$work/cache")
 
 step "installing Tales $version with the public installer from $mirror"
 if [ "$windows" = 1 ]; then
-  TALES_LAUNCHER_URL="$mirror/tales.ps1" pwsh -NoProfile -File "$(native "$repo/scripts/install-tales.ps1")" -Version "$version" -BinDir "$(native "$work/bin")"
+  # Windows PowerShell 5.1, which every Windows has, as an author's would run it.
+  powershell=$(command -v powershell || command -v pwsh) || fail "no PowerShell found."
+  TALES_LAUNCHER_URL="$mirror/tales.ps1" "$powershell" -NoProfile -ExecutionPolicy Bypass -File "$(native "$repo/scripts/install-tales.ps1")" -Version "$version" -BinDir "$(native "$work/bin")"
   tales() { "$work/bin/tales.cmd" "$@"; }
+  # The installer adds its folder to the user PATH, as it should for an author;
+  # take this throwaway one back out so the machine's PATH is left as it was.
+  "$powershell" -NoProfile -Command "\$bin = '$(native "$work/bin")'; \$kept = ([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') | Where-Object { \$_ -ne \$bin }; [Environment]::SetEnvironmentVariable('Path', (\$kept -join ';'), 'User')"
 else
   TALES_LAUNCHER_URL="$mirror/tales.sh" TALES_BIN_DIR="$work/bin" sh "$repo/scripts/install-tales.sh" "$version"
   tales() { "$work/bin/tales" "$@"; }
@@ -81,10 +97,13 @@ fi
 release="$work/cache/pairs/$version"
 [ -x "$release/typescript/tsc$exe" ] || fail "the installed release has no typescript/tsc$exe."
 
-step "going offline: stopping the mirror, and putting stubs that refuse to run first on PATH for node, npx, dotnet, rusty and tsc"
-kill "$server"
-wait "$server" 2> /dev/null || true
-trap - EXIT
+step "going offline: taking the mirror away, and putting stubs that refuse to run first on PATH for node, npx, dotnet, rusty and tsc"
+if [ -n "$server" ]; then
+  kill "$server"
+  wait "$server" 2> /dev/null || true
+  trap - EXIT
+fi
+mv "$work/mirror" "$work/mirror.gone"
 mkdir -p "$work/blocked"
 blocked_log="$work/blocked.log"
 for tool in node npx dotnet rusty tsc; do
