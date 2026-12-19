@@ -254,7 +254,8 @@ elif [ "$windows" = 1 ]; then
     \$owned | ForEach-Object { \$_.ProcessName + ': ' + \$_.MainWindowTitle }")
   [ -n "$window" ] || fail "the player opened no window; screenshot in $work/player.png$(player_log)"
   step "the player's window: $window (screenshot in $work/player.png)"
-  taskkill //F //T //PID "$(cat "/proc/$launch/winpid")" > /dev/null
+  # A child already on its way out "could not be terminated"; the check is done, so that's no failure.
+  taskkill //F //T //PID "$(cat "/proc/$launch/winpid")" > /dev/null 2>&1 || true
 else
   # macOS, or Linux with a display: the player is still up with no host error,
   # and a screenshot of the screen shows its window.
