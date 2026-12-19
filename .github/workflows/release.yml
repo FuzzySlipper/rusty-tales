@@ -8,8 +8,8 @@ name: release
 # `tales` launcher fetch them; run by hand, it only builds them as workflow
 # artifacts and publishes nothing.
 #
-# macOS (osx-arm64) builds once the Engine publishes an osx-arm64 pair; until
-# then its job fails without holding back the others.
+# Linux and Windows only for now: a macOS release needs the Engine's osx-arm64
+# desktop pack (rusty-goldbox #11951).
 
 on:
   push:
@@ -31,15 +31,9 @@ jobs:
         include:
           - os: ubuntu-latest
             rid: linux-x64
-            pending: false
           - os: windows-latest
             rid: win-x64
-            pending: false
-          - os: macos-14
-            rid: osx-arm64
-            pending: true
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.pending }}
     defaults:
       run:
         shell: bash
@@ -63,7 +57,7 @@ jobs:
             exit 1
           fi
 
-      - name: Get rusty and the pinned pair (Linux, macOS)
+      - name: Get rusty and the pinned pair (Linux)
         if: runner.os != 'Windows'
         run: |
           curl -fsSL https://raw.githubusercontent.com/FuzzySlipper/rusty-engine/main/scripts/install-rusty.sh | bash

@@ -78,8 +78,8 @@ A prebuilt Tales release has the desktop player and the `tales` CLI, plus the
 .NET runtime, TypeScript's native compiler and the content packer they use. An
 author needs no .NET SDK, Node.js, `rusty` or checkout of this repository.
 Releases are published on this repository's GitHub Releases as `tales-v<version>`,
-for linux-x64 and win-x64. osx-arm64 will follow once the Engine publishes a
-macOS pair.
+for linux-x64 and win-x64. osx-arm64 will follow once the Engine can build a
+macOS window release. On Windows the player needs a Vulkan driver.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/FuzzySlipper/rusty-tales/main/scripts/install-tales.sh | sh
