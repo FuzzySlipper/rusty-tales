@@ -359,6 +359,21 @@ public sealed class WorkspaceModulesTests
 
         Assert.Equal("tales.example", File.ReadAllText(Path.Combine(workspace, "exports", "site", "CNAME")));
 
+        // So would a page there, even with the site outside: refused, and the page is still there.
+        foreach (string inside in new[] { "exports/prebuilt", ".tales/staged/prebuilt" })
+        {
+            string copied = Path.Combine(workspace, inside);
+            CopyDirectory(page, copied);
+            (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", Path.Combine(scratch.Root, "elsewhere"), "--page", copied);
+            Assert.Equal(TalesCli.Invalid, code);
+            Assert.Contains("--page", printed, StringComparison.Ordinal);
+            Assert.Contains("so the page would be deleted", printed, StringComparison.Ordinal);
+            Assert.True(File.Exists(Path.Combine(copied, "product.rpak")));
+            Directory.Delete(copied, recursive: true);
+        }
+
+        Assert.False(Directory.Exists(Path.Combine(scratch.Root, "elsewhere")));
+
         // A site inside the page would copy its own output, and one holding the page would clear and write over it.
         foreach ((string nested, string where) in new[] { (Path.Combine(page, "site"), "is inside"), (scratch.Root, "holds") })
         {

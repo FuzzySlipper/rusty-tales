@@ -283,9 +283,10 @@ internal static class WorkspaceCommand
             return output.WorkspaceExported(null, [], diagnostics, step);
         }
 
-        // Before anything is built or cleared: the build empties the staging and exports folders, so a site there would go with them.
+        // Before anything is built or cleared: the build empties the staging and exports folders, so a site or page there would go with them.
         string? webTarget = parsed.Single("--web") is string web ? Path.GetFullPath(web, workingDirectory) : null;
-        if (webTarget is not null && !WebExport.CheckTargetPlace(webTarget, workspace, diagnostics))
+        string? webPage = parsed.Single("--page") is string page ? Path.GetFullPath(page, workingDirectory) : null;
+        if (webTarget is not null && !WebExport.CheckPlaces(webTarget, webPage, workspace, diagnostics))
         {
             return output.WorkspaceExported(null, [], diagnostics, step);
         }
@@ -340,7 +341,7 @@ internal static class WorkspaceCommand
                 workspace,
                 result,
                 exports,
-                parsed.Single("--page") is string page ? Path.GetFullPath(page, workingDirectory) : null,
+                webPage,
                 webTarget,
                 parsed.Single("--start"),
                 domains,

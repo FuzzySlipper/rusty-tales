@@ -150,11 +150,13 @@ internal static class WebExport
     }
 
     /// <summary>
-    /// Whether <paramref name="target"/> may hold a site, checked before the
-    /// build: not in the workspace's staging or exports folder, which a build
-    /// empties, taking any site there (and files the author added to it) along.
+    /// Whether the site <paramref name="target"/> and the <paramref name="page"/>
+    /// it copies are safe from the build, checked before it runs: neither may
+    /// be in the workspace's staging or exports folder, which a build empties,
+    /// taking a site there (and files the author added to it), or the page,
+    /// along.
     /// </summary>
-    public static bool CheckTargetPlace(string target, Workspace workspace, List<ModuleDiagnostic> diagnostics)
+    public static bool CheckPlaces(string target, string? page, Workspace workspace, List<ModuleDiagnostic> diagnostics)
     {
         // A workspace without an authoring section has no folders to clear: the build says what it lacks.
         if (workspace.Authoring is not AuthoringWorkspace authoring)
@@ -162,20 +164,29 @@ internal static class WebExport
             return true;
         }
 
-        string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(target));
-        foreach ((string folder, string field) in new[] { (authoring.ExportsDirectory, "exports"), (authoring.StagingDirectory, "staging") })
+        bool safe = true;
+        foreach ((string? path, string option, string what) in new (string?, string, string)[] { (target, "--web", "the site and anything added to it"), (page, "--page", "the page") })
         {
-            string cleared = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
-            if (string.Equals(full, cleared, StringComparison.Ordinal) || full.StartsWith(cleared + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            if (path is null)
             {
-                diagnostics.Add(Problem(
-                    $"--web {target} is inside the workspace's {field} folder ({cleared}), which every build empties, so the site and anything added to it would be deleted. Give the site a folder outside it, such as {Path.Combine(workspace.RootDirectory, "site")}.",
-                    workspace));
-                return false;
+                continue;
+            }
+
+            string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+            foreach ((string folder, string field) in new[] { (authoring.ExportsDirectory, "exports"), (authoring.StagingDirectory, "staging") })
+            {
+                string cleared = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+                if (string.Equals(full, cleared, StringComparison.Ordinal) || full.StartsWith(cleared + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                {
+                    diagnostics.Add(Problem(
+                        $"{option} {path} is inside the workspace's {field} folder ({cleared}), which every build empties, so {what} would be deleted. Move it to a folder outside it, such as {Path.Combine(workspace.RootDirectory, option == "--web" ? "site" : "page")}.",
+                        workspace));
+                    safe = false;
+                }
             }
         }
 
-        return true;
+        return safe;
     }
 
     /// <summary>A page to copy: a Tales page built without live debug, which would let any script on the page run debug commands.</summary>
