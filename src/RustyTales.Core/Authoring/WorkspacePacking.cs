@@ -15,7 +15,8 @@ namespace RustyTales.Core.Authoring;
 /// each authored module's kept files with their sizes and modified times, its
 /// exclusions, and the build packing. An unchanged workspace is neither staged
 /// nor packed, and no file body is read. A module with errors keeps its last
-/// packed container; the problem becomes a note.
+/// packed container; the problem becomes a note. The stamp also names the
+/// workspace, and only containers it recorded are ever removed.
 /// </summary>
 public static class WorkspacePacking
 {
@@ -63,7 +64,7 @@ public static class WorkspacePacking
             }
         }
 
-        Dictionary<string, (string Container, string Stamp)> recorded = ReadStamp(stampPath);
+        Dictionary<string, (string Container, string Stamp)> recorded = ReadStamp(stampPath, workspace.RootDirectory);
         bool allUnchanged = !hasDuplicateModule
             && stamps.Count == recorded.Count
             && stamps.All(entry => recorded.TryGetValue(entry.Key, out (string Container, string Stamp) was)
@@ -133,12 +134,18 @@ public static class WorkspacePacking
             }
         }
 
-        foreach (string stale in InstalledModules.In(packed, []).Where(path => !current.Contains(path)))
+        // The Game's own .tales/game holds nothing else, so every other container there is stale.
+        // In a directory the caller names, only containers this workspace packed there before are
+        // ever removed: whatever else it holds isn't the workspace's.
+        IEnumerable<string> removable = packedDirectory is null
+            ? InstalledModules.In(packed, [])
+            : recorded.Values.Select(prev => Path.Combine(packed, prev.Container));
+        foreach (string stale in removable.Where(path => !current.Contains(path)).ToList())
         {
             File.Delete(stale);
         }
 
-        WriteStamp(stampPath, written);
+        WriteStamp(stampPath, workspace.RootDirectory, written);
     }
 
     private static HashSet<string> UnchangedModuleDirs(
@@ -240,8 +247,42 @@ public static class WorkspacePacking
     private static string Describe(FileInfo file) =>
         file.Exists ? $"{file.Length} {file.LastWriteTimeUtc.Ticks}" : "missing";
 
-    /// <summary>The recorded stamp: per authored module directory, its container file and stamp. Empty when there is none or it doesn't read.</summary>
-    private static Dictionary<string, (string Container, string Stamp)> ReadStamp(string path)
+    /// <summary>
+    /// The containers <paramref name="workspaceRoot"/> packed into
+    /// <paramref name="directory"/> and still there, as file names, from the
+    /// stamp: what <c>tales workspace pack</c> lists for a page.
+    /// </summary>
+    public static List<string> Packed(string directory, string workspaceRoot) =>
+        ReadStamp(Path.Combine(directory, StampFile), workspaceRoot).Values
+            .Select(entry => entry.Container)
+            .Where(file => File.Exists(Path.Combine(directory, file)))
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+    /// <summary>
+    /// The containers in <paramref name="directory"/> that
+    /// <paramref name="workspaceRoot"/> didn't pack there, such as a built
+    /// page's <c>product.rpak</c> or another workspace's modules. Packing
+    /// there could replace them, so <c>tales workspace pack</c> refuses such
+    /// a directory.
+    /// </summary>
+    public static List<string> Foreign(string directory, string workspaceRoot)
+    {
+        HashSet<string> owned = Packed(directory, workspaceRoot).ToHashSet(StringComparer.Ordinal);
+        return InstalledModules.In(directory, [])
+            .Select(path => Path.GetFileName(path))
+            .Where(file => !owned.Contains(file))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+    }
+
+    /// <summary>
+    /// The recorded stamp: per authored module directory, its container file
+    /// and stamp. Empty when there is none, it doesn't read, or another
+    /// workspace wrote it.
+    /// </summary>
+    private static Dictionary<string, (string Container, string Stamp)> ReadStamp(string path, string workspaceRoot)
     {
         Dictionary<string, (string Container, string Stamp)> recorded = new(StringComparer.Ordinal);
         if (!File.Exists(path))
@@ -249,7 +290,13 @@ public static class WorkspacePacking
             return recorded;
         }
 
-        foreach (string line in File.ReadAllLines(path))
+        string[] lines = File.ReadAllLines(path);
+        if (lines.Length == 0 || lines[0] != $"workspace\t{workspaceRoot}")
+        {
+            return recorded;
+        }
+
+        foreach (string line in lines.Skip(1))
         {
             string[] parts = line.Split('\t');
             if (parts.Length == 3)
@@ -261,11 +308,12 @@ public static class WorkspacePacking
         return recorded;
     }
 
-    private static void WriteStamp(string path, Dictionary<string, (string Container, string Stamp)> written)
+    private static void WriteStamp(string path, string workspaceRoot, Dictionary<string, (string Container, string Stamp)> written)
     {
         File.WriteAllLines(path, written
             .OrderBy(entry => entry.Key, StringComparer.Ordinal)
-            .Select(entry => $"{entry.Key}\t{entry.Value.Container}\t{entry.Value.Stamp}"));
+            .Select(entry => $"{entry.Key}\t{entry.Value.Container}\t{entry.Value.Stamp}")
+            .Prepend($"workspace\t{workspaceRoot}"));
     }
 
     private static string Describe(IEnumerable<ModuleDiagnostic> diagnostics)
@@ -297,19 +345,30 @@ public static class PageWorkspace
         File.WriteAllText(Path.Combine(directory, FileName), list.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
     }
 
-    /// <summary>The notes in <paramref name="directory"/>'s list; none when there is no list or it doesn't read.</summary>
-    public static List<string> Notes(string directory)
+    /// <summary>
+    /// The list in <paramref name="directory"/>: the container files it names
+    /// and its notes. Null when there is no list; a list that doesn't read
+    /// names no containers and says why in its notes.
+    /// </summary>
+    public static (List<string> Containers, List<string> Notes)? Read(string directory)
     {
         string path = Path.Combine(directory, FileName);
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
         try
         {
-            return File.Exists(path) && JsonNode.Parse(File.ReadAllText(path))?["notes"] is JsonArray notes
-                ? notes.Select(note => note?.GetValue<string>()).OfType<string>().ToList()
-                : [];
+            JsonNode? list = JsonNode.Parse(File.ReadAllText(path));
+            return (Strings(list?["modules"]), Strings(list?["notes"]));
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or IOException)
         {
-            return [$"{path} doesn't read: {exception.Message}"];
+            return ([], [$"{path} doesn't read: {exception.Message}"]);
         }
     }
+
+    private static List<string> Strings(JsonNode? node) =>
+        node is JsonArray array ? array.Select(item => item?.GetValue<string>()).OfType<string>().ToList() : [];
 }

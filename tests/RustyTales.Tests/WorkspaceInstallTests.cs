@@ -1,6 +1,7 @@
 using System.Text.Json;
 using RustyTales.Cli;
 using RustyTales.Core.Authoring;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Modules;
 
@@ -57,8 +58,90 @@ public sealed class WorkspaceInstallTests
 
         Assert.Equal(goodArt, File.ReadAllBytes(art));
         Assert.Equal(rulesPacked, File.GetLastWriteTimeUtc(rules));
-        Assert.Contains(PageWorkspace.Notes(page), note => note.Contains("has module errors", StringComparison.Ordinal));
+        Assert.Contains(PageWorkspace.Read(page)!.Value.Notes, note => note.Contains("has module errors", StringComparison.Ordinal));
         Assert.Equal(artPacked, File.GetLastWriteTimeUtc(art));
+
+        // Fixed and moved to 0.2.0: the list names only the new container, and the old one is gone.
+        File.WriteAllText(artManifest, File.ReadAllText(artManifest)
+            .Replace("\"title\": 7", "\"title\": \"Art\"", StringComparison.Ordinal)
+            .Replace("\"version\": \"0.1.0\"", "\"version\": \"0.2.0\"", StringComparison.Ordinal));
+        using (StringWriter bumped = new())
+        {
+            Assert.Equal(TalesCli.Ok, TalesCli.Run(["workspace", "pack", root, "--out", page], bumped, scratch.Root));
+        }
+
+        Assert.Equal(["art-0.2.0.rpak", "rules-0.1.0.rpak"], PageWorkspace.Read(page)!.Value.Containers);
+        Assert.False(File.Exists(art));
+    }
+
+    [Fact]
+    public void The_games_own_folder_drops_an_older_version_even_from_a_stamp_written_before_stamps_named_their_workspace()
+    {
+        using TempModules scratch = new();
+        string root = Path.Combine(scratch.Root, "workspace");
+        List<ModuleDiagnostic> diagnostics = [];
+        Assert.NotNull(WorkspaceScaffold.Create(root, diagnostics));
+        ModuleScaffold.Create(Path.Combine(root, "modules"), ModuleKind.Ruleset, "rules", "Rules", "Test fixture.", [], diagnostics);
+        Assert.Empty(diagnostics);
+        File.WriteAllText(Path.Combine(root, Workspace.FileName), """
+            { "modules": ["modules"], "authoring": { "modules": ["modules/rules"], "staging": ".tales/staged", "exports": "exports" } }
+            """);
+        string game = WorkspacePacking.GameDirectory(root);
+        Directory.CreateDirectory(game);
+        File.WriteAllText(Path.Combine(game, "rules-0.0.9.rpak"), "an older version");
+        File.WriteAllText(Path.Combine(game, WorkspacePacking.StampFile), $"{Path.Combine(root, "modules", "rules")}\trules-0.0.9.rpak\told\n");
+
+        List<string> problems = [];
+        WorkspacePacking.Prepare(
+            Workspace.Read(root, diagnostics)!,
+            new NoContainers(),
+            TalesDomains.Default,
+            (staged, target) => File.WriteAllText(target, staged),
+            "test",
+            problems);
+
+        Assert.Empty(problems);
+        Assert.Equal(["rules-0.1.0.rpak"], InstalledModules.In(game, []).Select(path => Path.GetFileName(path)));
+        Assert.Equal(["rules-0.1.0.rpak"], WorkspacePacking.Packed(game, root));
+    }
+
+    private sealed class NoContainers : IModuleContainerOpener
+    {
+        public OpenedModuleContainer Open(string path) => throw new IOException($"{path}: no containers in this test.");
+    }
+
+    [Fact]
+    public void Pack_for_a_page_refuses_a_folder_holding_containers_it_did_not_pack_and_leaves_them_alone()
+    {
+        using TempModules scratch = new();
+        string root = Path.Combine(scratch.Root, "workspace");
+        List<ModuleDiagnostic> diagnostics = [];
+        Assert.NotNull(WorkspaceScaffold.Create(root, diagnostics));
+        ModuleScaffold.Create(Path.Combine(root, "modules"), ModuleKind.Ruleset, "rules", "Rules", "Test fixture.", [], diagnostics);
+        Assert.Empty(diagnostics);
+        File.WriteAllText(Path.Combine(root, Workspace.FileName), """
+            { "modules": ["modules"], "authoring": { "modules": ["modules/rules"], "staging": ".tales/staged", "exports": "exports" } }
+            """);
+        string pageRoot = Path.Combine(scratch.Root, "page");
+        Directory.CreateDirectory(pageRoot);
+        string product = Path.Combine(pageRoot, "product.rpak");
+        File.WriteAllText(product, "the page's own product");
+
+        using StringWriter output = new();
+        int code = TalesCli.Run(["workspace", "pack", root, "--out", pageRoot], output, scratch.Root);
+
+        Assert.Equal(TalesCli.Invalid, code);
+        Assert.Contains("workspace.pack.foreign", output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("product.rpak", output.ToString(), StringComparison.Ordinal);
+        Assert.Equal("the page's own product", File.ReadAllText(product));
+        Assert.False(File.Exists(Path.Combine(pageRoot, "rules-0.1.0.rpak")));
+
+        // A folder of its own beside it packs, and packing again leaves the product alone.
+        string own = Path.Combine(pageRoot, "workspace");
+        Assert.Equal(TalesCli.Ok, TalesCli.Run(["workspace", "pack", root, "--out", own], new StringWriter(), scratch.Root));
+        Assert.Equal(TalesCli.Ok, TalesCli.Run(["workspace", "pack", root, "--out", own], new StringWriter(), scratch.Root));
+        Assert.True(File.Exists(Path.Combine(own, "rules-0.1.0.rpak")));
+        Assert.Equal("the page's own product", File.ReadAllText(product));
     }
 
     [Fact]

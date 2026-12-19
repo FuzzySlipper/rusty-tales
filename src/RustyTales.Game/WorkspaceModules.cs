@@ -119,11 +119,11 @@ internal sealed class WorkspaceModules
     }
 
     /// <summary>
-    /// In a browser page, which has no folders: the containers the page
-    /// installed (packed by <c>tales workspace pack</c>, installed by
-    /// <c>talesWorkspace.reload()</c>) in place of other copies of the same
-    /// modules, and the notes packed with them, which are the ones the desktop
-    /// Game shows for the same workspace.
+    /// In a browser page, which has no folders: the containers the newest
+    /// list the page installed names (packed by <c>tales workspace pack</c>,
+    /// installed by <c>talesWorkspace.reload()</c>), in place of other copies
+    /// of the same modules, and the notes packed with them, which are the ones
+    /// the desktop Game shows for the same workspace.
     /// </summary>
     public static void OpenInstalledByPage(IContentService content, string installed, List<ProductContentBundle> modules, List<string> problems)
     {
@@ -132,9 +132,17 @@ internal sealed class WorkspaceModules
             return;
         }
 
+        // Only what the newest list names: the page keeps every container it was
+        // ever handed, so an older version or a module the workspace dropped is
+        // still there.
+        if (PageWorkspace.Read(installed) is not (List<string> listed, List<string> notes))
+        {
+            return;
+        }
+
         List<ProductContentBundle> authored = [];
-        EngineContainerOpener.OpenAll(content, installed, authored, problems);
-        problems.AddRange(PageWorkspace.Notes(installed));
+        EngineContainerOpener.Open(content, listed.Select(file => Path.Combine(installed, Path.GetFileName(file))), authored, problems);
+        problems.AddRange(notes);
         Replace(modules, authored);
     }
 

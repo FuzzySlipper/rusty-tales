@@ -222,14 +222,22 @@ await talesWorkspace.reload('workspace/')   // then: rustyDebug.execute('tales.s
 Game uses for `TALES_WORKSPACES` (`WorkspacePacking`): unchanged modules are
 left alone, and a module with errors keeps its last good container. It writes
 `workspace.json` beside the containers, listing them with the notes the desktop
-Game would show (default folder `.tales/page/`). `talesWorkspace.reload`
+Game would show (default folder `.tales/page/`). Give it a folder of its own:
+it refuses one holding containers it didn't pack there, such as the page's own
+`product.rpak`, and only ever removes containers it packed. `talesWorkspace.reload`
 installs what the list names into the page (the Engine's
-`rustyContent.install`) and runs `tales.reload`, which opens them in place of
-the page's built-in copies and shows the notes; no page reload is needed.
-`tales.workspace <folder>` in a page says to do this instead. A one-module text
-edit packs in about 0.4 s (most of it `tales` starting) and the page's reload
-takes under 0.1 s; on the desktop streaming route `tales.reload` repacks the
-same edit in under 0.1 s.
+`rustyContent.install`) and runs `tales.reload`, which opens the containers the
+newest list names, and only those, in place of the page's built-in copies and
+shows the notes; no page reload is needed. A container an older list named (an
+earlier version, a module since dropped) stays installed in the page but isn't
+opened. `tales.workspace <folder>` in a page says to do this instead.
+
+From saving an edit to the edited campaign starting (a campaign's intro
+changed and its version raised, measured once on each route): about 0.7 s in a
+page (0.46 s of it `tales workspace pack`, most of that `tales` starting; then
+`talesWorkspace.reload` and `tales.start`), and about 0.2 s on the desktop
+streaming route (`tales.reload`, which repacks in the Game, then
+`tales.start`).
 
 ---
 

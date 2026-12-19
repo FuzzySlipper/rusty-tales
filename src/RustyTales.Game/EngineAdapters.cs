@@ -128,8 +128,20 @@ public sealed class EngineContainerOpener(IContentService content) : IModuleCont
         List<ModuleDiagnostic> listing = [];
         List<string> containers = InstalledModules.In(directory, listing);
         problems.AddRange(listing.Select(diagnostic => $"{diagnostic.File}: {diagnostic.Message}"));
-        foreach (string path in containers)
+        Open(content, containers, opened, problems);
+    }
+
+    /// <summary>Opens each container in <paramref name="paths"/> into <paramref name="opened"/>; a missing or unusable one becomes a problem.</summary>
+    public static void Open(IContentService content, IEnumerable<string> paths, List<ProductContentBundle> opened, List<string> problems)
+    {
+        foreach (string path in paths)
         {
+            if (!File.Exists(path))
+            {
+                problems.Add($"{path} is listed but wasn't installed.");
+                continue;
+            }
+
             try
             {
                 opened.Add(ProductContentBundle.OpenContainer(content, path));

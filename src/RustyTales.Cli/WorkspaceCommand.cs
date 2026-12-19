@@ -141,6 +141,16 @@ internal static class WorkspaceCommand
         string packed = parsed.Single("--out") is string outDirectory
             ? Path.GetFullPath(outDirectory, workingDirectory)
             : Path.Combine(workspace.RootDirectory, ".tales", "page");
+        Workspace authoring = workspace.WithInferredAuthoring() ?? workspace;
+        List<string> foreign = Directory.Exists(packed) ? WorkspacePacking.Foreign(packed, authoring.RootDirectory) : [];
+        if (foreign.Count > 0)
+        {
+            return output.Problems([new ModuleDiagnostic(
+                "workspace.pack.foreign",
+                $"{packed} holds containers this workspace didn't pack there ({string.Join(", ", foreign)}), which packing could replace. Give --out a folder of its own, such as <page>/workspace beside a page's product.rpak.",
+                File: packed)]);
+        }
+
         List<string> notes = [];
         List<ModuleDiagnostic> scriptProblems = ModuleSets.CompileWorkspaceScripts(workspace, domains);
         if (scriptProblems.Count > 0)
@@ -150,7 +160,7 @@ internal static class WorkspaceCommand
 
         Directory.CreateDirectory(packed);
         ModuleSets.PackWorkspace(workspace, domains, packed, notes);
-        List<string> containers = InstalledModules.In(packed, []).Select(file => Path.GetFileName(file)).ToList();
+        List<string> containers = WorkspacePacking.Packed(packed, authoring.RootDirectory);
         PageWorkspace.Write(packed, containers, notes);
         return output.WorkspacePacked(workspace, packed, containers, notes);
     }
