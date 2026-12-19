@@ -320,6 +320,34 @@ public sealed class WorkspaceModulesTests
         Assert.True(File.Exists(Path.Combine(site, "_framework", "dotnet.native.b.wasm")));
         File.Delete(Path.Combine(page, "CNAME"));
 
+        // Nor may a page file land on the author's folder, or a page folder on the author's file: refused before anything is cleared.
+        scratch.Write("site/downloads/mine.txt", "mine");
+        scratch.Write("page/downloads", "page");
+        scratch.Write("site/assets", "mine");
+        scratch.Write("page/assets/a.js", "page");
+        (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
+        Assert.Equal(TalesCli.Invalid, code);
+        Assert.Contains("holds downloads/mine.txt, assets", printed, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(site, WebExport.ListFile)));
+        Assert.True(File.Exists(Path.Combine(site, "_framework", "dotnet.native.b.wasm")));
+        Assert.Equal("mine", File.ReadAllText(Path.Combine(site, "downloads", "mine.txt")));
+        Directory.Delete(Path.Combine(site, "downloads"), recursive: true);
+        File.Delete(Path.Combine(site, "assets"));
+
+        // Where the earlier page had a folder and the new one a file of that name (or the other way about), the export replaces it.
+        (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
+        Assert.True(code == 0, printed);
+        File.Delete(Path.Combine(page, "downloads"));
+        scratch.Write("page/downloads/readme.txt", "page");
+        Directory.Delete(Path.Combine(page, "assets"), recursive: true);
+        scratch.Write("page/assets", "page");
+        (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
+        Assert.True(code == 0, printed);
+        Assert.Equal("page", File.ReadAllText(Path.Combine(site, "downloads", "readme.txt")));
+        Assert.Equal("page", File.ReadAllText(Path.Combine(site, "assets")));
+        Directory.Delete(Path.Combine(page, "downloads"), recursive: true);
+        File.Delete(Path.Combine(page, "assets"));
+
         // A site in the exports or staging folder would go with the next build's clean-up: refused before anything is written.
         scratch.Write("workspace/exports/site/CNAME", "tales.example");
         foreach (string inside in new[] { "exports/site", ".tales/staged/site" })

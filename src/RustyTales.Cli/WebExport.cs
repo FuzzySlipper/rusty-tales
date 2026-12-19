@@ -269,11 +269,11 @@ internal static class WebExport
             JsonNode? read = JsonNode.Parse(File.ReadAllText(list));
             List<string> files = read?["files"] is JsonArray array ? array.Select(item => item?.GetValue<string>()).OfType<string>().ToList() : [];
             HashSet<string> earlier = files.ToHashSet(StringComparer.Ordinal);
-            List<string> theirs = planned.Where(file => !earlier.Contains(file) && File.Exists(Path.Combine(full, file))).ToList();
+            List<string> theirs = planned.SelectMany(file => InTheWay(full, file, earlier)).Distinct(StringComparer.Ordinal).ToList();
             if (theirs.Count > 0)
             {
                 diagnostics.Add(Problem(
-                    $"--web {target} holds {string.Join(", ", theirs)}, which the earlier export didn't write but the page would write over. Move {(theirs.Count == 1 ? "it" : "them")} out of the site, or remove {(theirs.Count == 1 ? "it" : "them")} from the page, and export again.",
+                    $"--web {target} holds {string.Join(", ", theirs)}, which the earlier export didn't write but which stand where the page would write its files. Move {(theirs.Count == 1 ? "it" : "them")} out of the site, or remove the clashing files from the page, and export again.",
                     workspace));
                 return false;
             }
@@ -287,6 +287,16 @@ internal static class WebExport
                 }
             }
 
+            // A folder where the page now has a file held only the earlier export's files: what is left of it is empty folders.
+            foreach (string file in planned)
+            {
+                string path = Path.Combine(full, file);
+                if (Directory.Exists(path))
+                {
+                    Directory.Delete(path, recursive: true);
+                }
+            }
+
             File.Delete(list);
             return true;
         }
@@ -294,6 +304,42 @@ internal static class WebExport
         {
             diagnostics.Add(Problem($"Can't clear the earlier export in {target}: {exception.Message}", workspace));
             return false;
+        }
+    }
+
+    /// <summary>
+    /// What in the site, other than the earlier export's own files, would stop
+    /// <paramref name="file"/> being written: a file at its path, a folder
+    /// there holding other files, or a file where one of its folders goes.
+    /// </summary>
+    private static IEnumerable<string> InTheWay(string site, string file, HashSet<string> earlier)
+    {
+        string path = Path.Combine(site, file);
+        if (File.Exists(path) && !earlier.Contains(file))
+        {
+            yield return file;
+        }
+
+        if (Directory.Exists(path))
+        {
+            foreach (string inside in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+            {
+                string relative = Path.GetRelativePath(site, inside).Replace('\\', '/');
+                if (!earlier.Contains(relative))
+                {
+                    yield return relative;
+                }
+            }
+        }
+
+        string[] parts = file.Split('/');
+        for (int depth = 1; depth < parts.Length; depth++)
+        {
+            string folder = string.Join('/', parts[..depth]);
+            if (File.Exists(Path.Combine(site, folder)) && !earlier.Contains(folder))
+            {
+                yield return folder;
+            }
         }
     }
 

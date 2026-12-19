@@ -273,7 +273,8 @@ Give `--web` a new or empty folder outside the workspace's `staging` and
 anything is built). Exporting again into the same folder removes the files
 the earlier export wrote (they're listed in `tales-web-export.json`; a rebuilt
 page names its files anew) and leaves the rest, such as a `CNAME` you added (a page that would write over such a
-file is refused, leaving the site as it was); a folder holding other files is
+file, or put a file or folder where your own folder or file stands, is refused
+before anything is removed, leaving the site as it was); a folder holding other files is
 refused. A source build of `tales` has no
 prebuilt page: build one from the same checkout with
 `rusty build --project src/RustyTales.Game/RustyTales.Game.csproj --web <page>`
