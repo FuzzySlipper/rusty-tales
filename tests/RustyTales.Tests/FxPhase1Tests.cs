@@ -215,10 +215,9 @@ public sealed class FxPhase1Tests
     }
 
     [Fact]
-    public void AViewDrawsOneDecalImageAndReportsADecalOnAnother()
+    public void AViewDrawsMultipleDecalImagesSimultaneously()
     {
-        // rusty-goldbox #11938 review: two stamps on different images drew the first image for both. Until
-        // rusty-engine #11971 a view shows one decal image; a decal on another isn't drawn and is reported.
+        // Per-decal images (rusty-engine #11971): stamps on distinct images both render in the same view with zero warnings.
         using TempModules modules = new();
         string rulesDir = modules.Module("rules", "ruleset");
         modules.Write("rules/attr.json", """{ "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 }""");
@@ -271,45 +270,27 @@ public sealed class FxPhase1Tests
                 session.Rules!, session.Set!, runner, area, area.QualifiedId, art.TextureFor, false,
                 runner.Lighting.EvaluateLighting(area), []);
 
-            // Two stamps on different images, as a save made before set_decal refused the second holds.
+            // Two stamps on different images both place simultaneously with zero warnings.
             Dictionary<string, Core.Domains.ScriptDecal> stamps = runner.State.Features.ScriptDecals;
             stamps[$"{area.QualifiedId}@burn"] = new Core.Domains.ScriptDecal("tale:scorch", 0, 0, 0);
             stamps[$"{area.QualifiedId}@mark"] = new Core.Domains.ScriptDecal("tale:sigil", 1, 0, 0);
             Show();
-            Assert.Equal("art:scorch", fx.Decals.Image);
-            Assert.Equal(["art:sigil"], fx.Decals.NotDrawn);
-            string warning = Assert.Single(fx.Decals.TakeWarnings());
-            Assert.Equal("A decal on art:sigil isn't drawn: this view shows art:scorch, and the Engine draws one decal image per view (rusty-engine #11971).", warning);
-            Assert.Equal(1, fx.Decals.Readout()["placed"]!.GetValue<int>());
-
-            // Showing the area again reports nothing new.
-            Show();
-            Assert.Empty(fx.Decals.TakeWarnings());
-
-            // Once the scorch is gone, the sigil takes the view.
-            stamps.Remove($"{area.QualifiedId}@burn");
-            Show();
-            Assert.Equal("art:sigil", fx.Decals.Image);
+            Assert.Equal(["art:scorch", "art:sigil"], fx.Decals.Images);
             Assert.Empty(fx.Decals.NotDrawn);
             Assert.Empty(fx.Decals.TakeWarnings());
+            Assert.Equal(2, fx.Decals.Readout()["placed"]!.GetValue<int>());
+
+            // Removing one leaves the other placed cleanly.
+            stamps.Remove($"{area.QualifiedId}@burn");
+            Show();
+            Assert.Equal(["art:sigil"], fx.Decals.Images);
+            Assert.Equal(1, fx.Decals.Readout()["placed"]!.GetValue<int>());
 
             stamps.Clear();
             Show();
             Assert.Null(fx.Decals.Image);
-
-            // Review round 2: a fight's impact decal still holds the sigil when the area shows again. The scorch
-            // waits, and is placed on the first tick after the impact goes.
-            stamps[$"{area.QualifiedId}@burn"] = new Core.Domains.ScriptDecal("tale:scorch", 0, 0, 0);
-            Core.Definitions.Definition sigil = session.Rules!.Find(Core.Definitions.DefinitionTypes.Asset, "art:sigil", out _)!;
-            Assert.True(fx.Decals.Place(ulong.MaxValue, art.TextureFor(session.Set!, sigil)!, "art:sigil"));
-            Show();
-            Assert.Equal("art:sigil", fx.Decals.Image);
-            Assert.Single(fx.Decals.TakeWarnings());
-            fx.Decals.Removed(ulong.MaxValue);
-            Assert.Null(fx.Decals.Image);
-            fx.Tick(new PlaybackFrames(engine.Graphics), 0.016);
-            Assert.Equal("art:scorch", fx.Decals.Image);
-            Assert.Equal(1, fx.Decals.Readout()["placed"]!.GetValue<int>());
+            Assert.Empty(fx.Decals.Images);
+            Assert.Equal(0, fx.Decals.Readout()["placed"]!.GetValue<int>());
         });
     }
 

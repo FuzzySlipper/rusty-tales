@@ -348,7 +348,7 @@ internal sealed class SceneView : IDisposable
 
     internal FxPreviewStage FxPreview => _fxPreview;
 
-    /// <summary>The camera's one decal image (rusty-engine #11971): what it shows and what it left undrawn.</summary>
+    /// <summary>The decal images currently placed in the view (rusty-engine #11971).</summary>
     internal DecalImage Decals => _fx.Decals;
 
     internal RenderResource? PreviewTextureFor(ModuleSet set, Definition asset) => _art.TextureFor(set, asset);

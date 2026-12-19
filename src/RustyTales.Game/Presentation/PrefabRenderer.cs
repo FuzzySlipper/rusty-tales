@@ -1067,7 +1067,8 @@ public sealed class PrefabRenderer : IDisposable
                         OnVegetation: false,
                         OnAnimatedMeshes: false,
                         LifeSeconds: 0f,
-                        FadeSeconds: 0f));
+                        FadeSeconds: 0f,
+                        Atlas: new DecalAtlasRequest(d.Texture, default, default)));
                     d.Placed = true;
                     activeDecals.Add(d.DecalId);
                 }

@@ -1027,7 +1027,8 @@ public sealed class CombatChoreography : IDisposable
                     OnVegetation: false,
                     OnAnimatedMeshes: false,
                     LifeSeconds: life,
-                    FadeSeconds: fade));
+                    FadeSeconds: fade,
+                    Atlas: new DecalAtlasRequest(texture, default, default)));
                 _decals.Add(new ActiveDecal(decalId, life));
             }
         }

@@ -4,68 +4,51 @@ using Rusty.Engine;
 namespace RustyTales.Presentation;
 
 /// <summary>
-/// The camera's one decal image. The pinned Engine samples one decal colour atlas per camera view, so every
-/// decal in view shows that image (rusty-engine #11971). The first decal placed picks it; while any decal holds
-/// it, a decal on another image isn't placed, and the view reports that once per image. When the last decal
-/// goes, the next one picks again. Area fx, prefabs, combat impacts and the fx preview all place through this.
+/// Tracks the decal images currently placed in the view across area fx, prefabs, combat impacts,
+/// and the fx preview. Each <see cref="DecalRequest"/> supplies its own <see cref="DecalAtlasRequest"/>
+/// (rusty-engine #11971), so any number of distinct decal images can render simultaneously in one view.
 /// </summary>
 internal sealed class DecalImage(IEngineContext engine)
 {
+    private readonly IEngineContext _engine = engine;
     private readonly Dictionary<ulong, string> _placed = [];
-    private readonly HashSet<string> _reported = [];
-    private readonly List<string> _warnings = [];
 
-    /// <summary>The image the view's decals show, or null when no decal is placed.</summary>
-    public string? Image { get; private set; }
+    /// <summary>The first distinct image currently placed in the view, or null when no decal is placed.</summary>
+    public string? Image => _placed.Values.Order(StringComparer.Ordinal).FirstOrDefault();
 
-    /// <summary>The images whose decals weren't drawn because <see cref="Image"/> held the view.</summary>
-    public IReadOnlyCollection<string> NotDrawn => _reported;
+    /// <summary>All distinct decal images currently placed in the view.</summary>
+    public IReadOnlyList<string> Images => _placed.Values.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
 
-    /// <summary>Records <paramref name="decalId"/> as placed on <paramref name="image"/> and returns true, or returns false when the view holds another image.</summary>
+    /// <summary>Images left undrawn (always empty now that the Engine supports per-decal images).</summary>
+    public IReadOnlyCollection<string> NotDrawn => [];
+
+    /// <summary>Records <paramref name="decalId"/> as placed on <paramref name="image"/>.</summary>
     public bool Place(ulong decalId, RenderResource texture, string image)
     {
-        if (Image is null)
-        {
-            engine.CameraView.SetDecalAtlas(new DecalAtlasRequest(texture, default, default));
-            Image = image;
-        }
-        else if (Image != image)
-        {
-            if (_reported.Add(image))
-            {
-                _warnings.Add($"A decal on {image} isn't drawn: this view shows {Image}, and the Engine draws one decal image per view (rusty-engine #11971).");
-            }
-
-            return false;
-        }
-
+        _ = _engine;
+        _ = texture;
         _placed[decalId] = image;
         return true;
     }
 
-    /// <summary>Forgets a decal that was removed; the last one to go frees the view's image.</summary>
+    /// <summary>Forgets a decal that was removed.</summary>
     public void Removed(ulong decalId)
     {
-        if (_placed.Remove(decalId) && _placed.Count == 0)
-        {
-            engine.CameraView.SetDecalAtlas(new DecalAtlasRequest(default, default, default));
-            Image = null;
-            _reported.Clear();
-        }
+        _placed.Remove(decalId);
     }
 
     /// <summary>The warnings since the last call, for the session log.</summary>
-    public List<string> TakeWarnings()
-    {
-        List<string> taken = [.. _warnings];
-        _warnings.Clear();
-        return taken;
-    }
+    public List<string> TakeWarnings() => [];
 
-    public JsonObject Readout() => new()
+    public JsonObject Readout()
     {
-        ["image"] = Image,
-        ["placed"] = _placed.Count,
-        ["notDrawn"] = new JsonArray([.. _reported.Order(StringComparer.Ordinal).Select(image => (JsonNode?)image)]),
-    };
+        IReadOnlyList<string> images = Images;
+        return new()
+        {
+            ["image"] = images.Count > 0 ? images[0] : null,
+            ["images"] = new JsonArray([.. images.Select(image => (JsonNode?)image)]),
+            ["placed"] = _placed.Count,
+            ["notDrawn"] = new JsonArray(),
+        };
+    }
 }

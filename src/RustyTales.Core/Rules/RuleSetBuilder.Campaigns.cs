@@ -277,13 +277,11 @@ public sealed partial class RuleSetBuilder
 
         CheckTilesetsAndTilemaps();
 
-        List<Definition> campaignDefinitions = _rules.OfType(DefinitionTypes.Campaign).ToList();
         foreach (Definition area in _rules.OfType(DefinitionTypes.Area))
         {
             CheckRealTimeAreaHasNoActors(area);
             CheckAreaActors(area);
             CheckAreaAtmosphere(area);
-            CheckAreaDecalImages(area, campaignDefinitions.Count == 1 ? campaignDefinitions[0] : null);
             CheckAreaAudio(area);
             CheckAreaExits(area);
         }

@@ -679,7 +679,8 @@ public sealed class FxPreviewStage : IDisposable
                     OnVegetation: false,
                     OnAnimatedMeshes: false,
                     LifeSeconds: 0f,
-                    FadeSeconds: 0f)));
+                    FadeSeconds: 0f,
+                    Atlas: new DecalAtlasRequest(tex, default, default))));
             }
         }
     }
