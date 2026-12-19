@@ -935,6 +935,15 @@ internal static partial class SessionProjection
                 ["areaName"] = s.AreaName,
                 ["savedAt"] = s.SavedAtUtc,
             }).ToArray()),
+            ["quickStarts"] = new JsonArray(config.QuickStarts.Select(qs => (JsonNode)new JsonObject
+            {
+                ["id"] = qs.Id,
+                ["label"] = qs.Label,
+                ["description"] = qs.Description,
+                ["primary"] = qs.Primary,
+                ["partyMode"] = qs.PartyMode,
+                ["options"] = new JsonObject(qs.Options.Select(pair => KeyValuePair.Create(pair.Key, (JsonNode?)CampaignTitleScreen.ValueToJsonNode(pair.Value)))),
+            }).ToArray()),
             ["newGame"] = new JsonObject
             {
                 ["title"] = config.NewGame.Title,
@@ -2160,6 +2169,18 @@ internal static partial class SessionProjection
         RuleSet rules = runner.Rules;
         Character? leader = TacticsDomain.ActiveLeader(state);
         if (leader is null)
+        {
+            return null;
+        }
+
+        // Suppress the 2D weapon sprite overlay when the area/campaign opts into unified 3D headless body viewmodel
+        // and the active pointman has a rigged_glb or parahuman figure (#11961).
+        if (ContinuousAreaConfig.UseRiggedFpsViewmodel(state.Area, state.Campaign)
+            && CharacterFigure.SheetOf(rules, leader) is Definition leaderSheet
+            && leaderSheet.Json.TryGetProperty("figure", out JsonElement figEl)
+            && figEl.TryGetProperty("kind", out JsonElement figKindEl)
+            && figKindEl.ValueKind == JsonValueKind.String
+            && figKindEl.GetString() is RustyTales.Sdk.Presentation.RendererKinds.RiggedGlb or RustyTales.Sdk.Presentation.RendererKinds.Parahuman)
         {
             return null;
         }

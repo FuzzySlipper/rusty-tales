@@ -563,6 +563,21 @@ internal sealed partial class TacticalWorld
                 lastImpact.X,
                 lastImpact.Y,
                 lastImpact.Z));
+            if (anyWallHit)
+            {
+                _context.Raise(TacticsHooks.WorldHit, new WorldHitRaised(
+                    Area.QualifiedId,
+                    actor.Body.Id,
+                    actor.Id,
+                    action.Id,
+                    lastImpact.X,
+                    lastImpact.Y,
+                    lastImpact.Z,
+                    (int)Math.Floor(lastImpact.X),
+                    (int)Math.Floor(lastImpact.Y),
+                    "wall",
+                    NowMs));
+            }
         }
     }
 
@@ -736,6 +751,21 @@ internal sealed partial class TacticalWorld
             {
                 (Definition currentEvt, SpatialVec3 currentOrigin, string? currentSourceId) = _state.PendingBlasts.Dequeue();
                 ProcessSingleBlast(currentEvt, currentOrigin, currentSourceId);
+                if (IsContinuous)
+                {
+                    _context.Raise(TacticsHooks.WorldHit, new WorldHitRaised(
+                        Area.QualifiedId,
+                        currentSourceId ?? "",
+                        "",
+                        currentEvt.QualifiedId,
+                        currentOrigin.X,
+                        currentOrigin.Y,
+                        currentOrigin.Z,
+                        (int)Math.Floor(currentOrigin.X),
+                        (int)Math.Floor(currentOrigin.Y),
+                        "blast",
+                        NowMs));
+                }
             }
         }
         finally
@@ -1106,6 +1136,22 @@ internal sealed partial class TacticalWorld
                         endPoint.X,
                         endPoint.Y,
                         endPoint.Z));
+                }
+
+                if (hitWall)
+                {
+                    _context.Raise(TacticsHooks.WorldHit, new WorldHitRaised(
+                        Area.QualifiedId,
+                        shot.Body ?? "",
+                        shot.Actor ?? "",
+                        shot.Source,
+                        endPoint.X,
+                        endPoint.Y,
+                        endPoint.Z,
+                        (int)Math.Floor(endPoint.X),
+                        (int)Math.Floor(endPoint.Y),
+                        "wall",
+                        endMs));
                 }
 
                 if (hitWall && sourceDef is not null && !shot.FromEvent)
@@ -1641,7 +1687,16 @@ internal sealed partial class TacticalWorld
 
         if (state.MaxLeash > 0 && distToLeader > state.MaxLeash)
         {
-            SpatialVec3 regroup = FindPassableRegroupPoint(leaderPos, fwdX, fwdY, rightX, rightY, lateral, back, placement);
+            List<SpatialVec3> occupied = [leaderPos];
+            foreach ((string otherId, TacticalBody otherBody) in _bodies)
+            {
+                if (otherBody != body && TacticsArea.TryParseCompanionBodyId(otherId, out _))
+                {
+                    occupied.Add(WorldPosOf(otherBody));
+                }
+            }
+
+            SpatialVec3 regroup = FindPassableRegroupPoint(leaderPos, fwdX, fwdY, rightX, rightY, lateral, back, placement, occupied);
             SetBodyWorldPose(body, regroup.X, regroup.Y, regroup.Z, formYaw);
             body.NavContinuation = default;
             return;
@@ -1754,22 +1809,45 @@ internal sealed partial class TacticalWorld
         double rightY,
         double lateral,
         double back,
-        BodyPlacement placement)
+        BodyPlacement placement,
+        IReadOnlyList<SpatialVec3>? avoidPositions = null)
     {
         ContinuousAreaConfig areaCfg = _context.Runner.Continuous.ConfigOf(Area);
         double margin = Math.Max(0.35, placement.Radius);
+        double minSeparation = Math.Max(0.8, placement.Radius * 2.2);
+        double wallClearance = Math.Max(0.28, placement.Radius * 0.85);
+        double sideSign = lateral < -0.05 ? -1.0 : 1.0;
+
+        // Diamond-preserving primary & tightened probes first, then wider flanks & forward-flanks,
+        // before ever considering close flanks or leaderPos as a last resort (#11955).
         (double Lat, double Back)[] probes =
         [
             (lateral, back),
-            (lateral * 0.5, Math.Max(0.9, back * 0.6)),
-            (0.0, 1.2),
+            (lateral * 0.72, back * 0.72),
+            (lateral * 0.5, Math.Max(0.85, back * 0.55)),
             (-lateral, back),
-            (0.9, 0.0),
-            (-0.9, 0.0),
+            (0.0, Math.Max(1.15, back * 0.85)),
+            (sideSign * 1.25, 0.45),
+            (-sideSign * 1.25, 0.45),
+            (sideSign * 1.1, 0.0),
+            (-sideSign * 1.1, 0.0),
+            (sideSign * 1.0, -0.85),
+            (-sideSign * 1.0, -0.85),
+            (sideSign * 1.55, -0.45),
+            (-sideSign * 1.55, -0.45),
+            (0.0, -1.25),
+            (sideSign * 1.75, 0.9),
+            (-sideSign * 1.75, 0.9),
+            (0.0, -2.0),
+            (sideSign * 0.75, -0.35),
+            (-sideSign * 0.75, -0.35),
             (0.0, 0.0),
         ];
 
         WorldPoint leaderEye = new(Area.QualifiedId, leaderPos.X, leaderPos.Y, leaderPos.Z + (placement.Height * 0.5));
+        SpatialVec3? bestFallback = null;
+        double bestFallbackDist = -1.0;
+
         foreach ((double lat, double bk) in probes)
         {
             double px = Math.Clamp(leaderPos.X + (rightX * lat) - (fwdX * bk), areaCfg.BoundsMin.X + margin, areaCfg.BoundsMax.X - margin);
@@ -1781,13 +1859,50 @@ internal sealed partial class TacticalWorld
             }
 
             WorldPoint probeEye = new(Area.QualifiedId, px, py, pz + (placement.Height * 0.5));
-            if (_context.Runner.SpatialBackend is null || _context.Runner.World.InSight(leaderEye, probeEye))
+            if (_context.Runner.SpatialBackend is not null)
+            {
+                if (!_context.Runner.World.InSight(leaderEye, probeEye))
+                {
+                    continue;
+                }
+
+                // Verify capsule horizontal margin around probeEye is clear of solid wall geometry.
+                bool wallClear = _context.Runner.World.InSight(probeEye, new WorldPoint(Area.QualifiedId, px + wallClearance, py, probeEye.Z))
+                    && _context.Runner.World.InSight(probeEye, new WorldPoint(Area.QualifiedId, px - wallClearance, py, probeEye.Z))
+                    && _context.Runner.World.InSight(probeEye, new WorldPoint(Area.QualifiedId, px, py + wallClearance, probeEye.Z))
+                    && _context.Runner.World.InSight(probeEye, new WorldPoint(Area.QualifiedId, px, py - wallClearance, probeEye.Z));
+                if (!wallClear)
+                {
+                    continue;
+                }
+            }
+
+            double nearestDist = double.MaxValue;
+            if (avoidPositions is not null && avoidPositions.Count > 0)
+            {
+                foreach (SpatialVec3 other in avoidPositions)
+                {
+                    double d = Math.Sqrt(((px - other.X) * (px - other.X)) + ((py - other.Y) * (py - other.Y)));
+                    if (d < nearestDist)
+                    {
+                        nearestDist = d;
+                    }
+                }
+            }
+
+            if (nearestDist >= minSeparation)
             {
                 return new SpatialVec3(px, py, pz);
             }
+
+            if (nearestDist > bestFallbackDist)
+            {
+                bestFallbackDist = nearestDist;
+                bestFallback = new SpatialVec3(px, py, pz);
+            }
         }
 
-        return leaderPos;
+        return bestFallback ?? leaderPos;
     }
 
     private void DoContinuousReturnHome(TacticalBody body, BodyPlacement placement, TacticalBehavior behavior, BehaviorState state, BehaviorMind mind)

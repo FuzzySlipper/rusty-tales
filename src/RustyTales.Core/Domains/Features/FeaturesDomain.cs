@@ -656,7 +656,19 @@ public sealed class FeatureState
     /// <summary>Saved fx decal stamps placed by <c>set_decal</c>, keyed by "module:area@decalId".</summary>
     public Dictionary<string, ScriptDecal> ScriptDecals { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>Counts <c>set_atmosphere</c> and <c>set_decal</c> changes, so presentation knows to look again.</summary>
+    /// <summary>Saved runtime hidden figure part/joint sets set by <c>set_figure_parts</c>, keyed by target key ("member:1" or "body:areaId@bodyId").</summary>
+    public Dictionary<string, SortedSet<string>> FigureHiddenParts { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Saved runtime figure clip overrides set by <c>set_figure_clips</c>, keyed by target key ("member:1" or "body:areaId@bodyId").</summary>
+    public Dictionary<string, Dictionary<string, string>> FigureClipOverrides { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Saved sub-voxel overrides per area qualified ID (<c>null</c> = carved/cleared, non-null = replacement surface name) from <c>carve_voxels</c> / <c>set_voxels</c> (#11964).</summary>
+    public Dictionary<string, Dictionary<(int X, int Y, int Z), string?>> VoxelEdits { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Counts sub-voxel edits so <c>VoxelAreaRenderer</c> applies incremental diffs without rebuilding the whole area (#11964).</summary>
+    public ulong VoxelEditRevision { get; set; }
+
+    /// <summary>Counts <c>set_atmosphere</c>, <c>set_decal</c>, <c>set_figure_parts</c>, and <c>set_figure_clips</c> changes, so presentation knows to look again.</summary>
     public ulong PresentationRevision { get; set; }
 
     /// <summary>Board objects currently carried/attached to the party at fixed offsets [Dx, Dy].</summary>
@@ -790,6 +802,13 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         WriteLightOverrides(writer, state.LightOverrides);
         WriteAtmosphereOverrides(writer, state.AtmosphereOverrides);
         WriteScriptDecals(writer, state.ScriptDecals);
+        WriteFigureHiddenParts(writer, state.FigureHiddenParts);
+        WriteFigureClipOverrides(writer, state.FigureClipOverrides);
+        WriteVoxelEdits(writer, state.VoxelEdits);
+        if (state.VoxelEditRevision > 0)
+        {
+            writer.WriteNumber("voxel_edit_revision", state.VoxelEditRevision);
+        }
         if (state.PresentationRevision > 0)
         {
             writer.WriteNumber("presentation_revision", state.PresentationRevision);
@@ -914,6 +933,13 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         ReadLightOverrides(json, state.LightOverrides);
         ReadAtmosphereOverrides(json, state.AtmosphereOverrides);
         ReadScriptDecals(json, state.ScriptDecals);
+        ReadFigureHiddenParts(json, state.FigureHiddenParts);
+        ReadFigureClipOverrides(json, state.FigureClipOverrides);
+        ReadVoxelEdits(json, state.VoxelEdits);
+        if (json.TryGetProperty("voxel_edit_revision", out JsonElement vRevEl) && vRevEl.ValueKind == JsonValueKind.Number && vRevEl.TryGetUInt64(out ulong vRev))
+        {
+            state.VoxelEditRevision = vRev;
+        }
         if (json.TryGetProperty("presentation_revision", out JsonElement revEl) && revEl.ValueKind == JsonValueKind.Number && revEl.TryGetUInt64(out ulong rev))
         {
             state.PresentationRevision = rev;
@@ -2163,6 +2189,195 @@ public sealed class FeaturesSection : StateSection<FeatureState>
     }
 
     private static readonly string[] AtmosphereBlocks = ["fog", "bloom", "wind", "precipitation"];
+
+    private static void WriteVoxelEdits(Utf8JsonWriter writer, Dictionary<string, Dictionary<(int X, int Y, int Z), string?>> voxelEdits)
+    {
+        if (voxelEdits.Count == 0)
+        {
+            return;
+        }
+
+        writer.WritePropertyName("voxel_edits");
+        writer.WriteStartObject();
+        foreach ((string areaId, Dictionary<(int X, int Y, int Z), string?> areaEdits) in voxelEdits.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            if (areaEdits.Count == 0)
+            {
+                continue;
+            }
+
+            writer.WritePropertyName(areaId);
+            writer.WriteStartObject();
+            foreach (((int x, int y, int z), string? surface) in areaEdits.OrderBy(e => e.Key.X).ThenBy(e => e.Key.Y).ThenBy(e => e.Key.Z))
+            {
+                string coordKey = $"{x},{y},{z}";
+                if (surface is null)
+                {
+                    writer.WriteNull(coordKey);
+                }
+                else
+                {
+                    writer.WriteString(coordKey, surface);
+                }
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void ReadVoxelEdits(JsonElement json, Dictionary<string, Dictionary<(int X, int Y, int Z), string?>> voxelEdits)
+    {
+        if (!json.TryGetProperty("voxel_edits", out JsonElement root) || root.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        foreach (JsonProperty areaProp in root.EnumerateObject())
+        {
+            if (areaProp.Value.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            Dictionary<(int X, int Y, int Z), string?> map = [];
+            foreach (JsonProperty entry in areaProp.Value.EnumerateObject())
+            {
+                string[] parts = entry.Name.Split(',');
+                if (parts.Length == 3
+                    && int.TryParse(parts[0], out int x)
+                    && int.TryParse(parts[1], out int y)
+                    && int.TryParse(parts[2], out int z))
+                {
+                    map[(x, y, z)] = entry.Value.ValueKind == JsonValueKind.String ? entry.Value.GetString() : null;
+                }
+            }
+
+            if (map.Count > 0)
+            {
+                voxelEdits[areaProp.Name] = map;
+            }
+        }
+    }
+
+    private static void WriteFigureHiddenParts(Utf8JsonWriter writer, Dictionary<string, SortedSet<string>> hiddenParts)
+    {
+        if (hiddenParts.Count == 0)
+        {
+            return;
+        }
+
+        writer.WritePropertyName("figure_hidden_parts");
+        writer.WriteStartObject();
+        foreach ((string key, SortedSet<string> parts) in hiddenParts.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            if (parts.Count == 0)
+            {
+                continue;
+            }
+
+            writer.WritePropertyName(key);
+            writer.WriteStartArray();
+            foreach (string part in parts)
+            {
+                writer.WriteStringValue(part);
+            }
+
+            writer.WriteEndArray();
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void ReadFigureHiddenParts(JsonElement json, Dictionary<string, SortedSet<string>> hiddenParts)
+    {
+        if (!json.TryGetProperty("figure_hidden_parts", out JsonElement obj) || obj.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        foreach (JsonProperty prop in obj.EnumerateObject())
+        {
+            if (prop.Value.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            SortedSet<string> set = new(StringComparer.OrdinalIgnoreCase);
+            foreach (JsonElement item in prop.Value.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                {
+                    set.Add(item.GetString()!.Trim());
+                }
+            }
+
+            if (set.Count > 0)
+            {
+                hiddenParts[prop.Name] = set;
+            }
+        }
+    }
+
+    private static void WriteFigureClipOverrides(Utf8JsonWriter writer, Dictionary<string, Dictionary<string, string>> clipOverrides)
+    {
+        if (clipOverrides.Count == 0)
+        {
+            return;
+        }
+
+        writer.WritePropertyName("figure_clip_overrides");
+        writer.WriteStartObject();
+        foreach ((string key, Dictionary<string, string> clips) in clipOverrides.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            if (clips.Count == 0)
+            {
+                continue;
+            }
+
+            writer.WritePropertyName(key);
+            writer.WriteStartObject();
+            foreach ((string clip, string replacement) in clips.OrderBy(c => c.Key, StringComparer.Ordinal))
+            {
+                writer.WriteString(clip, replacement);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void ReadFigureClipOverrides(JsonElement json, Dictionary<string, Dictionary<string, string>> clipOverrides)
+    {
+        if (!json.TryGetProperty("figure_clip_overrides", out JsonElement obj) || obj.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        foreach (JsonProperty prop in obj.EnumerateObject())
+        {
+            if (prop.Value.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            Dictionary<string, string> map = new(StringComparer.Ordinal);
+            foreach (JsonProperty clip in prop.Value.EnumerateObject())
+            {
+                if (clip.Value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(clip.Value.GetString()))
+                {
+                    map[clip.Name] = clip.Value.GetString()!.Trim();
+                }
+            }
+
+            if (map.Count > 0)
+            {
+                clipOverrides[prop.Name] = map;
+            }
+        }
+    }
 
     private static void WriteAtmosphereOverrides(Utf8JsonWriter writer, Dictionary<string, AtmosphereOverride> overrides)
     {

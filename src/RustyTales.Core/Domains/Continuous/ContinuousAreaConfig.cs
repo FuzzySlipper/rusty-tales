@@ -98,13 +98,42 @@ public sealed record ContinuousAreaConfig(
     double? GroundAcceleration = null,
     double? GroundBraking = null,
     double? GroundFriction = null,
-    IReadOnlyList<string>? HotbarSlots = null)
+    IReadOnlyList<string>? HotbarSlots = null,
+    string? FpsViewmodel = null)
 {
     public double BodyCenterHeight => BodyHeight * 0.5;
 
     public double EffectiveSprintScale => SprintSpeed > 0 && WalkSpeed > 0
         ? SprintSpeed / WalkSpeed
         : Math.Max(1.0, SprintScale);
+
+    public static string ResolveFpsViewmodel(Definition area, Definition campaign)
+    {
+        if (area.Json.TryGetProperty("continuous", out JsonElement cont)
+            && cont.TryGetProperty("fps_viewmodel", out JsonElement aEl)
+            && aEl.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(aEl.GetString()))
+        {
+            return aEl.GetString()!;
+        }
+
+        if (campaign.Json.TryGetProperty("camera", out JsonElement cam)
+            && cam.TryGetProperty("fps_viewmodel", out JsonElement cEl)
+            && cEl.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(cEl.GetString()))
+        {
+            return cEl.GetString()!;
+        }
+
+        return "sprite";
+    }
+
+    public static bool UseRiggedFpsViewmodel(Definition area, Definition campaign)
+    {
+        string mode = ResolveFpsViewmodel(area, campaign);
+        return string.Equals(mode, "rigged_body", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(mode, "headless_figure", StringComparison.OrdinalIgnoreCase);
+    }
 
     public static string ResolveControls(Definition area, Definition campaign)
     {
@@ -403,13 +432,17 @@ public sealed record ContinuousAreaConfig(
             ? gfEl.GetDouble()
             : null;
 
+        string? fpsViewmodel = cont.TryGetProperty("fps_viewmodel", out JsonElement fvmEl) && fvmEl.ValueKind == JsonValueKind.String
+            ? fvmEl.GetString()
+            : null;
+
         return new ContinuousAreaConfig(
             min, max, eyeHeight, bodyRadius, bodyHeight,
             walkSpeed, strafeSpeed, turnSpeed, pitchSpeed, pitchMin, pitchMax,
             maxSlope, stepHeight, jumpSpeed, gravity, airControl, indoor,
             flight, fall, surfaces, geometry, reticle,
             controls, fov, sprintScale, sprintSpeed, primaryAction, hotbar,
-            groundAccel, groundBraking, groundFriction, hotbarSlots);
+            groundAccel, groundBraking, groundFriction, hotbarSlots, fpsViewmodel);
     }
 
     /// <summary>Resolves a continuous arrival <see cref="WorldPose"/> from an area's named entry.</summary>
@@ -494,8 +527,19 @@ public sealed record ContinuousAreaConfig(
         return null;
     }
 
+    /// <summary>Above this terrain cell count, <see cref="BuildCollisionMesh"/> emits a local streaming patch centered on the party instead of meshing the entire continent.</summary>
+    public const int MaxFullTerrainCollisionCells = 65_536;
+
+    /// <summary>Default half-extent (in terrain cells) of a streamed local terrain collision patch (192x192 cells = ~73k triangles).</summary>
+    public const int DefaultTerrainPatchHalfExtent = 96;
+
     /// <summary>Builds static 3D Engine-axis collision triangles (X east, Y up, Z south) for this continuous area.</summary>
-    public SpatialCollisionMesh BuildCollisionMesh(Definition area, RuleSet rules, CampaignRunner? runner = null)
+    public SpatialCollisionMesh BuildCollisionMesh(
+        Definition area,
+        RuleSet rules,
+        CampaignRunner? runner = null,
+        (int X, int Y)? terrainPatchCenter = null,
+        int terrainPatchHalfExtent = DefaultTerrainPatchHalfExtent)
     {
         List<SpatialVec3> vertices = [];
         List<SpatialTriangle> triangles = [];
@@ -521,7 +565,7 @@ public sealed record ContinuousAreaConfig(
         if (runner is not null && area.Json.TryGetProperty("terrain", out _))
         {
             AreaTerrain terrain = AreaTerrain.Of(rules, runner, area);
-            AddPart("terrain", (verts, tris) => EmitTerrainGrid(verts, tris, terrain));
+            AddPart("terrain", (verts, tris) => EmitTerrainGrid(verts, tris, terrain, terrainPatchCenter, terrainPatchHalfExtent));
         }
 
         // 2. Optional PlaceMesh multi-part geometry (static, doors, switches, placed buildings/bridges).
@@ -605,14 +649,32 @@ public sealed record ContinuousAreaConfig(
         return (Facing)sector;
     }
 
-    private static void EmitTerrainGrid(List<SpatialVec3> verts, List<SpatialTriangle> tris, AreaTerrain terrain)
+    private static void EmitTerrainGrid(
+        List<SpatialVec3> verts,
+        List<SpatialTriangle> tris,
+        AreaTerrain terrain,
+        (int X, int Y)? patchCenter,
+        int patchHalfExtent)
     {
-        int w = terrain.Width;
-        int h = terrain.Height;
-        uint baseIdx = (uint)verts.Count;
-        for (int y = 0; y <= h; y++)
+        int minX = 0;
+        int minY = 0;
+        int maxX = terrain.Width;
+        int maxY = terrain.Height;
+        if ((long)terrain.Width * terrain.Height > MaxFullTerrainCollisionCells && patchHalfExtent > 0)
         {
-            for (int x = 0; x <= w; x++)
+            (int cx, int cy) = patchCenter ?? (terrain.Width / 2, terrain.Height / 2);
+            minX = Math.Clamp(cx - patchHalfExtent, 0, Math.Max(0, terrain.Width - 1));
+            minY = Math.Clamp(cy - patchHalfExtent, 0, Math.Max(0, terrain.Height - 1));
+            maxX = Math.Clamp(cx + patchHalfExtent, minX + 1, terrain.Width);
+            maxY = Math.Clamp(cy + patchHalfExtent, minY + 1, terrain.Height);
+        }
+
+        int w = maxX - minX;
+        int h = maxY - minY;
+        uint baseIdx = (uint)verts.Count;
+        for (int y = minY; y <= maxY; y++)
+        {
+            for (int x = minX; x <= maxX; x++)
             {
                 double height = terrain.GroundAt(x, y);
                 verts.Add(new SpatialVec3(x, height, y));
@@ -624,7 +686,7 @@ public sealed record ContinuousAreaConfig(
         {
             for (int x = 0; x < w; x++)
             {
-                uint tl = baseIdx + (uint)(y * stride + x);
+                uint tl = baseIdx + (uint)((y * stride) + x);
                 uint tr = tl + 1;
                 uint bl = tl + (uint)stride;
                 uint br = bl + 1;

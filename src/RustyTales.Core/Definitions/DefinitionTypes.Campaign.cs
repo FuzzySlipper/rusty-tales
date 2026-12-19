@@ -165,6 +165,12 @@ public static partial class DefinitionTypes
         new("clips", new MapKind(new TextKind(), FigureClipMapEntryKind), false, "The figure's animations by name (idle, walk, work, talk, sit, hold_lantern, attack, cast, hit, die, ...) and the glTF/clip-pack animation each plays."),
         new("palette", new MapKind(new TextKind(), new TextKind()), false, "rigged_glb only: the figure's own colours by zone, \"#rrggbb\" each, for example { \"primary\": \"#5f6e44\", \"secondary\": \"#384034\", \"glow\": \"#ffaa22\" }. A glTF material is in the zone its name starts with: \"primary\", or \"primary.cloth\" and \"primary.metal\" for several materials in one zone. A zone's colour replaces its materials' base colour factor, so it multiplies their base colour texture (paint a neutral grey value texture to keep shading and seams), and replaces the emissive colour of a material that glows. A character's look \"palette\" paints over these, and attachments it holds take the same colours unless they \"keep_colors\". Materials in no zone keep their own colours; a figure without a palette draws its model as authored."),
         new("sockets", new MapKind(new TextKind(), FigureSocketEntryKind), false, "Named places on the figure's joints that attachments and effects are held on, such as hand_r, hand_l, head or back. For parahuman figures, hand_r/hand_l/back/head automatically resolve to Mixamo joints (mixamorig:RightHand, mixamorig:LeftHand, mixamorig:Spine2, mixamorig:Head); any other name falls back to a joint of the same name."),
+        new("parts", new MapKind(new TextKind(), new TextKind()), false, "Optional mapping from logical part names (for example \"right_arm\", \"head\") to skeleton joint names collapsed via runtime part-slice hiding (rigged_glb / parahuman). Parabot GLBs also read asset.extras.parabot.parts automatically."),
+        new("condition_clips", new MapKind(new TextKind(), new MapKind(new TextKind(), new TextKind())), false, "Optional condition-driven clip overrides keyed by condition ID (local or qualified) -> { animation: replacement_clip }, for example { \"part_leg_actuator_damaged\": { \"walk\": \"limp\" } }."),
+        new("condition_hide_parts", new MapKind(new TextKind(), new ListKind(new TextKind())), false, "Optional condition-driven part-visibility hiding keyed by condition ID (local or qualified) -> list of part/slot/joint names to collapse while that condition is active."),
+        new("fps_hide_parts", new ListKind(new TextKind()), false, "Optional part/slot/joint names collapsed when rendering this figure as a unified 3D headless first-person body (defaults to [\"head\", \"neck\"])."),
+        new("headless_model", new ReferenceKind("asset", "figure"), false, "Optional alternate pre-baked headless figure asset used instead of masking this full figure when fps_viewmodel is \"rigged_body\" or \"headless_figure\"."),
+        new("fps_offset", new ListKind(new NumberKind(), 3), false, "Optional [right, up, back] offset in cells relative to the player's world pose when rendering this figure in unified 3D first-person body mode (default [0, 0, -0.18])."),
     ]);
 
     /// <summary>The asset kinds the presentation draws, each an RGBA PNG.</summary>
@@ -804,6 +810,7 @@ public static partial class DefinitionTypes
         new("primary_action", new TextKind(), false, "Optional fallback timed_action ID triggered by FPS primary fire (click/Ctrl) when no party-body timed_action matches the leader's currently equipped weapon's uses tag (or to disambiguate when multiple actions share that tag)."),
         new("hotbar_items", new ListKind(new TextKind()), false, "Optional ordered list of up to 9 item IDs/tags bound to FPS hotkeys 1-9 (`hotbar <n>`)."),
         new("hotbar_slots", new ListKind(new TextKind()), false, "Optional ordered list of up to 9 equipment slot IDs (e.g. `[\"main_gun\", \"sidearm\", \"melee\"]`) bound to FPS hotkeys 1-9 (`hotbar <n>`). Switching selects the active slot without unequipping items in other slots."),
+        new("fps_viewmodel", new EnumKind(["sprite", "rigged_body", "headless_figure"]), false, "First-person weapon/body viewmodel mode: \"sprite\" (2D weapon sprite overlay, default) or \"rigged_body\" / \"headless_figure\" (renders the active pointman's headless 3D rigged_glb/parahuman rig + socket-mounted hand_r weapon GLB and suppresses the 2D sprite overlay)."),
         new("companions", Domains.Tactics.TacticsTypes.CompanionsFieldKind, false, "Optional party-member-backed 3D companion bodies configuration for this continuous area."),
     ]);
 
@@ -1158,6 +1165,7 @@ public static partial class DefinitionTypes
                 new("turn_step_degrees", new NumberKind(), false, "Yaw turn increment in degrees for step-based continuous movement (default 22.5)."),
                 new("mouse_sensitivity", new NumberKind(), false, "Default pointer-lock mouse-look sensitivity in degrees per pixel (default 0.18)."),
                 new("invert_y", new BooleanKind(), false, "Whether vertical mouse-look is inverted by default (default false)."),
+                new("fps_viewmodel", new EnumKind(["sprite", "rigged_body", "headless_figure"]), false, "Default first-person viewmodel mode for continuous areas: \"sprite\" (default) or \"rigged_body\" / \"headless_figure\" (unified 3D headless body + socket-held weapon GLB)."),
             ]), false, "Optional campaign-wide world camera defaults (isometric/overhead/first_person presets, angles, zoom, input mapping, FOV, movement mode, and FPS mouse-look; `tales schema camera`). Overridden by an area's own camera or view."),
             new("journal", new ObjectKind(
             [
@@ -1209,7 +1217,16 @@ public static partial class DefinitionTypes
                 new("layout", new EnumKind(CampaignTitleScreen.Layouts), false, "Title menu framing over the backdrop: \"center\" (default), \"left\", or \"bottom\"."),
                 new("party_mode", new EnumKind(CampaignTitleScreen.PartyModes), false, "How New Game handles character creation: \"standard\" (enter built-in party forge), \"skip\" (enter play directly using starting_party or a module-owned fullscreen setup/intro), or \"choice\" (let the player pick Default Party vs. Custom Party; requires starting_party). Defaults to \"skip\" when starting_party is set, else \"standard\"."),
                 new("labels", new MapKind(new TextKind(), new TextKind()), false, "Optional button label overrides (keys: continue, new_game, load_game, options, credits, back, default_party, custom_party, start_game)."),
-                new("hide", new ListKind(new TextKind()), false, "Optional built-in title menu items to hide: continue, load_game, options, credits, back."),
+                new("hide", new ListKind(new TextKind()), false, "Optional built-in title menu items to hide: continue, new_game, load_game, options, credits, back."),
+                new("quick_starts", new ListKind(new ObjectKind(
+                [
+                    new("id", new TextKind(), true, "Unique quick-start button identifier."),
+                    new("label", new TextKind(), true, "Button label shown on the top-level title menu."),
+                    new("description", new TextKind(), false, "Optional tooltip / subtitle describing this start mode."),
+                    new("primary", new BooleanKind(), false, "If true, highlights this quick-start button as a primary call-to-action."),
+                    new("party_mode", new EnumKind(["default", "custom"]), false, "Optional party choice override when campaign party_mode is \"choice\" (\"default\" or \"custom\")."),
+                    new("options", new MapKind(new TextKind(), new ScalarKind()), false, "Preset values for title_screen.new_game.options applied when launching this mode directly."),
+                ])), false, "Optional direct top-level mode launch buttons shown on the campaign title menu (each dispatches campaign-new-game with preset option overrides)."),
                 new("new_game", new ObjectKind(
                 [
                     new("title", new TextKind(), false, "Heading shown on the New Game setup panel (default \"New Game\")."),

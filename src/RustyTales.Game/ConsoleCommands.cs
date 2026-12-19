@@ -821,14 +821,13 @@ internal static class ConsoleCommands
             return false;
         }
 
-        // Prefer ordinary walking movement over spell/item teleports (such as Blink) so `move <x,y>`
-        // never silently burns MP or an action budget when the fighter can walk instead.
+        // Only use ordinary walking movement for `move <x,y>` — never silently spend MP or item charges
+        // on spell/item teleports (such as Blink) even after the walk budget is spent.
         List<CombatActionChoice> walkActions = allMoveActions
             .Where(action => action.SpellId is null && action.ItemId is null)
             .ToList();
-        List<CombatActionChoice> primary = walkActions.Count > 0 ? walkActions : allMoveActions;
 
-        foreach (CombatActionChoice moveAction in primary)
+        foreach (CombatActionChoice moveAction in walkActions)
         {
             CombatMoveChoice? step = moveAction.FreeMoves!.FirstOrDefault(move => move.Destination.X == x && move.Destination.Y == y);
             if (step is not null)
@@ -838,17 +837,17 @@ internal static class ConsoleCommands
             }
         }
 
-        CombatActionChoice? specialMatch = walkActions.Count > 0
-            ? allMoveActions.FirstOrDefault(action =>
-                (action.SpellId is not null || action.ItemId is not null)
-                && action.FreeMoves!.Any(move => move.Destination.X == x && move.Destination.Y == y))
-            : null;
-        List<CombatMoveChoice> reachable = primary.SelectMany(action => action.FreeMoves!).ToList();
+        CombatActionChoice? specialMatch = allMoveActions.FirstOrDefault(action =>
+            (action.SpellId is not null || action.ItemId is not null)
+            && action.FreeMoves!.Any(move => move.Destination.X == x && move.Destination.Y == y));
+        List<CombatMoveChoice> reachable = walkActions.SelectMany(action => action.FreeMoves!).ToList();
         string sample = string.Join(", ", reachable.Take(12).Select(move => $"{move.Destination.X},{move.Destination.Y}"));
         string teleportHint = specialMatch is not null
             ? $" (reachable via {specialMatch.Name}: use `act {ShortActionId(specialMatch)}` or `combat action` to spend it)"
             : "";
-        notice = $"Cell ({x},{y}) is not reachable by walking{teleportHint}. Reachable: {sample}{(reachable.Count > 12 ? ", …" : "")}.";
+        notice = reachable.Count == 0
+            ? $"Cell ({x},{y}) is not reachable by walking (no walk movement remaining this turn){teleportHint}."
+            : $"Cell ({x},{y}) is not reachable by walking{teleportHint}. Reachable: {sample}{(reachable.Count > 12 ? ", …" : "")}.";
         return false;
     }
 

@@ -132,6 +132,32 @@ public static class TacticsHooks
             ("now_ms", ScriptArg.Of(raised.NowMs)),
         ]);
 
+    /// <summary>Raised when a ranged/melee timed action, flying projectile, or blast strikes world geometry (wall/floor).</summary>
+    public static EventPoint<WorldHitRaised> WorldHit { get; } = new(
+        "tactics.world_hit",
+        "A ranged/melee timed action, flying projectile, or blast struck world geometry (wall or floor), with exact 3D impact coordinates.",
+        [
+            new("area", ExprType.Text, "The tactical area.", "area"),
+            new("body", ExprType.Text, "The acting/source body's ID, or empty string if none."),
+            new("actor", ExprType.Text, "The acting member or actor ID, or empty string if none."),
+            new("action", ExprType.Text, "The timed action or blast event ID (module:id)."),
+            ScriptField.RecordOf("pos", Point3D, "Exact 3D world impact position { x, y, z }."),
+            ScriptField.RecordOf("at", FormationHooks.Point, "Grid cell [x, y] containing the impact point."),
+            new("reason", ExprType.Text, "Impact kind (\"wall\" or \"blast\")."),
+            new("now_ms", ExprType.Number, "Game clock time in milliseconds."),
+        ],
+        raised =>
+        [
+            ("area", ScriptArg.Of(raised.Area)),
+            ("body", ScriptArg.Of(raised.Body)),
+            ("actor", ScriptArg.Of(raised.Actor)),
+            ("action", ScriptArg.Of(raised.Action)),
+            ("pos", Point3DArg(raised.X, raised.Y, raised.Z)),
+            ("at", FormationHooks.Arg(new BoardPoint(raised.CellX, raised.CellY))),
+            ("reason", ScriptArg.Of(raised.Reason)),
+            ("now_ms", ScriptArg.Of(raised.NowMs)),
+        ]);
+
     /// <summary>Raised when an actor's timed action completes its recovery or is interrupted.</summary>
     public static EventPoint<ActionCompletedRaised> ActionCompleted { get; } = new(
         "tactics.action_completed",
@@ -483,3 +509,17 @@ public sealed record BodyMovedRaised(string Area, string Body, bool Party, Board
 
 /// <summary>Actor <paramref name="Actor"/>'s timed action finished or was interrupted at <paramref name="NowMs"/>.</summary>
 public sealed record ActionCompletedRaised(string Area, string Body, string Actor, string Action, string Outcome, string? Cause, long NowMs);
+
+/// <summary>A ranged/melee timed action, projectile, or blast struck world geometry at (<paramref name="X"/>, <paramref name="Y"/>, <paramref name="Z"/>).</summary>
+public sealed record WorldHitRaised(
+    string Area,
+    string Body,
+    string Actor,
+    string Action,
+    double X,
+    double Y,
+    double Z,
+    int CellX,
+    int CellY,
+    string Reason,
+    long NowMs);

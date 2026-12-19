@@ -530,15 +530,34 @@ public sealed class LocalInferenceSidecarTests
         string tempDir = Path.Combine(Path.GetTempPath(), $"tales-cli-helpers-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
 
-        // Start a real loopback HTTP server on an ephemeral port for `tales play --helpers remote`.
-        TcpListener portProbe = new(IPAddress.Loopback, 0);
-        portProbe.Start();
-        int port = ((IPEndPoint)portProbe.LocalEndpoint).Port;
-        portProbe.Stop();
+        // Start a real loopback HTTP server on an ephemeral port for `tales play --helpers remote`,
+        // retrying on transient port-collision races between probe and bind.
+        HttpListener? boundListener = null;
+        int port = 0;
+        for (int attempt = 0; attempt < 16; attempt++)
+        {
+            TcpListener portProbe = new(IPAddress.Loopback, 0);
+            portProbe.Start();
+            int candidate = ((IPEndPoint)portProbe.LocalEndpoint).Port;
+            portProbe.Stop();
 
-        using HttpListener listener = new();
-        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-        listener.Start();
+            HttpListener probeListener = new();
+            probeListener.Prefixes.Add($"http://127.0.0.1:{candidate}/");
+            try
+            {
+                probeListener.Start();
+                boundListener = probeListener;
+                port = candidate;
+                break;
+            }
+            catch (HttpListenerException)
+            {
+                probeListener.Close();
+            }
+        }
+
+        Assert.NotNull(boundListener);
+        using HttpListener listener = boundListener!;
         using CancellationTokenSource cts = new();
         Task serverTask = Task.Run(async () =>
         {

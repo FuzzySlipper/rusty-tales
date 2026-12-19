@@ -3367,12 +3367,12 @@ public sealed partial class RuleSetBuilder
             }
         }
 
+        HashSet<string> declaredOptionIds = new(StringComparer.Ordinal);
         if (ts.TryGetProperty("new_game", out JsonElement ngEl)
             && ngEl.ValueKind == JsonValueKind.Object
             && ngEl.TryGetProperty("options", out JsonElement optEl)
             && optEl.ValueKind == JsonValueKind.Array)
         {
-            HashSet<string> seen = new(StringComparer.Ordinal);
             int idx = 0;
             foreach (JsonElement entry in optEl.EnumerateArray())
             {
@@ -3380,7 +3380,7 @@ public sealed partial class RuleSetBuilder
                 NewGameOption? parsed = CampaignTitleScreen.ParseOption(
                     entry,
                     optPath,
-                    seen,
+                    declaredOptionIds,
                     (p, msg) => Error(campaign, "campaign.title_screen", p, msg));
                 if (parsed?.Variable is string varId)
                 {
@@ -3393,6 +3393,31 @@ public sealed partial class RuleSetBuilder
                     else if (!CampaignTitleScreen.IsCampaignScope(varDef))
                     {
                         Error(campaign, "campaign.title_screen", $"{optPath}.variable", $"Variable '{varId}' must have scope \"campaign\" to be initialized by new_game options.");
+                    }
+                }
+            }
+        }
+
+        if (ts.TryGetProperty("quick_starts", out JsonElement qsEl) && qsEl.ValueKind == JsonValueKind.Array)
+        {
+            HashSet<string> seenQs = new(StringComparer.Ordinal);
+            int idx = 0;
+            foreach (JsonElement entry in qsEl.EnumerateArray())
+            {
+                string qsPath = $"$.title_screen.quick_starts[{idx++}]";
+                TitleQuickStart? parsed = CampaignTitleScreen.ParseQuickStart(
+                    entry,
+                    qsPath,
+                    seenQs,
+                    (p, msg) => Error(campaign, "campaign.title_screen", p, msg));
+                if (parsed is not null)
+                {
+                    foreach (string optKey in parsed.Options.Keys)
+                    {
+                        if (!declaredOptionIds.Contains(optKey))
+                        {
+                            Error(campaign, "campaign.title_screen", $"{qsPath}.options.{optKey}", $"Unknown new_game option '{optKey}'. Declare it under title_screen.new_game.options first.");
+                        }
                     }
                 }
             }

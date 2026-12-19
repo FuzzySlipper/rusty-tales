@@ -20,6 +20,8 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
     private long _syncedPlaceRevision;
     private string? _syncedMapStaticKey;
     private HashSet<string> _syncedOpenedDoors = new(StringComparer.Ordinal);
+    private (int X, int Y)? _terrainPatchCenter;
+    private int _terrainPatchHalfExtent;
     private bool _navBuilt;
     private bool _navAvailable;
 
@@ -65,6 +67,8 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         _syncedPlaceRevision = 0;
         _syncedMapStaticKey = MapStaticEdgeKey(area);
         _syncedOpenedDoors = AreaOpenedDoors(area);
+        _terrainPatchCenter = null;
+        _terrainPatchHalfExtent = 0;
         FullCollisionRebuildCount = 0;
         DoorResidencyUpdateCount = 0;
         _navBuilt = false;
@@ -76,7 +80,14 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
 
         ContinuousAreaConfig config = ConfigOf(area);
         ISpatialSession session = backend.OpenSession(config.ToSessionOptions());
-        SpatialCollisionMesh mesh = config.BuildCollisionMesh(area, runner.Rules, runner);
+        (int X, int Y)? patchCenter = ResolveTerrainPatchCenter(area);
+        if (patchCenter is not null)
+        {
+            _terrainPatchCenter = patchCenter;
+            _terrainPatchHalfExtent = ContinuousAreaConfig.DefaultTerrainPatchHalfExtent;
+        }
+
+        SpatialCollisionMesh mesh = config.BuildCollisionMesh(area, runner.Rules, runner, _terrainPatchCenter, _terrainPatchHalfExtent);
         session.ReplaceCollision(mesh);
         FullCollisionRebuildCount++;
         if (PlaceMeshDomain.Find(runner.State.Domains)?.FindArea(area.QualifiedId) is PlaceMeshAreaState areaState)
@@ -95,6 +106,18 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
     public ISpatialSession SyncPlaceCollision(Definition area, out IReadOnlyList<SpatialMovingMesh> movingMeshes)
     {
         ISpatialSession session = SessionFor(area);
+        if (_terrainPatchCenter is (int pcx, int pcy)
+            && ResolveTerrainPatchCenter(area) is (int curX, int curY)
+            && Math.Max(Math.Abs(curX - pcx), Math.Abs(curY - pcy)) >= Math.Max(24, _terrainPatchHalfExtent / 2))
+        {
+            _terrainPatchCenter = (curX, curY);
+            ContinuousAreaConfig config = ConfigOf(area);
+            SpatialCollisionMesh mesh = config.BuildCollisionMesh(area, runner.Rules, runner, _terrainPatchCenter, _terrainPatchHalfExtent);
+            session.ReplaceCollision(mesh);
+            FullCollisionRebuildCount++;
+            _navBuilt = false;
+        }
+
         if (area.Json.TryGetProperty("map", out _)
             && !area.Json.TryGetProperty("terrain", out _)
             && (area.Json.TryGetProperty("voxels", out _) || ConfigOf(area).Geometry is null))
@@ -318,6 +341,14 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         }
 
         ContinuousAreaConfig config = ConfigOf(area);
+        bool hasTerrain = area.Json.TryGetProperty("terrain", out _);
+        if (hasTerrain && (_terrainPatchCenter is (int pcx, int pcy)
+            && (Math.Abs(point.X - pcx) > _terrainPatchHalfExtent - 2 || Math.Abs(point.Y - pcy) > _terrainPatchHalfExtent - 2)
+            || runner.SpatialBackend is null))
+        {
+            return AreaTerrain.Of(runner.Rules, runner, area).GroundAt(point.X, point.Y);
+        }
+
         if (runner.SpatialBackend is not null)
         {
             ISpatialSession session = SyncPlaceCollision(area, out _);
@@ -332,7 +363,39 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
             }
         }
 
+        if (hasTerrain)
+        {
+            return AreaTerrain.Of(runner.Rules, runner, area).GroundAt(point.X, point.Y);
+        }
+
         return config.Geometry?.FloorZ ?? 0.0;
+    }
+
+    private (int X, int Y)? ResolveTerrainPatchCenter(Definition area)
+    {
+        if (!area.Json.TryGetProperty("terrain", out _))
+        {
+            return null;
+        }
+
+        AreaTerrain terrain = AreaTerrain.Of(runner.Rules, runner, area);
+        if ((long)terrain.Width * terrain.Height <= ContinuousAreaConfig.MaxFullTerrainCollisionCells)
+        {
+            return null;
+        }
+
+        ContinuousPoseState? pose = ContinuousWorldDomain.Find(runner.State.Domains);
+        if (pose is { Active: true } && pose.Area == area)
+        {
+            return ((int)Math.Round(pose.Pose.Point.X), (int)Math.Round(pose.Pose.Point.Y));
+        }
+
+        if (runner.State.Area == area)
+        {
+            return (runner.State.X, runner.State.Y);
+        }
+
+        return (terrain.Width / 2, terrain.Height / 2);
     }
 
     /// <summary>Converts a Tales <see cref="WorldPoint"/> (X east, Y south, Z up) into Engine coordinates (X east, Y up, Z south).</summary>

@@ -27,6 +27,15 @@ public sealed record NewGameOption(
     string? ScriptState,
     string? Command);
 
+/// <summary>One direct top-level mode launch button in <c>campaign.title_screen.quick_starts</c>.</summary>
+public sealed record TitleQuickStart(
+    string Id,
+    string Label,
+    string? Description,
+    bool Primary,
+    string? PartyMode,
+    IReadOnlyDictionary<string, Value> Options);
+
 /// <summary>Declarative New Game setup configuration on <c>campaign.title_screen.new_game</c>.</summary>
 public sealed record NewGameSetupConfig(
     string Title,
@@ -47,14 +56,15 @@ public sealed record CampaignTitleScreenConfig(
     Definition? MusicAsset,
     IReadOnlyDictionary<string, string> Labels,
     IReadOnlySet<string> Hide,
-    NewGameSetupConfig NewGame);
+    NewGameSetupConfig NewGame,
+    IReadOnlyList<TitleQuickStart> QuickStarts);
 
 /// <summary>Reads, validates, and applies <c>campaign.title_screen</c> and its New Game options.</summary>
 public static class CampaignTitleScreen
 {
     public static IReadOnlySet<string> HideableItems { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
-        "continue", "load_game", "options", "credits", "back",
+        "continue", "new_game", "load_game", "options", "credits", "back",
     };
 
     public static IReadOnlyList<string> Layouts { get; } = ["center", "left", "bottom"];
@@ -134,6 +144,20 @@ public static class CampaignTitleScreen
             }
         }
 
+        List<TitleQuickStart> quickStarts = [];
+        if (ts.TryGetProperty("quick_starts", out JsonElement qsEl) && qsEl.ValueKind == JsonValueKind.Array)
+        {
+            HashSet<string> seenQs = new(StringComparer.Ordinal);
+            int idx = 0;
+            foreach (JsonElement entry in qsEl.EnumerateArray())
+            {
+                if (ParseQuickStart(entry, $"$.title_screen.quick_starts[{idx++}]", seenQs, null) is TitleQuickStart parsed)
+                {
+                    quickStarts.Add(parsed);
+                }
+            }
+        }
+
         return new CampaignTitleScreenConfig(
             title,
             subtitle,
@@ -147,7 +171,74 @@ public static class CampaignTitleScreen
             music,
             labels,
             hide,
-            new NewGameSetupConfig(newGameTitle, allowSeed, options));
+            new NewGameSetupConfig(newGameTitle, allowSeed, options),
+            quickStarts);
+    }
+
+    internal static TitleQuickStart? ParseQuickStart(
+        JsonElement item,
+        string path,
+        HashSet<string> seen,
+        Action<string, string>? reportError)
+    {
+        if (item.ValueKind != JsonValueKind.Object)
+        {
+            reportError?.Invoke(path, "Each quick_starts entry must be an object.");
+            return null;
+        }
+
+        string id = item.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String
+            ? idEl.GetString()!.Trim()
+            : "";
+        if (id.Length == 0)
+        {
+            reportError?.Invoke($"{path}.id", "quick_starts id must not be blank.");
+            return null;
+        }
+
+        if (!seen.Add(id))
+        {
+            reportError?.Invoke($"{path}.id", $"Duplicate quick_starts id '{id}'.");
+            return null;
+        }
+
+        string label = item.TryGetProperty("label", out JsonElement labelEl) && labelEl.ValueKind == JsonValueKind.String
+            ? labelEl.GetString()!.Trim()
+            : "";
+        if (label.Length == 0)
+        {
+            reportError?.Invoke($"{path}.label", "quick_starts label must not be blank.");
+            return null;
+        }
+
+        string? description = OptionalText(item, "description");
+        bool primary = item.TryGetProperty("primary", out JsonElement primEl) && primEl.ValueKind == JsonValueKind.True;
+        string? partyMode = OptionalText(item, "party_mode");
+        Dictionary<string, Value> opts = new(StringComparer.Ordinal);
+        if (item.TryGetProperty("options", out JsonElement optsEl) && optsEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty prop in optsEl.EnumerateObject())
+            {
+                if (prop.Value.ValueKind == JsonValueKind.True)
+                {
+                    opts[prop.Name] = Value.Of(true);
+                }
+                else if (prop.Value.ValueKind == JsonValueKind.False)
+                {
+                    opts[prop.Name] = Value.Of(false);
+                }
+                else if (prop.Value.ValueKind == JsonValueKind.Number && prop.Value.TryGetDecimal(out decimal dec))
+                {
+                    opts[prop.Name] = Value.Of(dec);
+                }
+                else if (prop.Value.ValueKind == JsonValueKind.String)
+                {
+                    opts[prop.Name] = Value.Of(prop.Value.GetString()!);
+                }
+            }
+        }
+
+        return new TitleQuickStart(id, label, description, primary, partyMode, opts);
     }
 
     internal static NewGameOption? ParseOption(

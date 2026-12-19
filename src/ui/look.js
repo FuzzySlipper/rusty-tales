@@ -123,12 +123,12 @@ export const BASE_LOOK = `
 .gb-frame[data-screen="play"][data-layout-preset="fps_bar"] .gb-fps-bar {
   grid-area: fpsbar;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: .75em;
-  min-height: 76px;
-  max-height: 92px;
-  padding: .32em .8em;
+  gap: .55em;
+  min-height: 74px;
+  max-height: 84px;
+  padding: .28em .65em;
   border-radius: 0;
   border-left: 0;
   border-right: 0;
@@ -148,12 +148,21 @@ export const BASE_LOOK = `
   width: min(92%, 68em);
   height: calc(100% - 1.4em);
 }
-.gb-fpsbar-zone { display: flex; align-items: center; gap: .75em; min-width: 0; }
-.gb-fpsbar-left { justify-content: flex-start; }
-.gb-fpsbar-center { justify-content: center; gap: .6em; }
-.gb-fpsbar-right { justify-content: flex-end; gap: .65em; }
-.gb-fpsbar-right-stats { display: flex; align-items: center; gap: .65em; }
-.gb-fpsbar-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .25em; }
+.gb-fpsbar-zone { display: flex; align-items: center; gap: .55em; min-width: 0; }
+.gb-fpsbar-left { justify-content: flex-start; flex: none; }
+.gb-fpsbar-center { justify-content: center; gap: .5em; }
+.gb-fpsbar-right { justify-content: flex-end; gap: .5em; flex: none; }
+.gb-fpsbar-right-stats { display: flex; align-items: center; gap: .45em; flex-wrap: nowrap; }
+.gb-fpsbar-actions { display: flex; flex-wrap: nowrap; flex: none; align-items: center; justify-content: flex-end; gap: .25em; }
+.gb-fpsbar-icon-btn {
+  width: 32px; height: 32px; padding: 0; flex: none;
+  display: inline-grid; place-items: center;
+  font-size: 1.05em; line-height: 1;
+}
+.gb-fpsbar-icon-btn[hidden] { display: none; }
+.gb-fps-bar[data-squad="true"] .gb-fpsbar-metric { min-width: 3.6em; padding: .16em .42em; }
+.gb-fps-bar[data-squad="true"] .gb-fpsbar-value { font-size: 1.28em; }
+.gb-fps-bar[data-squad="true"] .gb-fpsbar-right-stats { gap: .32em; }
 .gb-fpsbar-metric {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   padding: .18em .55em; min-width: 4.4em;

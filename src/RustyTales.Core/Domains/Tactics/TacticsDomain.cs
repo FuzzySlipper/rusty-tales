@@ -406,6 +406,7 @@ public sealed class TacticsDomain : ITalesDomain
         domain.HookPoint(TacticsHooks.FollowUp);
         domain.EventPoint(TacticsHooks.BodyMoved);
         domain.EventPoint(TacticsHooks.ActionCompleted);
+        domain.EventPoint(TacticsHooks.WorldHit);
         domain.EventPoint(TacticsHooks.MemberDamaged);
         domain.ScriptOperation(new ScriptOperation(StepBodyOp, ApplyStepBody));
         domain.ScriptOperation(new ScriptOperation(InterruptActionOp, ApplyInterruptAction));

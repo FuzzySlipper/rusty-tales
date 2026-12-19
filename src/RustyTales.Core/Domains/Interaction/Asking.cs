@@ -276,6 +276,71 @@ public sealed class Asking(CampaignRunner runner)
         return topics;
     }
 
+    /// <summary>Returns true when <paramref name="rawText"/> directly matches an eligible topic on the active <c>ask</c> node (allowing bare <c>yes</c>/<c>no</c> or topic answers during dialogue).</summary>
+    internal bool MatchesActiveTopic(string rawText)
+    {
+        if (State.PendingAsk is not Definition ask)
+        {
+            return false;
+        }
+
+        string query = NormalizeKeyword(rawText);
+        if (query.Length == 0)
+        {
+            return false;
+        }
+
+        string? speakerId = ResolveSpeakerId(ask);
+        SpeakerMemory? speakerMem = speakerId is not null ? Ask.Speakers.GetValueOrDefault(speakerId) : null;
+        return MatchTopic(AllTopicsOf(ask), speakerMem, query) is not null;
+    }
+
+    private string? TryStripActiveSpeakerPrefix(Definition ask, string rawText)
+    {
+        string trimmed = rawText.Trim();
+        if (trimmed.Length == 0)
+        {
+            return null;
+        }
+
+        List<string> candidates = [];
+        if (ask.Json.TryGetProperty("speaker", out JsonElement spkEl) && spkEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(spkEl.GetString()))
+        {
+            candidates.Add(spkEl.GetString()!.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(Ask.ActiveSpeakerName))
+        {
+            candidates.Add(Ask.ActiveSpeakerName!.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(Ask.ActiveSpeakerId))
+        {
+            candidates.Add(Ask.ActiveSpeakerId!.Trim());
+        }
+
+        foreach (string speaker in candidates.OrderByDescending(s => s.Length))
+        {
+            if (trimmed.Length > speaker.Length
+                && trimmed.StartsWith(speaker, StringComparison.OrdinalIgnoreCase)
+                && char.IsWhiteSpace(trimmed[speaker.Length]))
+            {
+                string rest = trimmed[speaker.Length..].TrimStart();
+                if (rest.StartsWith("about ", StringComparison.OrdinalIgnoreCase))
+                {
+                    rest = rest[6..].TrimStart();
+                }
+
+                if (rest.Length > 0)
+                {
+                    return rest;
+                }
+            }
+        }
+
+        return null;
+    }
+
     internal void OpenAsk(Definition ask, List<PlayFact> facts)
     {
         State.PendingAsk = ask;
@@ -320,6 +385,25 @@ public sealed class Asking(CampaignRunner runner)
         SpeakerMemory? speakerMem = speakerId is not null ? Ask.GetOrCreateSpeaker(speakerId) : null;
         List<ResolvedTopic> allTopics = AllTopicsOf(ask);
         ResolvedTopic? matchedTopic = MatchTopic(allTopics, speakerMem, query);
+        if (matchedTopic is null && TryStripActiveSpeakerPrefix(ask, rawKeyword) is string strippedQuery)
+        {
+            string strippedNorm = NormalizeKeyword(strippedQuery);
+            if (strippedNorm.Length > 0)
+            {
+                if (string.Equals(strippedNorm, "bye", StringComparison.OrdinalIgnoreCase))
+                {
+                    LeaveAsk(dice, facts);
+                    return;
+                }
+
+                ResolvedTopic? strippedMatch = MatchTopic(allTopics, speakerMem, strippedNorm);
+                if (strippedMatch is not null)
+                {
+                    query = strippedNorm;
+                    matchedTopic = strippedMatch;
+                }
+            }
+        }
 
         Definition areaBefore = State.Area;
         int factStart = facts.Count;

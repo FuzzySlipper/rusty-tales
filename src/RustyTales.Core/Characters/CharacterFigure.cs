@@ -51,8 +51,12 @@ public static class CharacterFigure
         return character.Class is Definition characterClass && rules.Figures.TryGetValue(characterClass, out Definition? sprite) ? sprite : null;
     }
 
-    /// <summary>The figure <paramref name="character"/> is drawn as, or null when nothing draws it.</summary>
-    public static FigureDress? Dress(RuleSet rules, Character character)
+    /// <summary>
+    /// The figure <paramref name="character"/> is drawn as, or null when nothing draws it.
+    /// When <paramref name="preferredItem"/> is set (for example, the active slot from <c>area.continuous.hotbar_slots</c>),
+    /// it claims sockets (such as <c>hand_r</c>) and wardrobe params before other equipped items.
+    /// </summary>
+    public static FigureDress? Dress(RuleSet rules, Character character, Definition? preferredItem = null)
     {
         if (SheetOf(rules, character) is not Definition sheet)
         {
@@ -68,7 +72,13 @@ public static class CharacterFigure
         HashSet<string> byItem = [];
         HashSet<string> claimedSockets = new(StringComparer.Ordinal);
         List<EquippedAttachment> attachments = [];
-        foreach (Definition item in character.Equipment)
+
+        IEnumerable<Definition> orderedEquipment = preferredItem is not null
+            && character.Equipment.Contains(preferredItem)
+            ? character.Equipment.Where(i => i == preferredItem).Concat(character.Equipment.Where(i => i != preferredItem))
+            : character.Equipment;
+
+        foreach (Definition item in orderedEquipment)
         {
             if (rules.Wears.TryGetValue(item, out IReadOnlyDictionary<string, string>? wears))
             {

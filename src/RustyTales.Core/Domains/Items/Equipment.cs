@@ -47,20 +47,12 @@ public sealed class Equipment(CampaignRunner runner)
         }
 
         Pack pack = runner.Packs.PackOf(State, character);
-        int cell;
         CellPlace source;
         ItemCopy copy;
-        if (Rules.Find(DefinitionTypes.Item, itemOrPlace, out _) is Definition item)
+        if (Rules.Find(DefinitionTypes.Item, itemOrPlace, out _) is Definition item && pack.IndexOf(item) is int foundCell && foundCell >= 0)
         {
-            cell = pack.IndexOf(item);
-            if (cell < 0)
-            {
-                facts.Add(new RefusedFact($"{item.Name} is not in {PackLabel(character)}. {CarriedGuidance(character)}"));
-                return;
-            }
-
-            copy = pack.CopyAt(cell)!;
-            source = new CellPlace(pack, cell, PackLabel(character));
+            copy = pack.CopyAt(foundCell)!;
+            source = new CellPlace(pack, foundCell, PackLabel(character));
         }
         else if (TryResolvePackSource(character, itemOrPlace, "equip", facts, out CellPlace? resolvedSource, out ItemCopy? resolvedCopy))
         {
@@ -76,7 +68,14 @@ public sealed class Equipment(CampaignRunner runner)
         {
             if (facts.Count == 0)
             {
-                facts.Add(new RefusedFact($"There is no item '{itemOrPlace}' in {PackLabel(character)}. {CarriedGuidance(character)}"));
+                if (Rules.Find(DefinitionTypes.Item, itemOrPlace, out _) is Definition missingItem)
+                {
+                    facts.Add(new RefusedFact($"{missingItem.Name} is not in {PackLabel(character)}. {CarriedGuidance(character)}"));
+                }
+                else
+                {
+                    facts.Add(new RefusedFact($"There is no item '{itemOrPlace}' in {PackLabel(character)}. {CarriedGuidance(character)}"));
+                }
             }
 
             return;

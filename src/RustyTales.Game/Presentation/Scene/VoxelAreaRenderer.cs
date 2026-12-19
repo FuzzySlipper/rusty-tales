@@ -26,6 +26,9 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     private readonly IdBlock _doorIds;
     private readonly Dictionary<VoxelBlock, uint> _slots = [];
     private Dictionary<(int X, int Y, int Z), VoxelBlock> _built = [];
+    private Dictionary<(int X, int Y, int Z), VoxelBlock> _baseBuilt = [];
+    private Dictionary<(int X, int Y, int Z), string?> _appliedVoxelEdits = [];
+    private ulong _voxelEditRevision;
     private readonly Dictionary<string, LiveDoor> _doors = new(StringComparer.Ordinal);
     private readonly List<PendingDoorTween> _pendingTweens = [];
     private string? _areaKey;
@@ -80,6 +83,12 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     /// <summary>Number of static voxel rebuilds performed for the current area (diagnostics &amp; tests).</summary>
     public int StaticVoxelBuildCount { get; private set; }
 
+    /// <summary>Number of incremental sub-voxel edit batches applied without a full static rebuild (#11964).</summary>
+    public int IncrementalVoxelEditCount { get; private set; }
+
+    /// <summary>True when a solid voxel currently occupies Engine voxel coordinate (<paramref name="x"/>, <paramref name="y"/>, <paramref name="z"/>).</summary>
+    internal bool HasVoxelAt(int x, int y, int z) => _built.ContainsKey((x, y, z));
+
     /// <summary>Active rendered door slab count in the current area (diagnostics &amp; tests).</summary>
     public int ActiveDoorCount => _doors.Count;
 
@@ -103,6 +112,10 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         {
             _key = key;
             Build(ctx);
+        }
+        else if (ctx.Runner.State.Features.VoxelEditRevision != _voxelEditRevision)
+        {
+            ApplyIncrementalVoxelEdits(ctx);
         }
 
         ShowDoors(ctx, facts);
@@ -148,10 +161,14 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         _surfaceSet = null;
         _voxels = null;
         _built = [];
+        _baseBuilt = [];
+        _appliedVoxelEdits = [];
+        _voxelEditRevision = 0;
         _slots.Clear();
         _areaKey = null;
         _key = null;
         StaticVoxelBuildCount = 0;
+        IncrementalVoxelEditCount = 0;
     }
 
     public void ReleaseRetired()
@@ -219,8 +236,30 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         AreaMap authoredMap = ctx.Runner.Grid.Map(ctx.Area);
         Dictionary<AreaEdge, string> jambSurfaces = FilterValidJambSurfaces(
             VoxelArchitecture.DoorJambSurfacesOf(playerMap, authoredMap, ctx.Area, ctx.Runner.State));
-        Dictionary<(int X, int Y, int Z), VoxelBlock> built = VoxelArchitecture.Build(
+        Dictionary<(int X, int Y, int Z), VoxelBlock> baseBuilt = VoxelArchitecture.Build(
             _voxels!, playerMap, authoredMap, _sky, jambSurfaces);
+        _baseBuilt = baseBuilt;
+
+        Dictionary<(int X, int Y, int Z), VoxelBlock> built = new(baseBuilt);
+        _appliedVoxelEdits = [];
+        if (ctx.Runner.State.Features.VoxelEdits.TryGetValue(ctx.Area.QualifiedId, out Dictionary<(int X, int Y, int Z), string?>? savedEdits))
+        {
+            foreach (((int x, int y, int z) coord, string? surface) in savedEdits)
+            {
+                _appliedVoxelEdits[coord] = surface;
+                if (surface is null)
+                {
+                    built.Remove(coord);
+                }
+                else if (built.ContainsKey(coord))
+                {
+                    built[coord] = new VoxelBlock(surface);
+                }
+            }
+        }
+
+        _voxelEditRevision = ctx.Runner.State.Features.VoxelEditRevision;
+
         List<VoxelEdit> edits = [];
         foreach (((int x, int y, int z), VoxelBlock block) in built)
         {
@@ -244,8 +283,101 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session!, edits.ToArray()));
         }
 
+        SyncSceneMaterials();
+    }
+
+    /// <summary>Applies only newly carved or scorched sub-voxels incrementally onto the existing spatial session (#11964).</summary>
+    private void ApplyIncrementalVoxelEdits(GameAreaContext ctx)
+    {
+        if (_materials is null || _session is null)
+        {
+            return;
+        }
+
+        _voxelEditRevision = ctx.Runner.State.Features.VoxelEditRevision;
+        Dictionary<(int X, int Y, int Z), string?>? targetEdits =
+            ctx.Runner.State.Features.VoxelEdits.GetValueOrDefault(ctx.Area.QualifiedId);
+
+        int slotsBefore = _slots.Count;
+        List<VoxelEdit> delta = [];
+
+        // 1. Reverted edits (e.g. set_voxels reset: true) restore the base voxel architecture at those coordinates.
+        foreach ((int x, int y, int z) coord in _appliedVoxelEdits.Keys.ToList())
+        {
+            if (targetEdits is not null && targetEdits.ContainsKey(coord))
+            {
+                continue;
+            }
+
+            _appliedVoxelEdits.Remove(coord);
+            if (_baseBuilt.TryGetValue(coord, out VoxelBlock baseBlock))
+            {
+                if (!_built.TryGetValue(coord, out VoxelBlock cur) || cur != baseBlock)
+                {
+                    _built[coord] = baseBlock;
+                    delta.Add(new VoxelEdit(VoxelEditKind.Set, new VoxelAddress(coord.x, coord.y, coord.z), Slot(baseBlock)));
+                }
+            }
+            else if (_built.Remove(coord))
+            {
+                delta.Add(new VoxelEdit(VoxelEditKind.Clear, new VoxelAddress(coord.x, coord.y, coord.z), 0));
+            }
+        }
+
+        // 2. Added or changed edits apply directly to _built and the Engine session.
+        if (targetEdits is not null)
+        {
+            foreach (((int x, int y, int z) coord, string? surface) in targetEdits)
+            {
+                if (_appliedVoxelEdits.TryGetValue(coord, out string? prevSurface) && string.Equals(prevSurface, surface, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                _appliedVoxelEdits[coord] = surface;
+                if (surface is null)
+                {
+                    if (_built.Remove(coord))
+                    {
+                        delta.Add(new VoxelEdit(VoxelEditKind.Clear, new VoxelAddress(coord.x, coord.y, coord.z), 0));
+                    }
+                }
+                else
+                {
+                    // Paint existing solid voxels (carve_voxels scorch rim) or place explicit surface voxels (set_voxels).
+                    VoxelBlock block = new(surface);
+                    if (_baseBuilt.ContainsKey(coord) || _built.ContainsKey(coord))
+                    {
+                        if (!_built.TryGetValue(coord, out VoxelBlock cur) || cur != block)
+                        {
+                            _built[coord] = block;
+                            delta.Add(new VoxelEdit(VoxelEditKind.Set, new VoxelAddress(coord.x, coord.y, coord.z), Slot(block)));
+                        }
+                    }
+                }
+            }
+        }
+
+        if (delta.Count > 0)
+        {
+            _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session, delta.ToArray()));
+            IncrementalVoxelEditCount++;
+            if (_slots.Count != slotsBefore)
+            {
+                SyncSceneMaterials();
+            }
+        }
+    }
+
+    private void SyncSceneMaterials()
+    {
+        if (_materials is null || _session is null)
+        {
+            return;
+        }
+
         // Bind only the slots some voxel still uses.
-        HashSet<VoxelBlock> used = built.Values.ToHashSet();
+        HashSet<VoxelBlock> used = _built.Values.ToHashSet();
         VoxelSceneMaterialBinding[] materials = used
             .Select(block => new VoxelSceneMaterialBinding(_slots[block], _materials[block.Sides]))
             .ToArray();
@@ -254,7 +386,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             .ToArray();
         if (_scene is null)
         {
-            _scene = _engine.VoxelScenePresentation.ProjectSceneDirectional(new ProjectVoxelSceneDirectionalRequest(_session!, materials, faces));
+            _scene = _engine.VoxelScenePresentation.ProjectSceneDirectional(new ProjectVoxelSceneDirectionalRequest(_session, materials, faces));
         }
         else
         {

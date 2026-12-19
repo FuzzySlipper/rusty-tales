@@ -22,6 +22,7 @@ export function createCampaignTitle(send, settingsNode) {
   node.append(backdropWrap, scrim, notesList, stage, modalBackdrop);
 
   let activeModal = null; // null | 'new-game' | 'load' | 'options' | 'credits'
+  let lastTriggerAction = null;
   let lastView = null;
   let lastSignature = '';
   let lastBackdropUrl = '';
@@ -51,41 +52,67 @@ export function createCampaignTitle(send, settingsNode) {
     return Boolean((ng.options?.length ?? 0) > 0 || ng.allowSeed || ts.partyMode === 'choice');
   };
 
-  const buildNewGamePayload = (ts) => {
+  const buildNewGamePayload = (ts, optionOverrides = null, partyModeOverride = null) => {
     const options = {};
     for (const opt of ts?.newGame?.options ?? []) {
       options[opt.id] = optionDrafts.has(opt.id) ? optionDrafts.get(opt.id) : opt.default;
+    }
+    if (optionOverrides && typeof optionOverrides === 'object') {
+      for (const [k, v] of Object.entries(optionOverrides)) {
+        options[k] = v;
+      }
     }
     const payload = {
       action: 'campaign-new-game',
       ...(Object.keys(options).length > 0 ? { options } : {}),
     };
     if (ts?.partyMode === 'choice') {
-      payload.partyMode = partyChoiceDraft;
+      payload.partyMode = partyModeOverride || partyChoiceDraft;
     }
-    if (ts?.newGame?.allowSeed && seedDraft.trim().length > 0) {
+    if (!optionOverrides && ts?.newGame?.allowSeed && seedDraft.trim().length > 0) {
       payload.seed = seedDraft.trim();
     }
     return payload;
   };
 
-  const openModal = (kind) => {
+  const modalFocusables = () => [...modalCard.querySelectorAll(
+    'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+  )].filter((el) => !el.closest('[hidden]'));
+
+  const focusMenuButton = (actionKey = null) => {
+    const buttons = [...stage.querySelectorAll('.gb-ct-btn')];
+    if (buttons.length === 0) {
+      return;
+    }
+    const preferred = (actionKey ? buttons.find((b) => b.dataset.titleAction === actionKey) : null)
+      ?? buttons.find((b) => b.classList.contains('gb-btn-primary'))
+      ?? buttons[0];
+    preferred?.focus();
+  };
+
+  const openModal = (kind, triggerAction = null) => {
+    lastTriggerAction = triggerAction ?? document.activeElement?.dataset?.titleAction ?? null;
     activeModal = kind;
     lastSignature = '';
     if (lastView) {
       render(lastView);
     }
+    const focusables = modalFocusables();
+    const firstNonClose = focusables.find((el) => !el.classList.contains('gb-close')) ?? focusables[0];
+    firstNonClose?.focus();
   };
 
   const closeModal = () => {
     if (activeModal === null) {
       return;
     }
+    const restoreAction = lastTriggerAction;
     activeModal = null;
     lastSignature = '';
     if (lastView) {
       render(lastView);
     }
+    focusMenuButton(restoreAction);
   };
 
   modalBackdrop.addEventListener('click', (ev) => {
@@ -316,6 +343,7 @@ export function createCampaignTitle(send, settingsNode) {
       hide: ts.hide,
       saves: ts.saves,
       credits: Boolean(ts.credits),
+      quickStarts: ts.quickStarts,
       newGame: ts.newGame,
       activeModal,
       partyChoiceDraft,
@@ -323,6 +351,7 @@ export function createCampaignTitle(send, settingsNode) {
     if (sig === lastSignature) {
       return;
     }
+    const wasEmpty = lastSignature === '';
     lastSignature = sig;
 
     const heading = element('header', { class: 'gb-ct-header' },
@@ -333,9 +362,12 @@ export function createCampaignTitle(send, settingsNode) {
       ...(ts.tagline ? [element('p', { class: 'gb-ct-tagline' }, ts.tagline)] : []));
 
     const saves = ts.saves ?? [];
+    const quickStarts = Array.isArray(ts.quickStarts) ? ts.quickStarts : [];
+    const hasContinue = !isHidden(ts, 'continue') && saves.length > 0;
+    const hasQuickStartPrimary = quickStarts.some((qs) => Boolean(qs.primary));
     const actions = [];
 
-    if (!isHidden(ts, 'continue') && saves.length > 0) {
+    if (hasContinue) {
       const latest = saves[0];
       actions.push(button(
         labelOf(ts, 'continue', 'Continue'),
@@ -348,25 +380,41 @@ export function createCampaignTitle(send, settingsNode) {
       ));
     }
 
-    actions.push(button(
-      labelOf(ts, 'new_game', 'New Game'),
-      () => {
-        if (needsNewGamePanel(ts)) {
-          openModal('new-game');
-        } else {
-          send(buildNewGamePayload(ts));
-        }
-      },
-      {
-        class: saves.length === 0 || isHidden(ts, 'continue') ? 'gb-ct-btn gb-btn-primary' : 'gb-ct-btn',
-        'data-title-action': 'new-game',
-      },
-    ));
+    for (const qs of quickStarts) {
+      const isPrimary = Boolean(qs.primary) && !hasContinue;
+      actions.push(button(
+        qs.label,
+        () => send(buildNewGamePayload(ts, qs.options ?? {}, qs.partyMode ?? null)),
+        {
+          class: isPrimary ? 'gb-ct-btn gb-btn-primary' : 'gb-ct-btn',
+          ...(qs.description ? { title: qs.description } : {}),
+          'data-title-action': `quick-start:${qs.id}`,
+          'data-quick-start-id': qs.id,
+        },
+      ));
+    }
+
+    if (!isHidden(ts, 'new_game')) {
+      actions.push(button(
+        labelOf(ts, 'new_game', 'New Game'),
+        () => {
+          if (needsNewGamePanel(ts)) {
+            openModal('new-game', 'new-game');
+          } else {
+            send(buildNewGamePayload(ts));
+          }
+        },
+        {
+          class: !hasContinue && !hasQuickStartPrimary ? 'gb-ct-btn gb-btn-primary' : 'gb-ct-btn',
+          'data-title-action': 'new-game',
+        },
+      ));
+    }
 
     if (!isHidden(ts, 'load_game')) {
       actions.push(button(
         labelOf(ts, 'load_game', 'Load Game'),
-        () => openModal('load'),
+        () => openModal('load', 'load-game'),
         { class: 'gb-ct-btn', 'data-title-action': 'load-game' },
       ));
     }
@@ -374,7 +422,7 @@ export function createCampaignTitle(send, settingsNode) {
     if (!isHidden(ts, 'options')) {
       actions.push(button(
         labelOf(ts, 'options', 'Options'),
-        () => openModal('options'),
+        () => openModal('options', 'options'),
         { class: 'gb-ct-btn', 'data-title-action': 'options' },
       ));
     }
@@ -382,7 +430,7 @@ export function createCampaignTitle(send, settingsNode) {
     if (!isHidden(ts, 'credits') && ts.credits) {
       actions.push(button(
         labelOf(ts, 'credits', 'Credits'),
-        () => openModal('credits'),
+        () => openModal('credits', 'credits'),
         { class: 'gb-ct-btn', 'data-title-action': 'credits' },
       ));
     }
@@ -398,10 +446,15 @@ export function createCampaignTitle(send, settingsNode) {
     const menuNav = element('nav', { class: 'gb-ct-menu', 'aria-label': 'Main Menu' }, ...actions);
     stage.replaceChildren(heading, menuNav);
     renderModal(view, ts);
+
+    if (activeModal === null && (wasEmpty || !node.contains(document.activeElement))) {
+      focusMenuButton();
+    }
   };
 
   const reset = () => {
     activeModal = null;
+    lastTriggerAction = null;
     lastSignature = '';
     optionDrafts.clear();
     seedDraft = '';
@@ -417,19 +470,53 @@ export function createCampaignTitle(send, settingsNode) {
         closeModal();
         return true;
       }
-      return false;
-    }
-    if (ev.code === 'ArrowDown' || ev.code === 'ArrowUp') {
-      const buttons = [...stage.querySelectorAll('.gb-ct-btn')];
-      if (buttons.length === 0) {
+      const focusables = modalFocusables();
+      if (focusables.length === 0) {
         return false;
       }
+      if (ev.code === 'Tab') {
+        ev.preventDefault();
+        const idx = focusables.indexOf(document.activeElement);
+        const dir = ev.shiftKey ? -1 : 1;
+        const next = idx < 0
+          ? (dir > 0 ? 0 : focusables.length - 1)
+          : (idx + dir + focusables.length) % focusables.length;
+        focusables[next].focus();
+        return true;
+      }
+      const activeTag = document.activeElement?.tagName;
+      const activeType = document.activeElement?.type;
+      const nativeArrows = activeTag === 'SELECT' || activeTag === 'TEXTAREA' || (activeTag === 'INPUT' && activeType === 'range');
+      if (!nativeArrows && (ev.code === 'ArrowDown' || ev.code === 'ArrowUp')) {
+        ev.preventDefault();
+        const idx = focusables.indexOf(document.activeElement);
+        const next = idx < 0
+          ? 0
+          : (idx + (ev.code === 'ArrowDown' ? 1 : -1) + focusables.length) % focusables.length;
+        focusables[next].focus();
+        return true;
+      }
+      return false;
+    }
+
+    const buttons = [...stage.querySelectorAll('.gb-ct-btn')];
+    if (buttons.length === 0) {
+      return false;
+    }
+    if (ev.code === 'ArrowDown' || ev.code === 'ArrowUp' || ev.code === 'KeyS' || ev.code === 'KeyW') {
       ev.preventDefault();
       const idx = buttons.indexOf(document.activeElement);
+      const step = (ev.code === 'ArrowDown' || ev.code === 'KeyS') ? 1 : -1;
       const next = idx < 0
         ? 0
-        : (idx + (ev.code === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+        : (idx + step + buttons.length) % buttons.length;
       buttons[next].focus();
+      return true;
+    }
+    if ((ev.code === 'Enter' || ev.code === 'Space') && !buttons.includes(document.activeElement)) {
+      ev.preventDefault();
+      const primary = buttons.find((b) => b.classList.contains('gb-btn-primary')) ?? buttons[0];
+      primary?.click();
       return true;
     }
     return false;

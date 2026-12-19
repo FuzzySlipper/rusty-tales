@@ -45,6 +45,7 @@ public sealed class TacticalFigures : IDisposable
     private readonly SceneRenderers _renderers;
     private readonly CombatChoreography _fx;
     private readonly Action<ModuleSet, Definition> _playSound;
+    private readonly AttachmentHost? _attachmentHost;
     private readonly Dictionary<string, Drawn> _bodies = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Body, string Actor), List<CombatChoreography.PlayedFx>> _actorFx = [];
     private readonly List<Pending> _pending = [];
@@ -80,7 +81,7 @@ public sealed class TacticalFigures : IDisposable
     /// <param name="fx">The choreography the phase FX play on: its own, ticked on world time.</param>
     /// <param name="playSound">Plays a phase's sound on the world-clock sfx bus.</param>
     /// <param name="partyShot">How a shot the party looses looks; <paramref name="hostileShot"/>, anyone else's.</param>
-    public TacticalFigures(IEngineContext engine, SceneIds ids, SceneRenderers renderers, CombatChoreography fx, Action<ModuleSet, Definition> playSound, Appearance partyShot, Appearance hostileShot)
+    public TacticalFigures(IEngineContext engine, SceneIds ids, SceneRenderers renderers, CombatChoreography fx, Action<ModuleSet, Definition> playSound, Appearance partyShot, Appearance hostileShot, AttachmentHost? attachmentHost = null)
     {
         _partyShot = partyShot;
         _hostileShot = hostileShot;
@@ -90,6 +91,7 @@ public sealed class TacticalFigures : IDisposable
         _renderers = renderers;
         _fx = fx;
         _playSound = playSound;
+        _attachmentHost = attachmentHost;
     }
 
     /// <summary>The tweens the last <see cref="StartTweens"/> started, as the Engine read them back.</summary>
@@ -176,7 +178,7 @@ public sealed class TacticalFigures : IDisposable
                     (float bx, float by) = BodyPosition(liveBody);
                     if (ring.ExceedsEvict(bx, by, focusX, focusY))
                     {
-                        drawn.Figure.Retire(_retired);
+                        RetireDrawn(drawn);
                         _bodies.Remove(id);
                         CancelBodyLunges(id);
                     }
@@ -221,7 +223,7 @@ public sealed class TacticalFigures : IDisposable
                 }
             }
 
-            drawn.Figure.Retire(_retired);
+            RetireDrawn(drawn);
             _bodies.Remove(id);
             _pending.RemoveAll(p => p.Body == drawn);
             CancelBodyLunges(id);
@@ -243,7 +245,8 @@ public sealed class TacticalFigures : IDisposable
                 }
             }
 
-            _bodies[body.Id] = new Drawn(Figure(scene, placement)) { KeepCorpse = placement.Corpse };
+            (IFigure fig, Definition? sheet) = Figure(scene, placement);
+            _bodies[body.Id] = new Drawn(fig) { KeepCorpse = placement.Corpse, Sheet = sheet };
         }
 
         Pose PoseOf(BodyPose pose)
@@ -301,17 +304,37 @@ public sealed class TacticalFigures : IDisposable
             drawn.LastYaw = shown.Yaw;
             drawn.HasLastGround = true;
             drawn.Facing = new Vector3(MathF.Sin(shown.Yaw), 0f, MathF.Cos(shown.Yaw));
-            drawn.Figure.Place(new FigurePose(shown.Ground, shown.Yaw, FaceRight(drawn.Figure, shown.Yaw)));
+            drawn.FaceRight = FaceRight(drawn.Figure, shown.Yaw);
+            drawn.Figure.Place(new FigurePose(shown.Ground, shown.Yaw, drawn.FaceRight));
 
-            // Sync downed/revived visual clip for party-backed 3D companion bodies.
-            if (setup.ResolvePlacement(body.Id, state, runner.State.Party) is { CompanionPartyIndex: int compIdx }
+            // Sync palette, socket attachments (respecting active hotbar weapon slot), condition/script clip overrides & part masks, and downed/revived visual clip (#11952, #11962).
+            BodyPlacement? resolvedPlacement = setup.ResolvePlacement(body.Id, state, runner.State.Party);
+            if (resolvedPlacement is { CompanionPartyIndex: int compIdx }
                 && compIdx >= 0
                 && compIdx < runner.State.Party.Count)
             {
+                Character companion = runner.State.Party[compIdx];
                 // A palette set while the companion is drawn repaints it (and, when next emitted, what it holds).
-                drawn.Figure.Paint(runner.State.Party[compIdx].Look?.Colors ?? FigurePalette.Empty);
+                drawn.Figure.Paint(companion.Look?.Colors ?? FigurePalette.Empty);
 
-                bool compDown = Core.Combat.DefeatedRule.Holds(rules, runner.State.Party[compIdx]);
+                if (_attachmentHost is not null)
+                {
+                    HotbarDomain.ResolveActiveSlot(rules, runner.State, companion, out ItemCopy? activeWeapon);
+                    FigureDress? dress = CharacterFigure.Dress(rules, companion, activeWeapon?.Item);
+                    IReadOnlyList<EquippedAttachment> mounted = dress?.MountedAttachments ?? [];
+                    if (mounted.Count > 0 || drawn.Attachments is not null)
+                    {
+                        drawn.Attachments ??= new SocketAttachments(_attachmentHost, _ids);
+                        drawn.Attachments.Sync(rules, ctx.Set, mounted);
+                    }
+                }
+
+                string memberKey = PresentationCues.MemberFigureKey(compIdx + 1);
+                ResolveFigureOverrides(drawn.Sheet, companion.Conditions, runner.State.Features, memberKey, out Dictionary<string, string> compClips, out HashSet<string> compParts);
+                drawn.Figure.SetClipOverrides(compClips);
+                drawn.Figure.SetHiddenParts(compParts);
+
+                bool compDown = Core.Combat.DefeatedRule.Holds(rules, companion);
                 if (compDown && !drawn.Dead)
                 {
                     drawn.Dead = true;
@@ -329,6 +352,14 @@ public sealed class TacticalFigures : IDisposable
                     drawn.Dead = false;
                     drawn.Stand("idle");
                 }
+            }
+            else
+            {
+                IEnumerable<Definition> bodyConditions = body.Members.Values.SelectMany(m => m.State.Conditions);
+                string bodyKey = PresentationCues.BodyFigureKey(areaId, body.Id);
+                ResolveFigureOverrides(drawn.Sheet, bodyConditions, runner.State.Features, bodyKey, out Dictionary<string, string> bodyClips, out HashSet<string> bodyParts);
+                drawn.Figure.SetClipOverrides(bodyClips);
+                drawn.Figure.SetHiddenParts(bodyParts);
             }
         }
 
@@ -538,6 +569,7 @@ public sealed class TacticalFigures : IDisposable
         foreach (Drawn drawn in _bodies.Values)
         {
             drawn.Figure.Emit(true, facts);
+            drawn.Attachments?.EmitFacts(drawn.Figure, drawn.FaceRight, visible: !drawn.Dead, facts);
         }
 
         _fx.EmitFacts(facts.Appearances);
@@ -657,6 +689,10 @@ public sealed class TacticalFigures : IDisposable
         foreach (Drawn drawn in _bodies.Values)
         {
             changed |= drawn.Figure.Tick(frames);
+            if (drawn.Attachments is not null)
+            {
+                changed |= drawn.Attachments.Tick(frames, worldSeconds, drawn.Figure, visible: !drawn.Dead);
+            }
         }
 
         emit = _fx.TransientCount != playing || despawned || flashChanged;
@@ -703,7 +739,7 @@ public sealed class TacticalFigures : IDisposable
                 drawn.DespawnRemaining = next;
                 if (next <= 0f)
                 {
-                    drawn.Figure.Retire(_retired);
+                    RetireDrawn(drawn);
                     _bodies.Remove(id);
                     CancelBodyLunges(id);
                     removed = true;
@@ -743,7 +779,7 @@ public sealed class TacticalFigures : IDisposable
     {
         foreach (Drawn drawn in _bodies.Values)
         {
-            drawn.Figure.Retire(_retired);
+            RetireDrawn(drawn);
         }
 
         // Everything the area's actions played goes with it: phase FX, hits, decals, and lunge tweens.
@@ -767,7 +803,7 @@ public sealed class TacticalFigures : IDisposable
     {
         foreach (Drawn drawn in _bodies.Values)
         {
-            drawn.Figure.Retire(_retired);
+            RetireDrawn(drawn);
         }
 
         foreach (List<TweenHandle> lunges in _lunges.Values)
@@ -805,7 +841,22 @@ public sealed class TacticalFigures : IDisposable
         }
 
         _retired.Clear();
+        foreach (Drawn drawn in _bodies.Values)
+        {
+            drawn.Attachments?.ReleaseRetired();
+        }
+
         _fx.ReleaseRetired();
+    }
+
+    private void RetireDrawn(Drawn drawn)
+    {
+        drawn.Figure.Retire(_retired);
+        if (drawn.Attachments is SocketAttachments atts)
+        {
+            atts.Clear();
+            _retired.Add(atts);
+        }
     }
 
     public void Dispose()
@@ -867,26 +918,119 @@ public sealed class TacticalFigures : IDisposable
 
     private static bool FaceRight(IFigure figure, float yaw) => figure.Solid || MathF.Sin(yaw) >= 0f ? figure.FacesRight : !figure.FacesRight;
 
-    private IFigure Figure(AreaScene scene, BodyPlacement placement)
+    private (IFigure Figure, Definition? Sheet) Figure(AreaScene scene, BodyPlacement placement)
     {
         GameAreaContext ctx = scene.Game();
         if (placement.CompanionPartyIndex is int compIdx
             && compIdx >= 0
-            && compIdx < ctx.Runner.State.Party.Count
-            && CharacterFigure.Dress(ctx.Rules, ctx.Runner.State.Party[compIdx]) is FigureDress dress
-            && _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(ctx.Rules, ctx.Set, dress.Sheet, dress.Params, FigureBillboard.Upright, dress.Colors)) is IFigure companionFigure)
+            && compIdx < ctx.Runner.State.Party.Count)
         {
-            return companionFigure;
+            Character companion = ctx.Runner.State.Party[compIdx];
+            HotbarDomain.ResolveActiveSlot(ctx.Rules, ctx.Runner.State, companion, out ItemCopy? activeWeapon);
+            if (CharacterFigure.Dress(ctx.Rules, companion, activeWeapon?.Item) is FigureDress dress
+                && _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(ctx.Rules, ctx.Set, dress.Sheet, dress.Params, FigureBillboard.Upright, dress.Colors)) is IFigure companionFigure)
+            {
+                return (companionFigure, dress.Sheet);
+            }
         }
 
         if (ctx.Rules.Figures.TryGetValue((Definition)placement.Body, out Definition? sheet)
             && _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(ctx.Rules, ctx.Set, sheet, NoWardrobe, FigureBillboard.Upright)) is IFigure figure)
         {
-            return figure;
+            return (figure, sheet);
         }
 
-        return new BoxFigure(_engine.Graphics, _ids.Objects.Take(), new Color(0.62f, 0.58f, 0.5f, 1f), new Vector3(0.34f, 0.7f, 0.34f));
+        return (new BoxFigure(_engine.Graphics, _ids.Objects.Take(), new Color(0.62f, 0.58f, 0.5f, 1f), new Vector3(0.34f, 0.7f, 0.34f)), null);
     }
+
+    /// <summary>
+    /// Resolves combined runtime animation clip overrides and hidden part/joint names for a figure from
+    /// authored <c>figure.condition_clips</c> / <c>figure.condition_hide_parts</c> plus script-driven
+    /// <c>set_figure_clips</c> / <c>set_figure_parts</c> state (#11961, #11962).
+    /// </summary>
+    internal static void ResolveFigureOverrides(
+        Definition? sheet,
+        IEnumerable<Definition> conditions,
+        FeatureState features,
+        string targetKey,
+        out Dictionary<string, string> clipOverrides,
+        out HashSet<string> hiddenParts)
+    {
+        clipOverrides = new Dictionary<string, string>(StringComparer.Ordinal);
+        hiddenParts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (sheet is not null && sheet.Json.TryGetProperty("figure", out JsonElement figEl) && figEl.ValueKind == JsonValueKind.Object)
+        {
+            List<Definition> activeConds = conditions as List<Definition> ?? conditions.ToList();
+            if (activeConds.Count > 0)
+            {
+                if (figEl.TryGetProperty("condition_clips", out JsonElement ccEl) && ccEl.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (Definition cond in activeConds)
+                    {
+                        foreach (JsonProperty entry in ccEl.EnumerateObject())
+                        {
+                            if (!MatchesConditionKey(cond, entry.Name) || entry.Value.ValueKind != JsonValueKind.Object)
+                            {
+                                continue;
+                            }
+
+                            foreach (JsonProperty clipMap in entry.Value.EnumerateObject())
+                            {
+                                if (clipMap.Value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(clipMap.Value.GetString()))
+                                {
+                                    clipOverrides[clipMap.Name] = clipMap.Value.GetString()!.Trim();
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (figEl.TryGetProperty("condition_hide_parts", out JsonElement chpEl) && chpEl.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (Definition cond in activeConds)
+                    {
+                        foreach (JsonProperty entry in chpEl.EnumerateObject())
+                        {
+                            if (!MatchesConditionKey(cond, entry.Name) || entry.Value.ValueKind != JsonValueKind.Array)
+                            {
+                                continue;
+                            }
+
+                            foreach (JsonElement partEl in entry.Value.EnumerateArray())
+                            {
+                                if (partEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(partEl.GetString()))
+                                {
+                                    hiddenParts.Add(partEl.GetString()!.Trim());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Script-driven overrides layer on top of condition rules.
+        if (features.FigureClipOverrides.TryGetValue(targetKey, out Dictionary<string, string>? scriptClips))
+        {
+            foreach ((string clip, string replacement) in scriptClips)
+            {
+                clipOverrides[clip] = replacement;
+            }
+        }
+
+        if (features.FigureHiddenParts.TryGetValue(targetKey, out SortedSet<string>? scriptParts))
+        {
+            foreach (string part in scriptParts)
+            {
+                hiddenParts.Add(part);
+            }
+        }
+    }
+
+    private static bool MatchesConditionKey(Definition condition, string key) =>
+        string.Equals(condition.QualifiedId, key, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(condition.Id, key, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>An action enters a phase: the actor's figure plays the phase's clip over it, and the action's cue beat for the phase plays.</summary>
     private void StartPhase(AreaScene scene, ActionPhaseFact phase, long nowMs, Vector3 eye, Vector3 look)
@@ -1025,8 +1169,22 @@ public sealed class TacticalFigures : IDisposable
         GameAreaContext ctx = scene.Game();
         RuleSet rules = ctx.Rules;
         if (rules.Find(TacticsActionTypes.TimedAction, source, out _) is not Definition action
-            || !rules.TimedActionFxCues.TryGetValue(action, out Definition? cue)
-            || !cue.Json.TryGetProperty("hit", out JsonElement beat))
+            || !rules.TimedActionFxCues.TryGetValue(action, out Definition? cue))
+        {
+            return;
+        }
+
+        string beatName;
+        JsonElement beat;
+        if (cue.Json.TryGetProperty("world_hit", out beat))
+        {
+            beatName = "world_hit";
+        }
+        else if (cue.Json.TryGetProperty("hit", out beat))
+        {
+            beatName = "hit";
+        }
+        else
         {
             return;
         }
@@ -1036,13 +1194,13 @@ public sealed class TacticalFigures : IDisposable
         float wy = hitZ is double hz ? (float)hz : groundAt(wx, wz) + 0.5f;
         Vector3 at = new(wx, wy, wz);
 
-        if (rules.TryReference(cue, "$.hit.fx") is Definition fx)
+        if (rules.TryReference(cue, $"$.{beatName}.fx") is Definition fx)
         {
             float decal = beat.TryGetProperty("decal_duration", out JsonElement decalEl) ? (float)decalEl.GetDouble() : 6f;
             _fx.Play(rules, ctx.Set, fx, at, PhaseFxSeconds, decal);
         }
 
-        if (rules.TryReference(cue, "$.hit.sound") is Definition sound)
+        if (rules.TryReference(cue, $"$.{beatName}.sound") is Definition sound)
         {
             _playSound(ctx.Set, sound);
         }
@@ -1161,6 +1319,15 @@ public sealed class TacticalFigures : IDisposable
 
         /// <summary>Remaining world seconds to keep the white additive hit-flash active on this figure (#11882).</summary>
         public float HitFlashRemaining { get; set; }
+
+        /// <summary>Cached facing polarity for socket attachment emission (#11952).</summary>
+        public bool FaceRight { get; set; } = true;
+
+        /// <summary>Optional socket-mounted equipment attachments (weapons/gear) riding this body's joints (#11952).</summary>
+        public SocketAttachments? Attachments { get; set; }
+
+        /// <summary>Figure asset definition used to resolve condition-driven clip overrides and part masks (#11962).</summary>
+        public Definition? Sheet { get; init; }
     }
 
     private static (float X, float Y) ResolveFocus(string? partyBody, SortedDictionary<string, TacticalBody> bodies, CampaignRunner runner, Vector3 eye)

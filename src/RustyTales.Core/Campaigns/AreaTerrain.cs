@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
@@ -54,8 +55,14 @@ public sealed record TerrainGrowth(
 /// </summary>
 public sealed class AreaTerrain
 {
-    private readonly float[]? _heights;
-    private readonly int[]? _grounds;
+    private static readonly ConditionalWeakTable<RuleSet, ConcurrentDictionary<(Definition Area, int Width, int Height), AreaTerrain>> ReadCache = new();
+
+    private readonly byte[]? _heightPixels;
+    private readonly double _heightLow;
+    private readonly double _heightSpan;
+    private readonly PngRgba? _groundMap;
+    private readonly Lock _groundLock = new();
+    private byte[]? _grounds;
     private readonly PagedTerrainGrid<float>? _pagedHeights;
     private readonly PagedTerrainGrid<byte>? _pagedGrounds;
 
@@ -67,11 +74,13 @@ public sealed class AreaTerrain
         int height,
         int samplesX,
         int samplesZ,
-        float[]? heights,
+        byte[]? heightPixels,
+        double heightLow,
+        double heightSpan,
         PagedTerrainGrid<float>? pagedHeights,
         int groundsX,
         int groundsZ,
-        int[]? grounds,
+        PngRgba? groundMap,
         PagedTerrainGrid<byte>? pagedGrounds,
         double sharpness,
         bool bilinearGroundBlend,
@@ -86,11 +95,13 @@ public sealed class AreaTerrain
         Height = height;
         SamplesX = samplesX;
         SamplesZ = samplesZ;
-        _heights = heights;
+        _heightPixels = heightPixels;
+        _heightLow = heightLow;
+        _heightSpan = heightSpan;
         _pagedHeights = pagedHeights;
         GroundsX = groundsX;
         GroundsZ = groundsZ;
-        _grounds = grounds;
+        _groundMap = groundMap;
         _pagedGrounds = pagedGrounds;
         Sharpness = sharpness;
         BilinearGroundBlend = bilinearGroundBlend;
@@ -158,7 +169,7 @@ public sealed class AreaTerrain
     /// <summary>Total ground-map pages decoded since this terrain opened (0 for single-image terrains).</summary>
     public int GroundPageLoads => _pagedGrounds?.TotalLoads ?? 0;
 
-    private bool HasGroundMap => (_grounds is not null && _grounds.Length > 0) || _pagedGrounds is not null;
+    private bool HasGroundMap => (_groundMap is not null && GroundsX > 0 && GroundsZ > 0) || _pagedGrounds is not null;
 
     /// <summary>
     /// The ground's height in metres at (<paramref name="x"/>, <paramref name="z"/>)
@@ -258,10 +269,58 @@ public sealed class AreaTerrain
     }
 
     private double Sample(int x, int z) =>
-        _pagedHeights is not null ? _pagedHeights.Sample(x, z) : _heights![(z * SamplesX) + x];
+        _pagedHeights is not null
+            ? _pagedHeights.Sample(x, z)
+            : (float)(_heightLow + (_heightSpan * Level(_heightPixels!, (z * SamplesX) + x)));
 
     private int SampleGround(int gx, int gz) =>
-        _pagedGrounds is not null ? _pagedGrounds.Sample(gx, gz) : _grounds![(gz * GroundsX) + gx];
+        _pagedGrounds is not null ? _pagedGrounds.Sample(gx, gz) : EnsureGrounds()[(gz * GroundsX) + gx];
+
+    private byte[] EnsureGrounds()
+    {
+        byte[]? cached = Volatile.Read(ref _grounds);
+        if (cached is not null)
+        {
+            return cached;
+        }
+
+        lock (_groundLock)
+        {
+            if (_grounds is not null)
+            {
+                return _grounds;
+            }
+
+            PngRgba groundMap = _groundMap!;
+            int total = GroundsX * GroundsZ;
+            byte[] indices = new byte[total];
+            byte[] rgba = groundMap.Pixels;
+            Dictionary<int, byte> rgbCache = new(Math.Max(16, Grounds.Count * 2));
+            foreach (TerrainGround g in Grounds)
+            {
+                rgbCache.TryAdd((g.Red << 16) | (g.Green << 8) | g.Blue, (byte)g.Index);
+            }
+
+            for (int index = 0; index < total; index++)
+            {
+                int offset = index * 4;
+                int rgb = (rgba[offset] << 16) | (rgba[offset + 1] << 8) | rgba[offset + 2];
+                if (!rgbCache.TryGetValue(rgb, out byte groundIndex))
+                {
+                    groundIndex = (byte)Nearest(Grounds, rgba, index);
+                    if (rgbCache.Count < 4096)
+                    {
+                        rgbCache[rgb] = groundIndex;
+                    }
+                }
+
+                indices[index] = groundIndex;
+            }
+
+            Volatile.Write(ref _grounds, indices);
+            return indices;
+        }
+    }
 
     private static double Lerp(double a, double b, double t) => a + ((b - a) * t);
 
@@ -295,15 +354,36 @@ public sealed class AreaTerrain
             height = size[1].GetInt32();
         }
 
-        source ??= rules.ModuleRules.ModuleSources.GetValueOrDefault(area.Module);
+        ModuleSource? defaultSource = rules.ModuleRules.ModuleSources.GetValueOrDefault(area.Module);
+        bool hasPages = (terrain.TryGetProperty("heights", out JsonElement hEl) && hEl.TryGetProperty("pages", out _))
+            || terrain.TryGetProperty("ground_map_pages", out _);
+        bool useCache = !hasPages || source is null || ReferenceEquals(source, defaultSource);
+        source ??= defaultSource;
 
+        if (useCache)
+        {
+            ConcurrentDictionary<(Definition Area, int Width, int Height), AreaTerrain> byRuleSet = ReadCache.GetOrCreateValue(rules);
+            if (byRuleSet.TryGetValue((area, width, height), out AreaTerrain? cached))
+            {
+                return cached;
+            }
+
+            AreaTerrain built = Build(rules, area, terrain, width, height, source);
+            return byRuleSet.GetOrAdd((area, width, height), built);
+        }
+
+        return Build(rules, area, terrain, width, height, source);
+    }
+
+    private static AreaTerrain Build(RuleSet rules, Definition area, JsonElement terrain, int width, int height, ModuleSource? source)
+    {
         double cellSize = Number(terrain, "cell_size", 4);
         JsonElement heights = terrain.GetProperty("heights");
         double low = Number(heights, "low", 0);
         double high = Number(heights, "high", 0);
         int samplesX;
         int samplesZ;
-        float[]? levels = null;
+        byte[]? heightPixels = null;
         PagedTerrainGrid<float>? pagedHeights = null;
         if (heights.TryGetProperty("pages", out JsonElement heightPages))
         {
@@ -330,11 +410,7 @@ public sealed class AreaTerrain
             PngRgba heightMap = Image(rules, rules.Reference(area, "$.terrain.heights.image"));
             samplesX = heightMap.Width;
             samplesZ = heightMap.Height;
-            levels = new float[samplesX * samplesZ];
-            for (int index = 0; index < levels.Length; index++)
-            {
-                levels[index] = (float)(low + ((high - low) * Level(heightMap.Pixels, index)));
-            }
+            heightPixels = heightMap.Pixels;
         }
 
         List<TerrainGround> grounds = [];
@@ -366,7 +442,7 @@ public sealed class AreaTerrain
 
         int groundsX = 0;
         int groundsZ = 0;
-        int[]? groundIndices = null;
+        PngRgba? groundMap = null;
         PagedTerrainGrid<byte>? pagedGrounds = null;
         if (terrain.TryGetProperty("ground_map_pages", out JsonElement groundPages))
         {
@@ -390,14 +466,9 @@ public sealed class AreaTerrain
         }
         else if (terrain.TryGetProperty("ground_map", out _))
         {
-            PngRgba groundMap = Image(rules, rules.Reference(area, "$.terrain.ground_map"));
+            groundMap = Image(rules, rules.Reference(area, "$.terrain.ground_map"));
             groundsX = groundMap.Width;
             groundsZ = groundMap.Height;
-            groundIndices = new int[groundsX * groundsZ];
-            for (int index = 0; index < groundIndices.Length; index++)
-            {
-                groundIndices[index] = Nearest(grounds, groundMap.Pixels, index);
-            }
         }
 
         List<TerrainGrowth> vegetation = [];
@@ -432,11 +503,13 @@ public sealed class AreaTerrain
             height,
             samplesX,
             samplesZ,
-            levels,
+            heightPixels,
+            low,
+            high - low,
             pagedHeights,
             groundsX,
             groundsZ,
-            groundIndices,
+            groundMap,
             pagedGrounds,
             Number(terrain, "sharpness", 4),
             bilinearBlend,
@@ -562,7 +635,7 @@ public sealed class AreaTerrain
             placed);
     }
 
-    private static int Nearest(List<TerrainGround> grounds, byte[] rgba, int pixel)
+    private static int Nearest(IReadOnlyList<TerrainGround> grounds, byte[] rgba, int pixel)
     {
         int best = 0;
         int bestDistance = int.MaxValue;

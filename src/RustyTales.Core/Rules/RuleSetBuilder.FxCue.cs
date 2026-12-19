@@ -158,7 +158,7 @@ public sealed partial class RuleSetBuilder
 
         if (beats.Count == 0)
         {
-            Error(cue, "fx_cue.empty", "$", "A timed_action fx_cue must give at least one beat: \"windup\", \"commit\", \"effect\", \"recovery\" or \"hit\".");
+            Error(cue, "fx_cue.empty", "$", "A timed_action fx_cue must give at least one beat: \"windup\", \"commit\", \"effect\", \"recovery\", \"hit\", or \"world_hit\".");
             return;
         }
 
@@ -171,9 +171,9 @@ public sealed partial class RuleSetBuilder
                 Error(cue, "fx_cue.socket", $"{path}.socket", $"Socket name '{socket.GetString()}' must use lowercase letters, digits and underscores.");
             }
 
-            if (beat == "hit" && phase.TryGetProperty("lunge", out _))
+            if ((beat == "hit" || beat == "world_hit") && phase.TryGetProperty("lunge", out _))
             {
-                Error(cue, "fx_cue.lunge", $"{path}.lunge", "The hit beat plays where the blow lands, at the struck body: it has no lunge.");
+                Error(cue, "fx_cue.lunge", $"{path}.lunge", $"The {beat} beat plays where the blow lands: it has no lunge.");
             }
             else if (phase.TryGetProperty("lunge", out JsonElement lunge) && lunge.GetDouble() is < 0 or > 1)
             {

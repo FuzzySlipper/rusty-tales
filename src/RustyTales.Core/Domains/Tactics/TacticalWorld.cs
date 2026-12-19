@@ -713,6 +713,15 @@ internal sealed partial class TacticalWorld
         double rightX = Math.Cos(rad);
         double rightY = Math.Sin(rad);
 
+        List<SpatialVec3> occupied = [leaderPos];
+        foreach ((string existingId, TacticalBody existingBody) in _bodies)
+        {
+            if (TacticsArea.TryParseCompanionBodyId(existingId, out _))
+            {
+                occupied.Add(WorldPosOf(existingBody));
+            }
+        }
+
         for (int i = 0; i < Campaign.Party.Count; i++)
         {
             if (i == leaderIdx)
@@ -732,10 +741,11 @@ internal sealed partial class TacticalWorld
             }
 
             (double lat, double back) = placement.CompanionSlot ?? comp.SlotFor(i > leaderIdx ? i - 1 : i);
-            SpatialVec3 spawnPos = FindPassableRegroupPoint(leaderPos, fwdX, fwdY, rightX, rightY, lat, back, placement);
+            SpatialVec3 spawnPos = FindPassableRegroupPoint(leaderPos, fwdX, fwdY, rightX, rightY, lat, back, placement, occupied);
             TacticalBody compBody = new(compId) { Slots = [_layout.Slots[0].Id] };
             compBody.SetWorldPose(spawnPos.X, spawnPos.Y, spawnPos.Z, leaderYaw);
             _bodies[compId] = compBody;
+            occupied.Add(spawnPos);
             _state.VisualVersion++;
         }
     }

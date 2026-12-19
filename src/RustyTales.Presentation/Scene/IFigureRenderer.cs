@@ -135,11 +135,26 @@ public interface IFigure
     /// <summary>Takes it out of use: Engine animation instances end at once, and appearances go into <paramref name="retired"/> for release after the next publish.</summary>
     void Retire(List<IDisposable> retired);
 
-    /// <summary>Toggles a brief additive white emissive hit-flash on struck 3D billboard sprites (#11882).</summary>
+    /// <summary>Toggles a brief additive white emissive hit-flash on struck 3D figures (#11882, #11956).</summary>
     void SetHitFlash(bool active) { }
 
-    /// <summary>Whether this figure is currently displaying a hit-flash (#11882).</summary>
+    /// <summary>Whether this figure is currently displaying a hit-flash (#11882, #11956).</summary>
     bool IsHitFlashing => false;
+
+    /// <summary>Sets the logical part/slot/joint names currently collapsed on this rigged figure (#11961, #11962).</summary>
+    void SetHiddenParts(IEnumerable<string> parts) { }
+
+    /// <summary>Logical part/slot/joint names currently hidden on this figure (#11961, #11962).</summary>
+    IReadOnlySet<string> HiddenParts => EmptyHiddenParts;
+
+    /// <summary>Sets runtime logical animation clip overrides (for example "walk" -&gt; "limp") on this figure (#11962).</summary>
+    void SetClipOverrides(IReadOnlyDictionary<string, string> overrides) { }
+
+    /// <summary>Active logical animation clip overrides on this figure (#11962).</summary>
+    IReadOnlyDictionary<string, string> ClipOverrides => EmptyClipOverrides;
+
+    private static readonly HashSet<string> EmptyHiddenParts = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, string> EmptyClipOverrides = new(StringComparer.Ordinal);
 }
 
 /// <summary>

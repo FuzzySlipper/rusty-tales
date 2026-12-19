@@ -45,6 +45,7 @@ public sealed class RiggedGlbArt : IDisposable
     private const float ToRadians = MathF.PI / 180f;
 
     private readonly Lazy<IReadOnlyList<GlbMaterialSlot>> _slots;
+    private readonly Lazy<IReadOnlyDictionary<string, string>> _parabotPartBones;
 
     private RiggedGlbArt(
         RenderResource mesh,
@@ -56,10 +57,14 @@ public sealed class RiggedGlbArt : IDisposable
         IReadOnlyDictionary<string, (string Clip, bool Loop)> clipMap,
         IReadOnlyDictionary<string, (string Joint, Transform Grip)> sockets,
         IReadOnlyDictionary<string, string> palette,
-        Func<IReadOnlyList<GlbMaterialSlot>> readSlots)
+        IReadOnlyDictionary<string, string> authoredParts,
+        Func<IReadOnlyList<GlbMaterialSlot>> readSlots,
+        Func<IReadOnlyDictionary<string, string>> readParabotPartBones)
     {
         Palette = palette;
+        AuthoredParts = authoredParts;
         _slots = new Lazy<IReadOnlyList<GlbMaterialSlot>>(readSlots);
+        _parabotPartBones = new Lazy<IReadOnlyDictionary<string, string>>(readParabotPartBones);
         Mesh = mesh;
         Info = info;
         Clips = clips;
@@ -98,6 +103,12 @@ public sealed class RiggedGlbArt : IDisposable
 
     /// <summary>The figure's own colours by zone (<c>figure.palette</c>); empty when it has none.</summary>
     public IReadOnlyDictionary<string, string> Palette { get; }
+
+    /// <summary>Explicit logical part -> joint name mappings authored in <c>figure.parts</c>.</summary>
+    public IReadOnlyDictionary<string, string> AuthoredParts { get; }
+
+    /// <summary>Embedded Parabot part -> bone mappings read lazily from <c>asset.extras.parabot.parts</c>.</summary>
+    public IReadOnlyDictionary<string, string> ParabotPartBones => _parabotPartBones.Value;
 
     /// <summary>The model's glTF materials, read from the file the first time a palette paints it.</summary>
     public IReadOnlyList<GlbMaterialSlot> Slots => _slots.Value;
@@ -176,11 +187,27 @@ public sealed class RiggedGlbArt : IDisposable
             }
         }
 
+        Dictionary<string, string> authoredParts = new(StringComparer.OrdinalIgnoreCase);
+        if (figure.TryGetProperty("parts", out JsonElement partsEl) && partsEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty entry in partsEl.EnumerateObject())
+            {
+                if (entry.Value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(entry.Value.GetString()))
+                {
+                    authoredParts[entry.Name] = entry.Value.GetString()!;
+                }
+            }
+        }
+
         IReadOnlyList<GlbMaterialSlot> ReadSlots() =>
             library.ReadModule(source.Location, bundle => GlbMaterialSlot.Read(bundle.ReadBytes(file).Span)) ?? [];
 
+        IReadOnlyDictionary<string, string> ReadParabotPartBones() =>
+            library.ReadModule(source.Location, bundle => FigurePartMask.ReadParabotPartBones(bundle.ReadBytes(file).Span))
+            ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
         string[] joints = engine.Animation.ReadJoints(mesh).ToArray().Select(joint => joint.Id).ToArray();
-        return new RiggedGlbArt(mesh, engine.Animation.ReadMeshInfo(mesh), clips, joints, height, facing, clipMap, sockets, palette, ReadSlots) { Lengths = lengths };
+        return new RiggedGlbArt(mesh, engine.Animation.ReadMeshInfo(mesh), clips, joints, height, facing, clipMap, sockets, palette, authoredParts, ReadSlots, ReadParabotPartBones) { Lengths = lengths };
     }
 
     public void Dispose() => Mesh.Dispose();
@@ -208,11 +235,16 @@ public sealed class RiggedGlbFigure : IFigure
     private readonly Appearance _appearance;
     private AnimationInstance? _instance;
     private string? _clip;
+    private string? _requestedAnimation;
     private bool _loop;
     private Vector3 _ground;
     private bool _faceRight = true;
     private string _paintedSignature = "";
     private bool _paintedAny;
+    private bool _hitFlash;
+    private HashSet<string> _hiddenParts = new(StringComparer.OrdinalIgnoreCase);
+    private bool _poseOverridden;
+    private Dictionary<string, string> _clipOverrides = new(StringComparer.Ordinal);
 
     internal RiggedGlbFigure(IAnimationService animation, RiggedGlbArt art, ulong objectId, Appearance appearance, AnimationInstance instance)
     {
@@ -237,11 +269,61 @@ public sealed class RiggedGlbFigure : IFigure
     /// <summary>The clip it is playing, if any.</summary>
     public string? Clip => _clip;
 
-    public bool HasAnimation(string animation) => _art.ClipFor(animation) is not null;
+    public IReadOnlySet<string> HiddenParts => _hiddenParts;
+
+    public IReadOnlyDictionary<string, string> ClipOverrides => _clipOverrides;
+
+    private string ResolveAnimationName(string animation) =>
+        _clipOverrides.TryGetValue(animation, out string? replacement) && _art.ClipFor(replacement) is not null
+            ? replacement
+            : animation;
+
+    public bool HasAnimation(string animation) => _art.ClipFor(ResolveAnimationName(animation)) is not null;
+
+    public void SetHiddenParts(IEnumerable<string> parts)
+    {
+        HashSet<string> next = new(parts.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()), StringComparer.OrdinalIgnoreCase);
+        if (next.SetEquals(_hiddenParts))
+        {
+            return;
+        }
+
+        _hiddenParts = next;
+        if (_instance is null)
+        {
+            return;
+        }
+
+        JointOverride[] overrides = FigurePartMask.BuildCollapseOverrides(_art.Joints, _art.AuthoredParts, _art.ParabotPartBones, _hiddenParts);
+        if (overrides.Length == 0 && !_poseOverridden)
+        {
+            return;
+        }
+
+        _animation.SetPose(new AnimationPoseRequest(_instance, ReadOnlyMemory<TwoBoneIk>.Empty, overrides));
+        _poseOverridden = overrides.Length > 0;
+    }
+
+    public void SetClipOverrides(IReadOnlyDictionary<string, string> overrides)
+    {
+        if (overrides.Count == _clipOverrides.Count
+            && overrides.All(kv => _clipOverrides.TryGetValue(kv.Key, out string? cur) && string.Equals(cur, kv.Value, StringComparison.Ordinal)))
+        {
+            return;
+        }
+
+        _clipOverrides = new Dictionary<string, string>(overrides, StringComparer.Ordinal);
+        if (_loop && _requestedAnimation is string currentAnim)
+        {
+            Play(currentAnim, loop: true);
+        }
+    }
 
     public void Play(string animation, bool? loop = null)
     {
-        if (_instance is null || _art.ClipFor(animation) is not var (clip, authoredLoop))
+        _requestedAnimation = animation;
+        string effective = ResolveAnimationName(animation);
+        if (_instance is null || _art.ClipFor(effective) is not var (clip, authoredLoop))
         {
             return;
         }
@@ -273,7 +355,9 @@ public sealed class RiggedGlbFigure : IFigure
 
     public void PlayTimed(string animation, float durationSeconds, float elapsedSeconds)
     {
-        if (_instance is null || _art.ClipFor(animation) is not var (clip, _))
+        _requestedAnimation = animation;
+        string effective = ResolveAnimationName(animation);
+        if (_instance is null || _art.ClipFor(effective) is not var (clip, _))
         {
             return;
         }
@@ -317,6 +401,20 @@ public sealed class RiggedGlbFigure : IFigure
 
     public IReadOnlyDictionary<string, string> Palette { get; private set; } = FigurePalette.Empty;
 
+    public bool IsHitFlashing => _hitFlash;
+
+    /// <summary>Pulses an additive white emissive flash across every material slot while <paramref name="active"/> is true, restoring the figure's palette/materials when false (#11956).</summary>
+    public void SetHitFlash(bool active)
+    {
+        if (_hitFlash == active)
+        {
+            return;
+        }
+
+        _hitFlash = active;
+        ApplyMaterialFactors();
+    }
+
     /// <summary>
     /// Paints the model's materials with its own palette and
     /// <paramref name="palette"/> over it, through the Engine's per-appearance
@@ -334,7 +432,39 @@ public sealed class RiggedGlbFigure : IFigure
 
         _paintedSignature = signature;
         Palette = merged;
-        MeshMaterialFactors[] factors = merged.Count == 0 ? [] : GlbMaterialSlot.PaintAll(_art.Slots, merged);
+        ApplyMaterialFactors();
+    }
+
+    private void ApplyMaterialFactors()
+    {
+        if (_hitFlash)
+        {
+            IReadOnlyList<GlbMaterialSlot> slots = _art.Slots;
+            if (slots.Count == 0)
+            {
+                _animation.UpdateAnimatedMeshMaterialFactors(new AnimatedMeshMaterialFactorsRequest(
+                    _appearance,
+                    new MeshMaterialFactors[] { new(0, false, default, true, new Vector3(1f, 1f, 1f), 2.4f, false, default) }));
+                _paintedAny = true;
+                return;
+            }
+
+            MeshMaterialFactors[] flashFactors = new MeshMaterialFactors[slots.Count];
+            for (int i = 0; i < slots.Count; i++)
+            {
+                GlbMaterialSlot slot = slots[i];
+                MeshMaterialFactors? painted = Palette.Count > 0 ? slot.Paint(Palette) : null;
+                flashFactors[i] = painted is MeshMaterialFactors p
+                    ? new MeshMaterialFactors(slot.Slot, p.OverrideBaseColor, p.BaseColor, true, new Vector3(1f, 1f, 1f), 2.4f, p.OverrideTextureTint, p.TextureTint)
+                    : new MeshMaterialFactors(slot.Slot, false, default, true, new Vector3(1f, 1f, 1f), 2.4f, false, default);
+            }
+
+            _animation.UpdateAnimatedMeshMaterialFactors(new AnimatedMeshMaterialFactorsRequest(_appearance, flashFactors));
+            _paintedAny = true;
+            return;
+        }
+
+        MeshMaterialFactors[] factors = Palette.Count == 0 ? [] : GlbMaterialSlot.PaintAll(_art.Slots, Palette);
         if (factors.Length == 0 && !_paintedAny)
         {
             return;

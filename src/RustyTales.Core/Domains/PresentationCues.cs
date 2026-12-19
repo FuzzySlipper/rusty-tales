@@ -15,7 +15,7 @@ namespace RustyTales.Core.Domains;
 /// saved game state or a fact, so headless <c>tales play</c> records it and the Game draws it.
 /// Registered by <see cref="RpgScriptsDomain"/>.
 /// </summary>
-internal static class PresentationCues
+public static class PresentationCues
 {
     private static readonly ObjectKind Atmosphere = DefinitionTypes.AreaAtmosphereFieldKind;
 
@@ -77,12 +77,74 @@ internal static class PresentationCues
         ],
         """{ "op": "change_cells", "set_walls": [{ "at": [3, 4], "facing": "east", "edge": "open" }], "open_cells": [[5, 5]] }""");
 
+    public static DefinitionType SetFigurePartsOp { get; } = new(
+        "set_figure_parts",
+        "Hides or restores named parts or skeleton joints on a rigged_glb or parahuman figure at runtime (for example modular robot damage, dismemberment, or stealth/visor swaps). Saved with the game.",
+        [
+            new("target", new TextKind(), false, "Target figure: \"leader\" / \"party\" (active leader, default), \"member:<n>\" or 1-based member number/name, or \"body:<id>\" / tactical body ID."),
+            new("hide", new ListKind(new TextKind()), false, "Part, slot, or joint names to collapse/hide (for example [\"right_arm\", \"head\"])."),
+            new("show", new ListKind(new TextKind()), false, "Part, slot, or joint names to restore/unhide."),
+            new("reset", new BooleanKind(), false, "If true, clears every runtime hidden part override on the target first."),
+            new("area", new ReferenceKind("area"), false, "Optional area for tactical body targets (defaults to the current area)."),
+        ],
+        """{ "op": "set_figure_parts", "target": "body:bot_1", "hide": ["right_arm"] }""");
+
+    public static DefinitionType SetFigureClipsOp { get; } = new(
+        "set_figure_clips",
+        "Overrides animation clip names played by a rigged_glb or parahuman figure at runtime (for example substituting \"walk\" -> \"limp\" or \"crawl\", or stance-specific idle/attack clips). Saved with the game.",
+        [
+            new("target", new TextKind(), false, "Target figure: \"leader\" / \"party\" (active leader, default), \"member:<n>\" or 1-based member number/name, or \"body:<id>\" / tactical body ID."),
+            new("clips", new MapKind(new TextKind(), new TextKind()), false, "Map of logical animation names to replacement clip names (for example { \"walk\": \"limp\" })."),
+            new("clear", new ListKind(new TextKind()), false, "Logical animation names whose runtime override should be removed."),
+            new("reset", new BooleanKind(), false, "If true, clears all runtime clip overrides on the target first."),
+            new("area", new ReferenceKind("area"), false, "Optional area for tactical body targets (defaults to the current area)."),
+        ],
+        """{ "op": "set_figure_clips", "target": "leader", "clips": { "walk": "limp" } }""");
+
+    public static DefinitionType CarveVoxelsOp { get; } = new(
+        "carve_voxels",
+        "Carves a spherical sub-voxel crater out of walls/pillars in a voxels area (protecting floor and outer map perimeter voxels by default) and optionally paints a scorch surface rim. Persisted in saves and applied incrementally to VoxelAreaRenderer without a full-area rebuild.",
+        [
+            new("pos", new ObjectKind(
+            [
+                new("x", new NumberKind(), true, "World X coordinate (east, in cells)."),
+                new("y", new NumberKind(), true, "World Y coordinate (south, in cells)."),
+                new("z", new NumberKind(), false, "World Z coordinate (up, in cells; defaults to 0.6)."),
+            ]), true, "3D impact center { x, y, z } in world cell coordinates."),
+            new("radius_voxels", new NumberKind(), true, "Carving sphere radius in sub-voxels (> 0, at most 16)."),
+            new("min_z_voxel", new IntegerKind(), false, "Optional minimum vertical voxel Y coordinate to carve (voxels below are preserved)."),
+            new("preserve_floor", new BooleanKind(), false, "When true (default), floor voxels at or below each cell's floor height are never carved."),
+            new("preserve_perimeter", new BooleanKind(), false, "When true (default), outer map perimeter wall voxels are never carved so the area stays watertight."),
+            new("scorch_surface", new TextKind(), false, "Optional surface ID from the area's voxels.surfaces set painted onto surviving rim voxels bordering the crater."),
+            new("area", new ReferenceKind("area"), false, "Optional target area (defaults to the current area)."),
+        ],
+        """{ "op": "carve_voxels", "pos": { "x": 3.5, "y": 2.1, "z": 1.0 }, "radius_voxels": 2.5, "preserve_floor": true, "preserve_perimeter": true }""");
+
+    public static DefinitionType SetVoxelsOp { get; } = new(
+        "set_voxels",
+        "Directly clears, places, or repaints individual sub-voxel coordinates [vx, vy, vz] (east, up, south) in a voxels area, or resets all runtime sub-voxel edits. Saved with the game and applied incrementally.",
+        [
+            new("edits", new ListKind(new ObjectKind(
+            [
+                new("at", new ListKind(new IntegerKind(), 3), true, "Sub-voxel coordinate [vx, vy, vz] (east, up, south)."),
+                new("surface", new TextKind(), false, "Surface ID from the area's voxels.surfaces set to paint/place (ignored when clear is true)."),
+                new("clear", new BooleanKind(), false, "If true, clears/carves the voxel at this coordinate."),
+            ])), false, "List of sub-voxel edits to apply."),
+            new("reset", new BooleanKind(), false, "If true, clears all saved sub-voxel overrides in the area first."),
+            new("area", new ReferenceKind("area"), false, "Optional target area (defaults to the current area)."),
+        ],
+        """{ "op": "set_voxels", "edits": [{ "at": [12, 6, 8], "clear": true }] }""");
+
     public static void Register(DomainRegistration domain)
     {
         domain.ScriptOperation(new ScriptOperation(SetAtmosphereOp, ApplySetAtmosphere));
         domain.ScriptOperation(new ScriptOperation(SetDecalOp, ApplySetDecal));
         domain.ScriptOperation(new ScriptOperation(CameraCueOp, ApplyCameraCue));
         domain.ScriptOperation(new ScriptOperation(ChangeCellsOp, ApplyChangeCells));
+        domain.ScriptOperation(new ScriptOperation(SetFigurePartsOp, ApplySetFigureParts));
+        domain.ScriptOperation(new ScriptOperation(SetFigureClipsOp, ApplySetFigureClips));
+        domain.ScriptOperation(new ScriptOperation(CarveVoxelsOp, ApplyCarveVoxels));
+        domain.ScriptOperation(new ScriptOperation(SetVoxelsOp, ApplySetVoxels));
     }
 
     private static void ApplySetAtmosphere(DomainContext context, JsonElement json)
@@ -429,7 +491,7 @@ internal static class PresentationCues
             BooleanKind => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
             EnumKind choice => value.ValueKind == JsonValueKind.String && choice.Values.Contains(value.GetString()!),
             ListKind list => value.ValueKind == JsonValueKind.Array && (list.Count is not int length || value.GetArrayLength() == length),
-            ObjectKind => value.ValueKind == JsonValueKind.Object,
+            ObjectKind or MapKind => value.ValueKind == JsonValueKind.Object,
             _ => true,
         };
         if (!ok)
@@ -448,6 +510,356 @@ internal static class PresentationCues
         else if (kind is ObjectKind shape)
         {
             CheckObject(value, shape.Fields, op, path);
+        }
+        else if (kind is MapKind map)
+        {
+            foreach (JsonProperty entry in value.EnumerateObject())
+            {
+                CheckValue(entry.Value, map.Value, op, $"{path}.{entry.Name}");
+            }
+        }
+    }
+
+    /// <summary>Canonical saved key for a 1-based party member's runtime figure overrides.</summary>
+    public static string MemberFigureKey(int oneBasedMember) => $"member:{oneBasedMember}";
+
+    /// <summary>Canonical saved key for a tactical body's runtime figure overrides.</summary>
+    public static string BodyFigureKey(string areaQualifiedId, string bodyId) => $"body:{areaQualifiedId}@{bodyId}";
+
+    private static string ResolveFigureTargetKey(CampaignContext campaign, JsonElement json, string opName)
+    {
+        string raw = json.TryGetProperty("target", out JsonElement tEl) && tEl.ValueKind == JsonValueKind.String
+            ? tEl.GetString()!.Trim()
+            : "leader";
+        if (raw.Length == 0 || raw.Equals("leader", StringComparison.OrdinalIgnoreCase) || raw.Equals("party", StringComparison.OrdinalIgnoreCase))
+        {
+            int leaderIdx = Domains.Tactics.TacticsDomain.ActiveLeaderIndex(campaign.Campaign);
+            return MemberFigureKey(leaderIdx + 1);
+        }
+
+        if (raw.StartsWith("member:", StringComparison.OrdinalIgnoreCase))
+        {
+            string rest = raw[7..].Trim();
+            if (int.TryParse(rest, out int memberNum) && memberNum >= 1 && memberNum <= Math.Max(1, campaign.Campaign.Party.Count))
+            {
+                return MemberFigureKey(memberNum);
+            }
+
+            throw new ScriptValueException($"{opName} $.target: unknown party member '{raw}'.");
+        }
+
+        if (int.TryParse(raw, out int num) && num >= 1 && num <= campaign.Campaign.Party.Count)
+        {
+            return MemberFigureKey(num);
+        }
+
+        for (int i = 0; i < campaign.Campaign.Party.Count; i++)
+        {
+            if (campaign.Campaign.Party[i].Name.Equals(raw, StringComparison.OrdinalIgnoreCase))
+            {
+                return MemberFigureKey(i + 1);
+            }
+        }
+
+        Definition area = Area(campaign, json);
+        string bodyId = raw.StartsWith("body:", StringComparison.OrdinalIgnoreCase) ? raw[5..].Trim() : raw;
+        if (bodyId.Length == 0)
+        {
+            throw new ScriptValueException($"{opName} $.target: target must not be blank.");
+        }
+
+        return BodyFigureKey(area.QualifiedId, bodyId);
+    }
+
+    private static void ApplySetFigureParts(DomainContext context, JsonElement json)
+    {
+        Check(json, SetFigurePartsOp, "set_figure_parts");
+        CampaignContext campaign = CampaignContext.Of(context);
+        string key = ResolveFigureTargetKey(campaign, json, "set_figure_parts");
+        FeatureState features = campaign.Campaign.Features;
+
+        bool reset = json.TryGetProperty("reset", out JsonElement resetEl) && resetEl.ValueKind == JsonValueKind.True;
+        SortedSet<string> parts = !reset && features.FigureHiddenParts.TryGetValue(key, out SortedSet<string>? existing)
+            ? new SortedSet<string>(existing, StringComparer.OrdinalIgnoreCase)
+            : new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (json.TryGetProperty("hide", out JsonElement hideEl))
+        {
+            foreach (JsonElement item in hideEl.EnumerateArray())
+            {
+                string part = item.GetString()!.Trim();
+                if (part.Length > 0)
+                {
+                    parts.Add(part);
+                }
+            }
+        }
+
+        if (json.TryGetProperty("show", out JsonElement showEl))
+        {
+            foreach (JsonElement item in showEl.EnumerateArray())
+            {
+                string part = item.GetString()!.Trim();
+                if (part.Length > 0)
+                {
+                    parts.Remove(part);
+                }
+            }
+        }
+
+        if (parts.Count == 0)
+        {
+            features.FigureHiddenParts.Remove(key);
+        }
+        else
+        {
+            features.FigureHiddenParts[key] = parts;
+        }
+
+        features.PresentationRevision++;
+    }
+
+    private static void ApplySetFigureClips(DomainContext context, JsonElement json)
+    {
+        Check(json, SetFigureClipsOp, "set_figure_clips");
+        CampaignContext campaign = CampaignContext.Of(context);
+        string key = ResolveFigureTargetKey(campaign, json, "set_figure_clips");
+        FeatureState features = campaign.Campaign.Features;
+
+        bool reset = json.TryGetProperty("reset", out JsonElement resetEl) && resetEl.ValueKind == JsonValueKind.True;
+        Dictionary<string, string> clips = !reset && features.FigureClipOverrides.TryGetValue(key, out Dictionary<string, string>? existing)
+            ? new Dictionary<string, string>(existing, StringComparer.Ordinal)
+            : new Dictionary<string, string>(StringComparer.Ordinal);
+
+        if (json.TryGetProperty("clips", out JsonElement clipsEl))
+        {
+            foreach (JsonProperty entry in clipsEl.EnumerateObject())
+            {
+                string replacement = entry.Value.GetString()!.Trim();
+                if (replacement.Length == 0)
+                {
+                    clips.Remove(entry.Name);
+                }
+                else
+                {
+                    clips[entry.Name] = replacement;
+                }
+            }
+        }
+
+        if (json.TryGetProperty("clear", out JsonElement clearEl))
+        {
+            foreach (JsonElement item in clearEl.EnumerateArray())
+            {
+                clips.Remove(item.GetString()!.Trim());
+            }
+        }
+
+        if (clips.Count == 0)
+        {
+            features.FigureClipOverrides.Remove(key);
+        }
+        else
+        {
+            features.FigureClipOverrides[key] = clips;
+        }
+
+        features.PresentationRevision++;
+    }
+
+    private static void ApplyCarveVoxels(DomainContext context, JsonElement json)
+    {
+        Check(json, CarveVoxelsOp, "carve_voxels");
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = Area(campaign, json);
+        if (!area.Json.TryGetProperty("voxels", out _))
+        {
+            throw new ScriptValueException($"carve_voxels: area '{area.QualifiedId}' does not declare \"voxels\".");
+        }
+
+        double radius = json.GetProperty("radius_voxels").GetDouble();
+        if (radius <= 0 || radius > 16)
+        {
+            throw new ScriptValueException($"carve_voxels $.radius_voxels must be > 0 and <= 16, not {radius}.");
+        }
+
+        JsonElement posEl = json.GetProperty("pos");
+        double wx = posEl.GetProperty("x").GetDouble();
+        double wy = posEl.GetProperty("y").GetDouble();
+        double wz = posEl.TryGetProperty("z", out JsonElement zEl) ? zEl.GetDouble() : 0.6;
+        bool preserveFloor = !json.TryGetProperty("preserve_floor", out JsonElement pfEl) || pfEl.ValueKind != JsonValueKind.False;
+        bool preservePerimeter = !json.TryGetProperty("preserve_perimeter", out JsonElement ppEl) || ppEl.ValueKind != JsonValueKind.False;
+        int? minZVoxel = json.TryGetProperty("min_z_voxel", out JsonElement mzEl) ? mzEl.GetInt32() : null;
+
+        Definition surfaceSet = campaign.Rules.Reference(area, "$.voxels.surfaces");
+        string? scorchSurface = null;
+        if (json.TryGetProperty("scorch_surface", out JsonElement ssEl))
+        {
+            scorchSurface = ssEl.GetString()!.Trim();
+            if (!surfaceSet.Json.TryGetProperty("surfaces", out JsonElement surfacesEl)
+                || !surfacesEl.TryGetProperty(scorchSurface, out _))
+            {
+                throw new ScriptValueException($"carve_voxels $.scorch_surface: unknown surface '{scorchSurface}' in '{surfaceSet.QualifiedId}'.");
+            }
+        }
+
+        AreaMap map = campaign.Runner.Grid.Map(area);
+        AreaVoxels voxels = AreaVoxels.Read(area, surfaceSet.QualifiedId, map.Width, map.Height);
+        int r = voxels.Resolution;
+        int wallT = voxels.WallThickness;
+        int maxVx = (map.Width * r) - 1;
+        int maxVz = (map.Height * r) - 1;
+
+        // Tales (x=east, y=south, z=up) -> Engine voxel (vx=east, vy=up, vz=south).
+        double cx = wx * r;
+        double cy = wz * r;
+        double cz = wy * r;
+        double outerRadius = scorchSurface is not null ? radius + 1.0 : radius;
+        int span = (int)Math.Ceiling(outerRadius);
+
+        int x0 = Math.Max(0, (int)Math.Floor(cx) - span);
+        int x1 = Math.Min(maxVx, (int)Math.Ceiling(cx) + span);
+        int y0 = Math.Max(0, (int)Math.Floor(cy) - span);
+        int y1 = (int)Math.Ceiling(cy) + span;
+        int z0 = Math.Max(0, (int)Math.Floor(cz) - span);
+        int z1 = Math.Min(maxVz, (int)Math.Ceiling(cz) + span);
+
+        FeatureState features = campaign.Campaign.Features;
+        if (!features.VoxelEdits.TryGetValue(area.QualifiedId, out Dictionary<(int X, int Y, int Z), string?>? areaEdits))
+        {
+            areaEdits = [];
+            features.VoxelEdits[area.QualifiedId] = areaEdits;
+        }
+
+        bool changed = false;
+        double rSq = radius * radius;
+        double outerSq = outerRadius * outerRadius;
+        for (int vz = z0; vz <= z1; vz++)
+        {
+            int cellY = Math.Clamp(vz / r, 0, map.Height - 1);
+            double vFrac = ((vz % r) + 0.5) / r;
+            for (int vx = x0; vx <= x1; vx++)
+            {
+                int cellX = Math.Clamp(vx / r, 0, map.Width - 1);
+                double uFrac = ((vx % r) + 0.5) / r;
+                bool isPerimeter = vx < wallT || vx > maxVx - wallT || vz < wallT || vz > maxVz - wallT;
+                VoxelProfile profile = voxels.At(cellX, cellY);
+                int floorTop = (int)Math.Round(profile.FloorAt(uFrac, vFrac));
+
+                double dx = (vx + 0.5) - cx;
+                double dz = (vz + 0.5) - cz;
+                double horizSq = (dx * dx) + (dz * dz);
+                if (horizSq > outerSq)
+                {
+                    continue;
+                }
+
+                for (int vy = y0; vy <= y1; vy++)
+                {
+                    double dy = (vy + 0.5) - cy;
+                    double distSq = horizSq + (dy * dy);
+                    if (distSq > outerSq)
+                    {
+                        continue;
+                    }
+
+                    bool protectedVoxel = (preservePerimeter && isPerimeter)
+                        || (preserveFloor && vy <= floorTop)
+                        || (minZVoxel is int minZ && vy < minZ);
+
+                    if (distSq <= rSq && !protectedVoxel)
+                    {
+                        if (!areaEdits.TryGetValue((vx, vy, vz), out string? existing) || existing is not null)
+                        {
+                            areaEdits[(vx, vy, vz)] = null;
+                            changed = true;
+                        }
+                    }
+                    else if (scorchSurface is not null)
+                    {
+                        // Paint surviving rim/protected voxels without overwriting already-carved voids.
+                        if (!areaEdits.TryGetValue((vx, vy, vz), out string? existing))
+                        {
+                            areaEdits[(vx, vy, vz)] = scorchSurface;
+                            changed = true;
+                        }
+                        else if (existing is not null && !string.Equals(existing, scorchSurface, StringComparison.Ordinal))
+                        {
+                            areaEdits[(vx, vy, vz)] = scorchSurface;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (changed)
+        {
+            features.VoxelEditRevision++;
+            features.PresentationRevision++;
+        }
+    }
+
+    private static void ApplySetVoxels(DomainContext context, JsonElement json)
+    {
+        Check(json, SetVoxelsOp, "set_voxels");
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = Area(campaign, json);
+        if (!area.Json.TryGetProperty("voxels", out _))
+        {
+            throw new ScriptValueException($"set_voxels: area '{area.QualifiedId}' does not declare \"voxels\".");
+        }
+
+        Definition surfaceSet = campaign.Rules.Reference(area, "$.voxels.surfaces");
+        FeatureState features = campaign.Campaign.Features;
+        bool reset = json.TryGetProperty("reset", out JsonElement resetEl) && resetEl.ValueKind == JsonValueKind.True;
+        bool changed = false;
+        if (reset && features.VoxelEdits.Remove(area.QualifiedId))
+        {
+            changed = true;
+        }
+
+        if (json.TryGetProperty("edits", out JsonElement editsEl))
+        {
+            Dictionary<(int X, int Y, int Z), string?>? areaEdits = null;
+            int idx = 0;
+            foreach (JsonElement entry in editsEl.EnumerateArray())
+            {
+                JsonElement atEl = entry.GetProperty("at");
+                (int vx, int vy, int vz) coord = (atEl[0].GetInt32(), atEl[1].GetInt32(), atEl[2].GetInt32());
+                bool clear = entry.TryGetProperty("clear", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.True;
+                string? surface = null;
+                if (!clear)
+                {
+                    if (!entry.TryGetProperty("surface", out JsonElement sEl))
+                    {
+                        throw new ScriptValueException($"set_voxels $.edits[{idx}]: give \"surface\" or \"clear\": true.");
+                    }
+
+                    surface = sEl.GetString()!.Trim();
+                    if (!surfaceSet.Json.TryGetProperty("surfaces", out JsonElement surfacesEl)
+                        || !surfacesEl.TryGetProperty(surface, out _))
+                    {
+                        throw new ScriptValueException($"set_voxels $.edits[{idx}].surface: unknown surface '{surface}' in '{surfaceSet.QualifiedId}'.");
+                    }
+                }
+
+                if (areaEdits is null && !features.VoxelEdits.TryGetValue(area.QualifiedId, out areaEdits))
+                {
+                    areaEdits = [];
+                    features.VoxelEdits[area.QualifiedId] = areaEdits;
+                }
+
+                areaEdits[coord] = clear ? null : surface;
+                changed = true;
+                idx++;
+            }
+        }
+
+        if (changed)
+        {
+            features.VoxelEditRevision++;
+            features.PresentationRevision++;
         }
     }
 }

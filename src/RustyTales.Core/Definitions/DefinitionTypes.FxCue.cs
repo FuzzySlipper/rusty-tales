@@ -50,8 +50,8 @@ public static partial class DefinitionTypes
     /// <summary>The phases of a timed action an fx_cue may give a beat for, in order.</summary>
     public static IReadOnlyList<string> FxActionPhases { get; } = ["windup", "commit", "effect", "recovery"];
 
-    /// <summary>The beats a timed_action fx_cue may give: one for each phase, and <c>hit</c>, where its blow or shot strikes.</summary>
-    public static IReadOnlyList<string> FxActionBeats { get; } = [.. FxActionPhases, "hit"];
+    /// <summary>The beats a timed_action fx_cue may give: one for each phase, <c>hit</c> (body strike), and optional <c>world_hit</c> (wall/floor impact).</summary>
+    public static IReadOnlyList<string> FxActionBeats { get; } = [.. FxActionPhases, "hit", "world_hit"];
 
     private static readonly ObjectKind FxActionPhaseKind = new(
     [
@@ -92,6 +92,7 @@ public static partial class DefinitionTypes
             new("effect", FxActionPhaseKind, false, "With timed_action: played as its effect starts (sparks at the impact, a burst)."),
             new("recovery", FxActionPhaseKind, false, "With timed_action: played as its recovery starts (smoke, a settle)."),
             new("hit", FxActionPhaseKind, false, "With timed_action: played where its blow or shot strikes a body (sparks at the impact), at the struck body; no lunge."),
+            new("world_hit", FxActionPhaseKind, false, "With timed_action: optional beat played when a blow or shot strikes world geometry (wall/floor ricochet sparks/scorch); falls back to \"hit\" when omitted; no lunge."),
         ],
         """
         {

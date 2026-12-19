@@ -1045,26 +1045,51 @@ public sealed partial class CombatRunner
 
             if (IsPureMoveAction(use.Action) && affordable && available && _field is not null && actor.Creature.Position is not null)
             {
-                List<CombatMoveChoice> freeMoves = FreeMoveChoices(actor, use, preview: true);
-                if (freeMoves.Count > 0)
+                IReadOnlyDictionary<string, decimal>? spellCosts = null;
+                bool spellOrItemBlocked = !actor.CanUseItem(use);
+                if (!spellOrItemBlocked && use.Spell is Definition pureMoveSpell)
                 {
-                    includedUses.Add(index);
-                    actions.Add(new CombatActionChoice(
-                        actionChoiceId,
-                        use.Action.QualifiedId,
-                        use.Name,
-                        use.Spell?.QualifiedId,
-                        cost,
-                        [],
-                        [],
-                        TargetKind(use.Action),
-                        TargetMode(use.Action),
-                        null,
-                        null,
-                        IsMoveAction: true,
-                        FreeMoves: freeMoves,
-                        Range: null));
-                    continue;
+                    spellOrItemBlocked = (_setup?.AntiMagic == true) || !actor.CanCast(pureMoveSpell);
+                    if (!spellOrItemBlocked && !actor.CastsLeft.ContainsKey(pureMoveSpell))
+                    {
+                        try
+                        {
+                            spellCosts = PreviewSpellCostValues(actor, pureMoveSpell);
+                            spellOrItemBlocked = spellCosts is not null && !SpellAffordable(actor, pureMoveSpell, spellCosts);
+                        }
+                        catch (RuleFailure)
+                        {
+                            spellOrItemBlocked = true;
+                        }
+                    }
+                }
+
+                if (!spellOrItemBlocked)
+                {
+                    List<CombatMoveChoice> freeMoves = FreeMoveChoices(actor, use, preview: true);
+                    if (freeMoves.Count > 0)
+                    {
+                        includedUses.Add(index);
+                        actions.Add(new CombatActionChoice(
+                            actionChoiceId,
+                            use.Action.QualifiedId,
+                            use.Name,
+                            use.Spell?.QualifiedId,
+                            cost,
+                            [],
+                            [],
+                            TargetKind(use.Action),
+                            TargetMode(use.Action),
+                            null,
+                            spellCosts,
+                            IsMoveAction: true,
+                            FreeMoves: freeMoves,
+                            Range: null,
+                            ItemId: use.Item?.QualifiedId,
+                            ItemCharges: actor.ItemCharges(use),
+                            IsEquipmentUse: use.FromItem is not null));
+                        continue;
+                    }
                 }
             }
 

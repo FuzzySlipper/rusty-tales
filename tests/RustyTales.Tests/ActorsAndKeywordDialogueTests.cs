@@ -410,9 +410,16 @@ public sealed class ActorsAndKeywordDialogueTests
         List<PlayFact> watchman = runner.Execute("talk south", DeterministicRandom.Shared);
         Assert.Contains(watchman.OfType<TextFact>(), f => f.Text.Contains("Keep the peace", StringComparison.Ordinal));
 
-        // `talk wanderer` when not adjacent refuses with distance message.
-        List<PlayFact> tooFar = runner.Execute("talk wanderer", DeterministicRandom.Shared);
+        // `talk wanderer` within 2 cells hails the Town Crier; from >2 cells away it refuses with distance message.
+        List<PlayFact> hailed = runner.Execute("talk wanderer", DeterministicRandom.Shared);
+        Assert.Contains(hailed.OfType<TextFact>(), f => f.Text.Contains("seekers of virtue", StringComparison.Ordinal));
+
+        state.X = 0;
+        state.Y = 3;
+        List<PlayFact> tooFar = runner.Execute("talk talin", DeterministicRandom.Shared);
         Assert.Contains(tooFar.OfType<RefusedFact>(), f => f.Reason.Contains("too far away", StringComparison.Ordinal));
+        state.X = 0;
+        state.Y = 0;
 
         // Move party around open cells for several steps so Town Crier (movement: "wander") moves deterministically,
         // never stepping onto exit cell [0,4] or party cell, and persists across SaveFile reload.

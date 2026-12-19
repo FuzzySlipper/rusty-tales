@@ -21,27 +21,66 @@ export function createFpsBar(ui, send) {
   const centerZone = element('div', { class: 'gb-fpsbar-zone gb-fpsbar-center' }, portraitWrap, armsStrip, squadStrip);
   const statsRight = element('div', { class: 'gb-fpsbar-right-stats' });
 
-  const clockBtn = button('▶ Live', () => send?.({ action: 'pause' }), {
-    class: 'gb-clock-btn',
+  const svgIcon = (paths, label) => {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('width', '15');
+    svg.setAttribute('height', '15');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.6');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const d of paths) {
+      const p = document.createElementNS(ns, 'path');
+      p.setAttribute('d', d);
+      svg.appendChild(p);
+    }
+    return svg;
+  };
+
+  const iconButton = (icon, onClick, attrs) => {
+    const btn = element('button', { type: 'button', ...attrs }, icon);
+    btn.addEventListener('click', onClick);
+    return btn;
+  };
+
+  const clockBtn = button('▶', () => send?.({ action: 'pause' }), {
+    class: 'gb-clock-btn gb-fpsbar-icon-btn',
     title: 'Pause or resume the real-time clock (Space)',
+    'aria-label': 'Pause or resume the real-time clock',
     hidden: '',
   });
-  const lockBtn = button('◎ Look', () => ui.togglePointerLock?.(), {
-    class: 'gb-status-menu gb-mouselook-btn',
+  const lockBtn = button('◎', () => ui.togglePointerLock?.(), {
+    class: 'gb-status-menu gb-mouselook-btn gb-fpsbar-icon-btn',
     title: 'Toggle FPS mouselook (M or click viewport · Esc to unlock)',
+    'aria-label': 'Toggle FPS mouselook',
     hidden: '',
   });
-  const sheetBtn = button('Sheet', () => ui.toggle({ kind: 'member', index: activeLeaderIdx }), {
-    class: 'gb-status-menu',
-    title: 'Open Character Sheet',
-  });
-  const bagBtn = button('Bag', () => send?.({ action: 'inventory', member: activeLeaderIdx }), {
-    class: 'gb-status-menu',
-    title: 'Open Inventory',
-  });
-  const menuBtn = button('≡ Menu', () => ui.toggle({ kind: 'menu' }), {
-    class: 'gb-status-menu',
+  const sheetBtn = iconButton(
+    svgIcon(['M8 3a2.4 2.4 0 1 0 0 4.8A2.4 2.4 0 0 0 8 3Z', 'M3.5 13.5c.6-2.3 2.3-3.5 4.5-3.5s3.9 1.2 4.5 3.5']),
+    () => ui.toggle({ kind: 'member', index: activeLeaderIdx }),
+    {
+      class: 'gb-status-menu gb-fpsbar-icon-btn',
+      title: 'Open Character Sheet',
+      'aria-label': 'Open Character Sheet',
+    },
+  );
+  const bagBtn = iconButton(
+    svgIcon(['M4 6h8l-.8 7.2a1 1 0 0 1-1 .8H5.8a1 1 0 0 1-1-.8L4 6Z', 'M6 6V4.5a2 2 0 1 1 4 0V6']),
+    () => send?.({ action: 'inventory', member: activeLeaderIdx }),
+    {
+      class: 'gb-status-menu gb-fpsbar-icon-btn',
+      title: 'Open Inventory',
+      'aria-label': 'Open Inventory',
+    },
+  );
+  const menuBtn = button('≡', () => ui.toggle({ kind: 'menu' }), {
+    class: 'gb-status-menu gb-fpsbar-icon-btn',
     title: 'Save, Workbench, quit, skin and layout',
+    'aria-label': 'Open Menu',
   });
   const actionsRight = element('div', { class: 'gb-fpsbar-actions' }, clockBtn, lockBtn, sheetBtn, bagBtn, menuBtn);
   const rightZone = element('div', { class: 'gb-fpsbar-zone gb-fpsbar-right' }, statsRight, actionsRight);
@@ -106,14 +145,20 @@ export function createFpsBar(ui, send) {
       const superhot = Boolean(view.clock?.superhot);
       const moving = view.clock?.advancing !== undefined ? Boolean(view.clock.advancing) : Boolean(view.clock?.superhotActive);
       if (paused) {
-        clockBtn.textContent = '⏸ Paused';
+        clockBtn.textContent = '⏸';
         clockBtn.dataset.state = 'paused';
+        clockBtn.title = 'Paused — click or press Space to resume';
+        clockBtn.setAttribute('aria-label', 'Clock paused (resume)');
       } else if (superhot) {
-        clockBtn.textContent = moving ? '⚡ Moving' : '⏳ Active';
+        clockBtn.textContent = moving ? '⚡' : '⏳';
         clockBtn.dataset.state = moving ? 'live' : 'paused';
+        clockBtn.title = moving ? 'Superhot moving — time advancing' : 'Superhot waiting — move or act to advance time';
+        clockBtn.setAttribute('aria-label', moving ? 'Superhot clock advancing' : 'Superhot clock waiting');
       } else {
-        clockBtn.textContent = '▶ Live';
+        clockBtn.textContent = '▶';
         clockBtn.dataset.state = 'live';
+        clockBtn.title = 'Live — click or press Space to pause';
+        clockBtn.setAttribute('aria-label', 'Clock live (pause)');
       }
     }
 

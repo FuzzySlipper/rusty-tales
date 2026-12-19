@@ -976,6 +976,9 @@ internal sealed class ParahumanFigure : IFigure
     private string _wardrobeKey = string.Empty;
     private Vector3 _ground;
     private bool _faceRight = true;
+    private HashSet<string> _hiddenParts = new(StringComparer.OrdinalIgnoreCase);
+    private bool _poseOverridden;
+    private Dictionary<string, string> _clipOverrides = new(StringComparer.Ordinal);
 
     internal ParahumanFigure(IEngineContext engine, ParahumanArt art, ulong objectId)
     {
@@ -1001,12 +1004,66 @@ internal sealed class ParahumanFigure : IFigure
 
     public IReadOnlyList<ulong> Objects => [_objectId];
 
-    public bool HasAnimation(string animation) => _art.ClipFor(animation) is not null;
+    public IReadOnlySet<string> HiddenParts => _hiddenParts;
+
+    public IReadOnlyDictionary<string, string> ClipOverrides => _clipOverrides;
+
+    private string ResolveAnimationName(string animation) =>
+        _clipOverrides.TryGetValue(animation, out string? replacement) && _art.ClipFor(replacement) is not null
+            ? replacement
+            : animation;
+
+    public bool HasAnimation(string animation) => _art.ClipFor(ResolveAnimationName(animation)) is not null;
+
+    public void SetHiddenParts(IEnumerable<string> parts)
+    {
+        HashSet<string> next = new(parts.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()), StringComparer.OrdinalIgnoreCase);
+        if (next.SetEquals(_hiddenParts))
+        {
+            return;
+        }
+
+        _hiddenParts = next;
+        ApplyHiddenPartsPose();
+    }
+
+    public void SetClipOverrides(IReadOnlyDictionary<string, string> overrides)
+    {
+        if (overrides.Count == _clipOverrides.Count
+            && overrides.All(kv => _clipOverrides.TryGetValue(kv.Key, out string? cur) && string.Equals(cur, kv.Value, StringComparison.Ordinal)))
+        {
+            return;
+        }
+
+        _clipOverrides = new Dictionary<string, string>(overrides, StringComparer.Ordinal);
+        if (_loop && _requestedAnimation is string currentAnim)
+        {
+            Play(currentAnim, loop: true);
+        }
+    }
+
+    private void ApplyHiddenPartsPose()
+    {
+        if (_instance is null)
+        {
+            return;
+        }
+
+        JointOverride[] overrides = FigurePartMask.BuildCollapseOverrides(_joints, null, null, _hiddenParts);
+        if (overrides.Length == 0 && !_poseOverridden)
+        {
+            return;
+        }
+
+        _engine.Animation.SetPose(new AnimationPoseRequest(_instance, ReadOnlyMemory<TwoBoneIk>.Empty, overrides));
+        _poseOverridden = overrides.Length > 0;
+    }
 
     public void Play(string animation, bool? loop = null)
     {
         _requestedAnimation = animation;
-        if (_instance is null || _art.ClipFor(animation) is not var (clip, authoredLoop))
+        string effective = ResolveAnimationName(animation);
+        if (_instance is null || _art.ClipFor(effective) is not var (clip, authoredLoop))
         {
             return;
         }
@@ -1036,7 +1093,8 @@ internal sealed class ParahumanFigure : IFigure
     public void PlayTimed(string animation, float durationSeconds, float elapsedSeconds)
     {
         _requestedAnimation = animation;
-        if (_instance is null || _art.ClipFor(animation) is not var (clip, _))
+        string effective = ResolveAnimationName(animation);
+        if (_instance is null || _art.ClipFor(effective) is not var (clip, _))
         {
             return;
         }
