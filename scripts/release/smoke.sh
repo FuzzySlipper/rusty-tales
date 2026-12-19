@@ -147,6 +147,11 @@ if (cd "$work" && tales workspace --json build elsewhere) > "$work/handoff.txt" 
   fail "a workspace pinned to 9.9.9 built with Tales $version: $(cat "$work/handoff.txt")"
 fi
 grep -q "Tales 9.9.9" "$work/handoff.txt" || fail "the launcher didn't go for Tales 9.9.9: $(cat "$work/handoff.txt")"
+# --version inside that workspace describes the release it uses, not the default.
+if (cd "$work/elsewhere" && tales --version --json) > "$work/handoff-version.txt" 2>&1; then
+  fail "--version in a workspace pinned to 9.9.9 answered for another release: $(cat "$work/handoff-version.txt")"
+fi
+grep -q "Tales 9.9.9" "$work/handoff-version.txt" || fail "--version didn't go for Tales 9.9.9: $(cat "$work/handoff-version.txt")"
 
 step "giving the ruleset a TypeScript script"
 rules=modules/smoke-rules

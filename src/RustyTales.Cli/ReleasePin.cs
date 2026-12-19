@@ -131,12 +131,20 @@ internal static class ReleasePin
     /// For a release (<paramref name="fromRelease"/>), a command whose workspace pins another
     /// release: with the launcher's <paramref name="handoff"/> file, writes that release's version
     /// there and returns <see cref="HandoffExitCode"/>, so the launcher runs it; run directly,
-    /// refuses it. Null when the command runs here: from a source build, outside a workspace, or
-    /// on a workspace pinned to this release or to none.
+    /// refuses it. Help and <c>--version</c> go the same way through the launcher, so they describe
+    /// the release the workspace uses; run directly, a release describes itself. Null when the
+    /// command runs here: from a source build, outside a workspace, or on a workspace pinned to
+    /// this release or to none.
     /// </summary>
     public static int? Route(IReadOnlyList<string> args, string workingDirectory, bool fromRelease, string? handoff, Output printer)
     {
-        if (!fromRelease || Other(args, workingDirectory) is not (ModuleVersion pinned, ModuleDiagnostic refusal))
+        bool describesItself = args.Count == 0 || args[0] is "help" or "--help" or "-h" or "--version" or "-V" or "version";
+        if (!fromRelease || (describesItself && string.IsNullOrEmpty(handoff)))
+        {
+            return null;
+        }
+
+        if (Other(args, workingDirectory) is not (ModuleVersion pinned, ModuleDiagnostic refusal))
         {
             return null;
         }

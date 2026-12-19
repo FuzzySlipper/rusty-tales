@@ -292,6 +292,13 @@ internal static class TalesCli
     {
         domains ??= TalesDomains.Default;
         Output printer = new(output, workingDirectory, args.Contains("--json"));
+
+        // A command on a workspace that pins another release goes to that release.
+        if (ReleasePin.Route(args, workingDirectory, TalesRelease.Root is not null, Environment.GetEnvironmentVariable("TALES_HANDOFF"), printer) is int routed)
+        {
+            return routed;
+        }
+
         if (args.Count == 0 || args[0] is "help" or "--help" or "-h")
         {
             output.Write(Help);
@@ -301,12 +308,6 @@ internal static class TalesCli
         if (args[0] is "--version" or "-V" or "version")
         {
             return PrintVersion(args.Skip(1), printer);
-        }
-
-        // A command on a workspace that pins another release goes to that release.
-        if (ReleasePin.Route(args, workingDirectory, TalesRelease.Root is not null, Environment.GetEnvironmentVariable("TALES_HANDOFF"), printer) is int routed)
-        {
-            return routed;
         }
 
         switch (args[0])

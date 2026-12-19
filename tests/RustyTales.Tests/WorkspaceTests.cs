@@ -121,6 +121,16 @@ public sealed class WorkspaceTests
         using StringWriter handedText = new();
         Assert.Equal(ReleasePin.HandoffExitCode, ReleasePin.Route(build, scratch.Root, fromRelease: true, handoff, new Output(handedText, scratch.Root, json: false)));
         Assert.Equal(other.ToString(), File.ReadAllText(handoff).Trim());
+
+        // Help and --version through the launcher describe the pinned release; run directly, this one.
+        foreach (string[] describe in new[] { new[] { "--version", "--json" }, ["help"], [] })
+        {
+            File.Delete(handoff);
+            Assert.Equal(ReleasePin.HandoffExitCode, ReleasePin.Route(describe, scratch.Root, fromRelease: true, handoff, new Output(handedText, scratch.Root, json: false)));
+            Assert.Equal(other.ToString(), File.ReadAllText(handoff).Trim());
+            Assert.Null(ReleasePin.Route(describe, scratch.Root, fromRelease: true, handoff: null, new Output(handedText, scratch.Root, json: false)));
+        }
+
         Assert.Equal("", handedText.ToString());
 
         // A source build, and a workspace pinned to this release, run the command here.
