@@ -30,12 +30,14 @@ export function installPageWorkspace(target = globalThis) {
 
       const list = await response.json();
       const started = performance.now();
-      for (const file of [...(list.modules ?? []), 'workspace.json']) {
+      // The packed modules the workspace requires (its deps), then its own modules and the list.
+      const files = [...(list.dependencies ?? []), ...(list.modules ?? [])];
+      for (const file of [...files, 'workspace.json']) {
         await rustyContent.install(new URL(file, folder).href);
       }
 
       const result = await rustyDebug.execute('tales.reload');
-      return { ...result, installed: list.modules ?? [], notes: list.notes ?? [], milliseconds: Math.round(performance.now() - started) };
+      return { ...result, installed: files, notes: list.notes ?? [], milliseconds: Math.round(performance.now() - started) };
     },
   };
 }

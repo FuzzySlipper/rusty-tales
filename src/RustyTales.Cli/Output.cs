@@ -226,7 +226,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         return ok ? TalesCli.Ok : TalesCli.Invalid;
     }
 
-    public int WorkspacePacked(Workspace workspace, string directory, IReadOnlyList<string> containers, IReadOnlyList<string> notes)
+    public int WorkspacePacked(Workspace workspace, string directory, IReadOnlyList<string> containers, IReadOnlyList<string> dependencies, IReadOnlyList<string> notes)
     {
         if (json)
         {
@@ -237,6 +237,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                 directory = Display(directory),
                 list = Display(Path.Combine(directory, PageWorkspace.FileName)),
                 containers,
+                dependencies,
                 notes,
             });
         }
@@ -246,6 +247,11 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             foreach (string container in containers)
             {
                 writer.WriteLine($"  {container}");
+            }
+
+            foreach (string dependency in dependencies)
+            {
+                writer.WriteLine($"  {dependency} (required, from the workspace's module folders)");
             }
 
             foreach (string note in notes)

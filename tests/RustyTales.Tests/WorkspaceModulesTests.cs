@@ -520,6 +520,72 @@ public sealed class WorkspaceModulesTests
     }
 
     [Fact]
+    public void APackedPageCarriesTheWorkspacesPackedRequiresAndOpensItsCampaign()
+    {
+        // #11967: the v0.1.0 release's mines workspace, whose campaign's requires exist only as packed deps.
+        using TempModules scratch = new();
+        string fixture = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "release-0.1.0-fuse");
+        string workspace = Path.Combine(scratch.Root, "workspace");
+        CopyDirectory(Path.Combine(fixture, "source", "mines"), Path.Combine(workspace, "modules", "mines"));
+        string deps = Path.Combine(workspace, "deps");
+        Directory.CreateDirectory(deps);
+        string[] powder = ["powder-art-0.1.0.rpak", "powder-fuse-0.1.0.rpak", "powder-rules-0.1.0.rpak"];
+        foreach (string pack in powder)
+        {
+            File.Copy(Path.Combine(fixture, "modules", pack), Path.Combine(deps, pack));
+        }
+
+        WriteWorkspace(workspace, ["modules/mines"], "modules", "deps");
+        string page = Path.Combine(scratch.Root, "page", "workspace");
+        (int code, string printed) = CampaignTests.Run(scratch, "workspace", "pack", workspace, "--out", page);
+        Assert.True(code == 0, printed);
+        PageWorkspaceList list = PageWorkspace.Read(page)!;
+        Assert.Equal(["mines-0.1.0.rpak"], list.Containers);
+        Assert.Equal(powder, list.Required.Order(StringComparer.Ordinal));
+        foreach (string pack in powder)
+        {
+            Assert.Equal(File.ReadAllBytes(Path.Combine(deps, pack)), File.ReadAllBytes(Path.Combine(page, pack)));
+        }
+
+        // The page opens what the list names, as it installed them, and plays Minefield.
+        using (EngineTestHost host = EngineTestHost.Create())
+        {
+            host.Call(engine =>
+            {
+                ModuleLibrary library = new(problems =>
+                {
+                    List<ProductContentBundle> modules = [];
+                    WorkspaceModules.OpenInstalledByPage(engine.Content, page, modules, problems);
+                    return modules;
+                });
+                List<string> problems = [];
+                IReadOnlyList<CampaignChoice> campaigns = library.Campaigns(problems);
+                Assert.True(problems.Count == 0, string.Join("\n", problems));
+                ModuleSet set = library.Load(Assert.Single(campaigns, campaign => campaign.Title == "Minefield").Bundle, []);
+                Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(diagnostic => diagnostic.Message)));
+                Assert.Equal(["powder-art", "powder-fuse", "powder-rules"], set.LoadOrder.Select(module => module.Manifest.Id).Where(id => id != "mines").Order(StringComparer.Ordinal));
+            });
+        }
+
+        // Packing again neither refuses the folder nor removes anything.
+        (code, printed) = CampaignTests.Run(scratch, "workspace", "pack", workspace, "--out", page);
+        Assert.True(code == 0, printed);
+        Assert.Equal(powder, PageWorkspace.Read(page)!.Required.Order(StringComparer.Ordinal));
+        Assert.All(powder.Append("mines-0.1.0.rpak"), file => Assert.True(File.Exists(Path.Combine(page, file)), file));
+
+        // A dep the workspace drops leaves the page; a container the pack didn't put there still stops it.
+        File.Delete(Path.Combine(deps, "powder-art-0.1.0.rpak"));
+        (code, printed) = CampaignTests.Run(scratch, "workspace", "pack", workspace, "--out", page);
+        Assert.True(code == 0, printed);
+        Assert.False(File.Exists(Path.Combine(page, "powder-art-0.1.0.rpak")));
+        Assert.Equal(["powder-fuse-0.1.0.rpak", "powder-rules-0.1.0.rpak"], PageWorkspace.Read(page)!.Required.Order(StringComparer.Ordinal));
+        File.Copy(Path.Combine(fixture, "modules", "powder-alarm-0.1.0.rpak"), Path.Combine(page, "powder-alarm-0.1.0.rpak"));
+        (code, printed) = CampaignTests.Run(scratch, "workspace", "pack", workspace, "--out", page);
+        Assert.Equal(TalesCli.Invalid, code);
+        Assert.Contains("powder-alarm-0.1.0.rpak", printed, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void AWebExportsDependencyGoesBesideThePagesOwnVersion()
     {
         // #11922: two campaigns need classic 0.1.0 (built into the page) and 0.1.1 (carried); the page keeps both.

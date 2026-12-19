@@ -225,9 +225,14 @@ await talesWorkspace.reload('workspace/')   // then: rustyDebug.execute('tales.s
 Game uses for `TALES_WORKSPACES` (`WorkspacePacking`): unchanged modules are
 left alone, and a module with errors keeps its last good container. It writes
 `workspace.json` beside the containers, listing them with the notes the desktop
-Game would show (default folder `.tales/page/`). Give it a folder of its own:
-it refuses one holding containers it didn't pack there, such as the page's own
-`product.rpak`, and only ever removes containers it packed. `talesWorkspace.reload`
+Game would show (default folder `.tales/page/`). The `.rpak` files directly in
+the workspace's `tales.json` module folders (packed modules it requires, such
+as a released extension in `deps/`) are copied beside them and listed as its
+`dependencies`, as the desktop player opens them in place; when two folders
+hold the same file name, the first folder's is copied. Give it a folder of its
+own: it refuses one holding containers it didn't pack or copy there, such as
+the page's own `product.rpak`, and only ever removes containers it packed or
+copied. `talesWorkspace.reload`
 installs what the list names into the page (the Engine's
 `rustyContent.install`) and runs `tales.reload`, which opens the containers the
 newest list names, and only those, in place of the page's built-in copies and
@@ -388,9 +393,9 @@ example `"modules": ["modules", "deps"]`) so `tales workspace build` and the
 desktop player find it, or pass it with `--modules` to a single command.
 The desktop player opens the `.rpak` files directly in each listed folder,
 in place of an installed copy of the same version; other installed versions
-stay available to other campaigns and saves. A browser page made with
-`tales workspace pack` doesn't carry them yet: it lists only the workspace's
-own modules.
+stay available to other campaigns and saves. `tales workspace pack` copies
+them into a browser page's folder too, and `tales workspace export --web`
+carries the ones its campaigns load.
 
 ### A Tales commit (`tales workspace pair`)
 

@@ -129,7 +129,9 @@ internal static class WorkspaceCommand
     /// Repacks the workspace's changed modules for a browser page, with what
     /// the desktop Game does for <c>TALES_WORKSPACES</c>: into <c>--out</c>
     /// (default <c>.tales/page/</c>), a folder of the page's site, with
-    /// <c>workspace.json</c> listing the containers and the notes. The page
+    /// <c>workspace.json</c> listing the containers and the notes, with the
+    /// packed modules in its <c>tales.json</c> module folders (such as
+    /// <c>deps/</c>) copied beside them as its dependencies. The page
     /// installs them and refreshes with <c>talesWorkspace.reload()</c>.
     /// Scripts are compiled first; a script or module with errors keeps its
     /// last packed copy.
@@ -155,6 +157,7 @@ internal static class WorkspaceCommand
             : Path.Combine(workspace.RootDirectory, ".tales", "page");
         Workspace authoring = workspace.WithInferredAuthoring() ?? workspace;
         List<string> foreign = Directory.Exists(packed) ? WorkspacePacking.Foreign(packed, authoring.RootDirectory) : [];
+        IReadOnlyList<string> earlier = PageWorkspace.Read(packed)?.Required ?? [];
         if (foreign.Count > 0)
         {
             return output.Problems([new ModuleDiagnostic(
@@ -173,8 +176,9 @@ internal static class WorkspaceCommand
         Directory.CreateDirectory(packed);
         ModuleSets.PackWorkspace(workspace, domains, packed, notes);
         List<string> containers = WorkspacePacking.Packed(packed, authoring.RootDirectory);
-        PageWorkspace.Write(packed, new PageWorkspaceList(containers, notes));
-        return output.WorkspacePacked(workspace, packed, containers, notes);
+        List<string> dependencies = WorkspacePacking.CarryRequired(workspace, packed, earlier);
+        PageWorkspace.Write(packed, new PageWorkspaceList(containers, notes, Dependencies: dependencies));
+        return output.WorkspacePacked(workspace, packed, containers, dependencies, notes);
     }
 
     /// <summary>

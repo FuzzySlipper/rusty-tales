@@ -266,19 +266,80 @@ public static class WorkspacePacking
 
     /// <summary>
     /// The containers in <paramref name="directory"/> that
-    /// <paramref name="workspaceRoot"/> didn't pack there, such as a built
-    /// page's <c>product.rpak</c> or another workspace's modules. Packing
-    /// there could replace them, so <c>tales workspace pack</c> refuses such
-    /// a directory.
+    /// <paramref name="workspaceRoot"/> didn't pack or carry there, such as a
+    /// built page's <c>product.rpak</c> or another workspace's modules.
+    /// Packing there could replace them, so <c>tales workspace pack</c>
+    /// refuses such a directory.
     /// </summary>
     public static List<string> Foreign(string directory, string workspaceRoot)
     {
         HashSet<string> owned = Packed(directory, workspaceRoot).ToHashSet(StringComparer.Ordinal);
+        owned.UnionWith((PageWorkspace.Read(directory)?.Required ?? []).Select(file => Path.GetFileName(file)));
         return InstalledModules.In(directory, [])
             .Select(path => Path.GetFileName(path))
             .Where(file => !owned.Contains(file))
             .Order(StringComparer.Ordinal)
             .ToList();
+    }
+
+    /// <summary>
+    /// Copies the containers directly in <paramref name="workspace"/>'s
+    /// <c>tales.json</c> module folders (packed modules it requires, such as a
+    /// released extension in <c>deps/</c>, which the desktop player opens in
+    /// place) into <paramref name="directory"/> beside its packed modules, for
+    /// a browser page, and removes the ones in <paramref name="earlier"/> (what
+    /// the last pack carried) that are gone. Returns their file names. A file
+    /// the workspace packs itself is left out, and when two folders hold the
+    /// same file name, the first folder's copy is carried. A copy whose size
+    /// and modified time match its source is left as it is.
+    /// </summary>
+    public static List<string> CarryRequired(Workspace workspace, string directory, IReadOnlyList<string> earlier)
+    {
+        string target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        HashSet<string> packed = Packed(directory, workspace.RootDirectory).ToHashSet(StringComparer.Ordinal);
+        List<string> carried = [];
+        foreach (string folder in workspace.ModuleDirectories)
+        {
+            if (Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) == target)
+            {
+                continue;
+            }
+
+            foreach (string container in InstalledModules.In(folder, []))
+            {
+                string name = Path.GetFileName(container);
+                if (packed.Contains(name) || carried.Contains(name))
+                {
+                    continue;
+                }
+
+                CopyChanged(container, Path.Combine(directory, name));
+                carried.Add(name);
+            }
+        }
+
+        foreach (string name in earlier.Select(file => Path.GetFileName(file)))
+        {
+            if (!carried.Contains(name) && !packed.Contains(name))
+            {
+                File.Delete(Path.Combine(directory, name));
+            }
+        }
+
+        return carried;
+    }
+
+    private static void CopyChanged(string source, string destination)
+    {
+        FileInfo from = new(source);
+        FileInfo to = new(destination);
+        if (to.Exists && to.Length == from.Length && to.LastWriteTimeUtc == from.LastWriteTimeUtc)
+        {
+            return;
+        }
+
+        File.Copy(source, destination, overwrite: true);
+        File.SetLastWriteTimeUtc(destination, from.LastWriteTimeUtc);
     }
 
     /// <summary>
