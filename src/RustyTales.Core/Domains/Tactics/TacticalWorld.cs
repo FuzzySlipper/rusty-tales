@@ -130,6 +130,11 @@ internal sealed partial class TacticalWorld
             return $"a wall blocks {placement.Name}'s way {Facings.Name(direction)}.";
         }
 
+        if (placement.Party && _context.Runner.Doors.BlockedStepReason(Area, body.X, body.Y, direction) is string doorBlocked)
+        {
+            return doorBlocked;
+        }
+
         if (Crossing(body, toX, toY) is TacticalBody oncoming)
         {
             return $"{PlacementOf(oncoming).Name} is coming through from [{toX}, {toY}].";

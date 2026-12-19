@@ -1,5 +1,6 @@
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
@@ -203,9 +204,9 @@ internal static class FeatureCommands
 
         public override bool Extensible => true;
 
-        public override IReadOnlyList<string> Syntax => ["throw <member> <item>", "throw <member> <item> <direction>", "throw <item> <direction>", "throw <item> at <object>"];
+        public override IReadOnlyList<string> Syntax => ["throw <member> <item>", "throw <member> <item> <direction>", "throw <item> <direction>", "throw <item> at <object|foe>"];
 
-        public override string Description => "Throws a carried item at an area object, or along a direction, where it lands, crosses illusory walls, presses plates or strikes a hostile.";
+        public override string Description => "Throws a carried item at an area object or foe, or along a direction, where it lands, crosses illusory walls, presses plates or strikes a hostile.";
 
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out IReadOnlyList<string> payload)
         {
@@ -219,9 +220,48 @@ internal static class FeatureCommands
             DiceRoller dice = campaign.Dice;
             Puzzles puzzles = campaign.Runner.Puzzles;
             string last = words[^1].ToLowerInvariant();
-            if (words.Skip(1).Any(word => word.Equals("at", StringComparison.OrdinalIgnoreCase) || word.Equals("on", StringComparison.OrdinalIgnoreCase))
-                && campaign.Runner.AreaObjects.TryExecuteVerbNoun(Line(words), dice, campaign.FactSink, reportNearMiss: false))
+            int prepIndex = -1;
+            for (int i = 2; i < words.Count - 1; i++)
             {
+                if (words[i].Equals("at", StringComparison.OrdinalIgnoreCase)
+                    || words[i].Equals("on", StringComparison.OrdinalIgnoreCase))
+                {
+                    prepIndex = i;
+                    break;
+                }
+            }
+
+            if (prepIndex >= 2)
+            {
+                if (campaign.Runner.AreaObjects.TryExecuteVerbNoun(Line(words), dice, campaign.FactSink, reportNearMiss: false))
+                {
+                    campaign.EnsureEmptyPartyWipeFallback();
+                    return;
+                }
+
+                int? targetMember = null;
+                string itemToken;
+                if (prepIndex >= 3 && TryMember(campaign, words[1], out int explicitMember))
+                {
+                    targetMember = explicitMember;
+                    itemToken = string.Join(" ", words.Skip(2).Take(prepIndex - 2));
+                }
+                else
+                {
+                    itemToken = string.Join(" ", words.Skip(1).Take(prepIndex - 1));
+                }
+
+                string targetToken = string.Join(" ", words.Skip(prepIndex + 1));
+                if (TryResolveThrowTargetDirection(campaign, targetToken, out Facing targetDir))
+                {
+                    puzzles.ThrowItem(targetMember, itemToken, Facings.Name(targetDir), dice, campaign.FactSink);
+                }
+                else
+                {
+                    campaign.FactSink.Add(new RefusedFact(
+                        $"There is no '{targetToken}' here to throw '{itemToken}' at. Use throw <item> <north|south|east|west> or throw <item> at <object|foe>."));
+                }
+
                 campaign.EnsureEmptyPartyWipeFallback();
                 return;
             }
@@ -247,6 +287,71 @@ internal static class FeatureCommands
             }
 
             campaign.EnsureEmptyPartyWipeFallback();
+        }
+
+        private static bool TryResolveThrowTargetDirection(CampaignContext campaign, string targetToken, out Facing direction)
+        {
+            if (Facings.TryParse(targetToken, out direction))
+            {
+                return true;
+            }
+
+            CampaignState state = campaign.Campaign;
+            double originX = state.X + 0.5;
+            double originY = state.Y + 0.5;
+            if (ContinuousWorldDomain.IsActive(state) && ContinuousWorldDomain.Find(state.Domains) is ContinuousPoseState pose)
+            {
+                originX = pose.X;
+                originY = pose.Y;
+            }
+
+            static Facing FacingForDelta(double dx, double dy, Facing fallback)
+            {
+                if (Math.Abs(dx) < 1e-6 && Math.Abs(dy) < 1e-6)
+                {
+                    return fallback;
+                }
+
+                return Math.Abs(dx) >= Math.Abs(dy)
+                    ? (dx >= 0 ? Facing.East : Facing.West)
+                    : (dy >= 0 ? Facing.South : Facing.North);
+            }
+
+            if (TacticsDomain.Find(state.Domains) is TacticsState tactics
+                && tactics.Areas.TryGetValue(state.Area.QualifiedId, out SortedDictionary<string, TacticalBody>? bodies))
+            {
+                TacticalBody? matched = bodies.Values.FirstOrDefault(b =>
+                    !b.Id.Equals("party", StringComparison.OrdinalIgnoreCase)
+                    && !b.Id.StartsWith("party_member_", StringComparison.OrdinalIgnoreCase)
+                    && b.Id.Equals(targetToken, StringComparison.OrdinalIgnoreCase))
+                    ?? bodies.Values.FirstOrDefault(b =>
+                        !b.Id.Equals("party", StringComparison.OrdinalIgnoreCase)
+                        && !b.Id.StartsWith("party_member_", StringComparison.OrdinalIgnoreCase)
+                        && b.Id.Contains(targetToken, StringComparison.OrdinalIgnoreCase));
+                if (matched is not null)
+                {
+                    double tx = matched.HasWorldPose ? matched.WorldX!.Value : matched.X + 0.5;
+                    double ty = matched.HasWorldPose ? matched.WorldY!.Value : matched.Y + 0.5;
+                    direction = FacingForDelta(tx - originX, ty - originY, state.Facing);
+                    return true;
+                }
+            }
+
+            IReadOnlyList<ActiveActor> actors = campaign.Runner.Actors.InArea();
+            ActiveActor? actor = actors.FirstOrDefault(a =>
+                a.Id.Equals(targetToken, StringComparison.OrdinalIgnoreCase)
+                || a.Name.Equals(targetToken, StringComparison.OrdinalIgnoreCase))
+                ?? actors.FirstOrDefault(a =>
+                    a.Id.Contains(targetToken, StringComparison.OrdinalIgnoreCase)
+                    || a.Name.Contains(targetToken, StringComparison.OrdinalIgnoreCase));
+            if (actor is not null)
+            {
+                direction = FacingForDelta((actor.X + 0.5) - originX, (actor.Y + 0.5) - originY, state.Facing);
+                return true;
+            }
+
+            direction = state.Facing;
+            return false;
         }
     }
 

@@ -1272,6 +1272,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         double startX = pose.X;
         double startY = pose.Y;
 
+        bool triedBlockingDoor = false;
+        bool doorRefused = false;
         for (int i = 0; i < steps; i++)
         {
             if (Tactics.TacticsPacing.ContinuousMoveRefusal(runner) is not null)
@@ -1292,6 +1294,24 @@ public sealed class ContinuousWorldDomain : ITalesDomain
 
             double moved = Math.Sqrt(((pose.X - startX) * (pose.X - startX)) + ((pose.Y - startY) * (pose.Y - startY)));
             double stepMoved = Math.Sqrt(((pose.X - beforeX) * (pose.X - beforeX)) + ((pose.Y - beforeY) * (pose.Y - beforeY)));
+            if (stepMoved < 1e-4 && !triedBlockingDoor)
+            {
+                triedBlockingDoor = true;
+                int doorResult = TryHandleBlockingDoorAhead(runner, pose, forward, strafe, dice, facts);
+                if (doorResult > 0)
+                {
+                    // Opened a closed unlocked/keyed door immediately ahead: retry this stride step through the doorway.
+                    i--;
+                    continue;
+                }
+
+                if (doorResult < 0)
+                {
+                    doorRefused = true;
+                    break;
+                }
+            }
+
             if (moved >= stride - 0.02 || stepMoved < 1e-4)
             {
                 break;
@@ -1301,11 +1321,81 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         double totalMoved = Math.Sqrt(((pose.X - startX) * (pose.X - startX)) + ((pose.Y - startY) * (pose.Y - startY)));
         if (refuseIfBlocked && totalMoved < 0.05)
         {
-            facts.Add(new RefusedFact($"Blocked by terrain or obstacle at [{pose.X:F1}, {pose.Y:F1}]."));
+            if (!doorRefused)
+            {
+                facts.Add(new RefusedFact($"Blocked by terrain or obstacle at [{pose.X:F1}, {pose.Y:F1}]."));
+            }
+
             return;
         }
 
         facts.Add(new ContinuousMovedFact(runner.State.Area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, pose.SurfaceId));
+    }
+
+    /// <summary>
+    /// Checks for a closed <c>area.map</c> door immediately ahead along the commanded continuous movement vector.
+    /// Returns <c>1</c> if the door opened (collision synced), <c>-1</c> if a locked/closed door refused entry
+    /// (with its specific refusal already emitted), or <c>0</c> if no closed door blocks the path.
+    /// </summary>
+    private static int TryHandleBlockingDoorAhead(
+        CampaignRunner runner,
+        ContinuousPoseState pose,
+        double forward,
+        double strafe,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        Definition area = runner.State.Area;
+        if (!area.Json.TryGetProperty("map", out JsonElement mapEl) || mapEl.ValueKind != JsonValueKind.Array)
+        {
+            return 0;
+        }
+
+        double yawRad = pose.Yaw * Math.PI / 180.0;
+        double moveX = (forward * Math.Sin(yawRad)) + (strafe * Math.Cos(yawRad));
+        double moveY = (forward * (-Math.Cos(yawRad))) + (strafe * Math.Sin(yawRad));
+        if ((moveX * moveX) + (moveY * moveY) < 1e-6)
+        {
+            return 0;
+        }
+
+        Facing dir = Math.Abs(moveX) >= Math.Abs(moveY)
+            ? (moveX >= 0 ? Facing.East : Facing.West)
+            : (moveY >= 0 ? Facing.South : Facing.North);
+
+        AreaMap map = runner.Grid.Map(area);
+        int cx = Math.Clamp((int)Math.Floor(pose.X), 0, Math.Max(0, map.Width - 1));
+        int cy = Math.Clamp((int)Math.Floor(pose.Y), 0, Math.Max(0, map.Height - 1));
+        double distToEdge = dir switch
+        {
+            Facing.East => (cx + 1.0) - pose.X,
+            Facing.West => pose.X - cx,
+            Facing.South => (cy + 1.0) - pose.Y,
+            _ => pose.Y - cy,
+        };
+        if (distToEdge > 0.75 || !map.ContainsEdge(cx, cy, dir))
+        {
+            return 0;
+        }
+
+        AreaEdge canonical = new AreaEdge(cx, cy, dir).Canonical;
+        Edge raw = runner.Grid.BaseEdgeFor(area, map, canonical.X, canonical.Y, canonical.Facing);
+        string edgeKey = runner.State.EdgeKey(area, canonical);
+        bool isClosedDoor = (raw == Edge.Door || (raw == Edge.Secret && runner.State.FoundSecrets.Contains(edgeKey)))
+            && !runner.State.OpenedDoors.Contains(edgeKey);
+        if (!isClosedDoor)
+        {
+            return 0;
+        }
+
+        bool opened = runner.Doors.OpenEdge(canonical, "open", dice, facts);
+        if (opened)
+        {
+            runner.Continuous.SyncPlaceCollision(area, out _);
+            return 1;
+        }
+
+        return -1;
     }
 
     private sealed class StepStrideCommand : Command<(string Direction, double? Stride)>

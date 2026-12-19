@@ -225,6 +225,70 @@ public sealed class Doors(CampaignRunner runner)
             return false;
         }
 
+        string ways = FormatLockWays(door, direction);
+        facts.Add(new RefusedFact($"the door {Facings.Name(direction)} is locked; {ways}."));
+        return false;
+    }
+
+    /// <summary>
+    /// Preview whether a party step from (<paramref name="x"/>, <paramref name="y"/>) toward
+    /// <paramref name="direction"/> in <paramref name="area"/> will be refused by a locked or
+    /// schedule-closed door before starting a timed tactical motion (avoiding a misleading
+    /// "steps from X to Y" message when the door cannot open).
+    /// </summary>
+    internal string? BlockedStepReason(Definition area, int x, int y, Facing direction)
+    {
+        if (area != State.Area)
+        {
+            return null;
+        }
+
+        AreaMap map = runner.Grid.Map(area);
+        if (!map.ContainsEdge(x, y, direction))
+        {
+            return null;
+        }
+
+        Edge raw = runner.Grid.BaseEdgeFor(area, map, x, y, direction);
+        if (raw != Edge.Door)
+        {
+            return null;
+        }
+
+        AreaEdge canonical = new AreaEdge(x, y, direction).Canonical;
+        string edgeKey = State.EdgeKey(area, canonical);
+        if (State.OpenedDoors.Contains(edgeKey))
+        {
+            return null;
+        }
+
+        DoorInfo door = DoorForEdge(canonical, direction);
+        if (!door.HasDescriptor)
+        {
+            return State.Features.LockedDoors.Contains(edgeKey)
+                ? $"the door {Facings.Name(direction)} is locked."
+                : null;
+        }
+
+        if (OpeningHoursSchedule.TryRead(door.Descriptor, $"$.doors[{door.Index}]") is OpeningHoursSchedule schedule)
+        {
+            (bool isOpen, string? closedMessage) = schedule.Check(runner.CurrentDate);
+            if (!isOpen && schedule.ClosedEventPath is null)
+            {
+                return closedMessage;
+            }
+        }
+
+        if (!Locked(door) || HasKey(door) || door.Descriptor.TryGetProperty("event", out _))
+        {
+            return null;
+        }
+
+        return $"the door {Facings.Name(direction)} is locked; {FormatLockWays(door, direction)}.";
+    }
+
+    private string FormatLockWays(DoorInfo door, Facing direction)
+    {
         string? requiredKeyName = door.Descriptor.TryGetProperty("key", out _)
             && Rules.TryReference(State.Area, $"$.doors[{door.Index}].key") is Definition keyDef
             ? keyDef.Name
@@ -241,24 +305,16 @@ public sealed class Doors(CampaignRunner runner)
             alternatives.Add($"force {Facings.Name(direction)}");
         }
 
-        string ways;
         if (requiredKeyName is not null)
         {
-            ways = alternatives.Count == 0
+            return alternatives.Count == 0
                 ? $"requires {requiredKeyName}"
                 : $"requires {requiredKeyName}, or try {string.Join(" or ", alternatives)}";
         }
-        else if (alternatives.Count > 0)
-        {
-            ways = $"try {string.Join(" or ", alternatives)}";
-        }
-        else
-        {
-            ways = "no key, check or event opens it";
-        }
 
-        facts.Add(new RefusedFact($"the door {Facings.Name(direction)} is locked; {ways}."));
-        return false;
+        return alternatives.Count > 0
+            ? $"try {string.Join(" or ", alternatives)}"
+            : "no key, check or event opens it";
     }
 
     private bool CheckDoor(DoorInfo door, string method, DiceRoller dice, List<PlayFact> facts)

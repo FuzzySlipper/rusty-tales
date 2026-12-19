@@ -1355,7 +1355,16 @@ public sealed class Equipment(CampaignRunner runner)
         return true;
     }
 
-    internal string CarriedGuidance(Character character) => $"Use equip <member> <item-id> with a carried item. Carried: {ItemChoices(runner.Packs.PackOf(State, character))}";
+    internal string CarriedGuidance(Character character, string? verb = null)
+    {
+        string hint = verb switch
+        {
+            "throw" => "Use throw <item> <direction> or throw <item> at <object|foe> with a carried item.",
+            "drop" => "Use drop <item> with a carried item.",
+            _ => "Use equip <member> <item-id> with a carried item.",
+        };
+        return $"{hint} Carried: {ItemChoices(runner.Packs.PackOf(State, character))}";
+    }
 
     private string EquippedGuidance(Character character) => $"Use unequip <member> <item-id> with one of {character.Name}'s equipped items: {ItemChoices(character.Equipment)}";
 

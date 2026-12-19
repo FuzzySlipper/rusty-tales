@@ -343,8 +343,10 @@ export function createFpsBar(ui, send) {
   };
 
   const setPointerLocked = (locked) => {
-    lockBtn.textContent = locked ? '✕ Unlock' : '◎ Look';
+    lockBtn.textContent = locked ? '✕' : '◎';
     lockBtn.dataset.state = locked ? 'locked' : 'unlocked';
+    lockBtn.title = locked ? 'Release mouse look (Esc)' : 'Toggle mouse look (L)';
+    lockBtn.setAttribute('aria-label', locked ? 'Release mouse look' : 'Toggle mouse look');
   };
 
   return { node, render, setPointerLocked };

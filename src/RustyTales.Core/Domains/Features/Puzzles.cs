@@ -200,7 +200,7 @@ public sealed class Puzzles(CampaignRunner runner)
             cellIndex = pack.IndexOf(item);
             if (cellIndex < 0)
             {
-                facts.Add(new RefusedFact($"{item.Name} is not in {runner.Equipment.PackLabel(character)}. {runner.Equipment.CarriedGuidance(character)}"));
+                facts.Add(new RefusedFact($"{item.Name} is not in {runner.Equipment.PackLabel(character)}. {runner.Equipment.CarriedGuidance(character, verb)}"));
                 return false;
             }
 
@@ -233,7 +233,7 @@ public sealed class Puzzles(CampaignRunner runner)
 
         if (facts.Count == 0)
         {
-            facts.Add(new RefusedFact($"'{itemOrPlace}' is not in {runner.Equipment.PackLabel(character)}. {runner.Equipment.CarriedGuidance(character)}"));
+            facts.Add(new RefusedFact($"'{itemOrPlace}' is not in {runner.Equipment.PackLabel(character)}. {runner.Equipment.CarriedGuidance(character, verb)}"));
         }
 
         return false;

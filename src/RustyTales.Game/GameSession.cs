@@ -3154,7 +3154,14 @@ internal sealed class GameSession(ModuleLibrary library)
             }
 
             // Menu options and typed prompts are rendered as interactive controls in the UI, so log only the prompt text.
-            Log.Add(fact is MenuFact menu ? menu.Text : fact is PromptFact promptFact ? promptFact.Text : fact.Describe());
+            // Keep internal script refusal plumbing ("<mod>'s op <name> was refused:") out of player-facing logs unless verbose journal is on.
+            Log.Add(fact switch
+            {
+                MenuFact menu => menu.Text,
+                PromptFact promptFact => promptFact.Text,
+                RustyTales.Sdk.Scripts.ScriptRefusedFact scriptRefused when !VerboseJournal => $"Can't: {scriptRefused.Reason}",
+                _ => fact.Describe(),
+            });
         }
 
         if (Log.Count > LogLines)

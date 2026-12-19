@@ -1522,7 +1522,7 @@ internal static class ConsoleCommands
     {
         if (session.Screen == Screen.Play)
         {
-            string baseHelp = "Play console: forward/back/left/right/north/east/south/west, search, look, status, journal [category], codex [category], talk [name|dir], ask <topic>, ask <npc> about <topic>, bye, choose <n>, adjacent objects (look at <obj>, <verb> <obj>, throw <item> at <obj>, use <item> on <obj>, give <item> to <obj>, cast <spell> at <obj>), equip <member> <item|C5>, unequip <member> <item|slot>, move <from> <to>, discard <place>, use <member> <item|C5> [target], cast <member> <spell>, inv [member|close], combatmode <auto|manual> [member], pass-lead <seat>, spells/memorise, save [slot], load [slot], stable save/export, say <msg>.";
+            string baseHelp = "Play console: forward/back/left/right/north/east/south/west, search, look, status, journal [category], codex [category], talk [name|dir], ask <topic>, ask <npc> about <topic>, bye, choose <n>, adjacent objects (look at <obj>, <verb> <obj>, throw <item> <dir>, throw <item> at <obj|foe>, use <item> on <obj>, give <item> to <obj>, cast <spell> at <obj>), equip <member> <item|C5>, unequip <member> <item|slot>, move <from> <to>, discard <place>, use <member> <item|C5> [target], cast <member> <spell>, inv [member|close], combatmode <auto|manual> [member], pass-lead <seat>, spells/memorise, save [slot], load [slot], stable save/export, say <msg>.";
             IReadOnlyList<string> scriptVerbs = CampaignRunner.ScriptCommandVerbs(session.Runner?.Rules.Scripts);
             return scriptVerbs.Count > 0
                 ? $"{baseHelp}\nModule commands: {string.Join(", ", scriptVerbs)}. (Type 'help <command>' for details.)"
