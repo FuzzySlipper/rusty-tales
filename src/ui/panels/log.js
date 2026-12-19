@@ -182,13 +182,13 @@ export function createLog(send, ui) {
     if (!clicked || clicked === cmdToggle || !promptOpen || prompt.hidden) {
       return;
     }
-    setTimeout(() => {
-      const active = document.activeElement;
-      const untouched = active === clicked || active === null || active === document.body;
-      if (untouched && promptOpen && !prompt.hidden && !ui?.isOpen?.()) {
-        command.focus({ preventScroll: true });
-      }
-    }, 0);
+    // At once, after the button's own handler: Chromium runs input ahead of timers, so a deferred
+    // refocus lost the first letter typed straight after the click.
+    const active = document.activeElement;
+    const untouched = active === clicked || active === null || active === document.body;
+    if (untouched && !ui?.isOpen?.()) {
+      command.focus({ preventScroll: true });
+    }
   };
   document.addEventListener('click', onDocumentClick);
   const prompt = element('label', { class: 'gb-prompt', hidden: '' }, element('span', {}, '>_'), command);
