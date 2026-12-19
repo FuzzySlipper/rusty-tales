@@ -7,7 +7,10 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
+    <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]">
+      <!-- Building with the Engine source option compiles against its source project instead. -->
+      <ExcludeAssets Condition="'$(RustyEngineUseSourceDevelopment)' == 'true'">compile;runtime</ExcludeAssets>
+    </PackageReference>
     <ProjectReference Include="../RustyTales.Kernel/RustyTales.Kernel.csproj" />
     <ProjectReference Include="../RustyTales.Sdk/RustyTales.Sdk.csproj" />
     <InternalsVisibleTo Include="RustyTales.Game" />

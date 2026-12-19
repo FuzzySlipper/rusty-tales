@@ -38,8 +38,8 @@ internal static class ContentPacker
         }
     }
 
-    /// <summary>Returns the pinned pair's <c>rusty</c> executable when installed, else <c>"rusty"</c> from PATH.</summary>
-    internal static string FindRusty() => PairRusty() ?? "rusty";
+    /// <summary>Returns the release's own <c>rusty</c>, else the pinned pair's when installed, else <c>"rusty"</c> from PATH.</summary>
+    internal static string FindRusty() => TalesRelease.Rusty ?? PairRusty() ?? "rusty";
 
     /// <summary>Returns the pinned pair's <c>rusty-live-debug</c> executable when installed, else <c>"rusty-live-debug"</c> from PATH.</summary>
     internal static string FindLiveDebug()
@@ -60,6 +60,11 @@ internal static class ContentPacker
     /// <summary>Returns the pinned pair's <c>rusty-product-host</c> executable when installed, else <c>"rusty-product-host"</c> from PATH.</summary>
     internal static string FindProductHost()
     {
+        if (TalesRelease.ProductHost is string released)
+        {
+            return released;
+        }
+
         string? pair = PairRusty();
         if (pair is not null && Path.GetDirectoryName(pair) is string dir)
         {

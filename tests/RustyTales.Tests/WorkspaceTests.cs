@@ -80,6 +80,41 @@ public sealed class WorkspaceTests
     }
 
     [Fact]
+    public void A_new_workspace_pins_the_tales_release_that_made_it_and_a_bad_pin_is_reported()
+    {
+        using TempModules scratch = new();
+        List<ModuleDiagnostic> diagnostics = [];
+        Workspace workspace = WorkspaceScaffold.Create(Path.Combine(scratch.Root, "campaign"), diagnostics)!;
+        Assert.Empty(diagnostics);
+        Assert.Equal(TalesVersion.Current, workspace.TalesRelease);
+        Assert.Null(workspace.Tales);
+
+        using StringWriter inspected = new();
+        Assert.Equal(0, TalesCli.Run(["workspace", "inspect", workspace.RootDirectory, "--json"], inspected, scratch.Root));
+        Assert.Equal(TalesVersion.Text, JsonDocument.Parse(inspected.ToString()).RootElement.GetProperty("workspace").GetProperty("talesRelease").GetString());
+
+        scratch.Write("campaign/tales.json", """{ "modules": ["modules"], "tales": { "version": "latest", "commit": "main" } }""");
+        diagnostics.Clear();
+        Workspace? bad = Workspace.Read(workspace.RootDirectory, diagnostics);
+        Assert.Null(bad?.TalesRelease);
+        Assert.Contains(diagnostics, problem => problem.Rule == "workspace.tales.version" && problem.JsonPath == "$.tales.version");
+        Assert.Contains(diagnostics, problem => problem.Rule == "workspace.tales.unknown-field" && problem.JsonPath == "$.tales.commit");
+    }
+
+    [Fact]
+    public void Workspace_launch_from_a_source_build_says_how_to_play_the_workspace_instead()
+    {
+        using TempModules scratch = new();
+        scratch.Write("tales.json", """{ "modules": ["modules"] }""");
+        using StringWriter output = new();
+
+        int code = TalesCli.Run(["workspace", "launch", scratch.Root], output, scratch.Root);
+
+        Assert.Equal(TalesCli.Usage, code);
+        Assert.Contains("TALES_WORKSPACES=<workspace> rusty dev", output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void CliWorkspaceInspectListsAuthoredModulesAndEditableRoots()
     {
         using TempModules scratch = new();

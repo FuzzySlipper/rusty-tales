@@ -202,7 +202,9 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
 
             writer.WriteLine(workspace.Tales is TalesPairing tales
                 ? $"Tales: {tales.Commit} ({tales.Repository}); `node tales.mjs dev` builds and runs on it."
-                : "Tales: not paired (a workspace with native domains records its Tales with `tales workspace pair`).");
+                : workspace.TalesRelease is ModuleVersion release
+                    ? $"Tales: release {release}; the installed `tales` command runs this workspace on it."
+                    : "Tales: not pinned (a workspace records its Tales release with \"tales\": { \"version\" }, or a source pairing with `tales workspace pair`).");
             writer.WriteLine($"Documentation: {Display(Path.Combine(workspace.RootDirectory, "README.md"))} and {Display(Path.Combine(workspace.RootDirectory, "docs"))}.");
 
             writer.WriteLine("Editable roots:");
@@ -639,6 +641,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                 }
                 : null,
             tales = workspace.Tales is TalesPairing tales ? new { repository = tales.Repository, commit = tales.Commit } : null,
+            talesRelease = workspace.TalesRelease?.ToString(),
             editable = inspection.EditableDirectories.Select(directory => new { name = directory.Name, path = Display(directory.Path), exists = directory.Exists }),
             documentation = new[]
             {

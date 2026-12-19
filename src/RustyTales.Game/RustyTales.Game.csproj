@@ -3,6 +3,8 @@
     <RustyEngineProductEntryType>RustyTales.Game.RustyTalesProduct</RustyEngineProductEntryType>
     <RustyEngineProductId>rusty-tales</RustyEngineProductId>
     <RustyEngineProductTitle>Rusty Tales</RustyEngineProductTitle>
+    <!-- What a player starts in a release that rusty build writes. -->
+    <RustyEngineProductLauncherName>rusty-tales</RustyEngineProductLauncherName>
     <RustyEngineProductUiRoot>$(MSBuildProjectDirectory)/../ui</RustyEngineProductUiRoot>
     <RustyEngineProductUiEntry>main.js</RustyEngineProductUiEntry>
     <RustyEngineProductContentRoot>$(MSBuildProjectDirectory)/../../modules</RustyEngineProductContentRoot>
@@ -34,7 +36,10 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
+    <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]">
+      <!-- Building with the Engine source option compiles against its source project instead. -->
+      <ExcludeAssets Condition="'$(RustyEngineUseSourceDevelopment)' == 'true'">compile;runtime</ExcludeAssets>
+    </PackageReference>
     <ProjectReference Include="../RustyTales.Core/RustyTales.Core.csproj" />
     <ProjectReference Include="../RustyTales.Inference/RustyTales.Inference.csproj" />
     <ProjectReference Include="../RustyTales.Presentation/RustyTales.Presentation.csproj" />
@@ -42,6 +47,8 @@
          (none unless TalesWorkspaces, or TALES_WORKSPACES, names workspaces). -->
     <ProjectReference Include="../RustyTales.Baked.Game/RustyTales.Baked.Game.csproj" />
     <InternalsVisibleTo Include="RustyTales.Tests" />
+    <!-- A release that rusty build writes ships the tales CLI in tools/RustyTales.Cli/, on its own .NET. -->
+    <RustyEngineProductTool Include="../RustyTales.Cli/RustyTales.Cli.csproj" />
     <IlcArg Include="--substitution:$(MSBuildProjectDirectory)/Jint.AotSubstitutions.xml" Condition="'$(PublishAot)' == 'true'" />
   </ItemGroup>
 

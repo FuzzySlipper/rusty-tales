@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using RustyTales.Core.Authoring;
 using RustyTales.Kernel.Modules;
 using RustyTales.Sdk;
@@ -14,7 +15,7 @@ internal static class WorkspaceCommand
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--kit", "--id", "--title", "--commit", "--repository"], []);
         if (error is null && parsed.Positionals.Count == 0)
         {
-            error = "Usage: tales workspace new <dir> [--kit <id>] [--id <campaign-id>] [--title <title>] | inspect [<path>] | build [<path>] | export [<path>] | install [<path>] | pair [<path>] [--commit <sha>] [--repository <url>]";
+            error = "Usage: tales workspace new <dir> [--kit <id>] [--id <campaign-id>] [--title <title>] | inspect [<path>] | build [<path>] | export [<path>] | install [<path>] | launch [<path>] | pair [<path>] [--commit <sha>] [--repository <url>]";
         }
 
         if (error is not null)
@@ -40,8 +41,9 @@ internal static class WorkspaceCommand
             "build" => Build(parsed.Positionals.Skip(1), output, workingDirectory, domains),
             "export" => Export(parsed.Positionals.Skip(1), output, workingDirectory, domains, install: false),
             "install" => Export(parsed.Positionals.Skip(1), output, workingDirectory, domains, install: true),
+            "launch" => Launch(parsed.Positionals.Skip(1), output, workingDirectory),
             "pair" => Pair(parsed, output, workingDirectory),
-            _ => output.UsageError($"Unknown workspace command '{command}'. Use new, inspect, build, export, install or pair."),
+            _ => output.UsageError($"Unknown workspace command '{command}'. Use new, inspect, build, export, install, launch or pair."),
         };
     }
 
@@ -102,6 +104,40 @@ internal static class WorkspaceCommand
         TalesPairing pairing = new(repository, commit);
         WorkspacePairing.Write(workspace, pairing);
         return output.WorkspacePaired(workspace, pairing, diagnostics);
+    }
+
+    /// <summary>
+    /// Starts the desktop player of the Tales release this <c>tales</c> comes
+    /// from on the workspace (<c>TALES_WORKSPACES</c>): its title screen lists
+    /// the workspace's campaigns, played from source, repacked when they change.
+    /// </summary>
+    private static int Launch(IEnumerable<string> positionals, Output output, string workingDirectory)
+    {
+        string[] values = positionals.ToArray();
+        if (values.Length > 1)
+        {
+            return output.UsageError("Usage: tales workspace launch [<path>]");
+        }
+
+        string? launcher = TalesRelease.Launcher;
+        if (launcher is null)
+        {
+            return output.UsageError("`tales workspace launch` starts the desktop player of the Tales release this tales runs from, and this tales is a source build. From the Tales checkout, run `TALES_WORKSPACES=<workspace> rusty dev` instead.");
+        }
+
+        List<ModuleDiagnostic> diagnostics = [];
+        string path = values.Length == 0 ? workingDirectory : Path.GetFullPath(values[0], workingDirectory);
+        Workspace? workspace = Workspace.Find(path, diagnostics);
+        if (workspace is null || diagnostics.Count > 0)
+        {
+            return output.Problems(diagnostics);
+        }
+
+        ProcessStartInfo start = new(launcher) { UseShellExecute = false };
+        start.Environment["TALES_WORKSPACES"] = workspace.RootDirectory;
+        using Process player = Process.Start(start)!;
+        player.WaitForExit();
+        return player.ExitCode;
     }
 
     private static int Inspect(IEnumerable<string> positionals, Output output, string workingDirectory)

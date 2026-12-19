@@ -68,13 +68,15 @@ public sealed class Workspace
         string manifestPath,
         IReadOnlyList<WorkspacePath> modulePaths,
         AuthoringWorkspace? authoring,
-        TalesPairing? tales)
+        TalesPairing? tales,
+        ModuleVersion? talesRelease)
     {
         RootDirectory = rootDirectory;
         ManifestPath = manifestPath;
         ModulePaths = modulePaths;
         Authoring = authoring;
         Tales = tales;
+        TalesRelease = talesRelease;
     }
 
     public string RootDirectory { get; }
@@ -92,6 +94,13 @@ public sealed class Workspace
 
     /// <summary>The Tales commit the workspace builds against, when it records one (a workspace with native domains does).</summary>
     public TalesPairing? Tales { get; }
+
+    /// <summary>
+    /// The prebuilt Tales release the workspace runs on (<c>"tales": { "version" }</c>),
+    /// which the installed <c>tales</c> command picks from its cache. A workspace records
+    /// either this or a source <see cref="Tales"/> pairing.
+    /// </summary>
+    public ModuleVersion? TalesRelease { get; }
 
     /// <summary>
     /// Returns this workspace if it already declares <c>authoring</c>; otherwise infers an authoring
@@ -152,7 +161,7 @@ public sealed class Workspace
             inferred,
             new WorkspacePath(".tales/staged", Path.Combine(RootDirectory, ".tales", "staged"), "$.authoring.staging"),
             new WorkspacePath("exports", Path.Combine(RootDirectory, "exports"), "$.authoring.exports"));
-        return new Workspace(RootDirectory, ManifestPath, ModulePaths, authoring, Tales);
+        return new Workspace(RootDirectory, ManifestPath, ModulePaths, authoring, Tales, TalesRelease);
     }
 
     /// <summary>Finds the nearest workspace manifest from a file or directory path.</summary>
@@ -212,7 +221,7 @@ public sealed class Workspace
             {
                 diagnostics.Add(new ModuleDiagnostic(
                     "workspace.unknown-field",
-                    $"'{property.Name}' is not a {FileName} field. Use \"modules\", optional \"authoring\": {Shape}, and optional \"tales\": {TalesPairing.FormatDescription}.",
+                    $"'{property.Name}' is not a {FileName} field. Use \"modules\", optional \"authoring\": {Shape}, and optional \"tales\": {TalesReleaseShape} or {TalesPairing.FormatDescription}.",
                     File: manifestPath,
                     JsonPath: $"$.{property.Name}"));
             }
@@ -235,12 +244,20 @@ public sealed class Workspace
         }
 
         TalesPairing? tales = null;
+        ModuleVersion? talesRelease = null;
         if (root.TryGetProperty("tales", out JsonElement talesElement))
         {
-            tales = ReadTales(talesElement, manifestPath, diagnostics);
+            if (talesElement.ValueKind == JsonValueKind.Object && talesElement.TryGetProperty("version", out JsonElement versionElement))
+            {
+                talesRelease = ReadTalesRelease(talesElement, versionElement, manifestPath, diagnostics);
+            }
+            else
+            {
+                tales = ReadTales(talesElement, manifestPath, diagnostics);
+            }
         }
 
-        return new Workspace(rootDirectory, manifestPath, modulePaths, authoring, tales);
+        return new Workspace(rootDirectory, manifestPath, modulePaths, authoring, tales, talesRelease);
     }
 
     /// <summary>Reads the nearest workspace from a file or directory path.</summary>
@@ -269,6 +286,25 @@ public sealed class Workspace
         return EditableDirectoryNames
             .Select(name => new WorkspaceDirectory(name, Path.GetFullPath(Path.Combine(RootDirectory, name)), Directory.Exists(Path.Combine(RootDirectory, name))))
             .ToList();
+    }
+
+    private const string TalesReleaseShape = "{ \"version\": \"0.1.0\" }";
+
+    private static ModuleVersion? ReadTalesRelease(JsonElement tales, JsonElement version, string manifestPath, List<ModuleDiagnostic> diagnostics)
+    {
+        int errorsBefore = diagnostics.Count;
+        foreach (JsonProperty property in tales.EnumerateObject().Where(property => property.Name != "version"))
+        {
+            diagnostics.Add(new ModuleDiagnostic("workspace.tales.unknown-field", $"'{property.Name}' is not a field of a Tales release pin. A workspace records either the release it runs on, {TalesReleaseShape}, or a source pairing, {TalesPairing.FormatDescription}.", File: manifestPath, JsonPath: $"$.tales.{property.Name}"));
+        }
+
+        if (version.ValueKind != JsonValueKind.String || !ModuleVersion.TryParse(version.GetString()!, out ModuleVersion parsed))
+        {
+            diagnostics.Add(new ModuleDiagnostic("workspace.tales.version", $"'tales.version' must be the MAJOR.MINOR.PATCH version of a Tales release (`tales --version`), like {TalesReleaseShape}.", File: manifestPath, JsonPath: "$.tales.version"));
+            return null;
+        }
+
+        return diagnostics.Count > errorsBefore ? null : parsed;
     }
 
     private static TalesPairing? ReadTales(JsonElement tales, string manifestPath, List<ModuleDiagnostic> diagnostics)

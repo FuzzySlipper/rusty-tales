@@ -224,8 +224,11 @@ available from the loaded domains.
   `scripts/out/tales.d.ts` (typed against registered domains and loaded module
   IDs, so an unknown ID is a compile error), a restricted standard library
   without `Date` or `Math.random`, a `tsconfig.json`, and compiled `.js` files
-  using the pinned TypeScript (`npx --package typescript@5.9.3 -- tsc`, Node.js
-  20+).
+  using the pinned TypeScript 7 native compiler (7.1.2): the one a Tales release
+  carries in `typescript/`, or from a source build the same version through
+  `npx --package typescript@7.1.2 -- tsc` (Node.js 20+). The generated
+  `tsconfig.json` uses `"module": "preserve"` (TypeScript 7 has no `"none"`); a
+  script without `import` or `export` stays a classic script.
 - **Git hygiene:** add `modules/*/scripts/out/` (or `**/scripts/out/`) to
   `.gitignore`. Never hand-edit generated `.js` files.
 - **Runtime:** the Game and `tales play` load only the compiled JavaScript in
@@ -235,11 +238,45 @@ available from the loaded domains.
 
 ---
 
-## 5. Pairing a repository with Tales (`tales workspace pair`)
+## 5. Pinning the Tales a repository runs on
 
-Every downstream module repository (`tales-enroth`, `tales-wizardry`,
-`tales-rifles`, `tales-ultima`, `tales-doom`, or your own game repo) is an
-authoring workspace that pins the exact `rusty-tales` commit it runs against:
+A workspace records the Tales it runs on in `tales.json`, in one of two ways.
+
+### A prebuilt release (`"tales": { "version" }`)
+
+A workspace of data and TypeScript, which is every workspace without native
+module domains, runs on a prebuilt Tales release. It needs no .NET SDK,
+Node.js, `rusty` or Tales checkout. `tales workspace new` pins the version that
+created it:
+
+```json
+{ "modules": ["modules"], "tales": { "version": "0.1.0" } }
+```
+
+Install the `tales` command once (README, "Installing Tales"). Inside the
+workspace, `tales` runs the pinned release from the Tales cache
+(`${XDG_CACHE_HOME:-~/.cache}/rusty-tales/pairs/<version>`). It downloads that
+release from the `tales-v<version>` GitHub Release the first time and runs
+offline after that. To move to a newer Tales, edit the version. Everything
+runs from the release:
+
+```bash
+tales workspace build                  # validate and stage; compiles scripts with the release's TypeScript
+tales play --campaign modules/my-world --modules modules --script tests/smoke.script --seed 1 --fail-on-refusal
+tales workspace launch                 # the release's desktop player, playing the workspace from source
+tales workspace export                 # packed .rpak modules, packed with the release's own packer
+```
+
+A campaign can require a ruleset that's only installed as a packed `.rpak`,
+even one packed without its `.ts` sources (`scripts/*.ts` in its
+`.rusty-exclude`). Its `module.json` exports still type the campaign's
+scripts. Add the directory that holds it with `--modules`.
+
+### A Tales commit (`tales workspace pair`)
+
+A repository whose modules carry native domains (`tales-rifles` and the other
+consumers that bake C#) builds Tales from source with the workspace baked in,
+so it pins the exact `rusty-tales` commit it runs against:
 
 ```text
 my-game/

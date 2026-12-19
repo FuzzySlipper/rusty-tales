@@ -41,7 +41,10 @@
     </EmbeddedResource>
     <!-- module pack runs the pinned pair's own rusty when it is installed here. -->
     <AssemblyMetadata Include="RustyEnginePairRusty" Value="$(RustyEngineCache)/pairs/$(RustyEnginePackageVersion)/runtime-pack/bin/rusty" />
-    <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
+    <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]">
+      <!-- Building with the Engine source option compiles against its source project instead. -->
+      <ExcludeAssets Condition="'$(RustyEngineUseSourceDevelopment)' == 'true'">compile;runtime</ExcludeAssets>
+    </PackageReference>
     <ProjectReference Include="../RustyTales.Core/RustyTales.Core.csproj" />
     <ProjectReference Include="../RustyTales.Inference/RustyTales.Inference.csproj" />
     <ProjectReference Include="../RustyTales.Presentation/RustyTales.Presentation.csproj" />

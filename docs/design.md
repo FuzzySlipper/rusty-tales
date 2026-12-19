@@ -852,7 +852,9 @@ formula hook stays the place for a rule a flat modifier can't express.
 Checking is a tool-boundary step. `tales module validate`, `module pack` and
 `workspace build` generate `scripts/out/tales.d.ts` from the registered
 domains (hooks, events, operations, roots, functions) and the loaded
-definitions' IDs, run the pinned TypeScript compiler through `npx`, map its
+definitions' IDs, run the pinned TypeScript 7 native compiler (the one a
+Tales release carries, or the same version through `npx` from a source
+build), map its
 errors to module diagnostics, and write the JavaScript to `scripts/out/`,
 skipping the compiler when a hash of its inputs is unchanged. The Game and
 `tales play` load only that JavaScript; neither runs Node or re-checks a

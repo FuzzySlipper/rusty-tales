@@ -18,10 +18,12 @@ namespace RustyTales.Cli.Scripts;
 /// Typechecks and compiles a loose module's TypeScript at the tool boundary
 /// (<c>tales module validate</c>, <c>pack</c>, <c>workspace build</c>): writes
 /// the generated declarations and a tsconfig into <c>scripts/out/</c>, runs the
-/// pinned TypeScript compiler through <c>npx</c>, and maps its errors to module
-/// diagnostics. A run whose inputs haven't changed since the last clean one is
-/// skipped (<c>scripts/out/checked</c> holds their hash). Modules without
-/// scripts never reach Node.
+/// pinned native TypeScript compiler (the one a Tales release carries in
+/// <c>typescript/</c>, or the same version through <c>npx</c> from a source
+/// build), and maps its errors to module diagnostics. A run whose inputs
+/// haven't changed since the last clean one is skipped
+/// (<c>scripts/out/checked</c> holds their hash). Modules without scripts
+/// never reach a compiler.
 /// </summary>
 internal static partial class ScriptCompiler
 {
@@ -131,14 +133,23 @@ internal static partial class ScriptCompiler
     private static bool Run(ModuleManifest manifest, string directory, string outDirectory, List<ModuleDiagnostic> problems)
     {
         int before = problems.Count;
-        // One npx invocation on every OS: cmd.exe resolves npx.cmd on Windows.
-        string[] npx = ["npx", "--yes", "--package", ScriptDeclarations.TypeScriptPackage, "--", "tsc", "-p", "tsconfig.json", "--pretty", "false"];
-        ProcessStartInfo start = OperatingSystem.IsWindows()
-            ? new ProcessStartInfo("cmd.exe") { ArgumentList = { "/d", "/c" } }
-            : new ProcessStartInfo(npx[0]);
-        foreach (string argument in OperatingSystem.IsWindows() ? npx : npx[1..])
+        string? bundled = TalesRelease.TypeScriptCompiler;
+        ProcessStartInfo start;
+        if (bundled is not null)
         {
-            start.ArgumentList.Add(argument);
+            start = new ProcessStartInfo(bundled) { ArgumentList = { "-p", "tsconfig.json", "--pretty", "false" } };
+        }
+        else
+        {
+            // One npx invocation on every OS: cmd.exe resolves npx.cmd on Windows.
+            string[] npx = ["npx", "--yes", "--package", ScriptDeclarations.TypeScriptPackage, "--", "tsc", "-p", "tsconfig.json", "--pretty", "false"];
+            start = OperatingSystem.IsWindows()
+                ? new ProcessStartInfo("cmd.exe") { ArgumentList = { "/d", "/c" } }
+                : new ProcessStartInfo(npx[0]);
+            foreach (string argument in OperatingSystem.IsWindows() ? npx : npx[1..])
+            {
+                start.ArgumentList.Add(argument);
+            }
         }
 
         start.WorkingDirectory = outDirectory;
@@ -157,13 +168,18 @@ internal static partial class ScriptCompiler
             errors = stderr.Result;
             exitCode = process.ExitCode;
         }
+        catch (Win32Exception exception) when (bundled is not null)
+        {
+            problems.Add(new ModuleDiagnostic("script.compiler", $"The release's TypeScript compiler ({bundled}) couldn't start: {exception.Message}. Reinstall this Tales release.", manifest.Id, directory));
+            return false;
+        }
         catch (Win32Exception)
         {
             problems.Add(NodeMissing(manifest));
             return false;
         }
 
-        if (OperatingSystem.IsWindows() && exitCode != 0 && output.Length == 0 && errors.Contains("'npx' is not recognized", StringComparison.Ordinal))
+        if (bundled is null && OperatingSystem.IsWindows() && exitCode != 0 && output.Length == 0 && errors.Contains("'npx' is not recognized", StringComparison.Ordinal))
         {
             problems.Add(NodeMissing(manifest));
             return false;
@@ -192,7 +208,8 @@ internal static partial class ScriptCompiler
 
         if (exitCode != 0 && problems.Count == before)
         {
-            problems.Add(new ModuleDiagnostic("script.compiler", $"The TypeScript compiler ({ScriptDeclarations.TypeScriptPackage} through npx) failed: {(output + errors).Trim()}", manifest.Id, directory));
+            string compiler = bundled ?? $"{ScriptDeclarations.TypeScriptPackage} through npx";
+            problems.Add(new ModuleDiagnostic("script.compiler", $"The TypeScript compiler ({compiler}) failed: {(output + errors).Trim()}", manifest.Id, directory));
         }
 
         return exitCode == 0;
@@ -200,7 +217,7 @@ internal static partial class ScriptCompiler
 
     private static ModuleDiagnostic NodeMissing(ModuleManifest manifest) => new(
         "script.node-missing",
-        $"Checking and compiling the module's scripts runs the TypeScript compiler ({ScriptDeclarations.TypeScriptPackage}) through Node.js's npx, which isn't installed or isn't on PATH. Install Node.js 20 or later (https://nodejs.org); the first run fetches the compiler. Modules without scripts don't need Node, and a packed module carries its compiled scripts.",
+        $"Checking and compiling the module's scripts runs the TypeScript compiler. A Tales release carries it; this tales is a source build, which runs {ScriptDeclarations.TypeScriptPackage} through Node.js's npx, and npx isn't installed or isn't on PATH. Install a Tales release (README: \"Installing Tales\"), or Node.js 20 or later (https://nodejs.org), whose first run fetches the compiler. Modules without scripts need neither, and a packed module carries its compiled scripts.",
         manifest.Id,
         manifest.ManifestPath,
         "$.scripts");
@@ -213,7 +230,8 @@ internal static partial class ScriptCompiler
             writer.WriteStartObject();
             writer.WriteStartObject("compilerOptions");
             writer.WriteString("target", "ES2022");
-            writer.WriteString("module", "none");
+            // TypeScript 7 has no "none"; files without import or export stay classic scripts.
+            writer.WriteString("module", "preserve");
             writer.WriteBoolean("noLib", true);
             writer.WriteBoolean("strict", true);
             writer.WriteBoolean("noUncheckedIndexedAccess", true);

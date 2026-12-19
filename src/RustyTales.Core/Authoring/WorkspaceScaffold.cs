@@ -5,14 +5,15 @@ using RustyTales.Kernel.Modules;
 /// <summary>Creates the small, editable workspace layout used by agents.</summary>
 public static class WorkspaceScaffold
 {
-    private const string Manifest = """
+    private static readonly string Manifest = $$"""
         {
           "modules": ["modules"],
           "authoring": {
             "modules": [],
             "staging": ".tales/staged",
             "exports": "exports"
-          }
+          },
+          "tales": { "version": "{{TalesVersion.Text}}" }
         }
 
         """;
@@ -22,7 +23,8 @@ public static class WorkspaceScaffold
     /// generated directories. When <paramref name="kitId"/> is given, also
     /// scaffolds that genre starter kit's ruleset, starter art, campaign,
     /// smoke script and kit guide. Existing files are preserved; an existing
-    /// <c>tales.json</c> is an error.
+    /// <c>tales.json</c> is an error. The manifest pins the workspace to this
+    /// Tales version, the release the installed <c>tales</c> command runs it on.
     /// </summary>
     public static Workspace? Create(
         string directory,
@@ -105,7 +107,8 @@ public static class WorkspaceScaffold
                         ],
                         "staging": ".tales/staged",
                         "exports": "exports"
-                      }
+                      },
+                      "tales": { "version": "{{TalesVersion.Text}}" }
                     }
 
                     """;

@@ -1,0 +1,129 @@
+name: release
+
+# Builds the prebuilt Tales release for each platform with
+# scripts/release/package.sh: the desktop player, the tales CLI, .NET, the
+# native TypeScript compiler and the pinned packer, which run where no .NET
+# SDK, Node.js, rusty or checkout is installed. A tales-v<TalesVersion> tag
+# publishes them as that tag's GitHub Release, where install-tales.sh and the
+# `tales` launcher fetch them; run by hand, it only builds them as workflow
+# artifacts and publishes nothing.
+#
+# macOS (osx-arm64) builds once the Engine publishes an osx-arm64 pair; until
+# then its job fails without holding back the others.
+
+on:
+  push:
+    tags: ["tales-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            rid: linux-x64
+            pending: false
+          - os: windows-latest
+            rid: win-x64
+            pending: false
+          - os: macos-14
+            rid: osx-arm64
+            pending: true
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.pending }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Read the version
+        id: version
+        run: |
+          version=$(sed -n 's|.*<TalesVersion>\([^<]*\)</TalesVersion>.*|\1|p' Directory.Build.props)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "tales-v$version" ]]; then
+            echo "The tag $GITHUB_REF_NAME doesn't name TalesVersion $version (Directory.Build.props)." >&2
+            exit 1
+          fi
+
+      - name: Get rusty and the pinned pair (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/FuzzySlipper/rusty-engine/main/scripts/install-rusty.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/rusty" install
+
+      - name: Get rusty and the pinned pair (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          irm https://raw.githubusercontent.com/FuzzySlipper/rusty-engine/main/scripts/install-rusty.ps1 | iex
+          Add-Content $env:GITHUB_PATH (Join-Path $HOME ".local\bin")
+          & (Join-Path $HOME ".local\bin\rusty.exe") install
+
+      - name: Stage the release
+        run: scripts/release/package.sh out
+
+      - name: Check the release runs on its own
+        run: |
+          release="out/rusty-tales-${{ steps.version.outputs.version }}-${{ matrix.rid }}"
+          tales="$release/tools/RustyTales.Cli/tales"
+          "$tales" --version
+          "$tales" workspace new "$RUNNER_TEMP/smoke" --kit tactical-dungeon
+          cd "$RUNNER_TEMP/smoke"
+          "$GITHUB_WORKSPACE/$tales" workspace build
+          "$GITHUB_WORKSPACE/$tales" play --campaign modules/smoke --modules modules --script scripts/smoke.txt --seed 1 --fail-on-refusal > /dev/null
+          "$GITHUB_WORKSPACE/$tales" workspace export
+
+      - name: Archive
+        id: archive
+        run: |
+          name="rusty-tales-${{ steps.version.outputs.version }}-${{ matrix.rid }}"
+          tar -czf "$name.tar.gz" -C out "$name"
+          if command -v sha256sum > /dev/null; then sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"; else shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"; fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.archive.outputs.name }}
+          path: |
+            ${{ steps.archive.outputs.name }}.tar.gz
+            ${{ steps.archive.outputs.name }}.tar.gz.sha256
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: archives
+          merge-multiple: true
+
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#tales-v}
+          {
+            echo "Prebuilt Rusty Tales $version: the desktop player and the \`tales\` CLI, with .NET, TypeScript's native compiler and the content packer inside. No .NET SDK, Node.js or checkout needed."
+            echo
+            echo "Install: \`curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/scripts/install-tales.sh | sh -s -- $version\`"
+            echo "(Windows: \`& ([scriptblock]::Create((irm https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/scripts/install-tales.ps1))) -Version $version\`)"
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" archives/* --repo "$GITHUB_REPOSITORY" --title "Rusty Tales $version" --notes-file notes.md

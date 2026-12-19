@@ -72,6 +72,46 @@ owners.
 
 ---
 
+## Installing Tales
+
+A prebuilt Tales release has the desktop player and the `tales` CLI, plus the
+.NET runtime, TypeScript's native compiler and the content packer they use. An
+author needs no .NET SDK, Node.js, `rusty` or checkout of this repository.
+Releases are published on this repository's GitHub Releases as `tales-v<version>`,
+for linux-x64 and win-x64. osx-arm64 will follow once the Engine publishes a
+macOS pair.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/FuzzySlipper/rusty-tales/main/scripts/install-tales.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/FuzzySlipper/rusty-tales/main/scripts/install-tales.ps1 | iex
+```
+
+This installs the `tales` command ([scripts/release/tales.sh](scripts/release/tales.sh)).
+It runs the release that the nearest `tales.json` pins (`"tales": { "version" }`,
+which `tales workspace new` writes), or else the default one. It fetches a
+pinned release into the Tales cache (`~/.cache/rusty-tales/pairs/<version>`,
+`%LOCALAPPDATA%\rusty-tales` on Windows) the first time it's needed, and after
+that it works offline. `tales --install-release [<version>]` changes the
+default.
+
+```bash
+tales workspace new my-game --kit tactical-dungeon
+cd my-game
+tales workspace build                  # validate, including compiling scripts
+tales play --campaign modules/my-game --modules modules --script scripts/smoke.txt --seed 1
+tales workspace launch                 # the desktop player, playing the workspace from source
+tales workspace export                 # packed .rpak modules in exports/
+```
+
+`scripts/release/package.sh <out>` stages a release for the machine it runs
+on. `.github/workflows/release.yml` builds every platform's release and, on a
+`tales-v<TalesVersion>` tag, publishes them.
+
 ## Quick start (players & local dev)
 
 Requires the .NET 10 SDK, `curl`, and `tar` on Linux x64 (Clang and zlib
@@ -245,8 +285,9 @@ read the map through `world.cell`, `world.path`, `world.raycast`,
 keep keyed runtime modifiers on stats, checks, prices, XP and loot.
 `tales module validate` generates a typed `scripts/out/tales.d.ts` from the
 registered domains and loaded definitions and compiles to git-ignored
-`scripts/out/` with the pinned TypeScript via `npx` (Node.js 20+); playing needs
-no Node.
+`scripts/out/` with TypeScript 7's native compiler: a Tales release carries it,
+and a source build runs the same version through `npx` (Node.js 20+). Playing
+needs neither.
 
 ```bash
 dotnet run --project src/RustyTales.Cli -- module validate tests/Fixtures/volley-workspace/modules/volley-tale

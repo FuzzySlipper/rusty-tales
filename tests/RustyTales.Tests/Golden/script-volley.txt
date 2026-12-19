@@ -146,7 +146,8 @@ script_refused, and the rest of what the handler already committed stands.
 
 Checking and compiling happen at the tool boundary, never in the Game: `tales module validate`, `module pack` and
 `workspace build` write scripts/out/tales.d.ts (generated from the registered domains and directly visible modules, including .ts-stripped packed .rpak rulesets) and
-run typescript@5.9.3 through Node's npx, writing scripts/out/<file>.js beside the sources
+run TypeScript 7.1.2's native compiler (a Tales release carries it; a source build runs typescript@7.1.2 through npx),
+writing scripts/out/<file>.js beside the sources
 (git-ignore scripts/out/). Type errors, unknown IDs and uses of Date or Math.random are errors (script.ts<code>).
 The Game and `tales play` load only the compiled JavaScript; a packed module carries it, so playing needs no Node.
 A loose module under `rusty dev` uses what validate last compiled: run it again after editing a script.

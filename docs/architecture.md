@@ -323,6 +323,8 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Cli/ImportCommand.cs` | `tales import uaf|frua` CLI command arguments and text/`--json` reporting over Core's `UafImporter` and `FruaImporter` |
 | `src/RustyTales.Cli/WorkspaceCommand.cs` | Workspace command arguments and output over the Core workspace owner |
 | `src/RustyTales.Cli/ContentPacker.cs` | Shared invocation of the pinned Engine packer for module pack and workspace export and install; Engine owns the container format and identity |
+| `src/RustyTales.Cli/TalesRelease.cs` | The prebuilt release a `tales` runs from, when it runs from one (`<release>/tools/RustyTales.Cli/` beside `product.rpak`): its native TypeScript compiler (`typescript/`), which `ScriptCompiler` runs in place of `npx`, its pinned `bin/rusty` packer, its product host and its player launcher, which `tales workspace launch` starts with `TALES_WORKSPACES` |
+| `scripts/release/`, `scripts/install-tales.sh`, `scripts/install-tales.ps1`, `.github/workflows/release.yml` | Tales releases. `package.sh` stages one platform's release: `rusty build --release` (the Game's launcher `rusty-tales`, with the CLI as a `RustyEngineProductTool`), the pair's `rusty`, TypeScript's native compiler checked against its npm integrity, and a top-level `tales`. The workflow builds linux-x64, win-x64 and (once the Engine publishes the pair) osx-arm64 archives, and publishes them on a `tales-v*` tag. `tales.sh` and `tales.ps1`, which the install scripts put on PATH as `tales`, run the release that the workspace's `tales.json` pins (`"tales": { "version" }`, `Workspace.TalesRelease`), fetched into the Tales cache |
 | `src/RustyTales.Cli/AuthoringKit/` | Embedded, copyable revision-1.0 authoring kit with index, brief/canon/chapter/encounter/art/image-judge/handoff/workflow/revision prompts and the complete Lantern worked example, discovered through the installed authoring commands |
 | `src/RustyTales.Core/Definitions/EventTypes.cs` | The event kind vocabulary and its fields (the `schema events` source), including finite shop stock and optional buying policy, plus combat placement, surprise and flee branches |
 | `src/RustyTales.Core/Modules/ModuleLoader.cs` | Entry point: load a module and everything it requires into a `ModuleSet` |
@@ -1226,8 +1228,10 @@ A module's own C# domain lives in its `native/` folder and is named by
 - `native/` stays in the module's bundle and identity, and the definition
   reader skips it, like `source/`.
 
-A consumer repository records the Tales it builds against in its
-`tales.json` (`"tales": { "repository", "commit" }`, `TalesPairing`), written
+A consumer repository with native domains records the Tales it builds
+against in its `tales.json` (`"tales": { "repository", "commit" }`,
+`TalesPairing`). A workspace without them pins a prebuilt release instead
+(`"tales": { "version" }`; README, "Installing Tales"). The pairing is written
 with the `tales.mjs` driver by `tales workspace pair`
 (`src/RustyTales.Cli/Pairing/`); the CLI stamps its own commit and origin into
 its assembly metadata at build. `tests/Fixtures/volley-workspace` is the
