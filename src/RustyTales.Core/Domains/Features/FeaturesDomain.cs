@@ -668,6 +668,12 @@ public sealed class FeatureState
     /// <summary>Counts sub-voxel edits so <c>VoxelAreaRenderer</c> applies incremental diffs without rebuilding the whole area (#11964).</summary>
     public ulong VoxelEditRevision { get; set; }
 
+    /// <summary>Saved ordered signed-density sculpting brushes per area qualified ID from <c>sculpt_voxels</c> and smooth <c>carve_voxels</c>.</summary>
+    public Dictionary<string, List<VoxelDensityBrush>> VoxelDensityBrushes { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Counts signed-density brush changes so <c>VoxelAreaRenderer</c> applies newly appended brushes incrementally.</summary>
+    public ulong VoxelDensityRevision { get; set; }
+
     /// <summary>Counts <c>set_atmosphere</c>, <c>set_decal</c>, <c>set_figure_parts</c>, and <c>set_figure_clips</c> changes, so presentation knows to look again.</summary>
     public ulong PresentationRevision { get; set; }
 
@@ -779,7 +785,7 @@ public sealed class FeatureState
 public sealed class FeaturesSection : StateSection<FeatureState>
 {
     private static readonly string[] Fields =
-        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "door_surfaces", "object_states", "object_transforms", "light_overrides", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "actor_conditions", "actor_taken_items", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
+        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "door_surfaces", "object_states", "object_transforms", "light_overrides", "atmosphere_overrides", "script_decals", "figure_hidden_parts", "figure_clip_overrides", "voxel_edits", "voxel_edit_revision", "voxel_density_brushes", "voxel_density_revision", "presentation_revision", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "actor_conditions", "actor_taken_items", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
 
     public override string Id => "features";
 
@@ -808,6 +814,12 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         if (state.VoxelEditRevision > 0)
         {
             writer.WriteNumber("voxel_edit_revision", state.VoxelEditRevision);
+        }
+
+        WriteVoxelDensityBrushes(writer, state.VoxelDensityBrushes);
+        if (state.VoxelDensityRevision > 0)
+        {
+            writer.WriteNumber("voxel_density_revision", state.VoxelDensityRevision);
         }
         if (state.PresentationRevision > 0)
         {
@@ -939,6 +951,12 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         if (json.TryGetProperty("voxel_edit_revision", out JsonElement vRevEl) && vRevEl.ValueKind == JsonValueKind.Number && vRevEl.TryGetUInt64(out ulong vRev))
         {
             state.VoxelEditRevision = vRev;
+        }
+
+        ReadVoxelDensityBrushes(json, state.VoxelDensityBrushes);
+        if (json.TryGetProperty("voxel_density_revision", out JsonElement dRevEl) && dRevEl.ValueKind == JsonValueKind.Number && dRevEl.TryGetUInt64(out ulong dRev))
+        {
+            state.VoxelDensityRevision = dRev;
         }
         if (json.TryGetProperty("presentation_revision", out JsonElement revEl) && revEl.ValueKind == JsonValueKind.Number && revEl.TryGetUInt64(out ulong rev))
         {
@@ -2257,6 +2275,153 @@ public sealed class FeaturesSection : StateSection<FeatureState>
             if (map.Count > 0)
             {
                 voxelEdits[areaProp.Name] = map;
+            }
+        }
+    }
+
+    private static void WriteVoxelDensityBrushes(Utf8JsonWriter writer, Dictionary<string, List<VoxelDensityBrush>> brushesByArea)
+    {
+        if (brushesByArea.Count == 0)
+        {
+            return;
+        }
+
+        writer.WritePropertyName("voxel_density_brushes");
+        writer.WriteStartObject();
+        foreach ((string areaId, List<VoxelDensityBrush> brushes) in brushesByArea.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            if (brushes.Count == 0)
+            {
+                continue;
+            }
+
+            writer.WritePropertyName(areaId);
+            writer.WriteStartArray();
+            foreach (VoxelDensityBrush brush in brushes)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("shape", brush.Shape);
+                writer.WriteString("op", brush.Operation);
+                if (string.Equals(brush.Shape, "box", StringComparison.Ordinal))
+                {
+                    writer.WriteStartArray("min");
+                    writer.WriteNumberValue(brush.MinX);
+                    writer.WriteNumberValue(brush.MinY);
+                    writer.WriteNumberValue(brush.MinZ);
+                    writer.WriteEndArray();
+                    writer.WriteStartArray("max");
+                    writer.WriteNumberValue(brush.MaxX);
+                    writer.WriteNumberValue(brush.MaxY);
+                    writer.WriteNumberValue(brush.MaxZ);
+                    writer.WriteEndArray();
+                }
+                else
+                {
+                    writer.WriteStartArray("center");
+                    writer.WriteNumberValue(brush.CenterX);
+                    writer.WriteNumberValue(brush.CenterY);
+                    writer.WriteNumberValue(brush.CenterZ);
+                    writer.WriteEndArray();
+                    writer.WriteNumber("radius", brush.Radius);
+                }
+
+                if (brush.Surface is not null)
+                {
+                    writer.WriteString("surface", brush.Surface);
+                }
+
+                if (Math.Abs(brush.Strength - 1.0) > 1e-6)
+                {
+                    writer.WriteNumber("strength", brush.Strength);
+                }
+
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void ReadVoxelDensityBrushes(JsonElement json, Dictionary<string, List<VoxelDensityBrush>> brushesByArea)
+    {
+        if (!json.TryGetProperty("voxel_density_brushes", out JsonElement root) || root.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        foreach (JsonProperty areaProp in root.EnumerateObject())
+        {
+            if (areaProp.Value.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            List<VoxelDensityBrush> list = [];
+            foreach (JsonElement item in areaProp.Value.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object
+                    || !item.TryGetProperty("shape", out JsonElement shapeEl) || shapeEl.ValueKind != JsonValueKind.String
+                    || !item.TryGetProperty("op", out JsonElement opEl) || opEl.ValueKind != JsonValueKind.String)
+                {
+                    continue;
+                }
+
+                string shape = shapeEl.GetString()!;
+                string op = opEl.GetString()!;
+                string? surface = item.TryGetProperty("surface", out JsonElement surfEl) && surfEl.ValueKind == JsonValueKind.String
+                    ? surfEl.GetString()
+                    : null;
+                double strength = item.TryGetProperty("strength", out JsonElement strEl) && strEl.ValueKind == JsonValueKind.Number
+                    ? Math.Clamp(strEl.GetDouble(), 0.001, 1.0)
+                    : 1.0;
+
+                if (string.Equals(shape, "box", StringComparison.Ordinal)
+                    && item.TryGetProperty("min", out JsonElement minEl) && minEl.ValueKind == JsonValueKind.Array && minEl.GetArrayLength() == 3
+                    && item.TryGetProperty("max", out JsonElement maxEl) && maxEl.ValueKind == JsonValueKind.Array && maxEl.GetArrayLength() == 3)
+                {
+                    list.Add(new VoxelDensityBrush(
+                        "box",
+                        op,
+                        0,
+                        0,
+                        0,
+                        0,
+                        minEl[0].GetDouble(),
+                        minEl[1].GetDouble(),
+                        minEl[2].GetDouble(),
+                        maxEl[0].GetDouble(),
+                        maxEl[1].GetDouble(),
+                        maxEl[2].GetDouble(),
+                        surface,
+                        strength));
+                }
+                else if (string.Equals(shape, "sphere", StringComparison.Ordinal)
+                    && item.TryGetProperty("center", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.Array && cEl.GetArrayLength() == 3
+                    && item.TryGetProperty("radius", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.Number && rEl.GetDouble() > 0)
+                {
+                    list.Add(new VoxelDensityBrush(
+                        "sphere",
+                        op,
+                        cEl[0].GetDouble(),
+                        cEl[1].GetDouble(),
+                        cEl[2].GetDouble(),
+                        rEl.GetDouble(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        surface,
+                        strength));
+                }
+            }
+
+            if (list.Count > 0)
+            {
+                brushesByArea[areaProp.Name] = list;
             }
         }
     }

@@ -497,6 +497,18 @@ public static partial class DefinitionTypes
         new("ceilings", new TextKind(), false, "The surface this cell's ceiling wears, instead of the area's."),
     ]);
 
+    internal static readonly ObjectKind AreaVoxelBrushFieldKind = new(
+    [
+        new("shape", new EnumKind(Campaigns.AreaVoxels.DensityBrushShapes), true, "Brush shape: \"sphere\" (needs center and radius) or \"box\" (needs min and max)."),
+        new("op", new EnumKind(Campaigns.AreaVoxels.DensityBrushOperations), true, "Signed-density operation: \"add\" (union), \"subtract\" (carve), \"smooth\" (blend toward neighbours), or \"paint\" (re-surface existing solid voxels)."),
+        new("center", new ListKind(new NumberKind(), 3), false, "For sphere: center [x, y, z] in Tales world cells (east, south, up)."),
+        new("radius", new NumberKind(), false, "For sphere: radius in world cells (> 0)."),
+        new("min", new ListKind(new NumberKind(), 3), false, "For box: minimum corner [x, y, z] in Tales world cells (east, south, up)."),
+        new("max", new ListKind(new NumberKind(), 3), false, "For box: maximum corner [x, y, z] in Tales world cells (east, south, up)."),
+        new("surface", new TextKind(), false, "Surface ID from voxels.surfaces (required for \"add\" and \"paint\")."),
+        new("strength", new NumberKind(), false, "Brush strength (> 0 and <= 1; defaults to 1). Used most noticeably by \"smooth\"."),
+    ]);
+
     internal static readonly ObjectKind AreaVoxelsFieldKind = new(
     [
         new("surfaces", new ReferenceKind("surface_set"), true, "The surface set the faces are textured from."),
@@ -511,6 +523,9 @@ public static partial class DefinitionTypes
         new("wall_thickness", new IntegerKind(), false, "Voxels an edge wall on the map reaches into each cell it bounds. Defaults to 1."),
         new("door_height", new IntegerKind(), false, "Voxels a door stands; wall fills above it. Defaults to three quarters of the ceiling. An opened door stands as an arch."),
         new("door_motion", new EnumKind(["swing", "slide", "none"]), false, "How voxel map doors animate when opened: \"swing\" (default: hinged 90° swing into the jamb), \"slide\" (slides into the adjacent wall pocket), or \"none\" (hides when open). Doors can also be driven directly from TypeScript via tween_object."),
+        new("surface_mode", new EnumKind(Campaigns.AreaVoxels.SurfaceModeNames), false, "Default voxel surfacing mode for the area: \"greedy_cubes\" (default crisp cube faces), \"dual_contouring\" (reconstructed smooth/sharp surfaces that preserve corners and support density sculpting), or \"marching_cubes\". Individual surfaces in the surface_set can override their own surface_mode to mix crisp architecture with organic rock."),
+        new("vertex_occlusion", new NumberKind(), false, "Ambient vertex occlusion strength on reconstructed voxel surfaces (0..1; defaults to 0, off)."),
+        new("brushes", new ListKind(AreaVoxelBrushFieldKind), false, "Static signed-density brushes (sphere or box add/subtract/smooth/paint) applied in order over the area's voxels on load to sculpt organic caves, rounded arches, mounds, and surface blends."),
         new("profiles", new MapKind(new TextKind(), AreaVoxelProfileFieldKind), false, "Cell profiles by the one character that marks them in \"cells\": raised or sunken floors, slopes, diagonals, solid rock and other surfaces."),
         new("cells", new ListKind(new TextKind()), false, "A row of characters for each row of the map, one for each cell: a profile's character, or '.' for a plain cell. Without it every cell is plain."),
     ]);

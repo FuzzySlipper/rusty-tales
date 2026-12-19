@@ -116,9 +116,33 @@ public static class PresentationCues
             new("preserve_floor", new BooleanKind(), false, "When true (default), floor voxels at or below each cell's floor height are never carved."),
             new("preserve_perimeter", new BooleanKind(), false, "When true (default), outer map perimeter wall voxels are never carved so the area stays watertight."),
             new("scorch_surface", new TextKind(), false, "Optional surface ID from the area's voxels.surfaces set painted onto surviving rim voxels bordering the crater."),
+            new("smooth", new BooleanKind(), false, "When true, applies a smooth signed-density sphere brush (for dual_contouring / marching_cubes surfaces) instead of clearing discrete cubes, and applies scorch_surface as a density paint brush."),
             new("area", new ReferenceKind("area"), false, "Optional target area (defaults to the current area)."),
         ],
         """{ "op": "carve_voxels", "pos": { "x": 3.5, "y": 2.1, "z": 1.0 }, "radius_voxels": 2.5, "preserve_floor": true, "preserve_perimeter": true }""");
+
+    public static DefinitionType SculptVoxelsOp { get; } = new(
+        "sculpt_voxels",
+        "Applies a signed-density sculpting brush (sphere or box: add, subtract, smooth, or paint) to a voxels area — ideal for dual_contouring and marching_cubes surfaces — or resets saved runtime density brushes. Coordinates are in Tales world cells (x east, y south, z up). Persisted in saves and applied incrementally.",
+        [
+            new("shape", new EnumKind(AreaVoxels.DensityBrushShapes), false, "Brush shape: \"sphere\" (default when pos is given) or \"box\" (default when min/max are given)."),
+            new("operation", new EnumKind(AreaVoxels.DensityBrushOperations), false, "Signed-density operation: \"add\" (union), \"subtract\" (carve), \"smooth\" (blend densities toward neighbours), or \"paint\" (re-surface existing solid voxels). Required unless only resetting."),
+            new("pos", new ObjectKind(
+            [
+                new("x", new NumberKind(), true, "World X coordinate (east, in cells)."),
+                new("y", new NumberKind(), true, "World Y coordinate (south, in cells)."),
+                new("z", new NumberKind(), false, "World Z coordinate (up, in cells; defaults to 0.6)."),
+            ]), false, "For sphere: center { x, y, z } in Tales world cells."),
+            new("radius", new NumberKind(), false, "For sphere: radius in world cells (> 0, at most 8)."),
+            new("min", new ListKind(new NumberKind(), 3), false, "For box: minimum corner [x, y, z] in Tales world cells (east, south, up)."),
+            new("max", new ListKind(new NumberKind(), 3), false, "For box: maximum corner [x, y, z] in Tales world cells (east, south, up)."),
+            new("surface", new TextKind(), false, "Surface ID from the area's voxels.surfaces set (required for \"add\" and \"paint\")."),
+            new("strength", new NumberKind(), false, "Brush strength (> 0 and <= 1; defaults to 1)."),
+            new("preserve_floor", new BooleanKind(), false, "When true on a \"subtract\" brush, keeps the carved volume above the floor at the brush's footprint."),
+            new("reset", new BooleanKind(), false, "If true, clears all saved runtime density brushes in the area first."),
+            new("area", new ReferenceKind("area"), false, "Optional target area (defaults to the current area)."),
+        ],
+        """{ "op": "sculpt_voxels", "shape": "sphere", "operation": "subtract", "pos": { "x": 3.5, "y": 2.1, "z": 0.9 }, "radius": 0.45, "preserve_floor": true }""");
 
     public static DefinitionType SetVoxelsOp { get; } = new(
         "set_voxels",
@@ -144,6 +168,7 @@ public static class PresentationCues
         domain.ScriptOperation(new ScriptOperation(SetFigurePartsOp, ApplySetFigureParts));
         domain.ScriptOperation(new ScriptOperation(SetFigureClipsOp, ApplySetFigureClips));
         domain.ScriptOperation(new ScriptOperation(CarveVoxelsOp, ApplyCarveVoxels));
+        domain.ScriptOperation(new ScriptOperation(SculptVoxelsOp, ApplySculptVoxels));
         domain.ScriptOperation(new ScriptOperation(SetVoxelsOp, ApplySetVoxels));
     }
 
@@ -692,6 +717,41 @@ public static class PresentationCues
         AreaMap map = campaign.Runner.Grid.Map(area);
         AreaVoxels voxels = AreaVoxels.Read(area, surfaceSet.QualifiedId, map.Width, map.Height);
         int r = voxels.Resolution;
+        FeatureState features = campaign.Campaign.Features;
+
+        bool smooth = json.TryGetProperty("smooth", out JsonElement smEl) && smEl.ValueKind == JsonValueKind.True;
+        if (smooth)
+        {
+            double radiusCells = radius / r;
+            double brushZ = wz;
+            if (preserveFloor || minZVoxel is not null)
+            {
+                double minZCells = minZVoxel is int mz ? (double)mz / r : 0.0;
+                if (preserveFloor)
+                {
+                    minZCells = Math.Max(minZCells, voxels.GroundAt((float)wx, (float)wy) + (0.5 / r));
+                }
+
+                brushZ = Math.Max(brushZ, minZCells + radiusCells);
+            }
+
+            if (!features.VoxelDensityBrushes.TryGetValue(area.QualifiedId, out List<VoxelDensityBrush>? areaBrushes))
+            {
+                areaBrushes = [];
+                features.VoxelDensityBrushes[area.QualifiedId] = areaBrushes;
+            }
+
+            areaBrushes.Add(new VoxelDensityBrush("sphere", "subtract", wx, wy, brushZ, radiusCells, 0, 0, 0, 0, 0, 0, null, 1.0));
+            if (scorchSurface is not null)
+            {
+                areaBrushes.Add(new VoxelDensityBrush("sphere", "paint", wx, wy, brushZ, radiusCells + (1.0 / r), 0, 0, 0, 0, 0, 0, scorchSurface, 1.0));
+            }
+
+            features.VoxelDensityRevision++;
+            features.PresentationRevision++;
+            return;
+        }
+
         int wallT = voxels.WallThickness;
         int maxVx = (map.Width * r) - 1;
         int maxVz = (map.Height * r) - 1;
@@ -710,7 +770,6 @@ public static class PresentationCues
         int z0 = Math.Max(0, (int)Math.Floor(cz) - span);
         int z1 = Math.Min(maxVz, (int)Math.Ceiling(cz) + span);
 
-        FeatureState features = campaign.Campaign.Features;
         if (!features.VoxelEdits.TryGetValue(area.QualifiedId, out Dictionary<(int X, int Y, int Z), string?>? areaEdits))
         {
             areaEdits = [];
@@ -784,6 +843,156 @@ public static class PresentationCues
             features.VoxelEditRevision++;
             features.PresentationRevision++;
         }
+    }
+
+    private static void ApplySculptVoxels(DomainContext context, JsonElement json)
+    {
+        Check(json, SculptVoxelsOp, "sculpt_voxels");
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = Area(campaign, json);
+        if (!area.Json.TryGetProperty("voxels", out _))
+        {
+            throw new ScriptValueException($"sculpt_voxels: area '{area.QualifiedId}' does not declare \"voxels\".");
+        }
+
+        FeatureState features = campaign.Campaign.Features;
+        bool reset = json.TryGetProperty("reset", out JsonElement resetEl) && resetEl.ValueKind == JsonValueKind.True;
+        bool hasOp = json.TryGetProperty("operation", out JsonElement opEl);
+        bool hasPos = json.TryGetProperty("pos", out JsonElement posEl);
+        bool hasRadius = json.TryGetProperty("radius", out JsonElement radiusEl);
+        bool hasMin = json.TryGetProperty("min", out JsonElement minEl);
+        bool hasMax = json.TryGetProperty("max", out JsonElement maxEl);
+        bool hasBrushPayload = hasOp || hasPos || hasRadius || hasMin || hasMax;
+
+        if (!hasBrushPayload)
+        {
+            if (!reset)
+            {
+                throw new ScriptValueException("sculpt_voxels needs \"operation\" with sphere (pos + radius) or box (min + max) geometry, or \"reset\": true.");
+            }
+
+            if (features.VoxelDensityBrushes.Remove(area.QualifiedId))
+            {
+                features.VoxelDensityRevision++;
+                features.PresentationRevision++;
+            }
+
+            return;
+        }
+
+        if (!hasOp)
+        {
+            throw new ScriptValueException("sculpt_voxels $.operation: missing required field \"operation\" (\"add\", \"subtract\", \"smooth\", or \"paint\").");
+        }
+
+        string operation = opEl.GetString()!;
+        double strength = json.TryGetProperty("strength", out JsonElement strEl) ? strEl.GetDouble() : 1.0;
+        if (strength is <= 0 or > 1)
+        {
+            throw new ScriptValueException($"sculpt_voxels $.strength must be > 0 and <= 1, not {strength}.");
+        }
+
+        Definition surfaceSet = campaign.Rules.Reference(area, "$.voxels.surfaces");
+        string? surface = null;
+        if (json.TryGetProperty("surface", out JsonElement surfEl))
+        {
+            surface = surfEl.GetString()!.Trim();
+            if (!surfaceSet.Json.TryGetProperty("surfaces", out JsonElement surfacesEl)
+                || !surfacesEl.TryGetProperty(surface, out _))
+            {
+                throw new ScriptValueException($"sculpt_voxels $.surface: unknown surface '{surface}' in '{surfaceSet.QualifiedId}'.");
+            }
+        }
+        else if (operation is "add" or "paint")
+        {
+            throw new ScriptValueException($"sculpt_voxels $.surface: operation '{operation}' requires \"surface\" from '{surfaceSet.QualifiedId}'.");
+        }
+
+        string shape = json.TryGetProperty("shape", out JsonElement shapeEl)
+            ? shapeEl.GetString()!
+            : (hasMin || hasMax) && !hasPos ? "box" : "sphere";
+
+        bool preserveFloor = json.TryGetProperty("preserve_floor", out JsonElement pfEl) && pfEl.ValueKind == JsonValueKind.True;
+        AreaMap map = campaign.Runner.Grid.Map(area);
+        AreaVoxels voxels = AreaVoxels.Read(area, surfaceSet.QualifiedId, map.Width, map.Height);
+
+        VoxelDensityBrush? brush;
+        if (shape == "box")
+        {
+            if (!hasMin || !hasMax)
+            {
+                throw new ScriptValueException("sculpt_voxels: a \"box\" brush requires both \"min\" and \"max\" as [x, y, z] in world cells.");
+            }
+
+            double minX = minEl[0].GetDouble();
+            double minY = minEl[1].GetDouble();
+            double minZ = minEl[2].GetDouble();
+            double maxX = maxEl[0].GetDouble();
+            double maxY = maxEl[1].GetDouble();
+            double maxZ = maxEl[2].GetDouble();
+            if (minX >= maxX || minY >= maxY || minZ >= maxZ)
+            {
+                throw new ScriptValueException("sculpt_voxels: box \"min\" must be strictly less than \"max\" on every axis [x, y, z].");
+            }
+
+            if (preserveFloor && operation == "subtract")
+            {
+                double floorZ = voxels.GroundAt((float)((minX + maxX) * 0.5), (float)((minY + maxY) * 0.5)) + (0.5 / voxels.Resolution);
+                minZ = Math.Max(minZ, floorZ);
+            }
+
+            brush = minZ < maxZ
+                ? new VoxelDensityBrush("box", operation, 0, 0, 0, 0, minX, minY, minZ, maxX, maxY, maxZ, surface, strength)
+                : null;
+        }
+        else
+        {
+            if (!hasPos)
+            {
+                throw new ScriptValueException("sculpt_voxels: a \"sphere\" brush requires \"pos\": { x, y, z? } in world cells.");
+            }
+
+            if (!hasRadius)
+            {
+                throw new ScriptValueException("sculpt_voxels: a \"sphere\" brush requires \"radius\" (> 0, at most 8) in world cells.");
+            }
+
+            double radius = radiusEl.GetDouble();
+            if (radius is <= 0 or > 8)
+            {
+                throw new ScriptValueException($"sculpt_voxels $.radius must be > 0 and <= 8, not {radius}.");
+            }
+
+            double wx = posEl.GetProperty("x").GetDouble();
+            double wy = posEl.GetProperty("y").GetDouble();
+            double wz = posEl.TryGetProperty("z", out JsonElement zEl) ? zEl.GetDouble() : 0.6;
+            if (preserveFloor && operation == "subtract")
+            {
+                double floorZ = voxels.GroundAt((float)wx, (float)wy) + (0.5 / voxels.Resolution);
+                wz = Math.Max(wz, floorZ + radius);
+            }
+
+            brush = new VoxelDensityBrush("sphere", operation, wx, wy, wz, radius, 0, 0, 0, 0, 0, 0, surface, strength);
+        }
+
+        if (reset)
+        {
+            features.VoxelDensityBrushes.Remove(area.QualifiedId);
+        }
+
+        if (brush is not null)
+        {
+            if (!features.VoxelDensityBrushes.TryGetValue(area.QualifiedId, out List<VoxelDensityBrush>? areaBrushes))
+            {
+                areaBrushes = [];
+                features.VoxelDensityBrushes[area.QualifiedId] = areaBrushes;
+            }
+
+            areaBrushes.Add(brush);
+        }
+
+        features.VoxelDensityRevision++;
+        features.PresentationRevision++;
     }
 
     private static void ApplySetVoxels(DomainContext context, JsonElement json)

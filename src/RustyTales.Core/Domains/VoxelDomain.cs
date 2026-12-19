@@ -46,6 +46,10 @@ public sealed class VoxelDomain : ITalesDomain
                 new("color", new TextKind(), false, "#rgb or #rrggbb the texture is multiplied by. Defaults to white."),
                 new("roughness", new NumberKind(), false, "From 0 (polished) to 1 (matte). Defaults to 0.9."),
                 new("glow", new TextKind(), false, "#rgb or #rrggbb light the surface gives off itself, unlit by anything. Defaults to none."),
+                new("surface_mode", new EnumKind(AreaVoxels.SurfaceModeNames), false, "Optional per-surface voxel surfacing mode override: \"greedy_cubes\", \"dual_contouring\", or \"marching_cubes\". Lets one area mix crisp cube masonry with organic dual-contoured rock."),
+                new("placement", new EnumKind(AreaVoxels.VertexPlacementNames), false, "For reconstructed voxel surfaces (dual_contouring / marching_cubes): how each surface cell places its vertex — \"sharp\" (default: keeps corners and edges), \"smooth\" (rounded/organic), or \"blocky\" (snapped to voxel faces)."),
+                new("crease_angle", new NumberKind(), false, "For reconstructed voxel surfaces: dihedral angle in degrees (0..180, default 180) beyond which faces shade flat; 0 shades every facet flat, 180 everything smooth."),
+                new("vertex_roughness", new NumberKind(), false, "For reconstructed voxel surfaces: deterministic per-cell vertex displacement (0..0.5, default 0) for natural rocky/organic irregularity."),
             ])), true, "The surfaces by name."),
         ],
         """{ "type": "surface_set", "id": "crypt_stone", "surfaces": { "stone": { "texture": "crypt_wall", "size": [1.5, 1.5] }, "flags": { "texture": "crypt_floor", "size": [1, 1], "roughness": 0.8 }, "oak": { "texture": "crypt_door", "size": [1.5, 2.25], "color": "#d8c8b0" } } }""");
@@ -103,6 +107,16 @@ public sealed class VoxelDomain : ITalesDomain
             if (surface.Value.TryGetProperty("triplanar_sharpness", out JsonElement ts) && ts.GetDouble() < 1)
             {
                 report($"{path}.triplanar_sharpness", "triplanar_sharpness must be 1 or more.");
+            }
+
+            if (surface.Value.TryGetProperty("crease_angle", out JsonElement crease) && crease.GetDouble() is < 0 or > 180)
+            {
+                report($"{path}.crease_angle", "crease_angle runs from 0 (every facet flat) to 180 (everything smooth).");
+            }
+
+            if (surface.Value.TryGetProperty("vertex_roughness", out JsonElement vr) && vr.GetDouble() is < 0 or > 0.5)
+            {
+                report($"{path}.vertex_roughness", "vertex_roughness runs from 0 (none) to 0.5 (half a voxel).");
             }
         }
     }
@@ -221,6 +235,81 @@ public sealed class VoxelDomain : ITalesDomain
         if (eye <= 0 || eye * resolution / cellSize >= ceiling)
         {
             problem("$.voxels.eye_height", $"eye_height is metres above the floor, above 0 and under the ceiling ({ceiling * cellSize / resolution:0.##} m at this resolution and cell size).");
+        }
+
+        if (voxels.TryGetProperty("vertex_occlusion", out JsonElement vo) && vo.GetDouble() is < 0 or > 1)
+        {
+            problem("$.voxels.vertex_occlusion", "vertex_occlusion runs from 0 (off) to 1 (full occlusion).");
+        }
+
+        if (voxels.TryGetProperty("brushes", out JsonElement brushesJson))
+        {
+            int brushIndex = 0;
+            foreach (JsonElement brush in brushesJson.EnumerateArray())
+            {
+                string brushPath = $"$.voxels.brushes[{brushIndex++}]";
+                string shape = brush.GetProperty("shape").GetString()!;
+                string op = brush.GetProperty("op").GetString()!;
+                if (brush.TryGetProperty("strength", out JsonElement strengthEl) && strengthEl.GetDouble() is <= 0 or > 1)
+                {
+                    problem($"{brushPath}.strength", "strength must be > 0 and <= 1.");
+                }
+
+                if (op is "add" or "paint")
+                {
+                    if (!brush.TryGetProperty("surface", out _))
+                    {
+                        problem($"{brushPath}.surface", $"A '{op}' brush needs \"surface\" from {surfaceSet.QualifiedId}.");
+                    }
+                    else
+                    {
+                        Surface(brush, "surface", brushPath);
+                    }
+                }
+                else if (brush.TryGetProperty("surface", out _))
+                {
+                    Surface(brush, "surface", brushPath);
+                }
+
+                if (shape == "sphere")
+                {
+                    if (!brush.TryGetProperty("center", out _))
+                    {
+                        problem($"{brushPath}.center", "A sphere brush needs \"center\": [x, y, z] in world cells.");
+                    }
+
+                    if (!brush.TryGetProperty("radius", out JsonElement radiusEl) || radiusEl.GetDouble() <= 0)
+                    {
+                        problem($"{brushPath}.radius", "A sphere brush needs \"radius\" > 0 in world cells.");
+                    }
+                }
+                else if (shape == "box")
+                {
+                    bool hasMin = brush.TryGetProperty("min", out JsonElement minEl);
+                    bool hasMax = brush.TryGetProperty("max", out JsonElement maxEl);
+                    if (!hasMin)
+                    {
+                        problem($"{brushPath}.min", "A box brush needs \"min\": [x, y, z] in world cells.");
+                    }
+
+                    if (!hasMax)
+                    {
+                        problem($"{brushPath}.max", "A box brush needs \"max\": [x, y, z] in world cells.");
+                    }
+
+                    if (hasMin && hasMax)
+                    {
+                        for (int axis = 0; axis < 3; axis++)
+                        {
+                            if (minEl[axis].GetDouble() >= maxEl[axis].GetDouble())
+                            {
+                                problem(brushPath, "A box brush's \"min\" must be strictly less than \"max\" on every axis [x, y, z].");
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         Dictionary<char, JsonElement> profiles = [];

@@ -76,6 +76,27 @@ public sealed record VoxelProfile(
 }
 
 /// <summary>
+/// A signed-density sculpting brush applied over a voxel spatial session (either authored statically
+/// in <c>area.voxels.brushes</c> or persisted at runtime via <c>sculpt_voxels</c> / <c>carve_voxels</c>).
+/// Coordinates are in Tales world cells: X east, Y south, Z up (0 = area base).
+/// </summary>
+public sealed record VoxelDensityBrush(
+    string Shape,
+    string Operation,
+    double CenterX,
+    double CenterY,
+    double CenterZ,
+    double Radius,
+    double MinX,
+    double MinY,
+    double MinZ,
+    double MaxX,
+    double MaxY,
+    double MaxZ,
+    string? Surface,
+    double Strength);
+
+/// <summary>
 /// An area's <c>voxels</c> block, read: how the voxel renderer builds the
 /// area's cells from voxels, and the floor height the party and figures stand
 /// on. It is presentation only; the logical grid (the area's map) still says
@@ -98,6 +119,9 @@ public sealed class AreaVoxels
         int doorHeight,
         string doorSurface,
         string doorMotion,
+        string surfaceMode,
+        float vertexOcclusion,
+        IReadOnlyList<VoxelDensityBrush> brushes,
         VoxelProfile[,] cells)
     {
         Surfaces = surfaces;
@@ -108,6 +132,9 @@ public sealed class AreaVoxels
         DoorHeight = doorHeight;
         DoorSurface = doorSurface;
         DoorMotion = doorMotion;
+        SurfaceMode = surfaceMode;
+        VertexOcclusion = vertexOcclusion;
+        Brushes = brushes;
         _cells = cells;
     }
 
@@ -133,6 +160,15 @@ public sealed class AreaVoxels
 
     /// <summary>How voxel map doors animate when opened: <c>"swing"</c> (hinged 90 deg, default), <c>"slide"</c> (recess into jamb), or <c>"none"</c>.</summary>
     public string DoorMotion { get; }
+
+    /// <summary>Default surface reconstruction mode for the area: <c>"greedy_cubes"</c> (default), <c>"dual_contouring"</c>, or <c>"marching_cubes"</c>.</summary>
+    public string SurfaceMode { get; }
+
+    /// <summary>Vertex ambient occlusion strength for reconstructed surfaces (0..1; 0 disables it).</summary>
+    public float VertexOcclusion { get; }
+
+    /// <summary>Static signed-density sculpting brushes applied after building the area's discrete voxels.</summary>
+    public IReadOnlyList<VoxelDensityBrush> Brushes { get; }
 
     public int Width => _cells.GetLength(0);
 
@@ -164,6 +200,17 @@ public sealed class AreaVoxels
         string ceilingSurface = Text(voxels, "ceilings") ?? wall;
         string door = Text(voxels, "doors") ?? wall;
         string doorMotion = Text(voxels, "door_motion") ?? "swing";
+        string surfaceMode = Text(voxels, "surface_mode") ?? "greedy_cubes";
+        float vertexOcclusion = (float)Math.Clamp(Number(voxels, "vertex_occlusion", 0), 0, 1);
+        List<VoxelDensityBrush> brushes = [];
+        if (voxels.TryGetProperty("brushes", out JsonElement brushesJson) && brushesJson.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement brushJson in brushesJson.EnumerateArray())
+            {
+                brushes.Add(ReadBrush(brushJson));
+            }
+        }
+
         VoxelProfile basic = new(VoxelShape.Open, 0, ceiling, Facing.North, 0, VoxelCorner.NorthEast, wall, floor, ceilingSurface);
 
         Dictionary<char, VoxelProfile> profiles = [];
@@ -197,6 +244,9 @@ public sealed class AreaVoxels
             Integer(voxels, "door_height", Math.Max(1, ceiling * 3 / 4)),
             door,
             doorMotion,
+            surfaceMode,
+            vertexOcclusion,
+            brushes,
             cells);
     }
 
@@ -204,6 +254,59 @@ public sealed class AreaVoxels
     public static IReadOnlyList<string> ShapeNames { get; } = ["open", "solid", "slope", "diagonal"];
 
     public static IReadOnlyList<string> CornerNames { get; } = ["north_east", "north_west", "south_east", "south_west"];
+
+    public static IReadOnlyList<string> SurfaceModeNames { get; } = ["greedy_cubes", "dual_contouring", "marching_cubes"];
+
+    public static IReadOnlyList<string> VertexPlacementNames { get; } = ["sharp", "smooth", "blocky"];
+
+    public static IReadOnlyList<string> DensityBrushShapes { get; } = ["sphere", "box"];
+
+    public static IReadOnlyList<string> DensityBrushOperations { get; } = ["add", "subtract", "smooth", "paint"];
+
+    private static VoxelDensityBrush ReadBrush(JsonElement json)
+    {
+        string shape = json.GetProperty("shape").GetString()!;
+        string op = json.GetProperty("op").GetString()!;
+        string? surface = Text(json, "surface");
+        double strength = Math.Clamp(Number(json, "strength", 1.0), 0.001, 1.0);
+        if (string.Equals(shape, "box", StringComparison.Ordinal))
+        {
+            JsonElement minEl = json.GetProperty("min");
+            JsonElement maxEl = json.GetProperty("max");
+            return new VoxelDensityBrush(
+                "box",
+                op,
+                0,
+                0,
+                0,
+                0,
+                minEl[0].GetDouble(),
+                minEl[1].GetDouble(),
+                minEl[2].GetDouble(),
+                maxEl[0].GetDouble(),
+                maxEl[1].GetDouble(),
+                maxEl[2].GetDouble(),
+                surface,
+                strength);
+        }
+
+        JsonElement centerEl = json.GetProperty("center");
+        return new VoxelDensityBrush(
+            "sphere",
+            op,
+            centerEl[0].GetDouble(),
+            centerEl[1].GetDouble(),
+            centerEl[2].GetDouble(),
+            json.GetProperty("radius").GetDouble(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            surface,
+            strength);
+    }
 
     private static VoxelProfile Profile(JsonElement json, VoxelProfile basic)
     {

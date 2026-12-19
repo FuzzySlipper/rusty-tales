@@ -25,10 +25,16 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     private readonly SceneArt _art;
     private readonly IdBlock _doorIds;
     private readonly Dictionary<VoxelBlock, uint> _slots = [];
+    private readonly HashSet<VoxelBlock> _densityUsedBlocks = [];
+    private readonly Dictionary<string, SurfaceSurfaceConfig> _surfaceConfigs = new(StringComparer.Ordinal);
+    private string? _configuredMaterialSurfacesKey;
     private Dictionary<(int X, int Y, int Z), VoxelBlock> _built = [];
     private Dictionary<(int X, int Y, int Z), VoxelBlock> _baseBuilt = [];
     private Dictionary<(int X, int Y, int Z), string?> _appliedVoxelEdits = [];
     private ulong _voxelEditRevision;
+    private ulong _voxelDensityRevision;
+    private readonly List<VoxelDensityBrush> _appliedDensityBrushes = [];
+    private bool _hasAppliedDensityEdits;
     private readonly Dictionary<string, LiveDoor> _doors = new(StringComparer.Ordinal);
     private readonly List<PendingDoorTween> _pendingTweens = [];
     private string? _areaKey;
@@ -71,6 +77,8 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
 
     private readonly record struct PendingDoorTween(ulong ObjectId, Transform From, Transform To, double Duration, string Easing);
 
+    private readonly record struct SurfaceSurfaceConfig(VoxelSurfaceMode? Mode, SurfaceCharacter Character, bool HasCustomCharacter);
+
     public VoxelAreaRenderer(SceneServices services)
     {
         _engine = services.Engine;
@@ -86,8 +94,26 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     /// <summary>Number of incremental sub-voxel edit batches applied without a full static rebuild (#11964).</summary>
     public int IncrementalVoxelEditCount { get; private set; }
 
+    /// <summary>Number of incremental signed-density brush batches applied without a full static rebuild.</summary>
+    public int IncrementalDensityEditCount { get; private set; }
+
+    /// <summary>Number of runtime signed-density brushes currently applied to the spatial session.</summary>
+    internal int AppliedDensityBrushCount => _appliedDensityBrushes.Count;
+
     /// <summary>True when a solid voxel currently occupies Engine voxel coordinate (<paramref name="x"/>, <paramref name="y"/>, <paramref name="z"/>).</summary>
     internal bool HasVoxelAt(int x, int y, int z) => _built.ContainsKey((x, y, z));
+
+    /// <summary>Reads the live Engine density sample at (<paramref name="x"/>, <paramref name="y"/>, <paramref name="z"/>) from the active spatial session.</summary>
+    internal VoxelDensitySample? ReadDensityAt(int x, int y, int z)
+    {
+        if (_session is null)
+        {
+            return null;
+        }
+
+        ReadOnlyMemory<VoxelDensitySample> samples = _engine.Voxel.ReadDensities(new VoxelDensityReadRequest(_session, new VoxelAddress(x, y, z), 1, 1, 1));
+        return samples.Length > 0 ? samples.Span[0] : null;
+    }
 
     /// <summary>Active rendered door slab count in the current area (diagnostics &amp; tests).</summary>
     public int ActiveDoorCount => _doors.Count;
@@ -113,9 +139,17 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             _key = key;
             Build(ctx);
         }
-        else if (ctx.Runner.State.Features.VoxelEditRevision != _voxelEditRevision)
+        else
         {
-            ApplyIncrementalVoxelEdits(ctx);
+            if (ctx.Runner.State.Features.VoxelEditRevision != _voxelEditRevision)
+            {
+                ApplyIncrementalVoxelEdits(ctx);
+            }
+
+            if (ctx.Runner.State.Features.VoxelDensityRevision != _voxelDensityRevision)
+            {
+                ApplyIncrementalDensityBrushes(ctx);
+            }
         }
 
         ShowDoors(ctx, facts);
@@ -164,11 +198,18 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         _baseBuilt = [];
         _appliedVoxelEdits = [];
         _voxelEditRevision = 0;
+        _voxelDensityRevision = 0;
+        _appliedDensityBrushes.Clear();
+        _hasAppliedDensityEdits = false;
         _slots.Clear();
+        _densityUsedBlocks.Clear();
+        _surfaceConfigs.Clear();
+        _configuredMaterialSurfacesKey = null;
         _areaKey = null;
         _key = null;
         StaticVoxelBuildCount = 0;
         IncrementalVoxelEditCount = 0;
+        IncrementalDensityEditCount = 0;
     }
 
     public void ReleaseRetired()
@@ -186,9 +227,58 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         _voxels = AreaVoxels.Read(area, surfaceSet.QualifiedId, map.Width, map.Height);
         double voxelMetres = _voxels.CellSize / _voxels.Resolution;
         _materials = VoxelSurfaceMaterials.Create(_engine, _art, ctx.Rules, ctx.Set, surfaceSet, voxelMetres);
+        ReadSurfaceConfigs(surfaceSet);
         EnsureDoorAppearance(ctx, _voxels.DoorSurface);
 
-        _session = _engine.Spatial.CreateSession(new SpatialSessionConfig(1.0 / _voxels.Resolution, ChunkVoxels, VoxelSurfaceMode.GreedyCubes));
+        CreateSpatialSession();
+    }
+
+    private void CreateSpatialSession()
+    {
+        if (_voxels is null)
+        {
+            return;
+        }
+
+        VoxelSurfaceMode defaultMode = ParseSurfaceMode(_voxels.SurfaceMode);
+        _session = _engine.Spatial.CreateSession(new SpatialSessionConfig(1.0 / _voxels.Resolution, ChunkVoxels, defaultMode));
+        if (_voxels.VertexOcclusion > 0f)
+        {
+            _engine.Voxel.ConfigureVertexOcclusion(new VoxelVertexOcclusionRequest(_session, _voxels.VertexOcclusion));
+        }
+
+        _configuredMaterialSurfacesKey = null;
+    }
+
+    private void ReadSurfaceConfigs(Definition surfaceSet)
+    {
+        _surfaceConfigs.Clear();
+        if (!surfaceSet.Json.TryGetProperty("surfaces", out System.Text.Json.JsonElement surfacesEl))
+        {
+            return;
+        }
+
+        foreach (System.Text.Json.JsonProperty entry in surfacesEl.EnumerateObject())
+        {
+            System.Text.Json.JsonElement json = entry.Value;
+            VoxelSurfaceMode? mode = json.TryGetProperty("surface_mode", out System.Text.Json.JsonElement modeEl)
+                ? ParseSurfaceMode(modeEl.GetString()!)
+                : null;
+            bool hasPlacement = json.TryGetProperty("placement", out System.Text.Json.JsonElement placeEl);
+            bool hasCrease = json.TryGetProperty("crease_angle", out System.Text.Json.JsonElement creaseEl);
+            bool hasRoughness = json.TryGetProperty("vertex_roughness", out System.Text.Json.JsonElement roughEl);
+            bool hasCustomChar = hasPlacement || hasCrease || hasRoughness;
+            SurfaceCharacter character = hasCustomChar
+                ? new SurfaceCharacter(
+                    hasPlacement ? ParseVertexPlacement(placeEl.GetString()!) : VertexPlacement.Sharp,
+                    hasCrease ? (float)Math.Clamp(creaseEl.GetDouble(), 0.0, 180.0) : 180f,
+                    hasRoughness ? (float)Math.Clamp(roughEl.GetDouble(), 0.0, 0.5) : 0f)
+                : SurfaceCharacter.Default;
+            if (mode is not null || hasCustomChar)
+            {
+                _surfaceConfigs[entry.Name] = new SurfaceSurfaceConfig(mode, character, hasCustomChar);
+            }
+        }
     }
 
     private Appearance? EnsureDoorAppearance(GameAreaContext ctx, string surfaceName)
@@ -226,9 +316,25 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     /// <summary>Builds the area's static voxels as the party now knows it and edits in only those that changed.</summary>
     private void Build(GameAreaContext ctx)
     {
-        if (_materials is null)
+        if (_materials is null || _voxels is null)
         {
             return;
+        }
+
+        // If density brushes were previously applied to this session, recreate it cleanly so reverted/reset
+        // density fields never leave stale SDF values behind.
+        if (_hasAppliedDensityEdits)
+        {
+            _scene?.Dispose();
+            _scene = null;
+            _session?.Dispose();
+            _session = null;
+            _built = [];
+            _slots.Clear();
+            _densityUsedBlocks.Clear();
+            _appliedDensityBrushes.Clear();
+            _hasAppliedDensityEdits = false;
+            CreateSpatialSession();
         }
 
         StaticVoxelBuildCount++;
@@ -282,6 +388,35 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         {
             _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session!, edits.ToArray()));
         }
+
+        List<VoxelDensityBrush>? runtimeBrushes = ctx.Runner.State.Features.VoxelDensityBrushes.GetValueOrDefault(ctx.Area.QualifiedId);
+        List<VoxelDensityEdit> densityEdits = [];
+        foreach (VoxelDensityBrush brush in _voxels.Brushes)
+        {
+            densityEdits.Add(ToDensityEdit(brush));
+        }
+
+        if (runtimeBrushes is not null)
+        {
+            foreach (VoxelDensityBrush brush in runtimeBrushes)
+            {
+                densityEdits.Add(ToDensityEdit(brush));
+            }
+        }
+
+        if (densityEdits.Count > 0)
+        {
+            _engine.Voxel.ApplyDensityEdits(new VoxelDensityTransaction(_session!, densityEdits.ToArray()));
+            _hasAppliedDensityEdits = true;
+        }
+
+        _appliedDensityBrushes.Clear();
+        if (runtimeBrushes is not null)
+        {
+            _appliedDensityBrushes.AddRange(runtimeBrushes);
+        }
+
+        _voxelDensityRevision = ctx.Runner.State.Features.VoxelDensityRevision;
 
         SyncSceneMaterials();
     }
@@ -369,15 +504,106 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         }
     }
 
-    private void SyncSceneMaterials()
+    /// <summary>Applies newly appended signed-density brushes incrementally, or rebuilds cleanly after a reset.</summary>
+    private void ApplyIncrementalDensityBrushes(GameAreaContext ctx)
     {
         if (_materials is null || _session is null)
         {
             return;
         }
 
-        // Bind only the slots some voxel still uses.
+        List<VoxelDensityBrush>? runtimeBrushes =
+            ctx.Runner.State.Features.VoxelDensityBrushes.GetValueOrDefault(ctx.Area.QualifiedId);
+        int targetCount = runtimeBrushes?.Count ?? 0;
+        bool isPrefix = targetCount >= _appliedDensityBrushes.Count;
+        if (isPrefix && runtimeBrushes is not null)
+        {
+            for (int i = 0; i < _appliedDensityBrushes.Count; i++)
+            {
+                if (runtimeBrushes[i] != _appliedDensityBrushes[i])
+                {
+                    isPrefix = false;
+                    break;
+                }
+            }
+        }
+
+        if (!isPrefix)
+        {
+            Build(ctx);
+            return;
+        }
+
+        _voxelDensityRevision = ctx.Runner.State.Features.VoxelDensityRevision;
+        if (targetCount == _appliedDensityBrushes.Count || runtimeBrushes is null)
+        {
+            return;
+        }
+
+        int slotsBefore = _slots.Count;
+        List<VoxelDensityEdit> delta = new(targetCount - _appliedDensityBrushes.Count);
+        for (int i = _appliedDensityBrushes.Count; i < targetCount; i++)
+        {
+            delta.Add(ToDensityEdit(runtimeBrushes[i]));
+            _appliedDensityBrushes.Add(runtimeBrushes[i]);
+        }
+
+        _engine.Voxel.ApplyDensityEdits(new VoxelDensityTransaction(_session, delta.ToArray()));
+        _hasAppliedDensityEdits = true;
+        IncrementalDensityEditCount++;
+        if (_slots.Count != slotsBefore)
+        {
+            SyncSceneMaterials();
+        }
+    }
+
+    private VoxelDensityEdit ToDensityEdit(VoxelDensityBrush brush)
+    {
+        string surfaceName = brush.Surface ?? _voxels!.At(0, 0).WallSurface;
+        VoxelBlock block = new(surfaceName);
+        if (brush.Surface is not null || string.Equals(brush.Operation, "smooth", StringComparison.Ordinal))
+        {
+            _densityUsedBlocks.Add(block);
+        }
+
+        uint slot = Slot(block);
+
+        VoxelDensityOperation op = ParseDensityOperation(brush.Operation);
+        float strength = (float)Math.Clamp(brush.Strength, 0.001, 1.0);
+        if (string.Equals(brush.Shape, "box", StringComparison.Ordinal))
+        {
+            // Tales (X east, Y south, Z up) -> Engine (X east, Y up, Z south).
+            Vector3 min = new(
+                (float)Math.Min(brush.MinX, brush.MaxX),
+                (float)Math.Min(brush.MinZ, brush.MaxZ),
+                (float)Math.Min(brush.MinY, brush.MaxY));
+            Vector3 max = new(
+                (float)Math.Max(brush.MinX, brush.MaxX),
+                (float)Math.Max(brush.MinZ, brush.MaxZ),
+                (float)Math.Max(brush.MinY, brush.MaxY));
+            return VoxelDensityEdit.Box(min, max, op, slot, strength);
+        }
+
+        Vector3 center = new((float)brush.CenterX, (float)brush.CenterZ, (float)brush.CenterY);
+        return VoxelDensityEdit.Sphere(center, (float)brush.Radius, op, slot, strength);
+    }
+
+    private void SyncSceneMaterials()
+    {
+        if (_materials is null || _session is null || _voxels is null)
+        {
+            return;
+        }
+
+        // Bind only the slots some discrete voxel or density brush uses.
         HashSet<VoxelBlock> used = _built.Values.ToHashSet();
+        foreach (VoxelBlock block in _densityUsedBlocks)
+        {
+            used.Add(block);
+        }
+
+        SyncMaterialSurfaces(used);
+
         VoxelSceneMaterialBinding[] materials = used
             .Select(block => new VoxelSceneMaterialBinding(_slots[block], _materials[block.Sides]))
             .ToArray();
@@ -393,6 +619,71 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             _engine.VoxelScenePresentation.UpdateSceneDirectional(new UpdateVoxelScenePresentationDirectionalRequest(_scene, materials, faces));
         }
     }
+
+    private void SyncMaterialSurfaces(HashSet<VoxelBlock> used)
+    {
+        if (_session is null || _voxels is null || _surfaceConfigs.Count == 0)
+        {
+            return;
+        }
+
+        VoxelSurfaceMode defaultMode = ParseSurfaceMode(_voxels.SurfaceMode);
+        List<VoxelMaterialSurface> overrides = [];
+        List<string> keyParts = [];
+        foreach (VoxelBlock block in used.OrderBy(b => _slots[b]))
+        {
+            string primarySurface = block.Top ?? block.Bottom ?? block.Sides;
+            if (!_surfaceConfigs.TryGetValue(primarySurface, out SurfaceSurfaceConfig cfg))
+            {
+                continue;
+            }
+
+            VoxelSurfaceMode effectiveMode = cfg.Mode ?? defaultMode;
+            if (effectiveMode != defaultMode || cfg.HasCustomCharacter)
+            {
+                uint slot = _slots[block];
+                overrides.Add(new VoxelMaterialSurface(slot, effectiveMode, cfg.Character));
+                keyParts.Add($"{slot}:{(int)effectiveMode}:{(int)cfg.Character.Placement}:{cfg.Character.CreaseAngleDegrees:F2}:{cfg.Character.Roughness:F3}");
+            }
+        }
+
+        if (overrides.Count == 0)
+        {
+            return;
+        }
+
+        string configKey = string.Join(";", keyParts);
+        if (string.Equals(configKey, _configuredMaterialSurfacesKey, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _configuredMaterialSurfacesKey = configKey;
+        _engine.Voxel.ConfigureMaterialSurfaces(new VoxelMaterialSurfaceRequest(_session, defaultMode, overrides.ToArray()));
+    }
+
+    private static VoxelSurfaceMode ParseSurfaceMode(string mode) => mode switch
+    {
+        "dual_contouring" => VoxelSurfaceMode.DualContouring,
+        "marching_cubes" => VoxelSurfaceMode.MarchingCubes,
+        _ => VoxelSurfaceMode.GreedyCubes,
+    };
+
+    private static VertexPlacement ParseVertexPlacement(string placement) => placement switch
+    {
+        "smooth" => VertexPlacement.Smooth,
+        "blocky" => VertexPlacement.Blocky,
+        _ => VertexPlacement.Sharp,
+    };
+
+    private static VoxelDensityOperation ParseDensityOperation(string op) => op switch
+    {
+        "add" => VoxelDensityOperation.Add,
+        "subtract" => VoxelDensityOperation.Subtract,
+        "smooth" => VoxelDensityOperation.Smooth,
+        "paint" => VoxelDensityOperation.Paint,
+        _ => VoxelDensityOperation.Subtract,
+    };
 
     private Dictionary<AreaEdge, string> FilterValidJambSurfaces(Dictionary<AreaEdge, string> raw)
     {
