@@ -285,6 +285,8 @@ public static partial class GenSteps
             && noDblEl.ValueKind == JsonValueKind.True;
         int effectiveMinCorridor = noDoubleDoors ? Math.Max(3, minCorridorLength) : minCorridorLength;
         int dig = Math.Max(1, (int)decimal.Floor(run.Number("dig", 4)));
+        bool wideDoorsOpen = run.Json.TryGetProperty("wide_doors", out JsonElement wdEl) && wdEl.GetString() == "open";
+        bool hasLoopWidth = run.Json.TryGetProperty("loop_width", out _);
 
         Dictionary<int, List<(int X, int Y)>> regions = [];
         for (int y = 0; y < canvas.Height; y++)
@@ -386,6 +388,7 @@ public static partial class GenSteps
         foreach ((int a, int b, bool isLoop) in dug)
         {
             List<(int X, int Y)> path = Dig(canvas, centres[a], centres[b], dig);
+            int linkWidth = ResolveCorridorWidth(run, isLoop && hasLoopWidth ? "loop_width" : "width", $"width.{a}.{b}");
             int lastDoorIndex = -10000;
             for (int i = 0; i < path.Count; i++)
             {
@@ -401,6 +404,8 @@ public static partial class GenSteps
                 }
 
                 (int px, int py) = path[i - 1];
+                GenEdge? placedThreshold = null;
+                JsonElement? placedFields = null;
                 if (canvas.RegionAt(px, py) != canvas.RegionAt(x, y) && canvas.EdgeBetween(px, py, x, y) is null)
                 {
                     bool blockedBySpacing = (effectiveMinCorridor > 0 && (i - lastDoorIndex) < effectiveMinCorridor)
@@ -411,21 +416,202 @@ public static partial class GenSteps
                         if (markLoopDoor)
                         {
                             GenEdge edge = loopEdgeKind == "secret" ? GenEdge.Secret : GenEdge.Door;
-                            canvas.MarkEdge(px, py, x, y, edge, edge == GenEdge.Door ? loopDoorFields : null);
-                            lastDoorIndex = i;
+                            JsonElement? edgeFields = edge == GenEdge.Door ? loopDoorFields : null;
+                            if (linkWidth > 1 && wideDoorsOpen && edge == GenEdge.Door && !IsLockedDoorFields(edgeFields))
+                            {
+                                edge = GenEdge.Open;
+                                edgeFields = null;
+                            }
+
+                            canvas.MarkEdge(px, py, x, y, edge, edgeFields);
+                            placedThreshold = edge;
+                            placedFields = edgeFields;
+                            if (edge != GenEdge.Open)
+                            {
+                                lastDoorIndex = i;
+                            }
                         }
                         else
                         {
                             canvas.MarkEdge(px, py, x, y, GenEdge.Open);
+                            placedThreshold = GenEdge.Open;
                         }
                     }
                     else
                     {
                         bool door = !blockedBySpacing && run.Random.Draw($"door.{px}.{py}.{x}.{y}", (uint)Fixed.One) < doors;
-                        canvas.MarkEdge(px, py, x, y, door ? GenEdge.Door : GenEdge.Open, door ? doorFields : null);
-                        if (door)
+                        GenEdge edge = door ? GenEdge.Door : GenEdge.Open;
+                        JsonElement? edgeFields = door ? doorFields : null;
+                        if (linkWidth > 1 && wideDoorsOpen && edge == GenEdge.Door && !IsLockedDoorFields(edgeFields))
+                        {
+                            edge = GenEdge.Open;
+                            edgeFields = null;
+                        }
+
+                        canvas.MarkEdge(px, py, x, y, edge, edgeFields);
+                        placedThreshold = edge;
+                        placedFields = edgeFields;
+                        if (edge != GenEdge.Open)
                         {
                             lastDoorIndex = i;
+                        }
+                    }
+                }
+
+                if (linkWidth > 1)
+                {
+                    WidenCorridorStep(canvas, path, i, linkWidth, corridor, corridorRegion: 0, placedThreshold, placedFields);
+                }
+            }
+        }
+    }
+
+    private static bool IsLockedDoorFields(JsonElement? fields)
+    {
+        if (fields is not JsonElement f || f.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        if (f.TryGetProperty("locked", out JsonElement lockedEl) && lockedEl.ValueKind == JsonValueKind.False)
+        {
+            return false;
+        }
+
+        return (f.TryGetProperty("locked", out JsonElement l2) && l2.ValueKind == JsonValueKind.True)
+            || f.TryGetProperty("key", out _)
+            || f.TryGetProperty("pick", out _)
+            || f.TryGetProperty("force", out _)
+            || f.TryGetProperty("event", out _)
+            || f.TryGetProperty("open_when", out _);
+    }
+
+    private static int ResolveCorridorWidth(GenLayer run, string field, string drawKey)
+    {
+        if (!run.Json.TryGetProperty(field, out JsonElement el))
+        {
+            return 1;
+        }
+
+        if (el.ValueKind == JsonValueKind.Array)
+        {
+            int lo = Math.Clamp(el[0].GetInt32(), 1, 5);
+            int hi = Math.Clamp(el[1].GetInt32(), lo, 5);
+            if (lo == hi)
+            {
+                return lo;
+            }
+
+            return lo + (int)run.Random.Draw(drawKey, (uint)(hi - lo + 1));
+        }
+
+        return Math.Clamp((int)decimal.Floor(run.Number(field, 1)), 1, 5);
+    }
+
+    private static int[] WidthOffsets(int width) => width switch
+    {
+        2 => [1],
+        3 => [-1, 1],
+        4 => [-1, 1, 2],
+        >= 5 => [-2, -1, 1, 2],
+        _ => [],
+    };
+
+    private static void WidenCorridorStep(
+        GenCanvas canvas,
+        List<(int X, int Y)> path,
+        int index,
+        int width,
+        GenTerrain corridor,
+        int corridorRegion,
+        GenEdge? centerlineThreshold,
+        JsonElement? thresholdFields)
+    {
+        (int px, int py) = path[index - 1];
+        (int x, int y) = path[index];
+        int sdx = x - px;
+        int sdy = y - py;
+        int pdx = -sdy;
+        int pdy = sdx;
+        int[] offsets = WidthOffsets(width);
+
+        // If the corridor turns at (px, py) or (x, y), fill the corner footprint cleanly without leaving pinch points.
+        bool isTurn = index + 1 < path.Count && ((path[index + 1].X - x) != sdx || (path[index + 1].Y - y) != sdy);
+
+        bool CanCarveInterior(int cx, int cy) =>
+            cx >= 1 && cx < canvas.Width - 1
+            && cy >= 1 && cy < canvas.Height - 1
+            && !canvas.IsLocked(cx, cy);
+
+        foreach (int rawOff in offsets)
+        {
+            int off = rawOff;
+            // For width 2, if +1 hits border/locked, flip to -1 so the corridor stays 2 wide along edges.
+            if (width == 2 && !CanCarveInterior(x + (pdx * off), y + (pdy * off)))
+            {
+                off = -off;
+            }
+
+            int ex = x + (pdx * off);
+            int ey = y + (pdy * off);
+            int epx = px + (pdx * off);
+            int epy = py + (pdy * off);
+
+            if (CanCarveInterior(ex, ey) && canvas.TerrainAt(ex, ey).Solid)
+            {
+                canvas.SetTerrain(ex, ey, corridor);
+                if (corridorRegion > 0)
+                {
+                    canvas.SetRegion(ex, ey, corridorRegion);
+                }
+            }
+
+            if (CanCarveInterior(epx, epy) && canvas.TerrainAt(epx, epy).Solid)
+            {
+                canvas.SetTerrain(epx, epy, corridor);
+                if (corridorRegion > 0)
+                {
+                    canvas.SetRegion(epx, epy, corridorRegion);
+                }
+            }
+
+            // Connect the widened cell laterally to the centerline when both are passable and share corridor/different region.
+            if (canvas.InBounds(ex, ey) && canvas.Passable(ex, ey) && canvas.Passable(x, y)
+                && canvas.RegionAt(ex, ey) != canvas.RegionAt(x, y) && canvas.EdgeBetween(ex, ey, x, y) is null
+                && (canvas.RegionAt(ex, ey) == corridorRegion || canvas.RegionAt(x, y) == corridorRegion))
+            {
+                canvas.MarkEdge(ex, ey, x, y, GenEdge.Open);
+            }
+
+            // Propagate threshold openings/doors across the widened corridor span.
+            if (centerlineThreshold is GenEdge thresh
+                && canvas.InBounds(epx, epy) && canvas.InBounds(ex, ey)
+                && canvas.Passable(epx, epy) && canvas.Passable(ex, ey)
+                && canvas.RegionAt(epx, epy) != canvas.RegionAt(ex, ey)
+                && canvas.EdgeBetween(epx, epy, ex, ey) is null)
+            {
+                canvas.MarkEdge(epx, epy, ex, ey, thresh, thresholdFields);
+            }
+        }
+
+        if (isTurn)
+        {
+            int nextDx = path[index + 1].X - x;
+            int nextDy = path[index + 1].Y - y;
+            int nPdx = -nextDy;
+            int nPdy = nextDx;
+            foreach (int o1 in offsets)
+            {
+                foreach (int o2 in offsets)
+                {
+                    int cx = x + (pdx * o1) + (nPdx * o2);
+                    int cy = y + (pdy * o1) + (nPdy * o2);
+                    if (CanCarveInterior(cx, cy) && canvas.TerrainAt(cx, cy).Solid)
+                    {
+                        canvas.SetTerrain(cx, cy, corridor);
+                        if (corridorRegion > 0)
+                        {
+                            canvas.SetRegion(cx, cy, corridorRegion);
                         }
                     }
                 }
@@ -616,6 +802,7 @@ public static partial class GenSteps
         int count = Math.Max(0, (int)decimal.Floor(run.Number("count", 1)));
         int? maxDig = run.Json.TryGetProperty("max_dig", out JsonElement maxDigEl) ? maxDigEl.GetInt32() : null;
         int dig = Math.Max(1, (int)decimal.Floor(run.Number("dig", 2)));
+        bool wideDoorsOpen = run.Json.TryGetProperty("wide_doors", out JsonElement wdEl) && wdEl.GetString() == "open";
         JsonElement? doorFields = run.Json.TryGetProperty("door_fields", out JsonElement givenDoorFields) ? givenDoorFields : null;
         if (count == 0)
         {
@@ -713,6 +900,7 @@ public static partial class GenSteps
                 continue;
             }
 
+            int shortcutWidth = ResolveCorridorWidth(run, "width", $"shortcut_width.{carved}");
             int shortcutRegion = solidDug > 0 ? canvas.NewRegion() : 0;
             for (int i = 1; i < path.Count - 1; i++)
             {
@@ -728,9 +916,16 @@ public static partial class GenSteps
             {
                 (int px, int py) = path[i - 1];
                 (int x, int y) = path[i];
+                GenEdge? opened = null;
                 if (canvas.RegionAt(px, py) != canvas.RegionAt(x, y) && canvas.EdgeBetween(px, py, x, y) is null)
                 {
                     canvas.MarkEdge(px, py, x, y, GenEdge.Open);
+                    opened = GenEdge.Open;
+                }
+
+                if (shortcutWidth > 1)
+                {
+                    WidenCorridorStep(canvas, path, i, shortcutWidth, corridor, shortcutRegion, opened, null);
                 }
             }
 
@@ -742,7 +937,19 @@ public static partial class GenSteps
                 "secret" => GenEdge.Secret,
                 _ => GenEdge.Door,
             };
-            canvas.MarkEdge(prev.X, prev.Y, dest.X, dest.Y, thresholdEdge, edgeKind == "door" ? doorFields : null);
+            JsonElement? thresholdFields = edgeKind == "door" ? doorFields : null;
+            if (shortcutWidth > 1 && wideDoorsOpen && thresholdEdge == GenEdge.Door && !IsLockedDoorFields(thresholdFields))
+            {
+                thresholdEdge = GenEdge.Open;
+                thresholdFields = null;
+            }
+
+            canvas.MarkEdge(prev.X, prev.Y, dest.X, dest.Y, thresholdEdge, thresholdFields);
+            if (shortcutWidth > 1)
+            {
+                WidenCorridorStep(canvas, path, path.Count - 1, shortcutWidth, corridor, shortcutRegion, thresholdEdge, thresholdFields);
+            }
+
             carved++;
         }
     }
@@ -1005,6 +1212,31 @@ public static partial class GenSteps
         Dictionary<char, string> features = fragment.Json.TryGetProperty("features", out JsonElement named)
             ? named.EnumerateObject().ToDictionary(entry => entry.Name[0], entry => entry.Value.GetString()!)
             : [];
+        Dictionary<char, JsonElement> cellFields = fragment.Json.TryGetProperty("cell_fields", out JsonElement cfEl)
+            ? cfEl.EnumerateObject().ToDictionary(entry => entry.Name[0], entry => entry.Value.Clone())
+            : [];
+        List<(string Channel, Dictionary<char, long> Values)> channels = [];
+        if (fragment.Json.TryGetProperty("channels", out JsonElement chEl))
+        {
+            foreach (JsonProperty ch in chEl.EnumerateObject())
+            {
+                Dictionary<char, long> map = [];
+                foreach (JsonProperty gv in ch.Value.EnumerateObject())
+                {
+                    map[gv.Name[0]] = Fixed.From(gv.Value.GetDecimal());
+                }
+
+                channels.Add((ch.Name, map));
+            }
+        }
+
+        List<string> tags = fragment.Json.TryGetProperty("tags", out JsonElement tagsEl)
+            ? tagsEl.EnumerateArray().Select(t => t.GetString()!).ToList()
+            : [];
+        bool safeZone = fragment.Json.TryGetProperty("safe_zone", out JsonElement szEl) && szEl.ValueKind == JsonValueKind.True;
+        string? ambientZone = fragment.Json.TryGetProperty("ambient_zone", out JsonElement azEl) && azEl.ValueKind == JsonValueKind.String
+            ? azEl.GetString()
+            : null;
         int number = region ? canvas.NewRegion() : 0;
         for (int y = 0; y < rows.Count; y++)
         {
@@ -1020,14 +1252,41 @@ public static partial class GenSteps
 
                 GenTerrain terrain = run.TerrainNamed(legend[glyph]);
                 canvas.SetTerrain(cx, cy, terrain);
-                if (region && !terrain.Solid)
+                if (!terrain.Solid)
                 {
-                    canvas.SetRegion(cx, cy, number);
+                    if (region)
+                    {
+                        canvas.SetRegion(cx, cy, number);
+                    }
+
+                    if (safeZone)
+                    {
+                        canvas.SetChannel("safe_zone", cx, cy, Fixed.One);
+                    }
+
+                    foreach (string tag in tags)
+                    {
+                        canvas.SetChannel($"tag_{tag}", cx, cy, Fixed.One);
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(ambientZone) && DefinitionIds.IsValid(ambientZone))
+                    {
+                        canvas.SetChannel($"ambient_{ambientZone}", cx, cy, Fixed.One);
+                    }
+                }
+
+                foreach ((string chName, Dictionary<char, long> chMap) in channels)
+                {
+                    if (chMap.TryGetValue(glyph, out long val))
+                    {
+                        canvas.SetChannel(chName, cx, cy, val);
+                    }
                 }
 
                 if (features.TryGetValue(glyph, out string? feature))
                 {
-                    canvas.AddFeature(feature, cx, cy);
+                    JsonElement? cellField = cellFields.TryGetValue(glyph, out JsonElement cf) ? cf : null;
+                    canvas.AddFeature(feature, cx, cy, cellField);
                 }
             }
         }

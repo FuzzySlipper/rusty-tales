@@ -74,7 +74,10 @@ function createDomShim() {
         this.children.push(c);
       }
     }
+    appendChild(node) { this.append(node); return node; }
     replaceChildren(...nodes) {
+      // A browser blurs a focused element that is taken out of the document, even if it goes straight back.
+      if (this.children.some((child) => child.contains?.(activeElement))) activeElement = null;
       this.children = [];
       this.textContent = '';
       this.append(...nodes);
@@ -204,9 +207,21 @@ function createDomShim() {
   globalThis.window = windowShim;
   globalThis.document = documentShim;
   globalThis.Node = MockNode;
+  globalThis.Element = MockNode;
   globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   globalThis.MutationObserver = class { observe() {} disconnect() {} };
-  return { root: rootNode, windowShim };
+  // A click as a browser delivers it: focus, then the event bubbles through the node's ancestors to the document.
+  const userClick = (node) => {
+    node.focus();
+    const ev = { type: 'click', target: node };
+    for (let cur = node; cur && !ev._stopped; cur = cur.parentNode) {
+      cur.dispatchEvent(ev);
+    }
+    for (const fn of [...(docListeners.get('click') ?? [])]) {
+      fn(ev);
+    }
+  };
+  return { root: rootNode, windowShim, userClick };
 }
 
 test('CampaignTitle screen renders branding, Continue, New Game setup options + party choice, Load, and Options modal', async () => {
@@ -399,6 +414,69 @@ test('Scene preparation cover activates with area label and lifts when projectio
 
   assert.equal(cover.dataset.active, 'false');
   assert.equal(cover.getAttribute('aria-hidden'), 'true');
+
+  mounted.dispose?.();
+});
+
+// #11966: while the console is open, a click on a HUD button hands the keyboard back to it, so typed
+// commands don't become hotkeys; a click inside a module panel keeps the panel's keys; and a screen
+// change between play and combat (a `load` out of a fight) doesn't blur it.
+test('The open console keeps the keyboard after HUD clicks and fights, and module panels keep theirs', async () => {
+  const { root, userClick } = createDomShim();
+  const { mountProductUi } = await import('../../src/ui/main.js?console-focus');
+  let rawPublish = null;
+  const publish = (value) => rawPublish({ value });
+  const mounted = mountProductUi(root, {
+    intents: { claim: () => {} },
+    projection: { subscribe: (cb) => { rawPublish = cb; return () => {}; } },
+    ui: { setCursorMode: () => {}, setScale: () => {} },
+  });
+  const panel = {
+    id: 'custom-mod:camp',
+    module: 'custom-mod',
+    title: 'Camp',
+    source: 'scripts',
+    when: 'camping',
+    body: [{ kind: 'actions', actions: [{ label: 'Rest', command: 'rest', key: 'R' }] }],
+  };
+  // A HUD panel docks among the movement controls, inside the HUD itself.
+  const docked = {
+    id: 'custom-mod:orders',
+    module: 'custom-mod',
+    title: 'Orders',
+    source: 'scripts',
+    when: 'camping',
+    placement: 'hud',
+    body: [{ kind: 'actions', actions: [{ label: 'Hold', command: 'hold', key: 'H' }] }],
+  };
+  const play = (camping, screen = 'play') => publish({
+    screen,
+    status: { area: 'Hall', campaign: 'Custom Forge' },
+    scripts: { 'custom-mod': { camping } },
+    panels: [panel, docked],
+  });
+  play(false);
+
+  userClick(root.querySelector('.gb-cmd-toggle'));
+  const command = root.querySelector('[aria-label="Console command"]');
+  assert.equal(document.activeElement, command, 'opening the console focuses its input');
+
+  userClick(root.querySelector('[title="Party status"]'));
+  assert.equal(document.activeElement, command, 'a HUD button click hands the keyboard back to the open console');
+
+  play(false, 'combat');
+  play(false, 'play');
+  assert.equal(document.activeElement, command, 'play to combat and back keeps the console focused');
+
+  play(true);
+  const rest = root.querySelector('[data-panel="custom-mod:camp"]').querySelectorAll('button').find((button) => button.allText().includes('Rest'));
+  assert.ok(rest, 'the module panel draws its Rest button');
+  userClick(rest);
+  assert.equal(document.activeElement, rest, 'a click inside a module panel leaves its keys with the panel');
+  const hold = root.querySelector('[data-panel="custom-mod:orders"]').querySelectorAll('button').find((button) => button.allText().includes('Hold'));
+  assert.ok(root.querySelector('.gb-controls').contains(hold), 'the HUD panel docks among the movement controls');
+  userClick(hold);
+  assert.notEqual(document.activeElement, command, 'a click inside a docked HUD panel leaves its keys with the panel, not the console');
 
   mounted.dispose?.();
 });

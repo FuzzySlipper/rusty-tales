@@ -12,6 +12,7 @@ public static partial class DefinitionTypes
         // emitted cells and doors take the same fields as an area's.
         EmittedCell = EmittedCellKind();
         EmittedDoor = EmittedDoorKind();
+        Fragment = FragmentType();
         Generator = GeneratorType();
         IReadOnlyList<DefinitionType> targetTypes =
         [

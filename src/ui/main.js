@@ -114,6 +114,10 @@ export function mountProductUi(root, context) {
       rerender();
     },
     isOpen: () => open !== null,
+    // Whether a control belongs to the play HUD itself (journal tools, the clock, status, movement, portraits,
+    // map), not to a module panel (which may dock among them) or an overlay that keeps its own keyboard controls.
+    isHudControl: (control) => !control.closest('[data-panel]')
+      && [status, fpsBar, log, controls, portraits, map].some((part) => part?.node?.contains(control)),
     // Draws again from the last projection, after a panel changed what it shows itself (a tab, a pick).
     refresh: () => rerender(),
     workbench: () => workbench.toggle(),
@@ -561,7 +565,12 @@ export function mountProductUi(root, context) {
           campaignTitle.reset();
           frame.replaceChildren(campaignTitle.node);
         } else {
-          frame.replaceChildren(...(playing ? playPanels : [sheet]));
+          // Between play and combat the panels are already in place: putting them back would blur the
+          // console's input, so the next command typed after a `load` out of a fight would reach play (#11966).
+          const placed = playing && frame.children.length === playPanels.length && playPanels.every((panel, index) => frame.children[index] === panel);
+          if (!placed) {
+            frame.replaceChildren(...(playing ? playPanels : [sheet]));
+          }
           if (!playing) {
             settingsDrawerBody.append(overlay.settings);
           }

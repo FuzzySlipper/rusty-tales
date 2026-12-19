@@ -83,7 +83,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         Find(state.Domains) is { Active: true } pose && pose.Area == state.Area && ContinuousAreaConfig.IsContinuous(state.Area);
 
     public static bool IsMoveDirection(string word) =>
-        word.ToLowerInvariant().Replace('-', '_') is "forward" or "back" or "strafe_left" or "strafe_right" or "up" or "down";
+        word.ToLowerInvariant().Replace('-', '_') is "forward" or "back" or "strafe_left" or "strafe_right" or "up" or "down" or "north" or "south" or "east" or "west";
 
     /// <summary>Returns the party's live continuous pose when in a continuous area, else null.</summary>
     public static WorldPose? ActivePose(CampaignState state) =>
@@ -670,15 +670,15 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         return false;
     }
 
-    private sealed class MoveCommand : Command<(string Direction, int DurationMs)>
+    private sealed class MoveCommand : Command<(string Direction, int DurationMs, double? StrideCount)>
     {
         public override string Verb => "move";
 
-        public override IReadOnlyList<string> Syntax => ["move <forward|back|strafe_left|strafe_right|up|down> [duration]"];
+        public override IReadOnlyList<string> Syntax => ["move <forward|back|strafe_left|strafe_right|up|down> [duration]", "move <north|south|east|west> [steps|duration]"];
 
-        public override string Description => "Moves continuously in a 3D area for the given duration (default 200ms) using fixed-step Engine collision.";
+        public override string Description => "Moves continuously in a 3D area for the given duration (default 200ms) or compass strides using fixed-step Engine collision.";
 
-        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string Direction, int DurationMs) payload)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string Direction, int DurationMs, double? StrideCount) payload)
         {
             payload = default;
             if (!IsActive(CampaignContext.Of(context).Campaign) || words.Count is < 2 or > 3)
@@ -687,9 +687,39 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             }
 
             string dir = words[1].ToLowerInvariant().Replace('-', '_');
-            if (dir is not ("forward" or "back" or "strafe_left" or "strafe_right" or "up" or "down"))
+            bool compass = dir is "north" or "south" or "east" or "west";
+            if (!compass && dir is not ("forward" or "back" or "strafe_left" or "strafe_right" or "up" or "down"))
             {
                 return false;
+            }
+
+            if (compass)
+            {
+                if (words.Count == 2)
+                {
+                    payload = (dir, 0, 1.0);
+                    return true;
+                }
+
+                string arg = words[2].Trim();
+                if (!arg.EndsWith("ms", StringComparison.OrdinalIgnoreCase)
+                    && !arg.EndsWith('s')
+                    && !arg.EndsWith('S')
+                    && double.TryParse(arg, NumberStyles.Float, CultureInfo.InvariantCulture, out double count)
+                    && count > 0
+                    && count <= 20)
+                {
+                    payload = (dir, 0, count);
+                    return true;
+                }
+
+                if (!TryParseDurationArg(arg, out int compassMs))
+                {
+                    return false;
+                }
+
+                payload = (dir, compassMs, null);
+                return true;
             }
 
             int ms = 200;
@@ -698,21 +728,43 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                 return false;
             }
 
-            payload = (dir, ms);
+            payload = (dir, ms, null);
             return true;
         }
 
-        public override void Run(DomainContext context, (string Direction, int DurationMs) payload)
+        public override void Run(DomainContext context, (string Direction, int DurationMs, double? StrideCount) payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
             CampaignRunner runner = campaign.Runner;
+            string dir = payload.Direction;
+            if (dir is "north" or "south" or "east" or "west")
+            {
+                ContinuousPoseState pose = StateOf(runner.State.Domains);
+                pose.Yaw = dir switch
+                {
+                    "north" => 0.0,
+                    "east" => 90.0,
+                    "south" => 180.0,
+                    _ => 270.0,
+                };
+                SyncGridPosition(runner.State, runner.State.Area, pose);
+                if (payload.StrideCount is double count)
+                {
+                    double stride = ContinuousAreaConfig.ResolveStepStride(runner.State.Area, runner.State.Campaign);
+                    RunContinuousStride(runner, 1.0, 0.0, stride * count, context.Dice, campaign.FactSink, refuseIfBlocked: true);
+                    return;
+                }
+
+                dir = "forward";
+            }
+
             int stepMs = runner.State.Clock.StepMs;
             int steps = Math.Max(1, (int)Math.Ceiling((double)payload.DurationMs / Math.Max(1, stepMs)));
             double stepSeconds = stepMs / 1000.0;
 
-            double forward = payload.Direction == "forward" ? 1 : payload.Direction == "back" ? -1 : 0;
-            double strafe = payload.Direction == "strafe_right" ? 1 : payload.Direction == "strafe_left" ? -1 : 0;
-            double vertical = payload.Direction == "up" ? 1 : payload.Direction == "down" ? -1 : 0;
+            double forward = dir == "forward" ? 1 : dir == "back" ? -1 : 0;
+            double strafe = dir == "strafe_right" ? 1 : dir == "strafe_left" ? -1 : 0;
+            double vertical = dir == "up" ? 1 : dir == "down" ? -1 : 0;
 
             Definition startArea = runner.State.Area;
             if (Tactics.TacticsPacing.ContinuousMoveRefusal(runner) is string moveRefused)
@@ -737,25 +789,44 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         }
     }
 
-    private sealed class TurnCommand : Command<double>
+    private sealed class TurnCommand : Command<(bool Absolute, double Degrees)>
     {
         public override string Verb => "turn";
 
         public override bool CostsTime(IReadOnlyList<string> words) => false;
 
-        public override IReadOnlyList<string> Syntax => ["turn <degrees>", "turn <left|right> [degrees]"];
+        public override IReadOnlyList<string> Syntax => ["turn <degrees>", "turn <left|right> [degrees]", "turn <north|south|east|west|around>"];
 
-        public override string Description => "Rotates continuous yaw by degrees (positive clockwise) or turns left/right.";
+        public override string Description => "Rotates continuous yaw in place by degrees, left/right, around, or to a compass facing.";
 
-        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out double payload)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (bool Absolute, double Degrees) payload)
         {
-            payload = 0;
+            payload = default;
             if (!IsActive(CampaignContext.Of(context).Campaign) || words.Count is < 2 or > 3)
             {
                 return false;
             }
 
             string second = words[1].ToLowerInvariant();
+            if (words.Count == 2 && second is "north" or "east" or "south" or "west")
+            {
+                double absYaw = second switch
+                {
+                    "north" => 0.0,
+                    "east" => 90.0,
+                    "south" => 180.0,
+                    _ => 270.0,
+                };
+                payload = (true, absYaw);
+                return true;
+            }
+
+            if (words.Count == 2 && second == "around")
+            {
+                payload = (false, 180.0);
+                return true;
+            }
+
             if (second is "left" or "right")
             {
                 double amount = 45.0;
@@ -764,25 +835,25 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                     return false;
                 }
 
-                payload = second == "left" ? -amount : amount;
+                payload = (false, second == "left" ? -amount : amount);
                 return true;
             }
 
             if (words.Count == 2 && double.TryParse(words[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double deg))
             {
-                payload = deg;
+                payload = (false, deg);
                 return true;
             }
 
             return false;
         }
 
-        public override void Run(DomainContext context, double payload)
+        public override void Run(DomainContext context, (bool Absolute, double Degrees) payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
             CampaignRunner runner = campaign.Runner;
             ContinuousPoseState pose = StateOf(runner.State.Domains);
-            pose.Yaw = ContinuousAreaConfig.NormalizeYaw(pose.Yaw + payload);
+            pose.Yaw = ContinuousAreaConfig.NormalizeYaw(payload.Absolute ? payload.Degrees : pose.Yaw + payload.Degrees);
             SyncGridPosition(runner.State, runner.State.Area, pose);
             campaign.FactSink.Add(new ContinuousMovedFact(runner.State.Area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, pose.SurfaceId));
         }

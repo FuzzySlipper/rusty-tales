@@ -239,6 +239,12 @@ public sealed record MeshKitYawKind : FieldKind
     public override string Describe() => "number (clockwise degrees) or \"auto\"";
 }
 
+/// <summary>Corridor width in cells: whole number (1..5), [min, max] integer range drawn per link, or numeric gen expression.</summary>
+public sealed record CorridorWidthKind(Roots ExpressionRoots) : FieldKind
+{
+    public override string Describe() => "whole number (1..5), [min, max] integer range, or numeric gen expression";
+}
+
 /// <summary>Skin layout: either a preset string (<c>"classic"</c>, <c>"full_viewport"</c>, <c>"widescreen_bar"</c>, or <c>"fps_bar"</c>) or a proportions object (with optional <c>"preset"</c>).</summary>
 public sealed record SkinLayoutFieldKind(ObjectKind ObjectShape) : FieldKind
 {

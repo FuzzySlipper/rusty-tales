@@ -745,14 +745,46 @@ public sealed class AreaObjects(CampaignRunner runner)
             }
         }
 
-        IReadOnlyList<(ActiveActor Actor, Facing Direction)> adjacent = runner.Actors.Adjacent();
-        (ActiveActor Actor, Facing Direction)? matched = FindMatchingAdjacentActor(adjacent, npcToken);
-        if (matched is null)
+        IReadOnlyList<ActiveActor> areaActors = runner.Actors.InArea();
+        double contX = State.X + 0.5;
+        double contY = State.Y + 0.5;
+        bool continuous = ContinuousWorldDomain.IsActive(State);
+        double continuousReach = 2.75;
+        if (continuous && ContinuousWorldDomain.Find(State.Domains) is ContinuousPoseState contPose)
         {
-            ActiveActor? distant = runner.Actors.InArea().FirstOrDefault(actor => MatchesActorName(npcToken, actor.Id, actor.Name));
+            contX = contPose.X;
+            contY = contPose.Y;
+            ContinuousAreaConfig contCfg = ContinuousAreaConfig.Read(State.Area);
+            continuousReach = Math.Max((contCfg.Reticle ?? ContinuousReticleConfig.Default).Reach, 2.75);
+        }
+
+        bool IsActorInTalkReach(ActiveActor actor)
+        {
+            if (Math.Max(Math.Abs(actor.X - State.X), Math.Abs(actor.Y - State.Y)) <= 2)
+            {
+                return true;
+            }
+
+            if (continuous)
+            {
+                double dx = (actor.X + 0.5) - contX;
+                double dy = (actor.Y + 0.5) - contY;
+                return (dx * dx) + (dy * dy) <= continuousReach * continuousReach;
+            }
+
+            return false;
+        }
+
+        ActiveActor? target = areaActors
+            .Where(actor => IsActorInTalkReach(actor) && MatchesActorName(npcToken, actor.Id, actor.Name))
+            .OrderBy(actor => Math.Pow((actor.X + 0.5) - contX, 2) + Math.Pow((actor.Y + 0.5) - contY, 2))
+            .FirstOrDefault();
+        if (target is null)
+        {
+            ActiveActor? distant = areaActors.FirstOrDefault(actor => MatchesActorName(npcToken, actor.Id, actor.Name));
             if (distant is not null)
             {
-                facts.Add(new RefusedFact($"{distant.Name} is too far away; move adjacent to talk."));
+                facts.Add(new RefusedFact($"{distant.Name} is too far away; move closer to talk."));
                 return true;
             }
 
@@ -765,7 +797,6 @@ public sealed class AreaObjects(CampaignRunner runner)
             return true;
         }
 
-        ActiveActor target = matched.Value.Actor;
         if (target.Event is null)
         {
             facts.Add(new RefusedFact($"{target.Name} has nothing to say."));
@@ -774,7 +805,14 @@ public sealed class AreaObjects(CampaignRunner runner)
 
         State.PendingAsk = null;
         State.DiscoveredAskKeywords.Clear();
-        State.Facing = matched.Value.Direction;
+        int deltaX = target.X - State.X;
+        int deltaY = target.Y - State.Y;
+        if (deltaX != 0 || deltaY != 0)
+        {
+            State.Facing = Math.Abs(deltaX) >= Math.Abs(deltaY)
+                ? (deltaX > 0 ? Facing.East : Facing.West)
+                : (deltaY > 0 ? Facing.South : Facing.North);
+        }
 
         // Open the NPC's conversation quietly (preserving any greeting text if not already asked),
         // then immediately answer the requested topic.

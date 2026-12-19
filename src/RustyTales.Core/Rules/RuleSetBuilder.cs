@@ -499,7 +499,7 @@ public sealed partial class RuleSetBuilder
             return null;
         }
 
-        ExpressionChecker checker = new(_rules, site.SourceModule ?? definition.Module, site.Kind.Roots, UseParameters(definition), ConditionValues(definition), InferDerived, IsInferring, BehaviorParameters(definition), definition.Type == DefinitionTypes.Generator ? Generation.GenNames.Of(definition) : null);
+        ExpressionChecker checker = new(_rules, site.SourceModule ?? definition.Module, site.Kind.Roots, UseParameters(definition), ConditionValues(definition), InferDerived, IsInferring, BehaviorParameters(definition), definition.Type == DefinitionTypes.Generator ? Generation.GenNames.Of(definition, _rules) : null);
         ExprType type;
         try
         {

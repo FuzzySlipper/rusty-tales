@@ -77,6 +77,72 @@ public sealed partial class RuleSetBuilder
                 CheckFeatureName(fragment, $"$.features.{entry.Name}", entry.Value.GetString()!);
             }
         }
+
+        int fragWidth = rows[0].Length;
+        int fragHeight = rows.Count;
+        if (fragment.Json.TryGetProperty("ports", out JsonElement ports))
+        {
+            for (int i = 0; i < ports.GetArrayLength(); i++)
+            {
+                JsonElement port = ports[i];
+                string pPath = $"$.ports[{i}]";
+                string edge = port.GetProperty("edge").GetString()!;
+                int offset = port.GetProperty("offset").GetInt32();
+                int pWidth = port.TryGetProperty("width", out JsonElement pwEl) ? pwEl.GetInt32() : 1;
+                int edgeLength = edge is "north" or "south" ? fragWidth : fragHeight;
+                if (pWidth < 1)
+                {
+                    Error(fragment, "fragment.ports", $"{pPath}.width", "A port's width must be at least 1.");
+                }
+
+                if (offset < 0 || offset + pWidth > edgeLength)
+                {
+                    Error(fragment, "fragment.ports", $"{pPath}.offset", $"Port on {edge} edge (offset {offset}, width {pWidth}) exceeds the fragment's {edge} length of {edgeLength}.");
+                }
+            }
+        }
+
+        if (fragment.Json.TryGetProperty("tags", out JsonElement tags))
+        {
+            for (int i = 0; i < tags.GetArrayLength(); i++)
+            {
+                string tag = tags[i].GetString()!;
+                if (!DefinitionIds.IsValid(tag))
+                {
+                    Error(fragment, "fragment.tags", $"$.tags[{i}]", $"'{tag}' is not a valid tag ID. Use {DefinitionIds.FormatDescription}.");
+                }
+            }
+        }
+
+        if (fragment.Json.TryGetProperty("channels", out JsonElement channels))
+        {
+            foreach (JsonProperty ch in channels.EnumerateObject())
+            {
+                if (!DefinitionIds.IsValid(ch.Name))
+                {
+                    Error(fragment, "fragment.channels", $"$.channels.{ch.Name}", $"'{ch.Name}' is not a valid channel name. Use {DefinitionIds.FormatDescription}.");
+                }
+
+                foreach (JsonProperty glyphEntry in ch.Value.EnumerateObject())
+                {
+                    if (glyphEntry.Name.Length != 1 || !legend.ContainsKey(glyphEntry.Name[0]))
+                    {
+                        Error(fragment, "fragment.channels", $"$.channels.{ch.Name}.{glyphEntry.Name}", $"'{glyphEntry.Name}' is not a glyph of the legend.");
+                    }
+                }
+            }
+        }
+
+        if (fragment.Json.TryGetProperty("cell_fields", out JsonElement cellFields))
+        {
+            foreach (JsonProperty entry in cellFields.EnumerateObject())
+            {
+                if (entry.Name.Length != 1 || !legend.ContainsKey(entry.Name[0]))
+                {
+                    Error(fragment, "fragment.cell_fields", $"$.cell_fields.{entry.Name}", $"'{entry.Name}' is not a glyph of the legend.");
+                }
+            }
+        }
     }
 
     private void CheckGenerator(Definition generator)
@@ -342,6 +408,8 @@ public sealed partial class RuleSetBuilder
                     Error(generator, "generator.layer", $"{at}.min_corridor_length", "min_corridor_length is 0 or more.");
                 }
 
+                CheckCorridorWidth(generator, layer, $"{at}.width", "width");
+                CheckCorridorWidth(generator, layer, $"{at}.loop_width", "loop_width");
                 break;
             case "shortcut":
                 Solidity(generator, $"{at}.terrain", layer, "terrain", terrains, false);
@@ -358,9 +426,13 @@ public sealed partial class RuleSetBuilder
                     Error(generator, "generator.layer", $"{at}.door_fields", "door_fields applies only when edge is \"door\".");
                 }
 
+                CheckCorridorWidth(generator, layer, $"{at}.width", "width");
                 break;
             case "stamp":
                 CheckStamp(generator, layer, at, terrains, width, height);
+                break;
+            case "assemble_blocks":
+                CheckAssembleBlocks(generator, layer, at, terrains, width, height);
                 break;
             case "scatter":
                 if (!layer.TryGetProperty("terrain", out _) && !layer.TryGetProperty("feature", out _))
@@ -943,6 +1015,107 @@ public sealed partial class RuleSetBuilder
         if (layer.TryGetProperty(field, out JsonElement value) && terrains.TryGetValue(value.GetString()!, out bool isSolid) && isSolid != solid)
         {
             Error(generator, "generator.terrain", path, $"Terrain '{value.GetString()}' is {(isSolid ? "solid" : "passable")}, but {field} needs a {(solid ? "solid" : "passable")} one.");
+        }
+    }
+
+    private void CheckCorridorWidth(Definition generator, JsonElement layer, string path, string field)
+    {
+        if (!layer.TryGetProperty(field, out JsonElement el))
+        {
+            return;
+        }
+
+        if (el.ValueKind == JsonValueKind.Array)
+        {
+            int least = el[0].GetInt32();
+            int most = el[1].GetInt32();
+            if (least < 1 || most < least || most > 5)
+            {
+                Error(generator, "generator.layer", path, $"{field} is [least, most] with 1 <= least <= most <= 5; [{least}, {most}] isn't.");
+            }
+        }
+        else if (el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int fixedWidth) && fixedWidth is < 1 or > 5)
+        {
+            Error(generator, "generator.layer", path, $"{field} must be between 1 and 5 cells (got {fixedWidth}).");
+        }
+    }
+
+    private void CheckAssembleBlocks(Definition generator, JsonElement layer, string at, Dictionary<string, bool> terrains, int width, int height)
+    {
+        if (layer.TryGetProperty("wall", out JsonElement wallEl))
+        {
+            Terrain(generator, $"{at}.wall", wallEl.GetString()!, terrains);
+            Solidity(generator, $"{at}.wall", layer, "wall", terrains, true);
+        }
+
+        if (layer.TryGetProperty("floor", out JsonElement floorEl))
+        {
+            Terrain(generator, $"{at}.floor", floorEl.GetString()!, terrains);
+            Solidity(generator, $"{at}.floor", layer, "floor", terrains, false);
+        }
+
+        if (layer.TryGetProperty("margin", out JsonElement marginEl) && marginEl.GetInt32() < 0)
+        {
+            Error(generator, "generator.layer", $"{at}.margin", "margin is 0 or more.");
+        }
+
+        if (layer.TryGetProperty("block_feature", out JsonElement bfEl))
+        {
+            CheckFeatureName(generator, $"{at}.block_feature", bfEl.GetString()!);
+        }
+
+        if (layer.TryGetProperty("block_size", out JsonElement bsEl))
+        {
+            int bw = bsEl[0].GetInt32();
+            int bh = bsEl[1].GetInt32();
+            if (bw < 2 || bh < 2)
+            {
+                Error(generator, "generator.layer", $"{at}.block_size", $"block_size must be at least [2, 2] (got [{bw}, {bh}]).");
+            }
+        }
+
+        void CheckBlockFragment(Definition fragment, string refPath)
+        {
+            foreach (JsonProperty entry in fragment.Json.GetProperty("legend").EnumerateObject())
+            {
+                string terrain = entry.Value.GetString()!;
+                if (!terrains.ContainsKey(terrain))
+                {
+                    Error(generator, "generator.terrain", refPath, $"Fragment {fragment.QualifiedId} uses terrain '{terrain}', which this generator doesn't declare. Its terrains: {string.Join(", ", terrains.Keys)}.");
+                }
+            }
+        }
+
+        if (layer.TryGetProperty("start", out _) && _rules.References.TryGetValue((generator, $"{at}.start"), out Definition? startFrag))
+        {
+            CheckBlockFragment(startFrag, $"{at}.start");
+        }
+
+        JsonElement fragments = layer.GetProperty("fragments");
+        if (fragments.GetArrayLength() == 0)
+        {
+            Error(generator, "generator.layer", $"{at}.fragments", "Give at least one fragment in assemble_blocks.");
+            return;
+        }
+
+        for (int index = 0; index < fragments.GetArrayLength(); index++)
+        {
+            string refPath = $"{at}.fragments[{index}].fragment";
+            if (_rules.References.TryGetValue((generator, refPath), out Definition? fragment))
+            {
+                CheckBlockFragment(fragment, refPath);
+            }
+
+            JsonElement entry = fragments[index];
+            if (entry.TryGetProperty("min_depth", out JsonElement mdEl) && mdEl.GetInt32() < 0)
+            {
+                Error(generator, "generator.layer", $"{at}.fragments[{index}].min_depth", "min_depth is 0 or more.");
+            }
+
+            if (entry.TryGetProperty("max_depth", out JsonElement maxdEl) && maxdEl.GetInt32() < 0)
+            {
+                Error(generator, "generator.layer", $"{at}.fragments[{index}].max_depth", "max_depth is 0 or more.");
+            }
         }
     }
 

@@ -48,7 +48,8 @@ public static class WorldInteraction
         IDefinition? TacticalInteractEvent = null,
         AreaEdge? MapDoorEdge = null,
         int? DownedCompanionIndex = null,
-        FloorItem? FloorPickup = null);
+        FloorItem? FloorPickup = null,
+        ActiveActor? AreaActor = null);
 
     public sealed record Evaluation(
         WorldTargetSummary? Focused,
@@ -730,6 +731,12 @@ public static class WorldInteraction
                     return;
                 }
 
+                if (verb == "talk" && Facings.TryParse(targetToken, out _))
+                {
+                    runner.Actors.Talk(targetToken, dice, facts);
+                    return;
+                }
+
                 facts.Add(new RefusedFact($"there is no 3D target '{targetToken}' here."));
                 return;
             }
@@ -753,29 +760,56 @@ public static class WorldInteraction
                     return;
                 }
 
-                // Default interactive play: empty-space unqualified `use` (`E`) is a silent no-op and never
-                // surfaces distant/occluded targets behind walls. Verbose mode (--verbose / journal.verbose)
-                // restores diagnostic refusals for CLI and AI playtesters (#11875).
-                if (!runner.VerboseFeedback)
+                if (verb == "talk")
                 {
+                    // Bare `talk` in a continuous area: pick the nearest in-reach NPC/actor before falling back to AreaActors.Talk.
+                    var nearbyNpc = all
+                        .Where(c => c.Kind == "npc")
+                        .Select(c => (Candidate: c, Summary: Measure(c, eye, pose.Yaw, pose.Pitch, reticle, session, focused: false)))
+                        .Where(e => e.Summary.InReach && e.Summary.InSight)
+                        .OrderBy(e => e.Summary.Distance)
+                        .ThenBy(e => e.Candidate.Id, StringComparer.Ordinal)
+                        .FirstOrDefault();
+                    if (nearbyNpc.Candidate is not null)
+                    {
+                        target = nearbyNpc.Candidate;
+                        summary = nearbyNpc.Summary;
+                    }
+                    else
+                    {
+                        runner.Actors.Talk(null, dice, facts);
+                        return;
+                    }
+                }
+                else
+                {
+                    // Default interactive play: empty-space unqualified `use` (`E`) is a silent no-op and never
+                    // surfaces distant/occluded targets behind walls. Verbose mode (--verbose / journal.verbose)
+                    // restores diagnostic refusals for CLI and AI playtesters (#11875).
+                    if (!runner.VerboseFeedback)
+                    {
+                        return;
+                    }
+
+                    pick = eval.Context;
+                }
+            }
+
+            if (target is null)
+            {
+                if (pick is null)
+                {
+                    facts.Add(new RefusedFact($"there is nothing in reticle focus to {verb}."));
                     return;
                 }
 
-                pick = eval.Context;
+                target = all.First(c => string.Equals(c.Id, pick.Id, StringComparison.Ordinal));
+                summary = pick;
             }
-
-            if (pick is null)
-            {
-                facts.Add(new RefusedFact($"there is nothing in reticle focus to {verb}."));
-                return;
-            }
-
-            target = all.First(c => string.Equals(c.Id, pick.Id, StringComparison.Ordinal));
-            summary = pick;
         }
 
         // Enforce 3D LOS and reach!
-        if (!summary.InSight)
+        if (!summary!.InSight)
         {
             facts.Add(new RefusedFact($"{target.Name} ({target.Id}) is blocked from view."));
             return;
@@ -863,6 +897,26 @@ public static class WorldInteraction
                 facts.Add(new RefusedFact($"cannot {verb} {target.Name}."));
             }
 
+            return;
+        }
+
+        // 1b-actors. Standard area.actors NPCs in continuous 3D areas (e.g. towns/overworlds).
+        if (target.AreaActor is ActiveActor areaActor)
+        {
+            string normalizedActorVerb = verb.ToLowerInvariant();
+            if (normalizedActorVerb is not ("talk" or "use"))
+            {
+                facts.Add(new RefusedFact($"you can't {verb} {areaActor.Name} ({areaActor.Id}); try `talk` or `use`."));
+                return;
+            }
+
+            if (areaActor.Event is null)
+            {
+                facts.Add(new RefusedFact($"{areaActor.Name} has nothing to say."));
+                return;
+            }
+
+            runner.Chain.Run(areaActor.Event, dice, facts);
             return;
         }
 
@@ -1469,6 +1523,42 @@ public static class WorldInteraction
                         TacticalInteractEvent: placement.InteractEvent));
                 }
             }
+        }
+
+        // 5b. Standard area.actors NPCs present in this continuous area (so `talk`, `use`, and reticle discovery work).
+        HashSet<string> existingIds = new(result.Select(c => c.Id), StringComparer.OrdinalIgnoreCase);
+        double actorReach = Math.Max(reticle.Reach, 2.75);
+        foreach (ActiveActor actor in runner.Actors.InArea(area))
+        {
+            if (existingIds.Contains(actor.Id))
+            {
+                continue;
+            }
+
+            double ax = actor.X + 0.5;
+            double ay = actor.Y + 0.5;
+            double az = runner.Grid.GroundAt(area, ax, ay) + 0.9;
+            result.Add(new Candidate(
+                actor.Id,
+                actor.Name,
+                "npc",
+                ax, ay, az,
+                Radius: 0.5,
+                Reach: actorReach,
+                RequiresSight: false,
+                Label: $"Talk to {actor.Name}",
+                Description: null,
+                DoorId: null,
+                SwitchId: null,
+                Locked: false,
+                Trapped: false,
+                Opened: false,
+                Once: false,
+                AuthoredIndex: null,
+                Json: default,
+                IsCorpse: false,
+                IsAutoDoor: false,
+                AreaActor: actor));
         }
 
         // 6. Dropped/tossed continuous 3D floor item stacks (#11876).

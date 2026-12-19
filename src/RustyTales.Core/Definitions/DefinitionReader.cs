@@ -587,6 +587,27 @@ public static partial class DefinitionReader
 
                     Error("definition.field-value", path, $"Expected {yawKind.Describe()}, but this is {Show(value)}.");
                     break;
+                case CorridorWidthKind corridorWidth:
+                    if (value.ValueKind == JsonValueKind.Array)
+                    {
+                        if (value.GetArrayLength() != 2
+                            || value[0].ValueKind != JsonValueKind.Number || !value[0].TryGetInt32(out _)
+                            || value[1].ValueKind != JsonValueKind.Number || !value[1].TryGetInt32(out _))
+                        {
+                            Error("definition.field-value", path, $"Expected [min, max] whole-number corridor width pair, but this is {Show(value)}.");
+                        }
+
+                        break;
+                    }
+
+                    if (value.ValueKind is JsonValueKind.Number or JsonValueKind.String)
+                    {
+                        ReadExpression(value, new ExpressionKind(ExprType.Number, corridorWidth.ExpressionRoots), path);
+                        break;
+                    }
+
+                    Error("definition.field-type", path, $"Expected {corridorWidth.Describe()}, but this is {Show(value)}.");
+                    break;
                 case SkinLayoutFieldKind skinLayout:
                     if (value.ValueKind == JsonValueKind.String)
                     {

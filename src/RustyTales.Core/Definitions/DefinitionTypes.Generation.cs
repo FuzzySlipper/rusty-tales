@@ -16,22 +16,42 @@ public static partial class DefinitionTypes
     /// <summary>A layered procedural generator whose output is an ordinary area.</summary>
     public static DefinitionType Generator { get; }
 
-    public static DefinitionType Fragment { get; } = new(
+    /// <summary>An authored room or dungeon-block piece placed by <c>stamp</c> or <c>assemble_blocks</c>.</summary>
+    public static DefinitionType Fragment { get; }
+
+    private static DefinitionType FragmentType() => new(
         "fragment",
-        "A small authored piece a generator's stamp layer places: glyph rows, each glyph standing for a terrain the generator declares, and optionally a feature. A space leaves the canvas as it was. Lives in campaign or extension modules.",
+        "An authored room or dungeon-block piece placed by stamp or assemble_blocks layers: glyph rows, terrain legend, optional features, typed perimeter doorway ports, structural role, and block-local channels/metadata that rotate cleanly with the fragment. Lives in campaign or extension modules.",
         [
             new("name", new TextKind(), false, "Display name, for people and tools."),
+            new("role", new EnumKind(["start", "interior", "normal", "hazard", "wet", "objective", "quest", "exit", "boss", "border", "cap"]), false, "Optional structural role used by assemble_blocks (e.g. \"start\", \"interior\", \"hazard\", \"objective\", \"exit\", \"boss\", \"border\", or \"cap\")."),
             new("rows", new ListKind(new TextKind()), true, "Rows of glyphs, north to south, all the same width. A space keeps whatever the canvas has there."),
             new("legend", new MapKind(new TextKind(), new TextKind()), true, "Each glyph (one character) to the terrain it sets, by the generator's terrain names."),
             new("features", new MapKind(new TextKind(), new TextKind()), false, "Glyphs that also place a feature, to the feature's name, such as { \"A\": \"altar\" }."),
+            new("ports", new ListKind(new ObjectKind(
+            [
+                new("edge", new EnumKind(["north", "south", "east", "west"]), true, "Perimeter side of the fragment where the doorway socket opens."),
+                new("offset", new IntegerKind(), true, "0-based cell offset along that edge (left-to-right for north/south, top-to-bottom for east/west)."),
+                new("width", new IntegerKind(), false, "Opening width in cells (default 1; >= 1)."),
+                new("kind", new TextKind(), false, "Optional port compatibility tag (default \"default\", e.g. \"avenue\", \"vent\", \"portal\"); \"*\" matches any kind."),
+                new("door", new EnumKind(["auto", "open", "door", "locked", "secret"]), false, "Optional edge style when connected: \"auto\" (default: use layer doors chance), \"open\", \"door\", \"locked\", or \"secret\"."),
+                new("door_fields", EmittedDoor, false, "Optional area door fields applied when this port forms a doorway."),
+            ])), false, "Optional typed perimeter doorway sockets snapped together by assemble_blocks."),
+            new("tags", new ListKind(new TextKind()), false, "Optional block tags (valid IDs) written to numeric channels tag_<name> = 1 on passable cells for downstream populate/place filtering."),
+            new("safe_zone", new BooleanKind(), false, "If true, writes numeric channel safe_zone = 1 on passable cells of this block so enemy populate layers can exclude it."),
+            new("ambient_zone", new TextKind(), false, "Optional ambient/audio zone ID written to numeric channel ambient_<zone> = 1 on passable cells."),
+            new("channels", new MapKind(new TextKind(), new MapKind(new TextKind(), new NumberKind())), false, "Optional block-local numeric channels by glyph (e.g. { \"floor\": { \".\": 0, \"^\": 2 }, \"water_level\": { \"~\": 1 } }), rotated automatically with the fragment."),
+            new("cell_fields", new MapKind(new TextKind(), EmittedCell), false, "Optional emitted area cell fields keyed by glyph, carried on features placed at those glyphs and rotated with the fragment."),
         ],
         """
         {
           "type": "fragment",
           "id": "altar_room",
+          "role": "objective",
           "rows": ["#####", "#...#", "#.A.#", "#...#", "##.##"],
           "legend": { "#": "rock", ".": "floor", "A": "floor" },
-          "features": { "A": "altar" }
+          "features": { "A": "altar" },
+          "ports": [{ "edge": "south", "offset": 2, "width": 1, "kind": "avenue" }]
         }
         """);
 

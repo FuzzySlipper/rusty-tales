@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 
@@ -14,7 +15,7 @@ public sealed record GenNames(IReadOnlySet<string> Terrains, IReadOnlySet<string
 {
     public static GenNames None { get; } = new(new HashSet<string>(), new HashSet<string>(), new HashSet<string>());
 
-    public static GenNames Of(Definition generator)
+    public static GenNames Of(Definition generator, RuleSet? rules = null)
     {
         HashSet<string> terrains = new(StringComparer.Ordinal);
         if (generator.Json.TryGetProperty("terrain", out JsonElement terrain) && terrain.ValueKind == JsonValueKind.Object)
@@ -25,13 +26,90 @@ public sealed record GenNames(IReadOnlySet<string> Terrains, IReadOnlySet<string
         HashSet<string> channels = new(StringComparer.Ordinal);
         if (generator.Json.TryGetProperty("layers", out JsonElement layers) && layers.ValueKind == JsonValueKind.Array)
         {
+            int layerIdx = 0;
             foreach (JsonElement layer in layers.EnumerateArray())
             {
-                if (layer.ValueKind == JsonValueKind.Object
-                    && layer.TryGetProperty("channel", out JsonElement channel)
+                string layerPath = $"$.layers[{layerIdx++}]";
+                if (layer.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                if (layer.TryGetProperty("channel", out JsonElement channel)
                     && channel.ValueKind == JsonValueKind.String)
                 {
                     channels.Add(channel.GetString()!);
+                }
+
+                string? step = layer.TryGetProperty("step", out JsonElement stepEl) && stepEl.ValueKind == JsonValueKind.String
+                    ? stepEl.GetString()
+                    : null;
+                if (step == "mark_path" && !layer.TryGetProperty("channel", out _))
+                {
+                    channels.Add("main_path");
+                }
+                else if (step is "assemble_blocks" or "stamp")
+                {
+                    if (step == "assemble_blocks")
+                    {
+                        channels.Add("block_depth");
+                        channels.Add("safe_zone");
+                    }
+
+                    if (rules is not null)
+                    {
+                        void HarvestFragment(string refPath)
+                        {
+                            if (!rules.References.TryGetValue((generator, refPath), out Definition? frag))
+                            {
+                                return;
+                            }
+
+                            if (frag.Json.TryGetProperty("safe_zone", out JsonElement szEl) && szEl.ValueKind == JsonValueKind.True)
+                            {
+                                channels.Add("safe_zone");
+                            }
+
+                            if (frag.Json.TryGetProperty("tags", out JsonElement tagsEl) && tagsEl.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (JsonElement t in tagsEl.EnumerateArray())
+                                {
+                                    if (t.ValueKind == JsonValueKind.String)
+                                    {
+                                        channels.Add($"tag_{t.GetString()!}");
+                                    }
+                                }
+                            }
+
+                            if (frag.Json.TryGetProperty("ambient_zone", out JsonElement azEl)
+                                && azEl.ValueKind == JsonValueKind.String
+                                && !string.IsNullOrWhiteSpace(azEl.GetString()))
+                            {
+                                channels.Add($"ambient_{azEl.GetString()!}");
+                            }
+
+                            if (frag.Json.TryGetProperty("channels", out JsonElement chEl) && chEl.ValueKind == JsonValueKind.Object)
+                            {
+                                foreach (JsonProperty ch in chEl.EnumerateObject())
+                                {
+                                    channels.Add(ch.Name);
+                                }
+                            }
+                        }
+
+                        if (layer.TryGetProperty("start", out _))
+                        {
+                            HarvestFragment($"{layerPath}.start");
+                        }
+
+                        if (layer.TryGetProperty("fragments", out JsonElement fragsEl) && fragsEl.ValueKind == JsonValueKind.Array)
+                        {
+                            for (int fi = 0; fi < fragsEl.GetArrayLength(); fi++)
+                            {
+                                HarvestFragment($"{layerPath}.fragments[{fi}].fragment");
+                            }
+                        }
+                    }
                 }
             }
         }

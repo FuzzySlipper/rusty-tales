@@ -176,10 +176,11 @@ export function createLog(send, ui) {
   // While the command line is open it keeps the keyboard. A click on a HUD button (the clock, a
   // journal tool) leaves focus on that button, where typed letters are gameplay hotkeys (#11858),
   // so the next command would be lost and its w/a/d/e move or turn the party (#11966). A click
-  // that opened a panel or moved focus itself keeps it; a click on the view gives play the keys.
+  // that opened a panel or moved focus itself keeps it, a click inside a panel keeps the panel's
+  // keys, and a click on the view gives play the keys.
   const onDocumentClick = (event) => {
     const clicked = event.target instanceof Element ? event.target.closest('button') : null;
-    if (!clicked || clicked === cmdToggle || !promptOpen || prompt.hidden) {
+    if (!clicked || clicked === cmdToggle || !promptOpen || prompt.hidden || !ui?.isHudControl?.(clicked)) {
       return;
     }
     // At once, after the button's own handler: Chromium runs input ahead of timers, so a deferred

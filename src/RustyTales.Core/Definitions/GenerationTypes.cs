@@ -123,9 +123,12 @@ public static class GenerationTypes
             new("loop_door_fields", DefinitionTypes.EmittedDoor, false, "Optional area door fields for loop door edges when loop_edge is \"door\" (overrides door_fields for loops; setting loop_doors or loop_edge without loop_door_fields leaves loop doors unlocked)."),
             new("min_corridor_length", new IntegerKind(), false, "Optional minimum corridor length (in cells) between two doors along a dug connection; shorter spans place at most one door and leave the other threshold open (default 0)."),
             new("no_double_doors", new BooleanKind(), false, "If true, prevents back-to-back double-door vestibules by enforcing at least max(3, min_corridor_length) cells between doors along a corridor and never placing two doors touching the same cell (default false)."),
+            new("width", new CorridorWidthKind(LayerRoots), false, "Corridor width in cells: whole number 1..5 (default 1), [min, max] range drawn per link, or numeric gen expression."),
+            new("loop_width", new CorridorWidthKind(LayerRoots), false, "Optional corridor width for loop links (defaults to width; lets main avenues stay 2-3 cells wide while loops stay 1-cell vents)."),
+            new("wide_doors", new EnumKind(["door", "open"]), false, "How unlocked doorways behave when a corridor link is wider than 1 cell: \"door\" (default: span door edges across the full opening) or \"open\" (leave wide unlocked openings as open archways; locked doors always span the full opening)."),
             new("dig", LayerNumber, false, "Cost of digging through a solid cell, against 1 for walking a passable one (default 4); higher reuses passages more."),
         ],
-        """{ "id": "halls", "step": "connect", "terrain": "floor", "loops": 0.2, "doors": 1 }""");
+        """{ "id": "halls", "step": "connect", "terrain": "floor", "width": [2, 3], "loop_width": 1, "loops": 0.2, "doors": 1 }""");
 
     public static DefinitionType Shortcut { get; } = new(
         "shortcut",
@@ -136,6 +139,8 @@ public static class GenerationTypes
             new("terrain", new TextKind(), true, "Floor terrain used for any solid cells carved along the shortcut (a passable terrain)."),
             new("edge", new EnumKind(["one_way", "secret", "door"]), false, "Edge placed at the \"to\"-side threshold: \"one_way\" (default: ^^/vv/>/< passable from -> to), \"secret\" (SS/S), or \"door\" (DD/D)."),
             new("count", LayerNumber, false, "Maximum number of shortcuts to carve (default 1)."),
+            new("width", new CorridorWidthKind(LayerRoots), false, "Shortcut passage width in cells: whole number 1..5 (default 1), [min, max] range drawn per shortcut, or numeric gen expression."),
+            new("wide_doors", new EnumKind(["door", "open"]), false, "How unlocked door thresholds behave when a shortcut is wider than 1 cell: \"door\" (default: span threshold edges across the full opening) or \"open\" (leave wide unlocked doors open; one-way, secret, and locked doors always span the full opening)."),
             new("max_dig", new IntegerKind(), false, "Optional maximum number of solid cells a shortcut may carve; candidates requiring more are skipped."),
             new("dig", LayerNumber, false, "Cost of digging a solid cell when routing the shortcut (default 2)."),
             new("door_fields", DefinitionTypes.EmittedDoor, false, "Optional area door fields when edge is \"door\"."),
@@ -268,8 +273,44 @@ public static class GenerationTypes
         ],
         """{ "id": "critical_path", "step": "mark_path", "from": "entry", "to": "exit", "channel": "main_path" }""");
 
+    public static DefinitionType AssembleBlocks { get; } = new(
+        "assemble_blocks",
+        "Assembles modular authored fragments by snapping compatible perimeter ports (mode \"snap\", for variable-size SnapMap/Warframe room kitbashing) or tiling uniform dungeon blocks on a coarse grid with automatic border/cap sealing (mode \"grid\", for RDB-style dungeon blocks). Writes block_depth, safe_zone, tags, ambient_zone, and block-local channels cleanly across 90-degree rotations.",
+        [
+            new("mode", new EnumKind(["snap", "grid"]), false, "Assembly mode: \"snap\" (default: grow a port-snapped graph of variable-size rooms from start) or \"grid\" (tile fixed-footprint blocks onto a cols × rows coarse grid with border/cap sealing)."),
+            new("fragments", new ListKind(new ObjectKind(
+            [
+                new("fragment", new ReferenceKind("fragment"), true, "The fragment definition."),
+                new("weight", LayerNumber, false, "Relative selection weight (default 1)."),
+                new("role", new EnumKind(["start", "interior", "normal", "hazard", "wet", "objective", "quest", "exit", "boss", "border", "cap"]), false, "Optional role override for this generator (defaults to the fragment's own role or \"interior\")."),
+                new("min", LayerNumber, false, "Minimum required placements of this fragment (default 0)."),
+                new("max", LayerNumber, false, "Optional maximum placements of this fragment."),
+                new("min_depth", new IntegerKind(), false, "Minimum graph depth from the start block before this fragment is eligible (default 0)."),
+                new("max_depth", new IntegerKind(), false, "Optional maximum graph depth from the start block."),
+            ])), true, "Pool of fragments (interior rooms, objectives/exits, caps/borders) used to assemble the level."),
+            new("start", new ReferenceKind("fragment"), false, "Optional explicit start fragment (otherwise drawn from pool entries with role \"start\", or the first entry)."),
+            new("count", LayerNumber, false, "In mode \"snap\": target number of non-cap blocks to assemble (default 6)."),
+            new("cols", LayerNumber, false, "In mode \"grid\": number of interior coarse block columns (default 3)."),
+            new("rows", LayerNumber, false, "In mode \"grid\": number of interior coarse block rows (default 3)."),
+            new("block_size", new ListKind(new IntegerKind(), 2), false, "In mode \"grid\": [width, height] of each uniform block in cells (defaults to start fragment's dimensions)."),
+            new("origin", new ListKind(new IntegerKind(), 2), false, "Optional [x, y] canvas top-left origin for start placement (mode \"snap\") or block grid (mode \"grid\"); defaults to centered."),
+            new("margin", new IntegerKind(), false, "Minimum solid canvas border margin in cells (default 1)."),
+            new("rotate", new BooleanKind(), false, "Whether blocks may rotate in 90-degree increments to align compatible ports (default true)."),
+            new("connect_loops", new BooleanKind(), false, "Whether adjacent placed blocks whose ports align flush are automatically connected as loops (default true)."),
+            new("wall", new TextKind(), false, "Solid wall terrain used to seal unclosed ports when no cap/border fragment fits (defaults to terrain 0)."),
+            new("floor", new TextKind(), false, "Optional passable floor terrain carved into connected port threshold cells if the fragment's perimeter cell is solid."),
+            new("doors", LayerNumber, false, "Chance (0 to 1) that an \"auto\" connected port uses a Door edge rather than Open (default 0.5)."),
+            new("door_fields", DefinitionTypes.EmittedDoor, false, "Optional default area door fields on unlocked connected ports."),
+            new("locked_doors", LayerNumber, false, "Number of deepest progression branch ports sealed with locked_door_fields across the full port width (default 0)."),
+            new("locked_door_fields", DefinitionTypes.EmittedDoor, false, "Optional area door fields for locked progression chokepoint ports."),
+            new("block_feature", new TextKind(), false, "Optional feature kind placed at the center passable cell of each non-cap block (e.g. \"room\")."),
+            new("mark_safe_start", new BooleanKind(), false, "If true, writes safe_zone = 1 on passable cells of the start block (default false)."),
+            new("strict", new BooleanKind(), false, "If true (default), failing to place start or any entry's min count fails the attempt so generator attempts retry."),
+        ],
+        """{ "id": "bunker", "step": "assemble_blocks", "mode": "snap", "count": "7", "rotate": true, "doors": 0.5, "fragments": [{ "fragment": "entry_bay", "role": "start" }, { "fragment": "hall_block", "weight": 3 }, { "fragment": "reactor_core", "role": "exit", "min": 1, "max": 1, "min_depth": 2 }] }""");
+
     /// <summary>The built-in steps' shapes, in the order the generation domain registers them.</summary>
-    public static IReadOnlyList<DefinitionType> BuiltInSteps { get; } = [Fill, Noise, Cellular, Regions, Rooms, Connect, Shortcut, Stamp, Scatter, Place, Wfc, Populate, RoomGrid, MarkPath];
+    public static IReadOnlyList<DefinitionType> BuiltInSteps { get; } = [Fill, Noise, Cellular, Regions, Rooms, Connect, Shortcut, Stamp, Scatter, Place, Wfc, Populate, RoomGrid, MarkPath, AssembleBlocks];
 
     public static DefinitionType ValueNoise { get; } = new(
         "value",
