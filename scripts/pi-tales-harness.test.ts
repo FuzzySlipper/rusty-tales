@@ -1781,3 +1781,24 @@ test("buildPorterCombatCandidates omits end_turn when closing move is only optio
     ["end_turn"],
   );
 });
+
+test("formatParserRoomContext surfaces tactics bodies/actions and custom module commands for Sir", () => {
+  const ctx = formatParserRoomContext({
+    screen: "play",
+    position: { area: "rifles-garrison:drill_hall", name: "Drill Hall", x: 1, y: 1, facing: "east" },
+    tactics: {
+      bodies: [
+        { id: "party", name: "Rifle Company", party: true, hostile: false, x: 1, y: 1 },
+        { id: "raider_patrol", name: "Garrison Raider", party: false, hostile: true, x: 2, y: 1, distance: 1, bearing: "ahead", inSight: true },
+      ],
+      actions: [
+        { id: "musket_fire", name: "Fire Musket", command: "act musket_fire all", available: true, ready_actors: ["Edda", "Fenn"], range: 5 },
+        { id: "cast_reveal", name: "Reveal", command: "act cast_reveal all", available: true, ready_actors: ["Alden"] },
+      ],
+    },
+    commands: "look, status, help [command], ability, charge, descend, fire, march, reload",
+  });
+  assert.match(ctx, /TACTICAL_BODIES: raider_patrol:"Garrison Raider"\(d=1 ahead \[2,1\] in_sight hostile\)/);
+  assert.match(ctx, /TACTICAL_ACTIONS: musket_fire\("act musket_fire all" actors=Edda,Fenn r=5\)\[ready\]/);
+  assert.match(ctx, /MODULE_COMMANDS: ability, charge, descend, fire, march, reload/);
+});

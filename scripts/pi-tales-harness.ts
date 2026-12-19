@@ -279,7 +279,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
   const sirUrl = (process.env.TALES_SIR_URL || "").trim().replace(/\/+$/, "");
   const sirModel = (process.env.TALES_SIR_MODEL || "sir").trim() || "sir";
   const SIR_OBSERVE_SECTIONS =
-    "screen,status,endedText,position,hud,menu,ask,actors,objects,floorItems,campaignActions,systemic,party,packs,inventory,shop,tavern,temple,vault,training,fight,terrainMap";
+    "screen,status,endedText,position,hud,menu,ask,actors,objects,floorItems,campaignActions,tactics,commands,systemic,party,packs,inventory,shop,tavern,temple,vault,training,fight,terrainMap";
   const sirLogPath = traceFile ? traceFile.replace(/\.jsonl$/i, ".sir.jsonl") : "";
 
   function appendSirLog(record: Record<string, unknown>): void {

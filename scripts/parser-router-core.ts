@@ -363,8 +363,63 @@ export function formatParserRoomContext(obs: any): string {
       }
     }
 
+    // Real-time / stepped on-map tactical bodies and actions (e.g. tales-rifles, tales-doom, tales-delver)
+    if (obs.tactics && typeof obs.tactics === "object") {
+      const tBodies = Array.isArray(obs.tactics.bodies)
+        ? obs.tactics.bodies.filter((b: any) => b && !b.party && !b.defeated)
+        : [];
+      if (tBodies.length > 0) {
+        const bParts = tBodies.slice(0, 10).map((b: any) => {
+          const dist = typeof b.distance === "number" ? `d=${b.distance}` : "";
+          const bear = b.bearing || "";
+          const vis = b.inSight === false ? "out_of_sight" : "in_sight";
+          const role = b.hostile ? "hostile" : b.disposition || "body";
+          const xy = typeof b.x === "number" && typeof b.y === "number" ? `[${b.x},${b.y}]` : "";
+          return `${b.id}:"${b.name || b.id}"(${[dist, bear, xy, vis, role].filter(Boolean).join(" ")})`;
+        });
+        lines.push(`TACTICAL_BODIES: ${bParts.join(" | ")}`);
+      }
+      const tActions = Array.isArray(obs.tactics.actions) ? obs.tactics.actions : [];
+      if (tActions.length > 0) {
+        const ready = tActions.filter((a: any) => a && (a.available || (Array.isArray(a.ready_actors) && a.ready_actors.length > 0)));
+        const shown = (ready.length > 0 ? ready : tActions).slice(0, 14);
+        const aParts = shown.map((a: any) => {
+          const aid = stripModulePrefix(a.id || a.qualified_id || "");
+          const cmd = typeof a.command === "string" && a.command.trim() ? a.command.trim() : `act ${aid} all`;
+          const actors = Array.isArray(a.ready_actors) && a.ready_actors.length > 0
+            ? a.ready_actors.slice(0, 4).join(",")
+            : Array.isArray(a.eligible_actors) && a.eligible_actors.length > 0
+              ? a.eligible_actors.slice(0, 4).join(",")
+              : "";
+          const rng = typeof a.range === "number" && a.range > 0 ? ` r=${a.range}` : "";
+          const avail = a.available === false ? `[unavailable: ${a.reason || "not ready"}]` : "[ready]";
+          return `${aid}("${cmd}"${actors ? ` actors=${actors}` : ""}${rng})${avail}`;
+        });
+        if (aParts.length > 0) {
+          lines.push(`TACTICAL_ACTIONS: ${aParts.join(" | ")}`);
+        }
+      }
+    }
+
+    // Custom module script commands (registered after built-in `help [command]`)
+    if (typeof obs.commands === "string" && obs.commands.trim()) {
+      const marker = "help [command],";
+      const idx = obs.commands.indexOf(marker);
+      if (idx >= 0) {
+        const customCmds = obs.commands
+          .slice(idx + marker.length)
+          .split(",")
+          .map((s: string) => s.trim())
+          .filter(Boolean)
+          .slice(0, 20);
+        if (customCmds.length > 0) {
+          lines.push(`MODULE_COMMANDS: ${customCmds.join(", ")}`);
+        }
+      }
+    }
+
     lines.push(
-      "SYNTAX: north, south, east, west, look, map, search, journal, codex, inv, act <action_id>, take <item>, drop <item>, equip <member> <slot|item>, unequip <member> <item|slot>, use <member> <item>, cast <member> <spell>, talk <id|dir>, ask <topic>, ask <npc> about <topic>, bye, choose <n>, buy <n>, sell <n>, leave, look at <obj>, <verb> <obj>, use <item> on <obj>, throw <item> at <obj>, give <item> to <obj>, save <slot>, load <slot>, wait <sec>",
+      "SYNTAX: north, south, east, west, look, map, search, journal, codex, inv, act <action_id>, act <action> <actor|all> [at <body>], take <item>, drop <item>, equip <member> <slot|item>, unequip <member> <item|slot>, use <member> <item>, cast <member> <spell>, talk <id|dir>, ask <topic>, ask <npc> about <topic>, bye, choose <n>, buy <n>, sell <n>, leave, look at <obj>, <verb> <obj>, use <item> on <obj>, throw <item> at <obj>, give <item> to <obj>, save <slot>, load <slot>, wait <sec>",
     );
   }
 
