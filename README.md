@@ -92,11 +92,13 @@ irm https://raw.githubusercontent.com/FuzzySlipper/rusty-tales/main/scripts/inst
 ```
 
 This installs the `tales` command ([scripts/release/tales.sh](scripts/release/tales.sh)).
-It runs the release that the nearest `tales.json` pins (`"tales": { "version" }`,
-which `tales workspace new` writes), looking from the path a `workspace` or
-`module` command names (`tales workspace build ../my-game`) or else the
-current directory, or else the default one. A release's own `tales` refuses
-to build, pack or play a workspace pinned to another release. It fetches a
+It runs the release that the workspace's `tales.json` pins (`"tales": { "version" }`,
+which `tales workspace new` writes): the workspace of the first argument that
+is an existing directory inside one (`tales workspace build ../my-game`,
+`tales play --campaign ../my-game/modules/my-game`), else of an existing file
+inside one, else of the current directory, or else the default one. A
+release's own `tales` decides the workspace the same way and refuses any
+command on a workspace pinned to another release. It fetches a
 pinned release into the Tales cache (`~/.cache/rusty-tales/pairs/<version>`,
 `%LOCALAPPDATA%\rusty-tales` on Windows) the first time it's needed, and after
 that it works offline. `tales --install-release [<version>]` changes the
@@ -114,7 +116,9 @@ tales workspace export                 # packed .rpak modules in exports/
 `scripts/release/package.sh <out>` stages a release for the machine it runs
 on, and `scripts/release/smoke.sh` checks its archive as an author meets it:
 installed by the public installer, then offline with no Node.js, .NET SDK or
-rusty, through a TypeScript edit, play, export and the player.
+rusty, through a TypeScript edit, play, export and the player, which must
+open its own window (`package.sh` builds it with window output; `rusty dev`
+keeps streaming to a browser page).
 `.github/workflows/release.yml` builds and checks every platform's release
 and, on a `tales-v<TalesVersion>` tag, publishes them.
 

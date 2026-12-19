@@ -5,9 +5,11 @@
 # version:
 #
 #   1. $TALES_VERSION, when set;
-#   2. "tales": { "version" } in the nearest tales.json at or above the path a
-#      `workspace` or `module` command names (`tales workspace build ../game`),
-#      else the current directory (what `tales workspace new` writes);
+#   2. "tales": { "version" } in the tales.json of the workspace the command
+#      names: the first argument that is an existing directory inside one
+#      (`tales workspace build ../game`, `tales play --campaign
+#      ../game/modules/camp`), else an existing file inside one, else the
+#      current directory's (what `tales workspace new` writes);
 #   3. the version `tales --install-release` installed last.
 #
 # and runs that release's own `tales` from the Tales cache
@@ -85,55 +87,56 @@ install_release() {
   echo "tales: installed Tales $version in $target" >&2
 }
 
-# Where to look for the tales.json whose pin picks the release: the path a
-# `workspace` or `module` command names (`tales workspace build ../other`),
-# else the current directory. A path that doesn't exist yet (`workspace new
-# dir`) counts from its nearest existing parent.
-start_directory() {
-  case "${1:-}" in
-    workspace | module) ;;
-    *) pwd; return 0 ;;
-  esac
-
-  shift
-  [ $# -gt 0 ] && shift
-  target=""
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --kit | --id | --title | --commit | --repository | --out | --modules | --extension)
-        shift
-        [ $# -gt 0 ] && shift
-        ;;
-      -*) shift ;;
-      *) target=$1; break ;;
-    esac
-  done
-
-  [ -n "$target" ] || { pwd; return 0; }
-  case "$target" in
-    /*) ;;
-    *) target="$(pwd)/$target" ;;
-  esac
-
-  while [ ! -d "$target" ]; do
-    target=$(dirname "$target")
-  done
-
-  (cd "$target" && pwd)
-}
-
-pinned() {
-  directory=$(start_directory "$@")
+# The nearest tales.json at or above directory $1.
+workspace_of() {
+  directory=$1
   while :; do
     if [ -f "$directory/tales.json" ]; then
-      tr -d '\n\r' < "$directory/tales.json" \
-        | sed -n 's/.*"tales"[[:space:]]*:[[:space:]]*{[^}]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'
+      printf '%s\n' "$directory/tales.json"
       return 0
     fi
 
-    [ "$directory" = "/" ] && return 0
+    [ "$directory" = "/" ] && return 1
     directory=$(dirname "$directory")
   done
+}
+
+# The tales.json whose pin picks the release, as the CLI's ReleasePin decides
+# it: the first argument naming an existing directory inside a workspace, else
+# the first naming an existing file inside one, else the current directory's.
+# Argument order and option names don't matter: `module pack --output x.rpak
+# ../game/modules/camp` and `play --campaign ../game/modules/camp` both use
+# ../game's pin.
+manifest() {
+  for kind in directory file; do
+    for arg in "$@"; do
+      case "$arg" in
+        -* | "") continue ;;
+        /*) full=$arg ;;
+        *) full="$(pwd)/$arg" ;;
+      esac
+
+      if [ "$kind" = directory ] && [ -d "$full" ]; then
+        directory=$(cd "$full" 2> /dev/null && pwd) || continue
+      elif [ "$kind" = file ] && [ -f "$full" ]; then
+        directory=$(cd "$(dirname "$full")" 2> /dev/null && pwd) || continue
+      else
+        continue
+      fi
+
+      if workspace_of "$directory"; then
+        return 0
+      fi
+    done
+  done
+
+  workspace_of "$(pwd)"
+}
+
+pinned() {
+  file=$(manifest "$@") || return 0
+  tr -d '\n\r' < "$file" \
+    | sed -n 's/.*"tales"[[:space:]]*:[[:space:]]*{[^}]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'
 }
 
 case "${1:-}" in

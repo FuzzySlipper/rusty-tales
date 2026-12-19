@@ -107,26 +107,41 @@ public sealed class WorkspaceTests
         using TempModules scratch = new();
         ModuleVersion other = new(TalesVersion.Current.Major, TalesVersion.Current.Minor, TalesVersion.Current.Patch + 1);
         scratch.Write("tales.json", $$"""{ "modules": ["modules"], "tales": { "version": "{{other}}" } }""");
-        List<ModuleDiagnostic> read = [];
-        Workspace workspace = Workspace.Read(scratch.Root, read)!;
-        Assert.Empty(read);
 
-        List<ModuleDiagnostic> fromRelease = [];
-        WorkspaceCommand.CheckReleasePin(workspace, fromRelease: true, fromRelease);
-        ModuleDiagnostic refused = Assert.Single(fromRelease);
+        ModuleDiagnostic refused = ReleasePin.Check(["workspace", "build"], scratch.Root, fromRelease: true)!;
         Assert.Equal("workspace.tales.release", refused.Rule);
         Assert.Equal("$.tales.version", refused.JsonPath);
         Assert.Contains($"pins Tales {other}, but this is Tales {TalesVersion.Text}", refused.Message, StringComparison.Ordinal);
         Assert.Contains($"tales --install-release {other}", refused.Message, StringComparison.Ordinal);
-
-        List<ModuleDiagnostic> fromSource = [];
-        WorkspaceCommand.CheckReleasePin(workspace, fromRelease: false, fromSource);
-        Assert.Empty(fromSource);
+        Assert.Null(ReleasePin.Check(["workspace", "build"], scratch.Root, fromRelease: false));
 
         scratch.Write("tales.json", $$"""{ "modules": ["modules"], "tales": { "version": "{{TalesVersion.Text}}" } }""");
-        List<ModuleDiagnostic> matching = [];
-        WorkspaceCommand.CheckReleasePin(Workspace.Read(scratch.Root, [])!, fromRelease: true, matching);
-        Assert.Empty(matching);
+        Assert.Null(ReleasePin.Check(["workspace", "build"], scratch.Root, fromRelease: true));
+    }
+
+    [Fact]
+    public void The_pinned_workspace_is_the_one_a_command_names_in_any_argument_order_from_any_directory()
+    {
+        using TempModules scratch = new();
+        scratch.Write("ws-a/tales.json", """{ "modules": ["modules"], "tales": { "version": "1.0.0" } }""");
+        scratch.Write("ws-a/test.rpak", "an output from an earlier pack");
+        scratch.Write("ws-b/tales.json", """{ "modules": ["modules"], "tales": { "version": "2.0.0" } }""");
+        scratch.Write("ws-b/modules/camp/module.json", "{}");
+        scratch.Write("ws-b/scripts/smoke.txt", "look");
+        string a = Path.Combine(scratch.Root, "ws-a");
+        string b = Path.Combine(scratch.Root, "ws-b", "tales.json");
+
+        // From ws-a, whose own pin differs, wherever the module path sits among the options.
+        Assert.Equal(b, ReleasePin.Manifest(["module", "pack", "../ws-b/modules/camp", "--output", "test.rpak"], a));
+        Assert.Equal(b, ReleasePin.Manifest(["module", "pack", "--output", "test.rpak", "../ws-b/modules/camp"], a));
+        Assert.Equal(b, ReleasePin.Manifest(["play", "--campaign", "../ws-b/modules/camp", "--seed", "1"], a));
+        Assert.Equal(b, ReleasePin.Manifest(["play", "--seed", "1", "--script", "../ws-b/scripts/smoke.txt", "--campaign", "../ws-b/modules/camp"], a));
+        Assert.Equal(b, ReleasePin.Manifest(["workspace", "build", "../ws-b"], a));
+
+        // From outside any workspace, and with no path, the working directory decides.
+        Assert.Equal(b, ReleasePin.Manifest(["play", "--campaign", "ws-b/modules/camp"], scratch.Root));
+        Assert.Equal(Path.Combine(a, "tales.json"), ReleasePin.Manifest(["workspace", "build"], a));
+        Assert.Null(ReleasePin.Manifest(["schema"], scratch.Root));
     }
 
     [Fact]

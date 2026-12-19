@@ -18,7 +18,10 @@
 #   - builds, plays the kit's smoke script, and exports,
 #   - checks the packed ruleset carries the compiled script and not its .ts,
 #     and plays the campaign against the packed modules alone,
-#   - starts the desktop player on the workspace and checks it stays up.
+#   - starts the desktop player on the workspace and checks it opens a
+#     window and stays up, saving a screenshot as player.png in the work
+#     folder. On Linux with no display it checks only that the player asks
+#     for a window, and says so.
 #
 # Run in CI by .github/workflows/release.yml; needs bash, curl, tar and sed,
 # and Git Bash on Windows.
@@ -159,18 +162,50 @@ step "starting the desktop player on the workspace"
 tales workspace launch > "$work/launch.log" 2>&1 &
 launch=$!
 sleep 20
-if ! kill -0 "$launch" 2> /dev/null; then
+if [ "$windows" = 0 ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+  # No display: the player must fail asking for one; a streaming build keeps running instead.
+  if kill -0 "$launch" 2> /dev/null; then
+    pkill -f "$release/" || true
+    kill "$launch" 2> /dev/null || true
+    wait "$launch" 2> /dev/null || true
+    fail "the player kept running with no display, so it isn't drawing in a window: $(cat "$work/launch.log")"
+  fi
+  wait "$launch" 2> /dev/null || true
+  grep -q "WAYLAND_DISPLAY nor WAYLAND_SOCKET nor DISPLAY is set" "$work/launch.log" \
+    || fail "the player didn't ask for a window: $(cat "$work/launch.log")"
+  step "no display here: checked the player asks for a window, not that it shows one"
+  launch=""
+elif ! kill -0 "$launch" 2> /dev/null; then
   wait "$launch" || true
   fail "the player exited within 20 seconds: $(cat "$work/launch.log")"
 fi
 
-if [ "$windows" = 1 ]; then
+if [ -z "$launch" ]; then
+  : # already exited, asking for a display
+elif [ "$windows" = 1 ]; then
+  # A window the release's own processes own, and a screenshot of the screen it's on.
+  # (The host writes its output to last-run.log, not the console, on Windows.)
+  window=$("$powershell" -NoProfile -Command "
+    \$release = '$(native "$release")'
+    \$owned = Get-Process | Where-Object { \$_.Path -and \$_.Path.StartsWith(\$release, [StringComparison]::OrdinalIgnoreCase) -and \$_.MainWindowHandle -ne 0 }
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    \$screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    \$shot = New-Object System.Drawing.Bitmap \$screen.Width, \$screen.Height
+    [System.Drawing.Graphics]::FromImage(\$shot).CopyFromScreen(\$screen.Location, [System.Drawing.Point]::Empty, \$screen.Size)
+    \$shot.Save('$(native "$work/player.png")')
+    \$owned | ForEach-Object { \$_.ProcessName + ': ' + \$_.MainWindowTitle }")
+  [ -n "$window" ] || fail "the player opened no window; screenshot in $work/player.png"
+  step "the player's window: $window (screenshot in $work/player.png)"
   taskkill //F //T //PID "$(cat "/proc/$launch/winpid")" > /dev/null
 else
+  if command -v import > /dev/null; then import -window root "$work/player.png" || true; fi
   pkill -f "$release/" || true
   kill "$launch" 2> /dev/null || true
 fi
-wait "$launch" 2> /dev/null || true
+
+if [ -n "$launch" ]; then
+  wait "$launch" 2> /dev/null || true
+fi
 
 [ ! -s "$blocked_log" ] || fail "something ran a tool a clean machine doesn't have: $(cat "$blocked_log")"
 step "Tales $version ($rid) installed and ran on its own."

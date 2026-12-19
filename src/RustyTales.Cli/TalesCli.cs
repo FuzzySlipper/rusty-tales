@@ -297,6 +297,13 @@ internal static class TalesCli
             return PrintVersion(args.Skip(1), printer);
         }
 
+        // A release refuses a workspace that pins another release; the `tales` launcher picks the
+        // same workspace and runs the release it pins.
+        if (ReleasePin.Check(args, workingDirectory, TalesRelease.Root is not null) is ModuleDiagnostic pinned)
+        {
+            return printer.Problems([pinned]);
+        }
+
         switch (args[0])
         {
             case "schema":

@@ -92,6 +92,14 @@ jobs:
       - name: Check the installed release works on its own
         run: scripts/release/smoke.sh archives "${{ steps.version.outputs.version }}" "${{ matrix.rid }}"
 
+      - name: Keep the smoke's screenshot of the player
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.archive.outputs.name }}-player
+          path: ${{ runner.temp }}/tales-smoke/player.png
+          if-no-files-found: ignore
+
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.archive.outputs.name }}

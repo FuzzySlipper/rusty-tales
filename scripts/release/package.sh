@@ -48,8 +48,11 @@ esac
 release="$out/rusty-tales-$version-$rid"
 echo "Staging Tales $version ($rid, Engine pair $pair, TypeScript $typescript) in $release"
 
-# The player, its runtime and .NET, and the tales CLI as a product tool.
-rusty build --project "$root/src/RustyTales.Game/RustyTales.Game.csproj" --release "$release" --compress
+# The player, its runtime and .NET, and the tales CLI as a product tool. A
+# player draws in its own window (the pair's desktop pack); `rusty dev` keeps
+# the SDK's default, streaming to a browser page, for playtests.
+RustyEngineProductRenderOutput=window \
+  rusty build --project "$root/src/RustyTales.Game/RustyTales.Game.csproj" --release "$release" --compress
 
 # The pinned pair's own rusty: `tales module pack` runs its pack-content.
 cache=${RUSTY_ENGINE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/rusty-engine}

@@ -293,10 +293,13 @@ Install the `tales` command once (README, "Installing Tales"). Inside the
 workspace, `tales` runs the pinned release from the Tales cache
 (`${XDG_CACHE_HOME:-~/.cache}/rusty-tales/pairs/<version>`). It downloads that
 release from the `tales-v<version>` GitHub Release the first time and runs
-offline after that. From outside the workspace, a `workspace` or `module`
-command that names it (`tales workspace build ~/my-world`) uses its pin too.
-A release's own `tales`, run directly, refuses to build, pack or play a
-workspace pinned to another release (`workspace.tales.release`). To move to a
+offline after that. From outside the workspace, any command that names a
+directory or file in it (`tales workspace build ~/my-world`, `tales module
+pack --output x.rpak ~/my-world/modules/rules`, `tales play --campaign
+~/my-world/modules/my-world`) uses its pin too, whatever the order of its
+arguments. A release's own `tales`, run directly, picks the workspace the same
+way and refuses a command on a workspace pinned to another release
+(`workspace.tales.release`). To move to a
 newer Tales, edit the version. Everything runs from the release:
 
 ```bash

@@ -2,9 +2,10 @@
 #
 # install-tales.ps1 puts this script and tales.cmd, which runs it, in
 # ~\.local\bin. The Windows counterpart of tales.sh: each run picks a Tales
-# version from $env:TALES_VERSION, else "tales": { "version" } in the nearest
-# tales.json at or above the path a `workspace` or `module` command names,
-# else the current directory, else the version
+# version from $env:TALES_VERSION, else "tales": { "version" } in the tales.json
+# of the workspace the command names (the first argument that is an existing
+# directory inside one, else an existing file inside one, else the current
+# directory's), else the version
 # `tales --install-release` installed last, and runs that release's own tales
 # from the Tales cache (%LOCALAPPDATA%\rusty-tales\pairs\<version>), fetching
 # it from the rusty-tales GitHub Releases the first time.
@@ -70,41 +71,40 @@ function Install-Release([string]$version) {
     [Console]::Error.WriteLine("tales: installed Tales $version in $target")
 }
 
-# Where to look for the tales.json whose pin picks the release: the path a
-# `workspace` or `module` command names (`tales workspace build ..\other`),
-# else the current directory. A path that doesn't exist yet (`workspace new
-# dir`) counts from its nearest existing parent.
-function Get-StartDirectory([object[]]$arguments) {
-    $here = (Get-Location).Path
-    if ($arguments.Count -lt 1 -or @("workspace", "module") -notcontains [string]$arguments[0]) { return $here }
-    $valued = @("--kit", "--id", "--title", "--commit", "--repository", "--out", "--modules", "--extension")
-    $target = ""
-    $index = 2
-    while ($index -lt $arguments.Count) {
-        $argument = [string]$arguments[$index]
-        if ($valued -contains $argument) { $index += 2; continue }
-        if ($argument.StartsWith("-")) { $index += 1; continue }
-        $target = $argument
-        break
+# The nearest tales.json at or above a directory, or "".
+function Get-WorkspaceOf([string]$directory) {
+    while ($directory) {
+        $manifest = Join-Path $directory "tales.json"
+        if (Test-Path $manifest -PathType Leaf) { return $manifest }
+        $directory = Split-Path $directory -Parent
     }
-    if (-not $target) { return $here }
-    $target = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($here, $target))
-    while ($target -and -not (Test-Path $target -PathType Container)) { $target = Split-Path $target -Parent }
-    if ($target) { return $target }
-    return $here
+    return ""
+}
+
+# The tales.json whose pin picks the release, as the CLI's ReleasePin decides
+# it: the first argument naming an existing directory inside a workspace, else
+# the first naming an existing file inside one, else the current directory's.
+function Get-Manifest([object[]]$arguments) {
+    $here = (Get-Location).Path
+    foreach ($kind in @("Container", "Leaf")) {
+        foreach ($argument in $arguments) {
+            $text = [string]$argument
+            if (-not $text -or $text.StartsWith("-")) { continue }
+            try { $full = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($here, $text)) } catch { continue }
+            if (-not (Test-Path -LiteralPath $full -PathType $kind)) { continue }
+            $directory = if ($kind -eq "Container") { $full } else { Split-Path $full -Parent }
+            $manifest = Get-WorkspaceOf $directory
+            if ($manifest) { return $manifest }
+        }
+    }
+    return Get-WorkspaceOf $here
 }
 
 function Get-Pinned([object[]]$arguments) {
-    $directory = Get-StartDirectory $arguments
-    while ($directory) {
-        $manifest = Join-Path $directory "tales.json"
-        if (Test-Path $manifest) {
-            $parsed = Get-Content $manifest -Raw | ConvertFrom-Json
-            if ($parsed.tales -and $parsed.tales.version) { return [string]$parsed.tales.version }
-            return ""
-        }
-        $directory = Split-Path $directory -Parent
-    }
+    $manifest = Get-Manifest $arguments
+    if (-not $manifest) { return "" }
+    $parsed = Get-Content $manifest -Raw | ConvertFrom-Json
+    if ($parsed.tales -and $parsed.tales.version) { return [string]$parsed.tales.version }
     return ""
 }
 

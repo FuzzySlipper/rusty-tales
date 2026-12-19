@@ -132,7 +132,6 @@ internal static class WorkspaceCommand
         List<ModuleDiagnostic> diagnostics = [];
         string path = values.Length == 0 ? workingDirectory : Path.GetFullPath(values[0], workingDirectory);
         Workspace? workspace = Workspace.Find(path, diagnostics);
-        CheckReleasePin(workspace, TalesRelease.Root is not null, diagnostics);
         if (workspace is null || diagnostics.Count > 0)
         {
             return output.Problems(diagnostics);
@@ -187,7 +186,6 @@ internal static class WorkspaceCommand
         List<ModuleDiagnostic> diagnostics = [];
         string path = values.Length == 0 ? workingDirectory : Path.GetFullPath(values[0], workingDirectory);
         Workspace? workspace = Workspace.Find(path, diagnostics);
-        CheckReleasePin(workspace, TalesRelease.Root is not null, diagnostics);
         if (workspace is null || diagnostics.Count > 0)
         {
             return output.Problems(diagnostics);
@@ -208,20 +206,6 @@ internal static class WorkspaceCommand
     /// when a release's own <c>tales</c> is run directly. A source build
     /// (<c>TALES_SOURCE</c>, contributors) builds any workspace.
     /// </summary>
-    internal static void CheckReleasePin(Workspace? workspace, bool fromRelease, List<ModuleDiagnostic> diagnostics)
-    {
-        if (!fromRelease || workspace?.TalesRelease is not ModuleVersion pinned || pinned == TalesVersion.Current)
-        {
-            return;
-        }
-
-        diagnostics.Add(new ModuleDiagnostic(
-            "workspace.tales.release",
-            $"{workspace.RootDirectory} pins Tales {pinned}, but this is Tales {TalesVersion.Text}. Run it with the `tales` launcher, which uses the release a workspace pins (`tales --install-release {pinned}` fetches it), or change \"tales\": {{ \"version\" }} in tales.json to {TalesVersion.Text} to move the workspace to this release.",
-            File: Path.Combine(workspace.RootDirectory, Workspace.FileName),
-            JsonPath: "$.tales.version"));
-    }
-
     private static int Inspect(IEnumerable<string> positionals, Output output, string workingDirectory)
     {
         string[] values = positionals.ToArray();
@@ -247,7 +231,6 @@ internal static class WorkspaceCommand
         List<ModuleDiagnostic> diagnostics = [];
         string path = values.Length == 0 ? workingDirectory : Path.GetFullPath(values[0], workingDirectory);
         Workspace? workspace = Workspace.Find(path, diagnostics);
-        CheckReleasePin(workspace, TalesRelease.Root is not null, diagnostics);
         if (workspace is null || diagnostics.Count > 0)
         {
             return output.WorkspaceBuilt(null, diagnostics);
@@ -280,7 +263,6 @@ internal static class WorkspaceCommand
         List<ModuleDiagnostic> diagnostics = [];
         string path = values.Length == 0 ? workingDirectory : Path.GetFullPath(values[0], workingDirectory);
         Workspace? workspace = Workspace.Find(path, diagnostics);
-        CheckReleasePin(workspace, TalesRelease.Root is not null, diagnostics);
         if (workspace is null || diagnostics.Count > 0)
         {
             return output.WorkspaceExported(null, [], diagnostics, step);
