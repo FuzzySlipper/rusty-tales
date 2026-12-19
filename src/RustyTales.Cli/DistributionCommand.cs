@@ -16,6 +16,9 @@ internal sealed record ModuleUpdate(string Id, ModuleVersion Installed, ModuleVe
 
 internal static class DistributionCommand
 {
+    /// <summary>The options of <c>tales module release</c>.</summary>
+    public static readonly CommandOptions ReleaseOptions = new(["--output", "--repo", "--modules"], []);
+
     public const string ReleaseUsage = "Usage: tales module release <module-dir> [--output <dir> | --repo <owner>/<repo>] [--modules <dir>]...";
     public const string GetUsage = "Usage: tales module get <source> [--id <id>] [--version <range>] [--modules <dir>]...";
 
@@ -118,7 +121,7 @@ internal static class DistributionCommand
 
     public static int Release(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--output", "--repo", "--modules"], []);
+        (Arguments parsed, string? error) = Arguments.Parse(args, ReleaseOptions);
         if (error is null && (parsed.Positionals.Count != 1 || (parsed.Single("--output") is not null && parsed.Single("--repo") is not null)))
         {
             error = ReleaseUsage;

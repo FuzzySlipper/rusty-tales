@@ -1,14 +1,13 @@
 # tales: runs the prebuilt Tales release a workspace pins (Windows).
 #
 # install-tales.ps1 puts this script and tales.cmd, which runs it, in
-# ~\.local\bin. The Windows counterpart of tales.sh: each run picks a Tales
-# version from $env:TALES_VERSION, else "tales": { "version" } in the tales.json
-# of the workspace the command acts on (its --campaign or --module, the path a
-# `workspace` or `module` command names, `module new`'s --dir, else the current
-# directory), else the version
-# `tales --install-release` installed last, and runs that release's own tales
-# from the Tales cache (%LOCALAPPDATA%\rusty-tales\pairs\<version>), fetching
-# it from the rusty-tales GitHub Releases the first time.
+# ~\.local\bin. The Windows counterpart of tales.sh: it runs the release
+# $env:TALES_VERSION names, else the one `tales --install-release` installed
+# last, from the Tales cache (%LOCALAPPDATA%\rusty-tales\pairs\<version>),
+# fetching it from the rusty-tales GitHub Releases the first time. When the
+# workspace the command acts on pins another release, that release's CLI
+# names it in the file $env:TALES_HANDOFF names, and this script runs the
+# pinned release instead.
 #
 #   tales --install-release [<version>|latest]   install a release and make it the default
 #   tales --installed                            list the installed releases
@@ -71,77 +70,6 @@ function Install-Release([string]$version) {
     [Console]::Error.WriteLine("tales: installed Tales $version in $target")
 }
 
-# The nearest tales.json at or above a directory, or "".
-function Get-WorkspaceOf([string]$directory) {
-    while ($directory) {
-        $manifest = Join-Path $directory "tales.json"
-        if (Test-Path $manifest -PathType Leaf) { return $manifest }
-        $directory = Split-Path $directory -Parent
-    }
-    return ""
-}
-
-# The last value given to any of $names among $arguments, as the CLI reads a
-# repeated option, or $null.
-function Get-Last([string[]]$names, [object[]]$arguments) {
-    $found = $null
-    for ($index = 0; $index + 1 -lt $arguments.Count; $index++) {
-        if ($names -contains [string]$arguments[$index]) {
-            $found = [string]$arguments[$index + 1]
-            $index++
-        }
-    }
-    return $found
-}
-
-# The path a command acts on, as the CLI's ReleasePin decides it: for
-# `module new`, its --dir destination; else the last value of --campaign or
-# --module; for `workspace` commands and the `module` commands that take a
-# module (validate, deps, inspect, graph, stats, pack, release), the first
-# operand after the subcommand (every option but --json, --install and --trace
-# takes a value); else the current directory. Dependency directories
-# (--modules) never decide.
-function Get-Target([object[]]$arguments) {
-    $here = (Get-Location).Path
-    $first = if ($arguments.Count -ge 1) { [string]$arguments[0] } else { "" }
-    $second = if ($arguments.Count -ge 2) { [string]$arguments[1] } else { "" }
-    if ($first -eq "module" -and $second -eq "new") {
-        $destination = Get-Last @("--dir") $arguments
-        if ($null -ne $destination) { return $destination }
-        return $here
-    }
-    $named = Get-Last @("--campaign", "--module") $arguments
-    if ($null -ne $named) { return $named }
-    $moduleOperand = @("validate", "deps", "inspect", "graph", "stats", "pack", "release")
-    if ($first -eq "workspace" -or ($first -eq "module" -and $moduleOperand -contains $second)) {
-        for ($index = 2; $index -lt $arguments.Count; $index++) {
-            $argument = [string]$arguments[$index]
-            if (-not $argument.StartsWith("-")) { return $argument }
-            if (@("--json", "--install", "--trace") -notcontains $argument) { $index++ }
-        }
-    }
-    return $here
-}
-
-# The tales.json whose pin picks the release: the nearest one at or above the
-# command's target (a file's directory; a path that doesn't exist yet counts
-# from its nearest existing parent).
-function Get-Manifest([object[]]$arguments) {
-    $here = (Get-Location).Path
-    $path = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($here, (Get-Target $arguments)))
-    while ($path -and -not (Test-Path -LiteralPath $path -PathType Container)) { $path = Split-Path $path -Parent }
-    if (-not $path) { $path = $here }
-    return Get-WorkspaceOf $path
-}
-
-function Get-Pinned([object[]]$arguments) {
-    $manifest = Get-Manifest $arguments
-    if (-not $manifest) { return "" }
-    $parsed = Get-Content $manifest -Raw | ConvertFrom-Json
-    if ($parsed.tales -and $parsed.tales.version) { return [string]$parsed.tales.version }
-    return ""
-}
-
 $defaultFile = Join-Path $cache "default"
 if ($args.Count -ge 1 -and $args[0] -eq "--install-release") {
     $version = if ($args.Count -ge 2) { [string]$args[1] } else { "latest" }
@@ -163,9 +91,33 @@ if ($args.Count -ge 1 -and $args[0] -eq "--installed") {
     exit 0
 }
 
-$version = if ($env:TALES_VERSION) { $env:TALES_VERSION } else { Get-Pinned $args }
-if (-not $version -and (Test-Path $defaultFile)) { $version = (Get-Content $defaultFile -Raw).Trim() }
+function Get-Cli([string]$version) { return Join-Path $cache "pairs\$version\tools\RustyTales.Cli\tales.exe" }
+
+if ($env:TALES_VERSION) {
+    Install-Release $env:TALES_VERSION
+    & (Get-Cli $env:TALES_VERSION) @args
+    exit $LASTEXITCODE
+}
+
+$version = if (Test-Path $defaultFile) { (Get-Content $defaultFile -Raw).Trim() } else { "" }
 if (-not $version) { Fail "no Tales release is installed; run ``tales --install-release``." }
 Install-Release $version
-& (Join-Path $cache "pairs\$version\tools\RustyTales.Cli\tales.exe") @args
-exit $LASTEXITCODE
+
+# The release finds the workspace the command acts on, as the command reads
+# its arguments. When that workspace pins another release, it writes that
+# version to the hand-off file and stops, and the pinned release runs the
+# command instead.
+$handoff = [System.IO.Path]::GetTempFileName()
+$env:TALES_HANDOFF = $handoff
+& (Get-Cli $version) @args
+$code = $LASTEXITCODE
+Remove-Item Env:TALES_HANDOFF
+$pinned = (Get-Content $handoff -Raw)
+Remove-Item -Force $handoff
+if ($pinned) { $pinned = $pinned.Trim() }
+if ($pinned) {
+    Install-Release $pinned
+    & (Get-Cli $pinned) @args
+    exit $LASTEXITCODE
+}
+exit $code

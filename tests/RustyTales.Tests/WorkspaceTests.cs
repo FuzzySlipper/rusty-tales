@@ -102,21 +102,32 @@ public sealed class WorkspaceTests
     }
 
     [Fact]
-    public void A_release_refuses_a_workspace_pinned_to_another_release_and_a_source_build_does_not()
+    public void A_release_hands_a_command_on_a_workspace_pinned_elsewhere_to_the_launcher_or_refuses_it()
     {
         using TempModules scratch = new();
         ModuleVersion other = new(TalesVersion.Current.Major, TalesVersion.Current.Minor, TalesVersion.Current.Patch + 1);
         scratch.Write("tales.json", $$"""{ "modules": ["modules"], "tales": { "version": "{{other}}" } }""");
+        string[] build = ["workspace", "build"];
 
-        ModuleDiagnostic refused = ReleasePin.Check(["workspace", "build"], scratch.Root, fromRelease: true)!;
-        Assert.Equal("workspace.tales.release", refused.Rule);
-        Assert.Equal("$.tales.version", refused.JsonPath);
-        Assert.Contains($"pins Tales {other}, but this is Tales {TalesVersion.Text}", refused.Message, StringComparison.Ordinal);
-        Assert.Contains($"tales --install-release {other}", refused.Message, StringComparison.Ordinal);
-        Assert.Null(ReleasePin.Check(["workspace", "build"], scratch.Root, fromRelease: false));
+        // Run directly: refused, naming the pinned release.
+        using StringWriter refusedText = new();
+        Assert.NotEqual(0, ReleasePin.Route(build, scratch.Root, fromRelease: true, handoff: null, new Output(refusedText, scratch.Root, json: false)));
+        Assert.Contains("workspace.tales.release", refusedText.ToString(), StringComparison.Ordinal);
+        Assert.Contains($"pins Tales {other}, but this is Tales {TalesVersion.Text}", refusedText.ToString(), StringComparison.Ordinal);
+        Assert.Contains($"tales --install-release {other}", refusedText.ToString(), StringComparison.Ordinal);
 
+        // Run by the launcher: the pinned version goes to the hand-off file, and nothing is printed.
+        string handoff = Path.Combine(scratch.Root, "handoff");
+        using StringWriter handedText = new();
+        Assert.Equal(ReleasePin.HandoffExitCode, ReleasePin.Route(build, scratch.Root, fromRelease: true, handoff, new Output(handedText, scratch.Root, json: false)));
+        Assert.Equal(other.ToString(), File.ReadAllText(handoff).Trim());
+        Assert.Equal("", handedText.ToString());
+
+        // A source build, and a workspace pinned to this release, run the command here.
+        using StringWriter quiet = new();
+        Assert.Null(ReleasePin.Route(build, scratch.Root, fromRelease: false, handoff: null, new Output(quiet, scratch.Root, json: false)));
         scratch.Write("tales.json", $$"""{ "modules": ["modules"], "tales": { "version": "{{TalesVersion.Text}}" } }""");
-        Assert.Null(ReleasePin.Check(["workspace", "build"], scratch.Root, fromRelease: true));
+        Assert.Null(ReleasePin.Route(build, scratch.Root, fromRelease: true, handoff: null, new Output(quiet, scratch.Root, json: false)));
     }
 
     // ws-a pins 1.0.0 and ws-b 2.0.0; ws-0 pins 0.1.0 and holds a packed campaign. Each case is
@@ -139,6 +150,10 @@ public sealed class WorkspaceTests
         ("ws-a", ["module", "new", "ruleset", "new-rules"], "1.0.0"),
         ("ws-a", ["play", "--campaign", "test.rpak", "--campaign", "../ws-b/modules/camp"], "2.0.0"),
         ("outside", ["play", "--campaign", "../ws-b/modules/camp", "--campaign", "../ws-0/exports/smoke-0.1.0.rpak"], "0.1.0"),
+        ("ws-a", ["workspace", "launch", "../ws-b", "--json"], "2.0.0"),
+        ("ws-a", ["workspace", "--json", "launch", "../ws-b"], "2.0.0"),
+        ("ws-a", ["workspace", "--out", "../ws-a/page", "pack", "../ws-b"], "2.0.0"),
+        ("ws-b", ["workspace", "--json", "build"], "2.0.0"),
         ("ws-a", ["workspace", "build"], "1.0.0"),
         ("ws-a", ["play", "--modules", "../ws-b/modules", "--seed", "1"], "1.0.0"),
         ("outside", ["schema"], null),
@@ -172,40 +187,68 @@ public sealed class WorkspaceTests
     }
 
     [Fact]
-    public void The_shell_launcher_picks_the_release_the_cli_checks_against()
+    public void The_shell_launcher_runs_the_release_a_command_is_handed_to()
     {
         if (OperatingSystem.IsWindows())
         {
             return;
         }
 
+        // Stand-in releases: 1.0.0, the default, hands any command naming ../ws-b to 2.0.0 the way
+        // a real release's ReleasePin.Route does; every release reports what ran, and with what.
         using TempModules scratch = new();
-        string root = PinScratch(scratch);
-        foreach (string version in new[] { "0.1.0", "1.0.0", "2.0.0", "9.9.9" })
+        scratch.Write("cache/default", "1.0.0\n");
+        scratch.Write("cache/pairs/1.0.0/tales", """
+            #!/bin/sh
+            for arg in "$@"; do
+              case "$arg" in
+                *ws-b*) if [ -n "${TALES_HANDOFF:-}" ]; then echo 2.0.0 > "$TALES_HANDOFF"; exit 3; fi; echo "refused"; exit 1 ;;
+              esac
+            done
+            echo "1.0.0 ran $*"
+            exit 7
+            """);
+        scratch.Write("cache/pairs/2.0.0/tales", """
+            #!/bin/sh
+            echo "2.0.0 ran $* handoff=${TALES_HANDOFF:-none}"
+            """);
+        foreach (string version in new[] { "1.0.0", "2.0.0" })
         {
-            scratch.Write($"cache/pairs/{version}/tales", $"#!/bin/sh\necho {version}\n");
-            File.SetUnixFileMode(Path.Combine(root, "cache", "pairs", version, "tales"), (UnixFileMode)0b111_101_101);
+            File.SetUnixFileMode(Path.Combine(scratch.Root, "cache", "pairs", version, "tales"), (UnixFileMode)0b111_101_101);
         }
 
-        scratch.Write("cache/default", "9.9.9\n");
-        string launcher = Path.Combine(Rules.RepositoryRoot, "scripts", "release", "tales.sh");
-        foreach ((string from, string[] args, string? pin) in PinCases)
+        string temp = Path.Combine(scratch.Root, "tmp");
+        Directory.CreateDirectory(temp);
+        (string Output, int Code) Run(string? talesVersion, params string[] args)
         {
-            System.Diagnostics.ProcessStartInfo start = new("sh") { WorkingDirectory = Path.Combine(root, from), RedirectStandardOutput = true, RedirectStandardError = true };
-            start.ArgumentList.Add(launcher);
+            System.Diagnostics.ProcessStartInfo start = new("sh") { WorkingDirectory = scratch.Root, RedirectStandardOutput = true, RedirectStandardError = true };
+            start.ArgumentList.Add(Path.Combine(Rules.RepositoryRoot, "scripts", "release", "tales.sh"));
             foreach (string arg in args)
             {
                 start.ArgumentList.Add(arg);
             }
 
-            start.Environment["TALES_CACHE"] = Path.Combine(root, "cache");
+            start.Environment["TALES_CACHE"] = Path.Combine(scratch.Root, "cache");
+            start.Environment["TMPDIR"] = temp;
             start.Environment.Remove("TALES_VERSION");
+            start.Environment.Remove("TALES_HANDOFF");
+            if (talesVersion is not null)
+            {
+                start.Environment["TALES_VERSION"] = talesVersion;
+            }
+
             using System.Diagnostics.Process run = System.Diagnostics.Process.Start(start)!;
-            string ran = run.StandardOutput.ReadToEnd().Trim();
-            string errors = run.StandardError.ReadToEnd();
+            string output = run.StandardOutput.ReadToEnd().Trim();
+            run.StandardError.ReadToEnd();
             run.WaitForExit();
-            Assert.True((pin ?? "9.9.9") == ran, $"tales {string.Join(' ', args)} from {from} ran {ran}, expected {pin ?? "the default 9.9.9"}. {errors}");
+            return (output, run.ExitCode);
         }
+
+        Assert.Equal(("2.0.0 ran workspace --json launch ../ws-b handoff=none", 0), Run(null, "workspace", "--json", "launch", "../ws-b"));
+        Assert.Equal(("1.0.0 ran workspace build", 7), Run(null, "workspace", "build"));
+        Assert.Equal(("refused", 1), Run("1.0.0", "play", "--campaign", "../ws-b/modules/camp"));
+        Assert.Equal(("2.0.0 ran schema handoff=none", 0), Run("2.0.0", "schema"));
+        Assert.Empty(Directory.GetFiles(temp));
     }
 
     [Fact]

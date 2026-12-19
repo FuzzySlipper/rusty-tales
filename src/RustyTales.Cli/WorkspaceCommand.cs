@@ -10,9 +10,12 @@ internal sealed record WorkspaceExport(ModuleManifest Module, string Container);
 /// <summary><c>tales workspace</c>: create and discover an authoring workspace.</summary>
 internal static class WorkspaceCommand
 {
+    /// <summary>Its options, before or after the subcommand: the first operand is the subcommand, the second the path.</summary>
+    public static readonly CommandOptions Options = new(["--kit", "--id", "--title", "--commit", "--repository", "--out"], []);
+
     public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--kit", "--id", "--title", "--commit", "--repository", "--out"], []);
+        (Arguments parsed, string? error) = Arguments.Parse(args, Options);
         if (error is null && parsed.Positionals.Count == 0)
         {
             error = "Usage: tales workspace new <dir> [--kit <id>] [--id <campaign-id>] [--title <title>] | inspect [<path>] | build [<path>] | export [<path>] | install [<path>] | pack [<path>] [--out <dir>] | launch [<path>] | pair [<path>] [--commit <sha>] [--repository <url>]";

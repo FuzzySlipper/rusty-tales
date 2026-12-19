@@ -1,6 +1,14 @@
 namespace RustyTales.Cli;
 
 /// <summary>
+/// The options a command declares: those that take a value and the flags.
+/// A command that publishes its own (<c>WorkspaceCommand.Options</c>) parses
+/// with it, and <see cref="ReleasePin"/> parses the same way to find the path
+/// the command acts on.
+/// </summary>
+internal sealed record CommandOptions(string[] Values, string[] Flags);
+
+/// <summary>
 /// A command's arguments: positionals, value options (<c>--dir x</c>, which
 /// may repeat) and flags (<c>--json</c>).
 /// </summary>
@@ -59,6 +67,12 @@ internal sealed class Arguments
         }
 
         return (parsed, null);
+    }
+
+    /// <summary>Parses <paramref name="args"/> with a command's declared <paramref name="options"/>.</summary>
+    public static (Arguments Arguments, string? Error) Parse(IEnumerable<string> args, CommandOptions options)
+    {
+        return Parse(args, options.Values, options.Flags);
     }
 
     public bool Has(string flag) => _flags.Contains(flag);

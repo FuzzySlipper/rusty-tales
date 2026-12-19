@@ -13,6 +13,8 @@
 # any other tsc. With only the installed release, it then:
 #
 #   - makes a workspace from a kit and checks it pins this release,
+#   - checks a command on a workspace pinned to another release is handed to
+#     that release (which, offline, it can't fetch),
 #   - gives the ruleset a TypeScript script, checks a type error comes back as
 #     the bundled compiler's script.ts2322, fixes it and validates,
 #   - builds, plays the kit's smoke script, and exports,
@@ -132,6 +134,19 @@ step "making a workspace from the tactical-dungeon kit"
 tales workspace new smoke --kit tactical-dungeon
 cd smoke
 tr -d '\n\r ' < tales.json | grep -q "\"tales\":{\"version\":\"$version\"}" || fail "the new workspace doesn't pin Tales $version: $(cat tales.json)"
+
+step "handing a command on a workspace pinned to another release to that release"
+# A copy pinned to a release this machine doesn't have (and, offline, can't
+# fetch): this release's CLI hands the command back to the launcher, which
+# then tries to fetch the pinned one. Options come before the subcommand, as
+# the CLI allows.
+mkdir -p "$work/elsewhere"
+sed "s/\"version\": *\"$version\"/\"version\": \"9.9.9\"/" tales.json > "$work/elsewhere/tales.json"
+grep -q '"9.9.9"' "$work/elsewhere/tales.json" || fail "couldn't pin the copy to 9.9.9: $(cat "$work/elsewhere/tales.json")"
+if (cd "$work" && tales workspace --json build elsewhere) > "$work/handoff.txt" 2>&1; then
+  fail "a workspace pinned to 9.9.9 built with Tales $version: $(cat "$work/handoff.txt")"
+fi
+grep -q "Tales 9.9.9" "$work/handoff.txt" || fail "the launcher didn't go for Tales 9.9.9: $(cat "$work/handoff.txt")"
 
 step "giving the ruleset a TypeScript script"
 rules=modules/smoke-rules

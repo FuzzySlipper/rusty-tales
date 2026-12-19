@@ -98,10 +98,11 @@ which `tales workspace new` writes) of the workspace the command acts on: its
 a packed `.rpak` counting where it sits; the last one when repeated), the path
 a `workspace` or `module` command names (`tales workspace build ../my-game`),
 `tales module new`'s `--dir`, else the current directory, or else the default
-one. Dependency directories (`--modules`)
-never decide. A
-release's own `tales` decides the workspace the same way and refuses any
-command on a workspace pinned to another release. It fetches a
+one. Dependency directories (`--modules`) never decide. The release decides
+this, reading the arguments as the command does: `tales` starts the default
+release, and when the command's workspace pins another one, that release
+hands the command back and `tales` runs it on the pinned release. A release's
+own `tales`, run directly, refuses such a command instead. `tales` fetches a
 pinned release into the Tales cache (`~/.cache/rusty-tales/pairs/<version>`,
 `%LOCALAPPDATA%\rusty-tales` on Windows) the first time it's needed, and after
 that it works offline. `tales --install-release [<version>]` changes the

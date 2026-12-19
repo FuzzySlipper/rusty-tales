@@ -1,20 +1,19 @@
 #!/bin/sh
 # tales: runs the prebuilt Tales release a workspace pins.
 #
-# install-tales.sh puts this script on PATH as `tales`. Each run picks a Tales
-# version:
+# install-tales.sh puts this script on PATH as `tales`. It runs the release
+# $TALES_VERSION names, else the one `tales --install-release` installed last.
+# That release finds the workspace the command acts on, the way the command
+# reads its arguments (`tales workspace build ../game`, `tales play --campaign
+# ../game/modules/camp`); when its tales.json pins another release
+# ("tales": { "version" }, what `tales workspace new` writes), the release
+# hands the command back through the file $TALES_HANDOFF names and this script
+# runs the pinned release instead.
 #
-#   1. $TALES_VERSION, when set;
-#   2. "tales": { "version" } in the tales.json of the workspace the command
-#      acts on: its --campaign or --module (`tales play --campaign
-#      ../game/modules/camp`), the path a `workspace` or `module` command
-#      names (`tales workspace build ../game`), `module new`'s --dir, else the
-#      current directory (what `tales workspace new` writes);
-#   3. the version `tales --install-release` installed last.
-#
-# and runs that release's own `tales` from the Tales cache
-# (${XDG_CACHE_HOME:-~/.cache}/rusty-tales/pairs/<version>), fetching it from
-# the rusty-tales GitHub Releases the first time. After that it runs offline.
+# Releases run from the Tales cache
+# (${XDG_CACHE_HOME:-~/.cache}/rusty-tales/pairs/<version>); each is fetched
+# from the rusty-tales GitHub Releases the first time it's needed, and after
+# that it runs offline.
 #
 #   tales --install-release [<version>|latest]   install a release and make it the default
 #   tales --installed                            list the installed releases
@@ -87,96 +86,6 @@ install_release() {
   echo "tales: installed Tales $version in $target" >&2
 }
 
-# The nearest tales.json at or above directory $1.
-workspace_of() {
-  directory=$1
-  while :; do
-    if [ -f "$directory/tales.json" ]; then
-      printf '%s\n' "$directory/tales.json"
-      return 0
-    fi
-
-    [ "$directory" = "/" ] && return 1
-    directory=$(dirname "$directory")
-  done
-}
-
-# The last value given to any of the options in $1 (space-separated) among
-# the remaining arguments, as the CLI reads a repeated option; fails if none.
-last() {
-  names=" $1 "
-  shift
-  found=""
-  given=1
-  while [ $# -gt 1 ]; do
-    case "$names" in
-      *" $1 "*) found=$2; given=0; shift 2; continue ;;
-    esac
-    shift
-  done
-
-  [ "$given" = 0 ] && printf '%s\n' "$found"
-  return "$given"
-}
-
-# The path a command acts on, as the CLI's ReleasePin decides it: for
-# `module new`, its --dir destination; else the last value of --campaign or
-# --module; for `workspace` commands and the `module` commands that take a
-# module (validate, deps, inspect, graph, stats, pack, release), the first
-# operand after the subcommand (every option but --json, --install and --trace
-# takes a value); else the current directory. Dependency directories
-# (--modules) never decide.
-target() {
-  if [ "${1:-}" = module ] && [ "${2:-}" = new ]; then
-    last --dir "$@" || pwd
-    return 0
-  fi
-
-  if last "--campaign --module" "$@"; then
-    return 0
-  fi
-
-  case "${1:-} ${2:-}" in
-    "workspace "* | "module validate" | "module deps" | "module inspect" | "module graph" | "module stats" | "module pack" | "module release") ;;
-    *) pwd; return 0 ;;
-  esac
-
-  shift
-  [ $# -gt 0 ] && shift
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --json | --install | --trace) shift ;;
-      -*) shift; [ $# -gt 0 ] && shift ;;
-      *) printf '%s\n' "$1"; return 0 ;;
-    esac
-  done
-
-  pwd
-}
-
-# The tales.json whose pin picks the release: the nearest one at or above the
-# command's target (a file's directory; a path that doesn't exist yet counts
-# from its nearest existing parent).
-manifest() {
-  path=$(target "$@")
-  case "$path" in
-    /*) ;;
-    *) path="$(pwd)/$path" ;;
-  esac
-
-  while [ ! -d "$path" ]; do
-    path=$(dirname "$path")
-  done
-
-  workspace_of "$(cd "$path" && pwd)"
-}
-
-pinned() {
-  file=$(manifest "$@") || return 0
-  tr -d '\n\r' < "$file" \
-    | sed -n 's/.*"tales"[[:space:]]*:[[:space:]]*{[^}]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'
-}
-
 case "${1:-}" in
   --install-release)
     version=${2:-latest}
@@ -201,11 +110,27 @@ case "${1:-}" in
     ;;
 esac
 
-version=${TALES_VERSION:-$(pinned "$@")}
-if [ -z "$version" ]; then
-  version=$(cat "$cache/default" 2>/dev/null || true)
+if [ -n "${TALES_VERSION:-}" ]; then
+  install_release "$TALES_VERSION"
+  exec "$cache/pairs/$TALES_VERSION/tales" "$@"
 fi
 
+version=$(cat "$cache/default" 2>/dev/null || true)
 [ -n "$version" ] || fail "no Tales release is installed; run \`tales --install-release\`."
 install_release "$version"
-exec "$cache/pairs/$version/tales" "$@"
+
+# The release finds the workspace the command acts on, as the command reads
+# its arguments. When that workspace pins another release, it writes that
+# version to the hand-off file and stops, and the pinned release runs the
+# command instead.
+handoff=$(mktemp "${TMPDIR:-/tmp}/tales-handoff.XXXXXX")
+status=0
+TALES_HANDOFF=$handoff "$cache/pairs/$version/tales" "$@" || status=$?
+pinned=$(tr -d ' \r\n' < "$handoff")
+rm -f "$handoff"
+if [ -n "$pinned" ]; then
+  install_release "$pinned"
+  exec "$cache/pairs/$pinned/tales" "$@"
+fi
+
+exit "$status"

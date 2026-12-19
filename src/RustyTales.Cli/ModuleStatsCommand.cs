@@ -16,6 +16,8 @@ namespace RustyTales.Cli;
 /// </summary>
 internal static class ModuleStatsCommand
 {
+    public static readonly CommandOptions Options = new(["--top", "--modules", "--extension"], []);
+
     public const string Usage = "Usage: tales module stats <path> [--top <n>] [--modules <dir>]... [--extension <id>]... [--json]";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -50,7 +52,7 @@ internal static class ModuleStatsCommand
 
     public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--top", "--modules", "--extension"], []);
+        (Arguments parsed, string? error) = Arguments.Parse(args, Options);
         if (error is null && parsed.Positionals.Count != 1)
         {
             error = Usage;

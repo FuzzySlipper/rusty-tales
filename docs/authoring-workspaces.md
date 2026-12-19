@@ -297,12 +297,14 @@ offline after that. From outside the workspace, a command that acts on it
 uses its pin too, whatever the order of its arguments: through `--campaign` or
 `--module` (`tales play --campaign ~/my-world/modules/my-world`, or a packed
 campaign in its `exports/`), as the path a `workspace` or `module` command
-names (`tales workspace build ~/my-world`, `tales module pack --output x.rpak
-~/my-world/modules/rules`), or as `tales module new`'s `--dir`
-(`--dir ~/my-world/modules`). A repeated `--campaign` counts by its last value,
-as the command reads it. A `--modules` directory never picks the release. A release's own `tales`, run directly, picks the workspace the same
-way and refuses a command on a workspace pinned to another release
-(`workspace.tales.release`). To move to a
+names (`tales workspace build ~/my-world`, `tales workspace --json launch
+~/my-world`, `tales module pack --output x.rpak ~/my-world/modules/rules`), or
+as `tales module new`'s `--dir` (`--dir ~/my-world/modules`). A repeated
+`--campaign` counts by its last value. A `--modules` directory never picks the
+release. The release decides this, parsing the command's arguments as the
+command does: `tales` runs the default release, which hands a command on a
+workspace pinned elsewhere back to it to run on the pinned one. Run directly,
+a release refuses such a command (`workspace.tales.release`). To move to a
 newer Tales, edit the version. Everything runs from the release:
 
 ```bash

@@ -9,9 +9,11 @@ namespace RustyTales.Cli;
 /// <summary><c>tales module inspect</c>: the resolved definitions of a module set.</summary>
 internal static class InspectCommand
 {
+    public static readonly CommandOptions Options = new(["--modules", "--extension"], ["--trace"]);
+
     public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--modules", "--extension"], ["--trace"]);
+        (Arguments parsed, string? error) = Arguments.Parse(args, Options);
         if (error is null && parsed.Positionals.Count is < 1 or > 2)
         {
             error = "Usage: tales module inspect <path> [exports | behaviors | <type> | <id> | <module>:<id>] [--trace] [--modules <dir>]... [--extension <id>]...";

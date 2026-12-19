@@ -281,6 +281,12 @@ internal static class TalesCli
         Exit codes: 0 ok, 1 the module has errors or evaluation failed, 2 bad arguments.
         """;
 
+    /// <summary>The options of <c>tales module new</c>.</summary>
+    public static readonly CommandOptions ModuleNewOptions = new(["--dir", "--title", "--provenance", "--require"], []);
+
+    /// <summary>The options of <c>tales module validate</c> and <c>deps</c>.</summary>
+    public static readonly CommandOptions ModuleLoadOptions = new(["--modules", "--extension"], []);
+
     /// <param name="domains">The registered domains; the built-in ones (<see cref="TalesDomains.Default"/>) without it. `schema` and `module validate` read them.</param>
     public static int Run(IReadOnlyList<string> args, TextWriter output, string workingDirectory, DomainRegistry? domains = null)
     {
@@ -297,11 +303,10 @@ internal static class TalesCli
             return PrintVersion(args.Skip(1), printer);
         }
 
-        // A release refuses a workspace that pins another release; the `tales` launcher picks the
-        // same workspace and runs the release it pins.
-        if (ReleasePin.Check(args, workingDirectory, TalesRelease.Root is not null) is ModuleDiagnostic pinned)
+        // A command on a workspace that pins another release goes to that release.
+        if (ReleasePin.Route(args, workingDirectory, TalesRelease.Root is not null, Environment.GetEnvironmentVariable("TALES_HANDOFF"), printer) is int routed)
         {
-            return printer.Problems([pinned]);
+            return routed;
         }
 
         switch (args[0])
@@ -391,7 +396,7 @@ internal static class TalesCli
 
     private static int ModuleNew(IEnumerable<string> args, Output printer, string workingDirectory)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--dir", "--title", "--provenance", "--require"], []);
+        (Arguments parsed, string? error) = Arguments.Parse(args, ModuleNewOptions);
         if (error is not null)
         {
             return printer.UsageError(error);
@@ -464,7 +469,7 @@ internal static class TalesCli
     private static ModuleSet? LoadModule(IEnumerable<string> args, string command, Output printer, string workingDirectory, out int exitCode, DomainRegistry domains)
     {
         exitCode = Ok;
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--modules", "--extension"], []);
+        (Arguments parsed, string? error) = Arguments.Parse(args, ModuleLoadOptions);
         if (error is null && parsed.Positionals.Count != 1)
         {
             error = $"Usage: tales module {command} <path> [--modules <dir>]... [--extension <id>]...";

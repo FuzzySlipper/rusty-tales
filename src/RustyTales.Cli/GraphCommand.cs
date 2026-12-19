@@ -12,12 +12,14 @@ namespace RustyTales.Cli;
 /// </summary>
 internal static class GraphCommand
 {
+    public static readonly CommandOptions Options = new(["--modules", "--extension"], []);
+
     public const string Usage =
         "Usage: tales module graph <path> [--modules <dir>]... [--extension <id>]... [--json]";
 
     public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--modules", "--extension"], []);
+        (Arguments parsed, string? error) = Arguments.Parse(args, Options);
         if (error is null && parsed.Positionals.Count != 1)
         {
             error = Usage;

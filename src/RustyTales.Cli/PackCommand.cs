@@ -13,9 +13,11 @@ internal static class PackCommand
 {
     private const string Usage = "Usage: tales module pack <module-dir> [--output <file>.rpak | --install] [--modules <dir>]...";
 
+    public static readonly CommandOptions Options = new(["--output", "--modules"], ["--install"]);
+
     public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--output", "--modules"], ["--install"]);
+        (Arguments parsed, string? error) = Arguments.Parse(args, Options);
         if (error is null && (parsed.Positionals.Count != 1 || (parsed.Has("--install") && parsed.Single("--output") is not null)))
         {
             error = Usage;
