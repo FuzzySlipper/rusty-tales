@@ -96,10 +96,13 @@ internal static class WebExport
         }
 
         // Only now, with everything to write known, is an earlier export's folder cleared.
-        // Every file the export will write, so one the author added to the site is never written over.
-        List<string> planned = Directory.EnumerateFiles(page, "*", SearchOption.AllDirectories)
+        // Every file the export will write, so one the author added to the site is never written over;
+        // the page's files are listed once, here, and copied from this list.
+        List<string> pageFiles = Directory.EnumerateFiles(page, "*", SearchOption.AllDirectories)
             .Select(file => Path.GetRelativePath(page, file).Replace('\\', '/'))
             .Where(relative => relative != ListFile)
+            .ToList();
+        List<string> planned = pageFiles
             .Concat(exports.Select(export => $"modules/{InstalledModules.FileName(export.Module.Id, export.Module.Version)}"))
             .Concat(carried.Select(entry => $"modules/{entry.Name}"))
             .Append($"modules/{PageWorkspace.FileName}")
@@ -112,15 +115,9 @@ internal static class WebExport
         try
         {
             List<string> written = [];
-            foreach (string file in Directory.EnumerateFiles(page, "*", SearchOption.AllDirectories))
+            foreach (string relative in pageFiles)
             {
-                string relative = Path.GetRelativePath(page, file);
-                if (relative == ListFile)
-                {
-                    continue;
-                }
-
-                Copy(file, target, relative, written);
+                Copy(Path.Combine(page, relative), target, relative, written);
             }
 
             List<string> containers = [];
@@ -239,9 +236,13 @@ internal static class WebExport
     {
         string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(target));
         string pageFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(page));
-        if (string.Equals(full, pageFull, StringComparison.Ordinal))
+        // Nested either way, the export would copy what it writes, or clear and write over the page it copies.
+        if (string.Equals(full, pageFull, StringComparison.Ordinal)
+            || full.StartsWith(pageFull + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            || pageFull.StartsWith(full + Path.DirectorySeparatorChar, StringComparison.Ordinal))
         {
-            diagnostics.Add(Problem($"--web {target} is the page it copies. Give the export a folder of its own.", workspace));
+            string where = string.Equals(full, pageFull, StringComparison.Ordinal) ? "is" : full.Length > pageFull.Length ? "is inside" : "holds";
+            diagnostics.Add(Problem($"--web {target} {where} the page it copies ({page}). Give the export a folder of its own, beside the page rather than in it.", workspace));
             return false;
         }
 

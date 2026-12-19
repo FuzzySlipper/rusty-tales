@@ -359,6 +359,16 @@ public sealed class WorkspaceModulesTests
 
         Assert.Equal("tales.example", File.ReadAllText(Path.Combine(workspace, "exports", "site", "CNAME")));
 
+        // A site inside the page would copy its own output, and one holding the page would clear and write over it.
+        foreach ((string nested, string where) in new[] { (Path.Combine(page, "site"), "is inside"), (scratch.Root, "holds") })
+        {
+            (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", nested, "--page", page);
+            Assert.Equal(TalesCli.Invalid, code);
+            Assert.Contains($"{where} the page it copies", printed, StringComparison.Ordinal);
+        }
+
+        Assert.False(Directory.Exists(Path.Combine(page, "site")));
+
         // A page from another Tales neither installs the site's containers nor opens its campaign.
         WritePage(scratch, "0.1.0-dev.9e661c4d5a47");
         (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
