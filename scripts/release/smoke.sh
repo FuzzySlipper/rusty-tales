@@ -28,8 +28,9 @@
 #     folder: on Windows a window the release's processes own; on macOS (or
 #     Linux with a display) the player still up with no host error. On Linux
 #     with no display it checks only that the player asks for a window, and on
-#     a Windows machine with no GPU (GitHub's runners) only that it asks for a
-#     graphics adapter, and says so; den-win11, with a GPU, sees the window.
+#     a Windows machine where neither Vulkan nor DX12 makes a device only that
+#     it asks for one, and says so. A Windows machine with no GPU (GitHub's
+#     runners) draws with DX12 on WARP, so it sees the window too.
 #
 # Run in CI by .github/workflows/release.yml; needs bash, curl, tar and sed,
 # and Git Bash on Windows.
@@ -225,10 +226,12 @@ if [ "$rid" = linux-x64 ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
   launch=""
 elif ! kill -0 "$launch" 2> /dev/null; then
   wait "$launch" || true
-  if [ "$windows" = 1 ] && player_log | grep -q "no wgpu adapter: No suitable graphics adapter found"; then
-    # A machine with no GPU (GitHub's Windows runners): the window build got
-    # as far as asking for a graphics adapter. den-win11 checks the window.
-    step "no graphics adapter here: checked the window build starts and asks for one, not that it shows a window"
+  # Only the host's own words for "no device at all": a host that fell back to
+  # DX12 (WARP on a runner with no GPU) quotes Vulkan's "no wgpu adapter" in a
+  # line saying what it draws with, and then shows its window.
+  if [ "$windows" = 1 ] && player_log | grep -q "neither Vulkan nor DX12 made a device"; then
+    # The window build got as far as asking for a graphics device.
+    step "no graphics device here: checked the window build starts and asks for one, not that it shows a window"
     launch=""
   else
     fail "the player exited within 20 seconds: $(cat "$work/launch.log")$(player_log)"
