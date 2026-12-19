@@ -13,6 +13,7 @@
 # any other tsc. With only the installed release, it then:
 #
 #   - makes a workspace from a kit and checks it pins this release,
+#   - checks the release is a window build (product.json's renderer output),
 #   - checks a command on a workspace pinned to another release is handed to
 #     that release (which, offline, it can't fetch),
 #   - gives the ruleset a TypeScript script, checks a type error comes back as
@@ -24,8 +25,9 @@
 #     window and stays up, saving a screenshot as player.png in the work
 #     folder: on Windows a window the release's processes own; on macOS (or
 #     Linux with a display) the player still up with no host error. On Linux
-#     with no display it checks only that the player asks for a window, and
-#     says so.
+#     with no display it checks only that the player asks for a window, and on
+#     a Windows machine with no GPU (GitHub's runners) only that it asks for a
+#     graphics adapter, and says so; den-win11, with a GPU, sees the window.
 #
 # Run in CI by .github/workflows/release.yml; needs bash, curl, tar and sed,
 # and Git Bash on Windows.
@@ -189,6 +191,11 @@ player_log() {
   fi
 }
 
+step "checking the release draws in a window of its own"
+"$release/bin/rusty$exe" unpack-content "$(native "$release/product.rpak")" --output "$(native "$work/product")" > /dev/null
+tr -d '\n\r ' < "$work/product/product.json" | grep -q '"renderer":{"output":"window"' \
+  || fail "the release isn't a window build: $(grep -o '"output": *"[a-z]*"' "$work/product/product.json")"
+
 step "starting the desktop player on the workspace"
 tales workspace launch > "$work/launch.log" 2>&1 &
 launch=$!
@@ -208,11 +215,18 @@ if [ "$rid" = linux-x64 ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
   launch=""
 elif ! kill -0 "$launch" 2> /dev/null; then
   wait "$launch" || true
-  fail "the player exited within 20 seconds: $(cat "$work/launch.log")$(player_log)"
+  if [ "$windows" = 1 ] && player_log | grep -q "no wgpu adapter: No suitable graphics adapter found"; then
+    # A machine with no GPU (GitHub's Windows runners): the window build got
+    # as far as asking for a graphics adapter. den-win11 checks the window.
+    step "no graphics adapter here: checked the window build starts and asks for one, not that it shows a window"
+    launch=""
+  else
+    fail "the player exited within 20 seconds: $(cat "$work/launch.log")$(player_log)"
+  fi
 fi
 
 if [ -z "$launch" ]; then
-  : # already exited, asking for a display
+  : # already exited, asking for a display or a graphics adapter
 elif [ "$windows" = 1 ]; then
   # A window the release's own processes own, and a screenshot of the screen it's on.
   # (The host writes its output to last-run.log, not the console, on Windows.)
