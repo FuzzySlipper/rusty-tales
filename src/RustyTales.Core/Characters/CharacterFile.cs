@@ -1809,11 +1809,51 @@ public static class CharacterFile
             return Resolve(value, $"{at}.{name}", type);
         }
 
+        /// <summary>
+        /// <c>look.&lt;name&gt;</c>, an object of strings: empty when it is left
+        /// out, null (with an error at its path) when it has another shape.
+        /// </summary>
+        private Dictionary<string, string>? Strings(JsonElement look, string name, string shape, string example)
+        {
+            Dictionary<string, string> read = new(StringComparer.Ordinal);
+            if (!look.TryGetProperty(name, out JsonElement value))
+            {
+                return read;
+            }
+
+            if (value.ValueKind != JsonValueKind.Object)
+            {
+                Error($"$.look.{name}", $"look.{name} must be {shape}, such as {{\"<key>\": {example}}}.");
+                return null;
+            }
+
+            bool ok = true;
+            foreach (JsonProperty entry in value.EnumerateObject())
+            {
+                if (entry.Value.ValueKind != JsonValueKind.String)
+                {
+                    Error($"$.look.{name}.{entry.Name}", $"look.{name}.{entry.Name} must be a string, such as {example}.");
+                    ok = false;
+                    continue;
+                }
+
+                read[entry.Name] = entry.Value.GetString()!;
+            }
+
+            return ok ? read : null;
+        }
+
         /// <summary>The character's look: a figure sheet and wardrobe choices that sheet declares.</summary>
         private void ReadLook(JsonElement root, Character character)
         {
             if (!root.TryGetProperty("look", out JsonElement look))
             {
+                return;
+            }
+
+            if (look.ValueKind != JsonValueKind.Object)
+            {
+                Error("$.look", "look must be an object: {\"sprite\": ..., \"choices\": {...}, \"palette\": {...}}.");
                 return;
             }
 
@@ -1828,26 +1868,14 @@ public static class CharacterFile
                 sprite = asset;
             }
 
-            Dictionary<string, string> choices = [];
-            if (look.TryGetProperty("choices", out JsonElement chosen))
+            Dictionary<string, string>? choices = Strings(look, "choices", "an object of wardrobe slot to choice ID", "\"rogue\"");
+            Dictionary<string, string>? palette = Strings(look, "palette", "an object of material zone to colour", "\"#c8a040\"");
+            if (choices is null || palette is null)
             {
-                foreach (JsonProperty choice in chosen.EnumerateObject())
-                {
-                    choices[choice.Name] = choice.Value.GetString()!;
-                }
+                return;
             }
 
-            Dictionary<string, string>? palette = null;
-            if (look.TryGetProperty("palette", out JsonElement painted))
-            {
-                palette = new Dictionary<string, string>(StringComparer.Ordinal);
-                foreach (JsonProperty zone in painted.EnumerateObject())
-                {
-                    palette[zone.Name] = zone.Value.GetString()!;
-                }
-            }
-
-            CharacterLook read = new(sprite, choices, palette is { Count: > 0 } ? palette : null);
+            CharacterLook read = new(sprite, choices, palette.Count > 0 ? palette : null);
             List<(string Path, string Message)> wrong = CharacterFigure.LookProblems(_rules, character, read);
             foreach ((string path, string message) in wrong)
             {

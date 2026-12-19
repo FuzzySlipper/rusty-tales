@@ -11,6 +11,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Presentation.Scene;
 
@@ -307,6 +308,9 @@ public sealed class TacticalFigures : IDisposable
                 && compIdx >= 0
                 && compIdx < runner.State.Party.Count)
             {
+                // A palette set while the companion is drawn repaints it (and, when next emitted, what it holds).
+                drawn.Figure.Paint(runner.State.Party[compIdx].Look?.Colors ?? FigurePalette.Empty);
+
                 bool compDown = Core.Combat.DefeatedRule.Holds(rules, runner.State.Party[compIdx]);
                 if (compDown && !drawn.Dead)
                 {

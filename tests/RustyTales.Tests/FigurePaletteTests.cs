@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
@@ -133,6 +134,17 @@ public sealed class FigurePaletteTests
         Character read = CharacterFile.Read(reread.RootElement, "hero.json", "$", set, readProblems)!;
         Assert.True(readProblems.Count == 0, string.Join("; ", readProblems.Select(p => $"{p.Rule} {p.JsonPath}: {p.Message}")));
         Assert.Equal(hero.Look.Colors, read.Look!.Colors);
+
+        // A palette of another shape is a problem at its path, not an exception.
+        foreach ((string palette, string path) in new[] { ("[]", "$.look.palette"), ("""{ "brass": 3 }""", "$.look.palette.brass"), ("""{ "brass": null }""", "$.look.palette.brass") })
+        {
+            JsonObject wrong = JsonNode.Parse(json)!.AsObject();
+            wrong["look"]!["palette"] = JsonNode.Parse(palette);
+            using JsonDocument shaped = JsonDocument.Parse(wrong.ToJsonString());
+            List<ModuleDiagnostic> shapeProblems = [];
+            Assert.Null(CharacterFile.Read(shaped.RootElement, "hero.json", "$", set, shapeProblems));
+            Assert.Equal(path, Assert.Single(shapeProblems).JsonPath);
+        }
         Assert.True(CharacterFigure.SetLook(rules, hero, "art:sentinel", new Dictionary<string, string>(), []));
         Assert.Equal(2, hero.Look!.Colors.Count);
 

@@ -7,6 +7,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Presentation.Scene;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Presentation;
 
@@ -948,8 +949,14 @@ public sealed class CombatScene : IDisposable
         /// <summary>World-space anchor for combat FX: a socket the figure has, else a point on its body.</summary>
         public Vector3 WorldAnchor(string? socket) => drawn.Anchor(socket);
 
+        /// <summary>
+        /// Brings the drawn figure up to <paramref name="look"/>'s palette and
+        /// attachments: a palette set mid-fight repaints the figure, and its
+        /// held meshes take the colours from it when they are next emitted.
+        /// </summary>
         public void SyncAttachments(CombatLook? look)
         {
+            drawn.Paint(look?.Palette ?? FigurePalette.Empty);
             attachments?.Sync(look?.Rules, look?.Set, look?.Attachments);
         }
 
