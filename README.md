@@ -251,6 +251,11 @@ Play live against your working checkout without installing:
 TALES_WORKSPACES=$PWD/my-tale rusty dev
 ```
 
+A browser playtest page (`rusty build --web <page> --live-debug`) plays it
+after `tales workspace pack my-tale --out <page>/workspace` and
+`talesWorkspace.reload('workspace/')` in the page; see
+[docs/authoring-workspaces.md](docs/authoring-workspaces.md).
+
 ### 4. Pack, install, and distribute modules
 
 ```bash

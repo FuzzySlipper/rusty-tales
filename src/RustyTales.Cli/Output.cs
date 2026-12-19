@@ -226,6 +226,39 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         return ok ? TalesCli.Ok : TalesCli.Invalid;
     }
 
+    public int WorkspacePacked(Workspace workspace, string directory, IReadOnlyList<string> containers, IReadOnlyList<string> notes)
+    {
+        if (json)
+        {
+            WriteJson(new
+            {
+                ok = notes.Count == 0,
+                workspace = Display(workspace.RootDirectory),
+                directory = Display(directory),
+                list = Display(Path.Combine(directory, PageWorkspace.FileName)),
+                containers,
+                notes,
+            });
+        }
+        else
+        {
+            writer.WriteLine($"Packed {Display(workspace.RootDirectory)} for a browser page into {Display(directory)} ({containers.Count} containers, listed in {PageWorkspace.FileName}).");
+            foreach (string container in containers)
+            {
+                writer.WriteLine($"  {container}");
+            }
+
+            foreach (string note in notes)
+            {
+                writer.WriteLine($"note: {note}");
+            }
+
+            writer.WriteLine("  In the page, talesWorkspace.reload('<that folder's URL>/') installs them and refreshes the module list.");
+        }
+
+        return notes.Count == 0 ? TalesCli.Ok : TalesCli.Invalid;
+    }
+
     public int WorkspaceBuilt(WorkspaceBuildResult? result, IReadOnlyList<ModuleDiagnostic> diagnostics)
     {
         List<ModuleDiagnostic> allDiagnostics = [.. diagnostics];

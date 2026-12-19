@@ -128,6 +128,11 @@ public sealed class TalesDebugModule : IDebugCommandModule
             return DebugCommandResult.Success(WorkspaceSnapshot().ToJsonString());
         }
 
+        if (OperatingSystem.IsBrowser())
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, "A browser page has no folders, so it can't mount a workspace. Pack the workspace into a folder of the page's site with `tales workspace pack <workspace> --out <page>/workspace`, then run `talesWorkspace.reload('workspace/')` in the page.");
+        }
+
         string[] parts = trimmed.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         List<string> resolved = [];
         foreach (string part in parts)
@@ -152,7 +157,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
         return DebugCommandResult.Success(WorkspaceSnapshot().ToJsonString());
     }
 
-    [DebugCommand("tales.reload", Description = "Incrementally repack changed workspace modules and refresh the module library.")]
+    [DebugCommand("tales.reload", Description = "Incrementally repack changed workspace modules and refresh the module library (in a browser page: reopen the containers the page installed; talesWorkspace.reload() installs the newest and runs this).")]
     public DebugCommandResult Reload()
     {
         _session.Refresh();

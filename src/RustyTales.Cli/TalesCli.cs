@@ -116,6 +116,10 @@ internal static class TalesCli
           tales workspace install [<path>]
               Builds the workspace, then packs each staged module into the Game's module library
               (as module pack --install does); Refresh on the title screen then lists it.
+          tales workspace pack [<path>] [--out <dir>]
+              Repacks the changed modules for a browser playtest page, as the desktop Game repacks a
+              TALES_WORKSPACES workspace, into --out (default .tales/page/) with a workspace.json list;
+              talesWorkspace.reload('<that folder>/') in the page installs them and refreshes.
           tales import <uaf|frua> <source-dir> --out <output-dir> [--id <module-id>] [--title <title>]
                                   [--base <ruleset>] [--modules <dir>]... [--overwrite] [--json]
               Converts a Dungeon Craft (UAF) flat-text design or a binary FRUA (.DSN) directory

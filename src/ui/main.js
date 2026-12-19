@@ -31,11 +31,13 @@ import { createTitle } from './screens/title.js';
 import { createCampaignTitle } from './screens/campaignTitle.js';
 import { createParty } from './screens/party.js';
 import { buildActiveKeyMap, activeKeyCode, activeKeyLabel } from './controlsRegistry.js';
+import { installPageWorkspace } from './pageWorkspace.js';
 
 const COMMAND_INTENT = 'tales.command';
 const COMMAND_CONTRACT = 'tales.command.v1';
 
 export function mountProductUi(root, context) {
+  installPageWorkspace();
   const send = (data) => {
     context?.intents?.claim(COMMAND_INTENT, { kind: 'product-payload', contract: COMMAND_CONTRACT, data });
   };

@@ -1708,6 +1708,7 @@ play syntax.
 | `tales workspace inspect [path]` | Find the nearest workspace and report its authored modules, dependency paths, editable roots and generated locations. `tales schema workspace` describes the manifest. |
 | `tales workspace build [path]` | Validate the explicit runtime modules, report included files and unresolved dependencies, and replace generated staging while preserving editable source. |
 | `tales workspace export [path]` | Build first, then pack each staged module independently through the pinned Engine packer into generated exports. |
+| `tales workspace pack [path] [--out <dir>]` | Repack the changed modules for a browser playtest page, as the desktop Game repacks a `TALES_WORKSPACES` workspace (a module with errors keeps its last good container), and list them with the Game's notes in `workspace.json`; the page installs them and refreshes with `talesWorkspace.reload()`. |
 | `tales module new <kind> <id>` | Scaffold a module. |
 | `tales module validate <path>` | Check the manifest, types, references across `requires`, expression types, asset coverage and patches. |
 | `tales module inspect <path> [selector]` | Show resolved definitions after dependencies and patches. |

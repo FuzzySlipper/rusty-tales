@@ -1,4 +1,5 @@
 using Rusty.Engine.Testing;
+using Rusty.Engine;
 using RustyTales.Core.Authoring;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Modules;
@@ -60,6 +61,32 @@ internal static class ModuleSets
         using EngineTestHost host = EngineTestHost.Create();
         return host.Call(engine => WorkspaceBuilder.Build(workspace, new CliContainerOpener(engine.Content), domains));
     }
+
+    /// <summary>
+    /// Repacks the workspace's changed modules into <paramref name="packed"/>
+    /// with the code and packer the desktop Game uses for <c>TALES_WORKSPACES</c>
+    /// (<see cref="WorkspacePacking"/>), so both give the same containers and notes.
+    /// </summary>
+    public static void PackWorkspace(Workspace workspace, DomainRegistry domains, string packed, List<string> notes)
+    {
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            WorkspacePacking.Prepare(
+                workspace,
+                new CliContainerOpener(engine.Content),
+                domains,
+                (staged, target) => ProductContentBundle.PackContainer(engine.Content, staged, target, false),
+                PackBuild,
+                notes,
+                packed);
+            return 0;
+        });
+    }
+
+    /// <summary>The CLI build packing, which a new build repacks everything for.</summary>
+    private static readonly string PackBuild =
+        $"{typeof(ModuleSets).Assembly.ManifestModule.ModuleVersionId:N}{typeof(WorkspaceBuilder).Assembly.ManifestModule.ModuleVersionId:N}";
 
     /// <summary>The extension IDs given with <c>--extension</c>, which may repeat or list several: <c>--extension a,b</c>.</summary>
     public static IReadOnlyList<string> Extensions(Arguments parsed)

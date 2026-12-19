@@ -203,6 +203,34 @@ To play a workspace live while editing without installing, start the Game with
 `TALES_WORKSPACES` naming the workspace directory (multiple separated like
 `PATH`).
 
+A browser page has no folders, so it plays a workspace through containers
+packed for it. Build a playtest page once (`rusty build --project
+src/RustyTales.Game/RustyTales.Game.csproj --web <page> --live-debug`), then
+after each edit:
+
+```bash
+tales workspace pack my-tale --out <page>/workspace
+```
+
+and in the page's console (or anything that runs script in it):
+
+```js
+await talesWorkspace.reload('workspace/')   // then: rustyDebug.execute('tales.start my-tale 1')
+```
+
+`tales workspace pack` repacks the changed modules with the code the desktop
+Game uses for `TALES_WORKSPACES` (`WorkspacePacking`): unchanged modules are
+left alone, and a module with errors keeps its last good container. It writes
+`workspace.json` beside the containers, listing them with the notes the desktop
+Game would show (default folder `.tales/page/`). `talesWorkspace.reload`
+installs what the list names into the page (the Engine's
+`rustyContent.install`) and runs `tales.reload`, which opens them in place of
+the page's built-in copies and shows the notes; no page reload is needed.
+`tales.workspace <folder>` in a page says to do this instead. A one-module text
+edit packs in about 0.4 s (most of it `tales` starting) and the page's reload
+takes under 0.1 s; on the desktop streaming route `tales.reload` repacks the
+same edit in under 0.1 s.
+
 ---
 
 ## 4. TypeScript scripts (`scripts/`)

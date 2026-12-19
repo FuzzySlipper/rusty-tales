@@ -1,0 +1,315 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Authoring;
+
+/// <summary>
+/// Repacks an authoring workspace's changed modules into content containers,
+/// for a Game that plays the workspace from source: the desktop Game into the
+/// workspace's <c>.tales/game/</c> (<c>TALES_WORKSPACES</c>), and
+/// <c>tales workspace pack</c> into a folder a browser page's site serves.
+/// Whether anything changed is decided from a stamp beside the containers:
+/// each authored module's kept files with their sizes and modified times, its
+/// exclusions, and the build packing. An unchanged workspace is neither staged
+/// nor packed, and no file body is read. A module with errors keeps its last
+/// packed container; the problem becomes a note.
+/// </summary>
+public static class WorkspacePacking
+{
+    /// <summary>The stamp file beside a workspace's packed containers.</summary>
+    public const string StampFile = "workspace.stamp";
+
+    /// <summary>Where the desktop Game keeps a workspace's packed modules.</summary>
+    public static string GameDirectory(string root) => Path.Combine(root, ".tales", "game");
+
+    /// <summary>
+    /// Builds <paramref name="workspace"/> when its stamp changed and packs
+    /// each authored module whose own files changed into
+    /// <paramref name="packedDirectory"/> (default: <see cref="GameDirectory"/>)
+    /// with <paramref name="pack"/> (staged directory, target container), then
+    /// records the new stamp. <paramref name="build"/> names the build packing,
+    /// so a new build repacks everything.
+    /// </summary>
+    public static void Prepare(
+        Workspace workspace,
+        IModuleContainerOpener containers,
+        DomainRegistry domains,
+        Action<string, string> pack,
+        string build,
+        List<string> problems,
+        string? packedDirectory = null)
+    {
+        Workspace? authored = workspace.WithInferredAuthoring();
+        if (authored?.Authoring is not AuthoringWorkspace authoring)
+        {
+            problems.Add($"{workspace.RootDirectory} isn't an authoring workspace: no tales.json with an authoring section was found.");
+            return;
+        }
+
+        workspace = authored;
+        string packed = packedDirectory ?? GameDirectory(workspace.RootDirectory);
+        string stampPath = Path.Combine(packed, StampFile);
+        Dictionary<string, string> stamps = new(StringComparer.Ordinal);
+        bool hasDuplicateModule = false;
+        foreach (string directory in authoring.ModuleDirectories)
+        {
+            string fullDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+            if (!stamps.TryAdd(fullDir, Stamp(fullDir, build)))
+            {
+                hasDuplicateModule = true;
+            }
+        }
+
+        Dictionary<string, (string Container, string Stamp)> recorded = ReadStamp(stampPath);
+        bool allUnchanged = !hasDuplicateModule
+            && stamps.Count == recorded.Count
+            && stamps.All(entry => recorded.TryGetValue(entry.Key, out (string Container, string Stamp) was)
+                && was.Stamp == entry.Value
+                && File.Exists(Path.Combine(packed, was.Container)));
+        if (allUnchanged)
+        {
+            return;
+        }
+
+        HashSet<string> unchangedModuleDirs = hasDuplicateModule
+            ? []
+            : UnchangedModuleDirs(authoring, stamps, recorded, packed);
+
+        WorkspaceBuildResult result = WorkspaceBuilder.Build(
+            workspace,
+            containers,
+            domains,
+            unchangedModuleDirs: unchangedModuleDirs,
+            isolateFailures: true);
+        if (!result.IsValid)
+        {
+            problems.Add($"Workspace {workspace.RootDirectory} has module errors (valid modules were still updated): {Describe(result.Diagnostics)} Run `tales workspace build {workspace.RootDirectory}` for every error.");
+        }
+
+        if (result.Modules.Count == 0)
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(packed);
+        HashSet<string> current = [];
+        Dictionary<string, (string Container, string Stamp)> written = new(StringComparer.Ordinal);
+        foreach (WorkspaceBuiltModule module in result.Modules)
+        {
+            string file = InstalledModules.FileName(module.Manifest.Id, module.Manifest.Version);
+            string target = Path.Combine(packed, file);
+            string source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(module.SourceDirectory));
+            string stamp = stamps.TryGetValue(source, out string? known) ? known : Stamp(source, build);
+            current.Add(target);
+            if (!File.Exists(target)
+                || !recorded.TryGetValue(source, out (string Container, string Stamp) was)
+                || was.Container != file
+                || was.Stamp != stamp)
+            {
+                File.Delete(target);
+                pack(module.StagedDirectory, target);
+            }
+
+            written[source] = (file, stamp);
+        }
+
+        // Preserve last-known-good containers for authored modules that failed validation this pass,
+        // while removing containers for modules the workspace no longer authors.
+        foreach ((string sourceDir, (string Container, string Stamp) prev) in recorded)
+        {
+            if (written.ContainsKey(sourceDir) || !stamps.ContainsKey(sourceDir))
+            {
+                continue;
+            }
+
+            string prevPath = Path.Combine(packed, prev.Container);
+            if (File.Exists(prevPath))
+            {
+                current.Add(prevPath);
+                written[sourceDir] = prev;
+            }
+        }
+
+        foreach (string stale in InstalledModules.In(packed, []).Where(path => !current.Contains(path)))
+        {
+            File.Delete(stale);
+        }
+
+        WriteStamp(stampPath, written);
+    }
+
+    private static HashSet<string> UnchangedModuleDirs(
+        AuthoringWorkspace authoring,
+        Dictionary<string, string> stamps,
+        Dictionary<string, (string Container, string Stamp)> recorded,
+        string packedDirectory)
+    {
+        Dictionary<string, ModuleManifest> manifestsByDir = new(StringComparer.Ordinal);
+        Dictionary<string, string> dirById = new(StringComparer.Ordinal);
+        foreach (string dir in stamps.Keys)
+        {
+            if (ManifestReader.Read(dir, []) is ModuleManifest manifest)
+            {
+                manifestsByDir[dir] = manifest;
+                dirById.TryAdd(manifest.Id, dir);
+            }
+        }
+
+        // First mark modules whose own files, packed container, and staged copy are all intact and unchanged.
+        HashSet<string> selfUnchanged = new(StringComparer.Ordinal);
+        foreach ((string dir, string stamp) in stamps)
+        {
+            if (manifestsByDir.TryGetValue(dir, out ModuleManifest? manifest)
+                && recorded.TryGetValue(dir, out (string Container, string Stamp) prev)
+                && prev.Stamp == stamp
+                && File.Exists(Path.Combine(packedDirectory, prev.Container))
+                && Directory.Exists(Path.Combine(authoring.StagingDirectory, manifest.Id)))
+            {
+                selfUnchanged.Add(dir);
+            }
+        }
+
+        // Only keep modules whose transitive in-workspace dependencies are also unchanged.
+        HashSet<string> clean = new(StringComparer.Ordinal);
+        Dictionary<string, bool> memo = new(StringComparer.Ordinal);
+        HashSet<string> visiting = new(StringComparer.Ordinal);
+        bool IsClean(string dir)
+        {
+            if (memo.TryGetValue(dir, out bool cached))
+            {
+                return cached;
+            }
+
+            if (!selfUnchanged.Contains(dir) || !visiting.Add(dir))
+            {
+                memo[dir] = false;
+                return false;
+            }
+
+            bool ok = true;
+            if (manifestsByDir.TryGetValue(dir, out ModuleManifest? manifest))
+            {
+                foreach (ModuleRequirement req in manifest.Requires)
+                {
+                    if (dirById.TryGetValue(req.Id, out string? depDir) && !IsClean(depDir))
+                    {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+
+            visiting.Remove(dir);
+            memo[dir] = ok;
+            return ok;
+        }
+
+        foreach (string dir in selfUnchanged)
+        {
+            if (IsClean(dir))
+            {
+                clean.Add(dir);
+            }
+        }
+
+        return clean;
+    }
+
+    /// <summary>
+    /// What a module's packed container was made from, without reading a file
+    /// body: the Tales build, the module's exclusions, and each kept file's
+    /// path, size and modified time.
+    /// </summary>
+    private static string Stamp(string moduleDirectory, string build)
+    {
+        StringBuilder stamp = new();
+        stamp.Append("tales ").Append(build).Append('\n');
+        string exclusions = Path.Combine(moduleDirectory, BundleExclusions.FileName);
+        stamp.Append("exclude ").Append(File.Exists(exclusions) ? Describe(new FileInfo(exclusions)) : "none").Append('\n');
+        foreach (string file in new DirectoryModuleSource(moduleDirectory).ListFiles(null, []))
+        {
+            stamp.Append(file).Append('\t').Append(Describe(new FileInfo(Path.Combine(moduleDirectory, file)))).Append('\n');
+        }
+
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(stamp.ToString())));
+    }
+
+    private static string Describe(FileInfo file) =>
+        file.Exists ? $"{file.Length} {file.LastWriteTimeUtc.Ticks}" : "missing";
+
+    /// <summary>The recorded stamp: per authored module directory, its container file and stamp. Empty when there is none or it doesn't read.</summary>
+    private static Dictionary<string, (string Container, string Stamp)> ReadStamp(string path)
+    {
+        Dictionary<string, (string Container, string Stamp)> recorded = new(StringComparer.Ordinal);
+        if (!File.Exists(path))
+        {
+            return recorded;
+        }
+
+        foreach (string line in File.ReadAllLines(path))
+        {
+            string[] parts = line.Split('\t');
+            if (parts.Length == 3)
+            {
+                recorded[parts[0]] = (parts[1], parts[2]);
+            }
+        }
+
+        return recorded;
+    }
+
+    private static void WriteStamp(string path, Dictionary<string, (string Container, string Stamp)> written)
+    {
+        File.WriteAllLines(path, written
+            .OrderBy(entry => entry.Key, StringComparer.Ordinal)
+            .Select(entry => $"{entry.Key}\t{entry.Value.Container}\t{entry.Value.Stamp}"));
+    }
+
+    private static string Describe(IEnumerable<ModuleDiagnostic> diagnostics)
+    {
+        ModuleDiagnostic[] all = diagnostics.ToArray();
+        return all.Length == 0
+            ? "no tales.json with an authoring section was found."
+            : $"{all[0].Message}{(all.Length > 1 ? $" (and {all.Length - 1} more)" : "")}";
+    }
+}
+
+/// <summary>
+/// <c>workspace.json</c>, which <c>tales workspace pack</c> writes beside the
+/// containers it packs for a browser page: the container files, which the
+/// page installs (<c>talesWorkspace.reload()</c>), and the notes the desktop
+/// Game would show for the same workspace, which the page's Game shows.
+/// </summary>
+public static class PageWorkspace
+{
+    public const string FileName = "workspace.json";
+
+    public static void Write(string directory, IReadOnlyList<string> containers, IReadOnlyList<string> notes)
+    {
+        JsonObject list = new()
+        {
+            ["modules"] = new JsonArray(containers.Select(file => (JsonNode)file).ToArray()),
+            ["notes"] = new JsonArray(notes.Select(note => (JsonNode)note).ToArray()),
+        };
+        File.WriteAllText(Path.Combine(directory, FileName), list.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+    }
+
+    /// <summary>The notes in <paramref name="directory"/>'s list; none when there is no list or it doesn't read.</summary>
+    public static List<string> Notes(string directory)
+    {
+        string path = Path.Combine(directory, FileName);
+        try
+        {
+            return File.Exists(path) && JsonNode.Parse(File.ReadAllText(path))?["notes"] is JsonArray notes
+                ? notes.Select(note => note?.GetValue<string>()).OfType<string>().ToList()
+                : [];
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or IOException)
+        {
+            return [$"{path} doesn't read: {exception.Message}"];
+        }
+    }
+}

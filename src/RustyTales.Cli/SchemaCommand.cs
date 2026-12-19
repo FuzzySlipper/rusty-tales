@@ -735,7 +735,7 @@ internal static class SchemaCommand
         output.Line("  tales (optional): { \"repository\", \"commit\" }, the Tales a workspace with native domains builds against.");
         output.Line("    `tales workspace pair [<path>]` records this tales's own commit and writes tales.mjs; `node tales.mjs dev` then");
         output.Line("    fetches Tales at that commit into .tales/rusty-tales and runs the Game with the workspace baked in (`tales schema native`).");
-        output.Line("Run `tales workspace build` to validate and stage only authoring.modules; run `tales workspace export` to pack each staged module independently, or `tales workspace install` to pack them into the Game's module library.");
+        output.Line("Run `tales workspace build` to validate and stage only authoring.modules; run `tales workspace export` to pack each staged module independently, or `tales workspace install` to pack them into the Game's module library; `tales workspace pack --out <page>/workspace` packs the changed ones for a browser playtest page.");
         output.Line("Build reports included runtime files and unresolved dependencies as JSON. A generated root must stay outside module sources and editable roots before it can be cleaned.");
         output.Line();
         output.Line("Editable roots created by `tales workspace new`: canon, art/references, art/accepted, art/rejected, prompts, scripts.");

@@ -31,7 +31,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
         _engine = context.Engine;
         WorkspaceModules workspaces = WorkspaceModules.FromEnvironment();
         ModuleLibrary library = new(
-            problems => OpenModules(context.Content, context.Engine.Content, workspaces, problems),
+            problems => OpenModules(context.Content, context.Engine, workspaces, problems),
             problems => workspaces.Prepare(context.Engine.Content, problems),
             GameComposition.Domains);
         _session = new GameSession(library);
@@ -229,9 +229,15 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
         _uiStream.Dispose();
     }
 
-    /// <summary>The product's own module bundles, the modules installed in the module library, then any workspace modules in their place.</summary>
-    private static List<ProductContentBundle> OpenModules(ProductContent content, IContentService service, WorkspaceModules workspaces, List<string> problems)
+    /// <summary>
+    /// The product's own module bundles, the modules installed in the module
+    /// library, then any workspace modules in their place: on a desktop those
+    /// <c>TALES_WORKSPACES</c> names, in a browser page those the page
+    /// installed (<c>tales workspace pack</c>, <c>talesWorkspace.reload()</c>).
+    /// </summary>
+    private static List<ProductContentBundle> OpenModules(ProductContent content, IEngineContext engine, WorkspaceModules workspaces, List<string> problems)
     {
+        IContentService service = engine.Content;
         List<ProductContentBundle> modules = [];
         try
         {
@@ -242,6 +248,11 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
 
             EngineContainerOpener.OpenAll(service, InstalledModules.DefaultDirectory(), modules, problems);
             workspaces.Open(service, modules, problems);
+            if (OperatingSystem.IsBrowser())
+            {
+                WorkspaceModules.OpenInstalledByPage(service, engine.Host.ReadInstalledContentText(), modules, problems);
+            }
+
             return modules;
         }
         catch

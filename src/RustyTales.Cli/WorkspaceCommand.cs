@@ -12,10 +12,10 @@ internal static class WorkspaceCommand
 {
     public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--kit", "--id", "--title", "--commit", "--repository"], []);
+        (Arguments parsed, string? error) = Arguments.Parse(args, ["--kit", "--id", "--title", "--commit", "--repository", "--out"], []);
         if (error is null && parsed.Positionals.Count == 0)
         {
-            error = "Usage: tales workspace new <dir> [--kit <id>] [--id <campaign-id>] [--title <title>] | inspect [<path>] | build [<path>] | export [<path>] | install [<path>] | launch [<path>] | pair [<path>] [--commit <sha>] [--repository <url>]";
+            error = "Usage: tales workspace new <dir> [--kit <id>] [--id <campaign-id>] [--title <title>] | inspect [<path>] | build [<path>] | export [<path>] | install [<path>] | pack [<path>] [--out <dir>] | launch [<path>] | pair [<path>] [--commit <sha>] [--repository <url>]";
         }
 
         if (error is not null)
@@ -27,6 +27,11 @@ internal static class WorkspaceCommand
         if (command != "new" && (parsed.Single("--kit") is not null || parsed.Single("--id") is not null || parsed.Single("--title") is not null))
         {
             return output.UsageError($"--kit, --id and --title only apply to `tales workspace new`.");
+        }
+
+        if (command != "pack" && parsed.Single("--out") is not null)
+        {
+            return output.UsageError("--out only applies to `tales workspace pack`.");
         }
 
         if (command != "pair" && (parsed.Single("--commit") is not null || parsed.Single("--repository") is not null))
@@ -42,8 +47,9 @@ internal static class WorkspaceCommand
             "export" => Export(parsed.Positionals.Skip(1), output, workingDirectory, domains, install: false),
             "install" => Export(parsed.Positionals.Skip(1), output, workingDirectory, domains, install: true),
             "launch" => Launch(parsed.Positionals.Skip(1), output, workingDirectory),
+            "pack" => Pack(parsed, output, workingDirectory, domains),
             "pair" => Pair(parsed, output, workingDirectory),
-            _ => output.UsageError($"Unknown workspace command '{command}'. Use new, inspect, build, export, install, launch or pair."),
+            _ => output.UsageError($"Unknown workspace command '{command}'. Use new, inspect, build, export, install, pack, launch or pair."),
         };
     }
 
@@ -104,6 +110,48 @@ internal static class WorkspaceCommand
         TalesPairing pairing = new(repository, commit);
         WorkspacePairing.Write(workspace, pairing);
         return output.WorkspacePaired(workspace, pairing, diagnostics);
+    }
+
+    /// <summary>
+    /// Repacks the workspace's changed modules for a browser page, with what
+    /// the desktop Game does for <c>TALES_WORKSPACES</c>: into <c>--out</c>
+    /// (default <c>.tales/page/</c>), a folder of the page's site, with
+    /// <c>workspace.json</c> listing the containers and the notes. The page
+    /// installs them and refreshes with <c>talesWorkspace.reload()</c>.
+    /// Scripts are compiled first; a script or module with errors keeps its
+    /// last packed copy.
+    /// </summary>
+    private static int Pack(Arguments parsed, Output output, string workingDirectory, DomainRegistry domains)
+    {
+        string[] values = parsed.Positionals.Skip(1).ToArray();
+        if (values.Length > 1)
+        {
+            return output.UsageError("Usage: tales workspace pack [<path>] [--out <dir>]");
+        }
+
+        List<ModuleDiagnostic> diagnostics = [];
+        string path = values.Length == 0 ? workingDirectory : Path.GetFullPath(values[0], workingDirectory);
+        Workspace? workspace = Workspace.Find(path, diagnostics);
+        if (workspace is null || diagnostics.Count > 0)
+        {
+            return output.Problems(diagnostics);
+        }
+
+        string packed = parsed.Single("--out") is string outDirectory
+            ? Path.GetFullPath(outDirectory, workingDirectory)
+            : Path.Combine(workspace.RootDirectory, ".tales", "page");
+        List<string> notes = [];
+        List<ModuleDiagnostic> scriptProblems = ModuleSets.CompileWorkspaceScripts(workspace, domains);
+        if (scriptProblems.Count > 0)
+        {
+            notes.Add($"Workspace {workspace.RootDirectory} has script errors (their modules keep their last compiled scripts): {scriptProblems[0].Message}{(scriptProblems.Count > 1 ? $" (and {scriptProblems.Count - 1} more)" : "")} Run `tales workspace build {workspace.RootDirectory}` for every error.");
+        }
+
+        Directory.CreateDirectory(packed);
+        ModuleSets.PackWorkspace(workspace, domains, packed, notes);
+        List<string> containers = InstalledModules.In(packed, []).Select(file => Path.GetFileName(file)).ToList();
+        PageWorkspace.Write(packed, containers, notes);
+        return output.WorkspacePacked(workspace, packed, containers, notes);
     }
 
     /// <summary>
