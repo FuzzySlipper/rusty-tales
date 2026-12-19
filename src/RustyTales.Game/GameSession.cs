@@ -3039,7 +3039,7 @@ internal sealed class GameSession(ModuleLibrary library)
                 LastRefusal = refused.Reason;
             }
 
-            if (fact is BodyMotionFact or BodyCancelledFact or ActionPhaseFact or ActionInterruptedFact or ActionDoneFact or BodyHitFact or ProjectileStoppedFact or ActionMissedFact or ScriptFxCueFact)
+            if (fact is BodyMotionFact or BodyCancelledFact or ActionPhaseFact or ActionInterruptedFact or ActionDoneFact or BodyHitFact or ProjectileStoppedFact or ActionMissedFact or ScriptFxCueFact or ScriptCameraCueFact)
             {
                 _sceneFacts.Add(fact);
             }
@@ -3137,7 +3137,7 @@ internal sealed class GameSession(ModuleLibrary library)
             // readouts are shown by audio, scene, compass and minimap rather than prose log.
             // In default (non-verbose) journal mode, also silence low-level continuous Pose
             // diagnostics, bare periodic calendar ticks, and internal variable-change lines.
-            if (fact is MediaFact or ScriptSoundCueFact or ScriptFxCueFact
+            if (fact is MediaFact or ScriptSoundCueFact or ScriptFxCueFact or ScriptCameraCueFact
                 || (quiet && fact is MovedFact or TurnedFact)
                 || (!VerboseJournal && fact is ContinuousMovedFact
                     or BehaviorStateFact

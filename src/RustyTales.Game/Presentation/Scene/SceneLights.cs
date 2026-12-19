@@ -58,6 +58,16 @@ public sealed class SceneLights : IDisposable
     private string? _fillKey;
     private string? _sunKey;
     private string? _skyKey;
+
+    // The plain sky as last sent, and the ease a script's set_atmosphere transition runs toward a new one.
+    private PlainSkyLook? _skyShown;
+    private PlainSkyLook? _skyFrom;
+    private PlainSkyLook? _skyTo;
+    private double _skyEaseSeconds;
+    private double _skyEaseElapsed;
+
+    /// <summary>A plain (unpainted) sky: its background colour, the horizon haze and how strongly fog turns to it, and the sun disc.</summary>
+    private readonly record struct PlainSkyLook(Color Background, Vector3 Haze, float HazeStrength, bool SunDisc);
     private readonly Dictionary<string, RenderResource> _plainSkies = [];
     private string? _carriedKey;
     private string? _campaignKey;
@@ -167,7 +177,7 @@ public sealed class SceneLights : IDisposable
     }
 
     /// <summary>Lights the area the party stands in.</summary>
-    public void ShowArea(RuleSet rules, ModuleSet set, Definition area, bool dark, bool overhead, AreaLighting lighting, AreaSky sky, IReadOnlyList<AreaPointLight>? stationaryLights = null)
+    public void ShowArea(RuleSet rules, ModuleSet set, Definition area, bool dark, bool overhead, AreaLighting lighting, AreaSky sky, IReadOnlyList<AreaPointLight>? stationaryLights = null, double skyTransition = 0)
     {
         _areaPointLights = dark || stationaryLights is null ? [] : stationaryLights;
         if (_areaPointLights.Count == 0)
@@ -204,7 +214,7 @@ public sealed class SceneLights : IDisposable
 
         Sun(lighting.Sun, dark);
         Key(lighting.Sun is null ? keyScale : 0f);
-        Sky(rules, set, area, sky, dark, overhead, lighting.Sun);
+        Sky(rules, set, area, sky, dark, overhead, lighting.Sun, skyTransition);
         Daylight = !overhead && sky.HasSky && !dark && (!lighting.HasLighting || lighting.Ambient >= 0.7f);
 
         // The torch: what the area authors, else first person's plain torch or, overhead, a lantern that brightens as the ambient dims.
@@ -534,7 +544,7 @@ public sealed class SceneLights : IDisposable
         _engine.Graphics.UpdateLight(new LightUpdateRequest(_sun, SunRequest(color, intensity, direction, on, sun?.Shadows == true)));
     }
 
-    private void Sky(RuleSet? rules, ModuleSet? set, Definition? area, AreaSky? sky, bool dark, bool overhead, AreaSun? sun = null)
+    private void Sky(RuleSet? rules, ModuleSet? set, Definition? area, AreaSky? sky, bool dark, bool overhead, AreaSun? sun = null, double transition = 0)
     {
         // Only a first-person area opens to the sky; overhead maps and dungeons keep the dark background.
         bool open = sky is { HasSky: true } && !dark && !overhead;
@@ -583,25 +593,78 @@ public sealed class SceneLights : IDisposable
         }
 
         _skyKey = key;
+        _skyEaseSeconds = 0;
+        PlainSkyLook look = new(background, hasHaze ? Linear(haze) : Vector3.Zero, hasHaze ? 6f : 0f, sunDisc);
         if (day is not null && night is not null)
         {
             _engine.CameraView.SetSkyBackgroundBlend(new SkyBackgroundBlendRequest(day, night, nightAmount));
+            SendAtmosphere(look);
+            _skyShown = null;
         }
         else if (day is not null)
         {
             _engine.CameraView.SetSkyBackground(day);
+            SendAtmosphere(look);
+            _skyShown = null;
+        }
+        else if (transition > 0 && _skyShown is PlainSkyLook shown)
+        {
+            // A painted sky changes at once; a plain one eases over the script's transition, stepped by TickSky.
+            _skyFrom = shown;
+            _skyTo = look;
+            _skyEaseSeconds = transition;
+            _skyEaseElapsed = 0;
         }
         else
         {
-            _engine.CameraView.SetBackgroundColor(new SetBackgroundColorRequest(background));
+            SendPlainSky(look);
         }
 
-        // The atmosphere draws the sun's disc where the sun light shines from, and turns fog toward the horizon haze looking into it.
-        Vector3 hazeLinear = Linear(haze);
-        _engine.CameraView.SetAtmosphere(sunDisc || hasHaze
-            ? new AtmosphereRequest(0, 0, hasHaze ? new Color(hazeLinear.X, hazeLinear.Y, hazeLinear.Z, 1f) : new Color(0, 0, 0, 1), hasHaze ? 6f : 0f, sunDisc ? 1.4f : 0f, sunDisc ? 0.3f : 0f)
-            : default);
         _engine.CameraView.SetSkyLight(new SkyLightRequest(skyLight));
+    }
+
+    /// <summary>Moves a running sky ease on by <paramref name="deltaSeconds"/>; true when it sent a new sky.</summary>
+    public bool TickSky(double deltaSeconds)
+    {
+        if (_skyEaseSeconds <= 0 || _skyFrom is not PlainSkyLook from || _skyTo is not PlainSkyLook to)
+        {
+            return false;
+        }
+
+        _skyEaseElapsed = Math.Min(_skyEaseSeconds, _skyEaseElapsed + deltaSeconds);
+        float t = (float)(_skyEaseElapsed / _skyEaseSeconds);
+        t = t * t * (3f - (2f * t));
+        Color background = new(
+            float.Lerp(from.Background.R, to.Background.R, t),
+            float.Lerp(from.Background.G, to.Background.G, t),
+            float.Lerp(from.Background.B, to.Background.B, t),
+            1f);
+        Vector3 haze = from.HazeStrength > 0 && to.HazeStrength > 0
+            ? Vector3.Lerp(from.Haze, to.Haze, t)
+            : (to.HazeStrength > 0 ? to.Haze : from.Haze);
+        SendPlainSky(new PlainSkyLook(background, haze, float.Lerp(from.HazeStrength, to.HazeStrength, t), t < 0.5f ? from.SunDisc : to.SunDisc));
+        if (_skyEaseElapsed >= _skyEaseSeconds)
+        {
+            _skyEaseSeconds = 0;
+        }
+
+        return true;
+    }
+
+    private void SendPlainSky(PlainSkyLook look)
+    {
+        _engine.CameraView.SetBackgroundColor(new SetBackgroundColorRequest(look.Background));
+        SendAtmosphere(look);
+        _skyShown = look;
+    }
+
+    // The atmosphere draws the sun's disc where the sun light shines from, and turns fog toward the horizon haze looking into it.
+    private void SendAtmosphere(PlainSkyLook look)
+    {
+        bool hasHaze = look.HazeStrength > 0;
+        _engine.CameraView.SetAtmosphere(look.SunDisc || hasHaze
+            ? new AtmosphereRequest(0, 0, hasHaze ? new Color(look.Haze.X, look.Haze.Y, look.Haze.Z, 1f) : new Color(0, 0, 0, 1), look.HazeStrength, look.SunDisc ? 1.4f : 0f, look.SunDisc ? 0.3f : 0f)
+            : default);
     }
 
     // The scene's fill over the rig's hemisphere, as one light.

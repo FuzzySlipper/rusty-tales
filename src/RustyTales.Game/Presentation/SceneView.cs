@@ -133,7 +133,12 @@ internal sealed class SceneView : IDisposable
 
     private float _realtimeShakeRemaining;
     private float _realtimeShakeDuration;
+    // Peak shake in world units: a tactics hit's impulse is scaled to it, a script's camera_cue gives it directly.
     private float _realtimeShakeAmplitude;
+
+    // The set_atmosphere/set_decal revision and area last shown, so a script's change in place eases in.
+    private ulong _cueRevision;
+    private string? _cueArea;
     private float _realtimeCameraKick;
 
     /// <summary>Triggers a brief real-time hit camera shake/kick impulse (#11882).</summary>
@@ -141,7 +146,7 @@ internal sealed class SceneView : IDisposable
     {
         if (shake > 0f)
         {
-            _realtimeShakeAmplitude = MathF.Max(_realtimeShakeAmplitude, Math.Clamp(shake, 0f, 1f));
+            _realtimeShakeAmplitude = MathF.Max(_realtimeShakeAmplitude, Math.Clamp(shake, 0f, 1f) * 0.055f);
             _realtimeShakeDuration = 0.18f;
             _realtimeShakeRemaining = 0.18f;
         }
@@ -152,6 +157,14 @@ internal sealed class SceneView : IDisposable
             _realtimeShakeDuration = MathF.Max(_realtimeShakeDuration, 0.14f);
             _realtimeShakeRemaining = MathF.Max(_realtimeShakeRemaining, 0.14f);
         }
+    }
+
+    /// <summary>Plays a script's <c>camera_cue</c> shake: <paramref name="strength"/> world units at its peak, settling over <paramref name="seconds"/>.</summary>
+    internal void ShakeCamera(float strength, float seconds)
+    {
+        _realtimeShakeAmplitude = MathF.Max(_realtimeShakeAmplitude, strength);
+        _realtimeShakeDuration = MathF.Max(_realtimeShakeRemaining, seconds);
+        _realtimeShakeRemaining = _realtimeShakeDuration;
     }
 
     /// <summary>Current real-time camera shake/kick remaining seconds (for tests, #11882).</summary>
@@ -505,6 +518,19 @@ internal sealed class SceneView : IDisposable
                 bool dark = runner.Grid.IsDarkAtParty();
                 AreaLighting lighting = runner.Lighting.EvaluateLighting(state.Area);
                 AreaSky sky = runner.Lighting.EvaluateSky(state.Area);
+                // A script's set_atmosphere eases in over its transition when it changes the area the party is in;
+                // entering an area or loading a save shows its atmosphere at once.
+                double atmosphereTransition = 0;
+                ulong cueRevision = state.Features.PresentationRevision;
+                if (cueRevision != _cueRevision
+                    && _cueArea == state.Area.QualifiedId
+                    && state.Features.AtmosphereOverrides.TryGetValue(state.Area.QualifiedId, out AtmosphereOverride? atmosphereOverride))
+                {
+                    atmosphereTransition = atmosphereOverride.Transition;
+                }
+
+                _cueRevision = cueRevision;
+                _cueArea = state.Area.QualifiedId;
                 WorldCameraSpec cameraSpec = WorldCameraDomain.ResolveFor(runner);
                 bool isOverhead = cameraSpec.IsOrthographic;
                 bool isClassicOverhead = cameraSpec.IsClassicOverhead;
@@ -523,7 +549,7 @@ internal sealed class SceneView : IDisposable
                 _activeNearClip = cameraSpec.NearClip;
                 _activeFarClip = cameraSpec.FarClip;
                 IReadOnlyList<AreaPointLight> stationaryLights = CollectStationaryLights(session.Set, runner, state.Area);
-                _lights.ShowArea(rules, session.Set, state.Area, dark, isClassicOverhead, lighting, sky, stationaryLights);
+                _lights.ShowArea(rules, session.Set, state.Area, dark, isClassicOverhead, lighting, sky, stationaryLights, atmosphereTransition);
                 // Seed the shared eye position before opening a new area so retained terrain streamers focus on the party cell on frame 0.
                 if (_cameraAreaId != state.Area.QualifiedId)
                 {
@@ -561,6 +587,11 @@ internal sealed class SceneView : IDisposable
                 if (_tactical.ConsumeCameraImpulse(out float rtShake, out float rtKick))
                 {
                     TriggerRealtimeCameraImpulse(rtShake, rtKick);
+                }
+
+                foreach (ScriptCameraCueFact cue in news.OfType<ScriptCameraCueFact>())
+                {
+                    ShakeCamera((float)cue.Strength, (float)cue.DurationSec);
                 }
                 TacticalFigures.PartyMove? party = _tactical.Party;
                 bool remoteInArea = state.Features.RemoteView is RemoteViewState remoteEye
@@ -638,7 +669,7 @@ internal sealed class SceneView : IDisposable
 
                 if (!paperdoll)
                 {
-                    _fx.Show(rules, session.Set, runner, state.Area, _areaKey ?? state.Area.QualifiedId, _art.TextureFor, dark, lighting, facts, _showingOverhead ? null : Floor, suppressFog: _showingOverhead, sky: sky);
+                    _fx.Show(rules, session.Set, runner, state.Area, _areaKey ?? state.Area.QualifiedId, _art.TextureFor, dark, lighting, facts, _showingOverhead ? null : Floor, suppressFog: _showingOverhead, sky: sky, transition: atmosphereTransition);
                 }
                 else
                 {
@@ -899,6 +930,7 @@ internal sealed class SceneView : IDisposable
             if (!_showingPaperdoll)
             {
                 changed |= _fx.Tick(_frames, _admittedSeconds);
+                changed |= _lights.TickSky(_admittedSeconds);
                 changed |= _prefabs.Tick(_frames, _admittedSeconds);
                 if (_showingOverhead)
                 {
@@ -1178,7 +1210,7 @@ internal sealed class SceneView : IDisposable
                 if (_realtimeShakeAmplitude > 0f)
                 {
                     float phase = (float)(_worldSeconds * 48.0);
-                    float mag = _realtimeShakeAmplitude * 0.055f * decay;
+                    float mag = _realtimeShakeAmplitude * decay;
                     finalEye += new Vector3(MathF.Sin(phase) * mag, MathF.Cos(phase * 1.37f) * mag * 0.7f, MathF.Cos(phase * 0.83f) * mag);
                 }
 

@@ -283,6 +283,13 @@ public sealed class Lighting(CampaignRunner runner)
             }
         }
 
+        // A script's set_atmosphere sky colours win over the authored ones.
+        if (State.Features.AtmosphereOverrides.TryGetValue(targetArea.QualifiedId, out AtmosphereOverride? runtime))
+        {
+            color = runtime.SkyColor ?? color;
+            horizon = runtime.SkyHorizon ?? horizon;
+        }
+
         bool panorama = sky.TryGetProperty("panorama", out _);
         float light = sky.TryGetProperty("light", out JsonElement lightEl) ? (float)lightEl.GetDouble() : 0f;
         string? nightColor = null;

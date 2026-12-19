@@ -71,6 +71,14 @@ public sealed record ScriptSoundCueFact(
         : $"[sound {SoundId}]";
 }
 
+/// <summary>A one-shot camera cue from a module script (<c>op({ op: "camera_cue", ... })</c>): presentation plays it and nothing else reads it.</summary>
+public sealed record ScriptCameraCueFact(string Cue, double Strength, double DurationSec) : PlayFact
+{
+    public override string Kind => "camera_cue";
+
+    public override string Describe() => $"[camera {Cue} {Strength:0.##} for {DurationSec:0.##}s]";
+}
+
 /// <summary>One-shot FX definition spawned directly in the active area by a module script (<c>op({ op: "spawn_fx", ... })</c>).</summary>
 public sealed record ScriptFxCueFact(
     string AreaId,

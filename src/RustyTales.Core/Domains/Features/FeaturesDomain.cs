@@ -501,6 +501,31 @@ public sealed class DynamicLightOverride
     public float? MinIntensity { get; set; }
 }
 
+/// <summary>
+/// An area's runtime atmosphere override from <c>set_atmosphere</c>: each sub-block present replaces the
+/// authored one (same fields as <c>area.atmosphere</c>), and the sky colours replace <c>area.sky</c>'s.
+/// </summary>
+public sealed class AtmosphereOverride
+{
+    public JsonElement? Fog { get; set; }
+
+    public JsonElement? Bloom { get; set; }
+
+    public JsonElement? Wind { get; set; }
+
+    public JsonElement? Precipitation { get; set; }
+
+    public string? SkyColor { get; set; }
+
+    public string? SkyHorizon { get; set; }
+
+    /// <summary>Seconds presentation takes to ease from the previous atmosphere to this one (0: at once).</summary>
+    public double Transition { get; set; }
+}
+
+/// <summary>A saved stamp of an fx definition's decals (and its lights and emitters) at a cell, from <c>set_decal</c>.</summary>
+public sealed record ScriptDecal(string Fx, int X, int Y, double Rotation);
+
 /// <summary>A board object currently attached/carried by the party at a fixed grid offset from the party's cell.</summary>
 public sealed class AttachedBoardObject
 {
@@ -622,6 +647,15 @@ public sealed class FeatureState
 
     /// <summary>Runtime-spawned grid board objects, keyed by "module:area@objectId".</summary>
     public Dictionary<string, DynamicWorldObject> DynamicObjects { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Runtime atmosphere overrides set by <c>set_atmosphere</c>, keyed by the area's qualified ID.</summary>
+    public Dictionary<string, AtmosphereOverride> AtmosphereOverrides { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Saved fx decal stamps placed by <c>set_decal</c>, keyed by "module:area@decalId".</summary>
+    public Dictionary<string, ScriptDecal> ScriptDecals { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Counts <c>set_atmosphere</c> and <c>set_decal</c> changes, so presentation knows to look again.</summary>
+    public ulong PresentationRevision { get; set; }
 
     /// <summary>Board objects currently carried/attached to the party at fixed offsets [Dx, Dy].</summary>
     public List<AttachedBoardObject> AttachedObjects { get; } = [];
@@ -752,6 +786,13 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         WriteObjectStates(writer, state.ObjectStates);
         WriteObjectTransforms(writer, state.ObjectTransforms);
         WriteLightOverrides(writer, state.LightOverrides);
+        WriteAtmosphereOverrides(writer, state.AtmosphereOverrides);
+        WriteScriptDecals(writer, state.ScriptDecals);
+        if (state.PresentationRevision > 0)
+        {
+            writer.WriteNumber("presentation_revision", state.PresentationRevision);
+        }
+
         WriteDynamicObjects(writer, state.DynamicObjects);
         WriteAttachedObjects(writer, state.AttachedObjects);
         if (state.NextDynamicObjectSeq > 0)
@@ -869,6 +910,13 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         ReadObjectStates(json, state.ObjectStates, rules, context);
         ReadObjectTransforms(json, state.ObjectTransforms, context);
         ReadLightOverrides(json, state.LightOverrides);
+        ReadAtmosphereOverrides(json, state.AtmosphereOverrides);
+        ReadScriptDecals(json, state.ScriptDecals);
+        if (json.TryGetProperty("presentation_revision", out JsonElement revEl) && revEl.ValueKind == JsonValueKind.Number && revEl.TryGetUInt64(out ulong rev))
+        {
+            state.PresentationRevision = rev;
+        }
+
         ReadDynamicObjects(json, state.DynamicObjects, context);
         ReadAttachedObjects(json, state.AttachedObjects, context);
         if (json.TryGetProperty("next_object_seq", out JsonElement seqEl) && seqEl.ValueKind == JsonValueKind.Number && seqEl.TryGetInt32(out int seq) && seq >= 0)
@@ -2108,6 +2156,171 @@ public sealed class FeaturesSection : StateSection<FeatureState>
             if (entry.Surface is not null || entry.JambSurface is not null)
             {
                 overrides[prop.Name] = entry;
+            }
+        }
+    }
+
+    private static readonly string[] AtmosphereBlocks = ["fog", "bloom", "wind", "precipitation"];
+
+    private static void WriteAtmosphereOverrides(Utf8JsonWriter writer, Dictionary<string, AtmosphereOverride> overrides)
+    {
+        if (overrides.Count == 0)
+        {
+            return;
+        }
+
+        writer.WriteStartObject("atmosphere_overrides");
+        foreach ((string area, AtmosphereOverride entry) in overrides.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            writer.WriteStartObject(area);
+            foreach (string block in AtmosphereBlocks)
+            {
+                if (AtmosphereBlock(entry, block) is JsonElement value)
+                {
+                    writer.WritePropertyName(block);
+                    value.WriteTo(writer);
+                }
+            }
+
+            if (entry.SkyColor is not null || entry.SkyHorizon is not null)
+            {
+                writer.WriteStartObject("sky");
+                if (entry.SkyColor is not null)
+                {
+                    writer.WriteString("color", entry.SkyColor);
+                }
+
+                if (entry.SkyHorizon is not null)
+                {
+                    writer.WriteString("horizon", entry.SkyHorizon);
+                }
+
+                writer.WriteEndObject();
+            }
+
+            if (entry.Transition > 0)
+            {
+                writer.WriteNumber("transition", entry.Transition);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndObject();
+    }
+
+    /// <summary>The override's sub-block named <paramref name="block"/> (fog, bloom, wind or precipitation).</summary>
+    public static JsonElement? AtmosphereBlock(AtmosphereOverride entry, string block) => block switch
+    {
+        "fog" => entry.Fog,
+        "bloom" => entry.Bloom,
+        "wind" => entry.Wind,
+        "precipitation" => entry.Precipitation,
+        _ => null,
+    };
+
+    /// <summary>Sets the override's sub-block named <paramref name="block"/>.</summary>
+    public static void SetAtmosphereBlock(AtmosphereOverride entry, string block, JsonElement? value)
+    {
+        switch (block)
+        {
+            case "fog":
+                entry.Fog = value;
+                break;
+            case "bloom":
+                entry.Bloom = value;
+                break;
+            case "wind":
+                entry.Wind = value;
+                break;
+            case "precipitation":
+                entry.Precipitation = value;
+                break;
+        }
+    }
+
+    private static void ReadAtmosphereOverrides(JsonElement json, Dictionary<string, AtmosphereOverride> overrides)
+    {
+        if (!json.TryGetProperty("atmosphere_overrides", out JsonElement element) || element.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        foreach (JsonProperty area in element.EnumerateObject())
+        {
+            if (area.Value.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            AtmosphereOverride entry = new();
+            foreach (string block in AtmosphereBlocks)
+            {
+                if (area.Value.TryGetProperty(block, out JsonElement value) && value.ValueKind == JsonValueKind.Object)
+                {
+                    SetAtmosphereBlock(entry, block, value.Clone());
+                }
+            }
+
+            if (area.Value.TryGetProperty("sky", out JsonElement sky) && sky.ValueKind == JsonValueKind.Object)
+            {
+                entry.SkyColor = sky.TryGetProperty("color", out JsonElement c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
+                entry.SkyHorizon = sky.TryGetProperty("horizon", out JsonElement h) && h.ValueKind == JsonValueKind.String ? h.GetString() : null;
+            }
+
+            if (area.Value.TryGetProperty("transition", out JsonElement t) && t.ValueKind == JsonValueKind.Number)
+            {
+                entry.Transition = Math.Max(0, t.GetDouble());
+            }
+
+            overrides[area.Name] = entry;
+        }
+    }
+
+    private static void WriteScriptDecals(Utf8JsonWriter writer, Dictionary<string, ScriptDecal> decals)
+    {
+        if (decals.Count == 0)
+        {
+            return;
+        }
+
+        writer.WriteStartObject("script_decals");
+        foreach ((string key, ScriptDecal decal) in decals.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            writer.WriteStartObject(key);
+            writer.WriteString("fx", decal.Fx);
+            writer.WriteStartArray("at");
+            writer.WriteNumberValue(decal.X);
+            writer.WriteNumberValue(decal.Y);
+            writer.WriteEndArray();
+            if (decal.Rotation != 0)
+            {
+                writer.WriteNumber("rotation", decal.Rotation);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void ReadScriptDecals(JsonElement json, Dictionary<string, ScriptDecal> decals)
+    {
+        if (!json.TryGetProperty("script_decals", out JsonElement element) || element.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        foreach (JsonProperty entry in element.EnumerateObject())
+        {
+            JsonElement value = entry.Value;
+            if (value.ValueKind == JsonValueKind.Object
+                && value.TryGetProperty("fx", out JsonElement fx) && fx.ValueKind == JsonValueKind.String
+                && value.TryGetProperty("at", out JsonElement at) && at.ValueKind == JsonValueKind.Array && at.GetArrayLength() == 2
+                && at[0].TryGetInt32(out int x) && at[1].TryGetInt32(out int y))
+            {
+                double rotation = value.TryGetProperty("rotation", out JsonElement r) && r.ValueKind == JsonValueKind.Number ? r.GetDouble() : 0;
+                decals[entry.Name] = new ScriptDecal(fx.GetString()!, x, y, rotation);
             }
         }
     }

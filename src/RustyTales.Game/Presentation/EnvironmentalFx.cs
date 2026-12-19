@@ -40,6 +40,16 @@ public sealed class EnvironmentalFx : IDisposable
     private bool _decalAtlasSet;
     private double _elapsedSeconds;
 
+    // Fog and bloom as last sent, and the ease a script's set_atmosphere transition runs toward new values.
+    private FogRequest? _fogShown;
+    private BloomRequest? _bloomShown;
+    private FogRequest? _fogFrom;
+    private FogRequest? _fogTo;
+    private BloomRequest? _bloomFrom;
+    private BloomRequest? _bloomTo;
+    private double _easeSeconds;
+    private double _easeElapsed;
+
     public EnvironmentalFx(IEngineContext engine, SceneIds ids)
     {
         _engine = engine;
@@ -66,17 +76,24 @@ public sealed class EnvironmentalFx : IDisposable
         List<AppearanceFact> facts,
         Func<int, int, float>? floor = null,
         bool suppressFog = false,
-        AreaSky? sky = null)
+        AreaSky? sky = null,
+        double transition = 0)
     {
         _floor = floor;
-        ResolvedAreaAtmosphere resolved = AreaAtmosphereResolver.Resolve(area, runner.State.Campaign, sky);
-        ApplyAtmosphere(resolved, areaKey, suppressFog);
+        AtmosphereOverride? runtime = runner.State.Features.AtmosphereOverrides.GetValueOrDefault(area.QualifiedId);
+        ResolvedAreaAtmosphere resolved = AreaAtmosphereResolver.Resolve(area, runner.State.Campaign, sky, runtime);
+        ApplyAtmosphere(resolved, areaKey, suppressFog, transition);
 
-        if (_areaKey != areaKey)
+        // A script's set_decal stamps are built with the area's own fx, so they share its decal atlas.
+        List<(string Key, ScriptDecal Decal)> stamps = ScriptDecalsIn(runner, area);
+        string buildKey = stamps.Count == 0
+            ? areaKey
+            : $"{areaKey}|{string.Join(";", stamps.Select(stamp => $"{stamp.Key}={stamp.Decal}"))}";
+        if (_areaKey != buildKey)
         {
             ClearInstances();
-            _areaKey = areaKey;
-            BuildInstances(rules, set, area, resolved, textureFor);
+            _areaKey = buildKey;
+            BuildInstances(rules, set, area, resolved, textureFor, stamps);
         }
 
         Vector3 partyAnchor = new(runner.State.X + 0.5f, _floor?.Invoke(runner.State.X, runner.State.Y) ?? 0f, runner.State.Y + 0.5f);
@@ -89,6 +106,7 @@ public sealed class EnvironmentalFx : IDisposable
                 InstanceKind.AreaAmbient => true,
                 InstanceKind.CellFx => !dark && runner.Grid.IsCellFxVisible(area, instance.CellIndex, instance.FxIndex) && runner.Lighting.IsCellVisible(instance.CellX, instance.CellY, lighting),
                 InstanceKind.PropFx => !dark && runner.Grid.IsCellPropVisible(area, instance.CellIndex) && runner.Lighting.IsCellVisible(instance.CellX, instance.CellY, lighting),
+                InstanceKind.ScriptDecal => !dark && runner.Lighting.IsCellVisible(instance.CellX, instance.CellY, lighting),
                 _ => false,
             };
 
@@ -106,7 +124,7 @@ public sealed class EnvironmentalFx : IDisposable
     public bool Tick(PlaybackFrames frames, double deltaSeconds)
     {
         _elapsedSeconds += deltaSeconds;
-        bool changed = false;
+        bool changed = StepEase(deltaSeconds);
         foreach (FxInstance instance in _instances)
         {
             changed |= instance.Tick(_engine, frames, _elapsedSeconds);
@@ -158,9 +176,11 @@ public sealed class EnvironmentalFx : IDisposable
         _pixelSquareTexture = null;
     }
 
-    private void ApplyAtmosphere(ResolvedAreaAtmosphere resolved, string areaKey, bool suppressFog)
+    private void ApplyAtmosphere(ResolvedAreaAtmosphere resolved, string areaKey, bool suppressFog, double transition)
     {
-        string key = resolved.HasAny ? $"{areaKey}|{suppressFog}|{resolved.ResolvedFogColor ?? ""}" : string.Empty;
+        string key = resolved.HasAny
+            ? $"{areaKey}|{suppressFog}|{resolved.ResolvedFogColor ?? ""}|{resolved.Fog?.GetRawText()}|{resolved.Bloom?.GetRawText()}|{resolved.Wind?.GetRawText()}|{resolved.Precipitation?.GetRawText()}"
+            : string.Empty;
         if (key == _atmosphereKey)
         {
             return;
@@ -172,6 +192,7 @@ public sealed class EnvironmentalFx : IDisposable
             if (_atmosphereApplied)
             {
                 ResetAtmosphere();
+                _atmosphereKey = key;
             }
 
             return;
@@ -179,6 +200,7 @@ public sealed class EnvironmentalFx : IDisposable
 
         _atmosphereApplied = true;
 
+        FogRequest fogTarget;
         if (!suppressFog && resolved.Fog is JsonElement fog)
         {
             FogMode mode = fog.GetProperty("mode").GetString() switch
@@ -194,23 +216,17 @@ public sealed class EnvironmentalFx : IDisposable
             float start = OptionalFloat(fog, "start", 2f);
             float end = OptionalFloat(fog, "end", 10f);
             float density = OptionalFloat(fog, "density", 0.12f);
-            _engine.CameraView.SetFog(new FogRequest(mode, color, start, end, density));
+            fogTarget = new FogRequest(mode, color, start, end, density);
         }
         else
         {
-            _engine.CameraView.SetFog(new FogRequest(FogMode.Off, new Color(0, 0, 0, 1), 0, 0, 0));
+            fogTarget = NoFog;
         }
 
-        if (resolved.Bloom is JsonElement bloom)
-        {
-            float threshold = OptionalFloat(bloom, "threshold", 1.05f);
-            float intensity = OptionalFloat(bloom, "intensity", 0.35f);
-            _engine.CameraView.SetBloom(new BloomRequest(threshold, intensity));
-        }
-        else
-        {
-            _engine.CameraView.SetBloom(new BloomRequest(1f, 0f));
-        }
+        BloomRequest bloomTarget = resolved.Bloom is JsonElement bloom
+            ? new BloomRequest(OptionalFloat(bloom, "threshold", 1.05f), OptionalFloat(bloom, "intensity", 0.35f))
+            : NoBloom;
+        StartEase(fogTarget, bloomTarget, transition);
 
         if (resolved.Wind is JsonElement wind)
         {
@@ -257,13 +273,114 @@ public sealed class EnvironmentalFx : IDisposable
     {
         _atmosphereApplied = false;
         _atmosphereKey = null;
-        _engine.CameraView.SetFog(new FogRequest(FogMode.Off, new Color(0, 0, 0, 1), 0, 0, 0));
-        _engine.CameraView.SetBloom(new BloomRequest(1f, 0f));
+        _easeSeconds = 0;
+        SendFog(NoFog);
+        SendBloom(NoBloom);
         _engine.CameraView.SetWind(new WindRequest(Vector2.UnitX, 0f, 0f));
         _engine.CameraView.SetPrecipitation(new PrecipitationRequest(0, PrecipitationShape.Flake, Vector3.Zero, 0.01f, 0f, new Color(1, 1, 1, 0), false, 1f, 1f, 0f));
     }
 
-    private void BuildInstances(RuleSet rules, ModuleSet set, Definition area, ResolvedAreaAtmosphere resolved, Func<ModuleSet, Definition, RenderResource?> textureFor)
+    private static readonly FogRequest NoFog = new(FogMode.Off, new Color(0, 0, 0, 1), 0, 0, 0);
+
+    private static readonly BloomRequest NoBloom = new(1f, 0f);
+
+    /// <summary>Sends <paramref name="fog"/> and <paramref name="bloom"/> at once, or eases toward them over <paramref name="seconds"/>.</summary>
+    private void StartEase(FogRequest fog, BloomRequest bloom, double seconds)
+    {
+        if (seconds <= 0 || _fogShown is null || _bloomShown is null)
+        {
+            _easeSeconds = 0;
+            SendFog(fog);
+            SendBloom(bloom);
+            return;
+        }
+
+        _fogFrom = _fogShown;
+        _bloomFrom = _bloomShown;
+        _fogTo = fog;
+        _bloomTo = bloom;
+        _easeSeconds = seconds;
+        _easeElapsed = 0;
+    }
+
+    /// <summary>Moves a running ease on by <paramref name="deltaSeconds"/>; true when it sent new values.</summary>
+    private bool StepEase(double deltaSeconds)
+    {
+        if (_easeSeconds <= 0 || _fogFrom is not FogRequest fogFrom || _fogTo is not FogRequest fogTo
+            || _bloomFrom is not BloomRequest bloomFrom || _bloomTo is not BloomRequest bloomTo)
+        {
+            return false;
+        }
+
+        _easeElapsed = Math.Min(_easeSeconds, _easeElapsed + deltaSeconds);
+        float t = (float)(_easeElapsed / _easeSeconds);
+        t = t * t * (3f - (2f * t));
+        SendFog(LerpFog(fogFrom, fogTo, t));
+        SendBloom(new BloomRequest(
+            float.Lerp(bloomFrom.Threshold, bloomTo.Threshold, t),
+            float.Lerp(bloomFrom.Intensity, bloomTo.Intensity, t)));
+        if (_easeElapsed >= _easeSeconds)
+        {
+            _easeSeconds = 0;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Fog part way from <paramref name="from"/> to <paramref name="to"/>. Falloff modes don't blend, so fog
+    /// changing mode (or coming in from none) thickens from clear air in the new mode, and fog going away
+    /// thins out in the old one.
+    /// </summary>
+    internal static FogRequest LerpFog(FogRequest from, FogRequest to, float t)
+    {
+        if (from.Mode != to.Mode)
+        {
+            from = to.Mode == FogMode.Off ? from : Clear(to);
+            to = to.Mode == FogMode.Off ? Clear(from) : to;
+        }
+
+        Color color = new(
+            float.Lerp(from.Color.R, to.Color.R, t),
+            float.Lerp(from.Color.G, to.Color.G, t),
+            float.Lerp(from.Color.B, to.Color.B, t),
+            1f);
+        FogMode mode = t >= 1f ? to.Mode : (from.Mode == FogMode.Off ? to.Mode : from.Mode);
+        return new FogRequest(mode, color, float.Lerp(from.Start, to.Start, t), float.Lerp(from.End, to.End, t), float.Lerp(from.Density, to.Density, t));
+
+        // The same fog with nothing in the air: no density, and a linear wall pushed out of sight.
+        static FogRequest Clear(FogRequest fog) => fog with { Start = 400f, End = 500f, Density = 0f };
+    }
+
+    private void SendFog(FogRequest fog)
+    {
+        _fogShown = fog;
+        _engine.CameraView.SetFog(fog);
+    }
+
+    private void SendBloom(BloomRequest bloom)
+    {
+        _bloomShown = bloom;
+        _engine.CameraView.SetBloom(bloom);
+    }
+
+    private static List<(string Key, ScriptDecal Decal)> ScriptDecalsIn(CampaignRunner runner, Definition area)
+    {
+        string prefix = area.QualifiedId + "@";
+        return runner.State.Features.ScriptDecals
+            .Where(entry => entry.Key.StartsWith(prefix, StringComparison.Ordinal))
+            .OrderBy(entry => entry.Key, StringComparer.Ordinal)
+            .Select(entry => (entry.Key, entry.Value))
+            .ToList();
+    }
+
+    private void BuildInstances(
+        RuleSet rules,
+        ModuleSet set,
+        Definition area,
+        ResolvedAreaAtmosphere resolved,
+        Func<ModuleSet, Definition, RenderResource?> textureFor,
+        List<(string Key, ScriptDecal Decal)> stamps)
     {
         ulong nextEmitterId = _emitterIds.First;
         ulong nextLightId = _lightIds.First;
@@ -357,6 +474,33 @@ public sealed class EnvironmentalFx : IDisposable
             }
         }
 
+        foreach ((string _, ScriptDecal stamp) in stamps)
+        {
+            if (rules.Find(DefinitionTypes.Fx, stamp.Fx, out _) is not Definition fxDef)
+            {
+                continue;
+            }
+
+            Vector3 cellPos = new(stamp.X + 0.5f, _floor?.Invoke(stamp.X, stamp.Y) ?? 0f, stamp.Y + 0.5f);
+            _instances.Add(BuildInstance(
+                rules,
+                set,
+                fxDef,
+                InstanceKind.ScriptDecal,
+                cellIndex: -1,
+                fxIndex: 0,
+                stamp.X,
+                stamp.Y,
+                cellPos,
+                Vector3.Zero,
+                textureFor,
+                ref nextEmitterId,
+                ref nextLightId,
+                ref nextDecalId,
+                ref decalAtlasTexture,
+                decalYaw: (float)stamp.Rotation));
+        }
+
         if (decalAtlasTexture is not null)
         {
             _engine.CameraView.SetDecalAtlas(new DecalAtlasRequest(decalAtlasTexture, default, default));
@@ -383,8 +527,11 @@ public sealed class EnvironmentalFx : IDisposable
         ref ulong nextEmitterId,
         ref ulong nextLightId,
         ref ulong nextDecalId,
-        ref RenderResource? decalAtlasTexture)
+        ref RenderResource? decalAtlasTexture,
+        float? decalYaw = null)
     {
+        // A set_decal stamp (decalYaw given) draws only the fx's decals, turned by decalYaw degrees.
+        bool decalsOnly = decalYaw is not null;
         List<EmitterSlot> emitters = [];
         List<SpriteSlot> sprites = [];
         List<LightSlot> lights = [];
@@ -392,7 +539,7 @@ public sealed class EnvironmentalFx : IDisposable
 
         JsonElement json = fxDef.Json;
 
-        if (json.TryGetProperty("particles", out JsonElement particleList))
+        if (!decalsOnly && json.TryGetProperty("particles", out JsonElement particleList))
         {
             int pIdx = 0;
             foreach (JsonElement p in particleList.EnumerateArray())
@@ -482,7 +629,7 @@ public sealed class EnvironmentalFx : IDisposable
             }
         }
 
-        if (json.TryGetProperty("sprites", out JsonElement spriteList))
+        if (!decalsOnly && json.TryGetProperty("sprites", out JsonElement spriteList))
         {
             int sIdx = 0;
             foreach (JsonElement s in spriteList.EnumerateArray())
@@ -503,7 +650,7 @@ public sealed class EnvironmentalFx : IDisposable
             }
         }
 
-        if (json.TryGetProperty("lights", out JsonElement lightList))
+        if (!decalsOnly && json.TryGetProperty("lights", out JsonElement lightList))
         {
             int lIdx = 0;
             foreach (JsonElement l in lightList.EnumerateArray())
@@ -538,7 +685,7 @@ public sealed class EnvironmentalFx : IDisposable
                     Vector3 emission = d.TryGetProperty("emission", out JsonElement emEl)
                         ? ParseRgb(emEl.GetString()!) * OptionalFloat(d, "emission_intensity", 1f)
                         : Vector3.Zero;
-                    float yawRad = OptionalFloat(d, "rotation", 0f) * MathF.PI / 180f;
+                    float yawRad = (OptionalFloat(d, "rotation", 0f) + (decalYaw ?? 0f)) * MathF.PI / 180f;
                     decals.Add(new DecalSlot(nextDecalId++, size, localOffset, color, emission, Quaternion.CreateFromAxisAngle(Vector3.UnitY, yawRad)));
                 }
 
@@ -893,6 +1040,7 @@ public sealed class EnvironmentalFx : IDisposable
         AreaAmbient,
         CellFx,
         PropFx,
+        ScriptDecal,
     }
 
     private sealed class EmitterSlot(

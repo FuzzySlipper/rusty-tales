@@ -143,7 +143,7 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
         }
 
         Definition area = runner.State.Area;
-        ResolvedAreaAtmosphere resolved = AreaAtmosphereResolver.Resolve(area, runner.State.Campaign);
+        ResolvedAreaAtmosphere resolved = AreaAtmosphereResolver.Resolve(area, runner.State.Campaign, runtime: runner.State.Features.AtmosphereOverrides.GetValueOrDefault(area.QualifiedId));
         if (resolved.AmbientOwner is not Definition ambOwner
             || resolved.Ambient is not JsonElement ambEl
             || rules.TryReference(ambOwner, "$.atmosphere.ambient.sound") is not Definition soundRef)

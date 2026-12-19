@@ -77,7 +77,11 @@ public sealed class ScriptSet
     /// <summary>Total fresh Jint evaluations performed by <c>project()</c> views on this <see cref="ScriptSet"/>.</summary>
     public int ViewEvaluationCount { get; private set; }
 
-    private sealed record CachedView(string InputKey, JsonElement? Value, bool BypassCache);
+    /// <summary>
+    /// A view's last result, the inputs it was computed from, and the modules whose exported queries it called
+    /// with the state those modules had then (<see cref="QueryKey"/>).
+    /// </summary>
+    private sealed record CachedView(string InputKey, JsonElement? Value, bool BypassCache, IReadOnlyList<ModuleScriptsLoaded> Queried, string QueryKey);
 
     /// <summary>Whether <paramref name="moduleId"/> registered a pure <c>project()</c> view named <paramref name="viewName"/>.</summary>
     public bool HasView(string moduleId, string viewName) =>
@@ -1027,7 +1031,13 @@ public sealed class ScriptSet
     }
 
     /// <summary>Executes a pure, synchronous, read-only exported query in a fresh engine for <paramref name="targetModule"/>.</summary>
-    private JsonElement RunExportedQuery(DomainContext context, ModuleScriptsLoaded targetModule, ScriptExportQuery decl, string qualifiedName, JsonElement args)
+    private JsonElement RunExportedQuery(
+        DomainContext context,
+        ModuleScriptsLoaded targetModule,
+        ScriptExportQuery decl,
+        string qualifiedName,
+        JsonElement args,
+        Action? onExternalRead = null)
     {
         if (_queryDepth >= MaxCrossModuleDepth)
         {
@@ -1042,7 +1052,7 @@ public sealed class ScriptSet
             List<(string EventKey, JsonElement Payload)> noEvents = [];
             Engine engine = ScriptProgram.Open();
             Handlers handlers = Handlers.Install(engine);
-            InstallCall(engine, queryContext, targetModule, noEffects, noEvents);
+            InstallCall(engine, queryContext, targetModule, noEffects, noEvents, onExternalRead);
             InstallReadOnlyRefusals(engine, $"exported query {qualifiedName} is read-only");
             targetModule.Program.Run(engine);
             JsValue result = engine.Call(handlers.ExportedQueries[decl.Name], JsValue.Undefined, [ScriptSchema.ToScript(engine, args), State(engine, queryContext, targetModule)]);
@@ -1086,9 +1096,16 @@ public sealed class ScriptSet
     /// 0.15 ms p50 for 1,080-line <c>delver-campaign</c>, 0.23 ms p50 for 840-line <c>delver-rules</c>):
     /// a view that reads only its own <c>state</c>, declared domain <c>reads</c> slices, and
     /// immutable <c>def()</c>/<c>defs()</c> is cached by <c>(ownState, declaredReads)</c>.
-    /// Whenever a view invokes a cross-module exported <c>query()</c>, <c>read()</c>, or domain
-    /// query, caching is skipped so a ruleset-only state mutation (e.g. reputation discount change
-    /// while campaign state, <c>balances</c>, and <c>party</c> are unchanged) is never served stale.
+    /// An exported <c>query()</c> it calls adds the queried module's own state to that key, so a
+    /// ruleset-only change (e.g. a reputation discount while campaign state, <c>balances</c> and
+    /// <c>party</c> stay the same) evaluates the view again. Whenever the view, or a query it calls,
+    /// reads anything else (<c>read()</c>, a domain or world query, a query from inside a query),
+    /// caching is skipped.
+    /// </para>
+    /// <para>
+    /// #11938 measured why the query case is cached: the Game projects every view on each publish,
+    /// which in a continuous area is every step the party moves, and Delver's camp shop view (which
+    /// calls <c>delver-rules:shop_discount</c>) cost about 2 ms each time with nothing it reads changed.
     /// </para>
     /// </summary>
     public JsonElement? ProjectView(DomainContext context, string moduleId, string viewName)
@@ -1127,13 +1144,15 @@ public sealed class ScriptSet
         (string, string) cacheKey = (module.Id, viewName);
         if (_viewCache.TryGetValue(cacheKey, out CachedView? cached)
             && !cached.BypassCache
-            && string.Equals(cached.InputKey, inputKey, StringComparison.Ordinal))
+            && string.Equals(cached.InputKey, inputKey, StringComparison.Ordinal)
+            && string.Equals(cached.QueryKey, QueryKey(viewContext, cached.Queried), StringComparison.Ordinal))
         {
             return cached.Value;
         }
 
         ViewEvaluationCount++;
         bool bypassCache = false;
+        List<ModuleScriptsLoaded> queried = [];
         _viewDepth++;
         try
         {
@@ -1141,7 +1160,20 @@ public sealed class ScriptSet
             List<(string EventKey, JsonElement Payload)> noEvents = [];
             Engine engine = ScriptProgram.Open();
             Handlers handlers = Handlers.Install(engine);
-            InstallCall(engine, viewContext, module, noEffects, noEvents, onExternalRead: () => bypassCache = true);
+            InstallCall(
+                engine,
+                viewContext,
+                module,
+                noEffects,
+                noEvents,
+                onExternalRead: () => bypassCache = true,
+                onQuery: target =>
+                {
+                    if (!queried.Contains(target))
+                    {
+                        queried.Add(target);
+                    }
+                });
             InstallReadOnlyRefusals(engine, $"project(\"{viewName}\") view is read-only");
             InstallRefusing(engine, ["slice"], _ => $"slice() can't run inside project(\"{viewName}\"): declare needed domain slices in project(\"{viewName}\", {{ reads: [...] }}, (state, reads) => ...) instead");
             module.Program.Run(engine);
@@ -1159,7 +1191,7 @@ public sealed class ScriptSet
             JsonElement? result = rawResult.IsUndefined() || rawResult.IsNull()
                 ? null
                 : ScriptSchema.FromScriptUntyped(rawResult, $"project(\"{viewName}\") result");
-            _viewCache[cacheKey] = new CachedView(inputKey, result, bypassCache);
+            _viewCache[cacheKey] = new CachedView(inputKey, result, bypassCache, queried, QueryKey(viewContext, queried));
             return result;
         }
         catch (Exception error) when (ScriptProgram.Describe(error) is string reason)
@@ -1171,6 +1203,27 @@ public sealed class ScriptSet
         {
             _viewDepth--;
         }
+    }
+
+    /// <summary>The declared state of each module in <paramref name="queried"/>, as one string to compare.</summary>
+    private static string QueryKey(DomainContext context, IReadOnlyList<ModuleScriptsLoaded> queried)
+    {
+        if (queried.Count == 0)
+        {
+            return "";
+        }
+
+        StringBuilder key = new();
+        foreach (ModuleScriptsLoaded target in queried)
+        {
+            key.Append(target.Id).Append('\0');
+            foreach (ScriptStateField field in target.Declared.State)
+            {
+                key.Append(field.Name).Append('=').Append(Field(context, target, field.Name).GetRawText()).Append('\0');
+            }
+        }
+
+        return key.ToString();
     }
 
     /// <summary>
@@ -1422,7 +1475,8 @@ public sealed class ScriptSet
         List<(string EventKey, JsonElement Payload)> postCommitEvents,
         Action? onExternalRead = null,
         DomainContext? readContext = null,
-        DomainContext? commitContext = null)
+        DomainContext? commitContext = null,
+        Action<ModuleScriptsLoaded>? onQuery = null)
     {
         DomainContext projectionContext = readContext ?? context;
         DomainContext effectContext = commitContext ?? context;
@@ -1618,9 +1672,20 @@ public sealed class ScriptSet
         });
         Function(engine, "query", 1, args =>
         {
-            onExternalRead?.Invoke();
             string qualified = Text(args, 0, "query's name");
             (ModuleScriptsLoaded targetModule, string queryName) = ResolveExportTarget(module, qualified, "query");
+
+            // A view (onQuery) keys its cache on the queried module's state; anywhere else that reads
+            // for a view, such as a query inside a query, makes the view uncacheable.
+            if (onQuery is not null)
+            {
+                onQuery(targetModule);
+            }
+            else
+            {
+                onExternalRead?.Invoke();
+            }
+
             ScriptExportQuery? decl = targetModule.Declared.ExportsOrEmpty.Queries.FirstOrDefault(q => q.Name == queryName);
             if (decl is null || !targetModule.ExportedQueries.Contains(queryName))
             {
@@ -1628,7 +1693,7 @@ public sealed class ScriptSet
             }
 
             JsonElement normalizedArgs = NormalizeOptionalSchemaArg(engine, Arg(args, 1), decl.Params, $"query(\"{qualified}\") args");
-            JsonElement result = RunExportedQuery(projectionContext, targetModule, decl, qualified, normalizedArgs);
+            JsonElement result = RunExportedQuery(projectionContext, targetModule, decl, qualified, normalizedArgs, onExternalRead);
             return ScriptSchema.ToScript(engine, result);
         });
         Function(engine, "action", 1, args =>
@@ -1713,6 +1778,7 @@ public sealed class ScriptSet
         });
         Function(engine, "slice", 1, args =>
         {
+            onExternalRead?.Invoke();
             string key = Text(args, 0, "slice's key");
             if (_viewDepth > 0 && string.Equals(key, "views", StringComparison.Ordinal))
             {

@@ -891,7 +891,7 @@ internal static class SchemaCommand
             "  exportAction(name, (args, state) => msg?)     implements a queued cross-module action declared in scripts.exports.actions; returning a string refuses it.",
             "  project(name, { reads }?, (state, reads) => v) registers a pure, read-only projected view bound by panels via \"source\": \"view:<name>\" and inspected headlessly via `view <name>` (or `view view:<name>` when an area object shares the noun).",
             "                                                Declared `reads` may name registered domain slices only (never Game-only SessionProjection fields or \"panels\"/\"views\").",
-            "                                                Views that read only own state + declared reads + def() are cached by input snapshot; views calling exported query() skip stale caching (~0.15-0.23 ms per #11932 benchmark) so ruleset-only state changes reflect immediately. Repeated opens spend zero game time and zero dice.",
+            "                                                Views are cached by their input snapshot: own state, declared reads, and the own state of each module whose exported query() they call, so ruleset-only state changes reflect immediately. A view (or a query it calls) that uses read(), slice() or a domain/world query is evaluated fresh every time. Repeated opens spend zero game time and zero dice.",
             "",
             "Inside a handler:",
             "  state.<field> reads this module's deep-frozen state; set(field, value), after(ms, timer, { payload?, tag? }?), cancel_timer(tag), say(text),",

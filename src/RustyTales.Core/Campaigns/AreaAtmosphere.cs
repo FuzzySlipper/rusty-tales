@@ -34,8 +34,37 @@ public static class AreaAtmosphereResolver
         && cont.TryGetProperty("indoor", out JsonElement indoorEl)
         && indoorEl.ValueKind == JsonValueKind.True;
 
-    /// <summary>Resolves the effective atmosphere for <paramref name="area"/> under <paramref name="campaign"/> and live <paramref name="sky"/>.</summary>
-    public static ResolvedAreaAtmosphere Resolve(Definition area, Definition? campaign, AreaSky? sky = null)
+    /// <summary>
+    /// Resolves the effective atmosphere for <paramref name="area"/> under <paramref name="campaign"/> and live
+    /// <paramref name="sky"/>; a script's <c>set_atmosphere</c> <paramref name="runtime"/> override replaces each
+    /// sub-block it sets.
+    /// </summary>
+    public static ResolvedAreaAtmosphere Resolve(Definition area, Definition? campaign, AreaSky? sky = null, AtmosphereOverride? runtime = null)
+    {
+        ResolvedAreaAtmosphere authored = ResolveAuthored(area, campaign, sky);
+        if (runtime is null)
+        {
+            return authored;
+        }
+
+        JsonElement? fog = runtime.Fog ?? authored.Fog;
+        JsonElement? bloom = runtime.Bloom ?? authored.Bloom;
+        JsonElement? wind = runtime.Wind ?? authored.Wind;
+        JsonElement? precipitation = runtime.Precipitation ?? authored.Precipitation;
+        string? fogColor = fog is JsonElement fogEl ? ResolveFogColorHex(fogEl, sky) : null;
+        bool hasAny = fog.HasValue || bloom.HasValue || wind.HasValue || precipitation.HasValue || authored.Fx.HasValue || authored.Ambient.HasValue;
+        return authored with
+        {
+            HasAny = hasAny,
+            Fog = fog,
+            ResolvedFogColor = fogColor,
+            Bloom = bloom,
+            Wind = wind,
+            Precipitation = precipitation,
+        };
+    }
+
+    private static ResolvedAreaAtmosphere ResolveAuthored(Definition area, Definition? campaign, AreaSky? sky)
     {
         bool hasArea = area.Json.TryGetProperty("atmosphere", out JsonElement areaAtmo) && areaAtmo.ValueKind == JsonValueKind.Object;
         bool hasCampaign = campaign is not null

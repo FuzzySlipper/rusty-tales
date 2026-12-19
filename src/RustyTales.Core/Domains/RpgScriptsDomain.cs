@@ -232,6 +232,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(OperationTypes.TweenObject, ApplyTweenObject));
         domain.ScriptOperation(new ScriptOperation(SetDoorSurfaceOp, ApplySetDoorSurface));
         domain.ScriptOperation(new ScriptOperation(SetLightOp, ApplySetLight));
+        PresentationCues.Register(domain);
         domain.ScriptOperation(new ScriptOperation(OperationTypes.MoveActor, ApplyMoveActor));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.PushParty, ApplyPushParty));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.SetActorState, ApplySetActorState));

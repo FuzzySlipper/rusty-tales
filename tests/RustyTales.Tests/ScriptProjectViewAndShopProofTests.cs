@@ -356,7 +356,7 @@ public sealed class ScriptProjectViewAndShopProofTests
     }
 
     [Fact]
-    public void Project_views_spend_zero_time_zero_dice_and_cache_unless_calling_external_queries()
+    public void Project_views_spend_zero_time_zero_dice_and_cache_on_their_inputs_and_queried_module_state()
     {
         using TempModules scratch = new();
         WriteMinimalBase(
@@ -369,7 +369,8 @@ public sealed class ScriptProjectViewAndShopProofTests
                   "state": { "discount_pct": 0 },
                   "exports": {
                     "queries": {
-                      "discount": { "params": {}, "returns": "number" }
+                      "discount": { "params": {}, "returns": "number" },
+                      "gold_seen": { "params": {}, "returns": "number" }
                     }
                   }
                 }
@@ -383,6 +384,7 @@ public sealed class ScriptProjectViewAndShopProofTests
 
         scratch.Write("cache-rules/scripts/rules.ts", """
             exportQuery("discount", (_args, state) => state.discount_pct);
+            exportQuery("gold_seen", () => (slice("balances") as { totals?: Record<string, number> } | null)?.totals?.["gold"] ?? 0);
             command("set-discount", (words, _state) => {
               const pct = parseInt(words[1] ?? "0", 10);
               set("discount_pct", pct);
@@ -403,6 +405,12 @@ public sealed class ScriptProjectViewAndShopProofTests
                 discount_pct: pct,
                 price: finalPrice,
               };
+            });
+            project("via_slice_query", { reads: [] }, (state) => ({ gold: query("cache-rules:gold_seen", {}) }));
+            let viewCalls = 0;
+            project("counter", { reads: [] }, (state) => {
+              viewCalls++;
+              return { label: state.label, calls: viewCalls };
             });
             command("roll-probe", (_words, _state) => {
               say(`Probe roll: ${roll(1000)}, ${roll(1000)}`);
@@ -454,7 +462,43 @@ public sealed class ScriptProjectViewAndShopProofTests
         JsonElement q2Data = Assert.Single(q2.OfType<ScriptViewFact>()).Data;
         Assert.Equal(25, q2Data.GetProperty("discount_pct").GetInt32());
         Assert.Equal(75, q2Data.GetProperty("price").GetInt32());
-        Assert.True(rules.Scripts.ViewEvaluationCount > evalsAfterQ1, "Cross-module query view must bypass cache and evaluate fresh.");
+        Assert.Equal(evalsAfterQ1 + 1, rules.Scripts.ViewEvaluationCount);
+
+        // With neither its inputs nor the queried module's state changed, the query view is served from the cache (#11938).
+        for (int i = 0; i < 5; i++)
+        {
+            JsonElement again = Assert.Single(runner.Execute("view with_rules_query", counting).OfType<ScriptViewFact>()).Data;
+            Assert.Equal(q2Data.GetRawText(), again.GetRawText());
+        }
+
+        Assert.Equal(evalsAfterQ1 + 1, rules.Scripts.ViewEvaluationCount);
+
+        // A query that reads beyond its own module's state (here a slice) leaves the view uncached.
+        int evalsBeforeSlice = rules.Scripts.ViewEvaluationCount;
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.Equal(50, Assert.Single(runner.Execute("view via_slice_query", counting).OfType<ScriptViewFact>()).Data.GetProperty("gold").GetInt32());
+        }
+
+        Assert.Equal(evalsBeforeSlice + 3, rules.Scripts.ViewEvaluationCount);
+
+        // Every evaluation runs on a fresh engine: a module-level counter starts again each time.
+        Assert.Equal(1, Assert.Single(runner.Execute("view counter", counting).OfType<ScriptViewFact>()).Data.GetProperty("calls").GetInt32());
+        runner.Execute("rename-shop Bazaar", DeterministicRandom.Shared);
+        JsonElement counted = Assert.Single(runner.Execute("view counter", counting).OfType<ScriptViewFact>()).Data;
+        Assert.Equal("Bazaar", counted.GetProperty("label").GetString());
+        Assert.Equal(1, counted.GetProperty("calls").GetInt32());
+
+        // After a save and reload the cached views answer exactly as before.
+        ModuleSet reloadSet = ModuleLoader.Load(Path.Combine(scratch.Root, "cache-camp"), [scratch.Root], domains: BuiltIn);
+        List<ModuleDiagnostic> reloadProblems = [];
+        CampaignState? reloadedState = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, reloadSet)), "cache.save.json", reloadSet, reloadProblems);
+        Assert.Empty(reloadProblems);
+        CampaignRunner reloaded = new(reloadSet.Rules!, reloadedState!);
+        JsonElement afterReload = Assert.Single(reloaded.Execute("view with_rules_query", counting).OfType<ScriptViewFact>()).Data;
+        Assert.Equal(25, afterReload.GetProperty("discount_pct").GetInt32());
+        Assert.Equal(75, afterReload.GetProperty("price").GetInt32());
+        Assert.Equal(1, Assert.Single(reloaded.Execute("view counter", counting).OfType<ScriptViewFact>()).Data.GetProperty("calls").GetInt32());
 
         // Zero dice invariance: verify a run with 10 extra `view` opens produces identical rolls to a run with 0 `view` opens!
         (_, CampaignRunner baselineRunner) = StartCampaign(scratch, "cache-camp", seed: 777);
