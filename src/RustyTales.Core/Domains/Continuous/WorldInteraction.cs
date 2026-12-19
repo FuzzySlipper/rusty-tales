@@ -698,7 +698,8 @@ public static class WorldInteraction
         string? itemToken,
         int? memberIdx,
         DiceRoller dice,
-        List<PlayFact> facts)
+        List<PlayFact> facts,
+        string? rawArgs = null)
     {
         if (!ContinuousWorldDomain.IsActive(runner.State))
         {
@@ -721,6 +722,38 @@ public static class WorldInteraction
         if (!string.IsNullOrWhiteSpace(targetToken))
         {
             target = MatchCandidate(all, targetToken, eye, pose.Yaw, pose.Pitch, reticle, session);
+            if (target is not null)
+            {
+                summary = Measure(target, eye, pose.Yaw, pose.Pitch, reticle, session, focused: false);
+            }
+
+            // Two-argument `use <item> on <target>`: only a locked/keyed in-reach 3D interactable consumes itemToken
+            // directly here; everything else (carried item-on-item, area.objects, systemic rules) falls through cleanly
+            // before failing or matching a floor item (#11980).
+            if (string.Equals(verb, "use", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(itemToken))
+            {
+                bool handlesKeyedInteractable = target is not null
+                    && summary is not null
+                    && summary.InSight
+                    && summary.InReach
+                    && target.FloorPickup is null
+                    && (target.Locked || (target.AuthoredIndex is not null && target.Json.TryGetProperty("key", out _)));
+                if (!handlesKeyedInteractable
+                    && TryFallbackToSystemicOrAreaObject(
+                        runner,
+                        area,
+                        verb,
+                        targetToken,
+                        itemToken,
+                        rawArgs,
+                        dice,
+                        facts,
+                        reportNearMiss: target is null || target.FloorPickup is not null))
+                {
+                    return;
+                }
+            }
+
             if (target is null)
             {
                 if (area.Json.TryGetProperty("map", out _)
@@ -737,11 +770,22 @@ public static class WorldInteraction
                     return;
                 }
 
+                if (TryFallbackToSystemicOrAreaObject(runner, area, verb, targetToken, itemToken, rawArgs, dice, facts, reportNearMiss: true))
+                {
+                    return;
+                }
+
                 facts.Add(new RefusedFact($"there is no 3D target '{targetToken}' here."));
                 return;
             }
 
-            summary = Measure(target, eye, pose.Yaw, pose.Pitch, reticle, session, focused: false);
+            // A distant floor item should never shadow an in-reach area.objects entry or carried item.
+            if (target.FloorPickup is not null
+                && !summary!.InReach
+                && TryFallbackToSystemicOrAreaObject(runner, area, verb, targetToken, itemToken, rawArgs, dice, facts, reportNearMiss: false))
+            {
+                return;
+            }
         }
         else
         {
@@ -2064,6 +2108,61 @@ public static class WorldInteraction
         double dy = a.Y - b.Y;
         double dz = a.Z - b.Z;
         return Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+    }
+
+    private static bool TryFallbackToSystemicOrAreaObject(
+        CampaignRunner runner,
+        Definition area,
+        string verb,
+        string targetToken,
+        string? itemToken,
+        string? rawArgs,
+        DiceRoller dice,
+        List<PlayFact> facts,
+        bool reportNearMiss)
+    {
+        string effectiveArgs = !string.IsNullOrWhiteSpace(rawArgs)
+            ? rawArgs.Trim()
+            : !string.IsNullOrWhiteSpace(itemToken)
+                ? $"{itemToken.Trim()} on {targetToken.Trim()}"
+                : targetToken.Trim();
+        if (effectiveArgs.Length == 0)
+        {
+            return false;
+        }
+
+        string normalizedVerb = verb.Trim().ToLowerInvariant();
+        if (Systemic.SystemicDomain.TryDispatch(runner, normalizedVerb, effectiveArgs, dice) is List<PlayFact> systemicFacts)
+        {
+            facts.AddRange(systemicFacts);
+            runner.PartyStatus.EnsureEmptyPartyWipeFallback(area, dice, facts);
+            return true;
+        }
+
+        string rawCommand = $"{normalizedVerb} {effectiveArgs}";
+        if (InteractionDomain.IsIn(runner.Rules.Domains)
+            && runner.AreaObjects.TryExecuteVerbNoun(rawCommand, dice, facts, reportNearMiss))
+        {
+            runner.PartyStatus.EnsureEmptyPartyWipeFallback(area, dice, facts);
+            return true;
+        }
+
+        if (normalizedVerb == "use"
+            && InteractionDomain.IsIn(runner.Rules.Domains)
+            && runner.Interactions.TryInteract(effectiveArgs, dice, facts, quietRefusal: true))
+        {
+            runner.PartyStatus.EnsureEmptyPartyWipeFallback(area, dice, facts);
+            return true;
+        }
+
+        if (reportNearMiss
+            && Systemic.SystemicDomain.ExplainRefusal(runner, normalizedVerb, effectiveArgs) is string systemicRefusal)
+        {
+            facts.Add(new RefusedFact(systemicRefusal));
+            return true;
+        }
+
+        return false;
     }
 
     private static double NormalizeSignedDegrees(double deg)

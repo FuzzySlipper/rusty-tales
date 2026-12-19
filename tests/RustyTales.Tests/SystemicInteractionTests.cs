@@ -1395,4 +1395,222 @@ public sealed class SystemicInteractionTests
         Assert.DoesNotContain("is not a command", unlitRefused.Reason, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Burning", unlitRefused.Reason, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void ContinuousWorldUseOpenLightFallthroughAndNearestMatchTieBreaking_11980()
+    {
+        using TempModules modules = new();
+        Rules.WriteSmallRuleset(modules);
+        modules.Module("art", "assets");
+        modules.Write("rules/creation.json", """
+            { "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }
+            """);
+        modules.Write("rules/systemic.json", """
+            [
+              { "type": "stimulus", "id": "fire", "name": "Fire" },
+              { "type": "condition", "id": "lit", "name": "Lit", "slot": "thermal" },
+              { "type": "condition", "id": "door_open", "name": "Open", "slot": "aperture" },
+              { "type": "item", "id": "flint", "name": "Flint", "kind": "gear", "cost": 1, "currency": "gold", "weight": 0.1, "tags": ["igniter"] },
+              { "type": "item", "id": "pitcher", "name": "Pitcher", "kind": "gear", "cost": 1, "currency": "gold", "weight": 1, "tags": ["water_pitcher"] },
+              { "type": "item", "id": "flour", "name": "Flour", "kind": "gear", "cost": 1, "currency": "gold", "weight": 1, "tags": ["dry_flour"] },
+              { "type": "item", "id": "dough", "name": "Dough", "kind": "gear", "cost": 1, "currency": "gold", "weight": 1, "tags": ["dough"] },
+              { "type": "item", "id": "iron_key", "name": "Iron Key", "kind": "gear", "cost": 1, "currency": "gold", "weight": 0.1 },
+              {
+                "type": "interaction",
+                "id": "mix_pitcher_and_flour",
+                "verbs": ["use", "mix"],
+                "subject": { "kind": "item", "tags": ["water_pitcher"] },
+                "target": { "kind": "item", "tags": ["dry_flour"] },
+                "text": "You knead the water and flour into dough.",
+                "operations": [
+                  { "op": "transform_item", "item": "rules:dough", "to": "target" }
+                ]
+              },
+              {
+                "type": "interaction",
+                "id": "spark_oven",
+                "verbs": ["use", "spark"],
+                "subject": { "kind": "item", "tags": ["igniter"] },
+                "target": { "kind": "object", "tags": ["oven"], "reach": 2 },
+                "text": "Sparks kindle the oven.",
+                "operations": [
+                  { "op": "apply_condition", "condition": "lit", "to": "target" }
+                ]
+              },
+              {
+                "type": "interaction",
+                "id": "light_brazier",
+                "verbs": ["light", "kindle"],
+                "target": { "kind": "object", "tags": ["brazier"], "reach": 2 },
+                "text": "The brazier flares to life.",
+                "operations": [
+                  { "op": "apply_condition", "condition": "lit", "to": "target" }
+                ]
+              },
+              {
+                "type": "interaction",
+                "id": "open_town_door",
+                "verbs": ["open"],
+                "target": { "kind": "object", "tags": ["town_door"], "reach": 2 },
+                "text": "The wooden door swings open.",
+                "operations": [
+                  { "op": "apply_condition", "condition": "door_open", "to": "target" }
+                ]
+              }
+            ]
+            """);
+
+        string campaignDir = modules.Module("camp", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}");
+        modules.Write("camp/campaign.json", """
+            [
+              {
+                "type": "npc",
+                "id": "avatar",
+                "character": {
+                  "name": "Avatar",
+                  "creation": "rules:c",
+                  "levels": [{ "class": "rules:warrior", "gain": 12 }],
+                  "experience": 0,
+                  "attributes": { "str": 14 },
+                  "tracks": { "hit_points": { "current": 12, "max": 12 } },
+                  "balances": {},
+                  "equipment": [],
+                  "pack": [
+                    { "item": "rules:flint" },
+                    { "item": "rules:pitcher" },
+                    { "item": "rules:flour" },
+                    { "item": "rules:iron_key" }
+                  ],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Continuous Systemic Parity",
+                "party": { "min": 1, "max": 1 },
+                "start": { "area": "britain", "entry": "start" },
+                "starting_party": ["avatar"]
+              },
+              {
+                "type": "area",
+                "id": "britain",
+                "name": "Britain",
+                "renderer": "place_mesh",
+                "map": [
+                  "+--+--+--+--+--+--+--+--+--+--+--+--+--+",
+                  "|                                      |",
+                  "+  +  +  +  +  +  +  +  +  +  +  +  +  +",
+                  "|                                      |",
+                  "+  +  +  +  +  +  +  +  +  +  +  +  +  +",
+                  "|                                      |",
+                  "+  +  +  +  +  +  +  +  +  +  +  +  +  +",
+                  "|                                      |",
+                  "+  +  +  +  +  +  +  +  +  +  +  +  +  +",
+                  "|                                      |",
+                  "+  +  +  +  +  +  +  +  +  +  +  +  +  +",
+                  "|                                      |",
+                  "+  +  +  +  +  +  +  +  +  +  +  +  +  +",
+                  "|                                      |",
+                  "+  +  +  +  +  +  +  +  +  +  +  +  +  +",
+                  "|                                      |",
+                  "+  +  +  +  +  +  +  +  +  +  +  +  +  +",
+                  "|                                      |",
+                  "+  +  +  +  +  +  +  +  +  +  +  +  +  +",
+                  "|                                      |",
+                  "+  +  +  +  +  +  +  +  +  +  +  +  +  +",
+                  "|                                      |",
+                  "+  +  +  +  +  +  +  +  +  +  +  +  +  +",
+                  "|                                      |",
+                  "+  +  +  +  +  +  +  +  +  +  +  +  +  +",
+                  "|                                      |",
+                  "+--+--+--+--+--+--+--+--+--+--+--+--+--+"
+                ],
+                "continuous": {
+                  "bounds": { "min": [0, 0, 0], "max": [13, 13, 6] },
+                  "controls": "fps"
+                },
+                "place_mesh": {
+                  "materials": [{ "id": "stone", "color": "#888888" }],
+                  "parts": [
+                    { "id": "floor", "material": "stone", "boxes": [{ "min": [0, 0, -0.5], "max": [13, 13, 0] }] }
+                  ],
+                  "lights": [
+                    { "id": "lantern_1", "pos": [2.0, 2.0, 2.0], "color": "#ffddaa", "intensity": 2.0, "range": 8.0 }
+                  ]
+                },
+                "interactables": [
+                  {
+                    "id": "iron_chest",
+                    "name": "Iron Chest",
+                    "kind": "chest",
+                    "pos": [1.5, 2.3, 0.5],
+                    "reach": 2.5,
+                    "sight": false,
+                    "locked": true,
+                    "key": "rules:iron_key",
+                    "text": "The iron chest clicks open."
+                  }
+                ],
+                "floor_items": [
+                  { "at": [11, 11], "item": "rules:flour", "count": 1 }
+                ],
+                "objects": [
+                  { "id": "yew_brazier", "name": "Yew Brazier", "aliases": ["brazier"], "at": [11, 11], "tags": ["brazier"] },
+                  { "id": "britain_brazier", "name": "Britain Brazier", "aliases": ["brazier"], "at": [2, 1], "tags": ["brazier"] },
+                  { "id": "britain_oven", "name": "Britain Oven", "aliases": ["oven"], "at": [1, 2], "tags": ["oven"] },
+                  { "id": "britain_door", "name": "Britain Door", "aliases": ["door"], "at": [1, 0], "tags": ["town_door"] }
+                ],
+                "entries": {
+                  "start": { "at": [1, 1], "facing": "south", "pos": [1.5, 1.5, 0.0], "yaw": 180 }
+                }
+              }
+            ]
+            """);
+
+        (_, CampaignRunner runner) = Start(campaignDir);
+        ITalesRandom random = DeterministicRandom.Shared;
+        runner.Begin(random);
+        Assert.True(ContinuousWorldDomain.IsActive(runner.State));
+        string areaId = runner.State.Area.QualifiedId;
+        Definition litCond = runner.Rules.Find(DefinitionTypes.Condition, "rules:lit", out _)!;
+        Definition openCond = runner.Rules.Find(DefinitionTypes.Condition, "rules:door_open", out _)!;
+
+        // 1. Carried item-on-item `use pitcher on flour` must succeed via Systemic.InteractionEngine
+        //    (must NOT match the distant floor_item "flour" at [11, 11] or fail with "no 3D target").
+        List<PlayFact> doughFacts = runner.Execute("use pitcher on flour", random);
+        Assert.DoesNotContain(doughFacts, f => f is RefusedFact);
+        Assert.Contains(doughFacts.OfType<InteractionRuleFact>(), f => f.Text?.Contains("dough", StringComparison.OrdinalIgnoreCase) == true);
+        Assert.Contains(
+            runner.State.Inventory.CopyCells.Concat(runner.State.Party[0].Pack.CopyCells),
+            c => c?.Item.Id == "dough");
+
+        // 2. `use flint on britain oven` falls through WorldUseCommand to Systemic.InteractionEngine on area.objects.
+        List<PlayFact> ovenFacts = runner.Execute("use flint on britain oven", random);
+        Assert.DoesNotContain(ovenFacts, f => f is RefusedFact);
+        Assert.True(runner.State.Features.ObjectStates[$"{areaId}@britain_oven"].ActiveConditions.Contains(litCond));
+
+        // 3. `open britain door` falls through WorldOpenCommand to Systemic.InteractionEngine on area.objects.
+        List<PlayFact> doorFacts = runner.Execute("open britain door", random);
+        Assert.DoesNotContain(doorFacts, f => f is RefusedFact);
+        Assert.True(runner.State.Features.ObjectStates[$"{areaId}@britain_door"].ActiveConditions.Contains(openCond));
+
+        // 4. Bare `light brazier` falls through PlaceLightCommand (no place_mesh light named "brazier")
+        //    AND nearest-match tie-breaking resolves "brazier" to `britain_brazier` ([2,1]), NOT `yew_brazier` ([11,11])!
+        List<PlayFact> brazierFacts = runner.Execute("light brazier", random);
+        Assert.DoesNotContain(brazierFacts, f => f is RefusedFact);
+        Assert.True(runner.State.Features.ObjectStates[$"{areaId}@britain_brazier"].ActiveConditions.Contains(litCond));
+        Assert.False(runner.State.Features.ObjectStates.TryGetValue($"{areaId}@yew_brazier", out WorldObjectState? yewState)
+            && yewState.ActiveConditions.Contains(litCond));
+
+        // 5. Real place_mesh light command `light lantern_1 off` still routes to PlaceMeshDomain!
+        List<PlayFact> placeLightFacts = runner.Execute("light lantern_1 off", random);
+        Assert.DoesNotContain(placeLightFacts, f => f is RefusedFact);
+        Assert.Contains(placeLightFacts.OfType<PlaceLightFact>(), lf => lf.LightId == "lantern_1" && !lf.Enabled);
+
+        // 6. Real locked 3D interactable `use iron_key on iron_chest` still routes to WorldInteraction!
+        List<PlayFact> chestFacts = runner.Execute("use iron_key on iron_chest", random);
+        Assert.DoesNotContain(chestFacts, f => f is RefusedFact);
+        Assert.Contains(chestFacts.OfType<TextFact>(), t => t.Text.Contains("clicks open", StringComparison.OrdinalIgnoreCase));
+    }
 }

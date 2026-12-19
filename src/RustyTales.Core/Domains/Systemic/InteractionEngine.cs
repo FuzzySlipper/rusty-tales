@@ -1777,22 +1777,60 @@ public static class InteractionEngine
             }
         }
 
-        // Area objects in current area
+        // Area objects in current area: exact ID wins immediately; among shared names/aliases
+        // (e.g. "brazier" across multiple towns), break ties by nearest distance to the party (#11980).
         Definition area = runner.State.Area;
+        (double partyX, double partyY) = PartyPosition(runner);
         if (area.Json.TryGetProperty("objects", out JsonElement objects) && objects.ValueKind == JsonValueKind.Array)
         {
+            ResolvedEntity? bestObj = null;
+            int bestRank = 0;
+            double bestDistSq = double.MaxValue;
             foreach (JsonElement obj in objects.EnumerateArray())
             {
                 string id = obj.GetProperty("id").GetString()!;
                 string name = obj.GetProperty("name").GetString()!;
-                bool match = string.Equals(id, token, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(name, token, StringComparison.OrdinalIgnoreCase)
-                    || (obj.TryGetProperty("aliases", out JsonElement al) && al.ValueKind == JsonValueKind.Array
-                        && al.EnumerateArray().Any(a => a.ValueKind == JsonValueKind.String && string.Equals(a.GetString(), token, StringComparison.OrdinalIgnoreCase)));
-                if (match && StimulusEngine.Resolve(runner, EntityPlace.AreaObject(area.QualifiedId, id)) is ResolvedEntity objEntity)
+                int rank = string.Equals(id, token, StringComparison.OrdinalIgnoreCase)
+                    ? 3
+                    : string.Equals(name, token, StringComparison.OrdinalIgnoreCase)
+                        ? 2
+                        : (obj.TryGetProperty("aliases", out JsonElement al) && al.ValueKind == JsonValueKind.Array
+                            && al.EnumerateArray().Any(a => a.ValueKind == JsonValueKind.String && string.Equals(a.GetString(), token, StringComparison.OrdinalIgnoreCase)))
+                            ? 1
+                            : 0;
+                if (rank == 0)
+                {
+                    continue;
+                }
+
+                if (StimulusEngine.Resolve(runner, EntityPlace.AreaObject(area.QualifiedId, id)) is not ResolvedEntity objEntity)
+                {
+                    continue;
+                }
+
+                if (rank == 3)
                 {
                     return objEntity;
                 }
+
+                double ox = (objEntity.X ?? runner.State.X) + 0.5;
+                double oy = (objEntity.Y ?? runner.State.Y) + 0.5;
+                double dx = ox - partyX;
+                double dy = oy - partyY;
+                double distSq = (dx * dx) + (dy * dy);
+                if (bestObj is null
+                    || distSq < bestDistSq - 1e-6
+                    || (Math.Abs(distSq - bestDistSq) <= 1e-6 && rank > bestRank))
+                {
+                    bestObj = objEntity;
+                    bestRank = rank;
+                    bestDistSq = distSq;
+                }
+            }
+
+            if (bestObj is not null)
+            {
+                return bestObj;
             }
         }
 
@@ -1805,17 +1843,47 @@ public static class InteractionEngine
             }
         }
 
-        // Area actors
+        // Area actors (exact ID wins immediately; shared names break ties by nearest distance to the party).
         if (area.Json.TryGetProperty("actors", out JsonElement actors) && actors.ValueKind == JsonValueKind.Array)
         {
+            ResolvedEntity? bestActor = null;
+            double bestDistSq = double.MaxValue;
             foreach (JsonElement actor in actors.EnumerateArray())
             {
                 string id = actor.TryGetProperty("id", out JsonElement idEl) ? idEl.GetString()! : "";
                 string name = actor.TryGetProperty("name", out JsonElement nEl) ? nEl.GetString()! : "";
-                if (string.Equals(id, token, StringComparison.OrdinalIgnoreCase) || string.Equals(name, token, StringComparison.OrdinalIgnoreCase))
+                bool exactId = string.Equals(id, token, StringComparison.OrdinalIgnoreCase);
+                bool exactName = !exactId && string.Equals(name, token, StringComparison.OrdinalIgnoreCase);
+                if (!exactId && !exactName)
                 {
-                    return StimulusEngine.Resolve(runner, EntityPlace.AreaActor(area.QualifiedId, id));
+                    continue;
                 }
+
+                if (StimulusEngine.Resolve(runner, EntityPlace.AreaActor(area.QualifiedId, id)) is not ResolvedEntity actorEntity)
+                {
+                    continue;
+                }
+
+                if (exactId)
+                {
+                    return actorEntity;
+                }
+
+                double ax = (actorEntity.X ?? runner.State.X) + 0.5;
+                double ay = (actorEntity.Y ?? runner.State.Y) + 0.5;
+                double dx = ax - partyX;
+                double dy = ay - partyY;
+                double distSq = (dx * dx) + (dy * dy);
+                if (bestActor is null || distSq < bestDistSq - 1e-6)
+                {
+                    bestActor = actorEntity;
+                    bestDistSq = distSq;
+                }
+            }
+
+            if (bestActor is not null)
+            {
+                return bestActor;
             }
         }
 
@@ -1840,6 +1908,17 @@ public static class InteractionEngine
         }
 
         return null;
+    }
+
+    private static (double X, double Y) PartyPosition(CampaignRunner runner)
+    {
+        if (ContinuousWorldDomain.IsActive(runner.State))
+        {
+            ContinuousPoseState pose = ContinuousWorldDomain.StateOf(runner.State.Domains);
+            return (pose.X, pose.Y);
+        }
+
+        return (runner.State.X + 0.5, runner.State.Y + 0.5);
     }
 
     private static ResolvedEntity? FindCarriedItem(CampaignRunner runner, string token)

@@ -347,7 +347,7 @@ public sealed class WorldInteractionDomain : ITalesDomain
         }
     }
 
-    private sealed class WorldUseCommand : Command<(string? Target, string? Item, int? Member)>
+    private sealed class WorldUseCommand : Command<(string? Target, string? Item, int? Member, string? RawArgs)>
     {
         private static readonly string[] Aims = ["on", "with", "at"];
 
@@ -359,7 +359,7 @@ public sealed class WorldInteractionDomain : ITalesDomain
 
         public override string Description => "In a continuous 3D area, uses the reticle-focused or named 3D surface, fixture, door, chest, corpse, or NPC.";
 
-        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string? Target, string? Item, int? Member) payload)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string? Target, string? Item, int? Member, string? RawArgs) payload)
         {
             payload = default;
             if (!IsContinuousActive(context))
@@ -369,7 +369,7 @@ public sealed class WorldInteractionDomain : ITalesDomain
 
             if (words.Count == 1)
             {
-                payload = (null, null, null);
+                payload = (null, null, null, null);
                 return true;
             }
 
@@ -396,7 +396,8 @@ public sealed class WorldInteractionDomain : ITalesDomain
 
                 string itemToken = string.Join(" ", words.Skip(itemStart).Take(aimIdx - itemStart));
                 string targetToken = string.Join(" ", words.Skip(aimIdx + 1));
-                payload = (targetToken, itemToken, member);
+                string rawArgs = string.Join(" ", words.Skip(itemStart));
+                payload = (targetToken, itemToken, member, rawArgs);
                 return true;
             }
 
@@ -406,14 +407,15 @@ public sealed class WorldInteractionDomain : ITalesDomain
                 return false;
             }
 
-            payload = (string.Join(" ", words.Skip(1)), null, null);
+            string raw = string.Join(" ", words.Skip(1));
+            payload = (raw, null, null, raw);
             return true;
         }
 
-        public override void Run(DomainContext context, (string? Target, string? Item, int? Member) payload)
+        public override void Run(DomainContext context, (string? Target, string? Item, int? Member, string? RawArgs) payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
-            WorldInteraction.Execute(campaign.Runner, "use", payload.Target, payload.Item, payload.Member, campaign.Dice, campaign.FactSink);
+            WorldInteraction.Execute(campaign.Runner, "use", payload.Target, payload.Item, payload.Member, campaign.Dice, campaign.FactSink, payload.RawArgs);
         }
     }
 

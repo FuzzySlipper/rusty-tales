@@ -1248,6 +1248,10 @@ public sealed class AreaObjects(CampaignRunner runner)
 
         AreaObjectEntry? best = null;
         int bestScore = 0;
+        double bestDistSq = double.MaxValue;
+        (double partyX, double partyY) = ContinuousWorldDomain.IsActive(State)
+            ? (ContinuousWorldDomain.StateOf(State.Domains).X, ContinuousWorldDomain.StateOf(State.Domains).Y)
+            : (State.X + 0.5, State.Y + 0.5);
         foreach (AreaObjectEntry entry in objects)
         {
             int nounScore = ScoreObjectMatch(entry, token);
@@ -1257,9 +1261,13 @@ public sealed class AreaObjects(CampaignRunner runner)
             }
 
             int score = nounScore + ScoreVerbAffinity(entry, parsed);
-            if (score > bestScore)
+            double dx = (entry.X + 0.5) - partyX;
+            double dy = (entry.Y + 0.5) - partyY;
+            double distSq = (dx * dx) + (dy * dy);
+            if (score > bestScore || (score == bestScore && distSq < bestDistSq - 1e-6))
             {
                 bestScore = score;
+                bestDistSq = distSq;
                 best = entry;
             }
         }

@@ -661,6 +661,18 @@ public sealed class PlaceMeshDomain : ITalesDomain
         return true;
     }
 
+    /// <summary>True when <paramref name="lightId"/> names a declared top-level <c>area.lights</c> or <c>place_mesh.lights</c> light.</summary>
+    public static bool HasNamedLight(CampaignRunner runner, Definition area, string lightId)
+    {
+        if (CompiledPlaceMesh.ReadTopLevelLights(area).Any(l => string.Equals(l.Id, lightId, StringComparison.Ordinal)))
+        {
+            return true;
+        }
+
+        return HasPlaceMesh(area)
+            && runner.Continuous.PlaceMeshOf(area).Lights.Any(l => string.Equals(l.Id, lightId, StringComparison.Ordinal));
+    }
+
     /// <summary>Turns a stationary point light (top-level <c>area.lights</c> or <c>place_mesh.lights</c>) on, off, or toggles it.</summary>
     public static bool SetLight(
         CampaignRunner runner,
@@ -1742,6 +1754,13 @@ public sealed class PlaceMeshDomain : ITalesDomain
 
             string action = words.Count == 3 ? words[2].ToLowerInvariant() : "toggle";
             if (action is not ("on" or "off" or "toggle"))
+            {
+                return false;
+            }
+
+            // Bare `light <target>` falls through to Systemic.InteractionEngine / AreaObjects
+            // whenever <target> does not match a declared place_mesh / area light ID (#11980).
+            if (words.Count == 2 && !HasNamedLight(campaign.Runner, campaign.Campaign.Area, words[1]))
             {
                 return false;
             }
