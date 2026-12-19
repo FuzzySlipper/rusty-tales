@@ -136,10 +136,7 @@ internal static class WebExport
             PageWorkspace.Write(Path.Combine(target, "modules"), new PageWorkspaceList(containers, [], start, dependencies));
             written.Add(Path.Combine("modules", PageWorkspace.FileName));
             ListContainers(Path.Combine(target, "product-bootstrap.json"), [.. containers, .. dependencies]);
-            File.WriteAllText(
-                Path.Combine(target, ListFile),
-                new JsonObject { ["files"] = new JsonArray(written.Select(file => (JsonNode)file.Replace('\\', '/')).ToArray()) }
-                    .ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+            WriteList(target, written.Select(file => file.Replace('\\', '/')));
             return new WebExported(target, page, [.. containers, .. dependencies], start);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -266,6 +263,7 @@ internal static class WebExport
         if (!Directory.Exists(full) || !Directory.EnumerateFileSystemEntries(full).Any())
         {
             Directory.CreateDirectory(full);
+            WriteList(full, planned);
             return true;
         }
 
@@ -290,6 +288,9 @@ internal static class WebExport
                 return false;
             }
 
+            // The list names everything this export may leave in the folder before anything changes there, so an
+            // export that fails part way (a full disk) still owns what it wrote, and the next one clears it.
+            WriteList(full, files.Union(planned, StringComparer.Ordinal));
             foreach (string file in files)
             {
                 string path = Path.GetFullPath(Path.Combine(full, file));
@@ -309,7 +310,6 @@ internal static class WebExport
                 }
             }
 
-            File.Delete(list);
             return true;
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or IOException or UnauthorizedAccessException)
@@ -353,6 +353,15 @@ internal static class WebExport
                 yield return folder;
             }
         }
+    }
+
+    /// <summary>Writes the list of the files an export owns in <paramref name="site"/>.</summary>
+    private static void WriteList(string site, IEnumerable<string> files)
+    {
+        File.WriteAllText(
+            Path.Combine(site, ListFile),
+            new JsonObject { ["files"] = new JsonArray(files.Select(file => (JsonNode)file).ToArray()) }
+                .ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
     }
 
     private static string CopyContainer(string container, string name, string target, List<string> written)

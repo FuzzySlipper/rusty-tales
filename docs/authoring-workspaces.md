@@ -274,7 +274,9 @@ Give `--web` a new or empty folder outside the workspace's `staging` and
 `exports` folders and apart from the page it copies (neither inside the other;
 a `--page` in those folders is refused too, since the build would delete it), which every build empties (a site there is refused before
 anything is built). Exporting again into the same folder removes the files
-the earlier export wrote (they're listed in `tales-web-export.json`; a rebuilt
+the earlier export wrote (they're listed in `tales-web-export.json`, which is
+written before anything else changes, so an export that fails part way, say on
+a full disk, can be run again in the same folder; a rebuilt
 page names its files anew) and leaves the rest, such as a `CNAME` you added (a page that would write over such a
 file, or put a file or folder where your own folder or file stands, is refused
 before anything is removed, leaving the site as it was); a folder holding other files is

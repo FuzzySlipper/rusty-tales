@@ -348,6 +348,33 @@ public sealed class WorkspaceModulesTests
         Directory.Delete(Path.Combine(page, "downloads"), recursive: true);
         File.Delete(Path.Combine(page, "assets"));
 
+        // A copy that fails part way (here a page file it can't read; a full disk alike) leaves the list of what the
+        // export may have written, so once the cause is fixed the export runs again in the same folder.
+        if (!OperatingSystem.IsWindows())
+        {
+            scratch.Write("page/zz-unreadable.bin", "page");
+            string unreadable = Path.Combine(page, "zz-unreadable.bin");
+            File.SetUnixFileMode(unreadable, UnixFileMode.None);
+            try
+            {
+                (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
+                Assert.Equal(TalesCli.Invalid, code);
+                Assert.Contains("Can't write the browser export", printed, StringComparison.Ordinal);
+                Assert.Contains("zz-unreadable.bin", File.ReadAllText(Path.Combine(site, WebExport.ListFile)), StringComparison.Ordinal);
+            }
+            finally
+            {
+                File.SetUnixFileMode(unreadable, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+
+            (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
+            Assert.True(code == 0, printed);
+            File.Delete(unreadable);
+            (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
+            Assert.True(code == 0, printed);
+            Assert.False(File.Exists(Path.Combine(site, "zz-unreadable.bin")));
+        }
+
         // A site in the exports or staging folder would go with the next build's clean-up: refused before anything is written.
         scratch.Write("workspace/exports/site/CNAME", "tales.example");
         foreach (string inside in new[] { "exports/site", ".tales/staged/site" })
