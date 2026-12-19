@@ -375,15 +375,35 @@ public sealed class WorkspaceModulesTests
             Assert.False(File.Exists(Path.Combine(site, "zz-unreadable.bin")));
         }
 
-        // Nor does a list that can't be written (here a folder stands where it goes; a full disk alike) cost the last one.
-        string listed = File.ReadAllText(Path.Combine(site, WebExport.ListFile));
-        Directory.CreateDirectory(Path.Combine(site, WebExport.ListFile + ".next"));
-        (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
-        Assert.Equal(TalesCli.Invalid, code);
-        Assert.Equal(listed, File.ReadAllText(Path.Combine(site, WebExport.ListFile)));
-        Directory.Delete(Path.Combine(site, WebExport.ListFile + ".next"));
+        // The list is written to a file of its own beside it and moved over it: a file of the author's with a name
+        // like it keeps its bytes, and no file is left behind.
+        scratch.Write("site/tales-web-export.json.next", "my draft");
         (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
         Assert.True(code == 0, printed);
+        Assert.Equal("my draft", File.ReadAllText(Path.Combine(site, "tales-web-export.json.next")));
+        Assert.Equal(["tales-web-export.json.next"], Directory.EnumerateFiles(site).Select(Path.GetFileName).Where(name => name!.EndsWith(".next", StringComparison.Ordinal)));
+        File.Delete(Path.Combine(site, "tales-web-export.json.next"));
+
+        // Nor does a list that can't be written (here the site is read-only; a full disk alike) cost the last one.
+        if (!OperatingSystem.IsWindows())
+        {
+            string listed = File.ReadAllText(Path.Combine(site, WebExport.ListFile));
+            UnixFileMode mode = File.GetUnixFileMode(site);
+            File.SetUnixFileMode(site, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            try
+            {
+                (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
+                Assert.Equal(TalesCli.Invalid, code);
+                Assert.Equal(listed, File.ReadAllText(Path.Combine(site, WebExport.ListFile)));
+            }
+            finally
+            {
+                File.SetUnixFileMode(site, mode);
+            }
+
+            (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
+            Assert.True(code == 0, printed);
+        }
 
         // A site in the exports or staging folder would go with the next build's clean-up: refused before anything is written.
         scratch.Write("workspace/exports/site/CNAME", "tales.example");

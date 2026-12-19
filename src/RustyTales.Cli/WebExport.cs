@@ -357,24 +357,34 @@ internal static class WebExport
 
     /// <summary>
     /// Writes the list of the files an export owns in <paramref name="site"/>:
-    /// beside it first, then moved over it, so a write that fails (a full
-    /// disk) leaves the last list whole for the next export.
+    /// into a file of its own made beside it (never one already there), then
+    /// moved over it, so a write that fails (a full disk) leaves the last list
+    /// whole for the next export.
     /// </summary>
     private static void WriteList(string site, IEnumerable<string> files)
     {
         string list = Path.Combine(site, ListFile);
-        string next = list + ".next";
+        string next = Path.Combine(site, $"{ListFile}.{Guid.NewGuid():N}.next");
+        bool made = false;
         try
         {
-            File.WriteAllText(
-                next,
-                new JsonObject { ["files"] = new JsonArray(files.Select(file => (JsonNode)file).ToArray()) }
+            using (FileStream stream = new(next, FileMode.CreateNew, FileAccess.Write))
+            {
+                made = true;
+                using StreamWriter writer = new(stream);
+                writer.Write(new JsonObject { ["files"] = new JsonArray(files.Select(file => (JsonNode)file).ToArray()) }
                     .ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+            }
+
             File.Move(next, list, overwrite: true);
+            made = false;
         }
         finally
         {
-            File.Delete(next);
+            if (made)
+            {
+                File.Delete(next);
+            }
         }
     }
 
