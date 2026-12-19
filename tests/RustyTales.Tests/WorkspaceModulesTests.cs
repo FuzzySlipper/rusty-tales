@@ -311,6 +311,15 @@ public sealed class WorkspaceModulesTests
         Assert.True(File.Exists(Path.Combine(site, "_framework", "dotnet.native.b.wasm")));
         Assert.Equal("tales.example", File.ReadAllText(Path.Combine(site, "CNAME")));
 
+        // A page that has a file of the author's own name would write over it: refused, with the earlier export left in place.
+        scratch.Write("page/CNAME", "other.example");
+        (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
+        Assert.Equal(TalesCli.Invalid, code);
+        Assert.Contains("holds CNAME, which the earlier export didn't write", printed, StringComparison.Ordinal);
+        Assert.Equal("tales.example", File.ReadAllText(Path.Combine(site, "CNAME")));
+        Assert.True(File.Exists(Path.Combine(site, "_framework", "dotnet.native.b.wasm")));
+        File.Delete(Path.Combine(page, "CNAME"));
+
         // A site in the exports or staging folder would go with the next build's clean-up: refused before anything is written.
         scratch.Write("workspace/exports/site/CNAME", "tales.example");
         foreach (string inside in new[] { "exports/site", ".tales/staged/site" })

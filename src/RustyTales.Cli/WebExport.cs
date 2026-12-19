@@ -96,7 +96,15 @@ internal static class WebExport
         }
 
         // Only now, with everything to write known, is an earlier export's folder cleared.
-        if (!CheckTarget(page, target, workspace, diagnostics))
+        // Every file the export will write, so one the author added to the site is never written over.
+        List<string> planned = Directory.EnumerateFiles(page, "*", SearchOption.AllDirectories)
+            .Select(file => Path.GetRelativePath(page, file).Replace('\\', '/'))
+            .Where(relative => relative != ListFile)
+            .Concat(exports.Select(export => $"modules/{InstalledModules.FileName(export.Module.Id, export.Module.Version)}"))
+            .Concat(carried.Select(entry => $"modules/{entry.Name}"))
+            .Append($"modules/{PageWorkspace.FileName}")
+            .ToList();
+        if (!CheckTarget(page, target, planned, workspace, diagnostics))
         {
             return null;
         }
@@ -223,9 +231,11 @@ internal static class WebExport
     /// <summary>
     /// A new or empty folder, or one an earlier export wrote: that export's
     /// files are removed (the page's file names change with each build), and
-    /// anything else in the folder stays.
+    /// anything else in the folder stays. A file the earlier export didn't
+    /// write that this one would (a <c>CNAME</c> the author added, which the
+    /// new page also has) is refused before anything is removed.
     /// </summary>
-    private static bool CheckTarget(string page, string target, Workspace workspace, List<ModuleDiagnostic> diagnostics)
+    private static bool CheckTarget(string page, string target, IReadOnlyList<string> planned, Workspace workspace, List<ModuleDiagnostic> diagnostics)
     {
         string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(target));
         string pageFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(page));
@@ -258,6 +268,16 @@ internal static class WebExport
         {
             JsonNode? read = JsonNode.Parse(File.ReadAllText(list));
             List<string> files = read?["files"] is JsonArray array ? array.Select(item => item?.GetValue<string>()).OfType<string>().ToList() : [];
+            HashSet<string> earlier = files.ToHashSet(StringComparer.Ordinal);
+            List<string> theirs = planned.Where(file => !earlier.Contains(file) && File.Exists(Path.Combine(full, file))).ToList();
+            if (theirs.Count > 0)
+            {
+                diagnostics.Add(Problem(
+                    $"--web {target} holds {string.Join(", ", theirs)}, which the earlier export didn't write but the page would write over. Move {(theirs.Count == 1 ? "it" : "them")} out of the site, or remove {(theirs.Count == 1 ? "it" : "them")} from the page, and export again.",
+                    workspace));
+                return false;
+            }
+
             foreach (string file in files)
             {
                 string path = Path.GetFullPath(Path.Combine(full, file));
