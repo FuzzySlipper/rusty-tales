@@ -274,7 +274,7 @@ public static class WorkspacePacking
     public static List<string> Foreign(string directory, string workspaceRoot)
     {
         HashSet<string> owned = Packed(directory, workspaceRoot).ToHashSet(StringComparer.Ordinal);
-        owned.UnionWith((PageWorkspace.Read(directory)?.Required ?? []).Select(file => Path.GetFileName(file)));
+        owned.UnionWith(CarriedBy(directory, workspaceRoot));
         return InstalledModules.In(directory, [])
             .Select(path => Path.GetFileName(path))
             .Where(file => !owned.Contains(file))
@@ -283,19 +283,33 @@ public static class WorkspacePacking
     }
 
     /// <summary>
+    /// The containers the last <c>tales workspace pack</c> of
+    /// <paramref name="workspaceRoot"/> carried into <paramref name="directory"/>
+    /// (its <c>workspace.json</c> dependencies, when that list names this
+    /// workspace), or none.
+    /// </summary>
+    public static IReadOnlyList<string> CarriedBy(string directory, string workspaceRoot) =>
+        PageWorkspace.Read(directory) is { Workspace: string root } list && root == workspaceRoot
+            ? list.Required.Select(file => Path.GetFileName(file)).ToList()
+            : [];
+
+    /// <summary>
     /// Copies the containers directly in <paramref name="workspace"/>'s
     /// <c>tales.json</c> module folders (packed modules it requires, such as a
     /// released extension in <c>deps/</c>, which the desktop player opens in
     /// place) into <paramref name="directory"/> beside its packed modules, for
-    /// a browser page, and removes the ones in <paramref name="earlier"/> (what
-    /// the last pack carried) that are gone. Returns their file names. A file
-    /// the workspace packs itself is left out, and when two folders hold the
-    /// same file name, the first folder's copy is carried. A copy whose size
-    /// and modified time match its source is left as it is.
+    /// a browser page, each named by its module ID and version, and removes the
+    /// ones its last pack carried there that are gone. Returns their file
+    /// names. A module version the workspace packs itself is left out, and
+    /// when two folders hold the same module version, the first folder's copy
+    /// is carried. A copy whose size and modified time match its source is
+    /// left as it is. A container that doesn't open is named in
+    /// <paramref name="notes"/>.
     /// </summary>
-    public static List<string> CarryRequired(Workspace workspace, string directory, IReadOnlyList<string> earlier)
+    public static List<string> CarryRequired(Workspace workspace, string directory, IModuleContainerOpener containers, List<string> notes)
     {
         string target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        IReadOnlyList<string> earlier = CarriedBy(directory, workspace.RootDirectory);
         HashSet<string> packed = Packed(directory, workspace.RootDirectory).ToHashSet(StringComparer.Ordinal);
         List<string> carried = [];
         foreach (string folder in workspace.ModuleDirectories)
@@ -307,8 +321,8 @@ public static class WorkspacePacking
 
             foreach (string container in InstalledModules.In(folder, []))
             {
-                string name = Path.GetFileName(container);
-                if (packed.Contains(name) || carried.Contains(name))
+                string? name = ContainerName(container, containers, notes);
+                if (name is null || packed.Contains(name) || carried.Contains(name))
                 {
                     continue;
                 }
@@ -318,7 +332,7 @@ public static class WorkspacePacking
             }
         }
 
-        foreach (string name in earlier.Select(file => Path.GetFileName(file)))
+        foreach (string name in earlier)
         {
             if (!carried.Contains(name) && !packed.Contains(name))
             {
@@ -327,6 +341,27 @@ public static class WorkspacePacking
         }
 
         return carried;
+    }
+
+    /// <summary>The file name a page gives <paramref name="container"/>'s module: its ID and version.</summary>
+    private static string? ContainerName(string container, IModuleContainerOpener containers, List<string> notes)
+    {
+        List<ModuleDiagnostic> problems = [];
+        try
+        {
+            using OpenedModuleContainer opened = containers.Open(container);
+            if (ManifestReader.Read(opened.Source, problems) is ModuleManifest manifest)
+            {
+                return InstalledModules.FileName(manifest.Id, manifest.Version);
+            }
+        }
+        catch (IOException exception)
+        {
+            problems.Add(new ModuleDiagnostic("module.container", exception.Message, File: container));
+        }
+
+        notes.Add($"{container} wasn't copied to the page: {(problems.Count > 0 ? problems[0].Message : "it holds no module.json")}");
+        return null;
     }
 
     private static void CopyChanged(string source, string destination)
@@ -402,7 +437,7 @@ public static class WorkspacePacking
 /// and the containers of the modules they require that the page doesn't carry
 /// as they are, which go beside the page's own versions.
 /// </summary>
-public sealed record PageWorkspaceList(List<string> Containers, List<string> Notes, string? Start = null, List<string>? Dependencies = null)
+public sealed record PageWorkspaceList(List<string> Containers, List<string> Notes, string? Start = null, List<string>? Dependencies = null, string? Workspace = null)
 {
     public IReadOnlyList<string> Required => Dependencies ?? [];
 }
@@ -434,6 +469,11 @@ public static class PageWorkspace
             written["start"] = list.Start;
         }
 
+        if (list.Workspace is not null)
+        {
+            written["workspace"] = list.Workspace;
+        }
+
         File.WriteAllText(Path.Combine(directory, FileName), written.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
     }
 
@@ -453,7 +493,8 @@ public static class PageWorkspace
         {
             JsonNode? list = JsonNode.Parse(File.ReadAllText(path));
             string? start = list?["start"] is JsonValue value && value.TryGetValue(out string? campaign) ? campaign : null;
-            return new PageWorkspaceList(Strings(list?["modules"]), Strings(list?["notes"]), start, Strings(list?["dependencies"]));
+            string? workspace = list?["workspace"] is JsonValue root && root.TryGetValue(out string? owner) ? owner : null;
+            return new PageWorkspaceList(Strings(list?["modules"]), Strings(list?["notes"]), start, Strings(list?["dependencies"]), workspace);
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or IOException)
         {

@@ -227,12 +227,13 @@ left alone, and a module with errors keeps its last good container. It writes
 `workspace.json` beside the containers, listing them with the notes the desktop
 Game would show (default folder `.tales/page/`). The `.rpak` files directly in
 the workspace's `tales.json` module folders (packed modules it requires, such
-as a released extension in `deps/`) are copied beside them and listed as its
-`dependencies`, as the desktop player opens them in place; when two folders
-hold the same file name, the first folder's is copied. Give it a folder of its
-own: it refuses one holding containers it didn't pack or copy there, such as
-the page's own `product.rpak`, and only ever removes containers it packed or
-copied. `talesWorkspace.reload`
+as a released extension in `deps/`) are copied beside them, named by module ID
+and version, and listed as its `dependencies`, as the desktop player opens
+them in place; when two folders hold the same module version, the first
+folder's is copied. Give it a folder of its own: it refuses one holding
+containers this workspace didn't pack or copy there, such as the page's own
+`product.rpak` or another workspace's modules, and only ever removes
+containers it packed or copied. `talesWorkspace.reload`
 installs what the list names into the page (the Engine's
 `rustyContent.install`) and runs `tales.reload`, which opens the containers the
 newest list names, and only those, in place of the page's built-in copies and

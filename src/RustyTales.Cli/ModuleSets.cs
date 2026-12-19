@@ -87,6 +87,16 @@ internal static class ModuleSets
     }
 
     /// <summary>
+    /// <see cref="WorkspacePacking.CarryRequired"/> with the Engine's container
+    /// reader, for <c>tales workspace pack</c>.
+    /// </summary>
+    public static List<string> CarryRequired(Workspace workspace, string packed, List<string> notes)
+    {
+        using EngineTestHost host = EngineTestHost.Create();
+        return host.Call(engine => WorkspacePacking.CarryRequired(workspace, packed, new CliContainerOpener(engine.Content), notes));
+    }
+
+    /// <summary>
     /// For a browser export: every module the <paramref name="authored"/>
     /// modules load with that the site must carry, with the container it came
     /// from. A module the page's <paramref name="productContainer"/> carries

@@ -586,6 +586,48 @@ public sealed class WorkspaceModulesTests
     }
 
     [Fact]
+    public void AnotherWorkspacesPackLeavesTheContainersOnePackCarriedAlone()
+    {
+        // #11967: mines packs into a shared folder while its campaign has an error (so it packs nothing
+        // of its own), but still carries its deps; a second workspace packing there must not take them.
+        using TempModules scratch = new();
+        string fixture = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "release-0.1.0-fuse");
+        string mines = Path.Combine(scratch.Root, "mines");
+        CopyDirectory(Path.Combine(fixture, "source", "mines"), Path.Combine(mines, "modules", "mines"));
+        Directory.CreateDirectory(Path.Combine(mines, "deps"));
+        string[] powder = ["powder-art-0.1.0.rpak", "powder-fuse-0.1.0.rpak", "powder-rules-0.1.0.rpak"];
+        foreach (string pack in powder)
+        {
+            File.Copy(Path.Combine(fixture, "modules", pack), Path.Combine(mines, "deps", pack));
+        }
+
+        WriteWorkspace(mines, ["modules/mines"], "modules", "deps");
+        string campaign = Path.Combine(mines, "modules", "mines", "campaign.json");
+        string good = File.ReadAllText(campaign);
+        File.WriteAllText(campaign, good.Replace("\"powder-art:stone_slate\"", "\"powder-art:no_such_skin\"", StringComparison.Ordinal));
+        string shared = Path.Combine(scratch.Root, "shared");
+        (int code, string printed) = CampaignTests.Run(scratch, "workspace", "pack", mines, "--out", shared);
+        Assert.Equal(TalesCli.Invalid, code);
+        Assert.Empty(PageWorkspace.Read(shared)!.Containers);
+        Assert.Equal(powder, PageWorkspace.Read(shared)!.Required.Order(StringComparer.Ordinal));
+
+        string other = Path.Combine(scratch.Root, "other");
+        CopyDirectory(Path.Combine(fixture, "source", "mines-drill"), Path.Combine(other, "modules", "mines-drill"));
+        WriteWorkspace(other, ["modules/mines-drill"], "modules");
+        (code, printed) = CampaignTests.Run(scratch, "workspace", "pack", other, "--out", shared);
+        Assert.Equal(TalesCli.Invalid, code);
+        Assert.Contains("didn't pack there", printed, StringComparison.Ordinal);
+        Assert.All(powder, file => Assert.True(File.Exists(Path.Combine(shared, file)), file));
+
+        // The workspace that carried them packs there again, fixed, and keeps them.
+        File.WriteAllText(campaign, good);
+        (code, printed) = CampaignTests.Run(scratch, "workspace", "pack", mines, "--out", shared);
+        Assert.True(code == 0, printed);
+        Assert.Equal(["mines-0.1.0.rpak"], PageWorkspace.Read(shared)!.Containers);
+        Assert.Equal(powder, PageWorkspace.Read(shared)!.Required.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public void AWebExportsDependencyGoesBesideThePagesOwnVersion()
     {
         // #11922: two campaigns need classic 0.1.0 (built into the page) and 0.1.1 (carried); the page keeps both.
@@ -723,6 +765,28 @@ public sealed class WorkspaceModulesTests
         Assert.Equal(File.ReadAllBytes(Path.Combine(workspace, "deps-rules", "module.rpak")), File.ReadAllBytes(Path.Combine(site, "modules", "classic-0.1.1.rpak")));
         Assert.Equal(File.ReadAllBytes(Path.Combine(workspace, "deps-art", "module.rpak")), File.ReadAllBytes(Path.Combine(site, "modules", "placeholder-art-0.1.1.rpak")));
         Assert.False(File.Exists(Path.Combine(site, "modules", "module.rpak")));
+
+        // #11967: a playtest page packed from the workspace carries both too, and opens the campaign.
+        string packed = Path.Combine(scratch.Root, "playtest", "workspace");
+        (code, printed) = CampaignTests.Run(scratch, "workspace", "pack", workspace, "--out", packed);
+        Assert.True(code == 0, printed);
+        Assert.Equal(["classic-0.1.1.rpak", "placeholder-art-0.1.1.rpak"], PageWorkspace.Read(packed)!.Required.Order(StringComparer.Ordinal));
+        Assert.Equal(File.ReadAllBytes(Path.Combine(workspace, "deps-art", "module.rpak")), File.ReadAllBytes(Path.Combine(packed, "placeholder-art-0.1.1.rpak")));
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(problems =>
+            {
+                List<ProductContentBundle> modules = [];
+                WorkspaceModules.OpenInstalledByPage(engine.Content, packed, modules, problems);
+                return modules;
+            });
+            List<string> problems = [];
+            IReadOnlyList<CampaignChoice> campaigns = library.Campaigns(problems);
+            Assert.True(problems.Count == 0, string.Join("\n", problems));
+            ModuleSet set = library.Load(Assert.Single(campaigns, campaign => campaign.Title == "The Sample Crypt").Bundle, []);
+            Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(diagnostic => diagnostic.Message)));
+        });
     }
 
     [Fact]

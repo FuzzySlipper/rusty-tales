@@ -157,7 +157,6 @@ internal static class WorkspaceCommand
             : Path.Combine(workspace.RootDirectory, ".tales", "page");
         Workspace authoring = workspace.WithInferredAuthoring() ?? workspace;
         List<string> foreign = Directory.Exists(packed) ? WorkspacePacking.Foreign(packed, authoring.RootDirectory) : [];
-        IReadOnlyList<string> earlier = PageWorkspace.Read(packed)?.Required ?? [];
         if (foreign.Count > 0)
         {
             return output.Problems([new ModuleDiagnostic(
@@ -176,8 +175,8 @@ internal static class WorkspaceCommand
         Directory.CreateDirectory(packed);
         ModuleSets.PackWorkspace(workspace, domains, packed, notes);
         List<string> containers = WorkspacePacking.Packed(packed, authoring.RootDirectory);
-        List<string> dependencies = WorkspacePacking.CarryRequired(workspace, packed, earlier);
-        PageWorkspace.Write(packed, new PageWorkspaceList(containers, notes, Dependencies: dependencies));
+        List<string> dependencies = ModuleSets.CarryRequired(workspace, packed, notes);
+        PageWorkspace.Write(packed, new PageWorkspaceList(containers, notes, Dependencies: dependencies, Workspace: authoring.RootDirectory));
         return output.WorkspacePacked(workspace, packed, containers, dependencies, notes);
     }
 
