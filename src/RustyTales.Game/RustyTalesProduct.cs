@@ -96,7 +96,9 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
             }
 
             _view.Tick();
-            if (_view.NeedsOverlayRepublish())
+            List<string> decalWarnings = _view.Decals.TakeWarnings();
+            _session.Log.AddRange(decalWarnings.Select(warning => $"Warning: {warning}"));
+            if (decalWarnings.Count > 0 || _view.NeedsOverlayRepublish())
             {
                 PublishUiProjection();
             }
@@ -291,6 +293,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
         projection["hosting"] = _session.Hosting.Readout(_engine);
         projection["video"] = _video.Readout();
         projection["fxPreview"] = _view.FxPreview.Readout();
+        projection["decals"] = _view.Decals.Readout();
         projection["sceneCover"] = _view.SceneCoverReadout();
         UiValue value = SessionProjection.ToUiValue(projection);
         _engine.Ui.PublishProjection(new UiProjection(_uiStream, value));

@@ -43,7 +43,7 @@ internal static class PresentationCues
 
     public static DefinitionType SetDecalOp { get; } = new(
         "set_decal",
-        "Places, moves or removes a saved stamp of an fx definition's decals (only its decals: not its particles, sprites or lights) on a cell of an area. Saved with the game.",
+        "Places, moves or removes a saved stamp of an fx definition's decals (only its decals: not its particles, sprites or lights) on a cell of an area. Saved with the game. Until the Engine draws several decal images in one view (rusty-engine #11971), an area's decals share one image: a stamp whose image differs from the area's fx decals or its other stamps is refused.",
         [
             new("id", new TextKind(), true, "Decal ID, unique within the area; setting it again moves or replaces the stamp."),
             new("fx", new ReferenceKind("fx"), false, "The fx definition (module:id) whose decals to stamp; it must declare decals. Required unless remove is true."),
@@ -190,6 +190,20 @@ internal static class PresentationCues
         if (!fx.Json.TryGetProperty("decals", out JsonElement decals) || decals.GetArrayLength() == 0)
         {
             throw new ScriptValueException($"set_decal's fx {fx.QualifiedId} declares no decals; give it a \"decals\" list, or use spawn_fx for a one-shot effect.");
+        }
+
+        // One decal image per view until rusty-engine #11971: refuse a stamp that would need a second.
+        List<Definition> images = DecalImages.OfFx(campaign.Rules, fx);
+        if (images.Count > 1)
+        {
+            throw new ScriptValueException($"set_decal's fx {fx.QualifiedId} needs {images.Count} decal images ({string.Join(", ", images.Select(image => image.QualifiedId))}), but {DecalImages.EngineLimit}.");
+        }
+
+        if (images.Count == 1 && DecalImages.OtherIn(campaign.Rules, campaign.Campaign, area, images[0], key) is (Definition shown, string source))
+        {
+            throw new ScriptValueException(
+                $"set_decal can't stamp {fx.QualifiedId} in {area.QualifiedId}: its image {images[0].QualifiedId} would join {shown.QualifiedId} from {source}, and {DecalImages.EngineLimit}. "
+                + "Remove the other stamps first (set_decal with remove: true), or stamp an fx whose decals use the same image.");
         }
 
         (int x, int y) = json.TryGetProperty("at", out JsonElement at)

@@ -37,7 +37,6 @@ public sealed class EnvironmentalFx : IDisposable
     private string? _areaKey;
     private string? _atmosphereKey;
     private bool _atmosphereApplied;
-    private bool _decalAtlasSet;
     private double _elapsedSeconds;
 
     // Fog and bloom as last sent, and the ease a script's set_atmosphere transition runs toward new values.
@@ -50,9 +49,13 @@ public sealed class EnvironmentalFx : IDisposable
     private double _easeSeconds;
     private double _easeElapsed;
 
+    /// <summary>The camera's one decal image, which every decal the scene places goes through.</summary>
+    internal DecalImage Decals { get; }
+
     public EnvironmentalFx(IEngineContext engine, SceneIds ids)
     {
         _engine = engine;
+        Decals = new DecalImage(engine);
         // An area's fx number their emitters, sprites, lights and decals from the start of these blocks each time it is built.
         _emitterIds = ids.Emitters.Reserve(10_000);
         _spriteIds = ids.Objects.Reserve(10_000);
@@ -399,7 +402,6 @@ public sealed class EnvironmentalFx : IDisposable
         ulong nextEmitterId = _emitterIds.First;
         ulong nextLightId = _lightIds.First;
         ulong nextDecalId = _decalIds.First;
-        RenderResource? decalAtlasTexture = null;
 
         if (resolved.FxOwner is Definition fxOwner && resolved.Fx is JsonElement areaFxList)
         {
@@ -421,8 +423,7 @@ public sealed class EnvironmentalFx : IDisposable
                     textureFor,
                     ref nextEmitterId,
                     ref nextLightId,
-                    ref nextDecalId,
-                    ref decalAtlasTexture));
+                    ref nextDecalId));
                 fxIdx++;
             }
         }
@@ -453,8 +454,7 @@ public sealed class EnvironmentalFx : IDisposable
                         textureFor,
                         ref nextEmitterId,
                         ref nextLightId,
-                        ref nextDecalId,
-                        ref decalAtlasTexture));
+                        ref nextDecalId));
                 }
 
                 if (cell.TryGetProperty("fx", out JsonElement fxList))
@@ -478,8 +478,7 @@ public sealed class EnvironmentalFx : IDisposable
                             textureFor,
                             ref nextEmitterId,
                             ref nextLightId,
-                            ref nextDecalId,
-                            ref decalAtlasTexture));
+                            ref nextDecalId));
                         fxIdx++;
                     }
                 }
@@ -511,14 +510,7 @@ public sealed class EnvironmentalFx : IDisposable
                 ref nextEmitterId,
                 ref nextLightId,
                 ref nextDecalId,
-                ref decalAtlasTexture,
                 decalYaw: (float)stamp.Rotation));
-        }
-
-        if (decalAtlasTexture is not null)
-        {
-            _engine.CameraView.SetDecalAtlas(new DecalAtlasRequest(decalAtlasTexture, default, default));
-            _decalAtlasSet = true;
         }
 
         _emitterIds.CheckUsedTo(nextEmitterId);
@@ -541,7 +533,6 @@ public sealed class EnvironmentalFx : IDisposable
         ref ulong nextEmitterId,
         ref ulong nextLightId,
         ref ulong nextDecalId,
-        ref RenderResource? decalAtlasTexture,
         float? decalYaw = null)
     {
         // A set_decal stamp (decalYaw given) draws only the fx's decals, turned by decalYaw degrees.
@@ -692,7 +683,6 @@ public sealed class EnvironmentalFx : IDisposable
                 Definition asset = rules.Reference(fxDef, $"$.decals[{dIdx}].asset");
                 if (textureFor(set, asset) is RenderResource tex)
                 {
-                    decalAtlasTexture ??= tex;
                     Vector3 size = OptionalVec3(d, "size", new Vector3(0.9f, 0.5f, 0.9f));
                     Vector3 localOffset = OptionalVec3(d, "offset", Vector3.Zero);
                     Color color = ParseColor(d, "color", new Color(1f, 1f, 1f, 1f));
@@ -700,14 +690,14 @@ public sealed class EnvironmentalFx : IDisposable
                         ? ParseRgb(emEl.GetString()!) * OptionalFloat(d, "emission_intensity", 1f)
                         : Vector3.Zero;
                     float yawRad = (OptionalFloat(d, "rotation", 0f) + (decalYaw ?? 0f)) * MathF.PI / 180f;
-                    decals.Add(new DecalSlot(nextDecalId++, size, localOffset, color, emission, Quaternion.CreateFromAxisAngle(Vector3.UnitY, yawRad)));
+                    decals.Add(new DecalSlot(nextDecalId++, tex, asset.QualifiedId, size, localOffset, color, emission, Quaternion.CreateFromAxisAngle(Vector3.UnitY, yawRad)));
                 }
 
                 dIdx++;
             }
         }
 
-        return new FxInstance(kind, cellIndex, fxIndex, cellX, cellY, basePos, offset, emitters, sprites, lights, decals, _activeDecals);
+        return new FxInstance(kind, cellIndex, fxIndex, cellX, cellY, basePos, offset, emitters, sprites, lights, decals, _activeDecals, Decals);
     }
 
     private SpriteSlot? CreateSpriteSlot(Definition asset, RenderResource tex, (int Width, int Height) imageSize, JsonElement layer)
@@ -816,14 +806,10 @@ public sealed class EnvironmentalFx : IDisposable
         foreach (ulong decalId in _activeDecals)
         {
             _engine.CameraView.RemoveDecal(new DecalRemoval(decalId));
+            Decals.Removed(decalId);
         }
 
         _activeDecals.Clear();
-        if (_decalAtlasSet)
-        {
-            _engine.CameraView.SetDecalAtlas(new DecalAtlasRequest(default, default, default));
-            _decalAtlasSet = false;
-        }
         // Queue owned sprite playbacks/appearances/atlases for reverse-order release after the next snapshot publishes.
         _retiredResources.AddRange(_ownedResources);
         _ownedResources.Clear();
@@ -1101,9 +1087,11 @@ public sealed class EnvironmentalFx : IDisposable
         public Vector3 WorldPosition { get; set; }
     }
 
-    private sealed class DecalSlot(ulong decalId, Vector3 size, Vector3 localOffset, Color color, Vector3 emission, Quaternion rotation)
+    private sealed class DecalSlot(ulong decalId, RenderResource texture, string image, Vector3 size, Vector3 localOffset, Color color, Vector3 emission, Quaternion rotation)
     {
         public ulong DecalId { get; } = decalId;
+        public RenderResource Texture { get; } = texture;
+        public string Image { get; } = image;
         public Vector3 Size { get; } = size;
         public Vector3 LocalOffset { get; } = localOffset;
         public Color Color { get; } = color;
@@ -1124,7 +1112,8 @@ public sealed class EnvironmentalFx : IDisposable
         List<SpriteSlot> sprites,
         List<LightSlot> lights,
         List<DecalSlot> decals,
-        List<ulong> activeDecals)
+        List<ulong> activeDecals,
+        DecalImage decalImage)
     {
         public InstanceKind Kind { get; } = kind;
         public int CellIndex { get; } = cellIndex;
@@ -1180,7 +1169,7 @@ public sealed class EnvironmentalFx : IDisposable
 
             foreach (DecalSlot slot in decals)
             {
-                if (visible && !slot.Placed)
+                if (visible && !slot.Placed && decalImage.Place(slot.DecalId, slot.Texture, slot.Image))
                 {
                     Vector3 center = anchor + slot.LocalOffset;
                     engine.CameraView.SetDecal(new DecalRequest(
@@ -1204,6 +1193,7 @@ public sealed class EnvironmentalFx : IDisposable
                 else if (!visible && slot.Placed)
                 {
                     engine.CameraView.RemoveDecal(new DecalRemoval(slot.DecalId));
+                    decalImage.Removed(slot.DecalId);
                     slot.Placed = false;
                     activeDecals.Remove(slot.DecalId);
                 }
@@ -1250,6 +1240,7 @@ public sealed class EnvironmentalFx : IDisposable
                 if (slot.Placed)
                 {
                     engine.CameraView.RemoveDecal(new DecalRemoval(slot.DecalId));
+                    decalImage.Removed(slot.DecalId);
                     slot.Placed = false;
                 }
             }

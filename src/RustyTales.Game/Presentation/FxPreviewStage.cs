@@ -77,7 +77,6 @@ public sealed class FxPreviewStage : IDisposable
     private double _elapsedSeconds;
     private double _cycleElapsed;
     private int _triggerCount;
-    private bool _decalAtlasSet;
 
     public FxPreviewStage(IEngineContext engine, SceneIds ids, EnvironmentalFx fx)
     {
@@ -634,7 +633,6 @@ public sealed class FxPreviewStage : IDisposable
         if (activeSet?.Rules is { } rules && textureFor is not null && root.TryGetProperty("decals", out JsonElement dList) && dList.ValueKind == JsonValueKind.Array)
         {
             ulong nextDecalId = _previewDecalIds.First;
-            RenderResource? decalAtlas = null;
             foreach (JsonElement d in dList.EnumerateArray())
             {
                 if (!d.TryGetProperty("asset", out JsonElement assetEl) || assetEl.ValueKind != JsonValueKind.String)
@@ -649,13 +647,6 @@ public sealed class FxPreviewStage : IDisposable
                     continue;
                 }
 
-                if (decalAtlas is null)
-                {
-                    decalAtlas = tex;
-                    _engine.CameraView.SetDecalAtlas(new DecalAtlasRequest(decalAtlas, default, default));
-                    _decalAtlasSet = true;
-                }
-
                 Vector3 size = EnvironmentalFx.OptionalVec3(d, "size", new Vector3(0.9f, 0.5f, 0.9f));
                 Vector3 localOffset = EnvironmentalFx.OptionalVec3(d, "offset", Vector3.Zero);
                 Color color = EnvironmentalFx.ParseColor(d, "color", new Color(1f, 1f, 1f, 1f));
@@ -665,6 +656,11 @@ public sealed class FxPreviewStage : IDisposable
                 float yawRad = EnvironmentalFx.OptionalFloat(d, "rotation", 0f) * MathF.PI / 180f;
                 ulong decalId = nextDecalId++;
                 _previewDecalIds.CheckUsedTo(nextDecalId);
+                if (!_fx.Decals.Place(decalId, tex, assetDef.QualifiedId))
+                {
+                    continue;
+                }
+
                 _engine.CameraView.SetDecal(new DecalRequest(
                     decalId,
                     new Vector3(baseAnchor.X, 0.02f, baseAnchor.Z) + localOffset,
@@ -814,14 +810,10 @@ public sealed class FxPreviewStage : IDisposable
         foreach (ulong decalId in _activeDecals)
         {
             _engine.CameraView.RemoveDecal(new DecalRemoval(decalId));
+            _fx.Decals.Removed(decalId);
         }
 
         _activeDecals.Clear();
-        if (_decalAtlasSet)
-        {
-            _engine.CameraView.SetDecalAtlas(new DecalAtlasRequest(default, default, default));
-            _decalAtlasSet = false;
-        }
 
         _retiredResources.AddRange(_ownedResources);
         _ownedResources.Clear();

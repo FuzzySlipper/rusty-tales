@@ -34,8 +34,6 @@ public sealed class CombatChoreography : IDisposable
     private readonly List<ActiveDecal> _decals = [];
     private readonly List<IDisposable> _retired = [];
 
-    private RenderResource? _decalAtlasTex;
-    private bool _decalAtlasBound;
     private int _observedFacts;
     private string? _fightKey;
     private double _elapsedSeconds;
@@ -279,6 +277,7 @@ public sealed class CombatChoreography : IDisposable
                 if (decal.RemainingSeconds <= 0f)
                 {
                     _engine.CameraView.RemoveDecal(new DecalRemoval(decal.DecalId));
+                    _fxHost.Decals.Removed(decal.DecalId);
                     _decals.RemoveAt(i);
                 }
             }
@@ -988,23 +987,10 @@ public sealed class CombatChoreography : IDisposable
             foreach (JsonElement d in decalsEl.EnumerateArray())
             {
                 string layerPath = $"$.decals[{idx++}]";
-                if (rules.TryReference(fxDef, $"{layerPath}.asset") is Definition asset
-                    && _textureFor(set, asset) is RenderResource tex)
-                {
-                    if (!_decalAtlasBound || _decalAtlasTex != tex)
-                    {
-                        _engine.CameraView.SetDecalAtlas(new DecalAtlasRequest(tex, default, default));
-                        _decalAtlasTex = tex;
-                        _decalAtlasBound = true;
-                    }
-                }
-                else if (!_decalAtlasBound)
-                {
-                    RenderResource fallback = _fxHost.GetSoftDotTexture();
-                    _engine.CameraView.SetDecalAtlas(new DecalAtlasRequest(fallback, default, default));
-                    _decalAtlasTex = fallback;
-                    _decalAtlasBound = true;
-                }
+                (RenderResource texture, string image) = rules.TryReference(fxDef, $"{layerPath}.asset") is Definition asset
+                    && _textureFor(set, asset) is RenderResource tex
+                        ? (tex, asset.QualifiedId)
+                        : (_fxHost.GetSoftDotTexture(), "soft dot");
 
                 Vector3 rawSize = EnvironmentalFx.OptionalVec3(d, "size", new Vector3(0.95f, 0.5f, 0.95f));
                 Vector3 size = new(
@@ -1019,6 +1005,11 @@ public sealed class CombatChoreography : IDisposable
                 Vector3 emission = new(MathF.Max(0f, rawEmission.X), MathF.Max(0f, rawEmission.Y), MathF.Max(0f, rawEmission.Z));
                 float yawRad = EnvironmentalFx.OptionalFloat(d, "rotation", 0f) * MathF.PI / 180f;
                 ulong decalId = AllocDecalId();
+                if (!_fxHost.Decals.Place(decalId, texture, image))
+                {
+                    continue;
+                }
+
                 Vector3 floorCenter = new(anchor.X + localOff.X, 0.02f + localOff.Y, anchor.Z + localOff.Z);
                 float life = decalDuration > 0f && float.IsFinite(decalDuration) ? decalDuration : 0f;
                 float fade = life > 0f ? MathF.Min(life, MathF.Min(1.2f, life * 0.35f)) : 0f;
@@ -1252,15 +1243,10 @@ public sealed class CombatChoreography : IDisposable
         foreach (ActiveDecal d in _decals)
         {
             _engine.CameraView.RemoveDecal(new DecalRemoval(d.DecalId));
+            _fxHost.Decals.Removed(d.DecalId);
         }
 
         _decals.Clear();
-        if (_decalAtlasBound)
-        {
-            _engine.CameraView.SetDecalAtlas(new DecalAtlasRequest(default, default, default));
-            _decalAtlasBound = false;
-            _decalAtlasTex = null;
-        }
     }
 
     private ulong AllocObjectId() => _objectIds.Cycle(_nextObjectOffset++);

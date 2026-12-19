@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Modules;
 
@@ -251,6 +252,15 @@ public sealed partial class RuleSetBuilder
 
     private void CheckFxDecals(Definition fx, JsonElement decals)
     {
+        List<Definition> images = DecalImages.OfFx(_rules, fx);
+        if (images.Count > 1)
+        {
+            int second = Enumerable.Range(0, decals.GetArrayLength())
+                .First(at => _rules.TryReference(fx, $"$.decals[{at}].asset") == images[1]);
+            Error(fx, "fx.decals", $"$.decals[{second}].asset",
+                $"{fx.QualifiedId}'s decals name {images.Count} images ({string.Join(", ", images.Select(image => image.QualifiedId))}), but {DecalImages.EngineLimit}. Give every decal of one fx the same image.");
+        }
+
         int index = 0;
         foreach (JsonElement decal in decals.EnumerateArray())
         {
@@ -320,6 +330,28 @@ public sealed partial class RuleSetBuilder
     }
 
     private void CheckAreaAtmosphere(Definition area) => CheckAtmosphere(area, "area.atmosphere");
+
+    /// <summary>An area's own fx (and the campaign atmosphere fx it inherits) put down one decal image, until rusty-engine #11971.</summary>
+    private void CheckAreaDecalImages(Definition area, Definition? campaign)
+    {
+        Definition? first = null;
+        Definition? firstFx = null;
+        foreach ((Definition fx, Definition owner, string path) in DecalImages.AuthoredFx(_rules, area, campaign))
+        {
+            Definition image = DecalImages.OfFx(_rules, fx)[0];
+            if (first is null)
+            {
+                first = image;
+                firstFx = fx;
+            }
+            else if (image != first)
+            {
+                Error(owner, "area.decals", path,
+                    $"{area.QualifiedId} shows the decal images {first.QualifiedId} (from {firstFx!.QualifiedId}) and {image.QualifiedId} (from {fx.QualifiedId}), but {DecalImages.EngineLimit}. Use fx whose decals share one image in one area.");
+                return;
+            }
+        }
+    }
 
     private void CheckAtmosphere(Definition owner, string rule)
     {

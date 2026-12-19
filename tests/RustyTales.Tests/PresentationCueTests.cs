@@ -37,6 +37,9 @@ public sealed class PresentationCueTests
         command("scorch", function () {
           op({ op: "set_decal", id: "scorch_1", fx: "wizardry-art:firebolt_impact", at: [1, 0], rotation: 30 });
         });
+        command("sigil", function () {
+          op({ op: "set_decal", id: "sigil_1", fx: "wizardry-art:smite_impact", at: [2, 0] });
+        });
         command("unscorch", function () {
           op({ op: "set_decal", id: "scorch_1", remove: true });
         });
@@ -128,6 +131,12 @@ public sealed class PresentationCueTests
         Assert.Contains("sky.color must be a hex colour", Failure(runner, "bad-colour"));
         Assert.Contains("fog.color must be a hex colour", Failure(runner, "bad-fog"));
         Assert.Contains("sky.color must be a hex colour", Failure(runner, "bad-sky-after-clear"));
+
+        // One decal image per view until rusty-engine #11971: a stamp on a second image is refused.
+        string second = Failure(runner, "sigil");
+        Assert.Contains("set_decal can't stamp wizardry-art:smite_impact in cue-test:yard: its image wizardry-art:radiant_sigil_tex would join wizardry-art:scorch_mark_tex from the stamp \"scorch_1\" (wizardry-art:firebolt_impact)", second);
+        Assert.Contains("rusty-engine #11971", second);
+        Assert.Contains("set_decal with remove: true", second);
         Assert.Equal("#3a2a40", Resolve(runner, area).ResolvedFogColor);
         Assert.Equal("exponential", Resolve(runner, area).Fog!.Value.GetProperty("mode").GetString());
         Assert.Equal(600, Resolve(runner, area).Precipitation!.Value.GetProperty("drops").GetInt32());
@@ -161,6 +170,59 @@ public sealed class PresentationCueTests
         Assert.Null(Resolve(after, area).Precipitation);
         Assert.DoesNotContain(after.Execute("unscorch", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact);
         Assert.Empty(reloaded.Features.ScriptDecals);
+
+        // With the scorch gone the area shows no decal image, so the sigil may take it.
+        Assert.DoesNotContain(after.Execute("sigil", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact);
+        Assert.Equal("wizardry-art:smite_impact", Assert.Single(reloaded.Features.ScriptDecals).Value.Fx);
+    }
+
+    [Fact]
+    public void Authored_data_that_needs_two_decal_images_in_one_view_is_refused()
+    {
+        using TempModules modules = new();
+        string moduleDir = modules.Manifest("decal-test", """
+        {
+          "format": 1, "id": "decal-test", "kind": "campaign", "version": "1.0.0", "title": "Decal images", "provenance": "Original test fixture.",
+          "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "wizardry-art", "version": "^0.1.0" }]
+        }
+        """);
+        modules.Write("decal-test/fx.json", """
+        [
+          { "type": "fx", "id": "mixed", "name": "Mixed", "decals": [
+            { "asset": "wizardry-art:scorch_mark_tex" }, { "asset": "wizardry-art:scorch_mark_tex" }, { "asset": "wizardry-art:radiant_sigil_tex" } ] },
+          { "type": "fx", "id": "scorch", "name": "Scorch", "decals": [{ "asset": "wizardry-art:scorch_mark_tex" }] },
+          { "type": "fx", "id": "sigil", "name": "Sigil", "decals": [{ "asset": "wizardry-art:radiant_sigil_tex" }] }
+        ]
+        """);
+        modules.Write("decal-test/area.json", """
+        [
+          {
+            "type": "area", "id": "pair", "name": "Pair",
+            "map": ["+--+--+", "|     |", "+--+--+"],
+            "cells": [{ "at": [0, 0], "fx": [{ "fx": "scorch" }] }, { "at": [1, 0], "fx": [{ "fx": "sigil" }] }],
+            "entries": { "start": { "at": [0, 0], "facing": "east" } }
+          },
+          {
+            "type": "area", "id": "alike", "name": "Alike",
+            "map": ["+--+--+", "|     |", "+--+--+"],
+            "cells": [{ "at": [0, 0], "fx": [{ "fx": "scorch" }] }, { "at": [1, 0], "fx": [{ "fx": "scorch" }] }],
+            "entries": { "start": { "at": [0, 0], "facing": "east" } }
+          }
+        ]
+        """);
+        modules.Write("decal-test/campaign.json", """
+        { "type": "campaign", "id": "run", "name": "Run", "party": { "min": 1, "max": 4 }, "start": { "area": "alike", "entry": "start" } }
+        """);
+
+        ModuleSet set = ModuleLoader.Load(moduleDir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        Assert.Equal(2, set.Diagnostics.Count);
+        ModuleDiagnostic fx = Assert.Single(set.Diagnostics, diagnostic => diagnostic.Rule == "fx.decals");
+        Assert.Equal("$[0].decals[2].asset", fx.JsonPath);
+        Assert.Contains("decal-test:mixed's decals name 2 images (wizardry-art:scorch_mark_tex, wizardry-art:radiant_sigil_tex)", fx.Message);
+        Assert.Contains("rusty-engine #11971", fx.Message);
+        ModuleDiagnostic area = Assert.Single(set.Diagnostics, diagnostic => diagnostic.Rule == "area.decals");
+        Assert.Equal("$[0].cells[1].fx[0].fx", area.JsonPath);
+        Assert.Contains("decal-test:pair shows the decal images wizardry-art:scorch_mark_tex (from decal-test:scorch) and wizardry-art:radiant_sigil_tex (from decal-test:sigil)", area.Message);
     }
 
     private const string TileScript = """

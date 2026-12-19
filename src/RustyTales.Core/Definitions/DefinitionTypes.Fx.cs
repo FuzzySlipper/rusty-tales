@@ -94,7 +94,7 @@ public static partial class DefinitionTypes
             new("particles", new ListKind(FxParticleLayerKind), false, "Engine PresentationParticleDescriptor emitters (looping or burst)."),
             new("sprites", new ListKind(FxSpriteLayerKind), false, "Animated or glowing billboard sprites with additive/softness/emission/wind controls."),
             new("lights", new ListKind(FxLightLayerKind), false, "Dynamic point lights with optional flicker."),
-            new("decals", new ListKind(FxDecalLayerKind), false, "Projected world decals (floor sigils, scorch marks, splatters)."),
+            new("decals", new ListKind(FxDecalLayerKind), false, "Projected world decals (floor sigils, scorch marks, splatters). One view draws one decal image until rusty-engine #11971: every decal of one fx names the same image, and so do the fx one area shows; a decal on another image in view isn't drawn and is logged."),
             new("shader", FxShaderKind, false, "Optional custom WGSL shader resource and uniform defaults."),
             new("sound", new ReferenceKind("asset", "sound"), false, "Optional one-shot sound asset associated with this effect."),
         ],

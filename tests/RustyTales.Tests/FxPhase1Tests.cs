@@ -214,6 +214,91 @@ public sealed class FxPhase1Tests
     }
 
     [Fact]
+    public void AViewDrawsOneDecalImageAndReportsADecalOnAnother()
+    {
+        // rusty-goldbox #11938 review: two stamps on different images drew the first image for both. Until
+        // rusty-engine #11971 a view shows one decal image; a decal on another isn't drawn and is reported.
+        using TempModules modules = new();
+        string rulesDir = modules.Module("rules", "ruleset");
+        modules.Write("rules/attr.json", """{ "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 }""");
+        modules.Write("rules/hp.json", """{ "type": "track", "id": "hp", "name": "HP", "max": "10" }""");
+        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "array", "array": [12], "default": true }""");
+        string artDir = modules.Module("art", "assets");
+        File.WriteAllBytes(Path.Combine(artDir, "scorch.png"), RuntimeTileMutationTests.SolidPng(16, 16, 40, 30, 20));
+        File.WriteAllBytes(Path.Combine(artDir, "sigil.png"), RuntimeTileMutationTests.SolidPng(16, 16, 240, 220, 120));
+        modules.Write("art/assets.json", """
+            [
+              { "type": "asset", "id": "scorch", "media": "image", "file": "scorch.png" },
+              { "type": "asset", "id": "sigil", "media": "image", "file": "sigil.png" }
+            ]
+            """);
+        string taleDir = modules.Module("tale", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}");
+        modules.Write("tale/campaign.json", """
+            [
+              { "type": "campaign", "id": "tale", "name": "Decal Tale", "start": { "area": "yard", "entry": "in" }, "party": { "min": 1, "max": 1 } },
+              { "type": "area", "id": "yard", "name": "Yard", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } },
+              { "type": "fx", "id": "scorch", "name": "Scorch", "decals": [{ "asset": "art:scorch" }] },
+              { "type": "fx", "id": "sigil", "name": "Sigil", "decals": [{ "asset": "art:sigil" }] }
+            ]
+            """);
+        string packedDir = Path.Combine(modules.Root, "packed");
+        Directory.CreateDirectory(packedDir);
+        List<string> containers = [];
+        foreach (string dir in new[] { rulesDir, artDir, taleDir })
+        {
+            string rpak = Path.Combine(packedDir, $"{Path.GetFileName(dir)}.rpak");
+            Assert.Null(ContentPacker.Pack(dir, rpak));
+            containers.Add(rpak);
+        }
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            session.Refresh();
+            Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = Assert.Single(session.Campaigns).Bundle, seed = "1" }));
+            Run(session, engine, """{ "action": "roll", "name": "Ada" }""");
+            Run(session, engine, """{ "action": "begin" }""");
+            Core.Campaigns.CampaignRunner runner = session.Runner!;
+            Core.Definitions.Definition area = runner.State.Area;
+
+            SceneIds ids = new();
+            SceneArt art = new(engine, library);
+            using EnvironmentalFx fx = new(engine, ids);
+            void Show() => fx.Show(
+                session.Rules!, session.Set!, runner, area, area.QualifiedId, art.TextureFor, false,
+                runner.Lighting.EvaluateLighting(area), []);
+
+            // Two stamps on different images, as a save made before set_decal refused the second holds.
+            Dictionary<string, Core.Domains.ScriptDecal> stamps = runner.State.Features.ScriptDecals;
+            stamps[$"{area.QualifiedId}@burn"] = new Core.Domains.ScriptDecal("tale:scorch", 0, 0, 0);
+            stamps[$"{area.QualifiedId}@mark"] = new Core.Domains.ScriptDecal("tale:sigil", 1, 0, 0);
+            Show();
+            Assert.Equal("art:scorch", fx.Decals.Image);
+            Assert.Equal(["art:sigil"], fx.Decals.NotDrawn);
+            string warning = Assert.Single(fx.Decals.TakeWarnings());
+            Assert.Equal("A decal on art:sigil isn't drawn: this view shows art:scorch, and the Engine draws one decal image per view (rusty-engine #11971).", warning);
+            Assert.Equal(1, fx.Decals.Readout()["placed"]!.GetValue<int>());
+
+            // Showing the area again reports nothing new.
+            Show();
+            Assert.Empty(fx.Decals.TakeWarnings());
+
+            // Once the scorch is gone, the sigil takes the view.
+            stamps.Remove($"{area.QualifiedId}@burn");
+            Show();
+            Assert.Equal("art:sigil", fx.Decals.Image);
+            Assert.Empty(fx.Decals.NotDrawn);
+            Assert.Empty(fx.Decals.TakeWarnings());
+
+            stamps.Clear();
+            Show();
+            Assert.Null(fx.Decals.Image);
+        });
+    }
+
+    [Fact]
     public void ATimedFogAndBloomCueEasesInAndOutOfAClearArea()
     {
         // rusty-goldbox #11938 review: in an area with no atmosphere of its own, a set_atmosphere with a

@@ -307,7 +307,7 @@ public sealed class PrefabRenderer : IDisposable
         {
             if (current is not null)
             {
-                current.Retire(_engine, _retired, _activeDecals);
+                current.Retire(_engine, _retired, _activeDecals, _fxHost.Decals);
                 _live.Remove(instanceKey);
             }
 
@@ -331,7 +331,7 @@ public sealed class PrefabRenderer : IDisposable
             }
         }
 
-        current.UpdateAndEmit(_engine, visible, _elapsedSeconds, facts, _activeDecals, trOverride, _pendingTweens);
+        current.UpdateAndEmit(_engine, visible, _elapsedSeconds, facts, _activeDecals, _fxHost.Decals, trOverride, _pendingTweens);
     }
 
     private void EvictMissing(HashSet<int> present)
@@ -339,7 +339,7 @@ public sealed class PrefabRenderer : IDisposable
         List<int> removedCells = _live.Keys.Where(k => !present.Contains(k)).ToList();
         foreach (int k in removedCells)
         {
-            _live[k].Retire(_engine, _retired, _activeDecals);
+            _live[k].Retire(_engine, _retired, _activeDecals, _fxHost.Decals);
             _live.Remove(k);
         }
     }
@@ -362,7 +362,7 @@ public sealed class PrefabRenderer : IDisposable
     {
         foreach (LivePrefab prefab in _live.Values)
         {
-            prefab.Retire(_engine, _retired, _activeDecals);
+            prefab.Retire(_engine, _retired, _activeDecals, _fxHost.Decals);
         }
 
         _live.Clear();
@@ -802,10 +802,10 @@ public sealed class PrefabRenderer : IDisposable
             foreach (JsonElement d in decalsEl.EnumerateArray())
             {
                 string layerPath = $"$.decals[{idx++}]";
-                if (rules.TryReference(fxDef, $"{layerPath}.asset") is Definition asset
-                    && _textureFor(set, asset) is RenderResource tex)
+                if (rules.TryReference(fxDef, $"{layerPath}.asset") is not Definition asset
+                    || _textureFor(set, asset) is not RenderResource tex)
                 {
-                    _engine.CameraView.SetDecalAtlas(new DecalAtlasRequest(tex, default, default));
+                    continue;
                 }
 
                 Vector3 size = EnvironmentalFx.OptionalVec3(d, "size", new Vector3(0.9f, 0.5f, 0.9f));
@@ -815,7 +815,7 @@ public sealed class PrefabRenderer : IDisposable
                     ? EnvironmentalFx.ParseRgb(emEl.GetString()!) * EnvironmentalFx.OptionalFloat(d, "emission_intensity", 1f)
                     : Vector3.Zero;
                 float yawRad = EnvironmentalFx.OptionalFloat(d, "rotation", 0f) * MathF.PI / 180f;
-                decals.Add(new DecalSlot(AllocDecalId(), size, localOff, color, emission, Quaternion.CreateFromAxisAngle(Vector3.UnitY, yawRad)));
+                decals.Add(new DecalSlot(AllocDecalId(), tex, asset.QualifiedId, size, localOff, color, emission, Quaternion.CreateFromAxisAngle(Vector3.UnitY, yawRad)));
             }
         }
     }
@@ -928,9 +928,13 @@ public sealed class PrefabRenderer : IDisposable
         public void Dispose() => light.Dispose();
     }
 
-    private sealed class DecalSlot(ulong decalId, Vector3 size, Vector3 localOffset, Color color, Vector3 emission, Quaternion rotation)
+    private sealed class DecalSlot(ulong decalId, RenderResource texture, string image, Vector3 size, Vector3 localOffset, Color color, Vector3 emission, Quaternion rotation)
     {
         public ulong DecalId { get; } = decalId;
+
+        public RenderResource Texture { get; } = texture;
+
+        public string Image { get; } = image;
 
         public Vector3 Size { get; } = size;
 
@@ -979,6 +983,7 @@ public sealed class PrefabRenderer : IDisposable
             double elapsed,
             List<AppearanceFact> facts,
             HashSet<ulong> activeDecals,
+            DecalImage decalImage,
             WorldTransformOverride? transformOverride = null,
             List<(ulong ObjectId, Transform From, Transform To, double Duration, string Easing)>? pendingTweens = null)
         {
@@ -1021,7 +1026,7 @@ public sealed class PrefabRenderer : IDisposable
 
             foreach (DecalSlot d in decals)
             {
-                if (visible && !d.Placed)
+                if (visible && !d.Placed && decalImage.Place(d.DecalId, d.Texture, d.Image))
                 {
                     engine.CameraView.SetDecal(new DecalRequest(
                         d.DecalId,
@@ -1044,6 +1049,7 @@ public sealed class PrefabRenderer : IDisposable
                 else if (!visible && d.Placed)
                 {
                     engine.CameraView.RemoveDecal(new DecalRemoval(d.DecalId));
+                    decalImage.Removed(d.DecalId);
                     d.Placed = false;
                     activeDecals.Remove(d.DecalId);
                 }
@@ -1066,7 +1072,7 @@ public sealed class PrefabRenderer : IDisposable
             return changed;
         }
 
-        public void Retire(IEngineContext engine, List<IDisposable> retired, HashSet<ulong> activeDecals)
+        public void Retire(IEngineContext engine, List<IDisposable> retired, HashSet<ulong> activeDecals, DecalImage decalImage)
         {
             foreach (EmitterSlot e in Emitters)
             {
@@ -1083,6 +1089,7 @@ public sealed class PrefabRenderer : IDisposable
                 if (d.Placed)
                 {
                     engine.CameraView.RemoveDecal(new DecalRemoval(d.DecalId));
+                    decalImage.Removed(d.DecalId);
                     d.Placed = false;
                     activeDecals.Remove(d.DecalId);
                 }
