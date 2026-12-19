@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Checks a packaged Tales release the way an outside author meets it:
+#
+#   scripts/release/smoke.sh <archive-dir> <version> <rid>
+#
+# <archive-dir> holds rusty-tales-<version>-<rid>.tar.gz and its .sha256, as
+# the release workflow makes them. The script serves them and the launchers
+# from a local HTTP mirror laid out like GitHub Releases, installs `tales` with
+# the public installer (install-tales.sh, or install-tales.ps1 on Windows),
+# then stops the mirror and puts stubs that refuse to run (and are checked
+# for at the end) first on PATH for Node.js, npx, the .NET SDK, rusty and
+# any other tsc. With only the installed release, it then:
+#
+#   - makes a workspace from a kit and checks it pins this release,
+#   - gives the ruleset a TypeScript script, checks a type error comes back as
+#     the bundled compiler's script.ts2322, fixes it and validates,
+#   - builds, plays the kit's smoke script, and exports,
+#   - checks the packed ruleset carries the compiled script and not its .ts,
+#     and plays the campaign against the packed modules alone,
+#   - starts the desktop player on the workspace and checks it stays up.
+#
+# Run in CI by .github/workflows/release.yml; needs bash, curl, tar, sed and
+# Python 3 (for the mirror), and pwsh on Windows.
+set -euo pipefail
+
+archives=$(cd "$1" && pwd)
+version=$2
+rid=$3
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+work=${RUNNER_TEMP:-$(mktemp -d)}/tales-smoke
+
+fail() {
+  echo "smoke: $*" >&2
+  exit 1
+}
+
+step() {
+  echo "smoke: $*"
+}
+
+case "$rid" in
+  win-x64) windows=1; exe=.exe ;;
+  *) windows=0; exe= ;;
+esac
+
+native() {
+  if [ "$windows" = 1 ]; then cygpath -w "$1"; else printf '%s' "$1"; fi
+}
+
+[ ! -e "$work" ] || fail "$work already exists; remove it or set RUNNER_TEMP elsewhere."
+mkdir -p "$work/mirror/tales-v$version" "$work/bin"
+name="rusty-tales-$version-$rid"
+cp "$archives/$name.tar.gz" "$archives/$name.tar.gz.sha256" "$work/mirror/tales-v$version/"
+cp "$repo/scripts/release/tales.sh" "$repo/scripts/release/tales.ps1" "$work/mirror/"
+
+python=$(command -v python3 || command -v python) || fail "Python 3 is needed for the local release mirror."
+port=$("$python" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+"$python" -m http.server "$port" --bind 127.0.0.1 --directory "$(native "$work/mirror")" > "$work/mirror.log" 2>&1 &
+server=$!
+trap 'kill "$server" 2> /dev/null || true' EXIT
+for _ in $(seq 1 50); do
+  kill -0 "$server" 2> /dev/null || fail "the release mirror didn't start: $(cat "$work/mirror.log")"
+  curl -fsS "http://127.0.0.1:$port/tales-v$version/$name.tar.gz.sha256" > /dev/null 2>&1 && break
+  sleep 0.2
+done
+
+mirror="http://127.0.0.1:$port"
+export TALES_RELEASES="$mirror"
+export TALES_CACHE
+TALES_CACHE=$(native "$work/cache")
+
+step "installing Tales $version with the public installer from $mirror"
+if [ "$windows" = 1 ]; then
+  TALES_LAUNCHER_URL="$mirror/tales.ps1" pwsh -NoProfile -File "$(native "$repo/scripts/install-tales.ps1")" -Version "$version" -BinDir "$(native "$work/bin")"
+  tales() { "$work/bin/tales.cmd" "$@"; }
+else
+  TALES_LAUNCHER_URL="$mirror/tales.sh" TALES_BIN_DIR="$work/bin" sh "$repo/scripts/install-tales.sh" "$version"
+  tales() { "$work/bin/tales" "$@"; }
+fi
+
+release="$work/cache/pairs/$version"
+[ -x "$release/typescript/tsc$exe" ] || fail "the installed release has no typescript/tsc$exe."
+
+step "going offline: stopping the mirror, and putting stubs that refuse to run first on PATH for node, npx, dotnet, rusty and tsc"
+kill "$server"
+wait "$server" 2> /dev/null || true
+trap - EXIT
+mkdir -p "$work/blocked"
+blocked_log="$work/blocked.log"
+for tool in node npx dotnet rusty tsc; do
+  printf '#!/bin/sh\necho "%s $*" >> "%s"\necho "smoke: %s is not available on a clean machine" >&2\nexit 97\n' "$tool" "$blocked_log" "$tool" > "$work/blocked/$tool"
+  chmod +x "$work/blocked/$tool"
+  if [ "$windows" = 1 ]; then
+    printf '@echo %s %%* >> "%s"\r\n@echo smoke: %s is not available on a clean machine 1>&2\r\n@exit /b 97\r\n' "$tool" "$(native "$blocked_log")" "$tool" > "$work/blocked/$tool.cmd"
+  fi
+done
+export PATH="$work/blocked:$work/bin:$PATH"
+unset DOTNET_ROOT DOTNET_ROOT_X64 DOTNET_HOST_PATH NODE_PATH
+
+cd "$work"
+reported=$(tales --version)
+case "$reported" in
+  *"$version"*) ;;
+  *) fail "tales --version says $reported, not $version." ;;
+esac
+
+step "making a workspace from the tactical-dungeon kit"
+tales workspace new smoke --kit tactical-dungeon
+cd smoke
+tr -d '\n\r ' < tales.json | grep -q "\"tales\":{\"version\":\"$version\"}" || fail "the new workspace doesn't pin Tales $version: $(cat tales.json)"
+
+step "giving the ruleset a TypeScript script"
+rules=modules/smoke-rules
+mkdir -p "$rules/scripts"
+sed -e 's|"requires": \[\],|"requires": [],\
+  "scripts": { "files": ["scripts/rules.ts"], "state": { "rests": 0 } },|' "$rules/module.json" > "$rules/module.json.new"
+mv "$rules/module.json.new" "$rules/module.json"
+printf 'scripts/*.ts\n' >> "$rules/.rusty-exclude"
+printf 'const restBonus: number = "two";\non("signal:rested", (_payload, state) => {\n    set("rests", state.rests + restBonus);\n});\n' > "$rules/scripts/rules.ts"
+if tales module validate "$rules" > "$work/type-error.txt" 2>&1; then
+  fail "a type error in rules.ts validated: $(cat "$work/type-error.txt")"
+fi
+grep -q "script.ts2322" "$work/type-error.txt" || fail "the type error didn't come back as script.ts2322: $(cat "$work/type-error.txt")"
+sed -e 's/restBonus: number = "two"/restBonus: number = 2/' "$rules/scripts/rules.ts" > "$rules/scripts/rules.ts.new"
+mv "$rules/scripts/rules.ts.new" "$rules/scripts/rules.ts"
+tales module validate "$rules"
+
+step "building, playing and exporting"
+tales workspace build
+tales play --campaign modules/smoke --modules modules --script scripts/smoke.txt --seed 1 --fail-on-refusal > /dev/null
+tales workspace export
+
+step "checking the packed ruleset carries compiled scripts and no TypeScript"
+"$release/bin/rusty$exe" inspect-content "$(native "$PWD/exports/smoke-rules-0.1.0.rpak")" > "$work/rules-contents.json"
+grep -q '"scripts/out/rules.js"' "$work/rules-contents.json" || fail "the packed ruleset has no scripts/out/rules.js."
+! grep -q '"scripts/rules.ts"' "$work/rules-contents.json" || fail "the packed ruleset still carries scripts/rules.ts."
+tales play --campaign modules/smoke --modules exports --script scripts/smoke.txt --seed 1 --fail-on-refusal > /dev/null
+
+step "starting the desktop player on the workspace"
+tales workspace launch > "$work/launch.log" 2>&1 &
+launch=$!
+sleep 20
+if ! kill -0 "$launch" 2> /dev/null; then
+  wait "$launch" || true
+  fail "the player exited within 20 seconds: $(cat "$work/launch.log")"
+fi
+
+if [ "$windows" = 1 ]; then
+  taskkill //F //T //PID "$(cat "/proc/$launch/winpid")" > /dev/null
+else
+  pkill -f "$release/" || true
+  kill "$launch" 2> /dev/null || true
+fi
+wait "$launch" 2> /dev/null || true
+
+[ ! -s "$blocked_log" ] || fail "something ran a tool a clean machine doesn't have: $(cat "$blocked_log")"
+step "Tales $version ($rid) installed and ran on its own."

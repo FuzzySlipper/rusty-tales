@@ -78,31 +78,26 @@ jobs:
       - name: Stage the release
         run: scripts/release/package.sh out
 
-      - name: Check the release runs on its own
-        run: |
-          release="out/rusty-tales-${{ steps.version.outputs.version }}-${{ matrix.rid }}"
-          tales="$release/tools/RustyTales.Cli/tales"
-          "$tales" --version
-          "$tales" workspace new "$RUNNER_TEMP/smoke" --kit tactical-dungeon
-          cd "$RUNNER_TEMP/smoke"
-          "$GITHUB_WORKSPACE/$tales" workspace build
-          "$GITHUB_WORKSPACE/$tales" play --campaign modules/smoke --modules modules --script scripts/smoke.txt --seed 1 --fail-on-refusal > /dev/null
-          "$GITHUB_WORKSPACE/$tales" workspace export
-
       - name: Archive
         id: archive
         run: |
           name="rusty-tales-${{ steps.version.outputs.version }}-${{ matrix.rid }}"
-          tar -czf "$name.tar.gz" -C out "$name"
-          if command -v sha256sum > /dev/null; then sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"; else shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"; fi
+          mkdir archives
+          tar -czf "archives/$name.tar.gz" -C out "$name"
+          (cd archives && if command -v sha256sum > /dev/null; then sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"; else shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"; fi)
           echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      # Installs the archive with the public installer from a local mirror,
+      # then works offline with no Node.js, .NET SDK or rusty on PATH.
+      - name: Check the installed release works on its own
+        run: scripts/release/smoke.sh archives "${{ steps.version.outputs.version }}" "${{ matrix.rid }}"
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.archive.outputs.name }}
           path: |
-            ${{ steps.archive.outputs.name }}.tar.gz
-            ${{ steps.archive.outputs.name }}.tar.gz.sha256
+            archives/${{ steps.archive.outputs.name }}.tar.gz
+            archives/${{ steps.archive.outputs.name }}.tar.gz.sha256
           if-no-files-found: error
 
   publish:

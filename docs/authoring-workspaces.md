@@ -252,9 +252,9 @@ available from the loaded domains.
   `scripts/out/tales.d.ts` (typed against registered domains and loaded module
   IDs, so an unknown ID is a compile error), a restricted standard library
   without `Date` or `Math.random`, a `tsconfig.json`, and compiled `.js` files
-  using the pinned TypeScript 7 native compiler (7.1.2): the one a Tales release
+  using the pinned TypeScript 7 native compiler (7.0.2): the one a Tales release
   carries in `typescript/`, or from a source build the same version through
-  `npx --package typescript@7.1.2 -- tsc` (Node.js 20+). The generated
+  `npx --package typescript@7.0.2 -- tsc` (Node.js 20+). The generated
   `tsconfig.json` uses `"module": "preserve"` (TypeScript 7 has no `"none"`); a
   script without `import` or `export` stays a classic script.
 - **Git hygiene:** add `modules/*/scripts/out/` (or `**/scripts/out/`) to
@@ -285,8 +285,11 @@ Install the `tales` command once (README, "Installing Tales"). Inside the
 workspace, `tales` runs the pinned release from the Tales cache
 (`${XDG_CACHE_HOME:-~/.cache}/rusty-tales/pairs/<version>`). It downloads that
 release from the `tales-v<version>` GitHub Release the first time and runs
-offline after that. To move to a newer Tales, edit the version. Everything
-runs from the release:
+offline after that. From outside the workspace, a `workspace` or `module`
+command that names it (`tales workspace build ~/my-world`) uses its pin too.
+A release's own `tales`, run directly, refuses to build, pack or play a
+workspace pinned to another release (`workspace.tales.release`). To move to a
+newer Tales, edit the version. Everything runs from the release:
 
 ```bash
 tales workspace build                  # validate and stage; compiles scripts with the release's TypeScript

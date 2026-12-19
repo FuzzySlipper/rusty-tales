@@ -5,8 +5,9 @@
 # version:
 #
 #   1. $TALES_VERSION, when set;
-#   2. "tales": { "version" } in the nearest tales.json at or above the current
-#      directory (what `tales workspace new` writes);
+#   2. "tales": { "version" } in the nearest tales.json at or above the path a
+#      `workspace` or `module` command names (`tales workspace build ../game`),
+#      else the current directory (what `tales workspace new` writes);
 #   3. the version `tales --install-release` installed last.
 #
 # and runs that release's own `tales` from the Tales cache
@@ -84,8 +85,45 @@ install_release() {
   echo "tales: installed Tales $version in $target" >&2
 }
 
+# Where to look for the tales.json whose pin picks the release: the path a
+# `workspace` or `module` command names (`tales workspace build ../other`),
+# else the current directory. A path that doesn't exist yet (`workspace new
+# dir`) counts from its nearest existing parent.
+start_directory() {
+  case "${1:-}" in
+    workspace | module) ;;
+    *) pwd; return 0 ;;
+  esac
+
+  shift
+  [ $# -gt 0 ] && shift
+  target=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --kit | --id | --title | --commit | --repository | --out | --modules | --extension)
+        shift
+        [ $# -gt 0 ] && shift
+        ;;
+      -*) shift ;;
+      *) target=$1; break ;;
+    esac
+  done
+
+  [ -n "$target" ] || { pwd; return 0; }
+  case "$target" in
+    /*) ;;
+    *) target="$(pwd)/$target" ;;
+  esac
+
+  while [ ! -d "$target" ]; do
+    target=$(dirname "$target")
+  done
+
+  (cd "$target" && pwd)
+}
+
 pinned() {
-  directory=$(pwd)
+  directory=$(start_directory "$@")
   while :; do
     if [ -f "$directory/tales.json" ]; then
       tr -d '\n\r' < "$directory/tales.json" \
@@ -122,7 +160,7 @@ case "${1:-}" in
     ;;
 esac
 
-version=${TALES_VERSION:-$(pinned)}
+version=${TALES_VERSION:-$(pinned "$@")}
 if [ -z "$version" ]; then
   version=$(cat "$cache/default" 2>/dev/null || true)
 fi

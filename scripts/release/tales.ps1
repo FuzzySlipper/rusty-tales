@@ -3,7 +3,8 @@
 # install-tales.ps1 puts this script and tales.cmd, which runs it, in
 # ~\.local\bin. The Windows counterpart of tales.sh: each run picks a Tales
 # version from $env:TALES_VERSION, else "tales": { "version" } in the nearest
-# tales.json at or above the current directory, else the version
+# tales.json at or above the path a `workspace` or `module` command names,
+# else the current directory, else the version
 # `tales --install-release` installed last, and runs that release's own tales
 # from the Tales cache (%LOCALAPPDATA%\rusty-tales\pairs\<version>), fetching
 # it from the rusty-tales GitHub Releases the first time.
@@ -66,8 +67,32 @@ function Install-Release([string]$version) {
     [Console]::Error.WriteLine("tales: installed Tales $version in $target")
 }
 
-function Get-Pinned {
-    $directory = (Get-Location).Path
+# Where to look for the tales.json whose pin picks the release: the path a
+# `workspace` or `module` command names (`tales workspace build ..\other`),
+# else the current directory. A path that doesn't exist yet (`workspace new
+# dir`) counts from its nearest existing parent.
+function Get-StartDirectory([object[]]$arguments) {
+    $here = (Get-Location).Path
+    if ($arguments.Count -lt 1 -or @("workspace", "module") -notcontains [string]$arguments[0]) { return $here }
+    $valued = @("--kit", "--id", "--title", "--commit", "--repository", "--out", "--modules", "--extension")
+    $target = ""
+    $index = 2
+    while ($index -lt $arguments.Count) {
+        $argument = [string]$arguments[$index]
+        if ($valued -contains $argument) { $index += 2; continue }
+        if ($argument.StartsWith("-")) { $index += 1; continue }
+        $target = $argument
+        break
+    }
+    if (-not $target) { return $here }
+    $target = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($here, $target))
+    while ($target -and -not (Test-Path $target -PathType Container)) { $target = Split-Path $target -Parent }
+    if ($target) { return $target }
+    return $here
+}
+
+function Get-Pinned([object[]]$arguments) {
+    $directory = Get-StartDirectory $arguments
     while ($directory) {
         $manifest = Join-Path $directory "tales.json"
         if (Test-Path $manifest) {
@@ -101,7 +126,7 @@ if ($args.Count -ge 1 -and $args[0] -eq "--installed") {
     exit 0
 }
 
-$version = if ($env:TALES_VERSION) { $env:TALES_VERSION } else { Get-Pinned }
+$version = if ($env:TALES_VERSION) { $env:TALES_VERSION } else { Get-Pinned $args }
 if (-not $version -and (Test-Path $defaultFile)) { $version = (Get-Content $defaultFile -Raw).Trim() }
 if (-not $version) { Fail "no Tales release is installed; run ``tales --install-release``." }
 Install-Release $version

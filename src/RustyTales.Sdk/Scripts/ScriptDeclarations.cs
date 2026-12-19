@@ -31,7 +31,7 @@ public sealed record ScriptDeclarationContext(
 public static class ScriptDeclarations
 {
     /// <summary>The TypeScript version tools compile with: TypeScript 7's native compiler, which a Tales release carries and a source build runs through <c>npx</c>.</summary>
-    public const string TypeScriptVersion = "7.1.2";
+    public const string TypeScriptVersion = "7.0.2";
 
     /// <summary>The npm package a source build runs through <c>npx</c>.</summary>
     public const string TypeScriptPackage = "typescript@" + TypeScriptVersion;

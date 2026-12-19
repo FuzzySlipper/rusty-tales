@@ -93,7 +93,10 @@ irm https://raw.githubusercontent.com/FuzzySlipper/rusty-tales/main/scripts/inst
 
 This installs the `tales` command ([scripts/release/tales.sh](scripts/release/tales.sh)).
 It runs the release that the nearest `tales.json` pins (`"tales": { "version" }`,
-which `tales workspace new` writes), or else the default one. It fetches a
+which `tales workspace new` writes), looking from the path a `workspace` or
+`module` command names (`tales workspace build ../my-game`) or else the
+current directory, or else the default one. A release's own `tales` refuses
+to build, pack or play a workspace pinned to another release. It fetches a
 pinned release into the Tales cache (`~/.cache/rusty-tales/pairs/<version>`,
 `%LOCALAPPDATA%\rusty-tales` on Windows) the first time it's needed, and after
 that it works offline. `tales --install-release [<version>]` changes the
@@ -109,8 +112,11 @@ tales workspace export                 # packed .rpak modules in exports/
 ```
 
 `scripts/release/package.sh <out>` stages a release for the machine it runs
-on. `.github/workflows/release.yml` builds every platform's release and, on a
-`tales-v<TalesVersion>` tag, publishes them.
+on, and `scripts/release/smoke.sh` checks its archive as an author meets it:
+installed by the public installer, then offline with no Node.js, .NET SDK or
+rusty, through a TypeScript edit, play, export and the player.
+`.github/workflows/release.yml` builds and checks every platform's release
+and, on a `tales-v<TalesVersion>` tag, publishes them.
 
 ## Quick start (players & local dev)
 

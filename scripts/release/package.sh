@@ -39,9 +39,9 @@ esac
 # Moving TypeScriptVersion means updating these from `npm view
 # @typescript/typescript-<platform>@<version> dist.integrity`.
 case "$typescript/$npm_platform" in
-  7.1.2/linux-x64) expected="sha512-LSv/JtN5OWFCbptROBUlqgGaYF1f7oF8jDCvrZiGIUQJZZEfCWI6QPVzV3L/o8at0PavPSzrjVhfUPdpJvg0cg==" ;;
-  7.1.2/win32-x64) expected="sha512-SNVdGaIOq1Ju3DwgbFp6ZgO3mLjR2Glav8VZkTVcfl3yrVVnU5XXKHLHzSNuuQzh/eB72A/+ekqeJ3vr8ofvgQ==" ;;
-  7.1.2/darwin-arm64) expected="sha512-ROVgh8dtipoZEPF/9iT0KXjmSYYqEvJkE0lZ04hCOXuJM7aaZk/cqorkjTTxTg5flNNmgTkinIMKLso7xsqQAA==" ;;
+  7.0.2/linux-x64) expected="sha512-EYdf2cNg7rgCWJnxCdJ+F3V39O8ihb37eHAu1LK8oAFizgTQbPOK7zHHXbPt8rX24COqODXeI3sIf0fCXG7H/A==" ;;
+  7.0.2/win32-x64) expected="sha512-0BQ3HkAHHlKLSp1qRvf3SUhGpGsDuhB/jgFw75guyqbxJqEaS0Cw/VFO8i2nHglJUzQCRtMMR/IBAKE3ETMC4g==" ;;
+  7.0.2/darwin-arm64) expected="sha512-gowzar9MwS/aRWp6f3a4KUqzRjAZjOsmGNCM6LcTgXum+dBfgsBVMN+AgvOCCbguXyick6LJhpBszxMebJ8syA==" ;;
   *) echo "package.sh: no recorded integrity for TypeScript $typescript on $npm_platform; add it to this script." >&2; exit 1 ;;
 esac
 

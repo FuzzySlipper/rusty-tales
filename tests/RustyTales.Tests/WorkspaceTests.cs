@@ -102,6 +102,34 @@ public sealed class WorkspaceTests
     }
 
     [Fact]
+    public void A_release_refuses_a_workspace_pinned_to_another_release_and_a_source_build_does_not()
+    {
+        using TempModules scratch = new();
+        ModuleVersion other = new(TalesVersion.Current.Major, TalesVersion.Current.Minor, TalesVersion.Current.Patch + 1);
+        scratch.Write("tales.json", $$"""{ "modules": ["modules"], "tales": { "version": "{{other}}" } }""");
+        List<ModuleDiagnostic> read = [];
+        Workspace workspace = Workspace.Read(scratch.Root, read)!;
+        Assert.Empty(read);
+
+        List<ModuleDiagnostic> fromRelease = [];
+        WorkspaceCommand.CheckReleasePin(workspace, fromRelease: true, fromRelease);
+        ModuleDiagnostic refused = Assert.Single(fromRelease);
+        Assert.Equal("workspace.tales.release", refused.Rule);
+        Assert.Equal("$.tales.version", refused.JsonPath);
+        Assert.Contains($"pins Tales {other}, but this is Tales {TalesVersion.Text}", refused.Message, StringComparison.Ordinal);
+        Assert.Contains($"tales --install-release {other}", refused.Message, StringComparison.Ordinal);
+
+        List<ModuleDiagnostic> fromSource = [];
+        WorkspaceCommand.CheckReleasePin(workspace, fromRelease: false, fromSource);
+        Assert.Empty(fromSource);
+
+        scratch.Write("tales.json", $$"""{ "modules": ["modules"], "tales": { "version": "{{TalesVersion.Text}}" } }""");
+        List<ModuleDiagnostic> matching = [];
+        WorkspaceCommand.CheckReleasePin(Workspace.Read(scratch.Root, [])!, fromRelease: true, matching);
+        Assert.Empty(matching);
+    }
+
+    [Fact]
     public void Workspace_launch_from_a_source_build_says_how_to_play_the_workspace_instead()
     {
         using TempModules scratch = new();
