@@ -1,0 +1,54 @@
+# Release 0.1.0 replay fixture (rusty-goldbox #11939)
+
+Everything under `modules/`, `saves/` and `transcripts/` was made by the
+**unchanged tales-v0.1.0 release** (commit f02a508e, Engine pair
+0.1.0-dev.9e661c4d5a47), installed with `scripts/install-tales.sh` into a
+clean sandbox with no .NET SDK, Node.js, rusty or Tales source.
+`ReleaseReplayTests` plays these packed modules and loads these saves on
+the current build and requires the same transcripts. That is the N → N+1
+check: a module or save made by a released Tales keeps working, without
+recompiling its scripts.
+
+Don't regenerate these files with a newer build. Doing so would turn the
+check into a self-comparison. If an intended behaviour change makes the
+replay differ, the change breaks what v0.1.0 authors shipped: say so in the
+change, and keep the old answer or migrate it.
+
+## What is here
+
+- `modules/`: the packed `.rpak` files, as `tales workspace export` wrote them on v0.1.0.
+  - `powder-rules`, `powder-art` (a `tactical-dungeon` kit ruleset and art).
+  - `powder-fuse`, a reusable timed-explosive behavior extension. It packs
+    `module.json`, `scripts/out/compiled.json` and `scripts/out/fuse.js`, and
+    **no TypeScript**: its `.rusty-exclude` leaves out `scripts/*.ts`.
+  - Two campaigns that attach it with different configs:
+    - `powder` (powder kegs: `light`/`douse`, 3 s and 6 s fuses).
+    - `mines`, written in a separate empty workspace from only the three
+      packed dependencies above (mines and charges: `trip`/`disarm`,
+      `prime`/`cut`, 1.5 s and 4 s fuses).
+    - `mines` was made with v0.1.0's `tales module new`, which wrote no
+      `.rusty-exclude`. Its pack therefore also carries its `.ts` and
+      compiler metadata (`tales.d.ts`, `tsconfig.json`, `checked`). Later
+      builds write the standard `.rusty-exclude`.
+- `scripts/<campaign>/`: the `tales play` scenario scripts. A `.a`/`.b` pair
+  saves at the end of `.a`, and `.b` continues from that save.
+  - `1-fuse-save`: save with a fuse half burnt; after loading it goes off exactly once.
+  - `2-cancel-one`: two owners each hold a `"fuse"` tag; dousing one leaves
+    the other burning across save and load.
+  - `3-same-tick`: two fuses due on the same step; the first blast destroys
+    the second owner, whose fuse never fires.
+  - `4-clock-jump`: the campaign's own timers bracket a fuse, and a discrete
+    `advance_time` jump fires all three in time order.
+  - `5-area-carry`: a lit object carried into another area keeps its fuse
+    across the move and a save, and goes off there.
+- `transcripts/<campaign>/`: what v0.1.0 printed for each script. On
+  v0.1.0 the Linux and Windows releases printed the same.
+- `saves/<campaign>/`: the saves v0.1.0 wrote at the end of each `.a` script.
+- `source/`: the module sources the packs were made from, for reading only.
+  Nothing loads them.
+
+Run headless on v0.1.0 (seed 7 for `powder`, 11 for `mines`):
+
+```bash
+tales play --campaign modules/powder-0.1.0.rpak --modules modules --seed 7 --script scripts/powder/3-same-tick.txt
+```

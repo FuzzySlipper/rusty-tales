@@ -1,0 +1,144 @@
+[
+  {
+    "type": "event",
+    "id": "intro",
+    "kind": "text",
+    "text": "Your tactical company arrives at the Watchtower Camp outside the Sunken Vault. Step forward to speak with the quartermaster and enter the crypt."
+  },
+  {
+    "type": "event",
+    "id": "hub_menu",
+    "kind": "menu",
+    "text": "The camp quartermaster looks up from a map of the Sunken Vault.",
+    "options": [
+      {
+        "label": "Buy supplies (Outfitter)",
+        "next": "hub_shop"
+      },
+      {
+        "label": "Rest at camp",
+        "next": "hub_rest"
+      },
+      {
+        "label": "Descend into the Sunken Vault",
+        "next": "enter_crypt"
+      },
+      {
+        "label": "Report the Captain's defeat",
+        "when": "campaign.var.captain_defeated",
+        "next": "quest_victory"
+      },
+      {
+        "label": "Step back",
+        "next": "hub_leave"
+      }
+    ]
+  },
+  {
+    "type": "event",
+    "id": "hub_shop",
+    "kind": "shop",
+    "text": "The quartermaster lays out fresh steel and healing draughts.",
+    "items": [
+      {
+        "item": "powder-rules:healing_draught"
+      },
+      {
+        "item": "powder-rules:chain_mail"
+      },
+      {
+        "item": "powder-rules:longsword"
+      }
+    ],
+    "next": "hub_menu"
+  },
+  {
+    "type": "event",
+    "id": "hub_rest",
+    "kind": "rest",
+    "text": "The company rests by the watchfire, restoring hit points and spells.",
+    "tracks": [],
+    "resting": "powder-rules:camp",
+    "periods": 1,
+    "next": "hub_menu"
+  },
+  {
+    "type": "event",
+    "id": "hub_leave",
+    "kind": "text",
+    "text": "You step back to check your packs."
+  },
+  {
+    "type": "event",
+    "id": "enter_crypt",
+    "kind": "teleport",
+    "area": "crypt",
+    "entry": "stairs"
+  },
+  {
+    "type": "event",
+    "id": "patrol_ambush",
+    "kind": "combat",
+    "encounter": "outer_patrol",
+    "combat": "powder-rules:tactical",
+    "on_win": "patrol_won",
+    "on_lose": "party_fallen"
+  },
+  {
+    "type": "event",
+    "id": "patrol_won",
+    "kind": "set",
+    "variable": "gate_cleared",
+    "value": "true",
+    "next": "patrol_key"
+  },
+  {
+    "type": "event",
+    "id": "patrol_key",
+    "kind": "give",
+    "item": "powder-rules:iron_key"
+  },
+  {
+    "type": "event",
+    "id": "boss_fight",
+    "kind": "combat",
+    "encounter": "vault_captain",
+    "combat": "powder-rules:tactical",
+    "on_win": "boss_won",
+    "on_lose": "party_fallen"
+  },
+  {
+    "type": "event",
+    "id": "boss_won",
+    "kind": "set",
+    "variable": "captain_defeated",
+    "value": "true",
+    "next": "return_camp"
+  },
+  {
+    "type": "event",
+    "id": "return_camp",
+    "kind": "teleport",
+    "area": "outpost",
+    "entry": "gate"
+  },
+  {
+    "type": "event",
+    "id": "quest_victory",
+    "kind": "end",
+    "text": "The Watchtower Camp cheers your victory over the Sunken Vault!"
+  },
+  {
+    "type": "event",
+    "id": "party_fallen",
+    "kind": "end",
+    "text": "The expedition falls in the Sunken Vault."
+  },
+  {
+    "type": "event",
+    "id": "to_yard",
+    "kind": "teleport",
+    "area": "yard",
+    "entry": "gate"
+  }
+]

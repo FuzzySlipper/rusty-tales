@@ -480,6 +480,26 @@ internal static class SchemaCommand
                 .ToList(),
         }).ToList();
 
+        // What a script or area data here may use from its own module and its direct requires:
+        // behaviors to attach and exported queries, actions and events (packed modules included).
+        HashSet<string> visible = [set.Root!.Id, .. set.Root.Requires.Select(require => require.Id)];
+        List<ModuleManifest> visibleManifests = set.LoadOrder
+            .Select(loaded => loaded.Manifest)
+            .Where(manifest => visible.Contains(manifest.Id) && manifest.Scripts is not null)
+            .ToList();
+        var behaviors = visibleManifests.SelectMany(manifest => manifest.Scripts!.BehaviorsOrEmpty.Select(behavior => new
+        {
+            id = $"{manifest.Id}:{behavior.Name}",
+            config = behavior.Config.ToTypeScript(optionalNullableFields: true),
+        })).ToList();
+        var exports = visibleManifests.SelectMany(manifest =>
+        {
+            ModuleScriptExports declared = manifest.Scripts!.ExportsOrEmpty;
+            return declared.Queries.Select(query => new { kind = "query", id = $"{manifest.Id}:{query.Name}" })
+                .Concat(declared.Actions.Select(action => new { kind = "action", id = $"{manifest.Id}:{action.Name}" }))
+                .Concat(declared.Events.Select(declaredEvent => new { kind = "event", id = $"{manifest.Id}:{declaredEvent.Name}" }));
+        }).ToList();
+
         if (output.Json)
         {
             output.WriteJson(new
@@ -514,6 +534,8 @@ internal static class SchemaCommand
                 variables,
                 hooks,
                 events,
+                behaviors,
+                exports,
                 authoringTips = new[]
                 {
                     "Group related definitions into JSON arrays in a single .json file (e.g. events.json, monsters.json).",
@@ -553,6 +575,13 @@ internal static class SchemaCommand
         WriteIdList(output, "variables", variables.Select(v => $"{v.scope}.var.{v.id} ({v.type})"));
         WriteIdList(output, "hooks", hooks.Select(h => h.answeredBy.Count == 0 ? $"{h.name} (unanswered)" : $"{h.name} ({string.Join(", then ", h.answeredBy)})"));
         WriteIdList(output, "events", events.Where(e => e.handledBy.Count > 0).Select(e => $"{e.name} ({string.Join(", then ", e.handledBy)})"));
+        WriteIdList(output, "behaviors", behaviors.Select(b => $"{b.id} {b.config}"));
+        WriteIdList(output, "exports", exports.Select(e => $"{e.kind} {e.id}"));
+        if (behaviors.Count > 0 || exports.Count > 0)
+        {
+            output.Line("  (`tales module inspect <module> behaviors` or `exports` gives each one's description, state, payload and an attachment example.)");
+        }
+
         output.Line();
         output.Line("Authoring tips: use multi-definition JSON arrays, \"extends\" for variants, and \"type\": \"patch\" for overrides.");
         return TalesCli.Ok;
@@ -896,7 +925,7 @@ internal static class SchemaCommand
             "Inside a handler:",
             "  state.<field> reads this module's deep-frozen state; set(field, value), after(ms, timer, { payload?, tag? }?), cancel_timer(tag), say(text),",
             "  op({ op: name, ... }), and action(\"module:name\", args?) queue effects applied in order when the handler returns (and not at all if it throws);",
-            "  Timers fire in global chronological order across all modules (tie-broken by module load order, then in-module order), re-checking liveness before each callback so same-tick cancellation/replacement suppresses stale timers; timers scheduled while firing wait for the next clock step.",
+            "  Timers fire in global chronological order across all modules (tie-broken by module load order, then in-module order; behavior timers due at the same time run after module timers, by owner key such as board_object:<area>@<object>, then behavior, then the order they were set — not the order the owners were lit), re-checking liveness before each callback so same-tick cancellation/replacement suppresses stale timers; timers scheduled while firing wait for the next clock step.",
             "  emitEvent(name, payload?) dispatches a declared typed event after the handler's state and effects commit.",
             "  (Legacy emit(signal, payload?) and on(\"signal:<name>\", ...) remain supported for backwards compatibility but are deprecated in favor of scripts.exports.events.)",
             "  query(\"module:name\", args?) calls a directly required module's exported query synchronously and read-only (safe inside hooks and queries).",

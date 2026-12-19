@@ -1,0 +1,75 @@
+[
+  {
+    "type": "campaign",
+    "id": "campaign",
+    "name": "Minefield",
+    "start": {
+      "area": "field",
+      "entry": "gate"
+    },
+    "party": {
+      "min": 1,
+      "max": 6
+    },
+    "starting_party": [
+      "sapper"
+    ],
+    "intro": "intro",
+    "skin": "powder-art:stone_slate",
+    "combat_presentation": "tactical"
+  },
+  {
+    "type": "event",
+    "id": "intro",
+    "kind": "text",
+    "text": "A sapper picks her way into the old minefield."
+  },
+  {
+    "type": "event",
+    "id": "to_bunker",
+    "kind": "teleport",
+    "area": "bunker",
+    "entry": "hatch"
+  },
+  {
+    "type": "npc",
+    "id": "sapper",
+    "character": {
+      "name": "Vell",
+      "creation": "powder-rules:standard",
+      "levels": [
+        {
+          "class": "powder-rules:fighter",
+          "gain": 12
+        }
+      ],
+      "experience": 0,
+      "class_experience": {
+        "powder-rules:fighter": 0
+      },
+      "attributes": {
+        "str": 13,
+        "dex": 15,
+        "con": 14,
+        "wis": 11
+      },
+      "tracks": {
+        "hit_points": {
+          "current": 20,
+          "max": 20
+        },
+        "spells_1": {
+          "current": 0
+        }
+      },
+      "balances": {
+        "gold": 10
+      },
+      "equipment": [
+        "powder-rules:longsword"
+      ],
+      "conditions": [],
+      "portrait": "powder-art:hero_icon"
+    }
+  }
+]

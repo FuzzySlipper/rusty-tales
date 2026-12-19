@@ -1,0 +1,7 @@
+# The camp's bell (2 s) and horn (4 s) bracket the red keg's fuse (3 s); a one-minute nap fires all three in time order.
+bells
+forward
+forward
+light red keg
+nap
+tally

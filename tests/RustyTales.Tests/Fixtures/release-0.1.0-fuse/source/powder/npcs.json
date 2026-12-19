@@ -1,0 +1,37 @@
+[
+  {
+    "type": "npc",
+    "id": "brom",
+    "character": {
+      "name": "Brom",
+      "creation": "powder-rules:standard",
+      "levels": [ { "class": "powder-rules:fighter", "gain": 12 } ],
+      "experience": 0,
+      "class_experience": { "powder-rules:fighter": 0 },
+      "attributes": { "str": 16, "dex": 12, "con": 14, "wis": 10 },
+      "tracks": { "hit_points": { "current": 14, "max": 14 }, "spells_1": { "current": 0 } },
+      "balances": { "gold": 40 },
+      "equipment": ["powder-rules:longsword", "powder-rules:chain_mail"],
+      "conditions": [],
+      "portrait": "powder-art:hero_icon"
+    }
+  },
+  {
+    "type": "npc",
+    "id": "mira",
+    "character": {
+      "name": "Mira",
+      "creation": "powder-rules:standard",
+      "levels": [ { "class": "powder-rules:cleric", "gain": 10 } ],
+      "experience": 0,
+      "class_experience": { "powder-rules:cleric": 0 },
+      "attributes": { "str": 12, "dex": 10, "con": 14, "wis": 16 },
+      "tracks": { "hit_points": { "current": 12, "max": 12 }, "spells_1": { "current": 2 } },
+      "balances": { "gold": 30 },
+      "equipment": ["powder-rules:mace", "powder-rules:chain_mail"],
+      "spells": ["powder-rules:mend_wounds"],
+      "conditions": [],
+      "portrait": "powder-art:hero_icon"
+    }
+  }
+]

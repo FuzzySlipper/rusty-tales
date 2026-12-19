@@ -1,0 +1,43 @@
+{
+  "format": 1,
+  "id": "powder-fuse",
+  "kind": "extension",
+  "version": "0.1.0",
+  "tales": "0.1.0",
+  "title": "Powder fuses",
+  "requires": [
+    { "id": "powder-rules", "version": "^0.1.0" }
+  ],
+  "provenance": "Original content.",
+  "scripts": {
+    "files": ["scripts/fuse.ts"],
+    "state": { "detonations": 0 },
+    "exports": {
+      "queries": {
+        "detonations": { "description": "How many explosives have gone off so far in this game.", "params": {}, "returns": "number" }
+      },
+      "events": {
+        "detonated": {
+          "description": "Raised after an explosive goes off, once its blast has been applied.",
+          "payload": { "record": { "object": "string", "area": "string", "x": "number", "y": "number", "wounded": "number", "destroyed": "string[]" } }
+        }
+      }
+    },
+    "behaviors": {
+      "timed_explosive": {
+        "description": "An object that a verb lights and that explodes when its fuse burns down: it wounds party members in its radius that it can see, destroys other objects in its radius when chain is true, and raises powder-fuse:detonated. 'douse' (or defuse_verb) puts the fuse out.",
+        "owners": ["board_object"],
+        "config": {
+          "fuse_ms": "number",
+          "radius": "number",
+          "damage": "string",
+          "arm_verb": "string?",
+          "defuse_verb": "string?",
+          "chain": "boolean?",
+          "cue": "string?"
+        },
+        "state": { "armed": false }
+      }
+    }
+  }
+}

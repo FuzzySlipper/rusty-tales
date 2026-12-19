@@ -13,6 +13,12 @@ public sealed class CliTests
         Assert.Equal(TalesCli.Ok, Run(modules, "module", "new", "assets", "crypt-art").Code);
         Assert.Equal(TalesCli.Ok, Run(modules, "module", "new", "campaign", "sample", "--require", "classic@^0.1.0", "--require", "crypt-art@*").Code);
 
+        // Every new module leaves its sources and script compiler metadata out of its pack, as kit modules do.
+        foreach (string id in new[] { "classic", "crypt-art", "sample" })
+        {
+            Assert.Equal(Kernel.Modules.BundleExclusions.Standard, File.ReadAllText(Path.Combine(modules.Root, id, Kernel.Modules.BundleExclusions.FileName)));
+        }
+
         (int code, string output) = Run(modules, "module", "deps", "sample", "--json");
 
         Assert.Equal(TalesCli.Ok, code);

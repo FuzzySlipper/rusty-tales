@@ -1,0 +1,16 @@
+seed 7
+> light green keg
+  Can't: Green Keg is already burning.
+> wait 2s
+> wait 2s
+  powder-fuse:timed_explosive on board_object:powder:yard@green_keg: timer fuse (tag fuse) runs.
+  Green Keg explodes!
+  Brom loses 3 hit points (11 left).  [1d4: 3 = 3]
+  Mira loses 4 hit points (8 left).  [1d4: 4 = 4]
+  Removed green_keg (green_keg) from [1, 0].
+  Behaviors on board_object:powder:yard@green_keg cleared (1 instance(s), 0 pending timer(s) cancelled).
+  Camp: green_keg went up in powder:yard at 1,0, wounding 2.
+> tally
+  Detonations so far: 1; the camp heard 1.
+> look
+  Quarry Yard [1, 1], facing north. north: open; east: open; south: wall; west: open.

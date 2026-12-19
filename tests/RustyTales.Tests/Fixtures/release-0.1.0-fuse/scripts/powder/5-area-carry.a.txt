@@ -1,0 +1,7 @@
+# Light the green keg (6 s), pick it up and carry it to the yard, then save there.
+forward
+light green keg
+carry green_keg
+wait 1s
+yard
+wait 2s

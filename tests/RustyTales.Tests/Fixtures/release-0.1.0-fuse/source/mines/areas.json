@@ -1,0 +1,332 @@
+[
+  {
+    "type": "area",
+    "id": "field",
+    "name": "Minefield",
+    "wall_set": "powder-art:wall_set",
+    "clock": {
+      "mode": "real_time"
+    },
+    "map": [
+      "+--+--+--+--+--+",
+      "|              |",
+      "+  +  +  +  +  +",
+      "|              |",
+      "+  +  +  +  +  +",
+      "|              |",
+      "+--+--+--+--+--+"
+    ],
+    "cells": [
+      {
+        "at": [
+          0,
+          0
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          1,
+          0
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          2,
+          0
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          3,
+          0
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          4,
+          0
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          0,
+          1
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          1,
+          1
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          2,
+          1
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          3,
+          1
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          4,
+          1
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          0,
+          2
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          1,
+          2
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          2,
+          2
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          3,
+          2
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          4,
+          2
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      }
+    ],
+    "entries": {
+      "gate": {
+        "at": [
+          0,
+          1
+        ],
+        "facing": "east"
+      }
+    },
+    "objects": [
+      {
+        "id": "north_mine",
+        "name": "North Mine",
+        "aliases": [
+          "north"
+        ],
+        "at": [
+          1,
+          0
+        ],
+        "description": "A pressure mine half buried in the mud.",
+        "behaviors": [
+          {
+            "id": "powder-fuse:timed_explosive",
+            "config": {
+              "arm_verb": "trip",
+              "defuse_verb": "disarm",
+              "radius": 1,
+              "damage": "1d6",
+              "fuse_ms": 1500,
+              "cue": "Click. The north mine starts to whine."
+            }
+          }
+        ]
+      },
+      {
+        "id": "south_mine",
+        "name": "South Mine",
+        "aliases": [
+          "south"
+        ],
+        "at": [
+          1,
+          2
+        ],
+        "description": "A pressure mine with a frayed tripwire.",
+        "behaviors": [
+          {
+            "id": "powder-fuse:timed_explosive",
+            "config": {
+              "arm_verb": "trip",
+              "defuse_verb": "disarm",
+              "radius": 1,
+              "damage": "1d6",
+              "fuse_ms": 1500
+            }
+          }
+        ]
+      },
+      {
+        "id": "satchel",
+        "name": "Satchel Charge",
+        "aliases": [
+          "satchel"
+        ],
+        "at": [
+          2,
+          0
+        ],
+        "description": "A canvas satchel packed with charges.",
+        "behaviors": [
+          {
+            "id": "powder-fuse:timed_explosive",
+            "config": {
+              "arm_verb": "prime",
+              "defuse_verb": "cut",
+              "fuse_ms": 4000,
+              "radius": 1,
+              "damage": "1d6",
+              "cue": "You pull the satchel's cord; it ticks."
+            }
+          }
+        ],
+        "movable": true
+      },
+      {
+        "id": "old_charge",
+        "name": "Old Charge",
+        "aliases": [
+          "old"
+        ],
+        "at": [
+          3,
+          0
+        ],
+        "description": "An old demolition charge on a tripwire.",
+        "behaviors": [
+          {
+            "id": "powder-fuse:timed_explosive",
+            "config": {
+              "arm_verb": "trip",
+              "defuse_verb": "disarm",
+              "radius": 2,
+              "damage": "1d6",
+              "fuse_ms": 1500,
+              "chain": true
+            }
+          }
+        ]
+      },
+      {
+        "id": "rusty_charge",
+        "name": "Rusty Charge",
+        "aliases": [
+          "rusty"
+        ],
+        "at": [
+          3,
+          2
+        ],
+        "description": "A rusty demolition charge on a tripwire.",
+        "behaviors": [
+          {
+            "id": "powder-fuse:timed_explosive",
+            "config": {
+              "arm_verb": "trip",
+              "defuse_verb": "disarm",
+              "radius": 2,
+              "damage": "1d6",
+              "fuse_ms": 1500,
+              "chain": true
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "area",
+    "id": "bunker",
+    "name": "Sapper Bunker",
+    "wall_set": "powder-art:wall_set",
+    "clock": {
+      "mode": "real_time"
+    },
+    "map": [
+      "+--+--+--+",
+      "|        |",
+      "+  +  +  +",
+      "|        |",
+      "+--+--+--+"
+    ],
+    "cells": [
+      {
+        "at": [
+          0,
+          0
+        ],
+        "backdrop": "powder-art:hub_backdrop"
+      },
+      {
+        "at": [
+          1,
+          0
+        ],
+        "backdrop": "powder-art:hub_backdrop"
+      },
+      {
+        "at": [
+          2,
+          0
+        ],
+        "backdrop": "powder-art:hub_backdrop"
+      },
+      {
+        "at": [
+          0,
+          1
+        ],
+        "backdrop": "powder-art:hub_backdrop"
+      },
+      {
+        "at": [
+          1,
+          1
+        ],
+        "backdrop": "powder-art:hub_backdrop"
+      },
+      {
+        "at": [
+          2,
+          1
+        ],
+        "backdrop": "powder-art:hub_backdrop"
+      }
+    ],
+    "entries": {
+      "hatch": {
+        "at": [
+          1,
+          1
+        ],
+        "facing": "east"
+      }
+    }
+  }
+]

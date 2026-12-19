@@ -4,7 +4,7 @@ using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Core.Modules;
 
-/// <summary>Creates a new module directory with a starting <c>module.json</c>.</summary>
+/// <summary>Creates a new module directory with a starting <c>module.json</c> and the standard <c>.rusty-exclude</c>.</summary>
 public static class ModuleScaffold
 {
     public const string InitialVersion = "0.1.0";
@@ -90,6 +90,7 @@ public static class ModuleScaffold
             stream.Write("\n"u8);
         }
 
+        File.WriteAllText(Path.Combine(directory, BundleExclusions.FileName), BundleExclusions.Standard);
         if (kind == ModuleKind.Campaign)
         {
             WriteCampaignStart(directory, title);

@@ -1,0 +1,474 @@
+[
+  {
+    "type": "area",
+    "id": "outpost",
+    "name": "Watchtower Camp",
+    "wall_set": "powder-art:wall_set",
+    "map": [
+      "+--+--+",
+      "|     |",
+      "+--+--+"
+    ],
+    "cells": [
+      {
+        "at": [
+          0,
+          0
+        ],
+        "backdrop": "powder-art:hub_backdrop"
+      },
+      {
+        "at": [
+          1,
+          0
+        ],
+        "backdrop": "powder-art:hub_backdrop",
+        "event": "hub_menu"
+      }
+    ],
+    "entries": {
+      "gate": {
+        "at": [
+          0,
+          0
+        ],
+        "facing": "east"
+      }
+    }
+  },
+  {
+    "type": "area",
+    "id": "crypt",
+    "name": "Sunken Vault",
+    "wall_set": "powder-art:wall_set",
+    "map": [
+      "+--+--+--+",
+      "|     D  |",
+      "+--+--+--+"
+    ],
+    "doors": [
+      {
+        "id": "vault_door",
+        "at": [
+          1,
+          0
+        ],
+        "facing": "east",
+        "key": "powder-rules:iron_key"
+      }
+    ],
+    "cells": [
+      {
+        "at": [
+          0,
+          0
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          1,
+          0
+        ],
+        "backdrop": "powder-art:dungeon_backdrop",
+        "event": "patrol_ambush",
+        "once": true
+      },
+      {
+        "at": [
+          2,
+          0
+        ],
+        "backdrop": "powder-art:dungeon_backdrop",
+        "event": "boss_fight",
+        "once": true
+      }
+    ],
+    "entries": {
+      "stairs": {
+        "at": [
+          0,
+          0
+        ],
+        "facing": "east"
+      }
+    }
+  },
+  {
+    "type": "area",
+    "id": "magazine",
+    "name": "Powder Magazine",
+    "wall_set": "powder-art:wall_set",
+    "clock": {
+      "mode": "real_time"
+    },
+    "map": [
+      "+--+--+--+--+--+--+",
+      "|                 |",
+      "+  +  +  +  +  +  +",
+      "|                 |",
+      "+  +  +  +  +  +  +",
+      "|                 |",
+      "+--+--+--+--+--+--+"
+    ],
+    "cells": [
+      {
+        "at": [
+          0,
+          0
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          1,
+          0
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          2,
+          0
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          3,
+          0
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          4,
+          0
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          5,
+          0
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          0,
+          1
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          1,
+          1
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          2,
+          1
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          3,
+          1
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          4,
+          1
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          5,
+          1
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          0,
+          2
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          1,
+          2
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          2,
+          2
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          3,
+          2
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          4,
+          2
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      },
+      {
+        "at": [
+          5,
+          2
+        ],
+        "backdrop": "powder-art:dungeon_backdrop"
+      }
+    ],
+    "entries": {
+      "door": {
+        "at": [
+          0,
+          1
+        ],
+        "facing": "east"
+      },
+      "back": {
+        "at": [
+          0,
+          0
+        ],
+        "facing": "east"
+      }
+    },
+    "objects": [
+      {
+        "id": "green_keg",
+        "name": "Green Keg",
+        "aliases": [
+          "green"
+        ],
+        "at": [
+          1,
+          0
+        ],
+        "movable": true,
+        "description": "A small keg of powder with a long green fuse.",
+        "behaviors": [
+          {
+            "id": "powder-fuse:timed_explosive",
+            "config": {
+              "fuse_ms": 6000,
+              "radius": 1,
+              "damage": "1d4"
+            }
+          }
+        ]
+      },
+      {
+        "id": "red_keg",
+        "name": "Red Keg",
+        "aliases": [
+          "red"
+        ],
+        "at": [
+          2,
+          0
+        ],
+        "movable": true,
+        "description": "A big keg of black powder, painted red.",
+        "behaviors": [
+          {
+            "id": "powder-fuse:timed_explosive",
+            "config": {
+              "fuse_ms": 3000,
+              "radius": 2,
+              "damage": "1d4",
+              "chain": true,
+              "cue": "The red keg's fuse sputters."
+            }
+          }
+        ]
+      },
+      {
+        "id": "blue_keg",
+        "name": "Blue Keg",
+        "aliases": [
+          "blue"
+        ],
+        "at": [
+          2,
+          2
+        ],
+        "movable": true,
+        "description": "A big keg of black powder, painted blue.",
+        "behaviors": [
+          {
+            "id": "powder-fuse:timed_explosive",
+            "config": {
+              "fuse_ms": 3000,
+              "radius": 2,
+              "damage": "1d4",
+              "chain": true
+            }
+          }
+        ]
+      },
+      {
+        "id": "crate",
+        "name": "Supply Crate",
+        "aliases": [
+          "crate"
+        ],
+        "at": [
+          3,
+          2
+        ],
+        "description": "A crate of lamp oil."
+      },
+      {
+        "id": "black_keg",
+        "name": "Black Keg",
+        "aliases": [
+          "black"
+        ],
+        "at": [
+          5,
+          0
+        ],
+        "movable": true,
+        "description": "A keg of powder, painted black.",
+        "behaviors": [
+          {
+            "id": "powder-fuse:timed_explosive",
+            "config": {
+              "fuse_ms": 3000,
+              "radius": 1,
+              "damage": "1d4"
+            }
+          }
+        ]
+      },
+      {
+        "id": "white_keg",
+        "name": "White Keg",
+        "aliases": [
+          "white"
+        ],
+        "at": [
+          5,
+          2
+        ],
+        "movable": true,
+        "description": "A keg of powder, painted white.",
+        "behaviors": [
+          {
+            "id": "powder-fuse:timed_explosive",
+            "config": {
+              "fuse_ms": 3000,
+              "radius": 1,
+              "damage": "1d4"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "area",
+    "id": "yard",
+    "name": "Quarry Yard",
+    "wall_set": "powder-art:wall_set",
+    "clock": {
+      "mode": "real_time"
+    },
+    "map": [
+      "+--+--+--+--+",
+      "|           |",
+      "+  +  +  +  +",
+      "|           |",
+      "+--+--+--+--+"
+    ],
+    "cells": [
+      {
+        "at": [
+          0,
+          0
+        ],
+        "backdrop": "powder-art:hub_backdrop"
+      },
+      {
+        "at": [
+          1,
+          0
+        ],
+        "backdrop": "powder-art:hub_backdrop"
+      },
+      {
+        "at": [
+          2,
+          0
+        ],
+        "backdrop": "powder-art:hub_backdrop"
+      },
+      {
+        "at": [
+          3,
+          0
+        ],
+        "backdrop": "powder-art:hub_backdrop"
+      },
+      {
+        "at": [
+          0,
+          1
+        ],
+        "backdrop": "powder-art:hub_backdrop"
+      },
+      {
+        "at": [
+          1,
+          1
+        ],
+        "backdrop": "powder-art:hub_backdrop"
+      },
+      {
+        "at": [
+          2,
+          1
+        ],
+        "backdrop": "powder-art:hub_backdrop"
+      },
+      {
+        "at": [
+          3,
+          1
+        ],
+        "backdrop": "powder-art:hub_backdrop"
+      }
+    ],
+    "entries": {
+      "gate": {
+        "at": [
+          1,
+          1
+        ],
+        "facing": "east"
+      }
+    }
+  }
+]

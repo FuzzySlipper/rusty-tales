@@ -1,0 +1,6 @@
+# After reloading only the white keg goes off; the doused black keg is still there and can be lit again.
+wait 3s
+wait 5s
+tally
+look
+light black keg

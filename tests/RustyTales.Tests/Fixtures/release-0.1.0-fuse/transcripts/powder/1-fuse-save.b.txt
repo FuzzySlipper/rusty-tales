@@ -1,0 +1,19 @@
+seed 7
+> wait 1s
+> tally
+  Detonations so far: 0; the camp heard 0.
+> wait 1s
+  powder-fuse:timed_explosive on board_object:powder:magazine@white_keg: timer fuse (tag fuse) runs.
+  White Keg explodes!
+  Brom loses 4 hit points (10 left).  [1d4: 4 = 4]
+  Mira loses 4 hit points (8 left).  [1d4: 4 = 4]
+  Removed white_keg (white_keg) from [5, 2].
+  Behaviors on board_object:powder:magazine@white_keg cleared (1 instance(s), 0 pending timer(s) cancelled).
+  Camp: white_keg went up in powder:magazine at 5,2, wounding 2.
+> tally
+  Detonations so far: 1; the camp heard 1.
+> wait 5s
+> tally
+  Detonations so far: 1; the camp heard 1.
+> look
+  Powder Magazine [5, 1], facing south. south: open; west: open; north: open; east: wall; Objects: Black Keg (look).

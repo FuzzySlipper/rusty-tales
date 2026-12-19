@@ -1,0 +1,93 @@
+namespace RustyTales.Tests;
+
+/// <summary>
+/// Forward compatibility with the first Tales release (rusty-goldbox #11939): the
+/// modules, saves and transcripts in Fixtures/release-0.1.0-fuse were made by the
+/// unchanged tales-v0.1.0 release in a clean workspace (no .NET, Node or source).
+/// This build must play those packed modules, with the script JavaScript v0.1.0
+/// compiled, and load those saves, and say exactly what v0.1.0 said.
+/// </summary>
+public sealed class ReleaseReplayTests
+{
+    private static readonly string Fixture = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "release-0.1.0-fuse");
+
+    public static TheoryData<string, string, string> Scenarios()
+    {
+        TheoryData<string, string, string> data = [];
+        foreach ((string campaign, string seed) in new[] { ("powder", "7"), ("mines", "11") })
+        {
+            foreach (string scenario in new[] { "1-fuse-save", "2-cancel-one", "3-same-tick", "4-clock-jump", "5-area-carry" })
+            {
+                data.Add(campaign, seed, scenario);
+            }
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(Scenarios))]
+    public void Release_packed_campaigns_and_saves_replay_unchanged(string campaign, string seed, string scenario)
+    {
+        using TempModules scratch = new();
+        string modules = Path.Combine(Fixture, "modules");
+        string packed = Path.Combine(modules, $"{campaign}-0.1.0.rpak");
+        string scripts = Path.Combine(Fixture, "scripts", campaign);
+        string transcripts = Path.Combine(Fixture, "transcripts", campaign);
+
+        if (File.Exists(Path.Combine(scripts, $"{scenario}.txt")))
+        {
+            string played = Play(scratch, "--campaign", packed, "--modules", modules, "--seed", seed, "--script", Path.Combine(scripts, $"{scenario}.txt"));
+            Assert.Equal(Read(Path.Combine(transcripts, $"{scenario}.txt")), played);
+            return;
+        }
+
+        // The first half from a new game, saved here; the second half from the save v0.1.0 wrote.
+        string first = Play(scratch, "--campaign", packed, "--modules", modules, "--seed", seed, "--script", Path.Combine(scripts, $"{scenario}.a.txt"), "--save", "here.json");
+        Assert.Equal(Read(Path.Combine(transcripts, $"{scenario}.a.txt")), first);
+
+        string released = Path.Combine(Fixture, "saves", campaign, $"{scenario}.json");
+        string second = Play(scratch, "--campaign", packed, "--modules", modules, "--load", released, "--script", Path.Combine(scripts, $"{scenario}.b.txt"));
+        Assert.Equal(Read(Path.Combine(transcripts, $"{scenario}.b.txt")), second);
+
+        // And this build's own save of the same moment continues the same way.
+        string resumed = Play(scratch, "--campaign", packed, "--modules", modules, "--load", "here.json", "--script", Path.Combine(scripts, $"{scenario}.b.txt"));
+        Assert.Equal(second, resumed);
+    }
+
+    [Fact]
+    public void Release_packed_behavior_module_describes_itself_without_its_typescript()
+    {
+        using TempModules scratch = new();
+        string modules = Path.Combine(Fixture, "modules");
+        string fuse = Path.Combine(modules, "powder-fuse-0.1.0.rpak");
+
+        (int behaviorsCode, string behaviors) = CampaignTests.Run(scratch, "module", "inspect", fuse, "behaviors", "--modules", modules);
+        Assert.Equal(0, behaviorsCode);
+        Assert.Contains("powder-fuse:timed_explosive (owners: board_object)", behaviors, StringComparison.Ordinal);
+        Assert.Contains("readonly fuse_ms: number", behaviors, StringComparison.Ordinal);
+
+        (int exportsCode, string exports) = CampaignTests.Run(scratch, "module", "inspect", fuse, "exports", "--modules", modules);
+        Assert.Equal(0, exportsCode);
+        Assert.Contains("query  powder-fuse:detonations", exports, StringComparison.Ordinal);
+        Assert.Contains("event  powder-fuse:detonated", exports, StringComparison.Ordinal);
+
+        // A campaign author sees what it may attach from the scoped schema too.
+        (int schemaCode, string schema) = CampaignTests.Run(scratch, "schema", "--module", Path.Combine(modules, "mines-0.1.0.rpak"), "--modules", modules);
+        Assert.Equal(0, schemaCode);
+        Assert.Contains("behaviors    powder-fuse:timed_explosive {", schema, StringComparison.Ordinal);
+        Assert.Contains("exports      query powder-fuse:detonations, event powder-fuse:detonated", schema, StringComparison.Ordinal);
+    }
+
+    private static string Play(TempModules scratch, params string[] args)
+    {
+        (int code, string output) = CampaignTests.Run(scratch, ["play", .. args]);
+        Assert.True(code == 0, output);
+        return output.ReplaceLineEndings("\n");
+    }
+
+    private static string Read(string path)
+    {
+        return File.ReadAllText(path).ReplaceLineEndings("\n");
+    }
+}

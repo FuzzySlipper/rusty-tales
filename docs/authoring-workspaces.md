@@ -318,7 +318,13 @@ tales workspace export                 # packed .rpak modules, packed with the r
 A campaign can require a ruleset that's only installed as a packed `.rpak`,
 even one packed without its `.ts` sources (`scripts/*.ts` in its
 `.rusty-exclude`). Its `module.json` exports still type the campaign's
-scripts. Add the directory that holds it with `--modules`.
+scripts. List the directory that holds it in `tales.json`'s `modules` (for
+example `"modules": ["modules", "deps"]`) so `tales workspace build` and the
+desktop player find it, or pass it with `--modules` to a single command.
+The desktop player opens the `.rpak` files directly in each listed folder,
+in place of installed copies of the same modules. A browser page made with
+`tales workspace pack` doesn't carry them yet: it lists only the workspace's
+own modules.
 
 ### A Tales commit (`tales workspace pair`)
 

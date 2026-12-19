@@ -1,0 +1,6 @@
+# The range officer's siren (1 s) and all-clear (2 s) bracket the south mine (1.5 s); digging in for 5 minutes fires all three in time order.
+siren
+forward
+trip south mine
+dig
+count

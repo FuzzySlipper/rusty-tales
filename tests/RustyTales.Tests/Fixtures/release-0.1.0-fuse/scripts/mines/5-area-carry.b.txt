@@ -1,0 +1,6 @@
+# After reloading in the bunker the satchel is still ticking; it goes off at 4 s, in the bunker.
+prime satchel charge
+wait 1s
+wait 1s
+count
+look

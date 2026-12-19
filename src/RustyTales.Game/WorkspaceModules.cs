@@ -93,9 +93,12 @@ internal sealed class WorkspaceModules
     }
 
     /// <summary>
-    /// Adds each workspace's packed modules to <paramref name="modules"/>,
-    /// disposing any other bundle that holds a module with the same ID, so
-    /// the workspace copy is the one played.
+    /// Adds each workspace's modules to <paramref name="modules"/>, disposing
+    /// any other bundle that holds a module with the same ID, so the
+    /// workspace's copy is the one played: the containers directly in its
+    /// <c>tales.json</c> module folders (packed modules it requires, such as
+    /// a released extension in <c>deps/</c>, as <c>tales play</c> finds them),
+    /// then its own packed modules over those.
     /// </summary>
     public void Open(IContentService content, List<ProductContentBundle> modules, List<string> problems)
     {
@@ -104,17 +107,28 @@ internal sealed class WorkspaceModules
             return;
         }
 
+        List<ProductContentBundle> required = [];
         List<ProductContentBundle> authored = [];
         HashSet<string> opened = new(StringComparer.Ordinal);
         foreach (string root in _roots)
         {
-            string packed = PackedDirectory(WorkspaceRoot(root));
+            Workspace? workspace = Workspace.Find(root, []);
+            foreach (string directory in workspace?.ModuleDirectories ?? [])
+            {
+                if (opened.Add(directory))
+                {
+                    EngineContainerOpener.OpenAll(content, directory, required, problems);
+                }
+            }
+
+            string packed = PackedDirectory(workspace?.RootDirectory ?? root);
             if (opened.Add(packed))
             {
                 EngineContainerOpener.OpenAll(content, packed, authored, problems);
             }
         }
 
+        Replace(modules, required);
         Replace(modules, authored);
     }
 
@@ -158,9 +172,6 @@ internal sealed class WorkspaceModules
 
         modules.AddRange(authored);
     }
-
-    private static string WorkspaceRoot(string root) =>
-        Workspace.Find(root, []) is Workspace workspace ? workspace.RootDirectory : root;
 
     private static string PackedDirectory(string root) => WorkspacePacking.GameDirectory(root);
 

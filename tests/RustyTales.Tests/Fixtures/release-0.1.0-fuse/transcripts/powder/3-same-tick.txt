@@ -1,0 +1,32 @@
+seed 7
+  The party is in Powder Magazine at [0, 1], facing east.
+  Your tactical company arrives at the Watchtower Camp outside the Sunken Vault. Step forward to speak with the quartermaster and enter the crypt.
+> forward
+  The party moves to [1, 1], facing east.
+> forward
+  The party moves to [2, 1], facing east.
+> light red keg
+  powder-fuse:timed_explosive on board_object:powder:magazine@red_keg: armed is now true.
+  powder-fuse:timed_explosive on board_object:powder:magazine@red_keg: timer fuse (tag fuse) is due at 3000 ms.
+  The red keg's fuse sputters.
+> light blue keg
+  powder-fuse:timed_explosive on board_object:powder:magazine@blue_keg: armed is now true.
+  powder-fuse:timed_explosive on board_object:powder:magazine@blue_keg: timer fuse (tag fuse) is due at 3000 ms.
+  Blue Keg starts to hiss.
+> wait 4s
+  powder-fuse:timed_explosive on board_object:powder:magazine@blue_keg: timer fuse (tag fuse) runs.
+  Blue Keg explodes!
+  Brom loses 4 hit points (10 left).  [1d4: 4 = 4]
+  Mira loses 4 hit points (8 left).  [1d4: 4 = 4]
+  Removed crate (crate) from [3, 2].
+  Removed red_keg (red_keg) from [2, 0].
+  Behaviors on board_object:powder:magazine@red_keg cleared (1 instance(s), 1 pending timer(s) cancelled).
+  The blast destroys crate, red_keg.
+  Removed blue_keg (blue_keg) from [2, 2].
+  Behaviors on board_object:powder:magazine@blue_keg cleared (1 instance(s), 0 pending timer(s) cancelled).
+  Camp: blue_keg went up in powder:magazine at 2,2, wounding 2 and took crate, red_keg with it.
+> wait 5s
+> tally
+  Detonations so far: 1; the camp heard 1.
+> look
+  Powder Magazine [2, 1], facing south. south: open; west: open; north: open; east: open.

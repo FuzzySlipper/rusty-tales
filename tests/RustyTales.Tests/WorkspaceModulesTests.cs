@@ -132,6 +132,54 @@ public sealed class WorkspaceModulesTests
         });
     }
 
+    [Fact]
+    public void AWorkspaceCampaignPlaysAgainstPackedModulesInItsModuleFolders()
+    {
+        // An outside author's workspace (rusty-goldbox #11939): its campaign requires a released
+        // ruleset, art and behavior extension it has only as .rpak files in deps/, none installed.
+        using TempModules scratch = new();
+        string fixture = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "release-0.1.0-fuse");
+        string workspace = Path.Combine(scratch.Root, "mines");
+        CopyDirectory(Path.Combine(fixture, "source", "mines"), Path.Combine(workspace, "modules", "mines"));
+        Directory.CreateDirectory(Path.Combine(workspace, "deps"));
+        foreach (string id in new[] { "powder-rules", "powder-art", "powder-fuse" })
+        {
+            File.Copy(Path.Combine(fixture, "modules", $"{id}-0.1.0.rpak"), Path.Combine(workspace, "deps", $"{id}-0.1.0.rpak"));
+        }
+
+        File.WriteAllText(Path.Combine(workspace, "tales.json"), """
+            {
+              "modules": ["modules", "deps"],
+              "authoring": { "modules": ["modules/mines"], "staging": ".tales/staged", "exports": "exports" }
+            }
+            """);
+
+        // As the author does before `tales workspace launch`: compiles the campaign's scripts.
+        (int built, string buildOutput) = CampaignTests.Run(scratch, "workspace", "build", workspace);
+        Assert.True(built == 0, buildOutput);
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            WorkspaceModules workspaces = new([workspace]);
+            ModuleLibrary library = new(
+                problems =>
+                {
+                    List<ProductContentBundle> modules = [];
+                    workspaces.Open(engine.Content, modules, problems);
+                    return modules;
+                },
+                problems => workspaces.Prepare(engine.Content, problems));
+
+            List<string> problems = [];
+            IReadOnlyList<CampaignChoice> campaigns = library.Campaigns(problems);
+            Assert.True(problems.Count == 0, string.Join("\n", problems));
+            CampaignChoice minefield = Assert.Single(campaigns);
+            Assert.Equal("Minefield", minefield.Title);
+            Assert.True(library.Load(minefield.Bundle, problems).IsValid, string.Join("\n", problems));
+        });
+    }
+
     private static void ReIdAndTitle(string module, string id, string title)
     {
         string manifest = Path.Combine(module, "module.json");

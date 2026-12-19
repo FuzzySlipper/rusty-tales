@@ -1,0 +1,6 @@
+# After reloading only the south mine goes off; the north mine is still there and can be tripped again.
+wait 2s
+wait 5s
+count
+look
+trip north mine

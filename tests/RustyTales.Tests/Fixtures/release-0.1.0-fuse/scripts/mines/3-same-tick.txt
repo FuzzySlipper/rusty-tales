@@ -1,0 +1,10 @@
+# The old and the rusty charge are both due at 1500 ms; the first to fire destroys the other, whose fuse never fires.
+forward
+forward
+forward
+trip old charge
+trip rusty charge
+wait 2s
+wait 5s
+count
+look

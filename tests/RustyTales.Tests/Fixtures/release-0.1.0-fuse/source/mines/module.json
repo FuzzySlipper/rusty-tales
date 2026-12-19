@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "id": "mines",
+  "kind": "campaign",
+  "version": "0.1.0",
+  "title": "Minefield",
+  "requires": [
+    {
+      "id": "powder-rules",
+      "version": "^0.1.0"
+    },
+    {
+      "id": "powder-art",
+      "version": "^0.1.0"
+    },
+    {
+      "id": "powder-fuse",
+      "version": "^0.1.0"
+    }
+  ],
+  "provenance": "Original content.",
+  "tales": "0.1.0",
+  "scripts": {
+    "files": [
+      "scripts/field.ts"
+    ],
+    "state": {
+      "craters": 0
+    }
+  }
+}

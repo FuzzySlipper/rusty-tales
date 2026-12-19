@@ -1,0 +1,17 @@
+seed 11
+> wait 2s
+  powder-fuse:timed_explosive on board_object:mines:field@south_mine: timer fuse (tag fuse) runs.
+  South Mine explodes!
+  Vell loses 6 hit points (14 left).  [1d6: 6 = 6]
+  Removed south_mine (south_mine) from [1, 2].
+  Behaviors on board_object:mines:field@south_mine cleared (1 instance(s), 0 pending timer(s) cancelled).
+  A crater opens at 1,2 in mines:field (1 hurt, 0 more destroyed).
+> wait 5s
+> count
+  Craters: 1; powder-fuse counts 1.
+> look
+  Minefield [1, 1], facing north. north: open; east: open; south: open; west: open; Objects: North Mine (look).
+> trip north mine
+  powder-fuse:timed_explosive on board_object:mines:field@north_mine: armed is now true.
+  powder-fuse:timed_explosive on board_object:mines:field@north_mine: timer fuse (tag fuse) is due at 9000 ms.
+  Click. The north mine starts to whine.

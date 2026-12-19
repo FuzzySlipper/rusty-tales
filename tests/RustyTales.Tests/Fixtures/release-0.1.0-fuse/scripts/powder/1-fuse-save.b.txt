@@ -1,0 +1,8 @@
+# After reloading: nothing yet at 2 s, one blast at 3 s, nothing after.
+wait 1s
+tally
+wait 1s
+tally
+wait 5s
+tally
+look
