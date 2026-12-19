@@ -260,11 +260,19 @@ internal static class WebExport
             return false;
         }
 
-        if (!Directory.Exists(full) || !Directory.EnumerateFileSystemEntries(full).Any())
+        try
         {
-            Directory.CreateDirectory(full);
-            WriteList(full, planned);
-            return true;
+            if (!Directory.Exists(full) || !Directory.EnumerateFileSystemEntries(full).Any())
+            {
+                Directory.CreateDirectory(full);
+                WriteList(full, planned);
+                return true;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            diagnostics.Add(Problem($"Can't write the browser export into {target}: {exception.Message}", workspace));
+            return false;
         }
 
         string list = Path.Combine(full, ListFile);

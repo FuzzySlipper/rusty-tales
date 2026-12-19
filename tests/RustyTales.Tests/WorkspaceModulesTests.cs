@@ -384,6 +384,25 @@ public sealed class WorkspaceModulesTests
         Assert.Equal(["tales-web-export.json.next"], Directory.EnumerateFiles(site).Select(Path.GetFileName).Where(name => name!.EndsWith(".next", StringComparison.Ordinal)));
         File.Delete(Path.Combine(site, "tales-web-export.json.next"));
 
+        // An empty site it can't write to is a problem it reports, not a crash.
+        if (!OperatingSystem.IsWindows())
+        {
+            string locked = Path.Combine(scratch.Root, "locked");
+            Directory.CreateDirectory(locked);
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            try
+            {
+                (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", locked, "--page", page, "--json");
+                Assert.Equal(TalesCli.Invalid, code);
+                using JsonDocument refused = JsonDocument.Parse(printed);
+                Assert.Contains(refused.RootElement.GetProperty("diagnostics").EnumerateArray(), item => item.GetProperty("message").GetString()!.StartsWith("Can't write the browser export", StringComparison.Ordinal));
+            }
+            finally
+            {
+                File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+        }
+
         // Nor does a list that can't be written (here the site is read-only; a full disk alike) cost the last one.
         if (!OperatingSystem.IsWindows())
         {
