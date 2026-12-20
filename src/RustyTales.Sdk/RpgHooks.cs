@@ -1063,6 +1063,167 @@ public static class RpgHooks
             ("affected_actors", ScriptArg.List(raised.AffectedActors)),
         ]);
 
+    /// <summary>Raised once at the end of every top-level exploration command pass, including blocked moves, look, failed searches, no-op/unknown commands, and submenu returns.</summary>
+    public static EventPoint<ExplorationPassRaised> ExplorationPass { get; } = new(
+        "exploration.pass",
+        "Raised once after every top-level exploration command-loop pass (including blocked moves, look, failed searches, no-op/unknown commands, and submenu returns), distinct from turn.after (which fires only on successful turn-consuming actions). Handlers may advance per-pass game time, tick rotating per-member status/stamina timers, or trigger custom world checks.",
+        [
+            new("pass", ExprType.Number, "Monotonic 1-based exploration pass counter."),
+            new("command", ExprType.Text, "Raw trimmed command text submitted on this pass."),
+            new("verb", ExprType.Text, "Normalized first command word (empty for blank input)."),
+            new("action", ExprType.Text, "Classified action kind (move, look, interact, pass, wait, command, ...)."),
+            new("consumed_turn", ExprType.Boolean, "True when this pass consumed an exploration turn (and fired turn.after); false for look, blocked moves, refusals, no-ops, and non-turn commands."),
+            new("refused", ExprType.Boolean, "True when this pass produced a refusal (for example a blocked move, failed search, or unknown command)."),
+            new("area", ExprType.Text, "Current area (module:id).", "area"),
+            new("x", ExprType.Number, "Current party X coordinate."),
+            new("y", ExprType.Number, "Current party Y coordinate."),
+            new("turn", ExprType.Number, "Current persisted exploration turn counter."),
+            new("steps", ExprType.Number, "Current persisted exploration step counter."),
+        ],
+        raised =>
+        [
+            ("pass", ScriptArg.Of(raised.Pass)),
+            ("command", ScriptArg.Of(raised.Command)),
+            ("verb", ScriptArg.Of(raised.Verb)),
+            ("action", ScriptArg.Of(raised.Action)),
+            ("consumed_turn", ScriptArg.Of(raised.ConsumedTurn)),
+            ("refused", ScriptArg.Of(raised.Refused)),
+            ("area", ScriptArg.Of(raised.Area)),
+            ("x", ScriptArg.Of(raised.X)),
+            ("y", ScriptArg.Of(raised.Y)),
+            ("turn", ScriptArg.Of(raised.Turn)),
+            ("steps", ScriptArg.Of(raised.Steps)),
+        ]);
+
+    /// <summary>Asked on every period/tick of a timed rest after advancing that tick's time and before wandering/ambush/recovery.</summary>
+    public static HookPoint<RestTickQuery, RestTickAnswer> RestTick { get; } = new(
+        "rest.tick",
+        "Asked on each tick/period of a timed rest (after advancing that tick's time, before wandering/ambush/recovery). Handlers may roll dice, run roaming-party simulation turns (advance_roaming), apply partial recovery/aging, or start dynamic encounters. Return null/\"continue\" to keep resting, \"interrupt\" to abort rest without final restoration, \"complete\" to finish rest early with final restoration, or an event qualified ID (module:id) to interrupt and chain into that event.",
+        [
+            new("event", ExprType.Text, "The rest event (module:id).", "event"),
+            new("policy", ExprType.Text, "The resting policy (module:id).", "resting"),
+            new("area", ExprType.Text, "Current area (module:id).", "area"),
+            new("x", ExprType.Number, "Current party X coordinate."),
+            new("y", ExprType.Number, "Current party Y coordinate."),
+            new("period", ExprType.Number, "1-based index of this rest tick/period."),
+            new("periods", ExprType.Number, "Total configured rest ticks/periods."),
+            new("unit", ExprType.Text, "Resting policy unit: \"rounds\", \"minutes\", \"hours\", or \"days\"."),
+            new("elapsed_hours", ExprType.Number, "Cumulative hours elapsed in this rest so far."),
+            new("is_check_tick", ExprType.Boolean, "True when period is a multiple of check_every (the configured periodic check cadence)."),
+        ],
+        query =>
+        [
+            ("event", ScriptArg.Of(query.Event)),
+            ("policy", ScriptArg.Of(query.Policy)),
+            ("area", ScriptArg.Of(query.Area)),
+            ("x", ScriptArg.Of(query.X)),
+            ("y", ScriptArg.Of(query.Y)),
+            ("period", ScriptArg.Of(query.Period)),
+            ("periods", ScriptArg.Of(query.Periods)),
+            ("unit", ScriptArg.Of(query.Unit)),
+            ("elapsed_hours", ScriptArg.Of(query.ElapsedHours)),
+            ("is_check_tick", ScriptArg.Of(query.IsCheckTick)),
+        ],
+        ExprType.Text,
+        answer => new RestTickAnswer(answer?.Text),
+        answerMayBeNull: true,
+        nullPasses: true);
+
+    /// <summary>Asked when an area wandering encounter check triggers to select an encounter ID or compose dynamic monster groups.</summary>
+    public static HookPoint<WanderingSelectQuery, WanderingSelectAnswer> WanderingSelectEncounter { get; } = new(
+        "wandering.select_encounter",
+        "Asked when an area's wandering encounter check triggers (before static event/encounters selection). Return null/undefined to fall back to the area's static wandering table, \"none\" to suppress an encounter, an encounter qualified ID (module:id), or a JSON object { name?, combat?, event?, encounter?, groups?: [{ monster, count, row?, group? }] } to dynamically compose multi-group encounters with custom scaling and companions.",
+        [
+            new("area", ExprType.Text, "Current area (module:id).", "area"),
+            new("zone", ExprType.Text, "Current cell zone or continuous surface ID (empty when none)."),
+            new("x", ExprType.Number, "Current party X coordinate."),
+            new("y", ExprType.Number, "Current party Y coordinate."),
+            new("steps", ExprType.Number, "Total exploration steps."),
+            new("turns", ExprType.Number, "Total exploration turns."),
+            new("hour", ExprType.Number, "Current calendar hour of day."),
+            new("is_day", ExprType.Boolean, "True during daylight hours."),
+            new("elapsed_days", ExprType.Number, "Total elapsed campaign days."),
+            new("party_count", ExprType.Number, "Number of active party members."),
+            new("party_avg_level", ExprType.Number, "Average level of active party members."),
+            new("party_max_level", ExprType.Number, "Maximum level among active party members."),
+        ],
+        query =>
+        [
+            ("area", ScriptArg.Of(query.Area)),
+            ("zone", ScriptArg.Of(query.Zone)),
+            ("x", ScriptArg.Of(query.X)),
+            ("y", ScriptArg.Of(query.Y)),
+            ("steps", ScriptArg.Of(query.Steps)),
+            ("turns", ScriptArg.Of(query.Turns)),
+            ("hour", ScriptArg.Of(query.Hour)),
+            ("is_day", ScriptArg.Of(query.IsDay)),
+            ("elapsed_days", ScriptArg.Of(query.ElapsedDays)),
+            ("party_count", ScriptArg.Of(query.PartyCount)),
+            ("party_avg_level", ScriptArg.Of(query.PartyAvgLevel)),
+            ("party_max_level", ScriptArg.Of(query.PartyMaxLevel)),
+        ],
+        ExprType.Text,
+        answer => new WanderingSelectAnswer(answer?.Text),
+        answerMayBeNull: true,
+        nullPasses: true);
+
+    /// <summary>Asked per roaming party per world simulation tick before default fixed-route stepping.</summary>
+    public static HookPoint<RoamingTurnQuery, RoamingTurnAnswer> RoamingTurn { get; } = new(
+        "roaming.turn",
+        "Asked once per active roaming party on each roaming simulation tick (before default fixed-route stepping). Handlers may run autonomous graph movement (move_roaming_party), mutate location/target_location/activity/health/items/log/data (set_roaming_state), or hand off meetings/trades/fights (engage_roaming). Return true if this hook handled the party's tick (skipping default route movement); return false/null to run the default route schedule.",
+        [
+            new("party", ExprType.Text, "Roaming party ID."),
+            new("name", ExprType.Text, "Roaming party display name."),
+            new("area", ExprType.Text, "Current area (module:id).", "area"),
+            new("x", ExprType.Number, "Current X coordinate."),
+            new("y", ExprType.Number, "Current Y coordinate."),
+            new("location", ExprType.Text, "Abstract graph location node ID (empty if unset)."),
+            new("target_location", ExprType.Text, "Abstract destination graph node ID (empty if unset)."),
+            new("activity", ExprType.Text, "Rule-defined activity tag (empty if unset)."),
+            new("status", ExprType.Text, "Lifecycle status (roaming, waiting, departed, defeated, joined)."),
+            new("hostile", ExprType.Boolean, "True when hostile."),
+            new("faction", ExprType.Text, "Faction ID (empty if unset)."),
+            new("health", ExprType.Number, "Persisted party health/strength metric (0 if unset)."),
+            new("route_index", ExprType.Number, "Current 0-based route stop index."),
+            new("wait_remaining", ExprType.Number, "Ticks remaining before default route advance."),
+            new("items", ExprType.Text, "Qualified IDs of carried items/quest tokens.", List: true),
+            new("log", ExprType.Text, "Persisted event log entries for this roaming party.", List: true),
+            ScriptField.ScalarMap("data", "Arbitrary persisted key-value simulation state on this roaming party."),
+            new("player_area", ExprType.Text, "Player party's current area (module:id).", "area"),
+            new("player_x", ExprType.Number, "Player party's X coordinate."),
+            new("player_y", ExprType.Number, "Player party's Y coordinate."),
+            new("same_area", ExprType.Boolean, "True when this roaming party is in the player's current area."),
+        ],
+        query =>
+        [
+            ("party", ScriptArg.Of(query.Party)),
+            ("name", ScriptArg.Of(query.Name)),
+            ("area", ScriptArg.Of(query.Area)),
+            ("x", ScriptArg.Of(query.X)),
+            ("y", ScriptArg.Of(query.Y)),
+            ("location", ScriptArg.Of(query.Location)),
+            ("target_location", ScriptArg.Of(query.TargetLocation)),
+            ("activity", ScriptArg.Of(query.Activity)),
+            ("status", ScriptArg.Of(query.Status)),
+            ("hostile", ScriptArg.Of(query.Hostile)),
+            ("faction", ScriptArg.Of(query.Faction)),
+            ("health", ScriptArg.Of(query.Health)),
+            ("route_index", ScriptArg.Of(query.RouteIndex)),
+            ("wait_remaining", ScriptArg.Of(query.WaitRemaining)),
+            ("items", ScriptArg.List(query.Items)),
+            ("log", ScriptArg.List(query.Log)),
+            ("data", ScriptArg.Map(query.Data)),
+            ("player_area", ScriptArg.Of(query.PlayerArea)),
+            ("player_x", ScriptArg.Of(query.PlayerX)),
+            ("player_y", ScriptArg.Of(query.PlayerY)),
+            ("same_area", ScriptArg.Of(query.SameArea)),
+        ],
+        ExprType.Boolean,
+        answer => new RoamingTurnAnswer(answer?.Boolean),
+        answerMayBeNull: true,
+        nullPasses: true,
+        falsePasses: true);
+
     private static IReadOnlyList<ScriptField> RuleQuery(ScriptField own) =>
     [
         new("behavior", ExprType.Text, "The combat behavior (module:id).", "combat-behavior"),
@@ -1509,3 +1670,78 @@ public sealed record CombatEffectTickRaised(
     int Round,
     int Tick,
     IReadOnlyList<string> AffectedActors);
+
+/// <summary>Raised after every top-level exploration command-loop pass.</summary>
+public sealed record ExplorationPassRaised(
+    long Pass,
+    string Command,
+    string Verb,
+    string Action,
+    bool ConsumedTurn,
+    bool Refused,
+    string Area,
+    int X,
+    int Y,
+    long Turn,
+    long Steps);
+
+/// <summary>Asked on each tick/period of a timed rest.</summary>
+public sealed record RestTickQuery(
+    string Event,
+    string Policy,
+    string Area,
+    int X,
+    int Y,
+    int Period,
+    int Periods,
+    string Unit,
+    decimal ElapsedHours,
+    bool IsCheckTick);
+
+/// <summary>Optional directive returned by <see cref="RpgHooks.RestTick"/>: null/"continue", "interrupt", "complete", or an event ID.</summary>
+public sealed record RestTickAnswer(string? Action);
+
+/// <summary>Asked when an area wandering encounter check triggers.</summary>
+public sealed record WanderingSelectQuery(
+    string Area,
+    string Zone,
+    int X,
+    int Y,
+    long Steps,
+    long Turns,
+    int Hour,
+    bool IsDay,
+    decimal ElapsedDays,
+    int PartyCount,
+    decimal PartyAvgLevel,
+    int PartyMaxLevel);
+
+/// <summary>Optional encounter ID, "none", or JSON group composition returned by <see cref="RpgHooks.WanderingSelectEncounter"/>.</summary>
+public sealed record WanderingSelectAnswer(string? Selection);
+
+/// <summary>Asked once per roaming party per world simulation tick.</summary>
+public sealed record RoamingTurnQuery(
+    string Party,
+    string Name,
+    string Area,
+    int X,
+    int Y,
+    string Location,
+    string TargetLocation,
+    string Activity,
+    string Status,
+    bool Hostile,
+    string Faction,
+    decimal Health,
+    int RouteIndex,
+    int WaitRemaining,
+    IReadOnlyList<string> Items,
+    IReadOnlyList<string> Log,
+    IReadOnlyDictionary<string, Value> Data,
+    string PlayerArea,
+    int PlayerX,
+    int PlayerY,
+    bool SameArea);
+
+/// <summary>True when a script handled this roaming party's simulation tick; false/null runs default fixed-route movement.</summary>
+public sealed record RoamingTurnAnswer(bool? Handled);

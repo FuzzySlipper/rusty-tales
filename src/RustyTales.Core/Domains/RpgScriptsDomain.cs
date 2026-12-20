@@ -319,6 +319,70 @@ public sealed class RpgScriptsDomain : ITalesDomain
         ],
         """{ "op": "remove_combat_effect", "kind": "cloud", "target_side": 0 }""");
 
+    public static DefinitionType StartCombatOp { get; } = new(
+        "start_combat",
+        "Starts a turn-based combat from a named encounter OR dynamically composed monster groups (with custom counts, rows, group indices, and level overrides).",
+        [
+            new("encounter", new ReferenceKind("encounter"), false, "Optional named encounter (module:id). Omit when supplying groups."),
+            new("name", new TextKind(), false, "Optional display name for a dynamically composed encounter."),
+            new("combat", new ReferenceKind("combat"), false, "Optional combat definition (module:id); defaults to the ruleset's combat."),
+            new("groups", new ListKind(new ObjectKind(
+            [
+                new("monster", new ReferenceKind("monster"), true, "Monster definition (module:id)."),
+                new("count", new ScalarKind(), true, "Whole number or dice expression string for monster count."),
+                new("group", new IntegerKind(), false, "Optional non-negative group index."),
+                new("row", new IntegerKind(), false, "Optional formation row (>= 1)."),
+                new("level", new IntegerKind(), false, "Optional level override for monsters in this group."),
+                new("identified", new BooleanKind(), false, "Optional initial identified override."),
+            ])), false, "Optional array of dynamic monster groups to compose into an encounter."),
+        ],
+        """{ "op": "start_combat", "name": "Ambush", "groups": [ { "monster": "rules:wolf", "count": 3, "level": 4 } ] }""");
+
+    public static DefinitionType AdvanceRoamingOp { get; } = new(
+        "advance_roaming",
+        "Advances all active roaming parties by one or more world simulation ticks (asking roaming.turn before default route stepping).",
+        [
+            new("ticks", new IntegerKind(), false, "Number of simulation ticks to advance (default 1)."),
+        ],
+        """{ "op": "advance_roaming", "ticks": 1 }""");
+
+    public static DefinitionType UpdateRoamingOp { get; } = new(
+        "update_roaming",
+        "Mutates a persistent roaming party's location, area/cell, target_location, activity, lifecycle state, hostility, health, carried items, currency, event log, and arbitrary key-value data.",
+        [
+            new("party", new TextKind(), true, "Roaming party ID declared in campaign.roaming_parties."),
+            new("area", new ReferenceKind("area"), false, "Optional destination area (module:id)."),
+            new("at", new ListKind(new IntegerKind(), 2), false, "Optional destination [x, y] cell."),
+            new("location", new TextKind(), false, "Optional abstract graph location node ID (empty string clears)."),
+            new("target_location", new TextKind(), false, "Optional abstract destination node ID (empty string clears)."),
+            new("activity", new TextKind(), false, "Optional rule-defined activity tag."),
+            new("state", new EnumKind(["roaming", "waiting", "departed", "defeated", "joined"]), false, "Optional lifecycle state."),
+            new("hostile", new BooleanKind(), false, "Optional hostility flag."),
+            new("passable", new BooleanKind(), false, "Optional passability flag."),
+            new("faction", new TextKind(), false, "Optional faction ID (empty string clears)."),
+            new("health", new NumberKind(), false, "Optional numeric health/strength metric."),
+            new("route_index", new IntegerKind(), false, "Optional 0-based route stop index."),
+            new("wait_remaining", new IntegerKind(), false, "Optional ticks remaining before next default route advance."),
+            new("add_item", new TextKind(), false, "Optional item ID to add to the roaming party's carried items."),
+            new("remove_item", new TextKind(), false, "Optional item ID to remove from the roaming party's carried items."),
+            new("currency_amount", new NumberKind(), false, "Optional new carried currency amount."),
+            new("data", new MapKind(new TextKind(), new ScalarKind()), false, "Optional key-value scalar updates merged into the roaming party's persisted data map."),
+            new("append_log", new TextKind(), false, "Optional log entry appended to the roaming party's persisted event log."),
+            new("max_log", new IntegerKind(), false, "Optional maximum log length (drops oldest entries when exceeded, for example 5)."),
+        ],
+        """{ "op": "update_roaming", "party": "rival_1", "location": "crossroads", "activity": "seeking", "append_log": "Arrived at crossroads", "max_log": 5 }""");
+
+    public static DefinitionType EngageRoamingOp { get; } = new(
+        "engage_roaming",
+        "Hands off a roaming party interaction into a meeting/dialogue event, trade/shop event, or roaming combat (preserving roaming combat spoils and defeated status).",
+        [
+            new("party", new TextKind(), true, "Roaming party ID."),
+            new("mode", new EnumKind(["meet", "trade", "fight"]), false, "Interaction mode: \"meet\" (default), \"trade\", or \"fight\"."),
+            new("event", new ReferenceKind("event"), false, "Optional event/scene to run for meet or trade (defaults to the roaming party's declared event/scene)."),
+            new("encounter", new ReferenceKind("encounter"), false, "Optional encounter override for mode \"fight\"."),
+        ],
+        """{ "op": "engage_roaming", "party": "rival_1", "mode": "fight" }""");
+
     public string Id => "rpg-scripts";
 
     public string Description => "The RPG's hook and event points (authored campaign events, combat behavior guards and ranks), operations definitions, and the script operations that act on the game: set_variable, run_operations, run_event and start_action.";
@@ -341,6 +405,8 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.EventPoint(RpgHooks.AdvancementClassChanged);
         domain.EventPoint(RpgHooks.RestCompleted);
         domain.EventPoint(RpgHooks.TurnAfter);
+        domain.EventPoint(RpgHooks.ExplorationPass);
+        domain.HookPoint(RpgHooks.WanderingSelectEncounter);
         domain.HookPoint(RpgHooks.AreaObjectVerb);
         domain.EventPoint(RpgHooks.CombatEnded);
         domain.HookPoint(RpgHooks.SpellFieldCast);
@@ -395,6 +461,10 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(SetCombatOrderOp, ApplySetCombatOrder));
         domain.ScriptOperation(new ScriptOperation(ApplyCombatEffectOp, ApplyScriptCombatEffect));
         domain.ScriptOperation(new ScriptOperation(RemoveCombatEffectOp, ApplyScriptRemoveCombatEffect));
+        domain.ScriptOperation(new ScriptOperation(StartCombatOp, ApplyStartCombat));
+        domain.ScriptOperation(new ScriptOperation(AdvanceRoamingOp, ApplyAdvanceRoaming));
+        domain.ScriptOperation(new ScriptOperation(UpdateRoamingOp, ApplyUpdateRoaming));
+        domain.ScriptOperation(new ScriptOperation(EngageRoamingOp, ApplyEngageRoaming));
         PresentationCues.Register(domain);
         domain.ScriptOperation(new ScriptOperation(OperationTypes.MoveActor, ApplyMoveActor));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.PushParty, ApplyPushParty));
@@ -1451,5 +1521,123 @@ public sealed class RpgScriptsDomain : ITalesDomain
         int? targetGroup = json.TryGetProperty("target_group", out JsonElement tgEl) && tgEl.ValueKind == JsonValueKind.Number ? tgEl.GetInt32() : null;
         string? targetActor = json.TryGetProperty("target_actor", out JsonElement taEl) && taEl.ValueKind == JsonValueKind.String ? taEl.GetString() : null;
         combat.RemoveTimedEffects(id, tag, kind, scope, targetSide, targetGroup, targetActor);
+    }
+
+    private static void ApplyStartCombat(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition? combatDef = json.TryGetProperty("combat", out JsonElement combatEl) && combatEl.ValueKind == JsonValueKind.String
+            ? campaign.Rules.Find(DefinitionTypes.Combat, combatEl.GetString()!, out _)
+            : campaign.Rules.OfType(DefinitionTypes.Combat).FirstOrDefault();
+        if (combatDef is null)
+        {
+            throw new ScriptRefusedException("start_combat requires a loaded combat definition.");
+        }
+
+        if (json.TryGetProperty("encounter", out JsonElement encEl) && encEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(encEl.GetString()))
+        {
+            Definition encounter = campaign.Rules.Find(DefinitionTypes.Encounter, encEl.GetString()!, out _)
+                ?? throw new ScriptValueException($"start_combat names unknown encounter \"{encEl.GetString()}\".");
+            if (campaign.Runner.Fights.StartFight(null, encounter, combatDef, campaign.Dice, campaign.FactSink) is Definition next)
+            {
+                campaign.Runner.Chain.Run(next, campaign.Dice, campaign.FactSink);
+            }
+
+            return;
+        }
+
+        if (json.TryGetProperty("groups", out JsonElement groupsEl) && groupsEl.ValueKind == JsonValueKind.Array && groupsEl.GetArrayLength() > 0)
+        {
+            string name = json.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(nameEl.GetString())
+                ? nameEl.GetString()!
+                : "Encounter";
+            Definition? compiled = campaign.Runner.Wandering.CompileDynamicEncounter(name, groupsEl, out string? error);
+            if (compiled is null)
+            {
+                throw new ScriptValueException($"start_combat could not compose encounter: {error}");
+            }
+
+            if (campaign.Runner.Fights.StartFight(null, compiled, combatDef, campaign.Dice, campaign.FactSink) is Definition next)
+            {
+                campaign.Runner.Chain.Run(next, campaign.Dice, campaign.FactSink);
+            }
+
+            return;
+        }
+
+        throw new ScriptValueException("start_combat requires either \"encounter\" or a non-empty \"groups\" array.");
+    }
+
+    private static void ApplyAdvanceRoaming(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        int ticks = json.TryGetProperty("ticks", out JsonElement tEl) && tEl.ValueKind == JsonValueKind.Number
+            ? Math.Max(1, tEl.GetInt32())
+            : 1;
+        campaign.Runner.Actors.AdvanceRoamingParties(ticks, campaign.Dice, campaign.FactSink);
+    }
+
+    private static void ApplyUpdateRoaming(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        string party = Text(json, "party");
+        Definition? area = json.TryGetProperty("area", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(aEl.GetString())
+            ? campaign.Rules.Find(DefinitionTypes.Area, aEl.GetString()!, out _)
+                ?? throw new ScriptValueException($"update_roaming names unknown area \"{aEl.GetString()}\".")
+            : null;
+        (int X, int Y)? cell = json.TryGetProperty("at", out JsonElement atEl) && atEl.ValueKind == JsonValueKind.Array && atEl.GetArrayLength() == 2
+            ? (atEl[0].GetInt32(), atEl[1].GetInt32())
+            : null;
+        string? location = json.TryGetProperty("location", out JsonElement locEl) && locEl.ValueKind == JsonValueKind.String ? locEl.GetString() : null;
+        string? targetLocation = json.TryGetProperty("target_location", out JsonElement tlocEl) && tlocEl.ValueKind == JsonValueKind.String ? tlocEl.GetString() : null;
+        string? activity = json.TryGetProperty("activity", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.String ? actEl.GetString() : null;
+        string? status = json.TryGetProperty("state", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.String ? stEl.GetString() : null;
+        bool? hostile = json.TryGetProperty("hostile", out JsonElement hEl) && hEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? hEl.GetBoolean() : null;
+        bool? passable = json.TryGetProperty("passable", out JsonElement pEl) && pEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? pEl.GetBoolean() : null;
+        string? faction = json.TryGetProperty("faction", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String ? fEl.GetString() : null;
+        decimal? health = json.TryGetProperty("health", out JsonElement hlthEl) && hlthEl.ValueKind == JsonValueKind.Number ? hlthEl.GetDecimal() : null;
+        int? routeIndex = json.TryGetProperty("route_index", out JsonElement riEl) && riEl.ValueKind == JsonValueKind.Number ? riEl.GetInt32() : null;
+        int? waitRemaining = json.TryGetProperty("wait_remaining", out JsonElement wrEl) && wrEl.ValueKind == JsonValueKind.Number ? wrEl.GetInt32() : null;
+        string? addItem = json.TryGetProperty("add_item", out JsonElement aiEl) && aiEl.ValueKind == JsonValueKind.String ? aiEl.GetString() : null;
+        string? removeItem = json.TryGetProperty("remove_item", out JsonElement remEl) && remEl.ValueKind == JsonValueKind.String ? remEl.GetString() : null;
+        decimal? currencyAmount = json.TryGetProperty("currency_amount", out JsonElement caEl) && caEl.ValueKind == JsonValueKind.Number ? caEl.GetDecimal() : null;
+        string? appendLog = json.TryGetProperty("append_log", out JsonElement alEl) && alEl.ValueKind == JsonValueKind.String ? alEl.GetString() : null;
+        int? maxLog = json.TryGetProperty("max_log", out JsonElement mlEl) && mlEl.ValueKind == JsonValueKind.Number ? mlEl.GetInt32() : null;
+
+        Dictionary<string, Value>? dataUpdates = null;
+        if (json.TryGetProperty("data", out JsonElement dataEl) && dataEl.ValueKind == JsonValueKind.Object)
+        {
+            dataUpdates = new Dictionary<string, Value>(StringComparer.Ordinal);
+            foreach (JsonProperty entry in dataEl.EnumerateObject())
+            {
+                dataUpdates[entry.Name] = entry.Value.ValueKind switch
+                {
+                    JsonValueKind.True => Value.Of(true),
+                    JsonValueKind.False => Value.Of(false),
+                    JsonValueKind.Number when entry.Value.TryGetDecimal(out decimal num) => Value.Of(num),
+                    JsonValueKind.String => Value.Of(entry.Value.GetString()!),
+                    _ => Value.Of(entry.Value.GetRawText()),
+                };
+            }
+        }
+
+        campaign.Runner.Actors.UpdateRoamingParty(
+            party, area, cell, location, targetLocation, activity, status, hostile, passable, faction,
+            health, routeIndex, waitRemaining, addItem, removeItem, currencyAmount, dataUpdates,
+            appendLog, maxLog, campaign.FactSink);
+    }
+
+    private static void ApplyEngageRoaming(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        string party = Text(json, "party");
+        string mode = json.TryGetProperty("mode", out JsonElement mEl) && mEl.ValueKind == JsonValueKind.String ? mEl.GetString()! : "meet";
+        Definition? evt = json.TryGetProperty("event", out JsonElement eEl) && eEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(eEl.GetString())
+            ? campaign.Rules.Find(DefinitionTypes.Event, eEl.GetString()!, out _)
+            : null;
+        Definition? enc = json.TryGetProperty("encounter", out JsonElement encEl) && encEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(encEl.GetString())
+            ? campaign.Rules.Find(DefinitionTypes.Encounter, encEl.GetString()!, out _)
+            : null;
+        campaign.Runner.Actors.EngageRoamingParty(party, mode, evt, enc, campaign.Dice, campaign.FactSink);
     }
 }

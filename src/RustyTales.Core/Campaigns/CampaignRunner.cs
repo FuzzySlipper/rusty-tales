@@ -525,6 +525,52 @@ public sealed partial class CampaignRunner
         }
     }
 
+    private bool _inPassHook;
+
+    /// <summary>
+    /// Increments the persisted exploration pass counter and raises <see cref="RpgHooks.ExplorationPass"/>
+    /// once per top-level exploration command pass (including look, blocked moves, refusals, no-ops,
+    /// and submenu returns), distinct from <see cref="RpgHooks.TurnAfter"/>.
+    /// </summary>
+    private void RaiseExplorationPass(string rawCommand, string verb, bool consumedTurn, bool refused, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (_inPassHook
+            || _state.Ended
+            || _state.PendingCombat is not null
+            || !_rules.Domains.HasEventListeners(RpgHooks.ExplorationPass, _rules.Scripts))
+        {
+            return;
+        }
+
+        _inPassHook = true;
+        try
+        {
+            _state.ElapsedPasses++;
+            Context(dice, facts).Raise(RpgHooks.ExplorationPass, new ExplorationPassRaised(
+                _state.ElapsedPasses,
+                rawCommand,
+                verb,
+                ClassifyActionKind(verb),
+                consumedTurn,
+                refused,
+                _state.Area.QualifiedId,
+                _state.X,
+                _state.Y,
+                _state.ElapsedTurns,
+                _state.ElapsedSteps));
+            PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+            if (!_state.Ended && !IsAwaitingInput() && _state.PendingEvents.Count > 0)
+            {
+                Chain.RunQueued(dice, facts);
+                PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+            }
+        }
+        finally
+        {
+            _inPassHook = false;
+        }
+    }
+
     /// <summary>Raises <see cref="RpgHooks.ActorTurn"/> for one present area actor whose exploration turn has arrived.</summary>
     internal void RaiseActorTurn(Domains.ActiveActor actor, DiceRoller dice, List<PlayFact> facts)
     {
@@ -1047,6 +1093,7 @@ public sealed partial class CampaignRunner
             PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
         }
 
+        bool consumedTurn = false;
         if (_nestedCommandDepth == 0
             && costsTime
             && !facts.Any(fact => fact is RefusedFact)
@@ -1055,6 +1102,16 @@ public sealed partial class CampaignRunner
             && !IsAwaitingInput())
         {
             AdvanceExplorationTurn(verb, null, 1, dice, facts);
+            consumedTurn = true;
+        }
+
+        if (_nestedCommandDepth == 0
+            && !_inPassHook
+            && !_state.Ended
+            && _state.PendingCombat is null
+            && !IsAwaitingInput())
+        {
+            RaiseExplorationPass(command.Trim(), verb, consumedTurn, facts.Any(fact => fact is RefusedFact), dice, facts);
         }
 
         Lighting.RecordExploredCells();

@@ -395,6 +395,14 @@ public sealed class DomainRegistry
     /// order. A failing script reports <c>script_failed</c> and applies nothing;
     /// the others still run.
     /// </summary>
+    /// <summary>Whether any native domain or loaded script listens to <paramref name="point"/>.</summary>
+    public bool HasEventListeners(EventPoint point, Scripts.ScriptSet? scripts = null) =>
+        EventHandlers.Any(handler => handler.Point == point) || (scripts?.Listens(point) == true);
+
+    /// <summary>Whether any native domain or loaded script answers <paramref name="point"/>.</summary>
+    public bool HasHookHandlers(HookPoint point, Scripts.ScriptSet? scripts = null) =>
+        Hooks.Any(hook => hook.Point == point) || (scripts?.Answers(point) == true);
+
     public void Raise<TEvent>(EventPoint<TEvent> point, DomainContext context, TEvent raised)
         where TEvent : notnull
     {

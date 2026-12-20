@@ -1147,6 +1147,9 @@ public sealed class ScriptSet
     /// <summary>Whether a loaded module's script answers <paramref name="point"/>.</summary>
     public bool Answers(HookPoint point) => _modules.Any(module => module.Hooks.Contains(point.Name));
 
+    /// <summary>Whether a loaded module's script listens to <paramref name="point"/>.</summary>
+    public bool Listens(EventPoint point) => _modules.Any(module => module.Events.Contains(point.Name));
+
     /// <summary>Runs every module's script handler of <paramref name="point"/>, in load order.</summary>
     internal void Raise(DomainContext context, EventPoint point, IReadOnlyList<(string Name, ScriptArg Value)> fields)
     {

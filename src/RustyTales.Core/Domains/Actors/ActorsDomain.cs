@@ -180,9 +180,10 @@ public sealed class ActorsDomain : ITalesDomain
             CampaignContext campaign = CampaignContext.Of(context);
             campaign.Runner.Actors.SnapScheduled(campaign.Campaign.Area);
         }));
-        const string roamingSliceType = "{ id: string; name: string; area: string; x: number; y: number; route_index: number; wait_remaining: number; state: string; faction: string | null; hostile: boolean; passable: boolean; members: string[]; items: string[]; currency: string | null; currency_amount: number }[]";
+        const string roamingSliceType = "{ id: string; name: string; area: string; x: number; y: number; location: string | null; target_location: string | null; activity: string; health: number; route_index: number; wait_remaining: number; state: string; faction: string | null; hostile: boolean; passable: boolean; members: string[]; items: string[]; currency: string | null; currency_amount: number; log: string[] }[]";
         domain.ProjectionSlice(new ProjectionSlice("roaming_parties", context => CampaignContext.Of(context).Runner.Actors.ProjectRoamingParties(), roamingSliceType));
         domain.EventPoint(RpgHooks.ActorTurn);
+        domain.HookPoint(RpgHooks.RoamingTurn);
         domain.Fact("world.fault", "An observable fault (theft, trespass, door-forcing, pickpocketing, attack/kill) with its resolving witness list.");
         domain.Fact("actor_state_changed", "An area actor's behavior state, sprite override, or turn cadence changed.");
         domain.Fact("party_pushed", "The party was pushed across grid cells by an actor, hazard, or script operation.");
@@ -772,6 +773,59 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
                     writer.WriteNumber("currency_amount", rp.CurrencyAmount);
                 }
 
+                if (rp.Location is not null)
+                {
+                    writer.WriteString("location", rp.Location);
+                }
+
+                if (rp.TargetLocation is not null)
+                {
+                    writer.WriteString("target_location", rp.TargetLocation);
+                }
+
+                if (!string.IsNullOrEmpty(rp.Activity))
+                {
+                    writer.WriteString("activity", rp.Activity);
+                }
+
+                if (rp.Health != 0m)
+                {
+                    writer.WriteNumber("health", rp.Health);
+                }
+
+                if (rp.Log.Count > 0)
+                {
+                    writer.WriteStartArray("log");
+                    foreach (string logEntry in rp.Log)
+                    {
+                        writer.WriteStringValue(logEntry);
+                    }
+
+                    writer.WriteEndArray();
+                }
+
+                if (rp.Data.Count > 0)
+                {
+                    writer.WriteStartObject("data");
+                    foreach ((string k, Kernel.Expressions.Value v) in rp.Data.OrderBy(e => e.Key, StringComparer.Ordinal))
+                    {
+                        switch (v.Type)
+                        {
+                            case Kernel.Expressions.ExprType.Boolean:
+                                writer.WriteBoolean(k, v.Boolean);
+                                break;
+                            case Kernel.Expressions.ExprType.Number:
+                                writer.WriteNumber(k, v.Number);
+                                break;
+                            default:
+                                writer.WriteString(k, v.Text);
+                                break;
+                        }
+                    }
+
+                    writer.WriteEndObject();
+                }
+
                 writer.WriteEndObject();
             }
 
@@ -1093,6 +1147,38 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
 
             string? currencyId = obj.TryGetProperty("currency", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.String ? cEl.GetString() : null;
             decimal currencyAmount = obj.TryGetProperty("currency_amount", out JsonElement caEl) && caEl.TryGetDecimal(out decimal cav) ? cav : 0m;
+            string? location = obj.TryGetProperty("location", out JsonElement locEl) && locEl.ValueKind == JsonValueKind.String ? locEl.GetString() : null;
+            string? targetLocation = obj.TryGetProperty("target_location", out JsonElement tlocEl) && tlocEl.ValueKind == JsonValueKind.String ? tlocEl.GetString() : null;
+            string activity = obj.TryGetProperty("activity", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.String ? actEl.GetString()! : string.Empty;
+            decimal health = obj.TryGetProperty("health", out JsonElement hlthEl) && hlthEl.TryGetDecimal(out decimal hv) ? hv : 0m;
+            List<string> log = [];
+            if (obj.TryGetProperty("log", out JsonElement logEl) && logEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement le in logEl.EnumerateArray())
+                {
+                    if (le.ValueKind == JsonValueKind.String)
+                    {
+                        log.Add(le.GetString()!);
+                    }
+                }
+            }
+
+            Dictionary<string, Kernel.Expressions.Value> data = new(StringComparer.Ordinal);
+            if (obj.TryGetProperty("data", out JsonElement dataEl) && dataEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty dp in dataEl.EnumerateObject())
+                {
+                    data[dp.Name] = dp.Value.ValueKind switch
+                    {
+                        JsonValueKind.True => Kernel.Expressions.Value.Of(true),
+                        JsonValueKind.False => Kernel.Expressions.Value.Of(false),
+                        JsonValueKind.Number when dp.Value.TryGetDecimal(out decimal dv) => Kernel.Expressions.Value.Of(dv),
+                        JsonValueKind.String => Kernel.Expressions.Value.Of(dp.Value.GetString()!),
+                        _ => Kernel.Expressions.Value.Of(dp.Value.GetRawText()),
+                    };
+                }
+            }
+
             state.RoamingParties[entry.Name] = new RoamingPartyState
             {
                 AreaId = area,
@@ -1104,9 +1190,15 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
                 Hostile = hostile,
                 Passable = passable,
                 Faction = faction,
+                Location = location,
+                TargetLocation = targetLocation,
+                Activity = activity,
+                Health = health,
                 CarriedItems = items,
                 CurrencyId = currencyId,
                 CurrencyAmount = currencyAmount,
+                Log = log,
+                Data = data,
             };
         }
     }

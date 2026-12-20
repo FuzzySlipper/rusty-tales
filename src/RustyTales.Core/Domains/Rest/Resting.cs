@@ -30,13 +30,24 @@ public sealed class Resting(CampaignRunner runner)
         if (json.TryGetProperty("resting", out _))
         {
             Definition policy = Rules.Reference(evt, "$.resting");
-            decimal days = policy.Json.GetProperty("unit").GetString() switch
+            string unit = policy.Json.GetProperty("unit").GetString()!;
+            int unitMinutes = unit == "minutes" && policy.Json.TryGetProperty("unit_minutes", out JsonElement unitMinEl)
+                ? Math.Max(1, unitMinEl.GetInt32())
+                : 1;
+            decimal days = unit switch
             {
-                "hours" => 1m / 24,
-                "rounds" => Rules.Reference(policy, "$.combat").Json.GetProperty("round_seconds").GetDecimal() / 86400,
-                _ => 1,
+                "minutes" => unitMinutes / 1440m,
+                "hours" => 1m / 24m,
+                "rounds" => Rules.Reference(policy, "$.combat").Json.GetProperty("round_seconds").GetDecimal() / 86400m,
+                _ => 1m,
             };
+            int checkEvery = json.TryGetProperty("check_every", out JsonElement evtCheckEl)
+                ? Math.Max(1, evtCheckEl.GetInt32())
+                : (policy.Json.TryGetProperty("check_every", out JsonElement polCheckEl)
+                    ? Math.Max(1, polCheckEl.GetInt32())
+                    : 1);
             int periods = json.GetProperty("periods").GetInt32();
+            string unitLabel = unit == "minutes" && unitMinutes > 1 ? $"{unitMinutes} minutes" : unit;
             for (int period = 0; period < periods; period++)
             {
                 CampaignRunner.Located(evt, "$.periods", () =>
@@ -45,9 +56,57 @@ public sealed class Resting(CampaignRunner runner)
                     return true;
                 });
                 elapsedDays += days;
+                int tickNum = period + 1;
+                bool isCheckTick = checkEvery <= 1 || tickNum % checkEvery == 0;
+
+                // Ask rest.tick hook so rulesets can run custom world turns, roaming ticks,
+                // periodic encounter checks, safe-cell logic, aging, or auto-rest completion.
+                Sdk.RestTickAnswer? tickAnswer = Rules.Domains.Ask(
+                    Sdk.RpgHooks.RestTick,
+                    new CampaignContext(runner, dice, facts),
+                    new Sdk.RestTickQuery(
+                        evt.QualifiedId,
+                        policy.QualifiedId,
+                        State.Area.QualifiedId,
+                        State.X,
+                        State.Y,
+                        tickNum,
+                        periods,
+                        unit,
+                        elapsedDays * 24m,
+                        isCheckTick));
+                if (State.Ended || State.PendingCombat is not null)
+                {
+                    RaiseRestCompleted(elapsedDays, interrupted: true, dice, facts);
+                    return null;
+                }
+
+                if (!string.IsNullOrWhiteSpace(tickAnswer?.Action))
+                {
+                    string directive = tickAnswer.Action.Trim();
+                    if (string.Equals(directive, "interrupt", StringComparison.OrdinalIgnoreCase))
+                    {
+                        RaiseRestCompleted(elapsedDays, interrupted: true, dice, facts);
+                        return null;
+                    }
+
+                    if (string.Equals(directive, "complete", StringComparison.OrdinalIgnoreCase))
+                    {
+                        break;
+                    }
+
+                    if (!string.Equals(directive, "continue", StringComparison.OrdinalIgnoreCase))
+                    {
+                        RaiseRestCompleted(elapsedDays, interrupted: true, dice, facts);
+                        return Rules.Find(DefinitionTypes.Event, directive, out _);
+                    }
+                }
+
                 int before = dice.Rolls.Count;
-                bool interrupted = json.TryGetProperty("wandering", out _) && CampaignRunner.Located(evt, "$.wandering.when", () => runner.Evaluate(evt, "$.wandering.when", dice).Boolean);
-                facts.Add(new TextFact($"Rest period {period + 1}/{periods} ({policy.Json.GetProperty("unit").GetString()}); campaign time: {CampaignRunner.Fact(State.ElapsedDays)} days{(interrupted ? "; interrupted by a wandering encounter" : "")}.") { Rolls = dice.Rolls.Skip(before).ToList() });
+                bool interrupted = isCheckTick
+                    && json.TryGetProperty("wandering", out _)
+                    && CampaignRunner.Located(evt, "$.wandering.when", () => runner.Evaluate(evt, "$.wandering.when", dice).Boolean);
+                facts.Add(new TextFact($"Rest period {tickNum}/{periods} ({unitLabel}); campaign time: {CampaignRunner.Fact(State.ElapsedDays)} days{(interrupted ? "; interrupted by a wandering encounter" : "")}.") { Rolls = dice.Rolls.Skip(before).ToList() });
                 if (interrupted)
                 {
                     RaiseRestCompleted(elapsedDays, interrupted: true, dice, facts);
@@ -55,7 +114,7 @@ public sealed class Resting(CampaignRunner runner)
                     return Rules.Reference(evt, "$.wandering.event");
                 }
 
-                if (TryRestAmbush(evt, dice, facts, out Definition? ambushNext))
+                if (isCheckTick && TryRestAmbush(evt, dice, facts, out Definition? ambushNext))
                 {
                     RaiseRestCompleted(elapsedDays, interrupted: true, dice, facts);
                     return ambushNext;

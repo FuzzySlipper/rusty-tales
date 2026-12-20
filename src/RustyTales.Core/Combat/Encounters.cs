@@ -36,6 +36,7 @@ public static class Encounters
             int group = entry.TryGetProperty("group", out JsonElement groupEl) ? groupEl.GetInt32() : nextGroup;
             nextGroup = Math.Max(nextGroup, group + 1);
             int? explicitRow = entry.TryGetProperty("row", out JsonElement rowEl) ? rowEl.GetInt32() : null;
+            int? explicitLevel = entry.TryGetProperty("level", out JsonElement levelEl) ? levelEl.GetInt32() : null;
             bool? explicitIdentified = entry.TryGetProperty("identified", out JsonElement idEl) ? idEl.GetBoolean() : null;
 
             decimal count = Evaluate(rules, encounter, $"{path}.count", () => evaluator.Evaluate(rules.Expression(encounter, $"{path}.count"), null, null).Number);
@@ -45,7 +46,7 @@ public static class Encounters
             }
 
             int spawnedCount = (int)count;
-            SpawnGroup(rules, monster, spawnedCount, group, explicitRow, explicitIdentified, evaluator, monsters);
+            SpawnGroup(rules, monster, spawnedCount, group, explicitRow, explicitLevel, explicitIdentified, evaluator, monsters);
 
             if (spawnedCount > 0)
             {
@@ -64,6 +65,7 @@ public static class Encounters
         int count,
         int group,
         int? explicitRow,
+        int? explicitLevel,
         bool? explicitIdentified,
         Evaluator evaluator,
         List<Combatant> output)
@@ -79,6 +81,11 @@ public static class Encounters
             if (explicitRow is int row)
             {
                 combatant.Row = row;
+            }
+
+            if (explicitLevel is int lvl && lvl > 0)
+            {
+                combatant.Creature.Level = lvl;
             }
 
             combatant.Identified = identified;
@@ -126,7 +133,7 @@ public static class Encounters
 
         int group = nextGroup++;
         int? explicitRow = partner.TryGetProperty("row", out JsonElement rowEl) ? rowEl.GetInt32() : null;
-        SpawnGroup(rules, partnerMonster, spawnedCount, group, explicitRow, explicitIdentified: null, evaluator, output);
+        SpawnGroup(rules, partnerMonster, spawnedCount, group, explicitRow, explicitLevel: null, explicitIdentified: null, evaluator, output);
         SpawnPartners(rules, partnerMonster, ref nextGroup, evaluator, dice, output, depth + 1);
     }
 

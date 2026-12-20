@@ -24,6 +24,9 @@ public sealed class CampaignTime
     /// <summary>Total exploration action turns taken (incremented once per successful world-mutating player action or pass).</summary>
     public long Turns { get; set; }
 
+    /// <summary>Total top-level exploration command-loop passes (including look, blocked moves, refusals, no-ops, and submenu returns).</summary>
+    public long Passes { get; set; }
+
     /// <summary>Total elapsed game milliseconds since campaign start (unified across real-time steps and discrete clock jumps).</summary>
     public long GameMs { get; set; }
 
@@ -419,7 +422,7 @@ public sealed class ClockDomain : ITalesDomain
     /// <summary>The <c>clock</c> section: <c>{ "days", "steps"?, "elapsed_ms"?, "remainder_ms"?, "jump_ms"?, "game_ms"?, "last_periodic_tick"?, "history"? }</c>.</summary>
     private sealed class ClockSection : StateSection<CampaignTime>
     {
-        private static readonly string[] Fields = ["days", "steps", "turns", "elapsed_ms", "remainder_ms", "jump_ms", "game_ms", "last_periodic_tick", "history"];
+        private static readonly string[] Fields = ["days", "steps", "turns", "passes", "elapsed_ms", "remainder_ms", "jump_ms", "game_ms", "last_periodic_tick", "history"];
 
         public override string Id => "clock";
 
@@ -438,6 +441,11 @@ public sealed class ClockDomain : ITalesDomain
             if (state.Turns > 0)
             {
                 writer.WriteNumber("turns", state.Turns);
+            }
+
+            if (state.Passes > 0)
+            {
+                writer.WriteNumber("passes", state.Passes);
             }
 
             if (state.Clock.Step > 0 || state.Clock.RemainderMs > 0 || state.Clock.JumpMs > 0)
@@ -526,6 +534,18 @@ public sealed class ClockDomain : ITalesDomain
                 else
                 {
                     time.Turns = elapsedTurns;
+                }
+            }
+
+            if (json.TryGetProperty("passes", out JsonElement passes))
+            {
+                if (passes.ValueKind != JsonValueKind.Number || !passes.TryGetInt64(out long elapsedPasses) || elapsedPasses < 0)
+                {
+                    context.Error("$.passes", "passes must be a nonnegative whole number of exploration passes.");
+                }
+                else
+                {
+                    time.Passes = elapsedPasses;
                 }
             }
 

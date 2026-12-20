@@ -5,9 +5,11 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Grids;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Grids;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
 
@@ -33,11 +35,29 @@ public sealed class RoamingPartyState
 
     public string? Faction { get; set; }
 
+    /// <summary>Optional abstract world-graph location node ID for offscreen/graph simulation.</summary>
+    public string? Location { get; set; }
+
+    /// <summary>Optional abstract world-graph destination node ID.</summary>
+    public string? TargetLocation { get; set; }
+
+    /// <summary>Optional rule-defined activity tag (for example "patrol", "seeking", "trading", "hiding").</summary>
+    public string Activity { get; set; } = string.Empty;
+
+    /// <summary>Optional numeric health/strength metric for offscreen simulation.</summary>
+    public decimal Health { get; set; }
+
     public List<string> CarriedItems { get; set; } = [];
 
     public string? CurrencyId { get; set; }
 
     public decimal CurrencyAmount { get; set; }
+
+    /// <summary>Persisted per-party event log entries.</summary>
+    public List<string> Log { get; set; } = [];
+
+    /// <summary>Arbitrary persisted key-value simulation state (quest maps, flags, counters).</summary>
+    public Dictionary<string, Value> Data { get; set; } = new(StringComparer.Ordinal);
 
     public bool IsOnMap => Status is "roaming" or "waiting";
 }
@@ -89,6 +109,16 @@ public sealed partial class AreaActors
                 : null;
             decimal currencyAmount = party.TryGetProperty("currency_amount", out JsonElement caEl) ? caEl.GetDecimal() : 0m;
 
+            string? location = party.TryGetProperty("location", out JsonElement locEl) && locEl.ValueKind == JsonValueKind.String
+                ? locEl.GetString()
+                : null;
+            string activity = party.TryGetProperty("activity", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.String
+                ? actEl.GetString()!
+                : string.Empty;
+            decimal health = party.TryGetProperty("health", out JsonElement hlthEl) && hlthEl.TryGetDecimal(out decimal hv)
+                ? hv
+                : 0m;
+
             Places.RoamingParties[id] = new RoamingPartyState
             {
                 AreaId = startArea.QualifiedId,
@@ -100,6 +130,9 @@ public sealed partial class AreaActors
                 Hostile = hostile,
                 Passable = passable,
                 Faction = faction,
+                Location = location,
+                Activity = activity,
+                Health = health,
                 CarriedItems = items,
                 CurrencyId = currencyId,
                 CurrencyAmount = currencyAmount,
@@ -205,7 +238,51 @@ public sealed partial class AreaActors
 
                 JsonElement party = partiesEl[i];
                 string id = party.GetProperty("id").GetString()!;
-                if (!Places.RoamingParties.TryGetValue(id, out RoamingPartyState? rp) || rp.Status != "roaming")
+                if (!Places.RoamingParties.TryGetValue(id, out RoamingPartyState? rp)
+                    || rp.Status is "defeated" or "departed" or "joined")
+                {
+                    continue;
+                }
+
+                // Ask roaming.turn hook before default fixed-route movement so rulesets can drive
+                // autonomous graph simulation, activities, meetings, and trades without duplicating parties.
+                string displayName = party.GetProperty("name").GetString()!;
+                RoamingTurnAnswer? turnAnswer = runner.Rules.Domains.Ask(
+                    RpgHooks.RoamingTurn,
+                    new CampaignContext(runner, dice, facts),
+                    new RoamingTurnQuery(
+                        id,
+                        displayName,
+                        rp.AreaId,
+                        rp.X,
+                        rp.Y,
+                        rp.Location ?? string.Empty,
+                        rp.TargetLocation ?? string.Empty,
+                        rp.Activity,
+                        rp.Status,
+                        rp.Hostile,
+                        rp.Faction ?? string.Empty,
+                        rp.Health,
+                        rp.RouteIndex,
+                        rp.WaitRemaining,
+                        rp.CarriedItems.ToList(),
+                        rp.Log.ToList(),
+                        new Dictionary<string, Value>(rp.Data, StringComparer.Ordinal),
+                        State.Area.QualifiedId,
+                        State.X,
+                        State.Y,
+                        string.Equals(rp.AreaId, State.Area.QualifiedId, StringComparison.Ordinal)));
+                if (State.Ended || runner.IsAwaitingInput())
+                {
+                    break;
+                }
+
+                if (turnAnswer?.Handled == true)
+                {
+                    continue;
+                }
+
+                if (rp.Status != "roaming")
                 {
                     continue;
                 }
@@ -378,6 +455,237 @@ public sealed partial class AreaActors
         }
     }
 
+    internal bool UpdateRoamingParty(
+        string partyId,
+        Definition? targetArea,
+        (int X, int Y)? cell,
+        string? location,
+        string? targetLocation,
+        string? activity,
+        string? status,
+        bool? hostile,
+        bool? passable,
+        string? faction,
+        decimal? health,
+        int? routeIndex,
+        int? waitRemaining,
+        string? addItem,
+        string? removeItem,
+        decimal? currencyAmount,
+        IReadOnlyDictionary<string, Value>? dataUpdates,
+        string? appendLog,
+        int? maxLog,
+        List<PlayFact> facts)
+    {
+        EnsureRoamingPartiesInitialized();
+        if (!Places.RoamingParties.TryGetValue(partyId, out RoamingPartyState? rp))
+        {
+            facts.Add(new RefusedFact($"Unknown roaming party '{partyId}'."));
+            return false;
+        }
+
+        if (targetArea is not null)
+        {
+            int x = cell?.X ?? rp.X;
+            int y = cell?.Y ?? rp.Y;
+            AreaMap map = runner.Grid.Map(targetArea);
+            if (!map.Contains(x, y))
+            {
+                facts.Add(new RefusedFact($"Cell [{x}, {y}] is outside area '{targetArea.QualifiedId}'."));
+                return false;
+            }
+
+            if (targetArea == State.Area && x == State.X && y == State.Y && FindAdjacentFreeCell(targetArea, x, y) is (int adjX, int adjY))
+            {
+                x = adjX;
+                y = adjY;
+            }
+
+            rp.AreaId = targetArea.QualifiedId;
+            rp.X = x;
+            rp.Y = y;
+        }
+        else if (cell is (int cx, int cy))
+        {
+            rp.X = cx;
+            rp.Y = cy;
+        }
+
+        if (location is not null)
+        {
+            rp.Location = location.Length == 0 ? null : location;
+        }
+
+        if (targetLocation is not null)
+        {
+            rp.TargetLocation = targetLocation.Length == 0 ? null : targetLocation;
+        }
+
+        if (activity is not null)
+        {
+            rp.Activity = activity;
+        }
+
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            rp.Status = status;
+        }
+
+        if (hostile is bool h)
+        {
+            rp.Hostile = h;
+        }
+
+        if (passable is bool p)
+        {
+            rp.Passable = p;
+        }
+
+        if (faction is not null)
+        {
+            rp.Faction = faction.Length == 0 ? null : faction;
+        }
+
+        if (health is decimal hlth)
+        {
+            rp.Health = hlth;
+        }
+
+        if (routeIndex is int ri && ri >= 0)
+        {
+            rp.RouteIndex = ri;
+        }
+
+        if (waitRemaining is int wr && wr >= 0)
+        {
+            rp.WaitRemaining = wr;
+        }
+
+        if (!string.IsNullOrWhiteSpace(addItem))
+        {
+            string itemQid = runner.Rules.Find(DefinitionTypes.Item, addItem, out _) is Definition itemDef
+                ? itemDef.QualifiedId
+                : addItem.Trim();
+            rp.CarriedItems.Add(itemQid);
+        }
+
+        if (!string.IsNullOrWhiteSpace(removeItem))
+        {
+            string itemQid = runner.Rules.Find(DefinitionTypes.Item, removeItem, out _) is Definition itemDef
+                ? itemDef.QualifiedId
+                : removeItem.Trim();
+            int idx = rp.CarriedItems.FindIndex(entry => string.Equals(entry, itemQid, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0)
+            {
+                rp.CarriedItems.RemoveAt(idx);
+            }
+        }
+
+        if (currencyAmount is decimal ca)
+        {
+            rp.CurrencyAmount = Math.Max(0m, ca);
+        }
+
+        if (dataUpdates is not null)
+        {
+            foreach ((string key, Value val) in dataUpdates)
+            {
+                rp.Data[key] = val;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(appendLog))
+        {
+            rp.Log.Add(appendLog);
+            if (maxLog is int cap && cap > 0)
+            {
+                while (rp.Log.Count > cap)
+                {
+                    rp.Log.RemoveAt(0);
+                }
+            }
+        }
+
+        return true;
+    }
+
+    internal bool EngageRoamingParty(
+        string partyId,
+        string mode,
+        Definition? customEvent,
+        Definition? customEncounter,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        EnsureRoamingPartiesInitialized();
+        if (!Places.RoamingParties.TryGetValue(partyId, out RoamingPartyState? rp)
+            || FindRoamingPartyDef(partyId) is not (JsonElement party, int index))
+        {
+            facts.Add(new RefusedFact($"Unknown roaming party '{partyId}'."));
+            return false;
+        }
+
+        string name = party.GetProperty("name").GetString()!;
+        runner.Asking.SetActiveSpeaker(partyId, name, rp.Faction, partyId, State.Area, State.ElapsedSteps);
+
+        if (string.Equals(mode, "fight", StringComparison.OrdinalIgnoreCase))
+        {
+            if (customEncounter is not null)
+            {
+                string partyPath = $"$.roaming_parties[{index}]";
+                Definition combat = runner.Rules.References.GetValueOrDefault((State.Campaign, $"{partyPath}.combat"))
+                    ?? runner.Rules.OfType(DefinitionTypes.Combat).FirstOrDefault()
+                    ?? throw new InvalidOperationException("No combat definition is loaded for roaming party combat.");
+                Places.ActiveRoamingCombatId = partyId;
+                runner.Fights.StartFight(null, customEncounter, combat, dice, facts);
+                return true;
+            }
+
+            return StartRoamingCombat(partyId, dice, facts);
+        }
+
+        Definition? targetEvent = customEvent;
+        if (targetEvent is null)
+        {
+            string partyPath = $"$.roaming_parties[{index}]";
+            targetEvent = runner.Rules.References.GetValueOrDefault((State.Campaign, $"{partyPath}.event"))
+                ?? runner.Rules.References.GetValueOrDefault((State.Campaign, $"{partyPath}.scene"));
+        }
+
+        if (targetEvent is not null)
+        {
+            runner.Chain.Run(targetEvent, dice, facts);
+            runner.PartyStatus.EnsureEmptyPartyWipeFallback(State.Area, dice, facts);
+            return true;
+        }
+
+        facts.Add(new RefusedFact($"Roaming party '{partyId}' has no event/scene for mode '{mode}'."));
+        return false;
+    }
+
+    internal IReadOnlyList<(string Id, string Name, RoamingPartyState State)> AllRoamingParties()
+    {
+        Definition campaign = State.Campaign;
+        if (!campaign.Json.TryGetProperty("roaming_parties", out JsonElement partiesEl))
+        {
+            return [];
+        }
+
+        EnsureRoamingPartiesInitialized();
+        List<(string Id, string Name, RoamingPartyState State)> results = [];
+        for (int i = 0; i < partiesEl.GetArrayLength(); i++)
+        {
+            JsonElement party = partiesEl[i];
+            string id = party.GetProperty("id").GetString()!;
+            if (Places.RoamingParties.TryGetValue(id, out RoamingPartyState? rp))
+            {
+                results.Add((id, party.GetProperty("name").GetString()!, rp));
+            }
+        }
+
+        return results;
+    }
+
     internal bool EngageRoamingActor(ActiveActor actor, DiceRoller dice, List<PlayFact> facts)
     {
         runner.Asking.SetActiveSpeaker(actor.Id, actor.Name, actor.Faction, actor.RoamingPartyId, State.Area, State.ElapsedSteps);
@@ -533,6 +841,10 @@ public sealed partial class AreaActors
                 ["area"] = rp.AreaId,
                 ["x"] = rp.X,
                 ["y"] = rp.Y,
+                ["location"] = rp.Location,
+                ["target_location"] = rp.TargetLocation,
+                ["activity"] = rp.Activity,
+                ["health"] = rp.Health,
                 ["route_index"] = rp.RouteIndex,
                 ["wait_remaining"] = rp.WaitRemaining,
                 ["state"] = rp.Status,
@@ -543,6 +855,7 @@ public sealed partial class AreaActors
                 ["items"] = new JsonArray(rp.CarriedItems.Select(x => (JsonNode)x).ToArray()),
                 ["currency"] = rp.CurrencyId,
                 ["currency_amount"] = rp.CurrencyAmount,
+                ["log"] = new JsonArray(rp.Log.Select(x => (JsonNode)x).ToArray()),
             });
         }
 

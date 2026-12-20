@@ -284,6 +284,7 @@ public static partial class DefinitionTypes
                 new("group", new IntegerKind(), false, "Optional non-negative group index for group-targeting actions (\"enemy_group\"); without it, each entry gets its own sequential group index."),
                 new("chance", new NumberKind(), false, "Optional probability from 0 to 1 that this monster group appears; without it, 1."),
                 new("row", new IntegerKind(), false, "The line (1 the leading line, at least 1) this group stands on in a fight on boards (see the combat's board_width)."),
+                new("level", new IntegerKind(), false, "Optional level override applied to monsters spawned in this group."),
                 new("identified", new BooleanKind(), false, "Optional override for whether this group starts identified; without it, monsters with unknown_name start unidentified."),
             ])), true, "The monsters and how many of each."),
             new("terrain", new ListKind(new TextKind()), false, "On a combat field, the ground it is fought on: one row of text per row of cells, \".\" for open ground and the field's terrain keys elsewhere, for example [\"..#..\", \".....\", \"..~..\"]. Its size must match every field it can be fought on. Without it, open ground."),

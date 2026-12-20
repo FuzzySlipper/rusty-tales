@@ -770,6 +770,7 @@ public static partial class DefinitionTypes
         new("every", new IntegerKind(), false, "Check only when elapsed steps is a multiple of this positive whole number (defaults to 1)."),
         new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; wandering encounters roll only while true."),
         new("combat", new ReferenceKind("combat"), false, "Combat rules definition used for weighted encounters; defaults to the ruleset's sole combat definition."),
+        new("scripted", new BooleanKind(), false, "When true, invokes the wandering.select_encounter hook on every matching check step without requiring a static chance roll or encounters list."),
         new("event", new ReferenceKind("event"), false, "Optional combat event to run instead of weighted encounters (for custom flee/win/lose chains)."),
         new("encounters", new ListKind(WanderingEncounterEntryKind), false, "Weighted encounter pool picked deterministically when a wandering check triggers."),
     ];
@@ -1139,6 +1140,9 @@ public static partial class DefinitionTypes
         new("hostile", new BooleanKind(), false, "If true, contacting this roaming party starts combat unless an authored dialogue/contact event intercepts it."),
         new("passable", new BooleanKind(), false, "If true, the party can walk through this roaming party's cell (for example after stepping aside) while still talking to it."),
         new("state", new EnumKind(["roaming", "waiting", "departed", "defeated", "joined"]), false, "Starting lifecycle state: \"roaming\" (default, advances along route), \"waiting\" (stationary in place), \"departed\", \"defeated\", or \"joined\"."),
+        new("location", new TextKind(), false, "Optional initial abstract world-graph node ID for script-driven roaming simulation."),
+        new("activity", new TextKind(), false, "Optional initial rule-defined activity tag (for example \"patrol\", \"seeking\", \"trading\")."),
+        new("health", new NumberKind(), false, "Optional initial numeric health/strength metric for offscreen simulation."),
         new("members", new ListKind(new ReferenceKind("monster")), false, "Optional monster roster used if this roaming party enters combat without an explicit encounter reference."),
         new("encounter", new ReferenceKind("encounter"), false, "Optional encounter started when this roaming party fights."),
         new("combat", new ReferenceKind("combat"), false, "Optional combat definition used when this roaming party fights; defaults to the ruleset's sole combat."),

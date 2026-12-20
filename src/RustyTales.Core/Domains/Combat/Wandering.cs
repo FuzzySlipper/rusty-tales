@@ -75,8 +75,48 @@ public sealed class Wandering(CampaignRunner runner)
             return;
         }
 
+        bool scripted = TryPolicyField("scripted", out JsonElement scriptedEl, out _) && scriptedEl.ValueKind == JsonValueKind.True;
         decimal chance = TryPolicyField("chance", out JsonElement chanceEl, out _) ? chanceEl.GetDecimal() : 0m;
-        if (chance <= 0m || !dice.Chance(chance))
+        if (!scripted && (chance <= 0m || !dice.Chance(chance)))
+        {
+            return;
+        }
+
+        Definition? policyCombat = TryPolicyField("combat", out _, out string policyCombatPath)
+            ? Rules.Reference(area, policyCombatPath)
+            : null;
+
+        // Ask wandering.select_encounter hook before static event/encounters table so scripts can
+        // implement region/difficulty tables and dynamic multi-group + companion composition.
+        CalendarDate calNow = runner.CurrentDate;
+        int partyCount = State.Party.Count;
+        decimal avgLevel = partyCount > 0 ? State.Party.Average(m => (decimal)m.Level) : 0m;
+        int maxLevel = partyCount > 0 ? State.Party.Max(m => m.Level) : 0;
+        WanderingSelectAnswer? selection = Rules.Domains.Ask(
+            RpgHooks.WanderingSelectEncounter,
+            new CampaignContext(runner, dice, facts),
+            new WanderingSelectQuery(
+                area.QualifiedId,
+                zone ?? string.Empty,
+                State.X,
+                State.Y,
+                State.ElapsedSteps,
+                State.ElapsedTurns,
+                calNow.Hour,
+                calNow.IsDaylight,
+                State.ElapsedDays,
+                partyCount,
+                avgLevel,
+                maxLevel));
+        if (!string.IsNullOrWhiteSpace(selection?.Selection))
+        {
+            if (TryStartDynamicEncounter(selection.Selection!, policyCombat, dice, facts))
+            {
+                return;
+            }
+        }
+
+        if (scripted)
         {
             return;
         }
@@ -127,12 +167,163 @@ public sealed class Wandering(CampaignRunner runner)
             }
         }
 
-        Definition combat = TryPolicyField("combat", out _, out string combatPath)
-            ? Rules.Reference(area, combatPath)
-            : Rules.OfType(DefinitionTypes.Combat).Single();
+        Definition combat = policyCombat ?? Rules.OfType(DefinitionTypes.Combat).Single();
         if (runner.Fights.StartFight(null, chosen, combat, dice, facts) is Definition next)
         {
             runner.Chain.Run(next, dice, facts);
         }
+    }
+
+    /// <summary>
+    /// Interprets a script-supplied encounter selection: <c>"none"</c>, a qualified encounter ID,
+    /// or a JSON object <c>{ name?, combat?, event?, encounter?, groups?: [{ monster, count, row?, group?, level?, identified? }] }</c>.
+    /// </summary>
+    internal bool TryStartDynamicEncounter(string rawSelection, Definition? defaultCombat, DiceRoller dice, List<PlayFact> facts)
+    {
+        string trimmed = rawSelection.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            return false;
+        }
+
+        if (string.Equals(trimmed, "none", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!trimmed.StartsWith('{'))
+        {
+            if (Rules.Find(DefinitionTypes.Encounter, trimmed, out _) is Definition directEncounter)
+            {
+                Definition combatDef = defaultCombat ?? Rules.OfType(DefinitionTypes.Combat).First();
+                if (runner.Fights.StartFight(null, directEncounter, combatDef, dice, facts) is Definition next)
+                {
+                    runner.Chain.Run(next, dice, facts);
+                }
+
+                return true;
+            }
+
+            if (Rules.Find(DefinitionTypes.Event, trimmed, out _) is Definition directEvent)
+            {
+                runner.Chain.Run(directEvent, dice, facts);
+                return true;
+            }
+
+            return false;
+        }
+
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(trimmed);
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            if (root.TryGetProperty("event", out JsonElement evtEl) && evtEl.ValueKind == JsonValueKind.String
+                && Rules.Find(DefinitionTypes.Event, evtEl.GetString()!, out _) is Definition chainEvt)
+            {
+                runner.Chain.Run(chainEvt, dice, facts);
+                return true;
+            }
+
+            Definition combatDef = root.TryGetProperty("combat", out JsonElement combatEl) && combatEl.ValueKind == JsonValueKind.String
+                ? Rules.Find(DefinitionTypes.Combat, combatEl.GetString()!, out _) ?? defaultCombat ?? Rules.OfType(DefinitionTypes.Combat).First()
+                : defaultCombat ?? Rules.OfType(DefinitionTypes.Combat).First();
+
+            if (root.TryGetProperty("encounter", out JsonElement encEl) && encEl.ValueKind == JsonValueKind.String
+                && Rules.Find(DefinitionTypes.Encounter, encEl.GetString()!, out _) is Definition namedEnc)
+            {
+                if (runner.Fights.StartFight(null, namedEnc, combatDef, dice, facts) is Definition next)
+                {
+                    runner.Chain.Run(next, dice, facts);
+                }
+
+                return true;
+            }
+
+            JsonElement groupsEl = root.TryGetProperty("groups", out JsonElement gEl) && gEl.ValueKind == JsonValueKind.Array
+                ? gEl
+                : (root.TryGetProperty("monsters", out JsonElement mEl) && mEl.ValueKind == JsonValueKind.Array ? mEl : default);
+            if (groupsEl.ValueKind != JsonValueKind.Array || groupsEl.GetArrayLength() == 0)
+            {
+                return false;
+            }
+
+            string encName = root.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(nameEl.GetString())
+                ? nameEl.GetString()!
+                : "Encounter";
+            Definition? compiled = CompileDynamicEncounter(encName, groupsEl, out string? error);
+            if (compiled is null)
+            {
+                facts.Add(new RefusedFact($"Could not compose dynamic encounter: {error}"));
+                return true;
+            }
+
+            if (runner.Fights.StartFight(null, compiled, combatDef, dice, facts) is Definition afterFight)
+            {
+                runner.Chain.Run(afterFight, dice, facts);
+            }
+
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    internal Definition? CompileDynamicEncounter(string name, JsonElement groupsEl, out string? error)
+    {
+        List<string> entries = [];
+        foreach (JsonElement g in groupsEl.EnumerateArray())
+        {
+            if (g.ValueKind != JsonValueKind.Object || !g.TryGetProperty("monster", out JsonElement mEl) || mEl.ValueKind != JsonValueKind.String)
+            {
+                continue;
+            }
+
+            string monsterId = mEl.GetString()!;
+            string countExpr = g.TryGetProperty("count", out JsonElement cEl)
+                ? (cEl.ValueKind == JsonValueKind.String ? cEl.GetString()! : cEl.GetRawText())
+                : "1";
+            List<string> fields =
+            [
+                $"\"monster\":{JsonSerializer.Serialize(monsterId, CoreJsonContext.Default.String)}",
+                $"\"count\":{JsonSerializer.Serialize(countExpr, CoreJsonContext.Default.String)}",
+            ];
+            if (g.TryGetProperty("group", out JsonElement grpEl) && grpEl.ValueKind == JsonValueKind.Number)
+            {
+                fields.Add($"\"group\":{grpEl.GetInt32()}");
+            }
+
+            if (g.TryGetProperty("row", out JsonElement rowEl) && rowEl.ValueKind == JsonValueKind.Number)
+            {
+                fields.Add($"\"row\":{rowEl.GetInt32()}");
+            }
+
+            if (g.TryGetProperty("level", out JsonElement lvlEl) && lvlEl.ValueKind == JsonValueKind.Number)
+            {
+                fields.Add($"\"level\":{lvlEl.GetInt32()}");
+            }
+
+            if (g.TryGetProperty("identified", out JsonElement idEl) && idEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                fields.Add($"\"identified\":{(idEl.GetBoolean() ? "true" : "false")}");
+            }
+
+            entries.Add("{" + string.Join(",", fields) + "}");
+        }
+
+        if (entries.Count == 0)
+        {
+            error = "no valid monster groups were supplied.";
+            return null;
+        }
+
+        string encJson = $"{{\"type\":\"encounter\",\"id\":\"dynamic_encounter\",\"name\":{JsonSerializer.Serialize(name, CoreJsonContext.Default.String)},\"monsters\":[{string.Join(",", entries)}]}}";
+        return Rules.CompileInlineDefinition("encounter", encJson, out error);
     }
 }

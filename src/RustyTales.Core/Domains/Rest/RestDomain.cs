@@ -25,6 +25,7 @@ public sealed class RestDomain : ITalesDomain
             new("tracks", new ListKind(new ReferenceKind("track")), true, "The tracks restored."),
             new("resting", new ReferenceKind("resting"), false, "A ruleset policy for timed recovery. Without it, named tracks restore immediately as before."),
             new("periods", new IntegerKind(), false, "With resting, how many whole periods to attempt; required and positive."),
+            new("check_every", new IntegerKind(), false, "Optional cadence (positive integer, default 1 or policy.check_every) controlling which rest ticks run wandering/ambush checks and set is_check_tick=true on rest.tick."),
             new("wandering", new ObjectKind(
             [
                 new("when", EventTypes.Guard, true, "Checked once per attempted period; may roll dice. If true, that period grants no recovery, rest stops and the event runs."),
@@ -53,7 +54,9 @@ public sealed class RestDomain : ITalesDomain
         "resting",
         "Rules for one period of rest: its duration and track recovery. Campaign rest events choose this policy and how many periods.",
         [
-            new("unit", new EnumKind(["rounds", "hours", "days"]), true, "The duration of one period."),
+            new("unit", new EnumKind(["rounds", "minutes", "hours", "days"]), true, "The duration of one period."),
+            new("unit_minutes", new IntegerKind(), false, "With unit \"minutes\", how many game minutes one period lasts (positive integer, default 1; for example 10 for 10-minute rest ticks)."),
+            new("check_every", new IntegerKind(), false, "Optional default periodic check cadence in periods (positive integer, default 1; for example 6 to check every 6th tick)."),
             new("combat", new ReferenceKind("combat"), false, "With rounds, the combat definition that owns round_seconds; required. Otherwise omit it."),
             new("restore", new ListKind(new ObjectKind(
             [
@@ -71,6 +74,7 @@ public sealed class RestDomain : ITalesDomain
     {
         domain.DefinitionType(Policy);
         domain.Kind(new DefinitionKind("event", Kind, Run));
+        domain.HookPoint(RpgHooks.RestTick);
         domain.SetCheck("event.rest", Check);
     }
 
@@ -91,7 +95,9 @@ public sealed class RestDomain : ITalesDomain
 
         foreach (Definition resting in rules.OfType(Policy))
         {
-            bool rounds = resting.Json.GetProperty("unit").GetString() == "rounds";
+            string unit = resting.Json.GetProperty("unit").GetString()!;
+            bool rounds = unit == "rounds";
+            bool minutes = unit == "minutes";
             bool combat = resting.Json.TryGetProperty("combat", out _);
             if (rounds && !combat)
             {
@@ -99,7 +105,24 @@ public sealed class RestDomain : ITalesDomain
             }
             else if (!rounds && combat)
             {
-                Error(resting, "resting.duration", "$.combat", "combat only applies to a rounds policy; omit it for hours or days.");
+                Error(resting, "resting.duration", "$.combat", "combat only applies to a rounds policy; omit it for minutes, hours or days.");
+            }
+
+            if (resting.Json.TryGetProperty("unit_minutes", out JsonElement unitMinutesEl))
+            {
+                if (!minutes)
+                {
+                    Error(resting, "resting.duration", "$.unit_minutes", "unit_minutes only applies when unit is \"minutes\".");
+                }
+                else if (unitMinutesEl.GetInt32() < 1)
+                {
+                    Error(resting, "resting.duration", "$.unit_minutes", "unit_minutes must be at least 1.");
+                }
+            }
+
+            if (resting.Json.TryGetProperty("check_every", out JsonElement policyCheckEvery) && policyCheckEvery.GetInt32() < 1)
+            {
+                Error(resting, "resting.duration", "$.check_every", "check_every must be at least 1.");
             }
         }
 
@@ -110,9 +133,14 @@ public sealed class RestDomain : ITalesDomain
             {
                 Error(definition, "event.rest", "$.periods", "Timed rest requires a positive whole number of periods.");
             }
-            else if (!timed && (definition.Json.TryGetProperty("periods", out _) || definition.Json.TryGetProperty("wandering", out _)))
+            else if (!timed && (definition.Json.TryGetProperty("periods", out _) || definition.Json.TryGetProperty("wandering", out _) || definition.Json.TryGetProperty("check_every", out _)))
             {
-                Error(definition, "event.rest", "$", "periods and wandering require a resting policy; omit them for immediate rest.");
+                Error(definition, "event.rest", "$", "periods, check_every, and wandering require a resting policy; omit them for immediate rest.");
+            }
+
+            if (definition.Json.TryGetProperty("check_every", out JsonElement evtCheckEvery) && evtCheckEvery.GetInt32() < 1)
+            {
+                Error(definition, "event.rest", "$.check_every", "check_every must be at least 1.");
             }
 
             if (rules.References.TryGetValue((definition, "$.wandering.event"), out Definition? roaming) && roaming.Json.GetProperty("kind").GetString() != "combat")
