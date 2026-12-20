@@ -60,6 +60,11 @@ public sealed record CombatMoveChoice(
     int Cost,
     IReadOnlyList<string>? TargetIds = null);
 
+/// <summary>Committed track and named-pool spell prices for one attempted cast power level on a combat decision.</summary>
+public sealed record CombatSpellQuote(
+    IReadOnlyDictionary<string, decimal> TrackCosts,
+    IReadOnlyDictionary<string, decimal> PoolCosts);
+
 /// <summary>
 /// One legal use of an action. IDs are stable for the life of a combat and
 /// include the actor's stable ID, so duplicate display names remain distinct.
@@ -87,7 +92,8 @@ public sealed record CombatActionChoice(
     int? CommittedSpellPower = null,
     int? PowerMin = null,
     int? PowerMax = null,
-    int? PowerDefault = null);
+    int? PowerDefault = null,
+    IReadOnlyDictionary<int, CombatSpellQuote>? SpellQuotes = null);
 
 /// <summary>An action owned by the active actor that is currently unavailable (out of range, unaffordable, etc.).</summary>
 public sealed record CombatUnavailableAction(

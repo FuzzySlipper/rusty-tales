@@ -120,6 +120,7 @@ public sealed partial class CombatRunner
             {
                 Combatant member = _sides[side].Members[index];
                 StartCombatTracks(member);
+                member.BindContextCombatSpells(_rules, _combat);
                 // Actions every creature in these fights has come after its own.
                 member.Uses.AddRange(Combatant.ReadUses(_rules, _combat, "$.actions", member.Creature.Equipment)
                     .Where(common => !member.Uses.Any(own => own.Action == common.Action && own.Name == common.Name)));
@@ -243,6 +244,7 @@ public sealed partial class CombatRunner
         {
             foreach (Combatant member in side.Members)
             {
+                member.BindContextCombatSpells(_rules, _combat);
                 member.Uses.AddRange(Combatant.ReadUses(_rules, _combat, "$.actions", member.Creature.Equipment)
                     .Where(common => !member.Uses.Any(own => own.Action == common.Action && own.Name == common.Name)));
             }
@@ -1000,6 +1002,16 @@ public sealed partial class CombatRunner
             if (!outcome.Succeeded)
             {
                 Record(new CombatSpellOutcomeFact(actor.DisplayName, castSpell.Name, castPower, false, outcome.Backfired), subject: actor);
+                if (outcome.Backfired
+                    && castSpell.Json.TryGetProperty("power", out JsonElement powerEl)
+                    && powerEl.ValueKind == JsonValueKind.Object
+                    && powerEl.TryGetProperty("backfire_operations", out JsonElement backfireOps)
+                    && backfireOps.ValueKind == JsonValueKind.Array)
+                {
+                    Scope backfireScope = new(actor.Creature, actor.Creature, Spell: castSpell, SpellPower: castPower, SpellMaxPower: castMaxPower);
+                    RunOperations(castSpell, backfireOps, "$.power.backfire_operations", backfireScope, actor, actor);
+                    CheckDefeated(actor);
+                }
             }
 
             if (_hookContext is not null)
@@ -1028,17 +1040,6 @@ public sealed partial class CombatRunner
 
             if (!outcome.Succeeded)
             {
-                if (outcome.Backfired
-                    && castSpell.Json.TryGetProperty("power", out JsonElement powerEl)
-                    && powerEl.ValueKind == JsonValueKind.Object
-                    && powerEl.TryGetProperty("backfire_operations", out JsonElement backfireOps)
-                    && backfireOps.ValueKind == JsonValueKind.Array)
-                {
-                    Scope backfireScope = new(actor.Creature, actor.Creature, Spell: castSpell, SpellPower: castPower, SpellMaxPower: castMaxPower);
-                    RunOperations(castSpell, backfireOps, "$.power.backfire_operations", backfireScope, actor, actor);
-                    CheckDefeated(actor);
-                }
-
                 return;
             }
         }
@@ -2804,17 +2805,20 @@ public sealed partial class CombatRunner
         out bool consumedRandomness)
     {
         committedChoice = choice;
-        bool reuseExistingQuote = choice.CommittedSpellPower is int savedPower
-            ? savedPower == chosenPower
-            : choice.PowerDefault is null || choice.PowerDefault == chosenPower;
-        committedCosts = reuseExistingQuote ? choice.SpellCosts : null;
-        committedPoolCosts = reuseExistingQuote ? choice.SpellPoolCosts : null;
+        CombatSpellQuote? savedQuote = null;
+        bool hasSavedQuote = choice.SpellQuotes?.TryGetValue(chosenPower, out savedQuote) == true && savedQuote is not null;
+        bool reuseLegacyDefault = !hasSavedQuote
+            && (choice.CommittedSpellPower is int savedPower
+                ? savedPower == chosenPower
+                : choice.PowerDefault is null || choice.PowerDefault == chosenPower);
+        committedCosts = hasSavedQuote ? savedQuote!.TrackCosts : (reuseLegacyDefault ? choice.SpellCosts : null);
+        committedPoolCosts = hasSavedQuote ? savedQuote!.PoolCosts : (reuseLegacyDefault ? choice.SpellPoolCosts : null);
         reason = null;
         newlyCommitted = false;
         long randomBefore = _dice.NextRandomKey;
         int rollsBefore = _dice.Rolls.Count;
 
-        bool hadQuote = reuseExistingQuote && choice.SpellCosts is not null && choice.SpellPoolCosts is not null;
+        bool hadQuote = hasSavedQuote || (reuseLegacyDefault && choice.SpellCosts is not null && choice.SpellPoolCosts is not null);
         bool affordable = TryResolveSpellCosts(
             actor,
             use,
@@ -2825,14 +2829,19 @@ public sealed partial class CombatRunner
             out committedCosts,
             out committedPoolCosts,
             out reason);
-        bool canPersistQuote = choice.CommittedSpellPower is null || choice.CommittedSpellPower == chosenPower;
-        if (!hadQuote && committedCosts is not null && canPersistQuote)
+        if (!hadQuote && committedCosts is not null && committedPoolCosts is not null)
         {
+            Dictionary<int, CombatSpellQuote> quotes = choice.SpellQuotes is not null
+                ? new Dictionary<int, CombatSpellQuote>(choice.SpellQuotes)
+                : new Dictionary<int, CombatSpellQuote>();
+            quotes[chosenPower] = new CombatSpellQuote(committedCosts, committedPoolCosts);
+            bool updateLegacySlot = choice.CommittedSpellPower is null || choice.CommittedSpellPower == chosenPower;
             committedChoice = choice with
             {
-                SpellCosts = committedCosts,
-                SpellPoolCosts = committedPoolCosts,
-                CommittedSpellPower = chosenPower,
+                SpellQuotes = quotes,
+                SpellCosts = updateLegacySlot ? committedCosts : choice.SpellCosts,
+                SpellPoolCosts = updateLegacySlot ? committedPoolCosts : choice.SpellPoolCosts,
+                CommittedSpellPower = updateLegacySlot ? chosenPower : choice.CommittedSpellPower,
             };
             ReplacePendingActionChoice(committedChoice);
             newlyCommitted = true;

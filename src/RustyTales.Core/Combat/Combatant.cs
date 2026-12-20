@@ -434,7 +434,7 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
 
         IReadOnlyList<Definition> effectiveSpells = Domains.SpellAccess.EffectiveCombatSpells(rules, character, Items);
         List<UseOption> rebuilt = effectiveSpells
-            .SelectMany(spell => ReadSpellCombatUses(rules, spell, Creature.Equipment))
+            .SelectMany(spell => ReadSpellCombatUses(rules, spell, Creature.Equipment, combat))
             .ToList();
         rebuilt.AddRange(Creature.ClassLevels.Keys
             .Concat(Creature.Features.Distinct())
@@ -468,7 +468,7 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
             for (int index = 0; index < spells.GetArrayLength(); index++)
             {
                 Definition spell = rules.Reference(monster, $"$.spells[{index}].spell");
-                rebuilt.AddRange(ReadSpellCombatUses(rules, spell, []));
+                rebuilt.AddRange(ReadSpellCombatUses(rules, spell, [], combat));
             }
         }
 
@@ -481,7 +481,54 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
         AddReactions(rules, [monster]);
     }
 
-    private static IEnumerable<UseOption> ReadSpellCombatUses(RuleSet rules, Definition spell, IReadOnlyList<Definition> equipment)
+    /// <summary>
+    /// Binds combat-context-only spells (spells declaring <c>contexts: ["combat"]</c> without an authored
+    /// <c>effect</c>) against the active fight's <paramref name="combat"/> budget rules so hook-only
+    /// combat spells spend the active encounter's action budget rather than an unrelated definition's.
+    /// </summary>
+    internal void BindContextCombatSpells(RuleSet rules, Definition combat)
+    {
+        IEnumerable<Definition> candidates;
+        if (Character is Character character)
+        {
+            candidates = Domains.SpellAccess.EffectiveCombatSpells(rules, character, Items);
+        }
+        else if (Creature.Monster is Definition monster && monster.Json.TryGetProperty("spells", out JsonElement spellsEl))
+        {
+            List<Definition> monsterSpells = [];
+            for (int index = 0; index < spellsEl.GetArrayLength(); index++)
+            {
+                monsterSpells.Add(rules.Reference(monster, $"$.spells[{index}].spell"));
+            }
+
+            candidates = monsterSpells;
+        }
+        else
+        {
+            return;
+        }
+
+        int insertAt = 0;
+        foreach (Definition spell in candidates)
+        {
+            if (spell.Json.TryGetProperty("effect", out _) || !Domains.SpellPower.SupportsContext(spell, "combat"))
+            {
+                continue;
+            }
+
+            if (Uses.Any(existing => existing.Spell == spell))
+            {
+                continue;
+            }
+
+            foreach (UseOption synthesized in ReadSpellCombatUses(rules, spell, Creature.Equipment, combat))
+            {
+                Uses.Insert(insertAt++, synthesized);
+            }
+        }
+    }
+
+    private static IEnumerable<UseOption> ReadSpellCombatUses(RuleSet rules, Definition spell, IReadOnlyList<Definition> equipment, Definition? combat = null)
     {
         if (spell.Json.TryGetProperty("effect", out JsonElement effect))
         {
@@ -489,7 +536,7 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
                 .Select(use => use with { Name = spell.Name, Spell = spell });
         }
 
-        if (!Domains.SpellPower.SupportsContext(spell, "combat"))
+        if (combat is null || !Domains.SpellPower.SupportsContext(spell, "combat"))
         {
             return [];
         }
@@ -510,28 +557,43 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
         }
 
         string costJson = "{}";
-        Definition? combat = rules.OfType(DefinitionTypes.Combat).FirstOrDefault();
-        if (combat is not null
-            && combat.Json.TryGetProperty("budget", out JsonElement budgetEl))
+        if (combat.Json.TryGetProperty("budget", out JsonElement budgetEl))
         {
-            if (budgetEl.ValueKind == JsonValueKind.Array && budgetEl.GetArrayLength() > 0
-                && budgetEl[0].TryGetProperty("id", out JsonElement budgetIdEl)
-                && budgetIdEl.ValueKind == JsonValueKind.String
-                && !string.IsNullOrEmpty(budgetIdEl.GetString()))
+            List<string> budgetIds = [];
+            if (budgetEl.ValueKind == JsonValueKind.Array)
             {
-                costJson = $"{{\"{JsonEncodedText.Encode(budgetIdEl.GetString()!)}\":1}}";
+                for (int i = 0; i < budgetEl.GetArrayLength(); i++)
+                {
+                    if (budgetEl[i].TryGetProperty("id", out JsonElement budgetIdEl)
+                        && budgetIdEl.ValueKind == JsonValueKind.String
+                        && !string.IsNullOrEmpty(budgetIdEl.GetString()))
+                    {
+                        budgetIds.Add(budgetIdEl.GetString()!);
+                    }
+                }
             }
             else if (budgetEl.ValueKind == JsonValueKind.Object)
             {
-                JsonProperty firstBudget = budgetEl.EnumerateObject().FirstOrDefault();
-                if (!string.IsNullOrEmpty(firstBudget.Name))
+                foreach (JsonProperty entry in budgetEl.EnumerateObject())
                 {
-                    costJson = $"{{\"{JsonEncodedText.Encode(firstBudget.Name)}\":1}}";
+                    if (!string.IsNullOrEmpty(entry.Name))
+                    {
+                        budgetIds.Add(entry.Name);
+                    }
                 }
+            }
+
+            string? chosenBudget = budgetIds.FirstOrDefault(id =>
+                    !id.Equals("move", StringComparison.OrdinalIgnoreCase)
+                    && !id.Equals("movement", StringComparison.OrdinalIgnoreCase))
+                ?? budgetIds.FirstOrDefault();
+            if (!string.IsNullOrEmpty(chosenBudget))
+            {
+                costJson = $"{{\"{JsonEncodedText.Encode(chosenBudget)}\":1}}";
             }
         }
 
-        string actionId = $"{spell.Id}__combat";
+        string actionId = $"{spell.Id}__{combat.Id}__combat";
         string wrapped = $"{{\"type\":\"action\",\"id\":\"{JsonEncodedText.Encode(actionId)}\",\"name\":\"{JsonEncodedText.Encode(spell.Name)}\",\"cost\":{costJson},\"target\":\"{targetKind}\",\"always\":[]}}";
         Definition synthetic = rules.CompileInlineDefinition("action", wrapped, out string? error);
         if (error is not null)

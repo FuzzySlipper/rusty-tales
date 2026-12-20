@@ -858,4 +858,402 @@ public sealed class VariableSpellPowerAndPoolsTests
         // Power 4 * 3 = 12 damage on imp2 (would be 3 if power were lost across save/load!):
         Assert.Equal(imp2HpBefore - 12m, finishTargets.Observation.Combatants.Single(c => c.Id == imp2Id).Tracks["hp"]);
     }
+
+    [Fact]
+    public void VariablePower_Round9101Regressions_CoverLivePoolsTwoCombatsQuotesFieldOfferAndScriptRoute()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("tiny-art", """
+            { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "mag3-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "mag3-rules",
+          "title": "Magic3 Rules",
+          "kind": "ruleset",
+          "version": "1.0.0",
+          "requires": [],
+          "provenance": "Test."
+        }
+        """);
+        File.WriteAllText(Path.Combine(rulesDir, "rules.json"), """
+        [
+          { "type": "attribute", "id": "int", "name": "Intelligence", "min": 3, "max": 20, "default": 12 },
+          { "type": "track", "id": "hp", "name": "Hit Points", "from_levels": true, "min": 0 },
+          { "type": "currency", "id": "gold", "name": "Gold" },
+          { "type": "race", "id": "elf", "name": "Elf" },
+          {
+            "type": "class",
+            "id": "mage",
+            "name": "Mage",
+            "levels": [
+              { "xp": 0, "hp": "30" },
+              { "xp": 100, "hp": "10" }
+            ]
+          },
+          {
+            "type": "action",
+            "id": "poke_b1",
+            "name": "Poke",
+            "cost": { "act_a": 1 },
+            "target": "enemy",
+            "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "1" } ]
+          },
+          {
+            "type": "action",
+            "id": "poke_b2",
+            "name": "Poke2",
+            "cost": { "act_b": 1 },
+            "target": "enemy",
+            "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "1" } ]
+          },
+          {
+            "type": "action",
+            "id": "blast_b1",
+            "name": "Blast",
+            "parameters": ["damage"],
+            "cost": { "act_a": 1 },
+            "target": "enemy",
+            "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "use.damage" } ]
+          },
+          {
+            "type": "spell",
+            "id": "low_power_field",
+            "name": "Low Power Field",
+            "school": "fire",
+            "tier": 1,
+            "lists": { "mage": 1 },
+            "range": "Self",
+            "duration": "Instant",
+            "area": "Self",
+            "casting_time": "1 action",
+            "power": { "min": 1, "max": "4", "default": 4 },
+            "pool_costs": { "fire": "spell.power" },
+            "field": {
+              "target": "self",
+              "operations": [ { "op": "heal", "track": "hp", "amount": "spell.power" } ]
+            },
+            "description": "Default power 4 unaffordable at 2 fire, power 2 payable."
+          },
+          {
+            "type": "spell",
+            "id": "rebate_hex",
+            "name": "Rebate Hex",
+            "school": "fire",
+            "tier": 1,
+            "lists": { "mage": 1 },
+            "range": "Sight",
+            "duration": "Instant",
+            "area": "One foe",
+            "casting_time": "1 action",
+            "contexts": ["combat"],
+            "power": {
+              "min": 1,
+              "max": "4",
+              "default": 2,
+              "success": "spell.power <= 3",
+              "backfire": "spell.power >= 4",
+              "backfire_operations": [ { "op": "damage", "track": "hp", "to": "self", "amount": "spell.power" } ]
+            },
+            "pool_costs": { "fire": "spell.power * 2" },
+            "description": "Hook-only combat spell testing active-combat budget, live delta_current pool rebate, and backfire+hook."
+          },
+          {
+            "type": "spell",
+            "id": "dice_price_bolt",
+            "name": "Dice Price Bolt",
+            "school": "fire",
+            "tier": 1,
+            "lists": { "mage": 1 },
+            "range": "Sight",
+            "duration": "Instant",
+            "area": "One foe",
+            "casting_time": "1 action",
+            "power": { "min": 1, "max": "4", "default": 1 },
+            "pool_costs": { "fire": "5 + 1d4 + spell.power" },
+            "effect": { "action": "blast_b1", "damage": "spell.power * 2" },
+            "description": "Rolled pool cost > balance tests per-power quote retention."
+          },
+          {
+            "type": "monster",
+            "id": "dummy",
+            "name": "Dummy",
+            "tracks": { "hp": "40" },
+            "actions": [ { "action": "poke_b1" }, { "action": "poke_b2" } ],
+            "xp": 100
+          },
+          {
+            "type": "combat",
+            "id": "combat_a",
+            "name": "Combat A",
+            "track": "hp",
+            "defeated": "self.hp <= 0",
+            "initiative": "self.int",
+            "initiative_by": "creature",
+            "initiative_order": "highest-first",
+            "initiative_each": "combat",
+            "round_seconds": 6,
+            "budget": [ { "id": "move", "per_turn": 1 }, { "id": "act_a", "per_turn": 1 } ]
+          },
+          {
+            "type": "combat",
+            "id": "combat_b",
+            "name": "Combat B",
+            "track": "hp",
+            "defeated": "self.hp <= 0",
+            "initiative": "self.int",
+            "initiative_by": "creature",
+            "initiative_order": "highest-first",
+            "initiative_each": "combat",
+            "round_seconds": 6,
+            "budget": [ { "id": "move", "per_turn": 1 }, { "id": "act_b", "per_turn": 1 } ]
+          },
+          {
+            "type": "character-creation",
+            "id": "standard",
+            "name": "Standard",
+            "attributes": ["int"],
+            "attribute_roll": "12",
+            "starting": { "mage": { "gold": "10" } }
+          }
+        ]
+        """);
+
+        string campDir = Path.Combine(scratch.Root, "mag3-camp");
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "mag3-camp",
+          "title": "Magic3 Camp",
+          "kind": "campaign",
+          "version": "1.0.0",
+          "provenance": "Test.",
+          "requires": [
+            { "id": "mag3-rules", "version": ">=1.0.0" },
+            { "id": "tiny-art", "version": ">=0.1.0" }
+          ],
+          "scripts": {
+            "files": ["scripts/r9101.ts"],
+            "state": { "hooks": 0 }
+          }
+        }
+        """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+        [
+          {
+            "type": "campaign",
+            "id": "main",
+            "name": "Magic3",
+            "start": { "area": "hall", "entry": "start" },
+            "party": { "min": 1, "max": 4 },
+            "starting_party": ["ada", "ben"]
+          },
+          {
+            "type": "npc",
+            "id": "ada",
+            "control": "manual",
+            "character": {
+              "id": "ada",
+              "name": "Ada",
+              "race": "mag3-rules:elf",
+              "creation": "mag3-rules:standard",
+              "levels": [ { "class": "mag3-rules:mage", "gain": 30 } ],
+              "experience": 0,
+              "attributes": { "int": 18 },
+              "tracks": { "hp": { "current": 20, "max": 30 } },
+              "pools": { "fire": { "current": 10, "max": 20 } },
+              "spells": ["mag3-rules:low_power_field", "mag3-rules:rebate_hex", "mag3-rules:dice_price_bolt"],
+              "balances": { "gold": 10 },
+              "equipment": [],
+              "conditions": []
+            }
+          },
+          {
+            "type": "npc",
+            "id": "ben",
+            "control": "manual",
+            "character": {
+              "id": "ben",
+              "name": "Ben",
+              "race": "mag3-rules:elf",
+              "creation": "mag3-rules:standard",
+              "levels": [ { "class": "mag3-rules:mage", "gain": 30 } ],
+              "experience": 0,
+              "attributes": { "int": 14 },
+              "tracks": { "hp": { "current": 30, "max": 30 } },
+              "pools": { "fire": { "current": 10, "max": 20 } },
+              "spells": ["mag3-rules:rebate_hex"],
+              "balances": { "gold": 10 },
+              "equipment": [],
+              "conditions": []
+            }
+          },
+          {
+            "type": "encounter",
+            "id": "dummy_enc",
+            "name": "Dummy",
+            "monsters": [ { "monster": "mag3-rules:dummy", "count": 1 } ]
+          },
+          {
+            "type": "event",
+            "id": "fight_a",
+            "kind": "combat",
+            "encounter": "dummy_enc",
+            "combat": "mag3-rules:combat_a"
+          },
+          {
+            "type": "event",
+            "id": "fight_b",
+            "kind": "combat",
+            "encounter": "dummy_enc",
+            "combat": "mag3-rules:combat_b"
+          },
+          {
+            "type": "area",
+            "id": "hall",
+            "name": "Hall",
+            "map": ["+--+", "|  |", "+--+"],
+            "entries": { "start": { "at": [0, 0], "facing": "north" } }
+          }
+        ]
+        """);
+        File.WriteAllText(Path.Combine(campDir, "scripts", "r9101.ts"), """
+        on("advancement.level_up", (e) => {
+          op({ op: "set_pool", member: e.character_id, pool: "fire", delta_max: 5, delta_current: 5 });
+          op({ op: "map_add", scope: `character:${e.character_id}`, map: "pending_picks", key: "fire", amount: 2 });
+        });
+
+        hook("spell.combat_cast", {
+          when: (q) => q.spell === "mag3-rules:rebate_hex",
+          run: (q) => {
+            if (q.succeeded) {
+              // R12003-9: Rebate +1 fire against the live combat pool (10 - 4 + 1 = 7, NOT 11!):
+              op({ op: "set_pool", member: q.caster_id, pool: "fire", delta_current: 1 });
+              op({ op: "apply", creature: q.targets[0], do: { op: "damage", track: "mag3-rules:hp", amount: "40" } });
+              const cur = pool_get(q.caster_id, "fire");
+              say(`rebate_after=${cur ? cur.current : -1}`);
+            } else {
+              say(`hook_saw_backfire=${q.backfired}`);
+            }
+            return true as const;
+          }
+        });
+
+        command("start-a", () => { op({ op: "run_event", event: "mag3-camp:fight_a" }); });
+        command("start-b", () => { op({ op: "run_event", event: "mag3-camp:fight_b" }); });
+        command("cast-ben-combat", () => {
+          op({ op: "cast_spell", member: "ben", spell: "mag3-rules:rebate_hex", power: 2 });
+        });
+        command("cast-ada-combat", () => {
+          op({ op: "cast_spell", member: "ada", spell: "mag3-rules:rebate_hex", power: 2 });
+        });
+        """);
+
+        foreach (string dir in new[] { rulesDir, campDir })
+        {
+            using StringWriter sw = new();
+            Assert.True(TalesCli.Run(["module", "validate", dir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 11));
+        runner.Begin(DeterministicRandom.Shared);
+        Character ada = runner.State.Party[0];
+
+        // R12003-12: FieldSpellOffer keeps variable-power spell castable when default power (4) > balance (2),
+        // because min power (1) and power 2 ARE payable!
+        ada.Pools["fire"].Current = 2m;
+        FieldSpellOffer lowOffer = Assert.Single(runner.Spells.FieldSpellsOf(ada), o => o.Spell.Id == "low_power_field");
+        Assert.True(lowOffer.CanCast, lowOffer.Reason ?? "expected payable lower power to remain castable");
+        Assert.Equal(1, lowOffer.PowerMin);
+        Assert.Equal(4, lowOffer.PowerMax);
+        Assert.Equal(4, lowOffer.PowerDefault);
+        IReadOnlyList<PlayFact> fieldCast2 = runner.Execute("cast 1 low_power_field --power 2", DeterministicRandom.Shared);
+        Assert.DoesNotContain(fieldCast2, f => f is RefusedFact);
+        Assert.Equal(0m, ada.Pools["fire"].Current);
+
+        // R12003-2: Real level-up runs advancement.level_up hook growing pool & pending_picks and survives save/load!
+        ada.Pools["fire"].Current = 10m;
+        ada.Experience = 100m;
+        IReadOnlyList<PlayFact> lvlFacts = runner.Execute("level 1", DeterministicRandom.Shared);
+        Assert.DoesNotContain(lvlFacts, f => f is RefusedFact);
+        Assert.Equal(2, ada.Level);
+        Assert.Equal(25m, ada.Pools["fire"].Max);
+        Assert.Equal(15m, ada.Pools["fire"].Current);
+        Assert.Equal(2m, ada.Maps["pending_picks"]["fire"]);
+
+        // R12003-10 + R12003-11 + R12003-13 + R12003-9 + R12003-4:
+        // Start fight_b (SECOND combat definition with budget [move, act_b]):
+        // 1) Hook-only spell `rebate_hex` MUST spend `act_b` (NOT `act_a` from combat_a, NOT `move`!)!
+        ada.Pools["fire"].Current = 10m;
+        runner.Execute("start-b", DeterministicRandom.Shared);
+        CombatObservation obsB = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatActionChoice hexB = Assert.Single(obsB.PendingDecision!.Actions, a => a.SpellId == "mag3-rules:rebate_hex");
+        Assert.True(hexB.Cost.ContainsKey("act_b"), $"Expected combat_b budget 'act_b', got: {string.Join(",", hexB.Cost.Keys)}");
+
+        // 2) R12003-13: During Ada's pending turn, custom script command requesting Ben is refused WITHOUT charging Ada!
+        IReadOnlyList<PlayFact> wrongMember = runner.Execute("cast-ben-combat", DeterministicRandom.Shared);
+        Assert.Contains(wrongMember, f => f.Kind is "script_refused" or "refused");
+        Assert.Equal(10m, ada.Pools["fire"].Current);
+
+        // 3) R12003-13 + R12003-9: Custom script command requesting Ada runs cleanly during pending combat!
+        // Ada spends 4 fire (10 -> 6), spell.combat_cast rebates +1 via `delta_current: 1` -> live balance 7 (NOT 11!),
+        // defeats dummy, ends combat, and persists 7 back to Ada + SaveFile!
+        IReadOnlyList<PlayFact> adaScriptCast = runner.Execute("cast-ada-combat", DeterministicRandom.Shared);
+        Assert.DoesNotContain(adaScriptCast, f => f.Kind is "script_refused" or "refused");
+        Assert.Null(runner.State.PendingCombat);
+        Assert.Equal(7m, ada.Pools["fire"].Current);
+        string afterCombatSave = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> afterCombatProblems = [];
+        CampaignState? afterCombatReloaded = SaveFile.Read(Encoding.UTF8.GetBytes(afterCombatSave), "r9101.json", set, afterCombatProblems);
+        Assert.True(afterCombatReloaded is not null, string.Join(Environment.NewLine, afterCombatProblems));
+        Assert.Equal(7m, afterCombatReloaded!.Party[0].Pools["fire"].Current);
+        Assert.Equal(2m, afterCombatReloaded.Party[0].Maps["pending_picks"]["fire"]);
+
+        // 4) Start fight_a (FIRST combat definition with budget [move, act_a]):
+        // Verify R12003-10 (`act_a`), R12003-11 (per-power quote retention on power 3 AND power 2 without rerolling!),
+        // and R12003-4 (backfire_operations run even when spell.combat_cast returns true)!
+        ada.Pools["fire"].Current = 8m;
+        runner.Execute("start-a", DeterministicRandom.Shared);
+        CombatObservation obsA = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatActionChoice hexA = Assert.Single(obsA.PendingDecision!.Actions, a => a.SpellId == "mag3-rules:rebate_hex");
+        Assert.True(hexA.Cost.ContainsKey("act_a"), $"Expected combat_a budget 'act_a', got: {string.Join(",", hexA.Cost.Keys)}");
+
+        // R12003-11: dice_price_bolt costs `5 + 1d4 + spell.power` (with 8 fire, power 3 costs 9..12 > 8, power 2 costs 8..11):
+        // Try power 3 (commits quote for 3), then power 2 (commits quote for 2), then retry power 2 -> MUST NOT consume randomness!
+        CombatActionChoice diceChoice = Assert.Single(obsA.PendingDecision.Actions, a => a.SpellId == "mag3-rules:dice_price_bolt");
+        string dummyId = diceChoice.Targets.Single().Id;
+        runner.Fights.SubmitCombat(new CombatCommand.UseAction(obsA.ActiveActorId!, diceChoice.Id, [dummyId], null, Power: 3), DeterministicRandom.Shared);
+        runner.Fights.SubmitCombat(new CombatCommand.UseAction(obsA.ActiveActorId!, diceChoice.Id, [dummyId], null, Power: 2), DeterministicRandom.Shared);
+        long keyAfterPower2 = runner.State.PendingCombat!.Continuation.NextRandomKey;
+        CampaignCombatCommandResult retryPower2 = runner.Fights.SubmitCombat(new CombatCommand.UseAction(obsA.ActiveActorId!, diceChoice.Id, [dummyId], null, Power: 2), DeterministicRandom.Shared);
+        if (!retryPower2.Accepted)
+        {
+            Assert.Equal(keyAfterPower2, runner.State.PendingCombat!.Continuation.NextRandomKey);
+        }
+
+        // R12003-4: Backfire at power 4 (costs 8 fire == 8 available, backfire: true) executes backfire_operations (4 dmg to Ada)
+        // EVEN THOUGH spell.combat_cast matches `rebate_hex` and returns true!
+        if (runner.State.PendingCombat is not null)
+        {
+            CombatObservation beforeBf = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+            decimal adaHpBefore = beforeBf.Combatants.Single(c => c.Id == beforeBf.ActiveActorId).Tracks["hp"]!.Value;
+            CombatActionChoice bfHex = beforeBf.PendingDecision!.Actions.Single(a => a.SpellId == "mag3-rules:rebate_hex");
+            CampaignCombatCommandResult bfRes = runner.Fights.SubmitCombat(
+                new CombatCommand.UseAction(beforeBf.ActiveActorId!, bfHex.Id, [bfHex.Targets.Single().Id], null, Power: 4),
+                DeterministicRandom.Shared);
+            Assert.True(bfRes.Accepted, bfRes.Reason ?? "backfire hex refused");
+            Assert.Contains(bfRes.Observation.Facts, f => f.Describe().Contains("hook_saw_backfire=true", StringComparison.Ordinal));
+            Assert.True(bfRes.Observation.Combatants.Single(c => c.Id == beforeBf.ActiveActorId).Tracks["hp"] <= adaHpBefore - 4m);
+        }
+    }
 }

@@ -166,6 +166,7 @@ public sealed partial class CombatRunner
                     member.Id = saved.Id;
                     member.Side = saved.Side;
                     member.Summoned = true;
+                    member.BindContextCombatSpells(_rules, _combat);
                     member.Uses.AddRange(Combatant.ReadUses(_rules, _combat, "$.actions", member.Creature.Equipment)
                         .Where(common => !member.Uses.Any(own => own.Action == common.Action && own.Name == common.Name)));
                     CombatSide side = _sides[saved.Side];

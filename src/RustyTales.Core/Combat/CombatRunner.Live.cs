@@ -503,16 +503,96 @@ public sealed partial class CombatRunner
                 return Refused($"{actor.Name} cannot afford {use.Name}.");
             }
 
-            ResolveChosenAction(
-                actor,
-                use,
-                [actor],
-                command.Path,
-                committedPortions: choice.PortionCount,
-                committedSpellCosts: choice.SpellCosts,
-                explicitTargets: true);
-            _pendingDecision = null;
-            return CombatCommandResult.AcceptedResult(AdvanceAfterAction());
+            if ((use.Spell is not null || use.DeviceSpell is not null) && _setup?.AntiMagic == true)
+            {
+                return Refused("Magic fails in an anti-magic zone.");
+            }
+
+            if (use.Spell is Definition moveSpell && !actor.CanCast(moveSpell))
+            {
+                return Refused($"{actor.Name} cannot cast {use.Name}.");
+            }
+
+            if (!actor.CanUseItem(use))
+            {
+                return Refused($"{actor.Name} has no uses remaining for {use.Name}.");
+            }
+
+            Definition? prevMoveSpell = _activeSpell;
+            int prevMovePower = _activeSpellPower;
+            int prevMoveMaxPower = _activeSpellMaxPower;
+            int moveChosenPower = 1;
+            int moveChosenMaxPower = 1;
+            if (use.Spell is Definition castMoveSpell)
+            {
+                RustyTales.Core.Domains.SpellPowerBounds moveBounds = RustyTales.Core.Domains.SpellPower.ResolveBounds(_rules, actor.Creature, castMoveSpell, _dice);
+                if (!RustyTales.Core.Domains.SpellPower.TryChoosePower(moveBounds, command.Power, castMoveSpell, out moveChosenPower, out string? movePowerError))
+                {
+                    return Refused(movePowerError!);
+                }
+
+                moveChosenMaxPower = moveBounds.Max;
+                _activeSpell = castMoveSpell;
+                _activeSpellPower = moveChosenPower;
+                _activeSpellMaxPower = moveChosenMaxPower;
+            }
+            else if (use.DeviceSpell is Definition moveDevSpell)
+            {
+                _activeSpell = moveDevSpell;
+                _activeSpellPower = command.Power ?? 1;
+                _activeSpellMaxPower = Math.Max(1, _activeSpellPower);
+            }
+
+            try
+            {
+                CombatActionChoice moveCommittedChoice = choice;
+                IReadOnlyDictionary<string, decimal>? moveSpellCosts = choice.SpellCosts;
+                IReadOnlyDictionary<string, decimal>? moveSpellPoolCosts = choice.SpellPoolCosts;
+                if (use.Spell is Definition
+                    && !TryCommitSpellCosts(
+                        actor,
+                        use,
+                        moveCommittedChoice,
+                        moveChosenPower,
+                        moveChosenMaxPower,
+                        out moveCommittedChoice,
+                        out moveSpellCosts,
+                        out moveSpellPoolCosts,
+                        out string? moveSpellReason,
+                        out bool moveNewlyCommitted,
+                        out bool moveConsumedRandomness))
+                {
+                    if (moveNewlyCommitted || moveConsumedRandomness)
+                    {
+                        return AcceptedCommittedSpellPrice(
+                            actor,
+                            use,
+                            moveSpellReason!,
+                            removeFailedChoice: (moveConsumedRandomness && moveSpellCosts is null)
+                                || (_resolvingBehavior && moveNewlyCommitted));
+                    }
+
+                    return Refused(moveSpellReason!);
+                }
+
+                ResolveChosenAction(
+                    actor,
+                    use,
+                    [actor],
+                    command.Path,
+                    committedPortions: choice.PortionCount,
+                    committedSpellCosts: moveSpellCosts,
+                    committedSpellPoolCosts: moveSpellPoolCosts,
+                    explicitTargets: true);
+                _pendingDecision = null;
+                return CombatCommandResult.AcceptedResult(AdvanceAfterAction());
+            }
+            finally
+            {
+                _activeSpell = prevMoveSpell;
+                _activeSpellPower = prevMovePower;
+                _activeSpellMaxPower = prevMoveMaxPower;
+            }
         }
 
         string targetKind = use.Action.Json.GetProperty("target").GetString()!;
@@ -1174,6 +1254,10 @@ public sealed partial class CombatRunner
             if (IsPureMoveAction(use.Action) && affordable && available && _field is not null && actor.Creature.Position is not null)
             {
                 IReadOnlyDictionary<string, decimal>? spellCosts = null;
+                IReadOnlyDictionary<string, decimal>? spellPoolCosts = null;
+                int? movePowerMin = null;
+                int? movePowerMax = null;
+                int? movePowerDefault = null;
                 bool spellOrItemBlocked = !actor.CanUseItem(use);
                 if (!spellOrItemBlocked && use.Spell is Definition pureMoveSpell)
                 {
@@ -1182,8 +1266,22 @@ public sealed partial class CombatRunner
                     {
                         try
                         {
-                            spellCosts = PreviewSpellCostValues(actor, pureMoveSpell);
-                            spellOrItemBlocked = spellCosts is not null && !SpellAffordable(actor, pureMoveSpell, spellCosts);
+                            RustyTales.Core.Domains.SpellPowerBounds moveBounds = RustyTales.Core.Domains.SpellPower.ResolveBounds(_rules, actor.Creature, pureMoveSpell, null);
+                            movePowerMin = moveBounds.Min;
+                            movePowerMax = moveBounds.Max;
+                            movePowerDefault = moveBounds.Default;
+                            IReadOnlyDictionary<string, decimal>? minTrackCosts = PreviewSpellCostValuesAt(actor, pureMoveSpell, moveBounds.Min, moveBounds.Max);
+                            IReadOnlyDictionary<string, decimal>? minPoolCosts = RustyTales.Core.Domains.SpellPower.TryPreviewPoolCosts(_rules, actor.Creature, pureMoveSpell, moveBounds.Min, moveBounds.Max);
+                            if (minTrackCosts is not null && minPoolCosts is not null)
+                            {
+                                spellOrItemBlocked = !SpellAffordableAt(actor, pureMoveSpell, moveBounds.Min, moveBounds.Max, minTrackCosts, minPoolCosts);
+                            }
+
+                            if (!spellOrItemBlocked)
+                            {
+                                spellCosts = PreviewSpellCostValuesAt(actor, pureMoveSpell, moveBounds.Default, moveBounds.Max);
+                                spellPoolCosts = RustyTales.Core.Domains.SpellPower.TryPreviewPoolCosts(_rules, actor.Creature, pureMoveSpell, moveBounds.Default, moveBounds.Max);
+                            }
                         }
                         catch (RuleFailure)
                         {
@@ -1215,7 +1313,11 @@ public sealed partial class CombatRunner
                             Range: null,
                             ItemId: use.Item?.QualifiedId,
                             ItemCharges: actor.ItemCharges(use),
-                            IsEquipmentUse: use.FromItem is not null));
+                            IsEquipmentUse: use.FromItem is not null,
+                            SpellPoolCosts: spellPoolCosts,
+                            PowerMin: movePowerMin,
+                            PowerMax: movePowerMax,
+                            PowerDefault: movePowerDefault));
                         continue;
                     }
                 }

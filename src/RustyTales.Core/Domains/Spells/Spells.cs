@@ -72,7 +72,10 @@ public sealed class Spells(CampaignRunner runner)
 
         Creature creature = character.ToCreature();
         SpellPowerBounds bounds = SpellPower.ResolveBounds(Rules, creature, spell, null);
-        Dictionary<string, decimal> poolCosts = SpellPower.EvaluatePoolCosts(Rules, creature, spell, bounds.Default, bounds.Max, null);
+        // For variable-power spells, check affordability at minimum power so selecting a lower
+        // payable power in the spellbook stays castable even when default power exceeds balance (R12003-12).
+        int checkPower = bounds.Variable ? bounds.Min : bounds.Default;
+        Dictionary<string, decimal> poolCosts = SpellPower.EvaluatePoolCosts(Rules, creature, spell, checkPower, bounds.Max, null);
         if (!SpellPower.CanPayPools(creature, character.Name, spell, poolCosts, out string? poolReason))
         {
             return poolReason;
@@ -93,7 +96,7 @@ public sealed class Spells(CampaignRunner runner)
                 continue;
             }
 
-            decimal price = Math.Max(0, evaluator.Evaluate(expression, new Scope(creature, null, SpellPower: bounds.Default, SpellMaxPower: bounds.Max, Spell: spell)).Number);
+            decimal price = Math.Max(0, evaluator.Evaluate(expression, new Scope(creature, null, SpellPower: checkPower, SpellMaxPower: bounds.Max, Spell: spell)).Number);
             decimal left = evaluator.TrackCurrent(creature, track);
             if (left < price)
             {

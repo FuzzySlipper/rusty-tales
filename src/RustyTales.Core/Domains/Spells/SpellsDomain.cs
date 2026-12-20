@@ -206,6 +206,13 @@ public sealed class SpellsDomain : ITalesDomain
                 throw new ScriptRefusedException("Combat is not currently awaiting a live action decision.");
             }
 
+            Character requestedMember = campaign.Campaign.Party[member - 1];
+            Combat.Combatant? activeCombatant = campaign.Runner.Fights.ActiveCombatRunner?.CombatantById(obs.PendingDecision.ActorId);
+            if (activeCombatant is null || !ReferenceEquals(activeCombatant.Character, requestedMember))
+            {
+                throw new ScriptRefusedException($"It is not {requestedMember.Name}'s turn in combat.");
+            }
+
             Combat.CombatActionChoice? choice = obs.PendingDecision.Actions.FirstOrDefault(a =>
                 string.Equals(a.SpellId, resolvedSpell.QualifiedId, StringComparison.OrdinalIgnoreCase));
             if (choice is null)
@@ -307,6 +314,16 @@ public sealed class SpellsDomain : ITalesDomain
         character.Prepared?.RemoveAll(s => s == spell);
     }
 
+    private static IDictionary<string, Combat.ResourcePoolValue> PoolsFor(CampaignContext campaign, Character character)
+    {
+        if (campaign.Runner.Fights.ActiveCombatRunner?.CombatantById(character.EffectiveId) is Combat.Combatant liveCombatant)
+        {
+            return liveCombatant.Creature.Pools;
+        }
+
+        return character.Pools;
+    }
+
     private static void ApplySetPoolScript(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
@@ -318,10 +335,11 @@ public sealed class SpellsDomain : ITalesDomain
 
         string poolId = poolEl.GetString()!.Trim();
         Character character = campaign.Campaign.Party[member - 1];
-        if (!character.Pools.TryGetValue(poolId, out Combat.ResourcePoolValue? pool))
+        IDictionary<string, Combat.ResourcePoolValue> pools = PoolsFor(campaign, character);
+        if (!pools.TryGetValue(poolId, out Combat.ResourcePoolValue? pool))
         {
             pool = new Combat.ResourcePoolValue();
-            character.Pools[poolId] = pool;
+            pools[poolId] = pool;
         }
 
         if (json.TryGetProperty("max", out JsonElement maxEl) && maxEl.ValueKind == JsonValueKind.Number)
@@ -349,15 +367,6 @@ public sealed class SpellsDomain : ITalesDomain
         {
             pool.Current = Math.Clamp(pool.Current, 0m, pool.Max);
         }
-
-        if (campaign.Runner.Fights.ActiveCombatRunner?.CombatantById(character.EffectiveId) is Combat.Combatant liveCombatant)
-        {
-            liveCombatant.Creature.Pools[poolId] = new Combat.ResourcePoolValue
-            {
-                Current = pool.Current,
-                Max = pool.Max,
-            };
-        }
     }
 
     private static void ApplyRestorePoolsScript(DomainContext context, JsonElement json)
@@ -383,7 +392,8 @@ public sealed class SpellsDomain : ITalesDomain
 
         foreach (Character character in targets)
         {
-            foreach ((string id, Combat.ResourcePoolValue pool) in character.Pools)
+            IDictionary<string, Combat.ResourcePoolValue> pools = PoolsFor(campaign, character);
+            foreach ((string id, Combat.ResourcePoolValue pool) in pools)
             {
                 if (poolFilter is not null && !string.Equals(id, poolFilter, StringComparison.Ordinal))
                 {
@@ -398,15 +408,6 @@ public sealed class SpellsDomain : ITalesDomain
                 {
                     decimal add = decimal.Floor(pool.Max * fraction);
                     pool.Current = Math.Min(pool.Max, pool.Current + add);
-                }
-
-                if (campaign.Runner.Fights.ActiveCombatRunner?.CombatantById(character.EffectiveId) is Combat.Combatant liveCombatant)
-                {
-                    liveCombatant.Creature.Pools[id] = new Combat.ResourcePoolValue
-                    {
-                        Current = pool.Current,
-                        Max = pool.Max,
-                    };
                 }
             }
         }
@@ -424,7 +425,8 @@ public sealed class SpellsDomain : ITalesDomain
 
         string poolId = args[1].Text;
         Character character = campaign.Campaign.Party[member - 1];
-        if (!character.Pools.TryGetValue(poolId, out Combat.ResourcePoolValue? pool))
+        IDictionary<string, Combat.ResourcePoolValue> pools = PoolsFor(campaign, character);
+        if (!pools.TryGetValue(poolId, out Combat.ResourcePoolValue? pool))
         {
             return ScriptArg.Null;
         }
@@ -446,7 +448,8 @@ public sealed class SpellsDomain : ITalesDomain
         }
 
         Character character = campaign.Campaign.Party[member - 1];
-        return ScriptArg.Records(character.Pools.Select(kv => (IReadOnlyList<(string, ScriptArg)>)[
+        IDictionary<string, Combat.ResourcePoolValue> pools = PoolsFor(campaign, character);
+        return ScriptArg.Records(pools.Select(kv => (IReadOnlyList<(string, ScriptArg)>)[
             ("pool", ScriptArg.Of(kv.Key)),
             ("current", ScriptArg.Of(kv.Value.Current)),
             ("max", ScriptArg.Of(kv.Value.Max)),

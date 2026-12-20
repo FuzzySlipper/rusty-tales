@@ -849,6 +849,12 @@ public sealed partial class CampaignRunner
         bool plainLook = verb == "look" && words.Length == 1;
         if (_state.PendingCombat is not null && !plainLook && verb is not ("status" or "help"))
         {
+            if (_rules.Scripts is RustyTales.Sdk.Scripts.ScriptSet combatScripts
+                && combatScripts.TryRunCommand(words, Context(dice, facts), out _))
+            {
+                return facts;
+            }
+
             facts.Add(new RefusedFact("combat is waiting for a combat command; inspect the live combat and submit its typed action first."));
             return facts;
         }
