@@ -1559,4 +1559,177 @@ public sealed class ItemCopyStateAndServicesTests
         Assert.Equal(38m, res.Observation.Combatants.Single(c => c.Side == 1).Tracks["hp"]);
         Assert.Equal(8m, res.Observation.Combatants.Single(c => c.Side == 0).Tracks["mana"]);
     }
+
+    [Fact]
+    public void DeviceSpell_HonorsZeroCapItemUseHook_PreparedSpellPolicy_AndAutomaticMaxTargetsCap()
+    {
+        // Covers R12010-12 (zero max_targets cap still invokes item.use before charge spend),
+        // R12010-13 (priced device_spell respects prepares_spells prepared copies in combat just like field),
+        // and R12010-14 (automatic controller pays before max_targets cap just like manual/scheduled turns).
+        using TempModules scratch = new();
+        scratch.Manifest("dp-art", """
+            { "format": 1, "id": "dp-art", "kind": "assets", "version": "1.0.0", "title": "DP Art", "requires": [], "provenance": "Test fixture" }
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "dp-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "dp-rules", "kind": "ruleset", "version": "1.0.0", "title": "DP Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "track", "id": "mana", "name": "Mana", "min": 0, "max": "10", "start": "2" },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
+              {
+                "type": "class", "id": "vancian", "name": "Vancian",
+                "prepares_spells": true,
+                "spell_slots": [ [1] ],
+                "levels": [ { "xp": 0, "hp": "50" } ]
+              },
+              {
+                "type": "class", "id": "spontaneous", "name": "Spontaneous",
+                "levels": [ { "xp": 0, "hp": "50" } ]
+              },
+              { "type": "action", "id": "wait", "name": "Wait", "cost": { "act": 1 }, "target": "self", "always": [] },
+              {
+                "type": "action", "id": "capped_bolt_act", "name": "Capped Bolt", "cost": { "act": 1 }, "target": "all_enemies",
+                "max_targets": "self.mana",
+                "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "7" } ]
+              },
+              {
+                "type": "spell", "id": "capped_bolt", "name": "Capped Bolt",
+                "lists": { "vancian": 1, "spontaneous": 1 }, "range": "medium", "duration": "instant", "area": "enemies", "casting_time": "1 action", "description": "Capped bolt.",
+                "cost": { "mana": "1" },
+                "effect": { "action": "capped_bolt_act" }
+              },
+              {
+                "type": "item", "id": "kept_wand", "name": "Kept Wand", "kind": "tool", "cost": 30, "currency": "gp", "weight": 1, "charges": 3,
+                "device_spell": { "spell": "capped_bolt", "ignore_known": true, "ignore_costs": false, "contexts": ["combat"] }
+              },
+              {
+                "type": "item", "id": "vancian_wand", "name": "Vancian Wand", "kind": "tool", "cost": 30, "currency": "gp", "weight": 1, "charges": 3,
+                "device_spell": { "spell": "capped_bolt", "ignore_known": false, "ignore_costs": false, "contexts": ["combat"] }
+              },
+              {
+                "type": "item", "id": "auto_wand", "name": "Auto Wand", "kind": "tool", "cost": 30, "currency": "gp", "weight": 1, "charges": 3,
+                "device_spell": { "spell": "capped_bolt", "ignore_known": true, "ignore_costs": false, "contexts": ["combat"] }
+              },
+              { "type": "monster", "id": "imp", "name": "Imp", "xp": 5, "tracks": { "hp": "40" }, "actions": [ { "action": "wait" } ] },
+              {
+                "type": "combat", "id": "standard", "name": "Standard",
+                "initiative": "10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
+                "track": "hp", "round_seconds": 6, "budget": [ { "id": "act", "per_turn": 1 } ], "defeated": "self.hp <= 0",
+                "actions": [ { "action": "wait" } ]
+              },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "vancian": { "gp": "10" }, "spontaneous": { "gp": "10" } } }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "dp-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            { "format": 1, "id": "dp-camp", "kind": "campaign", "version": "1.0.0", "title": "DP Camp", "provenance": "Test fixture", "requires": [ { "id": "dp-rules", "version": ">=1.0.0" }, { "id": "dp-art", "version": ">=1.0.0" } ], "scripts": { "files": ["scripts/dp.ts"], "state": {} } }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              { "type": "variable", "id": "zero_cap_hook_fired", "value_type": "boolean", "initial": "false" },
+              { "type": "variable", "id": "kept_live_charges", "value_type": "number", "initial": "-1" },
+              { "type": "area", "id": "arena", "name": "Arena", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
+              { "type": "encounter", "id": "two_imps", "name": "Two Imps", "monsters": [ { "monster": "dp-rules:imp", "count": 2 } ] },
+              { "type": "event", "id": "start_imps", "kind": "combat", "encounter": "two_imps", "combat": "dp-rules:standard" },
+              {
+                "type": "npc", "id": "zero_mage", "control": "manual",
+                "character": { "id": "zero_mage", "name": "Zero Mage", "race": "dp-rules:human", "creation": "dp-rules:standard", "levels": [ { "class": "dp-rules:spontaneous", "gain": 50 } ], "experience": 0, "attributes": { "str": 10 }, "tracks": { "hp": { "current": 50, "max": 50 }, "mana": { "current": 1, "max": 10 } }, "balances": { "gp": 10 }, "equipment": [ { "item": "dp-rules:kept_wand" } ], "conditions": [] }
+              },
+              {
+                "type": "npc", "id": "prep_mage", "control": "manual",
+                "character": { "id": "prep_mage", "name": "Prep Mage", "race": "dp-rules:human", "creation": "dp-rules:standard", "levels": [ { "class": "dp-rules:vancian", "gain": 50 } ], "experience": 0, "attributes": { "str": 10 }, "tracks": { "hp": { "current": 50, "max": 50 }, "mana": { "current": 5, "max": 10 } }, "balances": { "gp": 10 }, "equipment": [ { "item": "dp-rules:vancian_wand" } ], "spells": ["dp-rules:capped_bolt"], "prepared": ["dp-rules:capped_bolt"], "conditions": [] }
+              },
+              {
+                "type": "npc", "id": "auto_mage", "control": "automatic",
+                "character": { "id": "auto_mage", "name": "Auto Mage", "race": "dp-rules:human", "creation": "dp-rules:standard", "levels": [ { "class": "dp-rules:spontaneous", "gain": 50 } ], "experience": 0, "attributes": { "str": 10 }, "tracks": { "hp": { "current": 50, "max": 50 }, "mana": { "current": 2, "max": 10 } }, "balances": { "gp": 10 }, "equipment": [ { "item": "dp-rules:auto_wand" } ], "conditions": [] }
+              },
+              { "type": "campaign", "id": "main", "name": "DP Camp", "start": { "area": "arena", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["zero_mage", "prep_mage", "auto_mage"] }
+            ]
+            """);
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "scripts", "dp.ts"), """
+            command("go", () => {
+                op({ op: "run_event", event: "dp-camp:start_imps" });
+            });
+
+            command("check-kept-charges", () => {
+                const z = combat_orders().find(o => o.name === "Zero Mage");
+                if (z) {
+                    op({ op: "set_variable", variable: "dp-camp:kept_live_charges", value: Number(z.item_charges["dp-rules:kept_wand"] ?? -1) });
+                }
+            });
+
+            hook("item.use", {
+                when: (q) => q.item === "dp-rules:kept_wand",
+                run: () => {
+                    op({ op: "set_variable", variable: "dp-camp:zero_cap_hook_fired", value: true });
+                    return true as const;
+                },
+            });
+            """);
+
+        using (StringWriter sw = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 67);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        runner.Execute("go", DeterministicRandom.Shared);
+
+        // 1. Zero Mage (1 mana) casts kept_wand (cost=1, max_targets=self.mana -> cap=0 after paying 1 mana):
+        //    R12010-12: item.use MUST fire and preserve charge at 3 (NOT spend it)!
+        CombatObservation obs1 = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatActionChoice keptChoice = obs1.PendingDecision!.Actions.Single(a => a.ItemId == "dp-rules:kept_wand");
+        List<string> impIds = keptChoice.Targets.Select(t => t.Id).ToList();
+        CampaignCombatCommandResult r1 = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(obs1.ActiveActorId!, keptChoice.Id, impIds, null),
+            DeterministicRandom.Shared);
+        Assert.True(r1.Accepted, r1.Reason ?? "kept wand failed");
+        Assert.True(state.Variables["zero_cap_hook_fired"].Boolean);
+        runner.Execute("check-kept-charges", DeterministicRandom.Shared);
+        Assert.Equal(3m, state.Variables["kept_live_charges"].Number);
+
+        // 2. Prep Mage (Vancian, 1 prepared copy of capped_bolt, 5 mana):
+        //    R12010-13: vancian_wand IS offered on round 1 -> casts and consumes the 1 prepared copy!
+        CombatObservation obs2 = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        Assert.Equal("Prep Mage", obs2.Combatants.Single(c => c.Id == obs2.ActiveActorId).Name);
+        CombatActionChoice vancianChoice = obs2.PendingDecision!.Actions.Single(a => a.ItemId == "dp-rules:vancian_wand");
+        CampaignCombatCommandResult r2 = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(obs2.ActiveActorId!, vancianChoice.Id, impIds, null),
+            DeterministicRandom.Shared);
+        Assert.True(r2.Accepted, r2.Reason ?? "vancian wand failed");
+
+        // 3. Auto Mage (automatic, 2 mana, auto_wand): ran right after Prep Mage!
+        //    R12010-14: paid 1 mana (2->1) BEFORE max_targets=self.mana, so hit ONLY 1 imp (not both)!
+        //    After Prep Mage hit both imps (-7 each -> 33, 33), Auto Mage hit ONLY ONE imp (-7 -> 26, 33)!
+        CombatObservation obs3 = r2.Observation;
+        List<decimal> impHps = obs3.Combatants.Where(c => c.Side == 1).Select(c => c.Tracks["hp"]!.Value).OrderBy(v => v).ToList();
+        Assert.Equal([26m, 33m], impHps);
+        Assert.Equal(1m, obs3.Combatants.Single(c => c.Name == "Auto Mage").Tracks["mana"]);
+
+        // 4. Round 2: Zero Mage waits -> Prep Mage's turn with 0 prepared copies left!
+        //    R12010-13: vancian_wand MUST NOT be offered now that 0 prepared copies remain!
+        CombatActionChoice zeroWait = obs3.PendingDecision!.Actions.Single(a => a.Name == "Wait");
+        CampaignCombatCommandResult r3 = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(obs3.ActiveActorId!, zeroWait.Id, [obs3.ActiveActorId!], null),
+            DeterministicRandom.Shared);
+        Assert.True(r3.Accepted);
+        Assert.Equal("Prep Mage", r3.Observation.Combatants.Single(c => c.Id == r3.Observation.ActiveActorId).Name);
+        Assert.DoesNotContain(r3.Observation.PendingDecision!.Actions, a => a.ItemId == "dp-rules:vancian_wand");
+    }
 }

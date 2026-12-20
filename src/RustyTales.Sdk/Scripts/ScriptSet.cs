@@ -1802,6 +1802,11 @@ public sealed class ScriptSet
             JsonElement fields = document.RootElement.Clone();
             effects.Add(() =>
             {
+                if (effectContext.TryDeferScriptOperation?.Invoke(module.Id, name, fields) == true)
+                {
+                    return true;
+                }
+
                 effectContext.Emit(new ScriptOperationFact(module.Id, name, fields.GetRawText()));
                 string? outerModule = effectContext.OperatingModule;
                 effectContext.OperatingModule = module.Id;

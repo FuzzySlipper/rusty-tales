@@ -1471,6 +1471,143 @@ public sealed class CombatScheduleAndEffectsTests
     }
 
     [Fact]
+    public void RoundStartHazard_ResumesSameRoundSchedule_AndEffectTickPreservesExactOpOrder()
+    {
+        // Covers R12004-17 (combat.round_start resist_save suspending on manual reaction resumes Round 1 schedule)
+        // and R12004-18 (combat.effect_tick running resist_save 10 dmg followed by inline 5 heal yields 45 HP, not 40).
+        using TempModules scratch = new();
+        scratch.Manifest("ord-art", """
+            { "format": 1, "id": "ord-art", "kind": "assets", "version": "1.0.0", "title": "Ord Art", "requires": [], "provenance": "Test fixture" }
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "ord-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "ord-rules", "kind": "ruleset", "version": "1.0.0", "title": "Ord Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
+              { "type": "class", "id": "fighter", "name": "Fighter", "reactions": ["manual_guard"], "levels": [ { "xp": 0, "hp": "50" } ] },
+              { "type": "action", "id": "wait", "name": "Wait", "cost": { "act": 1 }, "target": "self", "always": [] },
+              { "type": "action", "id": "ward_block", "name": "Ward Block", "cost": {}, "target": "self", "always": [ { "op": "reduce_damage", "amount": "2" } ] },
+              { "type": "reaction", "id": "manual_guard", "name": "Manual Guard", "trigger": "hit", "cost": { "react": 1 }, "use": { "action": "ward_block" } },
+              {
+                "type": "action", "id": "cast_drain_heal", "name": "Cast Drain Heal", "cost": { "act": 1 }, "target": "enemy",
+                "always": [
+                  { "op": "apply_combat_effect", "kind": "cloud", "tag": "drain_heal", "name": "Drain Heal", "scope": "actor", "power": "1", "rounds": "2", "tick_at": "50" }
+                ]
+              },
+              { "type": "monster", "id": "imp", "name": "Imp", "xp": 5, "tracks": { "hp": "50" }, "actions": [ { "action": "wait" } ] },
+              {
+                "type": "combat", "id": "timeline", "name": "Timeline",
+                "schedule": { "mode": "action_slots", "ticks_per_round": 100, "direction": "descending", "max_slots": 2 },
+                "track": "hp", "round_seconds": 6,
+                "budget": [ { "id": "act", "per_turn": 1 }, { "id": "react", "per_turn": 1 } ],
+                "defeated": "self.hp <= 0",
+                "actions": [ { "action": "cast_drain_heal" }, { "action": "wait" } ]
+              },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "fighter": { "gp": "10" } } }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "ord-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            { "format": 1, "id": "ord-camp", "kind": "campaign", "version": "1.0.0", "title": "Ord Camp", "provenance": "Test fixture", "requires": [ { "id": "ord-rules", "version": ">=1.0.0" }, { "id": "ord-art", "version": ">=1.0.0" } ], "scripts": { "files": ["scripts/ord.ts"], "state": {} } }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              { "type": "area", "id": "arena", "name": "Arena", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
+              { "type": "encounter", "id": "imp_fight", "name": "Imp Fight", "monsters": [ { "monster": "ord-rules:imp", "count": 1 } ] },
+              { "type": "event", "id": "start_imp", "kind": "combat", "encounter": "imp_fight", "combat": "ord-rules:timeline" },
+              { "type": "npc", "id": "hero", "control": "manual", "character": { "id": "hero", "name": "Hero", "race": "ord-rules:human", "creation": "ord-rules:standard", "levels": [ { "class": "ord-rules:fighter", "gain": 50 } ], "experience": 0, "attributes": { "str": 10 }, "tracks": { "hp": { "current": 50, "max": 50 } }, "balances": { "gp": 10 }, "equipment": [], "conditions": [] } },
+              { "type": "campaign", "id": "main", "name": "Ord Camp", "start": { "area": "arena", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] }
+            ]
+            """);
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "scripts", "ord.ts"), """
+            command("go", () => {
+                op({ op: "run_event", event: "ord-camp:start_imp" });
+            });
+
+            on("combat.round_start", (e) => {
+                if (e.round === 1) {
+                    const orders = combat_orders();
+                    const imp = orders.find(o => o.name === "Imp");
+                    const hero = orders.find(o => o.name === "Hero");
+                    if (imp && hero) {
+                        // Opening hazard from Imp against manual Hero triggers Manual Guard BEFORE Round 1 schedule! (R12004-17)
+                        op({ op: "resist_save", actor: imp.actor, target: hero.actor, effect: "opening_burn", threshold: 10, roll: 90, amount: 6, damage_type: "fire" });
+                    }
+                }
+            });
+
+            hook("combat.schedule", () => {
+                const orders = combat_orders();
+                const hero = orders.find(o => o.name === "Hero");
+                if (hero) {
+                    op({ op: "schedule_slot", actor: hero.actor, tick: 80, slot: 0 });
+                    op({ op: "schedule_slot", actor: hero.actor, tick: 20, slot: 1 });
+                }
+                return "ok";
+            });
+
+            on("combat.effect_tick", (e) => {
+                if (e.tag === "drain_heal") {
+                    const tid = e.affected_actors[0];
+                    if (tid) {
+                        // R12004-18: 10 damage resist_save FOLLOWED BY 5-point heal on a 50/50 HP Imp MUST yield 45 HP (NOT 40)!
+                        op({ op: "resist_save", actor: e.owner, target: tid, effect: "drain", threshold: 10, roll: 90, amount: 10, damage_type: "fire" });
+                        op({ op: "apply", creature: tid, do: { op: "heal", track: "ord-rules:hp", amount: "5" } });
+                    }
+                }
+            });
+            """);
+
+        using (StringWriter sw = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 63));
+        runner.Begin(DeterministicRandom.Shared);
+        runner.Execute("go", DeterministicRandom.Shared);
+
+        // 1. Round 1 combat.round_start hazard suspended on Hero's Manual Guard BEFORE Round 1's schedule!
+        CombatObservation obs1 = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        Assert.Equal(CombatPhase.AwaitingInterrupt, obs1.Phase);
+        Assert.Equal(1, obs1.Round);
+        CampaignCombatCommandResult r1 = runner.Fights.SubmitCombat(
+            new CombatCommand.Decide(obs1.PendingDecision!.Id, obs1.PendingDecision.Options!.Single().Id),
+            DeterministicRandom.Shared);
+        Assert.True(r1.Accepted, r1.Reason ?? "r1 failed");
+
+        // R12004-17: Answering the reaction MUST resume Round 1's schedule and reach Hero's first slot at tick 80 in Round 1 (NOT Round 2)!
+        Assert.Equal(CombatPhase.AwaitingAction, r1.Observation.Phase);
+        Assert.Equal(1, r1.Observation.Round);
+        Assert.Equal(80, r1.Observation.Clock!.Tick);
+        Assert.Equal(46m, r1.Observation.Combatants.Single(c => c.Name == "Hero").Tracks["hp"]); // 50 - (6 - 2) = 46
+
+        // 2. Hero casts Drain Heal (tick_at=50) on Imp (50/50 HP) -> tick 50 runs resist_save(10 dmg) then heal(5) -> Imp MUST be 45 HP at tick 20! (R12004-18)
+        CombatActionChoice cast = r1.Observation.PendingDecision!.Actions.Single(a => a.Name == "Cast Drain Heal");
+        string impId = cast.Targets.Single().Id;
+        CampaignCombatCommandResult r2 = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(r1.Observation.ActiveActorId!, cast.Id, [impId], null),
+            DeterministicRandom.Shared);
+        Assert.True(r2.Accepted, r2.Reason ?? "cast failed");
+        Assert.Equal(20, r2.Observation.Clock!.Tick);
+        Assert.Equal(45m, r2.Observation.Combatants.Single(c => c.Id == impId).Tracks["hp"]);
+    }
+
+    [Fact]
     public void TimedEffectCreatedAtOrAfterTick_DefersToNextRoundWithoutRewindingClock()
     {
         // Covers R12004-5: creating tick_at >= currentTick in descending mode defers to round 2; tick 40 still runs in round 1.

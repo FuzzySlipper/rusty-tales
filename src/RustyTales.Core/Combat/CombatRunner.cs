@@ -807,9 +807,11 @@ public sealed partial class CombatRunner
 
             IReadOnlyDictionary<string, decimal>? spellCosts = null;
             bool spellUnavailable = !actor.CanUseItem(use);
-            if (!spellUnavailable && use.DeviceSpell is not null)
+            if (!spellUnavailable && use.DeviceSpell is Definition deviceSpell)
             {
-                if (_setup?.AntiMagic == true || !CanKnowDeviceSpell(actor, use))
+                if (_setup?.AntiMagic == true
+                    || !CanKnowDeviceSpell(actor, use)
+                    || (!use.DeviceIgnoreCosts && !actor.CanCast(deviceSpell)))
                 {
                     spellUnavailable = true;
                 }
@@ -1001,6 +1003,14 @@ public sealed partial class CombatRunner
                 : null);
         if (action.Json.TryGetProperty("max_targets", out _))
         {
+            // Pay non-item costs BEFORE evaluating max_targets so automatic and behavior turns match
+            // manual and scheduled target caps while keeping item.use in charge of item consumption (R12010-14).
+            if (committedMaxTargets is null && !alreadyPaid)
+            {
+                PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts, payItem: false);
+                alreadyPaid = true;
+            }
+
             int before = rollsBefore ?? _dice.Rolls.Count;
             decimal most = committedMaxTargets is int committed
                 ? committed
@@ -1023,37 +1033,10 @@ public sealed partial class CombatRunner
 
         // Ask item.use hook BEFORE default item consumption so a hook can roll checks,
         // update live combat copy count/charges via q.place, and own custom success/failure
-        // costs without default PayItemUse pre-spending the copy (R12010-1).
-        if (use.Item is Definition usedItem && _hookContext is not null)
+        // costs without default PayItemUse pre-spending the copy (R12010-1 & R12010-12).
+        if (AskItemUseHook(actor, use, targets))
         {
-            CombatItemCopy? combatCopy = use.ItemKey is string itemKey
-                ? actor.Items.FirstOrDefault(i => i.Key == itemKey)
-                : null;
-            ItemCopy? itemStateCopy = combatCopy?.Copy ?? use.ItemCopy;
-            List<RustyTales.Kernel.Facts.PlayFact> hookFacts = [];
-            Sdk.DomainContext hookCtx = _hookContext(hookFacts);
-            Sdk.ItemUseAnswer? itemUseAnswer = _rules.Domains.Ask(
-                Sdk.RpgHooks.ItemUse,
-                hookCtx,
-                new Sdk.ItemUseQuery(
-                    "combat",
-                    actor.DisplayName,
-                    actor.Character?.EffectiveId ?? actor.Id,
-                    targets.FirstOrDefault()?.Id ?? string.Empty,
-                    usedItem.QualifiedId,
-                    use.ItemKey is string rawItemKey ? $"combat:{actor.Id}:{rawItemKey}" : string.Empty,
-                    itemStateCopy?.Charges ?? -1,
-                    itemStateCopy?.Count ?? 1,
-                    itemStateCopy?.Level ?? 0,
-                    itemStateCopy?.Identified ?? true,
-                    itemStateCopy?.Cursed ?? false,
-                    _activeSpellPower,
-                    itemStateCopy?.State ?? new Dictionary<string, Value>(StringComparer.Ordinal)));
-            PublishHookFacts(hookFacts);
-            if (itemUseAnswer?.Handled == true)
-            {
-                return;
-            }
+            return;
         }
 
         if (!alreadyPaid)
@@ -1170,9 +1153,61 @@ public sealed partial class CombatRunner
                 RecordSkillPractice(actor, spellSkill.GetString()!, succeeded: true);
             }
         }
-        else if (use.DeviceSpell is Definition devCast && devCast.Json.TryGetProperty("skill", out JsonElement devSkill))
+        else if (use.DeviceSpell is Definition devCast)
         {
-            RecordSkillPractice(actor, devSkill.GetString()!, succeeded: true);
+            // Priced devices honor the same prepared-spell consumption policy as field casts (R12010-13).
+            if (!use.DeviceIgnoreCosts)
+            {
+                actor.Cast(devCast);
+            }
+
+            if (devCast.Json.TryGetProperty("skill", out JsonElement devSkill))
+            {
+                RecordSkillPractice(actor, devSkill.GetString()!, succeeded: true);
+            }
+        }
+    }
+
+    private bool AskItemUseHook(Combatant actor, UseOption use, IReadOnlyList<Combatant> targets)
+    {
+        if (use.Item is not Definition usedItem || _hookContext is null)
+        {
+            return false;
+        }
+
+        CombatItemCopy? combatCopy = use.ItemKey is string itemKey
+            ? actor.Items.FirstOrDefault(i => i.Key == itemKey)
+            : null;
+        ItemCopy? itemStateCopy = combatCopy?.Copy ?? use.ItemCopy;
+        List<RustyTales.Kernel.Facts.PlayFact> hookFacts = [];
+        Sdk.DomainContext hookCtx = _hookContext(hookFacts);
+        Sdk.ItemUseAnswer? itemUseAnswer = _rules.Domains.Ask(
+            Sdk.RpgHooks.ItemUse,
+            hookCtx,
+            new Sdk.ItemUseQuery(
+                "combat",
+                actor.DisplayName,
+                actor.Character?.EffectiveId ?? actor.Id,
+                targets.FirstOrDefault()?.Id ?? string.Empty,
+                usedItem.QualifiedId,
+                use.ItemKey is string rawItemKey ? $"combat:{actor.Id}:{rawItemKey}" : string.Empty,
+                itemStateCopy?.Charges ?? -1,
+                itemStateCopy?.Count ?? 1,
+                itemStateCopy?.Level ?? 0,
+                itemStateCopy?.Identified ?? true,
+                itemStateCopy?.Cursed ?? false,
+                _activeSpellPower,
+                itemStateCopy?.State ?? new Dictionary<string, Value>(StringComparer.Ordinal)));
+        PublishHookFacts(hookFacts);
+        return itemUseAnswer?.Handled == true;
+    }
+
+    /// <summary>Routes a zero-target cap device use through <c>item.use</c> before spending a charge (R12010-12).</summary>
+    private void HandleZeroTargetItemUse(Combatant actor, UseOption use)
+    {
+        if (!AskItemUseHook(actor, use, []))
+        {
+            PayItemUse(actor, use);
         }
     }
 

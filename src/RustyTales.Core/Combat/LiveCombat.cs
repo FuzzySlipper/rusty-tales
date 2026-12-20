@@ -374,22 +374,11 @@ public sealed record CombatTimedEffectState(
     int PlacedRound = 0,
     int LastTickedRound = 0);
 
-/// <summary>A queued script <c>resist_save</c> invocation persisted across manual reaction interrupts and saves (R12004-11).</summary>
-public sealed record CombatQueuedScriptResistSave(
-    string TargetId,
-    string? ActorId,
-    string Effect,
-    decimal Threshold,
-    decimal? FullThreshold,
-    decimal? ExplicitRoll,
-    string Direction,
-    int? DiceCount,
-    int? DiceSides,
-    decimal Bonus,
-    decimal? DirectAmount,
-    decimal? PartialScale,
-    string? DamageType,
-    string? TrackId);
+/// <summary>A queued script <c>op(...)</c> invocation persisted in exact script call order across manual reaction interrupts and saves (R12004-11 &amp; R12004-18).</summary>
+public sealed record CombatQueuedScriptOp(
+    string ModuleId,
+    string OpName,
+    string RawJson);
 
 /// <summary>Serializable continuation for an in-progress timed combat effect pulse suspended by a manual reaction.</summary>
 public sealed record CombatPendingEffectPulseState(
@@ -729,8 +718,11 @@ public sealed class CombatContinuationState
     /// <summary>In-progress timed effect pulse suspended on a manual reaction, if any.</summary>
     public CombatPendingEffectPulseState? PendingEffectPulse { get; set; }
 
-    /// <summary>Queued script resist_save operations waiting to drain across manual reactions (R12004-11).</summary>
-    public List<CombatQueuedScriptResistSave> PendingScriptResistSaves { get; set; } = [];
+    /// <summary>Queued script operations waiting to drain in exact script order across manual reactions (R12004-11 &amp; R12004-18).</summary>
+    public List<CombatQueuedScriptOp> PendingScriptOps { get; set; } = [];
+
+    /// <summary>True when combat.round_start suspended before scheduling the current round's slots (R12004-17).</summary>
+    public bool PendingRoundStartSchedule { get; set; }
 
     /// <summary>True when the active scheduled slot was already handled by a combat.order hook (R12004-13).</summary>
     public bool ActiveSlotHandledByOrder { get; set; }

@@ -874,7 +874,7 @@ public sealed partial class CombatRunner
         int cap = (int)Math.Clamp(decimal.Floor(maximum), 0, candidates.Count);
         if (cap == 0)
         {
-            PayItemUse(actor, use);
+            HandleZeroTargetItemUse(actor, use);
             _pendingDecision = null;
             return CombatCommandResult.AcceptedResult(AdvanceAfterAction());
         }
@@ -919,7 +919,7 @@ public sealed partial class CombatRunner
         int cap = (int)Math.Clamp(decimal.Floor(maximum), 0, targets.Count);
         if (cap == 0)
         {
-            PayItemUse(actor, use);
+            HandleZeroTargetItemUse(actor, use);
             _pendingDecision = null;
             return CombatCommandResult.AcceptedResult(AdvanceAfterAction());
         }
@@ -1286,9 +1286,14 @@ public sealed partial class CombatRunner
                 int? movePowerMax = null;
                 int? movePowerDefault = null;
                 bool spellOrItemBlocked = !actor.CanUseItem(use);
-                if (!spellOrItemBlocked && use.DeviceSpell is not null && !CanKnowDeviceSpell(actor, use))
+                if (!spellOrItemBlocked && use.DeviceSpell is Definition pureMoveDevSpell)
                 {
-                    spellOrItemBlocked = true;
+                    if (_setup?.AntiMagic == true
+                        || !CanKnowDeviceSpell(actor, use)
+                        || (!use.DeviceIgnoreCosts && !actor.CanCast(pureMoveDevSpell)))
+                    {
+                        spellOrItemBlocked = true;
+                    }
                 }
 
                 if (!spellOrItemBlocked && use.Spell is Definition pureMoveKnownSpell)

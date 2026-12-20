@@ -418,6 +418,14 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
         }
         combatant.AddReactions(rules, creature.ClassLevels.Keys.Concat(creature.Features.Distinct()));
         combatant.Preparing.UnionWith(effectiveSpells.Where(spell => CharacterRules.NeedsPreparing(rules, character, spell)));
+        foreach (CombatItemCopy copy in combatant.Items)
+        {
+            if (ItemProperties.DeviceSpell(rules, copy.Item) is Definition devSpell
+                && CharacterRules.NeedsPreparing(rules, character, devSpell))
+            {
+                combatant.Preparing.Add(devSpell);
+            }
+        }
         combatant.Prepared.AddRange(CharacterRules.PreparedLeft(rules, character));
         return combatant;
     }

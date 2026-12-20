@@ -65,6 +65,43 @@ public class DomainContext(DomainState state, IDefinitionLookup definitions, Dom
     /// </summary>
     public string? OperatingModule { get; internal set; }
 
+    /// <summary>
+    /// Optional host callback invoked before a committed script <c>op(...)</c> runs; when it
+    /// returns <see langword="true"/>, the host has queued the operation for ordered replay
+    /// (for example across combat reaction interrupts) and <see cref="Scripts.ScriptSet"/> skips
+    /// running it immediately.
+    /// </summary>
+    public Func<string, string, System.Text.Json.JsonElement, bool>? TryDeferScriptOperation { get; set; }
+
+    /// <summary>Executes a previously deferred script operation in its original module scope.</summary>
+    public bool RunDeferredScriptOperation(string moduleId, string opName, System.Text.Json.JsonElement fields)
+    {
+        ScriptOperation? registered = domains.ScriptOperations.FirstOrDefault(candidate => candidate.Shape.Name == opName);
+        if (registered is null)
+        {
+            Emit(new ScriptFailedFact(moduleId, $"op {opName}", $"op \"{opName}\" isn't a registered operation."));
+            return false;
+        }
+
+        Emit(new ScriptOperationFact(moduleId, opName, fields.GetRawText()));
+        string? outerModule = OperatingModule;
+        OperatingModule = moduleId;
+        try
+        {
+            registered.Apply(this, fields);
+            return true;
+        }
+        catch (RustyTales.Kernel.Scripts.ScriptValueException mistaken)
+        {
+            Emit(new ScriptFailedFact(moduleId, $"op {opName}", mistaken.Message));
+            return false;
+        }
+        finally
+        {
+            OperatingModule = outerModule;
+        }
+    }
+
     /// <summary>The game time now, in milliseconds: when a script's <c>after(ms, ...)</c> counts from.</summary>
     public virtual long NowMs => 0;
 

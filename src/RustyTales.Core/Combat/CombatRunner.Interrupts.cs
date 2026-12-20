@@ -2194,11 +2194,11 @@ public sealed partial class CombatRunner
             return CombatCommandResult.AcceptedResult(Advance());
         }
 
-        if (_queuedScriptResistSaves.Count > 0)
+        if (_queuedCombatScriptOps.Count > 0)
         {
             try
             {
-                DrainQueuedScriptResistSaves();
+                DrainQueuedCombatScriptOps();
             }
             catch (CombatSuspendedException)
             {
@@ -2209,6 +2209,27 @@ public sealed partial class CombatRunner
             {
                 return CombatCommandResult.AcceptedResult(Observe());
             }
+        }
+
+        if (_pendingRoundStartSchedule && !_roundOpen)
+        {
+            try
+            {
+                FinishRoundStartScheduling();
+                FinishBeginRoundSetup();
+            }
+            catch (CombatSuspendedException)
+            {
+                return CombatCommandResult.AcceptedResult(Observe());
+            }
+
+            if (_phase == CombatPhase.AwaitingInterrupt)
+            {
+                return CombatCommandResult.AcceptedResult(Observe());
+            }
+
+            _phase = CombatPhase.Advancing;
+            return CombatCommandResult.AcceptedResult(Advance());
         }
 
         if (_activeActor is null)
