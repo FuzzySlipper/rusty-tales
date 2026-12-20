@@ -251,16 +251,22 @@ public sealed class Pack : IEnumerable<Definition>
         int cols = Math.Max(1, columns);
         int w = Math.Max(1, width);
         int h = Math.Max(1, height);
-        if (w > cols)
+        if (w > cols || spaces <= 0)
         {
             return -1;
         }
 
-        int rows = spaces / cols;
+        int rows = (spaces + cols - 1) / cols;
         for (int y = 0; y <= rows - h; y++)
         {
             for (int x = 0; x <= cols - w; x++)
             {
+                int maxCell = ((y + h - 1) * cols) + (x + w - 1);
+                if (maxCell >= spaces)
+                {
+                    continue;
+                }
+
                 int origin = (y * cols) + x;
                 if (CanPlaceRect(origin, w, h, cols, spaces, ignoreOrigin: null, out List<int> overlapping, out _) && overlapping.Count == 0)
                 {

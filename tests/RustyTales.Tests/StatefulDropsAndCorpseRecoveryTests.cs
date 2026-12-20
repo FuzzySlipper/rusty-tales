@@ -505,6 +505,89 @@ public sealed class StatefulDropsAndCorpseRecoveryTests
         });
     }
 
+    [Fact]
+    public void Recovery_FitsIntoPartialLastRow_AfterSetPackCapacity()
+    {
+        using TempModules scratch = new();
+        WriteFixture(scratch);
+        Validate(scratch.Root, Path.Combine(scratch.Root, "sd-rules"), Path.Combine(scratch.Root, "sd-camp"));
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "sd-camp"), [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 31))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            runner.Begin(DeterministicRandom.Shared);
+
+            Definition scrollDef = rules.Find(DefinitionTypes.Item, "sd-rules:dry_scroll", out _)!;
+            Definition polearmDef = rules.Find(DefinitionTypes.Item, "sd-rules:polearm", out _)!;
+
+            // Fill both spaces (A1 and B1) in the 2-column, 2-space pack, then expand capacity to 3 via set_pack_capacity!
+            Pack heroPack = runner.State.Party[0].Pack;
+            heroPack.Clear();
+            heroPack.Put(0, ItemCopy.Default(scrollDef).WithOwner("slot_a1"));
+            heroPack.Put(1, ItemCopy.Default(scrollDef).WithOwner("slot_b1"));
+            Assert.Equal(2, runner.Packs.Spaces);
+
+            runner.Execute("expand-pack", DeterministicRandom.Shared);
+            Assert.Equal(3, runner.Packs.Spaces);
+
+            // A 2x1 item cannot fit in partial row A2..B2 (cell 3 >= capacity 3) and must stay intact on the ground.
+            WorldInteractionState wi = WorldInteractionDomain.StateOf(runner.State.Domains);
+            wi.DroppedPickups.Add(new DroppedPickup("wide_drop", "sd-camp:hall", 3.2, 3.0, 0.0, ItemCopy.Default(polearmDef).WithOwner("wide")));
+            wi.DroppedPickups.Add(new DroppedPickup("first_drop", "sd-camp:hall", 3.2, 3.0, 0.0, ItemCopy.Default(scrollDef).WithOwner("row2_a2")));
+            wi.DroppedPickups.Add(new DroppedPickup("second_drop", "sd-camp:hall", 3.2, 3.0, 0.0, ItemCopy.Default(scrollDef).WithOwner("overflow_kept")));
+
+            IReadOnlyList<PlayFact> wideRefused = runner.Execute("take pickup:sd-camp:hall@wide_drop", DeterministicRandom.Shared);
+            Assert.Contains(wideRefused, f => f is RefusedFact);
+            Assert.Contains(wi.DroppedPickups, p => p.Id == "wide_drop");
+
+            // First 1x1 copy MUST recover into A2 (cell 2)!
+            IReadOnlyList<PlayFact> firstOk = runner.Execute("take pickup:sd-camp:hall@first_drop", DeterministicRandom.Shared);
+            Assert.DoesNotContain(firstOk, f => f is RefusedFact);
+            Assert.Equal("row2_a2", heroPack.CopyAt(2)?.Owner);
+            Assert.DoesNotContain(wi.DroppedPickups, p => p.Id == "first_drop");
+
+            // Second 1x1 copy MUST be refused (cell 3 / B2 is outside capacity 3) and stay intact at its source!
+            IReadOnlyList<PlayFact> secondRefused = runner.Execute("take pickup:sd-camp:hall@second_drop", DeterministicRandom.Shared);
+            Assert.Contains(secondRefused, f => f is RefusedFact);
+            Assert.Null(heroPack.CopyAt(3));
+            Assert.Contains(wi.DroppedPickups, p => p.Id == "second_drop");
+
+            // Same partial-row behavior for corpse loot: remove A2, loot a 2-item corpse -> 1st lands in A2, 2nd stays in corpse!
+            heroPack.RemoveAt(2);
+            TacticsState tactics = TacticsDomain.StateOf(runner.State.Domains);
+            TacticalCorpse corpse = new()
+            {
+                Id = "partial_corpse",
+                Area = "sd-camp:hall",
+                SourceBodyId = "raider",
+                Name = "Raider",
+                X = 3.0,
+                Y = 3.0,
+                Z = 0.0,
+                ExpiresAtMs = runner.State.Clock.ElapsedMs + 60_000L,
+            };
+            corpse.Items.Add(ItemCopy.Default(scrollDef).WithOwner("corpse_a2"));
+            corpse.Items.Add(ItemCopy.Default(scrollDef).WithOwner("corpse_left"));
+            tactics.Corpses.Add(corpse);
+
+            IReadOnlyList<PlayFact> lootFacts = runner.Execute("loot corpse:sd-camp:hall@partial_corpse", DeterministicRandom.Shared);
+            Assert.Equal("corpse_a2", heroPack.CopyAt(2)?.Owner);
+            Assert.Null(heroPack.CopyAt(3));
+            Assert.Single(tactics.Corpses);
+            Assert.Single(tactics.Corpses[0].Items);
+            Assert.Equal("corpse_left", tactics.Corpses[0].Items[0].Owner);
+        });
+    }
+
     private static void Validate(string root, string rulesDir, string campDir)
     {
         using (StringWriter sw = new())
@@ -674,6 +757,10 @@ public sealed class StatefulDropsAndCorpseRecoveryTests
         scratch.Write(Path.Combine("sd-camp", "scripts", "probes.ts"), """
             command("open-vault", () => {
               op({ op: "run_event", event: "sd-camp:vault_evt" });
+            });
+
+            command("expand-pack", () => {
+              op({ op: "set_pack_capacity", spaces: 3 });
             });
 
             command("probe-pickups", () => {
