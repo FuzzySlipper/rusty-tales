@@ -100,6 +100,10 @@ internal static class RpgScriptReads
         [
             new("id", ExprType.Text, "Stable deterministic character ID persisted across party reorders, roster swaps, and saves."),
             new("name", ExprType.Text, "The member's name."),
+            new("class_id", ExprType.Text, "Qualified ID of the member's primary class, or null for classless characters.", Nullable: true),
+            new("race_id", ExprType.Text, "Qualified ID of the member's race, or null for raceless characters.", Nullable: true),
+            new("level", ExprType.Number, "Total character level."),
+            ScriptField.ScalarMap("balances", "Per-member currency balances keyed by currency ID."),
             new("alive", ExprType.Boolean, "True while the member is standing (not defeated/down)."),
             new("down", ExprType.Boolean, "True when the member is defeated/down."),
             new("busy", ExprType.Boolean, "True while the member is running a timed_action in a tactical area."),
@@ -1249,10 +1253,20 @@ internal static class RpgScriptReads
                 ]);
             }
 
+            Dictionary<string, Value> memberBalances = new(StringComparer.Ordinal);
+            foreach ((string currId, decimal amount) in member.Balances)
+            {
+                memberBalances[currId] = Value.Of(amount);
+            }
+
             members.Add(
             [
                 ("id", ScriptArg.Of(member.EffectiveId)),
                 ("name", ScriptArg.Of(member.Name)),
+                ("class_id", member.Class is not null ? ScriptArg.Of(member.Class.QualifiedId) : ScriptArg.Null),
+                ("race_id", member.Race is not null ? ScriptArg.Of(member.Race.QualifiedId) : ScriptArg.Null),
+                ("level", ScriptArg.Of(member.Level)),
+                ("balances", ScriptArg.Map(memberBalances)),
                 ("alive", ScriptArg.Of(!down)),
                 ("down", ScriptArg.Of(down)),
                 ("busy", ScriptArg.Of(running is not null)),

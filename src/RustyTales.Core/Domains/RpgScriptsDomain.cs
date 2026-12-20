@@ -418,6 +418,8 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.HookPoint(RpgHooks.ShopTheft);
         domain.EventPoint(RpgHooks.ShopTheftResolved);
         domain.HookPoint(RpgHooks.ShopPriceMultiplier);
+        domain.HookPoint(RpgHooks.ShopStock);
+        domain.HookPoint(RpgHooks.ShopTransaction);
         domain.HookPoint(RpgHooks.LootCurrencyMultiplier);
         domain.HookPoint(RpgHooks.ProgressionXpMultiplier);
         domain.HookPoint(RpgHooks.ProgressionXpDistribute);

@@ -172,6 +172,122 @@ public static class RpgHooks
         answerMayBeNull: true,
         nullPasses: true);
 
+    /// <summary>Asked when a shop opens (or refreshes) to dynamically generate per-interaction stock, merchant cash, markup, and offer state.</summary>
+    public static HookPoint<ShopStockQuery, ShopStockAnswer> ShopStock { get; } = new(
+        "shop.stock",
+        "Asked when a shop opens (or refreshes via set_shop_session). Return a JSON array of stock rows ([{ item, count?, remaining?, price?, currency?, charges?, identified?, cursed?, owner?, display_name?, state?, offer? }]) or a JSON object ({ stock?, cash?, markup?, sell_rate?, greeting?, data? }) to populate the transient per-interaction shop session, or null/undefined to use the shop's authored items list.",
+        [
+            new("shop", ExprType.Text, "The shop event (module:id).", "event"),
+            new("speaker_id", ExprType.Text, "Active speaker ID (actor or roaming party), or \"\"."),
+            new("speaker_name", ExprType.Text, "Active speaker display name, or \"\"."),
+            new("speaker_faction", ExprType.Text, "Active speaker faction, or \"\"."),
+            new("roaming_party_id", ExprType.Text, "Active roaming party ID, or \"\"."),
+            new("attitude", ExprType.Number, "Active speaker's dialogue attitude (0 when none)."),
+            new("area", ExprType.Text, "Current area (module:id).", "area"),
+            new("x", ExprType.Number, "Current party grid X coordinate."),
+            new("y", ExprType.Number, "Current party grid Y coordinate."),
+            new("elapsed_days", ExprType.Number, "Elapsed campaign days."),
+            new("hour", ExprType.Number, "Current calendar hour of day."),
+            new("is_daylight", ExprType.Boolean, "True during daylight hours."),
+            new("year", ExprType.Number, "Current calendar year."),
+            new("month", ExprType.Number, "Current calendar month."),
+            new("day", ExprType.Number, "Current calendar day of month."),
+            new("party_count", ExprType.Number, "Number of active party members."),
+            new("party_ids", ExprType.Text, "Stable character IDs of active party members in party order.", List: true),
+            new("party_names", ExprType.Text, "Display names of active party members in party order.", List: true),
+            new("session_json", ExprType.Text, "Serialized JSON of any existing transient shop session, or \"{}\" on initial open."),
+        ],
+        query =>
+        [
+            ("shop", ScriptArg.Of(query.Shop)),
+            ("speaker_id", ScriptArg.Of(query.SpeakerId)),
+            ("speaker_name", ScriptArg.Of(query.SpeakerName)),
+            ("speaker_faction", ScriptArg.Of(query.SpeakerFaction)),
+            ("roaming_party_id", ScriptArg.Of(query.RoamingPartyId)),
+            ("attitude", ScriptArg.Of(query.Attitude)),
+            ("area", ScriptArg.Of(query.Area)),
+            ("x", ScriptArg.Of(query.X)),
+            ("y", ScriptArg.Of(query.Y)),
+            ("elapsed_days", ScriptArg.Of(query.ElapsedDays)),
+            ("hour", ScriptArg.Of(query.Hour)),
+            ("is_daylight", ScriptArg.Of(query.IsDaylight)),
+            ("year", ScriptArg.Of(query.Year)),
+            ("month", ScriptArg.Of(query.Month)),
+            ("day", ScriptArg.Of(query.Day)),
+            ("party_count", ScriptArg.Of(query.PartyCount)),
+            ("party_ids", ScriptArg.List(query.PartyIds)),
+            ("party_names", ScriptArg.List(query.PartyNames)),
+            ("session_json", ScriptArg.Of(query.SessionJson)),
+        ],
+        ExprType.Text,
+        answer => new ShopStockAnswer(answer?.Text),
+        answerMayBeNull: true,
+        nullPasses: true);
+
+    /// <summary>Asked around shop transactions (buy, sell, give, pool, negotiate, pilfer, or custom shop_service actions).</summary>
+    public static HookPoint<ShopTransactionQuery, ShopTransactionAnswer> ShopTransaction { get; } = new(
+        "shop.transaction",
+        "Asked around open-shop transactions (buy, sell, give, pool, negotiate, pilfer, or custom shop_service actions). Return a JSON object ({ handled?, allow?, reason?, payer?, recipient?, unit_price?, total_price?, currency?, merchant_cash?, markup?, sell_rate?, greeting?, data?, succeeded?, close_shop?, message? }) to customize payer/recipient, pricing, eligibility, transient merchant state, or full custom settlement, or null/undefined for default settlement.",
+        [
+            new("shop", ExprType.Text, "The shop event (module:id).", "event"),
+            new("action", ExprType.Text, "Transaction kind: \"buy\", \"sell\", \"give\", \"pool\", \"negotiate\", \"pilfer\", or a custom shop_service action."),
+            new("member", ExprType.Number, "1-based acting party member index, or 0 when unspecified."),
+            new("member_id", ExprType.Text, "Acting member's stable character ID, or \"\"."),
+            new("member_name", ExprType.Text, "Acting member's display name, or \"\"."),
+            new("payer", ExprType.Text, "Requested payer mode: \"member\" or \"party\"."),
+            new("item", ExprType.Text, "Qualified ID of the item involved, or \"\"."),
+            new("place", ExprType.Text, "Opaque EntityPlace key of the carried item for sell/give, or \"\"."),
+            new("offer", ExprType.Text, "Opaque stock offer handle for buy/pilfer, or \"\"."),
+            new("quantity", ExprType.Number, "Requested copy count (>= 1)."),
+            new("item_count", ExprType.Number, "Stack/bundle count carried on the item copy or dynamic offer (>= 1)."),
+            new("base_price", ExprType.Number, "Base item price scaled by item_count before markup/multipliers."),
+            new("unit_price", ExprType.Number, "Computed unit price before this hook."),
+            new("total_price", ExprType.Number, "Computed total price (unit_price * quantity) before this hook."),
+            new("currency", ExprType.Text, "Qualified ID of the currency, or \"\"."),
+            new("remaining", ExprType.Number, "Remaining stock count, or -1 when unlimited or not applicable."),
+            new("speaker_id", ExprType.Text, "Active speaker ID, or \"\"."),
+            new("speaker_faction", ExprType.Text, "Active speaker faction, or \"\"."),
+            new("roaming_party_id", ExprType.Text, "Active roaming party ID, or \"\"."),
+            new("attitude", ExprType.Number, "Active speaker's dialogue attitude (0 when none)."),
+            new("merchant_cash", ExprType.Number, "Current transient merchant cash or authored buying balance, or -1 when unlimited."),
+            new("markup", ExprType.Number, "Current transient merchant buy markup multiplier (default 1)."),
+            new("sell_rate", ExprType.Number, "Current effective merchant sell fraction."),
+            new("target", ExprType.Text, "Optional target/argument text for negotiate or custom services."),
+            new("session_json", ExprType.Text, "Serialized JSON of the transient per-interaction shop session."),
+        ],
+        query =>
+        [
+            ("shop", ScriptArg.Of(query.Shop)),
+            ("action", ScriptArg.Of(query.Action)),
+            ("member", ScriptArg.Of(query.Member)),
+            ("member_id", ScriptArg.Of(query.MemberId)),
+            ("member_name", ScriptArg.Of(query.MemberName)),
+            ("payer", ScriptArg.Of(query.Payer)),
+            ("item", ScriptArg.Of(query.Item)),
+            ("place", ScriptArg.Of(query.Place)),
+            ("offer", ScriptArg.Of(query.Offer)),
+            ("quantity", ScriptArg.Of(query.Quantity)),
+            ("item_count", ScriptArg.Of(query.ItemCount)),
+            ("base_price", ScriptArg.Of(query.BasePrice)),
+            ("unit_price", ScriptArg.Of(query.UnitPrice)),
+            ("total_price", ScriptArg.Of(query.TotalPrice)),
+            ("currency", ScriptArg.Of(query.Currency)),
+            ("remaining", ScriptArg.Of(query.Remaining)),
+            ("speaker_id", ScriptArg.Of(query.SpeakerId)),
+            ("speaker_faction", ScriptArg.Of(query.SpeakerFaction)),
+            ("roaming_party_id", ScriptArg.Of(query.RoamingPartyId)),
+            ("attitude", ScriptArg.Of(query.Attitude)),
+            ("merchant_cash", ScriptArg.Of(query.MerchantCash)),
+            ("markup", ScriptArg.Of(query.Markup)),
+            ("sell_rate", ScriptArg.Of(query.SellRate)),
+            ("target", ScriptArg.Of(query.Target)),
+            ("session_json", ScriptArg.Of(query.SessionJson)),
+        ],
+        ExprType.Text,
+        answer => new ShopTransactionAnswer(answer?.Text),
+        answerMayBeNull: true,
+        nullPasses: true);
+
     /// <summary>Asked when currency is awarded from treasure, loot tables, corpses, pickups, or tactical spoils; return a nonnegative multiplier or null for 1.0.</summary>
     public static HookPoint<LootCurrencyMultiplierQuery, MultiplierAnswer> LootCurrencyMultiplier { get; } = new(
         "loot.currency_multiplier",
@@ -1293,6 +1409,62 @@ public sealed record ShopTheftResolvedRaised(string Shop, string Member, string 
 
 /// <summary>Asked when computing a shop's buy or sell price for an item.</summary>
 public sealed record ShopPriceMultiplierQuery(string Shop, string Action, string Item, decimal BasePrice, string Currency);
+
+/// <summary>Asked when a shop opens or refreshes to generate dynamic per-interaction stock and merchant session state.</summary>
+public sealed record ShopStockQuery(
+    string Shop,
+    string SpeakerId,
+    string SpeakerName,
+    string SpeakerFaction,
+    string RoamingPartyId,
+    int Attitude,
+    string Area,
+    int X,
+    int Y,
+    decimal ElapsedDays,
+    int Hour,
+    bool IsDaylight,
+    int Year,
+    int Month,
+    int Day,
+    int PartyCount,
+    IReadOnlyList<string> PartyIds,
+    IReadOnlyList<string> PartyNames,
+    string SessionJson);
+
+/// <summary>Optional JSON stock list or session payload returned by <see cref="RpgHooks.ShopStock"/>.</summary>
+public sealed record ShopStockAnswer(string? StockJson);
+
+/// <summary>Asked around an open-shop transaction or merchant service.</summary>
+public sealed record ShopTransactionQuery(
+    string Shop,
+    string Action,
+    int Member,
+    string MemberId,
+    string MemberName,
+    string Payer,
+    string Item,
+    string Place,
+    string Offer,
+    int Quantity,
+    int ItemCount,
+    decimal BasePrice,
+    decimal UnitPrice,
+    decimal TotalPrice,
+    string Currency,
+    decimal Remaining,
+    string SpeakerId,
+    string SpeakerFaction,
+    string RoamingPartyId,
+    int Attitude,
+    decimal MerchantCash,
+    decimal Markup,
+    decimal SellRate,
+    string Target,
+    string SessionJson);
+
+/// <summary>Optional JSON settlement decision returned by <see cref="RpgHooks.ShopTransaction"/>.</summary>
+public sealed record ShopTransactionAnswer(string? DecisionJson);
 
 /// <summary>Asked when scaling currency awarded from loot.</summary>
 public sealed record LootCurrencyMultiplierQuery(string Source, string Currency, decimal Amount);

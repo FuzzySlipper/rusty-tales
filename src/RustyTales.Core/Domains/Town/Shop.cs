@@ -13,7 +13,7 @@ using RustyTales.Kernel.Random;
 namespace RustyTales.Core.Domains;
 
 /// <summary>A shop: its stock and buying policy, and buying, selling, identifying and uncursing while it is open.</summary>
-public sealed class Shop(CampaignRunner runner)
+public sealed partial class Shop(CampaignRunner runner)
 {
     private CampaignState State => runner.State;
 
@@ -30,23 +30,39 @@ public sealed class Shop(CampaignRunner runner)
             return null;
         }
 
+        ShopSession session = EnsureSession(shop);
         IReadOnlyDictionary<Definition, decimal> balances = CampaignRunner.Located(shop, "$", () => CurrencyLedger.Snapshot(State.Party, Rules));
-        string text = shop.Json.GetProperty("text").GetString()!;
+        string text = !string.IsNullOrWhiteSpace(session.Greeting)
+            ? session.Greeting!
+            : shop.Json.GetProperty("text").GetString()!;
         decimal? maximum = null;
         Definition? buyingCurrency = null;
+        decimal? effectiveCash = session.Cash;
         if (shop.Json.TryGetProperty("buying", out _))
         {
             (decimal _, Definition currency, Definition? balance, maximum) = BuyingPolicy(shop);
             buyingCurrency = currency;
-            if (balance is Definition merchantBalance)
+            if (session.Cash is decimal sessionCash)
             {
-                text += $" Buying cash: {CampaignRunner.Fact(BuyingCash(merchantBalance))} {currency.Name.ToLowerInvariant()}.";
+                text += $" Buying cash: {CampaignRunner.Fact(sessionCash)} {currency.Name.ToLowerInvariant()}.";
+            }
+            else if (balance is Definition merchantBalance)
+            {
+                decimal cash = BuyingCash(merchantBalance);
+                effectiveCash = cash;
+                text += $" Buying cash: {CampaignRunner.Fact(cash)} {currency.Name.ToLowerInvariant()}.";
             }
 
             if (maximum is decimal maxValue)
             {
                 text += $" Buys items up to {CampaignRunner.Fact(maxValue)} {currency.Name.ToLowerInvariant()}.";
             }
+        }
+        else if (session.Cash is decimal sessionCash)
+        {
+            Definition? firstCurr = Rules.Currencies.Values.FirstOrDefault();
+            string currSuffix = firstCurr is not null ? $" {firstCurr.Name.ToLowerInvariant()}" : "";
+            text += $" Buying cash: {CampaignRunner.Fact(sessionCash)}{currSuffix}.";
         }
 
         bool canIdentify = shop.Json.TryGetProperty("identify_fraction", out _);
@@ -63,7 +79,10 @@ public sealed class Shop(CampaignRunner runner)
             canIdentify,
             canUncurse,
             canRepair,
-            canSteal);
+            canSteal,
+            MerchantCash: effectiveCash,
+            Markup: session.Markup,
+            SellRate: session.SellRate);
     }
 
     private List<ShopOffer> Stock(Definition shop)
@@ -107,23 +126,68 @@ public sealed class Shop(CampaignRunner runner)
         return true;
     }
 
-    private List<(ShopOffer Offer, int AuthoredIndex, Definition? StockVariable)> StockEntries(Definition shop)
+    private List<(ShopOffer Offer, int AuthoredIndex, Definition? StockVariable, ShopStockRow? DynamicRow)> StockEntries(Definition shop)
     {
-        List<(ShopOffer Offer, int AuthoredIndex, Definition? StockVariable)> offered = [];
+        ShopSession session = EnsureSession(shop);
+        List<(ShopOffer Offer, int AuthoredIndex, Definition? StockVariable, ShopStockRow? DynamicRow)> offered = [];
+        if (session.HasDynamicStock)
+        {
+            for (int index = 0; index < session.DynamicStock.Count; index++)
+            {
+                ShopStockRow row = session.DynamicStock[index];
+                ShopOffer offer = BuildDynamicOffer(shop, session, row, offered.Count + 1);
+                offered.Add((offer, -1, null, row));
+            }
+
+            return offered;
+        }
+
         JsonElement items = shop.Json.GetProperty("items");
         for (int index = 0; index < items.GetArrayLength(); index++)
         {
-            if (TryBuildStockEntry(shop, index, offered.Count + 1, out ShopOffer? offer, out Definition? stockVariable, out _))
+            if (TryBuildStockEntry(shop, session, index, offered.Count + 1, out ShopOffer? offer, out Definition? stockVariable, out _))
             {
-                offered.Add((offer!, index, stockVariable));
+                offered.Add((offer!, index, stockVariable, null));
             }
         }
 
         return offered;
     }
 
+    private ShopOffer BuildDynamicOffer(Definition shop, ShopSession session, ShopStockRow row, int displayNumber)
+    {
+        decimal markup = session.Markup ?? 1m;
+        decimal baseUnit = checked(ItemCost(row.Item) * row.Count);
+        decimal price = row.ExplicitPrice is decimal explicitPrice
+            ? explicitPrice
+            : ApplyPriceMultiplier(shop, "buy", row.Item, RoundCurrency(checked(baseUnit * markup)), row.Currency);
+        Dictionary<string, Value>? stateCopy = row.State.Count > 0
+            ? new Dictionary<string, Value>(row.State, StringComparer.Ordinal)
+            : null;
+        return new ShopOffer(
+            displayNumber,
+            row.Item,
+            price,
+            row.Currency,
+            Remaining: row.Remaining,
+            DisplayName: row.DisplayName,
+            Identified: row.Identified,
+            Cursed: row.Cursed,
+            Charges: row.Charges,
+            OfferKey: row.OfferKey,
+            Owner: row.Owner,
+            State: stateCopy,
+            Count: row.Count);
+    }
+
+    private static decimal RoundCurrency(decimal value) =>
+        value == decimal.Truncate(value)
+            ? decimal.Truncate(value)
+            : Math.Round(value, 2, MidpointRounding.AwayFromZero);
+
     private bool TryBuildStockEntry(
         Definition shop,
+        ShopSession session,
         int index,
         int displayNumber,
         out ShopOffer? offer,
@@ -143,7 +207,10 @@ public sealed class Shop(CampaignRunner runner)
         }
 
         Definition currency = Rules.Reference(item, "$.currency");
-        decimal price = ApplyPriceMultiplier(shop, "buy", item, ItemCost(item), currency);
+        decimal basePrice = session.Markup is decimal markup
+            ? RoundCurrency(checked(ItemCost(item) * markup))
+            : ItemCost(item);
+        decimal price = ApplyPriceMultiplier(shop, "buy", item, basePrice, currency);
         offer = new ShopOffer(
             displayNumber,
             item,
@@ -220,6 +287,7 @@ public sealed class Shop(CampaignRunner runner)
     private List<(ShopOffer Offer, Held Held)> Carried()
     {
         Definition shop = Opened.Open!;
+        ShopSession session = EnsureSession(shop);
         Definition economy = Rules.Economy!;
         Definition priceOwner = economy;
         string pricePath = "$.sell_fraction";
@@ -238,13 +306,18 @@ public sealed class Shop(CampaignRunner runner)
             }
         }
 
+        if (session.SellRate is decimal sessionSellRate)
+        {
+            fraction = sessionSellRate;
+        }
+
         string repairKey = RepairStateKey(shop);
         List<(ShopOffer, Held)> carried = [];
         foreach (Held held in runner.Items.Holdings())
         {
             Definition item = held.Item;
             ItemCopy copy = held.Copy;
-            decimal basePrice = CampaignRunner.Located(priceOwner, pricePath, () => checked(ItemCost(item) * fraction));
+            decimal basePrice = CampaignRunner.Located(priceOwner, pricePath, () => checked(ItemCost(item) * copy.Count * fraction));
             Definition currency = Rules.Reference(item, "$.currency");
             decimal price = ApplyPriceMultiplier(shop, "sell", item, basePrice, currency);
             int? displayCell = held.Place is { Kind: Conditions.EntityPlaceKind.PackItem } p
@@ -268,15 +341,16 @@ public sealed class Shop(CampaignRunner runner)
                 Slot: displaySlot,
                 SlotPosition: displaySlotPos,
                 Owner: copy.Owner,
-                State: new Dictionary<string, Value>(copy.State, StringComparer.Ordinal));
-            string? refusal = SellRefusal(offer, held, buyingCurrency, buyingBalance, maximum);
+                State: new Dictionary<string, Value>(copy.State, StringComparer.Ordinal),
+                Count: copy.Count);
+            string? refusal = SellRefusal(offer, held, buyingCurrency, buyingBalance, maximum, session.Cash);
             carried.Add((offer with { Sellable = refusal is null, RefusalReason = refusal }, held));
         }
 
         return carried;
     }
 
-    internal void Buy(int number, List<PlayFact> facts, int quantity = 1)
+    internal void Buy(int number, List<PlayFact> facts, int quantity = 1, string? memberToken = null, DiceRoller? dice = null)
     {
         if (Opened.Open is not Definition shop)
         {
@@ -284,21 +358,69 @@ public sealed class Shop(CampaignRunner runner)
             return;
         }
 
-        List<(ShopOffer Offer, int AuthoredIndex, Definition? StockVariable)> stock = StockEntries(shop);
+        ShopSession session = EnsureSession(shop, dice, facts);
+        List<(ShopOffer Offer, int AuthoredIndex, Definition? StockVariable, ShopStockRow? DynamicRow)> stock = StockEntries(shop);
         if (number < 1 || number > stock.Count)
         {
             facts.Add(new RefusedFact($"{number} is not stock offered by this shop; use status to see buy numbers."));
             return;
         }
 
-        BuyAuthoredOffer(shop, stock[number - 1].AuthoredIndex, number, facts, quantity);
+        Character? actingMember = ResolveMember(memberToken);
+        if (!string.IsNullOrWhiteSpace(memberToken) && actingMember is null)
+        {
+            facts.Add(new RefusedFact($"'{memberToken}' is not a party member."));
+            return;
+        }
+
+        string requestedPayer = actingMember is not null ? "member" : "party";
+        var selected = stock[number - 1];
+        if (selected.DynamicRow is ShopStockRow dynRow)
+        {
+            BuyDynamicOffer(shop, session, dynRow, number, facts, quantity, actingMember, requestedPayer, recipientOverride: null, dice);
+            return;
+        }
+
+        BuyAuthoredOffer(shop, session, selected.AuthoredIndex, number, facts, quantity, actingMember, requestedPayer, recipientOverride: null, dice);
     }
 
-    internal void BuyOffer(string offerHandle, List<PlayFact> facts, int quantity = 1)
+    internal void BuyOffer(
+        string offerHandle,
+        List<PlayFact> facts,
+        int quantity = 1,
+        string? memberToken = null,
+        string? payerOverride = null,
+        string? recipientOverride = null,
+        DiceRoller? dice = null)
     {
         if (Opened.Open is not Definition shop)
         {
             facts.Add(new RefusedFact("there is no shop open."));
+            return;
+        }
+
+        ShopSession session = EnsureSession(shop, dice, facts);
+        Character? actingMember = ResolveMember(memberToken);
+        if (!string.IsNullOrWhiteSpace(memberToken) && actingMember is null)
+        {
+            facts.Add(new RefusedFact($"'{memberToken}' is not a party member."));
+            return;
+        }
+
+        string requestedPayer = !string.IsNullOrWhiteSpace(payerOverride)
+            ? payerOverride!
+            : (actingMember is not null ? "member" : "party");
+
+        if (session.HasDynamicStock)
+        {
+            int dynIdx = session.DynamicStock.FindIndex(r => string.Equals(r.OfferKey, offerHandle, StringComparison.Ordinal));
+            if (dynIdx < 0)
+            {
+                facts.Add(new RefusedFact($"'{offerHandle}' is not an offer of the open shop."));
+                return;
+            }
+
+            BuyDynamicOffer(shop, session, session.DynamicStock[dynIdx], dynIdx + 1, facts, quantity, actingMember, requestedPayer, recipientOverride, dice);
             return;
         }
 
@@ -316,15 +438,209 @@ public sealed class Shop(CampaignRunner runner)
             return;
         }
 
-        BuyAuthoredOffer(shop, authoredIndex, authoredIndex + 1, facts, quantity);
+        BuyAuthoredOffer(shop, session, authoredIndex, authoredIndex + 1, facts, quantity, actingMember, requestedPayer, recipientOverride, dice);
     }
 
-    private void BuyAuthoredOffer(Definition shop, int authoredIndex, int displayNumber, List<PlayFact> facts, int quantity)
+    private void BuyDynamicOffer(
+        Definition shop,
+        ShopSession session,
+        ShopStockRow row,
+        int displayNumber,
+        List<PlayFact> facts,
+        int quantity,
+        Character? actingMember,
+        string requestedPayer,
+        string? recipientOverride,
+        DiceRoller? dice)
     {
+        ShopOffer initialOffer = BuildDynamicOffer(shop, session, row, displayNumber);
+        decimal baseUnitPrice = checked(ItemCost(row.Item) * row.Count);
+        bool hooked = TryAskTransactionHook(
+            shop, session, "buy", actingMember, requestedPayer,
+            row.Item, "", row.OfferKey, quantity, row.Count,
+            baseUnitPrice, initialOffer.Price, checked(initialOffer.Price * quantity),
+            initialOffer.Currency, row.Remaining, "", dice, facts,
+            out ShopTransactionDecision? decision, out bool aborted);
+        if (aborted)
+        {
+            return;
+        }
+
+        if (hooked && decision is not null)
+        {
+            if (decision.Handled)
+            {
+                if (!string.IsNullOrWhiteSpace(decision.Message))
+                {
+                    facts.Add(new TextFact(decision.Message!));
+                }
+
+                if (decision.CloseShop)
+                {
+                    Opened.Open = null;
+                    ClearSession();
+                }
+                else if (Opened.Open is not null)
+                {
+                    facts.Add(Snapshot()!);
+                }
+
+                return;
+            }
+
+            if (decision.Allow == false)
+            {
+                facts.Add(new RefusedFact(string.IsNullOrWhiteSpace(decision.Reason) ? "the merchant refuses the purchase." : decision.Reason!));
+                if (decision.CloseShop)
+                {
+                    Opened.Open = null;
+                    ClearSession();
+                }
+
+                return;
+            }
+        }
+
+        string effectivePayerSpec = decision?.Payer ?? requestedPayer;
+        IReadOnlyList<Character> payers = ResolvePayerPool(effectivePayerSpec, actingMember, out string payerLabel);
+        bool individualPayer = !string.Equals(effectivePayerSpec, "party", StringComparison.OrdinalIgnoreCase);
+        Character? recipient = ResolveRecipient(decision?.Recipient ?? recipientOverride, actingMember ?? (payers.Count == 1 ? payers[0] : null), individualPayer);
+
+        Definition currency = !string.IsNullOrWhiteSpace(decision?.Currency) && ResolveCurrency(decision.Currency!) is Definition curOverride
+            ? curOverride
+            : initialOffer.Currency;
+
         int bought = 0;
         for (int i = 0; i < quantity; i++)
         {
-            if (!TryBuildStockEntry(shop, authoredIndex, displayNumber, out ShopOffer? builtOffer, out Definition? stockVariable, out Definition item))
+            ShopOffer currentOffer = BuildDynamicOffer(shop, session, row, displayNumber);
+            decimal unitPrice = decision?.TotalPrice is decimal tp
+                ? (i == 0 ? tp : 0m)
+                : (decision?.UnitPrice ?? currentOffer.Price);
+
+            if (row.Remaining is 0m)
+            {
+                facts.Add(new RefusedFact($"{row.Item.Name} is sold out."));
+                break;
+            }
+
+            if (!runner.Packs.HasRoomFor(State, row.Item, recipient))
+            {
+                facts.Add(new RefusedFact($"there is no room for {row.Item.Name}: {runner.Equipment.RoomGuidance()}"));
+                break;
+            }
+
+            if (!CanPayersAfford(shop, payers, payerLabel, row.Item.Name, currency, unitPrice, facts))
+            {
+                break;
+            }
+
+            CurrencyLedger.Pay(payers, currency.Id, unitPrice, Rules.CurrencyExchange);
+            string? defaultOwner = shop.Json.TryGetProperty("owner", out _) ? "party" : null;
+            ItemCopy purchased = row.BuildCopy(defaultOwner);
+            runner.Packs.Stow(State, purchased, recipient);
+            if (row.Remaining is decimal rem)
+            {
+                row.Remaining = Math.Max(0m, rem - 1m);
+            }
+
+            bought++;
+            facts.Add(new TradeFact(true, row.DisplayName ?? row.Item.Name, currency, unitPrice));
+        }
+
+        if (!string.IsNullOrWhiteSpace(decision?.Message))
+        {
+            facts.Add(new TextFact(decision!.Message!));
+        }
+
+        if (decision?.CloseShop == true)
+        {
+            Opened.Open = null;
+            ClearSession();
+        }
+        else if (bought > 0 && Opened.Open is not null)
+        {
+            facts.Add(Snapshot()!);
+        }
+    }
+
+    private void BuyAuthoredOffer(
+        Definition shop,
+        ShopSession session,
+        int authoredIndex,
+        int displayNumber,
+        List<PlayFact> facts,
+        int quantity,
+        Character? actingMember,
+        string requestedPayer,
+        string? recipientOverride,
+        DiceRoller? dice)
+    {
+        if (!TryBuildStockEntry(shop, session, authoredIndex, displayNumber, out ShopOffer? previewOffer, out Definition? previewStockVar, out Definition previewItem))
+        {
+            decimal? remainingNow = StockRemaining(shop, $"$.items[{authoredIndex}].stock", previewStockVar);
+            facts.Add(new RefusedFact(remainingNow is 0
+                ? $"{previewItem.Name} is sold out."
+                : $"{previewItem.Name} is no longer offered by this shop."));
+            return;
+        }
+
+        decimal baseUnitPrice = ItemCost(previewItem);
+        bool hooked = TryAskTransactionHook(
+            shop, session, "buy", actingMember, requestedPayer,
+            previewItem, "", previewOffer!.OfferKey ?? OfferHandleOf(shop, authoredIndex), quantity, 1,
+            baseUnitPrice, previewOffer.Price, checked(previewOffer.Price * quantity),
+            previewOffer.Currency, previewOffer.Remaining, "", dice, facts,
+            out ShopTransactionDecision? decision, out bool aborted);
+        if (aborted)
+        {
+            return;
+        }
+
+        if (hooked && decision is not null)
+        {
+            if (decision.Handled)
+            {
+                if (!string.IsNullOrWhiteSpace(decision.Message))
+                {
+                    facts.Add(new TextFact(decision.Message!));
+                }
+
+                if (decision.CloseShop)
+                {
+                    Opened.Open = null;
+                    ClearSession();
+                }
+                else if (Opened.Open is not null)
+                {
+                    facts.Add(Snapshot()!);
+                }
+
+                return;
+            }
+
+            if (decision.Allow == false)
+            {
+                facts.Add(new RefusedFact(string.IsNullOrWhiteSpace(decision.Reason) ? "the merchant refuses the purchase." : decision.Reason!));
+                if (decision.CloseShop)
+                {
+                    Opened.Open = null;
+                    ClearSession();
+                }
+
+                return;
+            }
+        }
+
+        string effectivePayerSpec = decision?.Payer ?? requestedPayer;
+        IReadOnlyList<Character> payers = ResolvePayerPool(effectivePayerSpec, actingMember, out string payerLabel);
+        bool individualPayer = !string.Equals(effectivePayerSpec, "party", StringComparison.OrdinalIgnoreCase);
+        Character? recipient = ResolveRecipient(decision?.Recipient ?? recipientOverride, actingMember ?? (payers.Count == 1 ? payers[0] : null), individualPayer);
+
+        int bought = 0;
+        for (int i = 0; i < quantity; i++)
+        {
+            if (!TryBuildStockEntry(shop, session, authoredIndex, displayNumber, out ShopOffer? builtOffer, out Definition? stockVariable, out Definition item))
             {
                 decimal? remainingNow = StockRemaining(shop, $"$.items[{authoredIndex}].stock", stockVariable);
                 facts.Add(new RefusedFact(remainingNow is 0
@@ -334,44 +650,61 @@ public sealed class Shop(CampaignRunner runner)
             }
 
             ShopOffer offer = builtOffer!;
+            Definition currency = !string.IsNullOrWhiteSpace(decision?.Currency) && ResolveCurrency(decision.Currency!) is Definition curOverride
+                ? curOverride
+                : offer.Currency;
+            decimal unitPrice = decision?.TotalPrice is decimal tp
+                ? (i == 0 ? tp : 0m)
+                : (decision?.UnitPrice ?? offer.Price);
+
             if (offer.Remaining is 0)
             {
                 facts.Add(new RefusedFact($"{offer.Item.Name} is sold out."));
                 break;
             }
 
-            if (!runner.Equipment.HasRoom())
+            if (!runner.Packs.HasRoomFor(State, offer.Item, recipient))
             {
                 facts.Add(new RefusedFact($"there is no room for {offer.Item.Name}: {runner.Equipment.RoomGuidance()}"));
                 break;
             }
 
-            if (!runner.Temple.CanPay(shop, offer.Item.Name, offer.Currency, offer.Price, facts))
+            if (!CanPayersAfford(shop, payers, payerLabel, offer.Item.Name, currency, unitPrice, facts))
             {
                 break;
             }
 
-            CurrencyLedger.Pay(State.Party, offer.Currency.Id, offer.Price, Rules.CurrencyExchange);
+            CurrencyLedger.Pay(payers, currency.Id, unitPrice, Rules.CurrencyExchange);
             ItemCopy purchased = shop.Json.TryGetProperty("owner", out _)
                 ? ItemCopy.Default(offer.Item).WithOwner("party")
                 : ItemCopy.Default(offer.Item);
-            runner.Packs.Stow(State, purchased);
+            runner.Packs.Stow(State, purchased, recipient);
             if (stockVariable is Definition variable && offer.Remaining is decimal remaining)
             {
                 DecrementStock(variable, remaining);
             }
 
             bought++;
-            facts.Add(new TradeFact(true, offer.Item.Name, offer.Currency, offer.Price));
+            facts.Add(new TradeFact(true, offer.Item.Name, currency, unitPrice));
         }
 
-        if (bought > 0)
+        if (!string.IsNullOrWhiteSpace(decision?.Message))
+        {
+            facts.Add(new TextFact(decision!.Message!));
+        }
+
+        if (decision?.CloseShop == true)
+        {
+            Opened.Open = null;
+            ClearSession();
+        }
+        else if (bought > 0 && Opened.Open is not null)
         {
             facts.Add(Snapshot()!);
         }
     }
 
-    internal void Sell(int number, List<PlayFact> facts)
+    internal void Sell(int number, List<PlayFact> facts, string? memberToken = null, DiceRoller? dice = null)
     {
         if (Opened.Open is not Definition shop)
         {
@@ -386,11 +719,18 @@ public sealed class Shop(CampaignRunner runner)
             return;
         }
 
+        Character? actingMember = ResolveMember(memberToken);
+        if (!string.IsNullOrWhiteSpace(memberToken) && actingMember is null)
+        {
+            facts.Add(new RefusedFact($"'{memberToken}' is not a party member."));
+            return;
+        }
+
         (ShopOffer offer, Held held) = carried[number - 1];
-        SellResolved(shop, offer, held, facts);
+        SellResolved(shop, offer, held, facts, actingMember, payerOverride: actingMember is not null ? "member" : null, dice);
     }
 
-    internal void SellPlace(string placeKey, List<PlayFact> facts)
+    internal void SellPlace(string placeKey, List<PlayFact> facts, string? memberToken = null, string? payerOverride = null, DiceRoller? dice = null)
     {
         if (Opened.Open is not Definition shop)
         {
@@ -404,6 +744,13 @@ public sealed class Shop(CampaignRunner runner)
             return;
         }
 
+        Character? actingMember = ResolveMember(memberToken);
+        if (!string.IsNullOrWhiteSpace(memberToken) && actingMember is null)
+        {
+            facts.Add(new RefusedFact($"'{memberToken}' is not a party member."));
+            return;
+        }
+
         List<(ShopOffer Offer, Held Held)> carried = Carried();
         int idx = carried.FindIndex(entry => string.Equals(entry.Held.Place?.Key, placeKey, StringComparison.Ordinal));
         if (idx < 0)
@@ -413,23 +760,128 @@ public sealed class Shop(CampaignRunner runner)
         }
 
         (ShopOffer offer, Held held) = carried[idx];
-        SellResolved(shop, offer, held, facts);
+        SellResolved(shop, offer, held, facts, actingMember, payerOverride ?? (actingMember is not null ? "member" : null), dice);
     }
 
-    private void SellResolved(Definition shop, ShopOffer offer, Held held, List<PlayFact> facts)
+    private void SellResolved(
+        Definition shop,
+        ShopOffer offer,
+        Held held,
+        List<PlayFact> facts,
+        Character? actingMember,
+        string? payerOverride,
+        DiceRoller? dice)
     {
-        if (!offer.Sellable)
+        ShopSession session = EnsureSession(shop, dice, facts);
+        Character? seller = actingMember ?? (!string.IsNullOrWhiteSpace(held.Holder) ? ResolveMember(held.Holder) : null);
+        string requestedPayer = !string.IsNullOrWhiteSpace(payerOverride) ? payerOverride! : "party";
+
+        decimal baseItemPrice = checked(ItemCost(held.Item) * held.Copy.Count);
+        bool hooked = TryAskTransactionHook(
+            shop, session, "sell", seller, requestedPayer,
+            held.Item, held.Place?.Key ?? "", "", 1, held.Copy.Count,
+            baseItemPrice, offer.Price, offer.Price,
+            offer.Currency, null, "", dice, facts,
+            out ShopTransactionDecision? decision, out bool aborted);
+        if (aborted)
+        {
+            return;
+        }
+
+        if (hooked && decision is not null)
+        {
+            if (decision.Handled)
+            {
+                if (!string.IsNullOrWhiteSpace(decision.Message))
+                {
+                    facts.Add(new TextFact(decision.Message!));
+                }
+
+                if (decision.CloseShop)
+                {
+                    Opened.Open = null;
+                    ClearSession();
+                }
+                else if (Opened.Open is not null)
+                {
+                    facts.Add(Snapshot()!);
+                }
+
+                return;
+            }
+
+            if (decision.Allow == false)
+            {
+                facts.Add(new RefusedFact(string.IsNullOrWhiteSpace(decision.Reason) ? "this shop refuses to buy that item." : decision.Reason!));
+                if (decision.CloseShop)
+                {
+                    Opened.Open = null;
+                    ClearSession();
+                }
+
+                return;
+            }
+        }
+
+        decimal finalPrice = decision?.TotalPrice ?? decision?.UnitPrice ?? offer.Price;
+        Definition finalCurrency = !string.IsNullOrWhiteSpace(decision?.Currency) && ResolveCurrency(decision.Currency!) is Definition curOverride
+            ? curOverride
+            : offer.Currency;
+
+        if (!offer.Sellable && decision?.Allow != true)
         {
             facts.Add(new RefusedFact(offer.RefusalReason ?? "this shop cannot buy that item."));
             return;
         }
 
-        if (shop.Json.TryGetProperty("buying", out _))
+        if (held.IsEquipped && held.Copy.Cursed)
+        {
+            facts.Add(new RefusedFact($"{held.Copy.DisplayName} is cursed and cannot be removed."));
+            return;
+        }
+
+        // Check transient session merchant cash (if active) before settlement.
+        if (session.Cash is decimal sessionCash && sessionCash < finalPrice)
+        {
+            facts.Add(new RefusedFact($"this shop has {CampaignRunner.Fact(sessionCash)} {finalCurrency.Name.ToLowerInvariant()} left; it cannot buy {offer.Item.Name} for {CampaignRunner.Fact(finalPrice)}."));
+            return;
+        }
+
+        string effectiveRecipientSpec = decision?.Payer ?? decision?.Recipient ?? requestedPayer;
+        IReadOnlyList<Character> creditTargets = ResolvePayerPool(effectiveRecipientSpec, seller, out _);
+
+        void CreditSeller()
+        {
+            if (creditTargets.Count == 1)
+            {
+                CurrencyLedger.CreditSplit(creditTargets, finalCurrency.Id, finalPrice);
+            }
+            else
+            {
+                CurrencyLedger.CreditSplit(State.Party, finalCurrency.Id, finalPrice);
+            }
+        }
+
+        if (session.Cash is decimal sCash)
+        {
+            CampaignRunner.Located(shop, "$", () =>
+            {
+                CreditSeller();
+                session.Cash = checked(sCash - finalPrice);
+                return true;
+            });
+        }
+        else if (shop.Json.TryGetProperty("buying", out _))
         {
             Definition? balance = BuyingPolicy(shop).Balance;
             if (balance is Definition merchantBalance)
             {
                 decimal cash = BuyingCash(merchantBalance);
+                if (cash < finalPrice)
+                {
+                    facts.Add(new RefusedFact($"this shop has {CampaignRunner.Fact(cash)} {finalCurrency.Name.ToLowerInvariant()} left; it cannot buy {offer.Item.Name} for {CampaignRunner.Fact(finalPrice)}."));
+                    return;
+                }
 
                 // Credit the named currency before changing the merchant balance or removing the item, so an overflow can't lose it.
                 string buyingPath = shop.Json.GetProperty("buying").TryGetProperty("fraction", out _)
@@ -437,8 +889,8 @@ public sealed class Shop(CampaignRunner runner)
                     : "$.buying";
                 CampaignRunner.Located(shop, buyingPath, () =>
                 {
-                    CurrencyLedger.CreditSplit(State.Party, offer.Currency.Id, offer.Price);
-                    SetBuyingCash(merchantBalance, checked(cash - offer.Price));
+                    CreditSeller();
+                    SetBuyingCash(merchantBalance, checked(cash - finalPrice));
                     return true;
                 });
             }
@@ -447,7 +899,7 @@ public sealed class Shop(CampaignRunner runner)
                 // Credit the named currency before removing the item, so an overflow can't lose it.
                 CampaignRunner.Located(shop, "$.buying", () =>
                 {
-                    CurrencyLedger.CreditSplit(State.Party, offer.Currency.Id, offer.Price);
+                    CreditSeller();
                     return true;
                 });
             }
@@ -457,14 +909,27 @@ public sealed class Shop(CampaignRunner runner)
             // Credit the named currency before removing the item, so an overflow can't lose it.
             CampaignRunner.Located(Rules.Economy!, "$.sell_fraction", () =>
             {
-                CurrencyLedger.CreditSplit(State.Party, offer.Currency.Id, offer.Price);
+                CreditSeller();
                 return true;
             });
         }
 
         held.Take();
-        facts.Add(new TradeFact(false, offer.DisplayName ?? offer.Item.Name, offer.Currency, offer.Price));
-        facts.Add(Snapshot()!);
+        facts.Add(new TradeFact(false, offer.DisplayName ?? offer.Item.Name, finalCurrency, finalPrice));
+        if (!string.IsNullOrWhiteSpace(decision?.Message))
+        {
+            facts.Add(new TextFact(decision!.Message!));
+        }
+
+        if (decision?.CloseShop == true)
+        {
+            Opened.Open = null;
+            ClearSession();
+        }
+        else if (Opened.Open is not null)
+        {
+            facts.Add(Snapshot()!);
+        }
     }
 
     internal void ShopIdentify(int number, DiceRoller dice, List<PlayFact> facts)
@@ -621,40 +1086,125 @@ public sealed class Shop(CampaignRunner runner)
             return;
         }
 
-        if (!shop.Json.TryGetProperty("theft", out JsonElement theft))
-        {
-            facts.Add(new RefusedFact("this shop cannot be stolen from."));
-            return;
-        }
-
-        if (member < 1 || member > State.Party.Count)
-        {
-            facts.Add(new RefusedFact($"choose a party member from 1 to {State.Party.Count}: steal <n> [member]."));
-            return;
-        }
-
-        List<(ShopOffer Offer, int AuthoredIndex, Definition? StockVariable)> stock = StockEntries(shop);
+        ShopSession session = EnsureSession(shop, dice, facts);
+        List<(ShopOffer Offer, int AuthoredIndex, Definition? StockVariable, ShopStockRow? DynamicRow)> stock = StockEntries(shop);
         if (number < 1 || number > stock.Count)
         {
             facts.Add(new RefusedFact($"{number} is not stock offered by this shop; use status to see stock numbers."));
             return;
         }
 
-        (ShopOffer offer, _, Definition? stockVariable) = stock[number - 1];
+        var selected = stock[number - 1];
+        StealResolved(shop, session, selected.Offer, selected.StockVariable, selected.DynamicRow, member, dice, facts);
+    }
+
+    internal void StealOffer(string offerHandle, int member, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (Opened.Open is not Definition shop)
+        {
+            facts.Add(new RefusedFact("there is no shop open."));
+            return;
+        }
+
+        ShopSession session = EnsureSession(shop, dice, facts);
+        List<(ShopOffer Offer, int AuthoredIndex, Definition? StockVariable, ShopStockRow? DynamicRow)> stock = StockEntries(shop);
+        int idx = stock.FindIndex(entry => string.Equals(entry.Offer.OfferKey, offerHandle, StringComparison.Ordinal));
+        if (idx < 0)
+        {
+            facts.Add(new RefusedFact($"'{offerHandle}' is not stock offered by this shop."));
+            return;
+        }
+
+        var selected = stock[idx];
+        StealResolved(shop, session, selected.Offer, selected.StockVariable, selected.DynamicRow, member, dice, facts);
+    }
+
+    private void StealResolved(
+        Definition shop,
+        ShopSession session,
+        ShopOffer offer,
+        Definition? stockVariable,
+        ShopStockRow? dynamicRow,
+        int member,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        if (member < 1 || member > State.Party.Count)
+        {
+            facts.Add(new RefusedFact($"choose a party member from 1 to {State.Party.Count}: steal <n> [member]."));
+            return;
+        }
+
+        Character actor = State.Party[member - 1];
+        bool hasAuthoredTheft = shop.Json.TryGetProperty("theft", out JsonElement theft);
+
+        decimal baseUnitPrice = checked(ItemCost(offer.Item) * offer.Count);
+        bool txHooked = TryAskTransactionHook(
+            shop, session, "pilfer", actor, "member",
+            offer.Item, "", offer.OfferKey ?? "", 1, offer.Count,
+            baseUnitPrice, offer.Price, offer.Price,
+            offer.Currency, offer.Remaining, "", dice, facts,
+            out ShopTransactionDecision? txDecision, out bool txAborted);
+        if (txAborted)
+        {
+            return;
+        }
+
+        if (txHooked && txDecision is not null)
+        {
+            if (txDecision.Handled)
+            {
+                if (!string.IsNullOrWhiteSpace(txDecision.Message))
+                {
+                    facts.Add(new TextFact(txDecision.Message!));
+                }
+
+                if (txDecision.CloseShop)
+                {
+                    Opened.Open = null;
+                    ClearSession();
+                }
+                else if (Opened.Open is not null)
+                {
+                    facts.Add(Snapshot()!);
+                }
+
+                return;
+            }
+
+            if (txDecision.Allow == false)
+            {
+                facts.Add(new RefusedFact(string.IsNullOrWhiteSpace(txDecision.Reason) ? $"{actor.Name} cannot attempt to steal from this shop." : txDecision.Reason!));
+                if (txDecision.CloseShop)
+                {
+                    Opened.Open = null;
+                    ClearSession();
+                }
+
+                return;
+            }
+        }
+
+        if (!hasAuthoredTheft && txDecision?.Succeeded is null)
+        {
+            facts.Add(new RefusedFact("this shop cannot be stolen from."));
+            return;
+        }
+
         if (offer.Remaining is 0)
         {
             facts.Add(new RefusedFact($"{offer.Item.Name} is out of stock."));
             return;
         }
 
-        if (!runner.Equipment.HasRoom())
+        Character? recipient = ResolveRecipient(txDecision?.Recipient, actor, individualPayer: true);
+        if (!runner.Packs.HasRoomFor(State, offer.Item, recipient))
         {
             facts.Add(new RefusedFact($"there is no room for {offer.Item.Name}: {runner.Equipment.RoomGuidance()}"));
             return;
         }
 
-        Character actor = State.Party[member - 1];
-        if (theft.TryGetProperty("when", out _))
+        if (hasAuthoredTheft && theft.TryGetProperty("when", out _))
         {
             Evaluator guardEval = new(Rules, dice);
             Scope guardScope = runner.Operations.Scope(actor.ToCreature());
@@ -667,34 +1217,43 @@ public sealed class Shop(CampaignRunner runner)
         }
 
         CampaignContext context = new(runner, dice, facts);
-        bool claimed = Rules.Domains.TryAsk(
-            RustyTales.Sdk.RpgHooks.ShopTheft,
-            context,
-            new RustyTales.Sdk.ShopTheftQuery(shop.QualifiedId, actor.Name, offer.Item.QualifiedId, offer.Price),
-            out RustyTales.Sdk.ShopTheftAnswer? hookAnswer);
-
         bool succeeded;
         int before = dice.Rolls.Count;
-        if (claimed)
+        if (txDecision?.Succeeded is bool txDecided)
         {
-            if (hookAnswer?.Succeeded is not bool decided)
-            {
-                // An accepted two-phase shop.theft hook failed (ScriptFailedFact already emitted);
-                // abort without falling back to the shop's declared theft.check on a mutated dice stream.
-                return;
-            }
-
-            succeeded = decided;
-        }
-        else if (Rules.References.TryGetValue((shop, "$.theft.check"), out Definition? check))
-        {
-            Evaluator evaluator = new(Rules, dice);
-            CheckResult result = CampaignRunner.Located(shop, "$.theft.check", () => evaluator.Check(check, actor.ToCreature(), null));
-            succeeded = result.Success;
+            succeeded = txDecided;
+            before = dice.Rolls.Count;
         }
         else
         {
-            succeeded = false;
+            bool claimed = Rules.Domains.TryAsk(
+                RustyTales.Sdk.RpgHooks.ShopTheft,
+                context,
+                new RustyTales.Sdk.ShopTheftQuery(shop.QualifiedId, actor.Name, offer.Item.QualifiedId, offer.Price),
+                out RustyTales.Sdk.ShopTheftAnswer? hookAnswer);
+
+            before = dice.Rolls.Count;
+            if (claimed)
+            {
+                if (hookAnswer?.Succeeded is not bool decided)
+                {
+                    // An accepted two-phase shop.theft hook failed (ScriptFailedFact already emitted);
+                    // abort without falling back to the shop's declared theft.check on a mutated dice stream.
+                    return;
+                }
+
+                succeeded = decided;
+            }
+            else if (hasAuthoredTheft && Rules.References.TryGetValue((shop, "$.theft.check"), out Definition? check))
+            {
+                Evaluator evaluator = new(Rules, dice);
+                CheckResult result = CampaignRunner.Located(shop, "$.theft.check", () => evaluator.Check(check, actor.ToCreature(), null));
+                succeeded = result.Success;
+            }
+            else
+            {
+                succeeded = false;
+            }
         }
 
         if (succeeded)
@@ -702,40 +1261,63 @@ public sealed class Shop(CampaignRunner runner)
             string? shopOwner = shop.Json.TryGetProperty("owner", out JsonElement ownerEl) && ownerEl.ValueKind == JsonValueKind.String
                 ? ownerEl.GetString()
                 : null;
-            ItemCopy stolen = string.IsNullOrWhiteSpace(shopOwner)
-                ? ItemCopy.Default(offer.Item)
-                : ItemCopy.Default(offer.Item).WithOwner(shopOwner);
-            runner.Packs.Stow(State, stolen);
-            if (stockVariable is Definition variable && offer.Remaining is decimal remaining)
+            ItemCopy stolen = dynamicRow is not null
+                ? dynamicRow.BuildCopy(shopOwner)
+                : (string.IsNullOrWhiteSpace(shopOwner)
+                    ? ItemCopy.Default(offer.Item)
+                    : ItemCopy.Default(offer.Item).WithOwner(shopOwner));
+            runner.Packs.Stow(State, stolen, recipient);
+            if (dynamicRow is not null && dynamicRow.Remaining is decimal dynRem)
+            {
+                dynamicRow.Remaining = Math.Max(0m, dynRem - 1m);
+            }
+            else if (stockVariable is Definition variable && offer.Remaining is decimal remaining)
             {
                 DecrementStock(variable, remaining);
             }
 
-            facts.Add(new ShopTheftFact(true, actor.Name, offer.Item, $"{actor.Name} steals {offer.Item.Name} without being noticed.")
+            string summary = !string.IsNullOrWhiteSpace(txDecision?.Message)
+                ? txDecision!.Message!
+                : $"{actor.Name} steals {offer.DisplayName ?? offer.Item.Name} without being noticed.";
+            facts.Add(new ShopTheftFact(true, actor.Name, offer.Item, summary)
             {
                 Rolls = dice.Rolls.Skip(before).ToList(),
             });
             context.Raise(
                 RustyTales.Sdk.RpgHooks.ShopTheftResolved,
                 new RustyTales.Sdk.ShopTheftResolvedRaised(shop.QualifiedId, actor.Name, offer.Item.QualifiedId, offer.Price, true));
-            facts.Add(Snapshot()!);
+            if (txDecision?.CloseShop == true)
+            {
+                Opened.Open = null;
+                ClearSession();
+            }
+            else if (Opened.Open is not null)
+            {
+                facts.Add(Snapshot()!);
+            }
+
             return;
         }
 
-        facts.Add(new ShopTheftFact(false, actor.Name, offer.Item, $"{actor.Name} is caught trying to steal {offer.Item.Name}!")
+        string caughtSummary = !string.IsNullOrWhiteSpace(txDecision?.Message)
+            ? txDecision!.Message!
+            : $"{actor.Name} is caught trying to steal {offer.DisplayName ?? offer.Item.Name}!";
+        facts.Add(new ShopTheftFact(false, actor.Name, offer.Item, caughtSummary)
         {
             Rolls = dice.Rolls.Skip(before).ToList(),
         });
         context.Raise(
             RustyTales.Sdk.RpgHooks.ShopTheftResolved,
             new RustyTales.Sdk.ShopTheftResolvedRaised(shop.QualifiedId, actor.Name, offer.Item.QualifiedId, offer.Price, false));
-        bool closeOnCaught = !theft.TryGetProperty("close_on_caught", out JsonElement closeEl) || closeEl.GetBoolean();
+        bool closeOnCaught = txDecision?.CloseShop == true
+            || (hasAuthoredTheft && (!theft.TryGetProperty("close_on_caught", out JsonElement closeEl) || closeEl.GetBoolean()));
         if (closeOnCaught)
         {
             Opened.Open = null;
+            ClearSession();
         }
 
-        if (Rules.References.TryGetValue((shop, "$.theft.on_caught"), out Definition? caughtEvent))
+        if (hasAuthoredTheft && Rules.References.TryGetValue((shop, "$.theft.on_caught"), out Definition? caughtEvent))
         {
             runner.Chain.Run(caughtEvent, dice, facts);
         }
@@ -781,7 +1363,7 @@ public sealed class Shop(CampaignRunner runner)
         return false;
     }
 
-    private string? SellRefusal(ShopOffer offer, Held held, Definition? buyingCurrency, Definition? balance, decimal? maximum)
+    private string? SellRefusal(ShopOffer offer, Held held, Definition? buyingCurrency, Definition? balance, decimal? maximum, decimal? sessionCash = null)
     {
         if (held.IsEquipped && held.Copy.Cursed)
         {
@@ -791,6 +1373,11 @@ public sealed class Shop(CampaignRunner runner)
         if (ItemCost(held.Item) <= 0)
         {
             return $"{held.Copy.DisplayName} cannot be sold.";
+        }
+
+        if (sessionCash is decimal sCash && sCash < offer.Price)
+        {
+            return $"this shop has {CampaignRunner.Fact(sCash)} {offer.Currency.Name.ToLowerInvariant()} left; it cannot buy {offer.Item.Name} for {CampaignRunner.Fact(offer.Price)}.";
         }
 
         if (buyingCurrency is null)
@@ -808,7 +1395,7 @@ public sealed class Shop(CampaignRunner runner)
             return $"this shop buys items costing at most {CampaignRunner.Fact(maxValue)} {buyingCurrency.Name.ToLowerInvariant()}; {offer.Item.Name} costs {CampaignRunner.Fact(ItemCost(offer.Item))}.";
         }
 
-        if (balance is Definition merchantBalance)
+        if (sessionCash is null && balance is Definition merchantBalance)
         {
             decimal cash = BuyingCash(merchantBalance);
             if (cash < offer.Price)
@@ -888,6 +1475,7 @@ public sealed class Shop(CampaignRunner runner)
         }
 
         Opened.Open = null;
+        ClearSession();
         facts.Add(new TextFact("The party leaves the shop."));
         if (runner.Chain.Next(shop, "$.next") is Definition next)
         {

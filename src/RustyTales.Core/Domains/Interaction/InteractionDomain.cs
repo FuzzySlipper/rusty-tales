@@ -393,12 +393,40 @@ public sealed class InteractionDomain : ITalesDomain
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string payload)
         {
             payload = string.Join(" ", words);
+            if (context.State.Find(ShopDomain.Section)?.Open is not null)
+            {
+                if (words.Count == 2 && int.TryParse(words[1], out _))
+                {
+                    return true;
+                }
+
+                if (words.Count == 3
+                    && int.TryParse(words[1], out _)
+                    && CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, words[2], out _))
+                {
+                    return true;
+                }
+
+                return false;
+            }
+
             return words.Count >= 3;
         }
 
         public override void Run(DomainContext context, string payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
+            if (context.State.Find(ShopDomain.Section)?.Open is not null)
+            {
+                string[] parts = CampaignRunner.SplitWords(payload);
+                int itemNum = int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture);
+                int member = parts.Length >= 3 && CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, parts[2], out int resolved)
+                    ? resolved
+                    : 0;
+                campaign.Runner.Shop.GiveToMerchant(itemNum, member, context.Dice, campaign.FactSink);
+                return;
+            }
+
             if (campaign.Campaign.PendingAsk is not null)
             {
                 campaign.Campaign.PendingAsk = null;

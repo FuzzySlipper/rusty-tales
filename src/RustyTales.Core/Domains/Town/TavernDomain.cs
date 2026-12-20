@@ -224,35 +224,63 @@ public sealed class TavernDomain : ITalesDomain
         }
     }
 
-    private sealed class PoolCommand : Command<int?>
+    private sealed class PoolCommand : Command<(int? Member, string? Currency, bool ShopMode)>
     {
         public override string Verb => "pool";
 
-        public override IReadOnlyList<string> Syntax => ["pool", "pool <member>"];
+        public override IReadOnlyList<string> Syntax => ["pool", "pool <member>", "pool <currency> <member>"];
 
-        public override string Description => "Gathers the party's coin onto the first member, or the one named, at an open tavern.";
+        public override string Description => "Gathers the party's coin onto the first member, or the one named, at an open tavern or shop.";
 
-        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out int? payload)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int? Member, string? Currency, bool ShopMode) payload)
         {
-            payload = null;
+            payload = default;
+            bool inShop = context.State.Find(ShopDomain.Section)?.Open is not null;
             if (words.Count == 1)
             {
+                payload = (null, null, inShop);
                 return true;
             }
 
-            if (words.Count == 2 && CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, words[1], out int recipient))
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (words.Count == 2)
             {
-                payload = recipient;
+                if (CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, words[1], out int recipient))
+                {
+                    payload = (recipient, null, inShop);
+                    return true;
+                }
+
+                if (inShop)
+                {
+                    payload = (1, words[1], true);
+                    return true;
+                }
+
+                return false;
+            }
+
+            if (inShop
+                && words.Count == 3
+                && CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, words[2], out int targetMember))
+            {
+                payload = (targetMember, words[1], true);
                 return true;
             }
 
             return false;
         }
 
-        public override void Run(DomainContext context, int? payload)
+        public override void Run(DomainContext context, (int? Member, string? Currency, bool ShopMode) payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
-            campaign.Runner.Tavern.TavernPool(payload, campaign.FactSink);
+            if (payload.ShopMode)
+            {
+                campaign.Runner.Shop.PoolGold(payload.Currency, payload.Member ?? 1, context.Dice, campaign.FactSink);
+                return;
+            }
+
+            campaign.Runner.Tavern.TavernPool(payload.Member, campaign.FactSink);
         }
     }
 

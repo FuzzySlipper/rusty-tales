@@ -255,7 +255,10 @@ public sealed record PackRules(
     public void Stow(CampaignState state, Definition item) => Stow(state, ItemCopy.Default(item));
 
     /// <summary>Stows one item copy with its per-copy state intact, honoring 2D item size footprints.</summary>
-    public void Stow(CampaignState state, ItemCopy copy)
+    public void Stow(CampaignState state, ItemCopy copy) => Stow(state, copy, recipient: null);
+
+    /// <summary>Stows one item copy, preferring <paramref name="recipient"/>'s pack when per-member packs are enabled.</summary>
+    public void Stow(CampaignState state, ItemCopy copy, Character? recipient)
     {
         (int w, int h) = ItemSize(copy.Item);
         if (Shared || state.Party.Count == 0)
@@ -264,8 +267,34 @@ public sealed record PackRules(
             return;
         }
 
+        if (recipient is not null && state.Party.Contains(recipient))
+        {
+            if (recipient.Pack.FindFreeRect(w, h, Columns, Spaces) >= 0)
+            {
+                recipient.Pack.AddRect(copy, Columns, Spaces);
+                return;
+            }
+        }
+
         Character carrier = state.Party.FirstOrDefault(member => member.Pack.FindFreeRect(w, h, Columns, Spaces) >= 0) ?? state.Party[0];
         carrier.Pack.AddRect(copy, Columns, Spaces);
+    }
+
+    /// <summary>Whether the shared pack or <paramref name="recipient"/> (or any party member when null) has space for <paramref name="item"/>.</summary>
+    public bool HasRoomFor(CampaignState state, Definition item, Character? recipient = null)
+    {
+        (int w, int h) = ItemSize(item);
+        if (Shared || state.Party.Count == 0)
+        {
+            return state.Inventory.FindFreeRect(w, h, Columns, Spaces) >= 0;
+        }
+
+        if (recipient is not null && state.Party.Contains(recipient))
+        {
+            return recipient.Pack.FindFreeRect(w, h, Columns, Spaces) >= 0;
+        }
+
+        return state.Party.Any(member => member.Pack.FindFreeRect(w, h, Columns, Spaces) >= 0);
     }
 
     /// <summary>

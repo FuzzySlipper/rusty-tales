@@ -357,7 +357,7 @@ interface ShopOffersInfo {
 interface ShopStockOfferInfo {
     /** 1-based display number in the current shop listing. */
     readonly number: number;
-    /** Opaque offer handle passed to op({ op: "buy_offer", offer }) so the selected authored offer stays fixed across multi-copy purchases. */
+    /** Opaque offer handle passed to op({ op: "buy_offer", offer }) so the selected offer stays fixed across multi-copy purchases. */
     readonly offer: string;
     /** Qualified ID of the offered item definition. */
     readonly item: string;
@@ -369,6 +369,16 @@ interface ShopStockOfferInfo {
     readonly currency: string;
     /** Remaining stock count, or null when unlimited. */
     readonly remaining: number | null;
+    /** Stack/bundle count stamped onto each purchased copy (>= 1). */
+    readonly count: number;
+    /** Whether the offered copy is identified. */
+    readonly identified: boolean;
+    /** Whether the offered copy is cursed. */
+    readonly cursed: boolean;
+    /** Explicit charges on the offered copy, or null. */
+    readonly charges: number | null;
+    /** Optional per-copy item_state entries stamped onto purchased copies. */
+    readonly state: Readonly<Record<string, number | boolean | string>>;
 }
 
 /** One carried item copy priced by the open shop, with its opaque EntityPlace handle, display location, and full per-copy item_state. */
@@ -405,10 +415,40 @@ interface ShopCarriedOfferInfo {
     readonly cursed: boolean;
     /** Remaining charges when identified and charged, or null. */
     readonly charges: number | null;
+    /** Stack/bundle count carried on this copy (>= 1). */
+    readonly count: number;
     /** Tags declared on the item. */
     readonly tags: readonly (string)[];
     /** Full per-copy item_state map carried by this copy. */
     readonly state: Readonly<Record<string, number | boolean | string>>;
+}
+
+/** Transient per-interaction merchant state for the currently open shop (cleared when the shop closes; never persisted to NPC records). */
+interface ShopSessionInfo {
+    /** Qualified ID of the open shop event. */
+    readonly shop: string;
+    /** Transient greeting override, or null. */
+    readonly greeting: string | null;
+    /** Transient merchant cash override, or null. */
+    readonly cash: number | null;
+    /** Transient buy markup override, or null. */
+    readonly markup: number | null;
+    /** Transient sell fraction override, or null. */
+    readonly sell_rate: number | null;
+    /** True when this interaction's stock list was populated dynamically by shop.stock or set_shop_session. */
+    readonly dynamic_stock: boolean;
+    /** Active speaker ID, or "". */
+    readonly speaker_id: string;
+    /** Active speaker name, or "". */
+    readonly speaker_name: string;
+    /** Active speaker faction, or "". */
+    readonly speaker_faction: string;
+    /** Active roaming party ID, or "". */
+    readonly roaming_party_id: string;
+    /** Active speaker's dialogue attitude. */
+    readonly attitude: number;
+    /** Transient per-interaction scalar data map. */
+    readonly data: Readonly<Record<string, number | boolean | string>>;
 }
 
 /** One named per-character resource pool (current and maximum, e.g. a magic realm point pool). */
@@ -563,6 +603,14 @@ interface PartyMember {
     readonly id: string;
     /** The member's name. */
     readonly name: string;
+    /** Qualified ID of the member's primary class, or null for classless characters. */
+    readonly class_id: string | null;
+    /** Qualified ID of the member's race, or null for raceless characters. */
+    readonly race_id: string | null;
+    /** Total character level. */
+    readonly level: number;
+    /** Per-member currency balances keyed by currency ID. */
+    readonly balances: Readonly<Record<string, number | boolean | string>>;
     /** True while the member is standing (not defeated/down). */
     readonly alive: boolean;
     /** True when the member is defeated/down. */
@@ -1025,6 +1073,10 @@ interface Hooks {
     "shop.theft": (query: { readonly shop: Ids["event"]; readonly member: string; readonly item: Ids["item"]; readonly cost: number; }, state: State) => boolean | null | undefined;
     /** Asked when computing a shop's buy or sell price for an item (read-only). Return a nonnegative multiplier (for example 0.85 for a 15% buy discount or 1.2 for a 20% sell bonus), or null/undefined to leave the base price unchanged. A query: the handler may only read. */
     "shop.price_multiplier": (query: { readonly shop: Ids["event"]; readonly action: string; readonly item: Ids["item"]; readonly base_price: number; readonly currency: Ids["currency"]; }, state: State) => number | null | undefined;
+    /** Asked when a shop opens (or refreshes via set_shop_session). Return a JSON array of stock rows ([{ item, count?, remaining?, price?, currency?, charges?, identified?, cursed?, owner?, display_name?, state?, offer? }]) or a JSON object ({ stock?, cash?, markup?, sell_rate?, greeting?, data? }) to populate the transient per-interaction shop session, or null/undefined to use the shop's authored items list. */
+    "shop.stock": (query: { readonly shop: Ids["event"]; readonly speaker_id: string; readonly speaker_name: string; readonly speaker_faction: string; readonly roaming_party_id: string; readonly attitude: number; readonly area: Ids["area"]; readonly x: number; readonly y: number; readonly elapsed_days: number; readonly hour: number; readonly is_daylight: boolean; readonly year: number; readonly month: number; readonly day: number; readonly party_count: number; readonly party_ids: readonly (string)[]; readonly party_names: readonly (string)[]; readonly session_json: string; }, state: State) => string | null | undefined;
+    /** Asked around open-shop transactions (buy, sell, give, pool, negotiate, pilfer, or custom shop_service actions). Return a JSON object ({ handled?, allow?, reason?, payer?, recipient?, unit_price?, total_price?, currency?, merchant_cash?, markup?, sell_rate?, greeting?, data?, succeeded?, close_shop?, message? }) to customize payer/recipient, pricing, eligibility, transient merchant state, or full custom settlement, or null/undefined for default settlement. */
+    "shop.transaction": (query: { readonly shop: Ids["event"]; readonly action: string; readonly member: number; readonly member_id: string; readonly member_name: string; readonly payer: string; readonly item: string; readonly place: string; readonly offer: string; readonly quantity: number; readonly item_count: number; readonly base_price: number; readonly unit_price: number; readonly total_price: number; readonly currency: string; readonly remaining: number; readonly speaker_id: string; readonly speaker_faction: string; readonly roaming_party_id: string; readonly attitude: number; readonly merchant_cash: number; readonly markup: number; readonly sell_rate: number; readonly target: string; readonly session_json: string; }, state: State) => string | null | undefined;
     /** Asked when currency is awarded from treasure, loot tables, corpses, pickups, or tactical spoils (read-only). Return a nonnegative multiplier (for example 1.2 for a +20% banker bonus), or null/undefined to leave the amount unchanged. A query: the handler may only read. */
     "loot.currency_multiplier": (query: { readonly source: string; readonly currency: Ids["currency"]; readonly amount: number; }, state: State) => number | null | undefined;
     /** Asked before experience is split and awarded to the party (read-only). Return a nonnegative multiplier (for example 1.15 for a +15% instructor bonus), or null/undefined to leave the XP award unchanged. A query: the handler may only read. */
@@ -1271,7 +1323,7 @@ type InlineEvent = { kind: "text"; text: string; next?: Ids["event"]; picture?: 
     | { kind: "travel"; area: Ids["area"]; entry: string; days?: string; currency?: string; cost?: string; text?: string; insufficient_event?: Ids["event"]; next?: Ids["event"]; }
     | { kind: "transport"; transport?: never; text?: string; next?: Ids["event"]; };
 
-/** Registered deterministic command verbs callable via op({ op: "command", line }): act, act_slot, add, answer, around, ask, automap, back, behaviors, board, bodies, buy, bye, camera, cancel, cast, change_class, choose, click, contents, craft, deposit, deposit-coin, disarm, discard, dismount, divvy, dodge, door, drop, east, end-move, equip, examine, eye, fly, focus, force, formation, former, forward, get, give, goto, grab, hotbar, identify, improve, inspect, interact, interrupt, jump, lead, leap, left, level, light, look, loot, map, members, memorise, merge, milestone, mix, move, movement, north, open, pacing, pass, pick, pickup, pitch, place, pool, pose, press, promote, pull, quickspell, read, ready, recharge, recipes, reclass, recover, release, remove, reorder, repair, right, search, sell, serve, sight, skill, skills, south, spells, split, squad, steal, step, stow, strafe, swap, switch, take, talk, targets, teach, tell, throw, topics, train, turn, ui-drop, uncurse, unequip, unpack, use, verbose, verbs, view, wait-turn, west, withdraw, withdraw-coin. */
+/** Registered deterministic command verbs callable via op({ op: "command", line }): act, act_slot, add, answer, around, ask, automap, back, behaviors, board, bodies, buy, bye, camera, cancel, cast, change_class, choose, click, contents, craft, deposit, deposit-coin, disarm, discard, dismount, divvy, dodge, door, drop, east, end-move, equip, examine, eye, fly, focus, force, formation, former, forward, get, give, goto, grab, hotbar, identify, improve, inspect, interact, interrupt, jump, lead, leap, left, level, light, look, loot, map, members, memorise, merge, milestone, mix, move, movement, negotiate, north, open, pacing, pass, pick, pickup, pilfer, pitch, place, pool, pose, press, promote, pull, quickspell, read, ready, recharge, recipes, reclass, recover, release, remove, reorder, repair, right, search, sell, serve, sight, skill, skills, south, spells, split, squad, steal, step, stow, strafe, swap, switch, take, talk, targets, teach, tell, throw, topics, train, turn, ui-drop, uncurse, unequip, unpack, use, verbose, verbs, view, wait-turn, west, withdraw, withdraw-coin. */
 /** The operations a script asks for with op({ op: name, ... }); they apply after the handler returns. */
 type Operation = { op: "set_modifier"; source: string; scope: "stat" | "check" | "price" | "xp" | "loot"; target?: string; member?: string; on?: string; mode?: "multiply" | "add"; value: number; }
     | { op: "clear_modifier"; source: string; scope?: "stat" | "check" | "price" | "xp" | "loot"; }
@@ -1289,8 +1341,10 @@ type Operation = { op: "set_modifier"; source: string; scope: "stat" | "check" |
     | { op: "deliver_stimulus"; stimulus: Ids["stimulus"]; amount: number; target: string; }
     | { op: "apply_systemic_condition"; condition: Ids["condition"]; target: string; duration_ms?: number; }
     | { op: "remove_systemic_condition"; condition: Ids["condition"]; target: string; }
-    | { op: "buy_offer"; offer: string; quantity?: number; }
-    | { op: "sell_item"; place: string; }
+    | { op: "buy_offer"; offer: string; quantity?: number; member?: string; payer?: string; recipient?: string; }
+    | { op: "sell_item"; place: string; member?: string; payer?: string; }
+    | { op: "set_shop_session"; cash?: number | null; markup?: number | null; sell_rate?: number | null; greeting?: string | null; data?: Readonly<Record<string, unknown>>; stock?: Array<Readonly<Record<string, unknown>>> | null; refresh_stock?: boolean; }
+    | { op: "shop_service"; action: string; member?: string; offer?: string; place?: string; quantity?: number; target?: string; }
     | { op: "raise_skill"; member: number; skill: string; ranks?: number; }
     | { op: "teach_skill"; member: number; skill: string; tier: number | boolean | string; }
     | { op: "promote_class"; member: number; to: string; }
@@ -1379,7 +1433,7 @@ type RoamingPartiesSlice = { id: string; name: string; area: string; x: number; 
 type BoardSlice = { area: string; width: number; height: number; turns: number; steps: number; party: { x: number; y: number; facing: string }; objects: Array<{ id: string; kind: string; name: string; x: number; y: number; width: number; height: number; blocking: boolean; movable: boolean; dynamic: boolean; attached: boolean; dx: number | null; dy: number | null; sprite: string | null; tags: string[]; state: Record<string, string> }>; attached: Array<{ id: string; kind: string; name: string; x: number; y: number; width: number; height: number; blocking: boolean; movable: boolean; dynamic: boolean; attached: boolean; dx: number | null; dy: number | null; sprite: string | null; tags: string[]; state: Record<string, string> }>; groups: Array<{ key: string; count: number; ids: string[]; cells: Array<[number, number]>; tags: string[] }>; actors: Array<{ id: string; name: string; x: number; y: number; state: string; movement: string; sprite: string; acts_every_turns: number; turns_until_act: number; passable: boolean; tags: string[] }> };
 type SystemicSlice = { area: string; tiles: Array<{ x: number; y: number; conditions: Array<{ id: string; slot: string | null; values: Record<string, number> }> }>; objects: Array<{ id: string; x: number; y: number; lit: boolean | null; transformed_to: string | null; conditions: Array<{ id: string; slot: string | null; values: Record<string, number> }> }>; party: Array<{ member: number; name: string; conditions: Array<{ id: string; slot: string | null; values: Record<string, number> }> }> };
 type DialogueSlice = { speaker_id: string | null; speaker_name: string | null; faction: string | null; roaming_party_id: string | null; attitude: number; known_topics: string[]; asked_topics: string[]; speakers: Record<string, { attitude: number; meetings: number; last_area: string | null; last_step: number; asked_topics: string[]; once_topics: string[] }> };
-type ShopSlice = { readonly text: string; readonly balances: Readonly<Record<string, number>>; readonly stock: readonly ({ readonly number: number; readonly id: string; readonly name: string; readonly price: number; readonly currency: string; readonly holder: string | null; readonly remaining: number | null; readonly sellable: boolean; readonly refusalReason: string | null; readonly identified: boolean; readonly cursed: boolean; readonly charges: number | null; readonly offer: string | null; readonly place: string | null; readonly cell: number | null; readonly slot: string | null; readonly slot_position: number | null; readonly owner: string | null; readonly state: Readonly<Record<string, string | number | boolean>> | null; })[]; readonly carried: readonly ({ readonly number: number; readonly id: string; readonly name: string; readonly price: number; readonly currency: string; readonly holder: string | null; readonly remaining: number | null; readonly sellable: boolean; readonly refusalReason: string | null; readonly identified: boolean; readonly cursed: boolean; readonly charges: number | null; readonly offer: string | null; readonly place: string | null; readonly cell: number | null; readonly slot: string | null; readonly slot_position: number | null; readonly owner: string | null; readonly state: Readonly<Record<string, string | number | boolean>> | null; })[]; readonly buyingCurrency: string | null; readonly buyingMaxValue: number | null; readonly canIdentify: boolean; readonly canUncurse: boolean; readonly canRepair: boolean; readonly canSteal: boolean; } | null;
+type ShopSlice = { readonly text: string; readonly balances: Readonly<Record<string, number>>; readonly stock: readonly ({ readonly number: number; readonly id: string; readonly name: string; readonly price: number; readonly currency: string; readonly holder: string | null; readonly remaining: number | null; readonly sellable: boolean; readonly refusalReason: string | null; readonly identified: boolean; readonly cursed: boolean; readonly charges: number | null; readonly count: number; readonly offer: string | null; readonly place: string | null; readonly cell: number | null; readonly slot: string | null; readonly slot_position: number | null; readonly owner: string | null; readonly state: Readonly<Record<string, string | number | boolean>> | null; })[]; readonly carried: readonly ({ readonly number: number; readonly id: string; readonly name: string; readonly price: number; readonly currency: string; readonly holder: string | null; readonly remaining: number | null; readonly sellable: boolean; readonly refusalReason: string | null; readonly identified: boolean; readonly cursed: boolean; readonly charges: number | null; readonly count: number; readonly offer: string | null; readonly place: string | null; readonly cell: number | null; readonly slot: string | null; readonly slot_position: number | null; readonly owner: string | null; readonly state: Readonly<Record<string, string | number | boolean>> | null; })[]; readonly buyingCurrency: string | null; readonly buyingMaxValue: number | null; readonly merchantCash: number | null; readonly markup: number | null; readonly sellRate: number | null; readonly canIdentify: boolean; readonly canUncurse: boolean; readonly canRepair: boolean; readonly canSteal: boolean; } | null;
 type TempleSlice = { readonly text: string; readonly services: readonly ({ readonly number: number; readonly label: string; readonly currency: string; readonly prices: readonly number[]; })[]; } | null;
 type TrainingSlice = string | null;
 type ReclassClassesSlice = readonly ({ readonly id: string; readonly name: string; })[] | null;
@@ -1425,7 +1479,7 @@ interface ViewSlices {
     "balances": BalancesSlice;
 }
 
-type NullPassingHook = "roaming.turn" | "systemic.transmit" | "rest.tick" | "ui.drop" | "party.defeat" | "shop.theft" | "shop.price_multiplier" | "loot.currency_multiplier" | "progression.xp_multiplier" | "progression.xp_distribute" | "advancement.class_change_check" | "wandering.select_encounter" | "area.object_verb" | "spell.field_cast" | "spell.cast_context" | "spell.combat_cast" | "board.cell_clicked" | "item.use" | "item.identify" | "item.recharge" | "combat.schedule" | "combat.legal_actions" | "combat.order";
+type NullPassingHook = "roaming.turn" | "systemic.transmit" | "rest.tick" | "ui.drop" | "party.defeat" | "shop.theft" | "shop.price_multiplier" | "shop.stock" | "shop.transaction" | "loot.currency_multiplier" | "progression.xp_multiplier" | "progression.xp_distribute" | "advancement.class_change_check" | "wandering.select_encounter" | "area.object_verb" | "spell.field_cast" | "spell.cast_context" | "spell.combat_cast" | "board.cell_clicked" | "item.use" | "item.identify" | "item.recharge" | "combat.schedule" | "combat.legal_actions" | "combat.order";
 type FalsePassingHook = "roaming.turn" | "area.object_verb" | "spell.field_cast" | "spell.cast_context" | "spell.combat_cast" | "board.cell_clicked" | "item.use" | "item.identify" | "item.recharge" | "combat.order";
 type HookQueryOf<F> = F extends (query: infer Q, state: State) => any ? Q : never;
 type HookAnswerOf<K extends keyof Hooks> = Hooks[K] extends (query: any, state: State) => infer R ? (K extends FalsePassingHook ? true : K extends NullPassingHook ? (R extends null | undefined ? never : R) : (R extends undefined ? never : R)) : never;
@@ -1433,7 +1487,7 @@ type HookAnswerOf<K extends keyof Hooks> = Hooks[K] extends (query: any, state: 
 declare function hook<K extends keyof Hooks>(name: K, handler: Hooks[K]): void;
 declare function hook<K extends keyof Hooks>(name: K, handler: { readonly when: (query: HookQueryOf<Hooks[K]>, state: State) => boolean; readonly run: (query: HookQueryOf<Hooks[K]>, state: State) => HookAnswerOf<K> }): void;
 /** Built-in domain command verbs that allow two-phase script extensions and module-added command forms (ordinary gameplay commands are extensible by default; protected modal/meta commands opt out). */
-type ExtensibleCommandVerb = "act" | "act_slot" | "add" | "around" | "ask" | "automap" | "back" | "behaviors" | "board" | "bodies" | "buy" | "bye" | "camera" | "cast" | "change_class" | "click" | "contents" | "craft" | "deposit" | "deposit-coin" | "disarm" | "discard" | "dismount" | "divvy" | "dodge" | "door" | "drop" | "east" | "end-move" | "equip" | "examine" | "eye" | "fly" | "focus" | "force" | "formation" | "former" | "forward" | "get" | "give" | "goto" | "grab" | "hotbar" | "identify" | "improve" | "inspect" | "interact" | "interrupt" | "jump" | "lead" | "leap" | "left" | "level" | "light" | "look" | "loot" | "map" | "members" | "memorise" | "merge" | "milestone" | "mix" | "move" | "movement" | "north" | "open" | "pacing" | "pass" | "pick" | "pickup" | "pitch" | "place" | "pool" | "pose" | "press" | "promote" | "pull" | "quickspell" | "read" | "ready" | "recharge" | "recipes" | "reclass" | "recover" | "release" | "remove" | "reorder" | "repair" | "right" | "search" | "sell" | "serve" | "sight" | "skill" | "skills" | "south" | "spells" | "split" | "squad" | "steal" | "step" | "stow" | "strafe" | "swap" | "switch" | "take" | "talk" | "targets" | "teach" | "tell" | "throw" | "topics" | "train" | "turn" | "uncurse" | "unequip" | "unpack" | "use" | "verbs" | "view" | "wait-turn" | "west" | "withdraw" | "withdraw-coin";
+type ExtensibleCommandVerb = "act" | "act_slot" | "add" | "around" | "ask" | "automap" | "back" | "behaviors" | "board" | "bodies" | "buy" | "bye" | "camera" | "cast" | "change_class" | "click" | "contents" | "craft" | "deposit" | "deposit-coin" | "disarm" | "discard" | "dismount" | "divvy" | "dodge" | "door" | "drop" | "east" | "end-move" | "equip" | "examine" | "eye" | "fly" | "focus" | "force" | "formation" | "former" | "forward" | "get" | "give" | "goto" | "grab" | "hotbar" | "identify" | "improve" | "inspect" | "interact" | "interrupt" | "jump" | "lead" | "leap" | "left" | "level" | "light" | "look" | "loot" | "map" | "members" | "memorise" | "merge" | "milestone" | "mix" | "move" | "movement" | "negotiate" | "north" | "open" | "pacing" | "pass" | "pick" | "pickup" | "pilfer" | "pitch" | "place" | "pool" | "pose" | "press" | "promote" | "pull" | "quickspell" | "read" | "ready" | "recharge" | "recipes" | "reclass" | "recover" | "release" | "remove" | "reorder" | "repair" | "right" | "search" | "sell" | "serve" | "sight" | "skill" | "skills" | "south" | "spells" | "split" | "squad" | "steal" | "step" | "stow" | "strafe" | "swap" | "switch" | "take" | "talk" | "targets" | "teach" | "tell" | "throw" | "topics" | "train" | "turn" | "uncurse" | "unequip" | "unpack" | "use" | "verbs" | "view" | "wait-turn" | "west" | "withdraw" | "withdraw-coin";
 /** Domain IDs owning extensible built-in commands (pass as `owner` on extendCommand to scope shared verbs like "identify", "pass", or "act"). */
 type CommandOwner = "actors" | "automap" | "clock" | "continuous" | "crafting" | "equipment" | "events" | "features" | "grid" | "hotbar" | "interaction" | "party" | "place_mesh" | "shop" | "skills" | "spells" | "systemic" | "tactics" | "tavern" | "temple" | "training" | "travel_service" | "vault" | "world_camera" | "world_interaction";
 /** Map from each extensible built-in verb to its owning domain ID(s). Verbs with multiple owners require an explicit `owner` selector on extendCommand(). */
@@ -1502,12 +1556,14 @@ interface CommandOwnersByVerb {
     readonly "mix": "crafting";
     readonly "move": "continuous" | "equipment";
     readonly "movement": "continuous";
+    readonly "negotiate": "shop";
     readonly "north": "continuous" | "grid" | "tactics";
     readonly "open": "features" | "world_interaction";
     readonly "pacing": "tactics";
     readonly "pass": "clock" | "tactics";
     readonly "pick": "features" | "world_interaction";
     readonly "pickup": "features";
+    readonly "pilfer": "shop";
     readonly "pitch": "continuous";
     readonly "place": "place_mesh";
     readonly "pool": "tavern";
@@ -1563,7 +1619,7 @@ interface CommandOwnersByVerb {
     readonly "withdraw": "vault";
     readonly "withdraw-coin": "vault";
 }
-type SingleOwnerCommandVerb = "act_slot" | "add" | "ask" | "automap" | "behaviors" | "board" | "bodies" | "buy" | "bye" | "camera" | "change_class" | "click" | "contents" | "craft" | "deposit" | "deposit-coin" | "disarm" | "discard" | "dismount" | "divvy" | "dodge" | "door" | "drop" | "end-move" | "equip" | "examine" | "eye" | "fly" | "focus" | "force" | "formation" | "former" | "get" | "give" | "goto" | "grab" | "hotbar" | "improve" | "inspect" | "interact" | "interrupt" | "jump" | "lead" | "leap" | "level" | "light" | "loot" | "members" | "memorise" | "merge" | "milestone" | "mix" | "movement" | "pacing" | "pickup" | "pitch" | "place" | "pool" | "pose" | "press" | "promote" | "pull" | "quickspell" | "read" | "ready" | "recharge" | "recipes" | "reclass" | "recover" | "release" | "remove" | "reorder" | "repair" | "sell" | "serve" | "sight" | "skill" | "skills" | "spells" | "split" | "squad" | "steal" | "stow" | "strafe" | "swap" | "switch" | "take" | "teach" | "tell" | "throw" | "topics" | "train" | "uncurse" | "unequip" | "unpack" | "verbs" | "view" | "wait-turn" | "withdraw" | "withdraw-coin";
+type SingleOwnerCommandVerb = "act_slot" | "add" | "ask" | "automap" | "behaviors" | "board" | "bodies" | "buy" | "bye" | "camera" | "change_class" | "click" | "contents" | "craft" | "deposit" | "deposit-coin" | "disarm" | "discard" | "dismount" | "divvy" | "dodge" | "door" | "drop" | "end-move" | "equip" | "examine" | "eye" | "fly" | "focus" | "force" | "formation" | "former" | "get" | "give" | "goto" | "grab" | "hotbar" | "improve" | "inspect" | "interact" | "interrupt" | "jump" | "lead" | "leap" | "level" | "light" | "loot" | "members" | "memorise" | "merge" | "milestone" | "mix" | "movement" | "negotiate" | "pacing" | "pickup" | "pilfer" | "pitch" | "place" | "pool" | "pose" | "press" | "promote" | "pull" | "quickspell" | "read" | "ready" | "recharge" | "recipes" | "reclass" | "recover" | "release" | "remove" | "reorder" | "repair" | "sell" | "serve" | "sight" | "skill" | "skills" | "spells" | "split" | "squad" | "steal" | "stow" | "strafe" | "swap" | "switch" | "take" | "teach" | "tell" | "throw" | "topics" | "train" | "uncurse" | "unequip" | "unpack" | "verbs" | "view" | "wait-turn" | "withdraw" | "withdraw-coin";
 type MultiOwnerCommandVerb = "act" | "around" | "back" | "cast" | "east" | "forward" | "identify" | "left" | "look" | "map" | "move" | "north" | "open" | "pass" | "pick" | "right" | "search" | "south" | "step" | "talk" | "targets" | "turn" | "use" | "west";
 /** Active CommandGate IDs (or "any") for scoping addCommandForm inside modal services like shop or vault. */
 type CommandGateId = "any" | "shop" | "skill_teacher" | "tavern" | "temple" | "training" | "travel_service" | "vault";
@@ -1712,6 +1768,8 @@ declare function systemic_verbs(target: string, subject?: string): readonly (Sys
 declare function explain_interaction(verb: string, target: string, subject?: string): ExplainInteractionInfo;
 /** Returns the currently open shop's stock offers (each with a stable opaque offer handle for buy_offer) and carried items (each with an opaque place handle for sell_item/take_item/transfer_item), or null when no shop is open. */
 declare function shop_offers(): ShopOffersInfo | null;
+/** Returns the transient per-interaction merchant session state for the currently open shop (cash, markup, sell_rate, greeting, speaker identity, and scalar data), or null when no shop is open. */
+declare function shop_session(): ShopSessionInfo | null;
 /** Returns one named resource pool ({ pool, current, max }) on a party member (by stable ID, name, or 1-based index), or null if absent. */
 declare function pool_get(member: string, pool: string): ResourcePoolInfo | null;
 /** Returns every named resource pool on a party member (by stable ID, name, or 1-based index) in deterministic ordinal order. */
