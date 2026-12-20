@@ -70,6 +70,34 @@ public sealed class CraftingDomain : ITalesDomain
         domain.Command(new CraftCommand("craft"));
         domain.Command(new CraftCommand("mix"));
         domain.Command(new RecipesCommand());
+        const string craftingSliceType = "{ recipes: { id: string; qualified_id: string; name: string; description: string | null; available: boolean; can_craft: boolean; has_check: boolean; inputs: string[]; outputs: string[] }[] }";
+        domain.ProjectionSlice(new ProjectionSlice("crafting", ProjectCrafting, craftingSliceType));
+    }
+
+    private static System.Text.Json.Nodes.JsonNode ProjectCrafting(DomainContext context)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        System.Text.Json.Nodes.JsonArray recipes = [];
+        foreach (RecipeSummary r in campaign.Runner.Crafting.Recipes())
+        {
+            recipes.Add((System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
+            {
+                ["id"] = r.Id,
+                ["qualified_id"] = r.QualifiedId,
+                ["name"] = r.Name,
+                ["description"] = r.Description,
+                ["available"] = r.Available,
+                ["can_craft"] = r.CanCraft,
+                ["has_check"] = r.HasCheck,
+                ["inputs"] = new System.Text.Json.Nodes.JsonArray(r.Inputs.Select(i => (System.Text.Json.Nodes.JsonNode)i).ToArray()),
+                ["outputs"] = new System.Text.Json.Nodes.JsonArray(r.Outputs.Select(o => (System.Text.Json.Nodes.JsonNode)o).ToArray()),
+            });
+        }
+
+        return new System.Text.Json.Nodes.JsonObject
+        {
+            ["recipes"] = recipes,
+        };
     }
 
     private static void CheckNotEmpty(IDefinition definition, string field, Action<string, string> report)

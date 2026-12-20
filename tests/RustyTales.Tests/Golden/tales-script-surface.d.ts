@@ -1061,7 +1061,7 @@ type Operation = { op: "set_modifier"; source: string; scope: "stat" | "check" |
 type ReadPath = `vars.${string}` | `area_vars.${string}` | "campaign.area" | "campaign.steps" | "campaign.turns" | "campaign.days" | "campaign.now_ms" | "campaign.paused" | "campaign.clock_mode" | "campaign.x" | "campaign.y" | "campaign.facing" | "campaign.transport";
 
 /** Live read-only projection slice keys registered by domains, readable via slice(key). */
-type SliceKey = "vault" | "roaming_parties" | "world_interaction" | "automap" | "board" | "calendar" | "systemic" | "dialogue" | "shop" | "temple" | "training" | "reclassClasses" | "tavern" | "strandedHere" | "travel_service" | "skills" | "hotbar" | "tactics" | "formation" | "world_camera" | "scripts" | "views" | "panels" | "party" | "pack" | "balances";
+type SliceKey = "vault" | "roaming_parties" | "world_interaction" | "automap" | "board" | "calendar" | "systemic" | "dialogue" | "shop" | "temple" | "training" | "reclassClasses" | "tavern" | "strandedHere" | "travel_service" | "crafting" | "skills" | "hotbar" | "tactics" | "formation" | "place_mesh" | "continuous" | "world_camera" | "scripts" | "views" | "panels" | "party" | "pack" | "balances";
 type VaultSlice = { readonly text: string; readonly stored: readonly ({ readonly number: number; readonly name: string; readonly identified: boolean; readonly cursed: boolean; readonly item_place: string; readonly state: Readonly<Record<string, string | number | boolean>>; })[]; readonly carried: readonly ({ readonly member: number; readonly who: string; readonly place: number; readonly item_place: string; readonly name: string; readonly identified: boolean; readonly cursed: boolean; readonly state: Readonly<Record<string, string | number | boolean>>; })[]; readonly vaultBalances: Readonly<Record<string, number>>; readonly partyBalances: Readonly<Record<string, number>>; } | null;
 type RoamingPartiesSlice = { id: string; name: string; area: string; x: number; y: number; route_index: number; wait_remaining: number; state: string; faction: string | null; hostile: boolean; passable: boolean; members: string[]; items: string[]; currency: string | null; currency_amount: number }[];
 type BoardSlice = { area: string; width: number; height: number; turns: number; steps: number; party: { x: number; y: number; facing: string }; objects: Array<{ id: string; kind: string; name: string; x: number; y: number; width: number; height: number; blocking: boolean; movable: boolean; dynamic: boolean; attached: boolean; dx: number | null; dy: number | null; sprite: string | null; tags: string[]; state: Record<string, string> }>; attached: Array<{ id: string; kind: string; name: string; x: number; y: number; width: number; height: number; blocking: boolean; movable: boolean; dynamic: boolean; attached: boolean; dx: number | null; dy: number | null; sprite: string | null; tags: string[]; state: Record<string, string> }>; groups: Array<{ key: string; count: number; ids: string[]; cells: Array<[number, number]>; tags: string[] }>; actors: Array<{ id: string; name: string; x: number; y: number; state: string; movement: string; sprite: string; acts_every_turns: number; turns_until_act: number; passable: boolean; tags: string[] }> };
@@ -1073,7 +1073,10 @@ type TrainingSlice = string | null;
 type ReclassClassesSlice = readonly ({ readonly id: string; readonly name: string; })[] | null;
 type TavernSlice = { readonly text: string; readonly party: readonly string[]; readonly roster: readonly string[]; readonly stranded: readonly string[]; } | null;
 type StrandedHereSlice = readonly ({ readonly number: number; readonly name: string; })[];
+type CraftingSlice = { recipes: { id: string; qualified_id: string; name: string; description: string | null; available: boolean; can_craft: boolean; has_check: boolean; inputs: string[]; outputs: string[] }[] };
 type HotbarSlice = { active_member: number; slot_count: number; has_bindings: boolean; shared: Array<{ slot: number; kind: string; id: string; label: string; count: number | null; charges: number | null; cost: number | null; available: boolean; equipped: boolean; reason: string | null }>; members: Array<{ member: number; name: string; quick_spell: { id: string; name: string } | null; slots: Array<{ slot: number; kind: string; id: string; label: string; count: number | null; charges: number | null; cost: number | null; available: boolean; equipped: boolean; reason: string | null }> }> };
+type PlaceMeshSlice = { area: string; doors: { id: string; open: boolean; progress: number }[]; switches: { id: string; visible: boolean; solid: boolean; material: string | null }[]; lights: { id: string; on: boolean }[] } | null;
+type ContinuousSlice = { area: string; x: number; y: number; z: number; yaw: number; pitch: number; grounded: boolean; flying: boolean; surface: string | null; movement_mode: string } | null;
 type WorldCameraSlice = { preset: string; projection: string; yaw: number; pitch: number; ortho_size: number | null; zoom: number; distance: number; clamp_bounds: boolean; input_mapping: string; follow: string; safe_area_bottom: number | null; active_room: { x: number; y: number; width: number; height: number } | null; pan: [number, number]; target: [number, number, number] | null; selected_cell: [number, number] | null };
 type PartySlice = { index: number; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; tags: string[]; spells: string[]; equipment: { place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }[]; pack: { place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }[] }[];
 type PackSlice = { shared: boolean; spaces: number; items: { place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }[]; by_member: Record<string, { place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }[]> };
@@ -1096,10 +1099,13 @@ interface ViewSlices {
     "tavern": TavernSlice;
     "strandedHere": StrandedHereSlice;
     "travel_service": unknown;
+    "crafting": CraftingSlice;
     "skills": unknown;
     "hotbar": HotbarSlice;
     "tactics": unknown;
     "formation": unknown;
+    "place_mesh": PlaceMeshSlice;
+    "continuous": ContinuousSlice;
     "world_camera": WorldCameraSlice;
     "scripts": unknown;
     "party": PartySlice;
@@ -1359,7 +1365,10 @@ declare function slice(key: "training"): TrainingSlice;
 declare function slice(key: "reclassClasses"): ReclassClassesSlice;
 declare function slice(key: "tavern"): TavernSlice;
 declare function slice(key: "strandedHere"): StrandedHereSlice;
+declare function slice(key: "crafting"): CraftingSlice;
 declare function slice(key: "hotbar"): HotbarSlice;
+declare function slice(key: "place_mesh"): PlaceMeshSlice;
+declare function slice(key: "continuous"): ContinuousSlice;
 declare function slice(key: "world_camera"): WorldCameraSlice;
 declare function slice(key: "party"): PartySlice;
 declare function slice(key: "pack"): PackSlice;

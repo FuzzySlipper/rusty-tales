@@ -397,10 +397,13 @@ Projection slices (read via slice(key)):
   slice("tavern") => TavernSlice: { readonly text: string; readonly party: readonly string[]; readonly roster: readonly string[]; readonly stranded: readonly string[]; } | null
   slice("strandedHere") => StrandedHereSlice: readonly ({ readonly number: number; readonly name: string; })[]
   slice("travel_service") => unknown
+  slice("crafting") => CraftingSlice: { recipes: { id: string; qualified_id: string; name: string; description: string | null; available: boolean; can_craft: boolean; has_check: boolean; inputs: string[]; outputs: string[] }[] }
   slice("skills") => unknown
   slice("hotbar") => HotbarSlice: { active_member: number; slot_count: number; has_bindings: boolean; shared: Array<{ slot: number; kind: string; id: string; label: string; count: number | null; charges: number | null; cost: number | null; available: boolean; equipped: boolean; reason: string | null }>; members: Array<{ member: number; name: string; quick_spell: { id: string; name: string } | null; slots: Array<{ slot: number; kind: string; id: string; label: string; count: number | null; charges: number | null; cost: number | null; available: boolean; equipped: boolean; reason: string | null }> }> }
   slice("tactics") => unknown
   slice("formation") => unknown
+  slice("place_mesh") => PlaceMeshSlice: { area: string; doors: { id: string; open: boolean; progress: number }[]; switches: { id: string; visible: boolean; solid: boolean; material: string | null }[]; lights: { id: string; on: boolean }[] } | null
+  slice("continuous") => ContinuousSlice: { area: string; x: number; y: number; z: number; yaw: number; pitch: number; grounded: boolean; flying: boolean; surface: string | null; movement_mode: string } | null
   slice("world_camera") => WorldCameraSlice: { preset: string; projection: string; yaw: number; pitch: number; ortho_size: number | null; zoom: number; distance: number; clamp_bounds: boolean; input_mapping: string; follow: string; safe_area_bottom: number | null; active_room: { x: number; y: number; width: number; height: number } | null; pan: [number, number]; target: [number, number, number] | null; selected_cell: [number, number] | null }
   slice("scripts") => unknown
   slice("views") => unknown

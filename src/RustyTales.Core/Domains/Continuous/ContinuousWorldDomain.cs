@@ -133,6 +133,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         domain.Command(new GotoCommand());
         domain.Command(new PoseCommand());
         domain.Command(new ContinuousLookCommand());
+        const string continuousSliceType = "{ area: string; x: number; y: number; z: number; yaw: number; pitch: number; grounded: boolean; flying: boolean; surface: string | null; movement_mode: string } | null";
+        domain.ProjectionSlice(new ProjectionSlice("continuous", ProjectContinuous, continuousSliceType));
         foreach (string verb in new[] { "forward", "back", "left", "right", "around", "north", "east", "south", "west" })
         {
             domain.Command(new ContinuousStepAliasCommand(verb));
@@ -1194,6 +1196,31 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                     $"Stopped at [{pose.X:F1}, {pose.Y:F1}]: blocked by terrain or obstacle ({remaining:F1}u short of [{payload.X:F1}, {payload.Y:F1}])."));
             }
         }
+    }
+
+    private static System.Text.Json.Nodes.JsonNode? ProjectContinuous(DomainContext context)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (!IsActive(campaign.Campaign))
+        {
+            return null;
+        }
+
+        ContinuousPoseState pose = StateOf(campaign.Campaign.Domains);
+        string mode = pose.MovementMode ?? ContinuousAreaConfig.ResolveMovementMode(campaign.Campaign.Area, campaign.Campaign.Campaign);
+        return new System.Text.Json.Nodes.JsonObject
+        {
+            ["area"] = campaign.Campaign.Area.QualifiedId,
+            ["x"] = Math.Round(pose.X, 4),
+            ["y"] = Math.Round(pose.Y, 4),
+            ["z"] = Math.Round(pose.Z, 4),
+            ["yaw"] = Math.Round(pose.Yaw, 2),
+            ["pitch"] = Math.Round(pose.Pitch, 2),
+            ["grounded"] = pose.Grounded,
+            ["flying"] = pose.Flying,
+            ["surface"] = pose.SurfaceId,
+            ["movement_mode"] = mode,
+        };
     }
 
     private sealed class PoseCommand : Command<bool>

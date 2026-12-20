@@ -858,6 +858,9 @@ internal static class SchemaCommand
         bool hasCurrencies = rules.OfType(DefinitionTypes.Currency).Any();
         bool hasTactics = rules.OfType(RustyTales.Core.Domains.Tactics.TacticsTypes.Tactics).Any();
         bool hasGrid = areas.Count == 0 || areas.Any(a => !a.Json.TryGetProperty("continuous", out _));
+        bool hasContinuous = areas.Any(a => a.Json.TryGetProperty("continuous", out _));
+        bool hasPlaceMesh = areas.Any(a => a.Json.TryGetProperty("place_mesh", out _));
+        bool hasRecipes = rules.OfType(CraftingDomain.Recipe).Any();
         HashSet<string> eventKinds = rules.OfType(DefinitionTypes.Event)
             .Where(e => e.Json.TryGetProperty("kind", out JsonElement k) && k.ValueKind == JsonValueKind.String)
             .Select(e => e.Json.GetProperty("kind").GetString()!)
@@ -883,6 +886,9 @@ internal static class SchemaCommand
         bool KeepSlice(string key) => viewReadSlices.Contains(key) || key switch
         {
             "board" => hasGrid,
+            "continuous" => hasContinuous,
+            "place_mesh" => hasPlaceMesh,
+            "crafting" => hasRecipes,
             "party" => hasParty,
             "pack" => hasParty && hasItems,
             "balances" => hasParty && hasCurrencies,
@@ -1613,7 +1619,14 @@ internal static class SchemaCommand
             description = registration.Domain.Description,
             types = registration.Types.Select(type => type.Name).ToList(),
             kinds = registration.Kinds.Select(kind => $"{kind.OfType}/{kind.Shape.Name}").ToList(),
-            commands = registration.Commands.SelectMany(command => command.Syntax).ToList(),
+            commands = registration.Commands.Select(command => new
+            {
+                owner = registration.Domain.Id,
+                verb = command.Verb,
+                syntax = command.Syntax.ToList(),
+                description = command.Description,
+                extensible = command.Extensible,
+            }).ToList(),
             gates = registration.Gates.Select(gate => gate.Kind).ToList(),
             sections = registration.Sections.Select(section => new { id = section.Id, version = section.Version }).ToList(),
             facts = registration.Facts.Select(fact => fact.Kind).ToList(),
@@ -1622,6 +1635,7 @@ internal static class SchemaCommand
             clock = registration.ClockSteps.Select(step => $"{step.Phase.ToString().ToLowerInvariant()}: {step.Name}").ToList(),
             script = registration.ScriptRoots.Select(root => root.Name + ".*")
                 .Concat(registration.ScriptFunctions.Select(function => function.Name + "()"))
+                .Concat(registration.ScriptQueries.Select(query => query.Name + "()"))
                 .Concat(registration.ScriptOperations.Select(operation => "op " + operation.Shape.Name))
                 .ToList(),
             steps = registration.GeneratorSteps.Select(step => step.Shape.Name).ToList(),
@@ -1656,7 +1670,16 @@ internal static class SchemaCommand
             output.Line($"{domain.id}: {domain.description}");
             Listed("types", domain.types);
             Listed("kinds", domain.kinds);
-            Listed("commands", domain.commands);
+            if (domain.commands.Count > 0)
+            {
+                output.Line($"  commands     ({domain.commands.Count})");
+                foreach (var cmd in domain.commands)
+                {
+                    string marker = cmd.extensible ? "" : " [protected]";
+                    output.Line($"    {cmd.verb,-14} {string.Join(" | ", cmd.syntax)}{marker} — {cmd.description}");
+                }
+            }
+
             Listed("gates", domain.gates);
             Listed("sections", domain.sections.Select(section => $"{section.id} v{section.version}").ToList());
             Listed("facts", domain.facts);

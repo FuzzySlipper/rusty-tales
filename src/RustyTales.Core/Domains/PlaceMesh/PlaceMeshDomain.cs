@@ -392,6 +392,8 @@ public sealed class PlaceMeshDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(SetPlaceSwitchOp, ApplySetPlaceSwitchScript));
         domain.ScriptOperation(new ScriptOperation(SetPlaceLightOp, ApplySetPlaceLightScript));
         domain.ScriptOperation(new ScriptOperation(TravelOp, ApplyTravelScript));
+        const string placeMeshSliceType = "{ area: string; doors: { id: string; open: boolean; progress: number }[]; switches: { id: string; visible: boolean; solid: boolean; material: string | null }[]; lights: { id: string; on: boolean }[] } | null";
+        domain.ProjectionSlice(new ProjectionSlice("place_mesh", ProjectPlaceMesh, placeMeshSliceType));
 
         domain.Command(new PlaceDoorCommand());
         domain.Command(new PlaceSwitchCommand());
@@ -1777,6 +1779,66 @@ public sealed class PlaceMeshDomain : ITalesDomain
                 context.Emit(new RefusedFact($"No place_mesh light named '{input.LightId}' in this area."));
             }
         }
+    }
+
+    private static System.Text.Json.Nodes.JsonNode? ProjectPlaceMesh(DomainContext context)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = campaign.Campaign.Area;
+        if (!HasPlaceMesh(area))
+        {
+            return null;
+        }
+
+        CompiledPlaceMesh mesh = campaign.Runner.Continuous.PlaceMeshOf(area);
+        PlaceMeshState? state = Find(campaign.Campaign.Domains);
+        PlaceMeshAreaState? areaState = state is not null && state.Areas.TryGetValue(area.QualifiedId, out PlaceMeshAreaState? found) ? found : null;
+
+        System.Text.Json.Nodes.JsonArray doors = [];
+        foreach (PlaceDoorDef def in mesh.Doors.Values.OrderBy(d => d.Id, StringComparer.Ordinal))
+        {
+            bool open = areaState is not null && areaState.Doors.TryGetValue(def.Id, out PlaceDoorState? live) ? live.TargetOpen : def.StartsOpen;
+            double progress = areaState is not null && areaState.Doors.TryGetValue(def.Id, out PlaceDoorState? liveP) ? liveP.Progress : (def.StartsOpen ? 1.0 : 0.0);
+            doors.Add((System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
+            {
+                ["id"] = def.Id,
+                ["open"] = open,
+                ["progress"] = Math.Round(progress, 4),
+            });
+        }
+
+        System.Text.Json.Nodes.JsonArray switches = [];
+        foreach (PlaceSwitchDef def in mesh.Switches.Values.OrderBy(s => s.Id, StringComparer.Ordinal))
+        {
+            PlaceSwitchState? live = areaState is not null && areaState.Switches.TryGetValue(def.Id, out PlaceSwitchState? sw) ? sw : null;
+            bool visible = !(live?.Hidden ?? def.StartsHidden);
+            bool solid = !(live?.Ethereal ?? def.StartsEthereal);
+            switches.Add((System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
+            {
+                ["id"] = def.Id,
+                ["visible"] = visible,
+                ["solid"] = solid,
+                ["material"] = live?.Material ?? def.InitialMaterial,
+            });
+        }
+
+        System.Text.Json.Nodes.JsonArray lights = [];
+        foreach (AreaLightSnapshot l in InspectLights(campaign.Runner, area))
+        {
+            lights.Add((System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
+            {
+                ["id"] = l.Id,
+                ["on"] = l.On,
+            });
+        }
+
+        return new System.Text.Json.Nodes.JsonObject
+        {
+            ["area"] = area.QualifiedId,
+            ["doors"] = doors,
+            ["switches"] = switches,
+            ["lights"] = lights,
+        };
     }
 
     private sealed class PlaceInspectCommand : Command<bool>
