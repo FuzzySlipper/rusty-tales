@@ -570,6 +570,17 @@ public static partial class CharacterRules
         {
             LevelTaken level = character.Levels[index];
             replay.Levels.Add(new LevelTaken(level.Class, level.Gain, []));
+            Dictionary<string, decimal>? savedReplayAttrs = null;
+            if (level.Attributes is { Count: > 0 } levelAttrs)
+            {
+                savedReplayAttrs = new Dictionary<string, decimal>(replay.Attributes, StringComparer.Ordinal);
+                replay.Attributes.Clear();
+                foreach ((string attrId, decimal attrVal) in levelAttrs)
+                {
+                    replay.Attributes[attrId] = attrVal;
+                }
+            }
+
             List<ModuleDiagnostic> found = [];
             try
             {
@@ -587,6 +598,17 @@ public static partial class CharacterRules
             catch (RuleFailure failure)
             {
                 found.Add(failure.Diagnostic);
+            }
+            finally
+            {
+                if (savedReplayAttrs is not null)
+                {
+                    replay.Attributes.Clear();
+                    foreach ((string attrId, decimal attrVal) in savedReplayAttrs)
+                    {
+                        replay.Attributes[attrId] = attrVal;
+                    }
+                }
             }
 
             problems.AddRange(found.Select(problem => problem with { Message = $"Level {index + 1}{(level.Class is Definition taken ? $" ({taken.Name})" : "")}: {problem.Message}" }));
@@ -677,12 +699,13 @@ public static partial class CharacterRules
     }
 
     /// <summary>Why the character may not equip this copy, or null when it may; the rules may read the copy's item.state.</summary>
-    public static string? EquipmentProblem(RuleSet rules, Character character, ItemCopy copy)
+    public static string? EquipmentProblem(RuleSet rules, Character character, ItemCopy copy, bool checkEquipWhen = true)
     {
         Definition item = copy.Item;
         Creature creature = character.ToCreature();
         Evaluator evaluator = new(rules, null);
-        if (rules.TryExpression(item, "$.equip_when", out CompiledExpression? itemRule)
+        if (checkEquipWhen
+            && rules.TryExpression(item, "$.equip_when", out CompiledExpression? itemRule)
             && !evaluator.Evaluate(itemRule!, new Scope(creature, null, Item: copy)).Boolean)
         {
             string reason = item.Json.TryGetProperty("equip_reason", out JsonElement reasonEl) && !string.IsNullOrWhiteSpace(reasonEl.GetString())
@@ -1836,11 +1859,19 @@ public static partial class CharacterRules
             value.Max = checked((value.Max ?? 0) + kept);
         }
 
+        IReadOnlyDictionary<string, decimal>? grantAttributes = HasConditionalAdvancementGrants(rules)
+            ? new Dictionary<string, decimal>(character.Attributes, StringComparer.Ordinal)
+            : null;
         if (!Choose(rules, character, LevelGrants(rules, character, evaluator), choicesCopy, evaluator, problems)
             || !LevelBoosts(rules, character, evaluator, boostsCopy, problems))
         {
             levelBefore.Restore(character);
             return false;
+        }
+
+        if (grantAttributes is not null && character.Levels.Count > 0)
+        {
+            character.Levels[^1] = character.Levels[^1] with { Attributes = grantAttributes };
         }
 
         choices.Clear();
@@ -1877,6 +1908,40 @@ public static partial class CharacterRules
         gains.Add(levelGain);
         onLevelGained?.Invoke(levelGain);
         return true;
+    }
+
+    private static bool HasConditionalAdvancementGrants(RuleSet rules)
+    {
+        if (rules.Advancement is not Definition advancement)
+        {
+            return false;
+        }
+
+        if (advancement.Json.TryGetProperty("grants", out JsonElement grants) && grants.ValueKind == JsonValueKind.Array)
+        {
+            for (int i = 0; i < grants.GetArrayLength(); i++)
+            {
+                if (grants[i].TryGetProperty("when", out _))
+                {
+                    return true;
+                }
+            }
+        }
+
+        if (advancement.Json.TryGetProperty("boosts", out JsonElement boosts)
+            && boosts.TryGetProperty("grants", out JsonElement boostGrants)
+            && boostGrants.ValueKind == JsonValueKind.Array)
+        {
+            for (int i = 0; i < boostGrants.GetArrayLength(); i++)
+            {
+                if (boostGrants[i].TryGetProperty("when", out _))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Each track's maximum for the character now, or null where none is known.</summary>

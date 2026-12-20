@@ -67,6 +67,7 @@ public static class CharacterFile
             new("gain", new RustyTales.Kernel.Definitions.NumberKind(), true, "Recorded level track gain, before hp_bonus."),
             new("features", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("feature")), false, "Choices granted at this level."),
             new("boosts", new RustyTales.Kernel.Definitions.ListKind(new Definitions.StatKind(true)), false, "Attributes boosted at this level."),
+            new("attributes", new RustyTales.Kernel.Definitions.MapKind(new Definitions.StatKind(true), new RustyTales.Kernel.Definitions.NumberKind()), false, "Optional attribute snapshot when conditional grants were evaluated at this level."),
         ])), false, "Levels in order, as exported from a character; optional (or empty) in a classless ruleset."),
         new("class_experience", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("class"), new RustyTales.Kernel.Definitions.NumberKind()), false, "Experience per class for split advancement."),
         new("left_classes", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("class")), false, "Classes left by a class change."),
@@ -300,6 +301,17 @@ public static class CharacterFile
                     }
 
                     writer.WriteEndArray();
+                }
+
+                if (level.Attributes is { Count: > 0 } levelAttrs)
+                {
+                    writer.WriteStartObject("attributes");
+                    foreach ((string attrId, decimal attrVal) in levelAttrs.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+                    {
+                        writer.WriteNumber(attrId, attrVal);
+                    }
+
+                    writer.WriteEndObject();
                 }
 
                 writer.WriteEndObject();
@@ -1056,7 +1068,7 @@ public static class CharacterFile
             for (int index = 0; index < character.Equipment.Count; index++)
             {
                 ItemCopy copy = character.Equipment.CopyAt(index);
-                if (!copy.Cursed && CharacterRules.EquipmentProblem(_rules, character, copy) is string refused)
+                if (!copy.Cursed && CharacterRules.EquipmentProblem(_rules, character, copy, checkEquipWhen: false) is string refused)
                 {
                     Error($"$.equipment[{index}]", refused);
                 }
@@ -1244,7 +1256,29 @@ public static class CharacterFile
                     boosts.AddRange(boosted.EnumerateArray().Select(entry => entry.GetString()!));
                 }
 
-                character.Levels.Add(new LevelTaken(characterClass, gain, features) { Boosts = boosts });
+                Dictionary<string, decimal>? levelAttributes = null;
+                if (level.TryGetProperty("attributes", out JsonElement levelAttrEl))
+                {
+                    if (levelAttrEl.ValueKind != JsonValueKind.Object)
+                    {
+                        Error($"{at}.attributes", "\"attributes\" must be an object mapping attribute IDs to numbers.");
+                        continue;
+                    }
+
+                    levelAttributes = new Dictionary<string, decimal>(StringComparer.Ordinal);
+                    foreach (JsonProperty entry in levelAttrEl.EnumerateObject())
+                    {
+                        if (entry.Value.ValueKind != JsonValueKind.Number || !entry.Value.TryGetDecimal(out decimal val))
+                        {
+                            Error($"{at}.attributes.{entry.Name}", "Attribute snapshot values must be numbers.");
+                            continue;
+                        }
+
+                        levelAttributes[entry.Name] = val;
+                    }
+                }
+
+                character.Levels.Add(new LevelTaken(characterClass, gain, features) { Boosts = boosts, Attributes = levelAttributes });
                 if (characterClass is null)
                 {
                     continue;

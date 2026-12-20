@@ -32,6 +32,9 @@ public sealed record LevelTaken(Definition? Class, decimal Gain, IReadOnlyList<D
 {
     /// <summary>The attributes boosted at this level, in the order chosen (already in the character's scores).</summary>
     public IReadOnlyList<string> Boosts { get; init; } = [];
+
+    /// <summary>Optional attribute snapshot captured when conditional grants were evaluated at this level.</summary>
+    public IReadOnlyDictionary<string, decimal>? Attributes { get; init; }
 }
 
 /// <summary>A recorded 2D6 or existing-check result during a career term.</summary>

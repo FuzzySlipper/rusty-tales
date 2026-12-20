@@ -1124,6 +1124,12 @@ public sealed class RpgScriptsDomain : ITalesDomain
             List<PlayFact> local = [];
             if (!campaign.Runner.Advancement.Level(member, [], campaign.Dice, local, trained: false, ignoreTraining: ignoreTraining))
             {
+                // Preserve facts for any levels that already committed before a later level stopped on a choice (R12002-14).
+                if (local.Any(fact => fact is LevelFact))
+                {
+                    campaign.FactSink.AddRange(local.Where(fact => fact is not RefusedFact));
+                }
+
                 string? reason = local.OfType<RefusedFact>().FirstOrDefault()?.Reason;
                 if (reason is not null && !reason.Contains("doesn't have the experience", StringComparison.Ordinal))
                 {

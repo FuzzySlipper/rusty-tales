@@ -281,7 +281,7 @@ public sealed class AdvancementHooksAndCurvesTests
             rulesJsonPath,
             File.ReadAllText(rulesJsonPath).Replace(
                 "\"defer_level_up\": true,",
-                "\"defer_level_up\": true,\n            \"grants\": [{ \"kind\": \"choice_feat\", \"count\": 1, \"when\": \"self.level == 3 and self.str >= 13 and self.int == 14\" }],"));
+                "\"defer_level_up\": true,\n            \"grants\": [{ \"kind\": \"choice_feat\", \"count\": 1, \"when\": \"self.level == 3 and self.str == 13 and self.int == 14\" }],"));
 
         // Update adv.ts to also exercise learn_spell on level-up (R12002-1), malformed JSON & fractional XP (R12002-7),
         // combat source tracking (R12002-8), and targeted advance_levels with ignore_training (R12002-6):
@@ -305,6 +305,10 @@ public sealed class AdvancementHooksAndCurvesTests
 
             command("reclass-keep-gear", () => {
               op({ op: "change_class", member: "aria", class: "adv-rules:mage", unequip_ineligible: false });
+            });
+
+            command("advance-cinder", () => {
+              op({ op: "advance_levels", member: "cinder" });
             });
             """);
 
@@ -477,8 +481,8 @@ public sealed class AdvancementHooksAndCurvesTests
         Assert.Equal("adv-rules:picky_adept", pickyReloaded!.Party[1].Class!.QualifiedId);
         Assert.Contains(pickyReloaded.Party[1].Features, f => f.Id == "quick_step");
 
-        // R12002-11 & R12002-3: Conditional level-3 grant (`when: "self.level == 3 and self.str >= 13"`) unlocked by level-2's +1 str hook!
-        // Part A: Start at str 12 with XP for levels 2 & 3 -> passing `--feature adv-rules:quick_step` up front SUCCEEDS in one pass!
+        // R12002-11 & R12002-12: Conditional level-3 grant (`when: "self.level == 3 and self.str == 13"`) unlocked by level-2's +1 str hook,
+        // then level-3's own +1 str callback raises str to 14 -> immediate save/load MUST succeed!
         Definition chosenKnight = rules.Find(DefinitionTypes.Class, "adv-rules:chosen_knight", out _)!;
         runner.State.Party[2].Levels.Clear();
         runner.State.Party[2].Levels.Add(new LevelTaken(chosenKnight, 10m, []));
@@ -491,18 +495,23 @@ public sealed class AdvancementHooksAndCurvesTests
         Assert.Equal(14m, runner.State.Party[2].Attributes["str"]);
         Assert.Contains(runner.State.Party[2].Features, f => f.Id == "quick_step");
         Assert.Equal(2m, KeyedState.GetMapValue(rules, runner.State, "character:cinder", "adv", "rank"));
+        string conditionalSave = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> conditionalProblems = [];
+        CampaignState? conditionalReloaded = SaveFile.Read(Encoding.UTF8.GetBytes(conditionalSave), "r9102-cond.json", set, conditionalProblems);
+        Assert.True(conditionalReloaded is not null, string.Join(Environment.NewLine, conditionalProblems));
+        Assert.Contains(conditionalReloaded!.Party[2].Features, f => f.Id == "quick_step");
 
-        // Part B: Missing-choice pass commits level 2 ONCE (str 12 -> 13, rank +1, level 2) and stops cleanly before level 3;
-        // retrying with `--feature adv-rules:quick_step` advances ONLY level 3 (str 13 -> 14, rank +2 total, zero duplicate level-2 callback)!
+        // R12002-14 & R12002-3: Targeted `advance_levels` op commits level 2 ONCE (emitting LevelFact + refusal for level 3);
+        // retrying with `--feature adv-rules:quick_step` advances ONLY level 3 (zero duplicate level-2 callback)!
         runner.State.Party[2].Levels.Clear();
         runner.State.Party[2].Levels.Add(new LevelTaken(chosenKnight, 10m, []));
         runner.State.Party[2].Attributes["str"] = 12m;
         runner.State.Party[2].Experience = 250m;
         runner.State.Party[2].Maps.Clear();
         decimal rankBefore = KeyedState.GetMapValue(rules, runner.State, "character:cinder", "adv", "rank");
-        IReadOnlyList<PlayFact> missingChoice = runner.Execute("level 3", DeterministicRandom.Shared);
+        IReadOnlyList<PlayFact> missingChoice = runner.Execute("advance-cinder", DeterministicRandom.Shared);
         Assert.Contains(missingChoice, f => f is LevelFact);
-        Assert.Contains(missingChoice, f => f is RefusedFact);
+        Assert.Contains(missingChoice, f => f.Kind is "script_refused" or "refused");
         Assert.Equal(2, runner.State.Party[2].Level);
         Assert.Equal(13m, runner.State.Party[2].Attributes["str"]);
         Assert.Equal(rankBefore + 1m, KeyedState.GetMapValue(rules, runner.State, "character:cinder", "adv", "rank"));
@@ -512,6 +521,24 @@ public sealed class AdvancementHooksAndCurvesTests
         Assert.Equal(3, runner.State.Party[2].Level);
         Assert.Equal(14m, runner.State.Party[2].Attributes["str"]);
         Assert.Equal(rankBefore + 2m, KeyedState.GetMapValue(rules, runner.State, "character:cinder", "adv", "rank"));
+
+        // R12002-13: `reclass-keep-gear` (`unequip_ineligible: false`) with ONLY uncursed heavy_charm (no plate_armor):
+        // class_changed lowers str 17 -> 14, heavy_charm stays equipped, and SaveFile reloads cleanly!
+        Definition warriorForKeep = rules.Find(DefinitionTypes.Class, "adv-rules:warrior", out _)!;
+        runner.State.Party[0].Levels.Clear();
+        runner.State.Party[0].Levels.Add(new LevelTaken(warriorForKeep, 10m, []));
+        runner.State.Party[0].Attributes["str"] = 17m;
+        runner.State.Party[0].Equipment.Clear();
+        runner.State.Party[0].Equipment.Add(ItemCopy.Default(heavyCharm));
+        IReadOnlyList<PlayFact> keepCharmOk = runner.Execute("reclass-keep-gear", DeterministicRandom.Shared);
+        Assert.DoesNotContain(keepCharmOk, f => f.Kind is "script_refused" or "refused");
+        Assert.Equal("adv-rules:mage", runner.State.Party[0].Class!.QualifiedId);
+        Assert.Single(runner.State.Party[0].Equipment.Copies, c => c.Item.Id == "heavy_charm");
+        string keepCharmSave = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> keepCharmProblems = [];
+        CampaignState? keepCharmReloaded = SaveFile.Read(Encoding.UTF8.GetBytes(keepCharmSave), "r9102-keep.json", set, keepCharmProblems);
+        Assert.True(keepCharmReloaded is not null, string.Join(Environment.NewLine, keepCharmProblems));
+        Assert.Single(keepCharmReloaded!.Party[0].Equipment.Copies, c => c.Item.Id == "heavy_charm");
 
         // R12002-4: Importing a level-6 character into same ruleset with AllowHigherLevel=true preserves all 6 levels!
         // Restore Borin to warrior for the level-6 curve test:
