@@ -196,14 +196,39 @@ public static class ScriptDeclarations
         string gateUnion = string.Join(" | ", gateIds.Select(Quote));
         text.AppendLine("/** Built-in domain command verbs that allow two-phase script extensions and module-added command forms (ordinary gameplay commands are extensible by default; protected modal/meta commands opt out). */");
         text.Append("type ExtensibleCommandVerb = ").Append(extensibleUnion).AppendLine(";");
-        text.AppendLine("/** Domain IDs owning extensible built-in commands (pass as `owner` on extendCommand to scope shared verbs like \"identify\" or \"pass\"). */");
+        text.AppendLine("/** Domain IDs owning extensible built-in commands (pass as `owner` on extendCommand to scope shared verbs like \"identify\", \"pass\", or \"act\"). */");
         text.Append("type CommandOwner = ").Append(ownerUnion).AppendLine(";");
+        text.AppendLine("/** Map from each extensible built-in verb to its owning domain ID(s). Verbs with multiple owners require an explicit `owner` selector on extendCommand(). */");
+        text.AppendLine("interface CommandOwnersByVerb {");
+        List<string> singleOwnerVerbs = [];
+        List<string> multiOwnerVerbs = [];
+        foreach (string verb in registry.ExtensibleOwnersByVerb.Keys.Order(StringComparer.Ordinal))
+        {
+            List<string> owners = registry.ExtensibleOwnersByVerb[verb].Order(StringComparer.Ordinal).ToList();
+            text.Append("    readonly ").Append(Quote(verb)).Append(": ")
+                .Append(string.Join(" | ", owners.Select(Quote))).AppendLine(";");
+            if (owners.Count > 1)
+            {
+                multiOwnerVerbs.Add(verb);
+            }
+            else
+            {
+                singleOwnerVerbs.Add(verb);
+            }
+        }
+
+        text.AppendLine("}");
+        text.Append("type SingleOwnerCommandVerb = ")
+            .Append(singleOwnerVerbs.Count == 0 ? "never" : string.Join(" | ", singleOwnerVerbs.Select(Quote))).AppendLine(";");
+        text.Append("type MultiOwnerCommandVerb = ")
+            .Append(multiOwnerVerbs.Count == 0 ? "never" : string.Join(" | ", multiOwnerVerbs.Select(Quote))).AppendLine(";");
         text.AppendLine("/** Active CommandGate IDs (or \"any\") for scoping addCommandForm inside modal services like shop or vault. */");
         text.Append("type CommandGateId = ").Append(gateUnion).AppendLine(";");
         text.AppendLine("type CommandExtensionDecision = \"pass\" | \"take\" | { readonly kind: \"pass\" } | { readonly kind: \"take\" } | { readonly kind: \"refuse\"; readonly reason: string };");
-        text.AppendLine("/** Wraps a matched built-in domain command in two phases (dependent-first along requires): optional `owner` restricts to one owning domain on shared verbs; read-only `decide(words, state, owner)` returns \"pass\", { kind: \"refuse\", reason }, or \"take\"; effectful `run(words, state, owner)` runs only on \"take\". */");
-        text.AppendLine("declare function extendCommand(verb: ExtensibleCommandVerb, extension: { readonly owner?: CommandOwner; readonly decide: (words: readonly string[], state: State, owner: string) => CommandExtensionDecision; readonly run: (words: readonly string[], state: State, owner: string) => string | void }): void;");
-        text.AppendLine("/** Adds an alternate syntax form to an extensible built-in verb, tried when no built-in form matches (after the active CommandGate allows the verb). Omit `gate` to run outside gates; pass a gate ID (or \"any\") to run inside a gate. Shares two-phase read-only `decide(words, state, gate)` and effectful `run(words, state, gate)`; surfaced in help and schema. */");
+        text.AppendLine("/** Wraps a matched built-in domain command in two phases (dependent-first along requires): read-only `decide(words, state, owner)` returns \"pass\", { kind: \"refuse\", reason }, or \"take\"; effectful `run(words, state, owner)` runs only on \"take\". Verbs owned by multiple domains (such as \"identify\", \"pass\", or \"act\") require an explicit `owner` selector. */");
+        text.AppendLine("declare function extendCommand<V extends SingleOwnerCommandVerb>(verb: V, extension: { readonly owner?: CommandOwnersByVerb[V]; readonly decide: (words: readonly string[], state: State, owner: CommandOwnersByVerb[V]) => CommandExtensionDecision; readonly run: (words: readonly string[], state: State, owner: CommandOwnersByVerb[V]) => string | void }): void;");
+        text.AppendLine("declare function extendCommand<V extends MultiOwnerCommandVerb>(verb: V, extension: { readonly owner: CommandOwnersByVerb[V]; readonly decide: (words: readonly string[], state: State, owner: CommandOwnersByVerb[V]) => CommandExtensionDecision; readonly run: (words: readonly string[], state: State, owner: CommandOwnersByVerb[V]) => string | void }): void;");
+        text.AppendLine("/** Adds an alternate syntax form to an extensible built-in verb, tried when no built-in form matches (after the active CommandGate allows the verb). Omit `gate` to run outside gates; pass a gate ID (or \"any\") to run inside a gate. Shares two-phase read-only `decide(words, state, gate)` and effectful `run(words, state, gate)`; passing falls through to other forms and then the built-in usage refusal. Surfaced in help and schema. */");
         text.AppendLine("declare function addCommandForm(verb: ExtensibleCommandVerb, form: { readonly syntax: string; readonly description: string; readonly gate?: CommandGateId; readonly decide: (words: readonly string[], state: State, gate: string | null) => CommandExtensionDecision; readonly run: (words: readonly string[], state: State, gate: string | null) => string | void }): void;");
         text.AppendLine("/** Handles a domain event, a typed exported module event (\"<module>:<event>\"), or a legacy signal (\"signal:<name>\"). */");
         text.AppendLine("declare function on<K extends keyof Events>(name: K, handler: (event: Events[K], state: State) => void): void;");

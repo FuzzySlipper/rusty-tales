@@ -411,7 +411,25 @@ public sealed partial class CampaignRunner
         }
     }
 
-    private bool TryRunCampaignAction(string actionId, DiceRoller dice, List<PlayFact> facts)
+    internal bool HasCampaignAction(string actionId)
+    {
+        if (!_state.Campaign.Json.TryGetProperty("actions", out JsonElement actions))
+        {
+            return false;
+        }
+
+        foreach (JsonElement item in actions.EnumerateArray())
+        {
+            if (string.Equals(item.GetProperty("id").GetString(), actionId, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal bool TryRunCampaignAction(string actionId, DiceRoller dice, List<PlayFact> facts)
     {
         if (!_state.Campaign.Json.TryGetProperty("actions", out JsonElement actions))
         {

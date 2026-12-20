@@ -282,6 +282,14 @@ public sealed class ScriptSet
                         manifest.Id,
                         manifest.Source.Location));
                 }
+                else if (extOwner is null && validOwners.Count > 1)
+                {
+                    problems.Add(new ModuleDiagnostic(
+                        "script.command-extend-owner-required",
+                        $"extendCommand(\"{extVerb}\", ...) is ambiguous because multiple domains own \"{extVerb}\" ({Names(validOwners.Order(StringComparer.Ordinal))}); pass {{ owner: \"<domain>\", ... }} to select which owner to extend.",
+                        manifest.Id,
+                        manifest.Source.Location));
+                }
                 else if (extOwner is not null && !validOwners.Contains(extOwner))
                 {
                     problems.Add(new ModuleDiagnostic(

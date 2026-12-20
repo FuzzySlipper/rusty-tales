@@ -983,31 +983,38 @@ public sealed class SkillsDomain : ITalesDomain
         return new JsonObject { ["members"] = members };
     }
 
-    private sealed class SkillsListCommand : ICommand
+    private sealed class SkillsListCommand : Command<int?>
     {
-        public string Verb => "skills";
-        public IReadOnlyList<string> Syntax => ["skills", "skills <member>"];
-        public string Description => "Shows each party member's spendable skill points, learned ranked skills (level & mastery tier), and class promotion history.";
+        public override string Verb => "skills";
+        public override IReadOnlyList<string> Syntax => ["skills", "skills <member>"];
+        public override string Description => "Shows each party member's spendable skill points, learned ranked skills (level & mastery tier), and class promotion history.";
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
 
-        public bool TryRun(IReadOnlyList<string> words, DomainContext context)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out int? payload)
         {
+            payload = null;
             if (words.Count == 0 || !words[0].Equals(Verb, StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
 
-            CampaignContext campaign = CampaignContext.Of(context);
-            int? only = null;
-            if (words.Count == 2 && int.TryParse(words[1], out int parsed))
+            if (words.Count == 1)
             {
-                only = parsed;
-            }
-            else if (words.Count > 1)
-            {
-                campaign.Emit(new RefusedFact("Usage: skills [member]"));
                 return true;
             }
 
+            if (words.Count == 2 && int.TryParse(words[1], out int parsed))
+            {
+                payload = parsed;
+                return true;
+            }
+
+            return false;
+        }
+
+        public override void Run(DomainContext context, int? only)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
             for (int i = 0; i < campaign.Campaign.Party.Count; i++)
             {
                 if (only is int target && i + 1 != target)
@@ -1027,137 +1034,137 @@ public sealed class SkillsDomain : ITalesDomain
                 string list = parts.Count > 0 ? string.Join(", ", parts) : "none";
                 campaign.Emit(new TextFact($"[{i + 1}] {c.Name} ({c.ClassText}) — {c.SkillPoints} skill pts; skills: {list}."));
             }
-
-            return true;
         }
     }
 
-    private sealed class SkillRaiseCommand : ICommand
+    private sealed class SkillRaiseCommand : Command<(int Member, string Skill, int Ranks)>
     {
-        public string Verb => "skill";
-        public IReadOnlyList<string> Syntax => ["skill raise <member> <skill>", "skill raise <member> <skill> <ranks>"];
-        public string Description => "Spends skill points to raise a character's learned ranked skill.";
+        public override string Verb => "skill";
+        public override IReadOnlyList<string> Syntax => ["skill raise <member> <skill>", "skill raise <member> <skill> <ranks>"];
+        public override string Description => "Spends skill points to raise a character's learned ranked skill.";
 
-        public bool TryRun(IReadOnlyList<string> words, DomainContext context)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string Skill, int Ranks) payload)
         {
-            if (words.Count == 0 || !words[0].Equals(Verb, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            CampaignContext campaign = CampaignContext.Of(context);
+            payload = default;
             if (words.Count is < 4 or > 5
+                || !words[0].Equals(Verb, StringComparison.OrdinalIgnoreCase)
                 || !words[1].Equals("raise", StringComparison.OrdinalIgnoreCase)
                 || !int.TryParse(words[2], out int member))
             {
-                campaign.Emit(new RefusedFact("Usage: skill raise <member> <skill> [ranks]"));
-                return true;
+                return false;
             }
 
             int ranks = 1;
             if (words.Count == 5 && (!int.TryParse(words[4], out ranks) || ranks < 1))
             {
-                campaign.Emit(new RefusedFact("Usage: skill raise <member> <skill> [ranks]"));
-                return true;
+                return false;
             }
 
-            RaiseSkill(campaign.Runner, member, words[3], ranks, campaign.FactSink);
+            payload = (member, words[3], ranks);
             return true;
+        }
+
+        public override void Run(DomainContext context, (int Member, string Skill, int Ranks) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            RaiseSkill(campaign.Runner, payload.Member, payload.Skill, payload.Ranks, campaign.FactSink);
         }
     }
 
-    private sealed class TeachCommand : ICommand
+    private sealed class TeachCommand : Command<(int Member, string? Skill)>
     {
-        public string Verb => "teach";
-        public IReadOnlyList<string> Syntax => ["teach <member>", "teach <member> <skill>"];
-        public string Description => "Inside a skill_teacher event, learns a new skill or upgrades mastery tier for a party member.";
+        public override string Verb => "teach";
+        public override IReadOnlyList<string> Syntax => ["teach <member>", "teach <member> <skill>"];
+        public override string Description => "Inside a skill_teacher event, learns a new skill or upgrades mastery tier for a party member.";
 
-        public bool TryRun(IReadOnlyList<string> words, DomainContext context)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string? Skill) payload)
         {
-            if (words.Count == 0 || !words[0].Equals(Verb, StringComparison.OrdinalIgnoreCase))
+            payload = default;
+            if (words.Count is < 2 or > 3
+                || !words[0].Equals(Verb, StringComparison.OrdinalIgnoreCase)
+                || !int.TryParse(words[1], out int member))
             {
                 return false;
             }
 
+            payload = (member, words.Count == 3 ? words[2] : null);
+            return true;
+        }
+
+        public override string? Refusal(DomainContext context, (int Member, string? Skill) payload) =>
+            TeacherStateOf(context.State).Open is null ? "teach can only be used while speaking with a skill teacher." : null;
+
+        public override void Run(DomainContext context, (int Member, string? Skill) payload)
+        {
             CampaignContext campaign = CampaignContext.Of(context);
-            if (TeacherStateOf(campaign.State).Open is not Definition teacher)
-            {
-                campaign.Emit(new RefusedFact("teach can only be used while speaking with a skill teacher."));
-                return true;
-            }
-
-            if (words.Count is < 2 or > 3 || !int.TryParse(words[1], out int member))
-            {
-                campaign.Emit(new RefusedFact("Usage: teach <member> [skill]"));
-                return true;
-            }
-
+            Definition teacher = TeacherStateOf(campaign.State).Open!;
             List<TeacherOffer> offers = OffersOf(campaign.Rules, teacher);
             TeacherOffer? chosen;
-            if (words.Count == 2)
+            if (payload.Skill is null)
             {
                 if (offers.Count != 1)
                 {
                     campaign.Emit(new RefusedFact($"Name which skill to train: {string.Join(", ", offers.Select(o => o.Skill.Id))}."));
-                    return true;
+                    return;
                 }
 
                 chosen = offers[0];
             }
             else
             {
-                string token = words[2];
+                string token = payload.Skill;
                 List<TeacherOffer> matches = offers.Where(o =>
                     string.Equals(o.Skill.Id, token, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(o.Skill.QualifiedId, token, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(o.Skill.Name, token, StringComparison.OrdinalIgnoreCase))
                     .OrderBy(o => o.Tier.Rank)
                     .ToList();
-                int currentTier = member >= 1 && member <= campaign.Campaign.Party.Count && matches.Count > 0
-                    && campaign.Campaign.Party[member - 1].RankedSkills.TryGetValue(matches[0].Skill.Id, out RankedSkill? rs)
+                int currentTier = payload.Member >= 1 && payload.Member <= campaign.Campaign.Party.Count && matches.Count > 0
+                    && campaign.Campaign.Party[payload.Member - 1].RankedSkills.TryGetValue(matches[0].Skill.Id, out RankedSkill? rs)
                     ? rs.Tier
                     : 0;
                 chosen = matches.FirstOrDefault(o => o.Tier.Rank > currentTier) ?? matches.LastOrDefault();
                 if (chosen is null)
                 {
                     campaign.Emit(new RefusedFact($"This teacher does not offer '{token}'. Offers: {string.Join(", ", offers.Select(o => o.Skill.Id))}."));
-                    return true;
+                    return;
                 }
             }
 
-            TeachSkill(campaign.Runner, member, chosen.Skill, chosen.Tier, chosen.Cost, chosen.Currency, teacher, chosen.GuardPath, campaign.FactSink);
-            return true;
+            TeachSkill(campaign.Runner, payload.Member, chosen.Skill, chosen.Tier, chosen.Cost, chosen.Currency, teacher, chosen.GuardPath, campaign.FactSink);
         }
     }
 
-    private sealed class PromoteCommand : ICommand
+    private sealed class PromoteCommand : Command<(int Member, string ClassToken)>
     {
-        public string Verb => "promote";
-        public IReadOnlyList<string> Syntax => ["promote <member> <class>"];
-        public string Description => "Promotes a party member along their class's branching promotion ladder.";
+        public override string Verb => "promote";
+        public override IReadOnlyList<string> Syntax => ["promote <member> <class>"];
+        public override string Description => "Promotes a party member along their class's branching promotion ladder.";
 
-        public bool TryRun(IReadOnlyList<string> words, DomainContext context)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string ClassToken) payload)
         {
-            if (words.Count == 0 || !words[0].Equals(Verb, StringComparison.OrdinalIgnoreCase))
+            payload = default;
+            if (words.Count != 3
+                || !words[0].Equals(Verb, StringComparison.OrdinalIgnoreCase)
+                || !int.TryParse(words[1], out int member))
             {
                 return false;
             }
 
-            CampaignContext campaign = CampaignContext.Of(context);
-            if (words.Count != 3 || !int.TryParse(words[1], out int member))
-            {
-                campaign.Emit(new RefusedFact("Usage: promote <member> <class>"));
-                return true;
-            }
-
-            if (campaign.Rules.Find(DefinitionTypes.Class, words[2], out string? problem) is not Definition target)
-            {
-                campaign.Emit(new RefusedFact(problem ?? $"There is no class '{words[2]}'."));
-                return true;
-            }
-
-            PromoteClass(campaign.Runner, member, target, null, campaign.FactSink);
+            payload = (member, words[2]);
             return true;
+        }
+
+        public override void Run(DomainContext context, (int Member, string ClassToken) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (campaign.Rules.Find(DefinitionTypes.Class, payload.ClassToken, out string? problem) is not Definition target)
+            {
+                campaign.Emit(new RefusedFact(problem ?? $"There is no class '{payload.ClassToken}'."));
+                return;
+            }
+
+            PromoteClass(campaign.Runner, payload.Member, target, null, campaign.FactSink);
         }
     }
 }

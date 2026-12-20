@@ -48,6 +48,47 @@ public sealed class EventsDomain : ITalesDomain
     public void Register(DomainRegistration domain)
     {
         domain.StateSection(Section);
+        domain.Command(new CampaignActionCommand());
+    }
+
+    private sealed class CampaignActionCommand : Command<string>
+    {
+        public override string Verb => "act";
+
+        public override IReadOnlyList<string> Syntax => ["act <id>"];
+
+        public override string Description => "Runs a declared campaign action by ID.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string payload)
+        {
+            payload = "";
+            if (words.Count != 2 || !words[0].Equals(Verb, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (!campaign.Runner.HasCampaignAction(words[1]))
+            {
+                return false;
+            }
+
+            // In a tactical area, let TacticsCommands' `act` own tactical timed actions with the same ID.
+            if (Tactics.TacticsArea.Find(context.Definitions, campaign.Campaign.Area.QualifiedId) is Tactics.TacticsArea setup
+                && Tactics.TacticalWorld.FindAction(context.Definitions, setup.Placements.Select(p => p.Body), words[1]) is not null)
+            {
+                return false;
+            }
+
+            payload = words[1];
+            return true;
+        }
+
+        public override void Run(DomainContext context, string actionId)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.TryRunCampaignAction(actionId, campaign.Dice, campaign.FactSink);
+        }
     }
 }
 

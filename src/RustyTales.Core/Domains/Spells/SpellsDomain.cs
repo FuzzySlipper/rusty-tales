@@ -188,31 +188,39 @@ public sealed class SpellsDomain : ITalesDomain
         }
     }
 
-    private sealed class SpellsListCommand : ICommand
+    private sealed class SpellsListCommand : Command<int?>
     {
-        public string Verb => "spells";
-        public IReadOnlyList<string> Syntax => ["spells", "spells <member>"];
-        public string Description => "Lists each party member's known spells with their costs (and memorised copies, when the class prepares spells).";
+        public override string Verb => "spells";
+        public override IReadOnlyList<string> Syntax => ["spells", "spells <member>"];
+        public override string Description => "Lists each party member's known spells with their costs (and memorised copies, when the class prepares spells).";
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
 
-        public bool TryRun(IReadOnlyList<string> words, DomainContext context)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out int? payload)
         {
+            payload = null;
             if (words.Count == 0 || !words[0].Equals(Verb, StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
 
-            CampaignContext campaign = CampaignContext.Of(context);
-            int? only = null;
-            if (words.Count == 2 && CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, words[1], out int parsed))
+            if (words.Count == 1)
             {
-                only = parsed;
-            }
-            else if (words.Count > 1)
-            {
-                campaign.Emit(new RefusedFact("Usage: spells [member]"));
                 return true;
             }
 
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (words.Count == 2 && CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, words[1], out int parsed))
+            {
+                payload = parsed;
+                return true;
+            }
+
+            return false;
+        }
+
+        public override void Run(DomainContext context, int? only)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
             for (int i = 0; i < campaign.Campaign.Party.Count; i++)
             {
                 if (only is int target && i + 1 != target)
@@ -238,8 +246,6 @@ public sealed class SpellsDomain : ITalesDomain
                 string preparedText = prepared.Count > 0 ? $"; memorised: {string.Join(", ", prepared)}" : "";
                 campaign.Emit(new TextFact($"[{i + 1}] {c.Name} ({c.ClassText}) — spells: {knownText}{preparedText}."));
             }
-
-            return true;
         }
     }
 

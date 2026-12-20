@@ -397,6 +397,7 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
 
         scratch.Write("ext-rules/scripts/rules_ext.ts", """
             extendCommand("search", {
+                owner: "features",
                 decide: (words) => {
                     if (words[1] === "secret-stash") return "take";
                     return "pass";
@@ -409,6 +410,7 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
             });
 
             extendCommand("pass", {
+                owner: "clock",
                 decide: () => ({ kind: "pass" }),
                 run: () => {},
             });
@@ -425,6 +427,7 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
             });
 
             extendCommand("pass", {
+                owner: "clock",
                 decide: (_words, state) => {
                     if (state.mode === "bad_roll") {
                         const r = roll(6);
@@ -454,6 +457,7 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
             });
 
             extendCommand("search", {
+                owner: "features",
                 decide: (words, state) => {
                     if (state.mode === "camp_take" && words[1] === "secret-stash") return "take";
                     if (state.mode === "refuse_search") return { kind: "refuse", reason: "Too dark to search." };
@@ -641,6 +645,7 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
                 """);
             scratch.Write(Path.Combine(extId, "scripts", "ext.ts"), """
                 extendCommand("search", {
+                    owner: "features",
                     decide: () => "pass",
                     run: () => {},
                 });
@@ -1692,6 +1697,7 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
                 set("mode", words[1] ?? "pass");
             });
             extendCommand("pass", {
+                owner: "clock",
                 decide: (_words, state) => {
                     slice("views");
                     if (state.mode === "bad_op") {

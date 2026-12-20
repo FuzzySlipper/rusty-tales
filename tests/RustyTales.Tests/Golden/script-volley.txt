@@ -97,14 +97,19 @@ A script registers handlers at its top level, and does everything else inside th
                                                 only when `when` returns true.
   extendCommand(verb, { owner?, decide, run })  wraps a matched built-in domain verb in two phases (dependent-first along
                                                 `requires`); ordinary gameplay commands are extensible by default (protected
-                                                modal/meta commands opt out). Optional `owner` scopes shared verbs (such as
-                                                "identify" or "pass") to one owning domain. Read-only `decide(words, state, owner)`
+                                                modal/meta commands opt out). Shared verbs owned by multiple domains (such as
+                                                "identify", "pass", or "act") require an explicit `owner` selector so modules
+                                                never silently intercept another owner. Read-only `decide(words, state, owner)`
                                                 returns "pass" (leaving verb, RNG, and turn cost untouched),
                                                 { kind: "refuse", reason }, or "take"; effectful `run(words, state, owner)` runs only on "take".
   addCommandForm(verb, { syntax, description,   adds an alternate syntax form to an extensible built-in verb when no built-in
                  gate?, decide, run })          form matches (after the active CommandGate allows the verb; omit `gate` for
-                                                outside gates, or pass a gate ID / "any"). Shares two-phase `decide`/`run`
-                                                and surfaces syntax/description in `help` and `tales schema`.
+                                                outside gates, or pass a gate ID / "any"). Dispatch order: (1) built-in domain
+                                                commands (including tactical and declared campaign `act <id>`) wrapped by matching
+                                                `extendCommand` handlers; (2) matching `addCommandForm` handlers (dependent-first,
+                                                registration order within a module); (3) standalone module `command(...)` (outside
+                                                gates); (4) runner built-in fallback / usage refusal when every added form passes.
+                                                Surfaced in `help` and `tales schema`.
   on(name, (event, state) => { ... })           handles a domain event point (after C# handlers), a directly required module's
                                                 declared exported event ("<module>:<event>"), or a deprecated legacy signal ("signal:<name>");
                                                 every subscribed module's handler runs, in load order.
