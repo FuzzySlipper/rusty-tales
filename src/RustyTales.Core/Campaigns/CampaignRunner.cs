@@ -3,6 +3,8 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
+using RustyTales.Core.Domains.Systemic;
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Grids;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Clock;
@@ -51,7 +53,7 @@ public sealed partial class CampaignRunner
         "hold <input>",
         "release [input]",
         "status",
-        "help [command]",
+        "help [command|all]",
     ];
 
     /// <summary>Sorted custom command verbs registered by loaded module scripts (omitting <c>{ hidden: true }</c> commands unless requested).</summary>
@@ -362,9 +364,22 @@ public sealed partial class CampaignRunner
                     ? "tactics"
                     : "exploration";
 
-        List<string> commands = CommandListFor(_rules.Domains, _rules.Scripts)
-            .Split(", ", StringSplitOptions.RemoveEmptyEntries)
-            .ToList();
+        List<string> commands = [.. ContextualCommandList()];
+        foreach (string verb in ScriptCommandVerbs(_rules.Scripts))
+        {
+            if (!commands.Contains(verb, StringComparer.Ordinal))
+            {
+                commands.Add(verb);
+            }
+        }
+
+        foreach (ScriptCommandFormInfo form in ActiveCommandForms(all: false))
+        {
+            if (!commands.Contains(form.Syntax, StringComparer.Ordinal))
+            {
+                commands.Add(form.Syntax);
+            }
+        }
 
         List<string> targets = [];
         foreach (Character member in _state.Party)
@@ -1143,22 +1158,514 @@ public sealed partial class CampaignRunner
         return facts;
     }
 
+    /// <summary>
+    /// Context-filtered gameplay command syntaxes relevant to the current gate, area mode,
+    /// and loaded campaign content. Used by <c>help</c>, the play console, and input routing.
+    /// </summary>
+    public IReadOnlyList<string> ContextualCommandList()
+    {
+        List<string> entries = [];
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        void Add(string syntax)
+        {
+            if (seen.Add(syntax))
+            {
+                entries.Add(syntax);
+            }
+        }
+
+        if (_state.PendingCombat is not null)
+        {
+            Add("status");
+            Add("look");
+            Add("help [command|all]");
+            return entries;
+        }
+
+        if (_state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null)
+        {
+            Add("choose <n>");
+            if (CurrentViews().Count > 0)
+            {
+                Add("view <member>");
+            }
+
+            Add("status");
+            Add("look");
+            Add("help [command|all]");
+            return entries;
+        }
+
+        if (_state.PendingPrompt is not null)
+        {
+            Add("answer <text>");
+            Add("cancel");
+            Add("leave");
+            Add("status");
+            Add("look");
+            Add("help [command|all]");
+            return entries;
+        }
+
+        if (OpenGate() is CommandGate gate)
+        {
+            bool hasOwnerCommands = _rules.Domains.CommandEntries.Any(e =>
+                StringComparer.OrdinalIgnoreCase.Equals(e.Owner, gate.Kind) && gate.Verbs.Contains(e.Command.Verb));
+            foreach ((string owner, ICommand cmd) in _rules.Domains.CommandEntries)
+            {
+                if (!gate.Verbs.Contains(cmd.Verb))
+                {
+                    continue;
+                }
+
+                if (hasOwnerCommands && !StringComparer.OrdinalIgnoreCase.Equals(owner, gate.Kind))
+                {
+                    continue;
+                }
+
+                foreach (string syntax in cmd.Syntax)
+                {
+                    Add(syntax);
+                }
+            }
+
+            Add("leave");
+            Add("status");
+            Add("look");
+            Add("help [command|all]");
+            return entries;
+        }
+
+        if (_state.PendingAsk is not null)
+        {
+            Add("ask <topic>");
+            Add("ask <npc> about <topic>");
+            Add("tell <topic>");
+            Add("tell <npc> about <topic>");
+            Add("topics");
+            Add("bye");
+            Add("leave");
+            Add("status");
+            Add("look");
+            Add("help [command|all]");
+            return entries;
+        }
+
+        HelpFilterContext ctx = CaptureHelpFilterContext();
+        foreach ((string owner, ICommand cmd) in _rules.Domains.CommandEntries)
+        {
+            if (!IsCommandRelevant(owner, cmd.Verb, ctx))
+            {
+                continue;
+            }
+
+            foreach (string syntax in cmd.Syntax)
+            {
+                Add(syntax);
+            }
+        }
+
+        foreach (string syntax in BuiltInCommandSyntax)
+        {
+            string verb = syntax.Split(' ')[0];
+            if (IsBuiltInRelevant(verb, ctx))
+            {
+                Add(syntax);
+            }
+        }
+
+        return entries;
+    }
+
+    /// <summary>
+    /// Static module-level relevant built-in gameplay command verbs for <c>tales schema --module</c>,
+    /// derived from loaded ruleset/campaign definitions without requiring a live session.
+    /// </summary>
+    public static IReadOnlyList<string> RelevantVerbsFor(RuleSet rules, DomainRegistry domains)
+    {
+        List<Definition> areas = rules.OfType(DefinitionTypes.Area).ToList();
+        Definition? campaign = rules.OfType(DefinitionTypes.Campaign).FirstOrDefault();
+        bool hasParty = campaign is null
+            ? (rules.OfType(DefinitionTypes.Class).Any()
+                || rules.OfType(DefinitionTypes.Race).Any()
+                || rules.OfType(DefinitionTypes.CharacterCreation).Any()
+                || rules.OfType(DefinitionTypes.Npc).Any())
+            : PartyDomain.SizeOf(campaign).Max > 0;
+        bool multiMemberParty = campaign is null ? hasParty : PartyDomain.SizeOf(campaign).Max > 1;
+        bool isContinuous = areas.Any(a => a.Json.TryGetProperty("continuous", out _));
+        bool isGrid = areas.Count == 0 || areas.Any(a => !a.Json.TryGetProperty("continuous", out _));
+        bool isTactics = rules.OfType(TacticsTypes.Tactics).Any();
+        bool isPlaceMesh = areas.Any(a => a.Json.TryGetProperty("place_mesh", out _));
+        bool hasClock = isTactics || isContinuous || areas.Any(a => a.Json.TryGetProperty("clock", out _));
+        bool hasSpells = hasParty && rules.OfType(DefinitionTypes.Spell).Any();
+        bool hasSkills = hasParty && (rules.OfType(SkillsDomain.SkillType).Any()
+            || rules.OfType(DefinitionTypes.Advancement).Any(a => a.Json.TryGetProperty("skills", out _) || a.Json.TryGetProperty("promotions", out _)));
+        bool hasItems = rules.OfType(DefinitionTypes.Item).Any();
+        bool hasRecipes = rules.OfType(CraftingDomain.Recipe).Any();
+        bool hasClassesOrAdvancement = hasParty && (rules.OfType(DefinitionTypes.Class).Any() || rules.OfType(DefinitionTypes.Advancement).Any());
+        bool hasActors = areas.Any(a => a.Json.TryGetProperty("actors", out JsonElement el) && el.ValueKind == JsonValueKind.Array && el.GetArrayLength() > 0)
+            || (campaign?.Json.TryGetProperty("roaming_parties", out JsonElement rp) == true && rp.ValueKind == JsonValueKind.Array && rp.GetArrayLength() > 0);
+        bool hasObjects = areas.Any(a => a.Json.TryGetProperty("objects", out JsonElement el) && el.ValueKind == JsonValueKind.Array && el.GetArrayLength() > 0);
+        bool hasInteractables = areas.Any(a => a.Json.TryGetProperty("interactables", out JsonElement el) && el.ValueKind == JsonValueKind.Array && el.GetArrayLength() > 0);
+        bool hasDoorsOrSearch = areas.Any(a => a.Json.TryGetProperty("doors", out _) || a.Json.TryGetProperty("search", out _)) || hasObjects;
+        bool hasTilemap = areas.Any(a => a.Json.TryGetProperty("tilemap", out _));
+        bool hasSystemic = rules.OfType(SystemicDefinitions.Interaction).Any() || rules.OfType(SystemicDefinitions.Stimulus).Any();
+        bool hasCampaignActions = campaign?.Json.TryGetProperty("actions", out JsonElement actEl) == true && actEl.ValueKind == JsonValueKind.Array && actEl.GetArrayLength() > 0;
+        bool hasCodex = campaign?.Json.TryGetProperty("codex", out _) == true;
+        bool hasJournal = hasCodex || rules.OfType(DefinitionTypes.Event).Any(e => e.Json.TryGetProperty("journal", out _));
+        bool hasTransport = rules.OfType(DefinitionTypes.Transport).Any();
+        bool hasContainers = hasItems && rules.OfType(DefinitionTypes.Item).Any(i => i.Json.TryGetProperty("container", out _));
+        bool hasFormation = isTactics && (multiMemberParty || rules.OfType(TacticsFormations.Formation).Any());
+        bool has3dCamera = isContinuous || isPlaceMesh || areas.Any(a => a.Json.TryGetProperty("camera", out _));
+        bool hasViews = rules.OfType(DefinitionTypes.Event).Any(e => e.Json.TryGetProperty("views", out _));
+
+        HelpFilterContext ctx = new(
+            HasParty: hasParty,
+            MultiMemberParty: multiMemberParty,
+            IsContinuous: isContinuous,
+            HasGrid: isGrid && GridWorldDomain.IsIn(domains),
+            IsTactics: isTactics,
+            IsPlaceMesh: isPlaceMesh,
+            HasClock: hasClock,
+            HasSpells: hasSpells,
+            HasSkills: hasSkills,
+            HasItems: hasItems,
+            HasRecipes: hasRecipes,
+            HasClassesOrAdvancement: hasClassesOrAdvancement,
+            HasActors: hasActors,
+            HasObjects: hasObjects,
+            HasInteractables: hasInteractables,
+            HasDoorsOrSearch: hasDoorsOrSearch,
+            HasTilemap: hasTilemap,
+            HasSystemic: hasSystemic,
+            HasCampaignActions: hasCampaignActions,
+            HasCodex: hasCodex,
+            HasJournal: hasJournal,
+            HasTransport: hasTransport,
+            HasContainers: hasContainers,
+            HasFormation: hasFormation,
+            Has3dCamera: has3dCamera,
+            HasViews: hasViews);
+
+        // Include gated town-service verbs in static module schema only if the campaign actually defines that event kind.
+        HashSet<string> definedEventKinds = rules.OfType(DefinitionTypes.Event)
+            .Where(e => e.Json.TryGetProperty("kind", out JsonElement k) && k.ValueKind == JsonValueKind.String)
+            .Select(e => e.Json.GetProperty("kind").GetString()!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        List<string> verbs = [];
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        foreach ((string owner, ICommand cmd) in domains.CommandEntries)
+        {
+            bool relevant = owner switch
+            {
+                "shop" => definedEventKinds.Contains("shop"),
+                "temple" => definedEventKinds.Contains("temple"),
+                "training" => definedEventKinds.Contains("training"),
+                "tavern" => definedEventKinds.Contains("tavern"),
+                "vault" => definedEventKinds.Contains("vault"),
+                "travel_service" => definedEventKinds.Contains("travel"),
+                "choices" => definedEventKinds.Contains("choice") || definedEventKinds.Contains("prompt") || definedEventKinds.Contains("menu"),
+                _ => IsCommandRelevant(owner, cmd.Verb, ctx),
+            };
+
+            if (relevant && seen.Add(cmd.Verb))
+            {
+                verbs.Add(cmd.Verb);
+            }
+        }
+
+        foreach (string syntax in BuiltInCommandSyntax)
+        {
+            string verb = syntax.Split(' ')[0];
+            if (IsBuiltInRelevant(verb, ctx) && seen.Add(verb))
+            {
+                verbs.Add(verb);
+            }
+        }
+
+        return verbs;
+    }
+
+    private sealed record HelpFilterContext(
+        bool HasParty,
+        bool MultiMemberParty,
+        bool IsContinuous,
+        bool HasGrid,
+        bool IsTactics,
+        bool IsPlaceMesh,
+        bool HasClock,
+        bool HasSpells,
+        bool HasSkills,
+        bool HasItems,
+        bool HasRecipes,
+        bool HasClassesOrAdvancement,
+        bool HasActors,
+        bool HasObjects,
+        bool HasInteractables,
+        bool HasDoorsOrSearch,
+        bool HasTilemap,
+        bool HasSystemic,
+        bool HasCampaignActions,
+        bool HasCodex,
+        bool HasJournal,
+        bool HasTransport,
+        bool HasContainers,
+        bool HasFormation,
+        bool Has3dCamera,
+        bool HasViews);
+
+    private HelpFilterContext CaptureHelpFilterContext()
+    {
+        (int _, int partyMax) = PartyDomain.SizeOf(_state.Campaign);
+        bool hasParty = _state.Party.Count > 0 || partyMax > 0;
+        bool multiMemberParty = _state.Party.Count > 1 || partyMax > 1;
+        bool isContinuous = ContinuousWorldDomain.IsActive(_state);
+        bool isTactics = TacticsArea.Find(_rules, _state.Area.QualifiedId) is not null;
+        bool isPlaceMesh = _state.Area.Json.TryGetProperty("place_mesh", out _);
+        bool hasClock = EvaluateClock(_state.Area).RunsClock || isTactics || isContinuous;
+        bool hasGrid = !isContinuous && GridWorldDomain.IsIn(_rules.Domains);
+        bool hasSpells = hasParty && _rules.OfType(DefinitionTypes.Spell).Any();
+        bool hasSkills = hasParty && (_rules.OfType(SkillsDomain.SkillType).Any()
+            || _rules.OfType(DefinitionTypes.Advancement).Any(a => a.Json.TryGetProperty("skills", out _) || a.Json.TryGetProperty("promotions", out _)));
+        bool hasItems = _rules.OfType(DefinitionTypes.Item).Any() || _state.Inventory.Copies.Any() || _state.FloorItems.Count > 0;
+        bool hasRecipes = _rules.OfType(CraftingDomain.Recipe).Any();
+        bool hasClassesOrAdvancement = hasParty && (_rules.OfType(DefinitionTypes.Class).Any() || _rules.OfType(DefinitionTypes.Advancement).Any());
+        bool hasActors = (_state.Area.Json.TryGetProperty("actors", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.Array && aEl.GetArrayLength() > 0)
+            || Actors.InArea(_state.Area).Count > 0;
+        bool hasObjects = (_state.Area.Json.TryGetProperty("objects", out JsonElement oEl) && oEl.ValueKind == JsonValueKind.Array && oEl.GetArrayLength() > 0)
+            || Board.AllInArea(_state.Area).Count > 0;
+        bool hasInteractables = _state.Area.Json.TryGetProperty("interactables", out JsonElement iEl) && iEl.ValueKind == JsonValueKind.Array && iEl.GetArrayLength() > 0;
+        bool hasDoorsOrSearch = _state.Area.Json.TryGetProperty("doors", out _) || _state.Area.Json.TryGetProperty("search", out _) || hasObjects;
+        bool hasTilemap = _state.Area.Json.TryGetProperty("tilemap", out _);
+        bool hasSystemic = _rules.OfType(SystemicDefinitions.Interaction).Any() || _rules.OfType(SystemicDefinitions.Stimulus).Any();
+        bool hasCampaignActions = _state.Campaign.Json.TryGetProperty("actions", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.Array && actEl.GetArrayLength() > 0;
+        bool hasCodex = _state.Campaign.Json.TryGetProperty("codex", out _);
+        bool hasJournal = hasCodex || _rules.OfType(DefinitionTypes.Event).Any(e => e.Json.TryGetProperty("journal", out _));
+        bool hasTransport = _state.Transport is not null || _rules.OfType(DefinitionTypes.Transport).Any();
+        bool hasContainers = hasItems && _rules.OfType(DefinitionTypes.Item).Any(i => i.Json.TryGetProperty("container", out _));
+        bool hasFormation = isTactics && (multiMemberParty || _rules.OfType(TacticsFormations.Formation).Any());
+        bool has3dCamera = isContinuous || isPlaceMesh || _state.Area.Json.TryGetProperty("camera", out _);
+        bool hasViews = CurrentViews().Count > 0;
+
+        return new HelpFilterContext(
+            hasParty,
+            multiMemberParty,
+            isContinuous,
+            hasGrid,
+            isTactics,
+            isPlaceMesh,
+            hasClock,
+            hasSpells,
+            hasSkills,
+            hasItems,
+            hasRecipes,
+            hasClassesOrAdvancement,
+            hasActors,
+            hasObjects,
+            hasInteractables,
+            hasDoorsOrSearch,
+            hasTilemap,
+            hasSystemic,
+            hasCampaignActions,
+            hasCodex,
+            hasJournal,
+            hasTransport,
+            hasContainers,
+            hasFormation,
+            has3dCamera,
+            hasViews);
+    }
+
+    private static bool IsCommandRelevant(string owner, string verb, HelpFilterContext ctx) => owner switch
+    {
+        "vault" or "shop" or "temple" or "training" or "tavern" or "travel_service" or "choices" => false,
+        "continuous" => ctx.IsContinuous,
+        "world_interaction" => ctx.IsContinuous || ctx.HasInteractables,
+        "place_mesh" => ctx.IsPlaceMesh,
+        "tactics" => ctx.IsTactics && (verb != "formation" || ctx.HasFormation),
+        "grid" => ctx.HasGrid && (verb != "dismount" || ctx.HasTransport),
+        "automap" => ctx.HasGrid,
+        "spells" => ctx.HasSpells,
+        "skills" => ctx.HasSkills,
+        "crafting" => ctx.HasRecipes,
+        "equipment" => ctx.HasParty && ctx.HasItems && (verb is not ("stow" or "unpack" or "contents") || ctx.HasContainers),
+        "hotbar" => ctx.HasParty && verb != "ui-drop" && (verb != "quickspell" || ctx.HasSpells),
+        "party" => ctx.HasParty && verb switch
+        {
+            "reorder" => ctx.MultiMemberParty,
+            "view" => ctx.HasViews,
+            "level" or "milestone" or "improve" or "former" => ctx.HasClassesOrAdvancement,
+            _ => true,
+        },
+        "actors" => ctx.HasActors,
+        "events" => ctx.HasCampaignActions,
+        "clock" => ctx.HasClock,
+        "systemic" => ctx.HasSystemic,
+        "world_camera" => ctx.Has3dCamera,
+        "interaction" => verb switch
+        {
+            "ask" or "tell" or "topics" or "bye" => false,
+            "cast" => ctx.HasSpells && (ctx.HasObjects || ctx.HasInteractables || ctx.HasActors),
+            "use" or "give" => ctx.HasParty && ctx.HasItems && (ctx.HasObjects || ctx.HasInteractables || ctx.HasActors),
+            _ => ctx.HasObjects || ctx.HasInteractables,
+        },
+        "features" => verb switch
+        {
+            "drop" or "take" or "pickup" or "get" or "grab" or "throw" => ctx.HasParty && ctx.HasItems,
+            "eye" => ctx.HasSpells,
+            "map" => ctx.HasGrid,
+            "click" => ctx.HasObjects || ctx.HasTilemap,
+            "search" or "open" or "pick" or "force" => ctx.HasDoorsOrSearch || (ctx.HasGrid && ctx.HasParty),
+            _ => true,
+        },
+        _ => true,
+    };
+
+    private static bool IsBuiltInRelevant(string verb, HelpFilterContext ctx) => verb switch
+    {
+        "status" or "help" => true,
+        "talk" => ctx.HasActors,
+        "act" => ctx.HasCampaignActions,
+        "journal" => ctx.HasJournal || ctx.HasParty,
+        "codex" => ctx.HasCodex,
+        "leave" => false,
+        "tick" => ctx.HasGrid || ctx.HasClock || ctx.HasActors,
+        "wait" or "pause" or "resume" or "superhot" or "hold" or "release" => ctx.HasClock,
+        _ => true,
+    };
+
+    /// <summary>Module-added command forms (<c>addCommandForm</c>) visible in the current gate (or all when <paramref name="all"/> is true).</summary>
+    public IReadOnlyList<ScriptCommandFormInfo> ActiveCommandForms(bool all)
+    {
+        IReadOnlyList<ScriptCommandFormInfo>? forms = _rules.Scripts?.CommandForms;
+        if (forms is null || forms.Count == 0)
+        {
+            return [];
+        }
+
+        if (all)
+        {
+            return forms;
+        }
+
+        string? activeGate = CurrentGateName();
+        return forms
+            .Where(form => string.Equals(form.Gate, activeGate, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+    }
+
+    private string? CurrentGateName()
+    {
+        if (OpenGate() is CommandGate gate)
+        {
+            return gate.Kind;
+        }
+
+        if (_state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null)
+        {
+            return "choice";
+        }
+
+        if (_state.PendingPrompt is not null)
+        {
+            return "prompt";
+        }
+
+        if (_state.PendingAsk is not null)
+        {
+            return "ask";
+        }
+
+        return null;
+    }
+
+    /// <summary>Formats visible module script commands with optional usage/description metadata for help output.</summary>
+    public static IReadOnlyList<string> FormatScriptCommands(ScriptSet? scripts)
+    {
+        if (scripts is null || scripts.Modules.Count == 0)
+        {
+            return [];
+        }
+
+        List<string> result = [];
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        foreach (string verb in ScriptCommandVerbs(scripts))
+        {
+            if (!seen.Add(verb))
+            {
+                continue;
+            }
+
+            ScriptCommandInfo? help = scripts.Modules
+                .Where(m => m.CommandHelp.ContainsKey(verb))
+                .Select(m => m.CommandHelp[verb])
+                .FirstOrDefault();
+            if (help is null)
+            {
+                result.Add(verb);
+            }
+            else if (!string.IsNullOrWhiteSpace(help.Usage) && !string.IsNullOrWhiteSpace(help.Description))
+            {
+                result.Add($"{help.Usage} ({help.Description})");
+            }
+            else if (!string.IsNullOrWhiteSpace(help.Description))
+            {
+                result.Add($"{verb} ({help.Description})");
+            }
+            else if (!string.IsNullOrWhiteSpace(help.Usage))
+            {
+                result.Add(help.Usage);
+            }
+            else
+            {
+                result.Add(verb);
+            }
+        }
+
+        return result;
+    }
+
     private void ShowHelp(string? topic, List<PlayFact> facts)
     {
-        IReadOnlyList<string> scriptVerbs = ScriptCommandVerbs(_rules.Scripts);
+        IReadOnlyList<string> scriptSummaries = FormatScriptCommands(_rules.Scripts);
         if (string.IsNullOrWhiteSpace(topic))
         {
-            facts.Add(new TextFact($"Commands: {CommandListFor(_rules.Domains)}."));
-            if (scriptVerbs.Count > 0)
+            IReadOnlyList<string> contextual = ContextualCommandList();
+            facts.Add(new TextFact($"Commands: {string.Join(", ", contextual)}."));
+            if (scriptSummaries.Count > 0)
             {
-                facts.Add(new TextFact($"Module commands: {string.Join(", ", scriptVerbs)}."));
+                facts.Add(new TextFact($"Module commands: {string.Join("; ", scriptSummaries)}."));
+            }
+
+            IReadOnlyList<ScriptCommandFormInfo> activeForms = ActiveCommandForms(all: false);
+            if (activeForms.Count > 0)
+            {
+                facts.Add(new TextFact($"Module command forms: {string.Join("; ", activeForms.Select(f => $"{f.Syntax} ({f.Description})"))}."));
+            }
+
+            facts.Add(new TextFact("Type 'help <command>' for usage and details, or 'help all' to list every registered command."));
+            return;
+        }
+
+        string query = topic.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries)[0].ToLowerInvariant();
+        if (query == "all")
+        {
+            facts.Add(new TextFact($"All commands: {CommandListFor(_rules.Domains)}."));
+            if (scriptSummaries.Count > 0)
+            {
+                facts.Add(new TextFact($"Module commands: {string.Join("; ", scriptSummaries)}."));
+            }
+
+            IReadOnlyList<ScriptCommandFormInfo> allForms = ActiveCommandForms(all: true);
+            if (allForms.Count > 0)
+            {
+                facts.Add(new TextFact($"Module command forms: {string.Join("; ", allForms.Select(f => f.Gate is null ? $"{f.Syntax} ({f.Description})" : $"{f.Syntax} [{f.Gate}] ({f.Description})"))}."));
             }
 
             facts.Add(new TextFact("Type 'help <command>' for usage and details on a specific command."));
             return;
         }
-
-        string query = topic.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries)[0].ToLowerInvariant();
         (List<string> syntaxes, List<string> descriptions) = SyntaxesForVerb(_rules.Domains, query);
         List<ScriptCommandFormInfo> extraForms = _rules.Scripts?.CommandForms
             .Where(form => string.Equals(form.Verb, query, StringComparison.Ordinal))

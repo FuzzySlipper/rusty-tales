@@ -500,6 +500,52 @@ internal static class SchemaCommand
                 .Concat(declared.Events.Select(declaredEvent => new { kind = "event", id = $"{manifest.Id}:{declaredEvent.Name}" }));
         }).ToList();
 
+        List<ModuleScriptsLoaded> visibleScripts = scripted
+            .Where(module => visible.Contains(module.Id))
+            .ToList();
+        var moduleCommands = visibleScripts.SelectMany(module => module.Commands
+            .Where(verb => !module.HiddenCommands.Contains(verb))
+            .OrderBy(verb => verb, StringComparer.OrdinalIgnoreCase)
+            .Select(verb =>
+            {
+                module.CommandHelp.TryGetValue(verb, out ScriptCommandInfo? help);
+                return new
+                {
+                    module = module.Id,
+                    verb,
+                    usage = help?.Usage,
+                    description = help?.Description,
+                    costsTime = !module.ZeroCostCommands.Contains(verb),
+                };
+            })).ToList();
+        var commandForms = visibleScripts.SelectMany(module => module.CommandForms.Select(form => new
+        {
+            module = form.ModuleId,
+            verb = form.Verb,
+            syntax = form.Syntax,
+            description = form.Description,
+            gate = form.Gate,
+        })).ToList();
+        var commandExtensions = visibleScripts.SelectMany(module => module.CommandExtensions
+            .OrderBy(verb => verb, StringComparer.OrdinalIgnoreCase)
+            .Select(verb => new
+            {
+                module = module.Id,
+                verb,
+            })).ToList();
+        var views = visibleScripts.SelectMany(module => module.Views
+            .OrderBy(entry => entry.Key, StringComparer.Ordinal)
+            .Select(entry => new
+            {
+                module = module.Id,
+                name = entry.Key,
+                reads = entry.Value,
+            })).ToList();
+        var answeredHooks = hooks.Where(h => h.answeredBy.Count > 0).ToList();
+        IReadOnlyList<string> relevantCommands = set.Root!.Kind == ModuleKind.Assets
+            ? []
+            : RustyTales.Core.Campaigns.CampaignRunner.RelevantVerbsFor(rules, domains);
+
         if (output.Json)
         {
             output.WriteJson(new
@@ -533,9 +579,15 @@ internal static class SchemaCommand
                 skins,
                 variables,
                 hooks,
+                answeredHooks,
                 events,
                 behaviors,
                 exports,
+                commands = moduleCommands,
+                commandForms,
+                commandExtensions,
+                views,
+                relevantCommands,
                 authoringTips = new[]
                 {
                     "Group related definitions into JSON arrays in a single .json file (e.g. events.json, monsters.json).",
@@ -547,7 +599,11 @@ internal static class SchemaCommand
         }
 
         output.Line($"Scoped schema for {set.Root!.Id} ({ModuleKinds.Name(set.Root.Kind)}, ruleset: {rulesetModule?.Manifest.Id ?? "none"})");
-        output.Line($"  combat presentation: {presentation}");
+        if (combats.Count > 0 || campaign?.Json.TryGetProperty("combat_presentation", out _) == true)
+        {
+            output.Line($"  combat presentation: {presentation}");
+        }
+
         if (campaign is not null)
         {
             string partyMode = campaign.Json.TryGetProperty("starting_party", out JsonElement sp)
@@ -573,17 +629,22 @@ internal static class SchemaCommand
         WriteIdList(output, "assets", assets.Select(a => $"{a.id} [{a.media}: {string.Join("/", a.slots)}]"));
         WriteIdList(output, "skins", skins.Select(s => s.id));
         WriteIdList(output, "variables", variables.Select(v => $"{v.scope}.var.{v.id} ({v.type})"));
-        WriteIdList(output, "hooks", hooks.Select(h => h.answeredBy.Count == 0 ? $"{h.name} (unanswered)" : $"{h.name} ({string.Join(", then ", h.answeredBy)})"));
+        WriteIdList(output, "hooks", answeredHooks.Select(h => $"{h.name} ({string.Join(", then ", h.answeredBy)})"));
         WriteIdList(output, "events", events.Where(e => e.handledBy.Count > 0).Select(e => $"{e.name} ({string.Join(", then ", e.handledBy)})"));
+        WriteIdList(output, "commands", moduleCommands.Select(c => string.IsNullOrWhiteSpace(c.description) ? $"{c.module}:{c.verb}" : $"{c.module}:{c.verb} ({c.description})"));
+        WriteIdList(output, "forms", commandForms.Select(f => f.gate is null ? $"{f.syntax} [{f.module}] ({f.description})" : $"{f.syntax} [{f.module}, gate: {f.gate}] ({f.description})"));
+        WriteIdList(output, "extends", commandExtensions.Select(e => $"{e.module}:{e.verb}"));
+        WriteIdList(output, "views", views.Select(v => v.reads.Count == 0 ? $"{v.module}:{v.name}" : $"{v.module}:{v.name} (reads: {string.Join(", ", v.reads)})"));
         WriteIdList(output, "behaviors", behaviors.Select(b => $"{b.id} {b.config}"));
         WriteIdList(output, "exports", exports.Select(e => $"{e.kind} {e.id}"));
+        WriteIdList(output, "play cmds", relevantCommands);
         if (behaviors.Count > 0 || exports.Count > 0)
         {
             output.Line("  (`tales module inspect <module> behaviors` or `exports` gives each one's description, state, payload and an attachment example.)");
         }
 
         output.Line();
-        output.Line("Authoring tips: use multi-definition JSON arrays, \"extends\" for variants, and \"type\": \"patch\" for overrides.");
+        output.Line("Authoring tips: use multi-definition JSON arrays, \"extends\" for variants, and \"type\": \"patch\" for overrides; run `tales schema scripts` for all hook/event points.");
         return TalesCli.Ok;
     }
 
