@@ -310,6 +310,11 @@ export default function talesHarness(pi: ExtensionAPI): void {
       return { handled: false };
     }
     const roomContext = formatParserRoomContext(obsRes.observation);
+    const sirMeta = {
+      screen: typeof obsRes.observation?.screen === "string" ? obsRes.observation.screen : null,
+      area: typeof obsRes.observation?.position?.area === "string" ? obsRes.observation.position.area : null,
+      room_context: roomContext,
+    };
     const userPrompt = buildParserUserPrompt(roomContext, rawCommand);
     const endpoint = /\/chat\/completions$/i.test(sirUrl) ? sirUrl : `${sirUrl}/chat/completions`;
     let rawText = "";
@@ -337,6 +342,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
           latency_ms: Date.now() - startedMs,
           ok: false,
           error: `HTTP ${resp.status}`,
+          ...sirMeta,
         });
         return { handled: false };
       }
@@ -351,6 +357,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
         latency_ms: Date.now() - startedMs,
         ok: false,
         error: err?.message || String(err),
+        ...sirMeta,
       });
       return { handled: false };
     }
@@ -367,6 +374,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
         ok: false,
         parse_error: parsedOut.error,
         raw_output: rawText.slice(0, 240),
+        ...sirMeta,
       });
       return { handled: false };
     }
@@ -385,6 +393,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
           kind: "command",
           cmds: val.cmds,
           skipped: checked.reason,
+          ...sirMeta,
         });
         return { handled: false };
       }
@@ -427,6 +436,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
         executed_cmds: executedCmds,
         any_accepted: anyAccepted,
         auto_accepted: finalAccepted && anyAccepted,
+        ...sirMeta,
       });
 
       if (anyAccepted && lastParsed) {
@@ -454,6 +464,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
         ok: true,
         kind: "clarify",
         msg: val.msg,
+        ...sirMeta,
       });
       return { handled: false, note: `[Sir clarify] ${val.msg}` };
     }
@@ -470,6 +481,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
       item: val.item,
       target: val.target,
       reason: val.reason,
+      ...sirMeta,
     });
     return {
       handled: false,
