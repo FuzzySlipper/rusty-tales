@@ -1101,4 +1101,156 @@ public sealed class ExplorationRestAndRoamingTests
             });
             """);
     }
+
+    [Fact]
+    public void AmbushStep_AppliesPerActionConditionAndEquippedItemUpkeepOnce_ThroughLiveCombatSaveAndCompletion()
+    {
+        // Covers R12005-13: stepping into a live ambush with an existing each_action_turn condition
+        // (Chilled: -1 HP) and equipped each_turn item (Charger Ring: +2 Energy) applies upkeep ONCE
+        // to the state the fight uses, survives immediate save/load, and persists after fight completion.
+        using TempModules scratch = new();
+        scratch.Manifest("up-art", """
+            { "format": 1, "id": "up-art", "kind": "assets", "version": "1.0.0", "title": "UP Art", "requires": [], "provenance": "Test fixture" }
+            """);
+        string rulesDir = Path.Combine(scratch.Root, "up-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "up-rules", "kind": "ruleset", "version": "1.0.0", "title": "UP Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "track", "id": "energy", "name": "Energy", "min": 0, "max": "100", "start": "10" },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "slot", "id": "ring", "name": "Ring", "kinds": ["ring"] },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
+              { "type": "class", "id": "scout", "name": "Scout", "levels": [ { "xp": 0, "hp": "50" } ] },
+              {
+                "type": "condition",
+                "id": "chilled",
+                "name": "Chilled",
+                "modifiers": [],
+                "each_action_turn": [
+                  { "op": "damage", "track": "hp", "amount": "1" }
+                ]
+              },
+              {
+                "type": "item",
+                "id": "charger_ring",
+                "name": "Charger Ring",
+                "kind": "ring",
+                "cost": 10,
+                "currency": "gp",
+                "weight": 0,
+                "modifiers": [],
+                "each_turn": [
+                  { "op": "heal", "track": "energy", "amount": "2" }
+                ]
+              },
+              { "type": "action", "id": "wait", "name": "Wait", "cost": { "act": 1 }, "target": "self", "always": [] },
+              { "type": "action", "id": "strike", "name": "Smite", "cost": { "act": 1 }, "target": "enemy", "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "50" } ] },
+              { "type": "monster", "id": "slime", "name": "Slime", "xp": 5, "tracks": { "hp": "10" }, "actions": [ { "action": "wait" } ] },
+              {
+                "type": "combat",
+                "id": "standard",
+                "name": "Standard",
+                "initiative": "10",
+                "initiative_by": "creature",
+                "initiative_order": "highest-first",
+                "initiative_each": "combat",
+                "track": "hp",
+                "round_seconds": 6,
+                "budget": [ { "id": "act", "per_turn": 1 } ],
+                "defeated": "self.hp <= 0",
+                "actions": [ { "action": "strike" }, { "action": "wait" } ]
+              },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "scout": { "gp": "10" } } }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "up-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            { "format": 1, "id": "up-camp", "kind": "campaign", "version": "1.0.0", "title": "UP Camp", "provenance": "Test fixture", "requires": [ { "id": "up-rules", "version": ">=1.0.0" }, { "id": "up-art", "version": ">=1.0.0" } ] }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              { "type": "encounter", "id": "slime_ambush", "name": "Slime Ambush", "monsters": [ { "monster": "up-rules:slime", "count": 1 } ] },
+              {
+                "type": "area",
+                "id": "road",
+                "name": "Road",
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } },
+                "wandering": {
+                  "every": 1,
+                  "chance": 1,
+                  "combat": "up-rules:standard",
+                  "encounters": [ { "encounter": "slime_ambush", "weight": 1 } ]
+                }
+              },
+              {
+                "type": "npc",
+                "id": "hero",
+                "control": "manual",
+                "character": {
+                  "id": "hero",
+                  "name": "Hero",
+                  "race": "up-rules:human",
+                  "creation": "up-rules:standard",
+                  "levels": [ { "class": "up-rules:scout", "gain": 50 } ],
+                  "experience": 0,
+                  "attributes": { "str": 10 },
+                  "tracks": { "hp": { "current": 50, "max": 50 }, "energy": { "current": 10, "max": 100 } },
+                  "balances": { "gp": 10 },
+                  "equipment": ["up-rules:charger_ring"],
+                  "conditions": ["up-rules:chilled"]
+                }
+              },
+              { "type": "campaign", "id": "main", "name": "UP Camp", "start": { "area": "road", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 91);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+
+        // Step east into guaranteed live ambush:
+        // Chilled (-1 HP: 50 -> 49) and Charger Ring (+2 Energy: 10 -> 12) MUST apply ONCE to the fight state!
+        List<PlayFact> stepFacts = runner.Execute("east", DeterministicRandom.Shared);
+        Assert.NotNull(state.PendingCombat);
+        Assert.Single(stepFacts.OfType<SceneDamageFact>());
+        Assert.Single(stepFacts.OfType<SceneHealFact>());
+
+        CombatObservation liveObs = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatantObservation liveHero = liveObs.Combatants.Single(c => c.Side == 0);
+        Assert.Equal(49m, liveHero.Tracks["hp"]);
+        Assert.Equal(12m, liveHero.Tracks["energy"]);
+
+        // Immediate save & reload on a fresh ModuleSet preserves the exact post-upkeep fight tracks:
+        string saveJson = SaveFile.ToJson(state, set);
+        ModuleSet freshSet = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        List<ModuleDiagnostic> loadProblems = [];
+        CampaignState? reloadedState = SaveFile.Read(Encoding.UTF8.GetBytes(saveJson), "upkeep-ambush.save.json", freshSet, loadProblems);
+        Assert.NotNull(reloadedState);
+        Assert.Empty(loadProblems);
+        CampaignRunner reloaded = new(freshSet.Rules!, reloadedState!);
+        CombatObservation reloadedObs = reloaded.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatantObservation reloadedHero = reloadedObs.Combatants.Single(c => c.Side == 0);
+        Assert.Equal(49m, reloadedHero.Tracks["hp"]);
+        Assert.Equal(12m, reloadedHero.Tracks["energy"]);
+
+        // Win the fight and verify post-fight sync keeps the upkeep changes (NOT reverted to 50/10):
+        WinActiveFight(reloaded);
+        Assert.Null(reloaded.State.PendingCombat);
+        Assert.Equal(49m, reloaded.State.Party[0].Tracks["hp"].Current);
+        Assert.Equal(12m, reloaded.State.Party[0].Tracks["energy"].Current);
+    }
 }

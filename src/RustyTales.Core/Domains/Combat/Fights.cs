@@ -305,6 +305,11 @@ public sealed class Fights(CampaignRunner runner)
             throw new InvalidOperationException("A campaign combat is already pending.");
         }
 
+        if (runner.TryFlushExplorationTurnUpkeepBeforeFight(dice, facts) && State.Ended)
+        {
+            return null;
+        }
+
         long combatSequence = checked(++CombatDomain.StateOf(State.Domains).Sequence);
         // Every campaign fight draws from its own keyed scope, so the same seed
         // rolls the same fight whether members are manual or automatic, and a

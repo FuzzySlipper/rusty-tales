@@ -432,6 +432,48 @@ public sealed partial class CampaignRunner
     private int _boardSlideDepth;
     private int _areaEnteredDepth;
     private bool _inTurnHook;
+    private bool _pendingExplorationTurnUpkeep;
+    private bool _flushedTurnUpkeepThisCommand;
+
+    /// <summary>
+    /// Flushes the spent exploration action's per-turn upkeep once before a fight snapshots
+    /// <see cref="CampaignState.Party"/> (R12005-13), so live combatants, saved continuations,
+    /// and post-fight sync all see the exact upkeep result without double-applying it.
+    /// </summary>
+    internal bool TryFlushExplorationTurnUpkeepBeforeFight(DiceRoller dice, List<PlayFact> facts)
+    {
+        if (_nestedCommandDepth != 0
+            || !_pendingExplorationTurnUpkeep
+            || _flushedTurnUpkeepThisCommand
+            || _state.Ended
+            || _state.PendingCombat is not null)
+        {
+            return false;
+        }
+
+        _flushedTurnUpkeepThisCommand = true;
+        Upkeep.AdvanceTurn(dice, facts);
+        PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+        return true;
+    }
+
+    private bool CommandLikelyConsumesTurn(string[] words, string verb, DomainContext context)
+    {
+        if (words.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (ICommand cmd in _rules.Domains.Commands)
+        {
+            if (cmd.Verb == verb && cmd.Matches(words, context))
+            {
+                return cmd.CostsTime(words);
+            }
+        }
+
+        return verb is not ("look" or "status" or "help" or "journal" or "codex" or "tick" or "leave" or "view");
+    }
 
     /// <summary>The area cell currently triggering a cell event, or -1 when outside one; published to campaign.event handlers.</summary>
     internal int TriggerCellX { get; set; } = -1;
@@ -490,7 +532,15 @@ public sealed partial class CampaignRunner
             for (int i = 0; i < cost; i++)
             {
                 _state.ElapsedTurns++;
-                Upkeep.AdvanceTurn(dice, facts);
+                if (_flushedTurnUpkeepThisCommand)
+                {
+                    _flushedTurnUpkeepThisCommand = false;
+                }
+                else
+                {
+                    Upkeep.AdvanceTurn(dice, facts);
+                }
+
                 if ((IsPerActionTurnMode() || string.Equals(verb, "pass", StringComparison.OrdinalIgnoreCase))
                     && !_state.Ended
                     && !IsAwaitingInput()
@@ -981,6 +1031,15 @@ public sealed partial class CampaignRunner
             verb = words[0].ToLowerInvariant();
         }
 
+        bool outerExplorationCommand = _nestedCommandDepth == 0 && startedInExploration;
+        if (outerExplorationCommand)
+        {
+            _flushedTurnUpkeepThisCommand = false;
+            _pendingExplorationTurnUpkeep = CommandLikelyConsumesTurn(words, verb, Context(dice, facts));
+        }
+
+        try
+        {
         if (!_rules.Domains.TryRun(words, Context(dice, facts), out bool domainCostsTime))
         {
             switch (verb)
@@ -1122,6 +1181,15 @@ public sealed partial class CampaignRunner
 
         Lighting.RecordExploredCells();
         return facts;
+        }
+        finally
+        {
+            if (outerExplorationCommand)
+            {
+                _pendingExplorationTurnUpkeep = false;
+                _flushedTurnUpkeepThisCommand = false;
+            }
+        }
     }
 
     private List<PlayFact>? TryRunScriptViewCommand(string command)

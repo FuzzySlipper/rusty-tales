@@ -63,6 +63,37 @@ public sealed class Upkeep(CampaignRunner runner)
 
     internal void AdvanceTurn(DiceRoller dice, List<PlayFact> facts)
     {
+        if (State.PendingCombat is not null && runner.Fights.ActiveCombatRunner is CombatRunner liveCombat)
+        {
+            for (int index = 0; index < State.Party.Count; index++)
+            {
+                Character character = State.Party[index];
+                if (liveCombat.CombatantById(character.EffectiveId) is not Combatant liveTarget)
+                {
+                    continue;
+                }
+
+                foreach (Definition condition in liveTarget.Creature.Conditions.ToList())
+                {
+                    if (condition.Json.TryGetProperty("each_action_turn", out JsonElement turnOps))
+                    {
+                        liveCombat.ApplyScriptOperationsToCombatant(liveTarget, condition, "$.each_action_turn", turnOps);
+                    }
+                }
+
+                foreach (CombatItemCopy copy in liveTarget.Items.Where(item => item.IsEquipped && !item.Consumed).ToList())
+                {
+                    if (copy.Item.Json.TryGetProperty("each_turn", out JsonElement turnOps))
+                    {
+                        liveCombat.ApplyScriptOperationsToCombatant(liveTarget, copy.Item, "$.each_turn", turnOps);
+                    }
+                }
+            }
+
+            runner.Fights.SyncPendingCombatIfActive();
+            return;
+        }
+
         for (int index = 0; index < State.Party.Count; index++)
         {
             Character character = State.Party[index];
