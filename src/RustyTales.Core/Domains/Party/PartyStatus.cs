@@ -28,7 +28,7 @@ public sealed class PartyStatus(CampaignRunner runner)
         foreach (Character member in State.Party)
         {
             if (member.Conditions.Any(condition => HasDefinitionTag(condition, tag))
-                || member.Equipment.Any(item => HasDefinitionTag(item, tag)))
+                || member.Equipment.Any(item => HasDefinitionTag(item, tag) || Creature.HasWearerTag(item, tag)))
             {
                 return true;
             }

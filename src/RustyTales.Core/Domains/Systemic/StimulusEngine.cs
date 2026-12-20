@@ -321,8 +321,41 @@ public static class StimulusEngine
         DiceRoller dice,
         ConditionClockIndex index,
         List<PlayFact> facts,
-        bool applyCreatureTrackDamage = true)
+        bool applyCreatureTrackDamage = true) =>
+        DeliverStimulusCore(
+            runner,
+            stimulus,
+            rawAmount,
+            targetPlace,
+            sourcePlace,
+            nowMs,
+            dice,
+            index,
+            facts,
+            applyCreatureTrackDamage,
+            visitedPlaces: null,
+            skipExternalContainerProp: false);
+
+    internal static decimal DeliverStimulusCore(
+        CampaignRunner runner,
+        Definition stimulus,
+        decimal rawAmount,
+        EntityPlace targetPlace,
+        EntityPlace? sourcePlace,
+        long nowMs,
+        DiceRoller dice,
+        ConditionClockIndex index,
+        List<PlayFact> facts,
+        bool applyCreatureTrackDamage,
+        HashSet<string>? visitedPlaces,
+        bool skipExternalContainerProp)
     {
+        visitedPlaces ??= new HashSet<string>(StringComparer.Ordinal);
+        if (!visitedPlaces.Add(targetPlace.Key))
+        {
+            return 0m;
+        }
+
         ResolvedEntity? holder = Resolve(runner, targetPlace);
         if (holder is null || rawAmount <= 0m)
         {
@@ -348,26 +381,36 @@ public static class StimulusEngine
         RuleSet rules = runner.Rules;
         List<Definition> materials = BoundMaterialsOf(rules, holder.Tags);
 
-        // Phase 1: Non-flooring effective stimulus magnitude through existing damage_type modifiers.
-        List<Definition> modifierSources = [];
+        // Phase 1: Non-flooring effective stimulus magnitude through existing damage_type modifiers,
+        // threading each live ItemCopy so item.state.* modifiers evaluate identically to AdjustDamage.
+        List<(Definition Source, ItemCopy? Item)> modifierEntries = [];
         if (holder.Creature is Creature creature)
         {
-            modifierSources.AddRange(creature.ModifierSources());
+            modifierEntries.AddRange(creature.ModifierEntries());
         }
         else
         {
+            if (holder.ItemCopy is ItemCopy targetItemCopy)
+            {
+                modifierEntries.Add((targetItemCopy.Item, targetItemCopy));
+            }
+
             foreach (ActiveCondition active in holder.Conditions.Entries)
             {
-                modifierSources.Add(active.Condition);
+                modifierEntries.Add((active.Condition, null));
             }
         }
 
-        modifierSources.AddRange(materials);
+        foreach (Definition mat in materials)
+        {
+            modifierEntries.Add((mat, null));
+        }
+
         Evaluator evaluator = new(rules, dice);
         decimal effective = evaluator.AdjustStimulus(
             stimulus.Id,
             rawAmount,
-            modifierSources,
+            modifierEntries,
             holder.Creature,
             null,
             src => holder.Conditions.TryGetValues(src, out IReadOnlyDictionary<string, decimal> vals) ? vals : null);
@@ -375,6 +418,9 @@ public static class StimulusEngine
         facts.Add(new StimulusDeliveredFact(stimulus.QualifiedId, rawAmount, effective, targetPlace.Key, holder.Name, sourcePlace?.Key));
         if (effective <= 0m)
         {
+            // Even when this holder is immune (effective == 0), independent boundary recipients
+            // (for example an exposed held torch on a fire-immune wearer) start from the incoming rawAmount.
+            PropagateBoundaryExposure(runner, holder, stimulus, rawAmount, sourcePlace, nowMs, dice, index, facts, visitedPlaces, skipExternalContainerProp);
             return 0m;
         }
 
@@ -606,7 +652,73 @@ public static class StimulusEngine
                     capturedPosZ));
         }
 
+        // Phase 6: Independent boundary exposure (opt-in exposed worn items & exposed container contents),
+        // starting each recipient from the incoming rawAmount rather than this holder's post-modifier effective.
+        PropagateBoundaryExposure(runner, holder, stimulus, rawAmount, sourcePlace, nowMs, dice, index, facts, visitedPlaces, skipExternalContainerProp);
+
         return effective;
+    }
+
+    private static void PropagateBoundaryExposure(
+        CampaignRunner runner,
+        ResolvedEntity holder,
+        Definition stimulus,
+        decimal rawAmount,
+        EntityPlace? sourcePlace,
+        long nowMs,
+        DiceRoller dice,
+        ConditionClockIndex index,
+        List<PlayFact> facts,
+        HashSet<string> visitedPlaces,
+        bool skipExternalContainerProp)
+    {
+        RuleSet rules = runner.Rules;
+
+        // Opt-in worn equipment exposure when a stimulus reaches the wearer (skip if source was already one of this wearer's worn items).
+        if (holder.Place.Kind == EntityPlaceKind.PartyMember
+            && holder.Character is Character wearer
+            && !(sourcePlace is { Kind: EntityPlaceKind.WornItem } wornSrc && wornSrc.MemberIndex == holder.Place.MemberIndex))
+        {
+            List<EnumeratedItemCopy> wornItems = ItemPlaceResolver.EnumerateEquipment(rules, wearer, holder.Place.MemberIndex).ToList();
+            foreach (EnumeratedItemCopy worn in wornItems)
+            {
+                if (visitedPlaces.Contains(worn.Place.Key))
+                {
+                    continue;
+                }
+
+                bool defaultAllow = IsWornItemExposed(rules, worn.Copy.Item);
+                if (AskTransmit(runner, dice, facts, stimulus, rawAmount, "worn", holder.Place.Key, holder.Kind, sourcePlace?.Key, worn.Place.Key, defaultAllow, nowMs))
+                {
+                    DeliverStimulusCore(runner, stimulus, rawAmount, worn.Place, sourcePlace, nowMs, dice, index, facts, applyCreatureTrackDamage: true, visitedPlaces, skipExternalContainerProp: false);
+                }
+            }
+        }
+
+        // External stimulus entering a container with exposed_contents: true (or explicitly allowed by systemic.transmit).
+        if (!skipExternalContainerProp
+            && HasContainerChildren(holder)
+            && (sourcePlace is null || !IsDescendantPlace(runner, sourcePlace.Key, holder.Place.Key)))
+        {
+            CampaignContext ctx = new(runner, dice, facts);
+            bool defaultAllow = ContainerAllowsExternalContents(rules, holder, stimulus);
+            List<string> children = rules.Domains.EnumerateTargetChildren(ctx, holder.Place.Key).ToList();
+            foreach (string childKey in children)
+            {
+                if (visitedPlaces.Contains(childKey))
+                {
+                    continue;
+                }
+
+                if (AskTransmit(runner, dice, facts, stimulus, rawAmount, "contents", holder.Place.Key, holder.Kind, sourcePlace?.Key, childKey, defaultAllow, nowMs))
+                {
+                    EntityPlace childPlace = EntityPlace.TryParse(childKey, out EntityPlace? parsed) && parsed is not null
+                        ? parsed
+                        : EntityPlace.Custom(childKey);
+                    DeliverStimulusCore(runner, stimulus, rawAmount, childPlace, sourcePlace ?? holder.Place, nowMs, dice, index, facts, applyCreatureTrackDamage: true, visitedPlaces, skipExternalContainerProp: false);
+                }
+            }
+        }
     }
 
     /// <summary>Drains all cross-area expiries and periodic emissions due at or before <paramref name="nowMs"/> in strict <c>(DueGameMs, PlaceKey)</c> order.</summary>
@@ -705,21 +817,34 @@ public static class StimulusEngine
                     continue;
                 }
 
-                List<EntityPlace> targets = ResolveEmissionTargets(runner, holder, emit.Scope, emit.Respect);
+                List<EntityPlace> targets = ResolveEmissionTargets(runner, holder, emit.Scope, emit.Respect, stim, emit.Amount, dueMs, dice, facts);
+                bool isContentsScope = emit.Scope is "contents" or "touching";
+                HashSet<string> pulseVisited = new(StringComparer.Ordinal);
                 foreach (EntityPlace target in targets)
                 {
-                    DeliverStimulus(runner, stim, emit.Amount, target, place, dueMs, dice, index, facts);
+                    DeliverStimulusCore(runner, stim, emit.Amount, target, place, dueMs, dice, index, facts, applyCreatureTrackDamage: true, pulseVisited, skipExternalContainerProp: isContentsScope);
                 }
             }
         }
     }
 
     /// <summary>Resolves all target places in <paramref name="scope"/> relative to <paramref name="source"/> through the registered <see cref="IWorldTargetProvider"/>s, excluding self and deduplicating by canonical place key.</summary>
-    public static List<EntityPlace> ResolveEmissionTargets(CampaignRunner runner, ResolvedEntity source, string scope, string? respect = null)
+    public static List<EntityPlace> ResolveEmissionTargets(
+        CampaignRunner runner,
+        ResolvedEntity source,
+        string scope,
+        string? respect = null,
+        Definition? stimulus = null,
+        decimal amount = 0m,
+        long nowMs = 0,
+        DiceRoller? dice = null,
+        List<PlayFact>? facts = null)
     {
         HashSet<string> seen = new(StringComparer.Ordinal) { source.Place.Key };
         List<EntityPlace> targets = [];
-        CampaignContext ctx = new(runner, new DiceRoller(Kernel.Random.DeterministicRandom.Shared, runner.State.Seed, "target.emit"), []);
+        DiceRoller effectiveDice = dice ?? new DiceRoller(Kernel.Random.DeterministicRandom.Shared, runner.State.Seed, "target.emit");
+        List<PlayFact> effectiveFacts = facts ?? [];
+        CampaignContext ctx = new(runner, effectiveDice, effectiveFacts);
 
         void AddKey(string placeKey)
         {
@@ -781,16 +906,45 @@ public static class StimulusEngine
             switch (s)
             {
                 case "contents":
-                    foreach (string child in runner.Rules.Domains.EnumerateTargetChildren(ctx, source.Place.Key))
+                {
+                    Queue<ResolvedEntity> pending = new();
+                    pending.Enqueue(source);
+                    HashSet<string> expanded = new(StringComparer.Ordinal) { source.Place.Key };
+                    while (pending.Count > 0)
                     {
-                        AddKey(child);
+                        ResolvedEntity cur = pending.Dequeue();
+                        bool defaultAllow = stimulus is null || ContainerAllowsBoundary(runner.Rules, cur, stimulus);
+                        foreach (string child in runner.Rules.Domains.EnumerateTargetChildren(ctx, cur.Place.Key))
+                        {
+                            if (stimulus is not null
+                                && !AskTransmit(runner, effectiveDice, effectiveFacts, stimulus, amount, "contents", cur.Place.Key, cur.Kind, source.Place.Key, child, defaultAllow, nowMs))
+                            {
+                                continue;
+                            }
+
+                            AddKey(child);
+                            if (expanded.Add(child) && Resolve(runner, child) is ResolvedEntity childHolder && HasContainerChildren(childHolder))
+                            {
+                                pending.Enqueue(childHolder);
+                            }
+                        }
                     }
 
                     break;
+                }
 
                 case "container":
                     if (runner.Rules.Domains.ParentOfTarget(ctx, source.Place.Key) is string parentKey)
                     {
+                        if (stimulus is not null && Resolve(runner, parentKey) is ResolvedEntity parentHolder)
+                        {
+                            bool defaultAllow = ContainerAllowsBoundary(runner.Rules, parentHolder, stimulus);
+                            if (!AskTransmit(runner, effectiveDice, effectiveFacts, stimulus, amount, "container", parentKey, parentHolder.Kind, source.Place.Key, parentKey, defaultAllow, nowMs))
+                            {
+                                break;
+                            }
+                        }
+
                         AddKey(parentKey);
                     }
 
@@ -799,6 +953,17 @@ public static class StimulusEngine
                 case "holder":
                     if (runner.Rules.Domains.HolderOfTarget(ctx, source.Place.Key) is string holderKey)
                     {
+                        if (stimulus is not null && Resolve(runner, holderKey) is ResolvedEntity outerHolder)
+                        {
+                            bool defaultAllow = outerHolder.Place.Kind == EntityPlaceKind.AreaObject
+                                ? ContainerAllowsBoundary(runner.Rules, outerHolder, stimulus)
+                                : true;
+                            if (!AskTransmit(runner, effectiveDice, effectiveFacts, stimulus, amount, "holder", holderKey, outerHolder.Kind, source.Place.Key, holderKey, defaultAllow, nowMs))
+                            {
+                                break;
+                            }
+                        }
+
                         AddKey(holderKey);
                     }
 
@@ -1257,15 +1422,256 @@ public static class StimulusEngine
     internal static HashSet<string> CollectCreatureTags(Creature creature)
     {
         HashSet<string> tags = new(creature.Tags, StringComparer.OrdinalIgnoreCase);
-        foreach (Definition source in creature.ModifierSources())
+
+        static void AddDefinitionTags(HashSet<string> dst, Definition? def)
         {
-            foreach (string tag in SystemicDefinitions.ReadTags(source.Json))
+            if (def is null)
             {
-                tags.Add(tag);
+                return;
+            }
+
+            foreach (string tag in SystemicDefinitions.ReadTags(def.Json))
+            {
+                dst.Add(tag);
+            }
+        }
+
+        AddDefinitionTags(tags, creature.Monster);
+        AddDefinitionTags(tags, creature.Race);
+        foreach (Definition characterClass in creature.ClassLevels.Keys)
+        {
+            AddDefinitionTags(tags, characterClass);
+        }
+
+        foreach (Definition feature in creature.Features)
+        {
+            AddDefinitionTags(tags, feature);
+        }
+
+        foreach (Definition condition in creature.Conditions)
+        {
+            AddDefinitionTags(tags, condition);
+        }
+
+        // Equipped items do NOT leak their own `tags` (for example `torch_fuel`) onto the wearer;
+        // only explicit `wearer_tags` (for example `smoke_filter` on a damp cloak) grant tags while equipped.
+        foreach (ItemCopy copy in creature.Equipment.Copies)
+        {
+            if (copy.Item.Json.TryGetProperty("wearer_tags", out JsonElement wt) && wt.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement entry in wt.EnumerateArray())
+                {
+                    if (entry.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(entry.GetString()))
+                    {
+                        tags.Add(entry.GetString()!.Trim());
+                    }
+                }
             }
         }
 
         return tags;
+    }
+
+    internal static bool IsWornItemExposed(RuleSet rules, Definition item)
+    {
+        if (item.Json.TryGetProperty("exposed", out JsonElement exposedEl) && exposedEl.ValueKind == JsonValueKind.True)
+        {
+            return true;
+        }
+
+        if (item.Json.TryGetProperty("exposed", out JsonElement exposedFalse) && exposedFalse.ValueKind == JsonValueKind.False)
+        {
+            return false;
+        }
+
+        string slotId = SlotOfItem(rules, item);
+        foreach (Definition slot in rules.OfType(DefinitionTypes.Slot))
+        {
+            if (string.Equals(slot.Id, slotId, StringComparison.OrdinalIgnoreCase)
+                && slot.Json.TryGetProperty("exposed", out JsonElement slotExp)
+                && slotExp.ValueKind == JsonValueKind.True)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasContainerChildren(ResolvedEntity holder) =>
+        (holder.ItemCopy is ItemCopy { Contents.Count: > 0 })
+        || (holder.Place.Kind == EntityPlaceKind.AreaObject && holder.ObjectState?.Contents is { Count: > 0 });
+
+    private static bool IsDescendantPlace(CampaignRunner runner, string candidatePlace, string ancestorPlace)
+    {
+        if (string.Equals(candidatePlace, ancestorPlace, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        CampaignContext ctx = new(runner, new DiceRoller(Kernel.Random.DeterministicRandom.Shared, runner.State.Seed, "target.anc"), []);
+        string? cur = candidatePlace;
+        for (int depth = 0; depth < 32 && cur is not null; depth++)
+        {
+            cur = runner.Rules.Domains.ParentOfTarget(ctx, cur);
+            if (string.Equals(cur, ancestorPlace, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryGetContainerJson(RuleSet rules, ResolvedEntity holder, out JsonElement containerJson, out string? ownerModule)
+    {
+        if (holder.ItemCopy is ItemCopy copy
+            && copy.Item.Json.TryGetProperty("container", out JsonElement itemCont)
+            && itemCont.ValueKind == JsonValueKind.Object)
+        {
+            containerJson = itemCont;
+            ownerModule = copy.Item.Module;
+            return true;
+        }
+
+        if (holder.Place.Kind == EntityPlaceKind.AreaObject
+            && holder.Place.AreaId is string areaId
+            && holder.Place.TargetId is string objId
+            && rules.Find(DefinitionTypes.Area, areaId, out _) is Definition area
+            && TryFindAreaObject(area, objId, out JsonElement objJson)
+            && objJson.TryGetProperty("container", out JsonElement objCont)
+            && objCont.ValueKind == JsonValueKind.Object)
+        {
+            containerJson = objCont;
+            ownerModule = area.Module;
+            return true;
+        }
+
+        containerJson = default;
+        ownerModule = null;
+        return false;
+    }
+
+    private static bool IsContainerSealed(ResolvedEntity holder, JsonElement containerJson)
+    {
+        if (holder.ItemCopy is ItemCopy copy
+            && copy.State.TryGetValue("sealed", out Kernel.Expressions.Value itemSealed)
+            && itemSealed.Type == Kernel.Expressions.ExprType.Boolean)
+        {
+            return itemSealed.Boolean;
+        }
+
+        if (holder.ObjectState is WorldObjectState objState
+            && objState.Values.TryGetValue("sealed", out string? objSealed)
+            && bool.TryParse(objSealed, out bool parsedSealed))
+        {
+            return parsedSealed;
+        }
+
+        return containerJson.TryGetProperty("sealed", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.True;
+    }
+
+    private static bool MatchesStimulusRefList(RuleSet rules, JsonElement containerJson, string property, string? ownerModule, Definition stimulus)
+    {
+        if (!containerJson.TryGetProperty(property, out JsonElement listEl) || listEl.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
+
+        foreach (JsonElement entry in listEl.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(entry.GetString()))
+            {
+                continue;
+            }
+
+            string raw = entry.GetString()!;
+            if (string.Equals(raw, stimulus.Id, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(raw, stimulus.QualifiedId, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (rules.Find(SystemicDefinitions.Stimulus, raw, out _, ownerModule) is Definition resolved && resolved == stimulus)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal static bool ContainerAllowsBoundary(RuleSet rules, ResolvedEntity holder, Definition stimulus)
+    {
+        if (!TryGetContainerJson(rules, holder, out JsonElement containerJson, out string? ownerModule))
+        {
+            return true;
+        }
+
+        if (MatchesStimulusRefList(rules, containerJson, "blocks_stimuli", ownerModule, stimulus))
+        {
+            return false;
+        }
+
+        bool hasTransmits = containerJson.TryGetProperty("transmits", out JsonElement trEl)
+            && trEl.ValueKind == JsonValueKind.Array
+            && trEl.GetArrayLength() > 0;
+        if (hasTransmits)
+        {
+            return MatchesStimulusRefList(rules, containerJson, "transmits", ownerModule, stimulus);
+        }
+
+        return !IsContainerSealed(holder, containerJson);
+    }
+
+    internal static bool ContainerAllowsExternalContents(RuleSet rules, ResolvedEntity holder, Definition stimulus)
+    {
+        if (!TryGetContainerJson(rules, holder, out JsonElement containerJson, out _))
+        {
+            return false;
+        }
+
+        if (!containerJson.TryGetProperty("exposed_contents", out JsonElement expEl) || expEl.ValueKind != JsonValueKind.True)
+        {
+            return false;
+        }
+
+        return ContainerAllowsBoundary(rules, holder, stimulus);
+    }
+
+    private static bool AskTransmit(
+        CampaignRunner runner,
+        DiceRoller dice,
+        List<PlayFact> facts,
+        Definition stimulus,
+        decimal rawAmount,
+        string direction,
+        string boundaryPlace,
+        string boundaryKind,
+        string? sourcePlace,
+        string targetPlace,
+        bool defaultAllow,
+        long nowMs)
+    {
+        if (!runner.Rules.Domains.HookPoints.Contains(SystemicHooks.SystemicTransmit))
+        {
+            return defaultAllow;
+        }
+
+        SystemicTransmitAnswer? answer = runner.Rules.Domains.Ask(
+            SystemicHooks.SystemicTransmit,
+            new CampaignContext(runner, dice, facts),
+            new SystemicTransmitQuery(
+                stimulus.QualifiedId,
+                rawAmount,
+                direction,
+                boundaryPlace,
+                boundaryKind,
+                sourcePlace,
+                targetPlace,
+                defaultAllow,
+                nowMs));
+        return answer?.Allow ?? defaultAllow;
     }
 
     internal static int FindWornEquipIndex(RuleSet rules, Character member, string slotId, int slotPosition)
@@ -1299,8 +1705,10 @@ public static class StimulusEngine
         string kind = item.Json.TryGetProperty("kind", out JsonElement kEl) && kEl.ValueKind == JsonValueKind.String ? kEl.GetString()! : "gear";
         foreach (Definition slot in rules.OfType(DefinitionTypes.Slot))
         {
-            if (slot.Json.TryGetProperty("accepts", out JsonElement acc) && acc.ValueKind == JsonValueKind.Array
-                && acc.EnumerateArray().Any(e => e.ValueKind == JsonValueKind.String && string.Equals(e.GetString(), kind, StringComparison.OrdinalIgnoreCase)))
+            if ((slot.Json.TryGetProperty("kinds", out JsonElement kinds) && kinds.ValueKind == JsonValueKind.Array
+                    && kinds.EnumerateArray().Any(e => e.ValueKind == JsonValueKind.String && string.Equals(e.GetString(), kind, StringComparison.OrdinalIgnoreCase)))
+                || (slot.Json.TryGetProperty("accepts", out JsonElement acc) && acc.ValueKind == JsonValueKind.Array
+                    && acc.EnumerateArray().Any(e => e.ValueKind == JsonValueKind.String && string.Equals(e.GetString(), kind, StringComparison.OrdinalIgnoreCase))))
             {
                 return slot.Id;
             }

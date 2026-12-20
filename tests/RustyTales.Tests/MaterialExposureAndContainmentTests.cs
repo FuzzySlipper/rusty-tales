@@ -1,0 +1,597 @@
+using System.Text;
+using RustyTales.Cli;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Random;
+
+namespace RustyTales.Tests;
+
+/// <summary>
+/// Verification for #11996:
+/// - Equipped items' own <c>tags</c> do NOT leak onto the wearer's material tags (<c>CollectCreatureTags</c>),
+///   while explicit <c>wearer_tags</c> grant material/tag bindings only while equipped (reverted on unequip, preserved on reload).
+/// - <see cref="Evaluator.AdjustStimulus"/> threads each live <see cref="ItemCopy"/> so <c>item.state.*</c>
+///   modifiers evaluate on stimuli identically to direct damage.
+/// - Opt-in worn equipment exposure (<c>item.exposed</c> / <c>slot.exposed</c>) delivers the incoming
+///   <c>rawAmount</c> independently (even when the wearer is immune) without touching unexposed pack controls.
+/// - Containment transmission obeys <c>sealed</c>, <c>transmits</c>, <c>blocks_stimuli</c>, <c>exposed_contents</c>,
+///   nested container recursion, and the read-only <c>systemic.transmit</c> decision hook.
+/// - One condition timer owner on the game clock matches uninterrupted vs. save/resume across transfers.
+/// </summary>
+public sealed class MaterialExposureAndContainmentTests
+{
+    [Fact]
+    public void UnderworldsPitchTorch_DoesNotTagWearerAsTorchFuel_WhileExposedTorchLightsIndependentlyAndPackedControlStaysUnlit()
+    {
+        using TempModules scratch = new();
+        WriteExposureFixture(scratch);
+        string rulesDir = Path.Combine(scratch.Root, "exp-rules");
+        string campDir = Path.Combine(scratch.Root, "exp-camp");
+
+        Validate(scratch.Root, rulesDir, campDir);
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        // Case 1: Wearer has NO fire immunity, holds exposed pitch_torch in light slot, and carries spare pitch_torch in pack.
+        // Burning crate at [3, 3] pulses fire (amount 2) to adjacent [2, 3] (whose tile has soaked_tile halving tile fire 2 -> 1).
+        {
+            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+            runner.Begin(DeterministicRandom.Shared);
+            runner.Execute("soak-tile", DeterministicRandom.Shared);
+
+            runner.Execute("light crate", DeterministicRandom.Shared);
+            string pulseOut = string.Join("\n", runner.Execute("wait 3s", DeterministicRandom.Shared).Select(f => f.Describe()));
+            // Tile adjusted 2 -> 1, yet wearer still started from incoming 2 (20 -> 18 HP) and did NOT catch `lit`!
+            Assert.Contains("tile_evt=2->1", pulseOut, StringComparison.Ordinal);
+
+            // Wearer takes 2 HP fire damage (tile's 0.5 multiplier did NOT reduce the wearer's incoming 2) and does NOT catch `lit`!
+            Character hero = runner.State.Party[0];
+            Assert.Equal(18m, hero.Tracks["hp"].Current);
+            Assert.DoesNotContain(hero.ActiveConditions.Entries, c => c.Condition.Id == "lit");
+
+            // Exposed worn torch caught `lit`; spare packed torch stayed completely unlit.
+            string probe = string.Join("\n", runner.Execute("probe-torches", DeterministicRandom.Shared).Select(f => f.Describe()));
+            Assert.True(probe.Contains("worn=exp-rules:lit|pack=|", StringComparison.Ordinal), probe);
+        }
+
+        // Case 2: Wearer equips fire_ward_ring (fire multiplier 0 -> immune, effective=0 on wearer),
+        // yet exposed worn pitch_torch STILL receives the incoming rawAmount=2 independently and catches `lit`!
+        {
+            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+            runner.Begin(DeterministicRandom.Shared);
+            runner.Execute("equip 1 fire_ward_ring", DeterministicRandom.Shared);
+
+            runner.Execute("light crate", DeterministicRandom.Shared);
+            runner.Execute("wait 3s", DeterministicRandom.Shared);
+
+            Character hero = runner.State.Party[0];
+            Assert.Equal(20m, hero.Tracks["hp"].Current);
+            Assert.DoesNotContain(hero.ActiveConditions.Entries, c => c.Condition.Id == "lit");
+
+            string probe = string.Join("\n", runner.Execute("probe-torches", DeterministicRandom.Shared).Select(f => f.Describe()));
+            Assert.True(probe.Contains("worn=exp-rules:lit|pack=|", StringComparison.Ordinal), probe);
+        }
+    }
+
+    [Fact]
+    public void HousefireDampCloak_WearerTagsAndItemStateModifier_WorkWhileEquipped_RevertOnUnequip_AndPersistAcrossReload()
+    {
+        using TempModules scratch = new();
+        WriteExposureFixture(scratch);
+        string rulesDir = Path.Combine(scratch.Root, "exp-rules");
+        string campDir = Path.Combine(scratch.Root, "exp-camp");
+
+        Validate(scratch.Root, rulesDir, campDir);
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+        runner.Begin(DeterministicRandom.Shared);
+
+        // Damp cloak starts equipped with wearer_tags: ["smoke_filter"] and item.state.moisture = 2 (modifier: value "-item.state.moisture" on smoke).
+        // Delivering smoke amount 4 -> effective = 4 - 2 = 2 AND smoke_filter material grants `masked`!
+        string eqOut = string.Join("\n", runner.Execute("smoke-party", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("smoke_evt=4->2", eqOut, StringComparison.Ordinal);
+        Assert.Contains(runner.State.Party[0].ActiveConditions.Entries, c => c.Condition.Id == "masked");
+        Assert.Equal(18m, runner.State.Party[0].Tracks["hp"].Current);
+
+        // Save and reload while damp_cloak is equipped -> wearer_tags and item.state.moisture modifier persist identically.
+        string savedJson = SaveFile.ToJson(runner.State, set);
+        List<RustyTales.Kernel.Modules.ModuleDiagnostic> loadProblems = [];
+        CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "cloak-reload.json", set, loadProblems);
+        Assert.NotNull(loaded);
+        Assert.Empty(loadProblems);
+
+        CampaignRunner resumed = new(rules, loaded!);
+        resumed.Execute("clear-masked", DeterministicRandom.Shared);
+        string reloadOut = string.Join("\n", resumed.Execute("smoke-party", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("smoke_evt=4->2", reloadOut, StringComparison.Ordinal);
+        Assert.Contains(resumed.State.Party[0].ActiveConditions.Entries, c => c.Condition.Id == "masked");
+
+        // Unequip damp_cloak -> wearer loses `smoke_filter` wearer_tag and `moisture` modifier immediately!
+        resumed.Execute("clear-masked", DeterministicRandom.Shared);
+        string unequipOut = string.Join("\n", resumed.Execute("unequip 1 damp_cloak", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.DoesNotContain("refused", unequipOut, StringComparison.OrdinalIgnoreCase);
+
+        string bareOut = string.Join("\n", resumed.Execute("smoke-party", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("smoke_evt=4->4", bareOut, StringComparison.Ordinal);
+        Assert.DoesNotContain(resumed.State.Party[0].ActiveConditions.Entries, c => c.Condition.Id == "masked");
+    }
+
+    [Fact]
+    public void NestedContainers_OpenVsSealedTransmitsBlocks_AndReadOnlySystemicTransmitHook()
+    {
+        using TempModules scratch = new();
+        WriteExposureFixture(scratch, includeTransmitHook: false);
+        string rulesDir = Path.Combine(scratch.Root, "exp-rules");
+        string campDir = Path.Combine(scratch.Root, "exp-camp");
+
+        Validate(scratch.Root, rulesDir, campDir);
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        // Data-only transmission rules: open vs sealed vs sealed+transmits vs blocks_stimuli.
+        {
+            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+            runner.Begin(DeterministicRandom.Shared);
+            SeedFourNestedPouchesInChest(runner, rules);
+
+            runner.Execute("heat-chest", DeterministicRandom.Shared);
+            runner.Execute("wait 3s", DeterministicRandom.Shared);
+
+            string probe = string.Join("\n", runner.Execute("probe-chest-scrolls", DeterministicRandom.Shared).Select(f => f.Describe()));
+            // Index 0: open_pouch -> burning; Index 1: sealed_pouch -> sheltered;
+            // Index 2: vented_case (sealed + transmits:[fire]) -> burning; Index 3: warded_pouch (blocks_stimuli:[fire]) -> sheltered.
+            Assert.True(probe.Contains("s0=exp-rules:burning|s1=|s2=exp-rules:burning|s3=|", StringComparison.Ordinal), probe);
+        }
+
+        // Now with read-only systemic.transmit hook overriding open_pouch -> false and sealed_pouch -> true while returning null for others!
+        using TempModules scratchHook = new();
+        WriteExposureFixture(scratchHook, includeTransmitHook: true);
+        string rulesHookDir = Path.Combine(scratchHook.Root, "exp-rules");
+        string campHookDir = Path.Combine(scratchHook.Root, "exp-camp");
+        Validate(scratchHook.Root, rulesHookDir, campHookDir);
+        ModuleSet setHook = ModuleLoader.Load(campHookDir, [scratchHook.Root], domains: TalesDomains.Default);
+        Assert.True(setHook.IsValid, string.Join(Environment.NewLine, setHook.Diagnostics));
+        RuleSet rulesHook = setHook.Rules!;
+        Definition campHook = rulesHook.OfType(DefinitionTypes.Campaign).Single();
+
+        {
+            CampaignRunner runner = new(rulesHook, CampaignRunner.NewState(rulesHook, campHook, CampaignRunner.StartingParty(rulesHook, campHook)!, seed: 1));
+            runner.Begin(DeterministicRandom.Shared);
+            SeedFourNestedPouchesInChest(runner, rulesHook);
+
+            runner.Execute("heat-chest", DeterministicRandom.Shared);
+            runner.Execute("wait 3s", DeterministicRandom.Shared);
+
+            string probe = string.Join("\n", runner.Execute("probe-chest-scrolls", DeterministicRandom.Shared).Select(f => f.Describe()));
+            // Hook flipped open_pouch (s0) -> blocked, sealed_pouch (s1) -> allowed, passed (null) on vented_case (s2=burning) and warded_pouch (s3=empty)!
+            Assert.True(probe.Contains("s0=|s1=exp-rules:burning|s2=exp-rules:burning|s3=|", StringComparison.Ordinal), probe);
+        }
+    }
+
+    [Fact]
+    public void ClockContinuity_ExposedTorchBurnAndTransferAcrossSaveResume_MatchesUninterruptedRun()
+    {
+        using TempModules scratch = new();
+        WriteExposureFixture(scratch);
+        string rulesDir = Path.Combine(scratch.Root, "exp-rules");
+        string campDir = Path.Combine(scratch.Root, "exp-camp");
+        Validate(scratch.Root, rulesDir, campDir);
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        // Run A: uninterrupted — light crate -> wait 3s (worn torch catches `lit`, 20s duration) -> wait 10s -> unequip torch to pack -> wait 15s (total 28s).
+        CampaignRunner uninterrupted = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+        uninterrupted.Begin(DeterministicRandom.Shared);
+        uninterrupted.Execute("light crate", DeterministicRandom.Shared);
+        uninterrupted.Execute("wait 3s", DeterministicRandom.Shared);
+        uninterrupted.Execute("wait 10s", DeterministicRandom.Shared);
+        uninterrupted.Execute("unequip 1 pitch_torch", DeterministicRandom.Shared);
+        string midUnint = string.Join("\n", uninterrupted.Execute("probe-all-pack-torches", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("lit_count=1", midUnint, StringComparison.Ordinal);
+        uninterrupted.Execute("wait 15s", DeterministicRandom.Shared);
+        string endUnint = string.Join("\n", uninterrupted.Execute("probe-all-pack-torches", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("lit_count=0", endUnint, StringComparison.Ordinal);
+
+        // Run B: save right after unequipping to pack, reload, then wait the exact same remaining 15s.
+        CampaignRunner split = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+        split.Begin(DeterministicRandom.Shared);
+        split.Execute("light crate", DeterministicRandom.Shared);
+        split.Execute("wait 3s", DeterministicRandom.Shared);
+        split.Execute("wait 10s", DeterministicRandom.Shared);
+        split.Execute("unequip 1 pitch_torch", DeterministicRandom.Shared);
+
+        string savedJson = SaveFile.ToJson(split.State, set);
+        List<RustyTales.Kernel.Modules.ModuleDiagnostic> problems = [];
+        CampaignState? reloadedState = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "continuity.json", set, problems);
+        Assert.NotNull(reloadedState);
+        Assert.Empty(problems);
+
+        CampaignRunner resumed = new(rules, reloadedState!);
+        string midResumed = string.Join("\n", resumed.Execute("probe-all-pack-torches", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Equal(midUnint, midResumed);
+
+        resumed.Execute("wait 15s", DeterministicRandom.Shared);
+        string endResumed = string.Join("\n", resumed.Execute("probe-all-pack-torches", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Equal(endUnint, endResumed);
+        Assert.Equal(uninterrupted.State.Time.GameMs, resumed.State.Time.GameMs);
+    }
+
+    private static void SeedFourNestedPouchesInChest(CampaignRunner runner, RuleSet rules)
+    {
+        Definition scroll = rules.Find(DefinitionTypes.Item, "exp-rules:dry_scroll", out _)!;
+        Definition openPouch = rules.Find(DefinitionTypes.Item, "exp-rules:open_pouch", out _)!;
+        Definition sealedPouch = rules.Find(DefinitionTypes.Item, "exp-rules:sealed_pouch", out _)!;
+        Definition ventedCase = rules.Find(DefinitionTypes.Item, "exp-rules:vented_case", out _)!;
+        Definition wardedPouch = rules.Find(DefinitionTypes.Item, "exp-rules:warded_pouch", out _)!;
+
+        string chestKey = "exp-camp:room@chest";
+        WorldObjectState chestState = runner.State.Features.ObjectStates.TryGetValue(chestKey, out WorldObjectState? existing)
+            ? existing
+            : runner.State.Features.ObjectStates[chestKey] = new WorldObjectState();
+        chestState.Contents =
+        [
+            ItemCopy.Default(openPouch).WithContents([ItemCopy.Default(scroll)]),
+            ItemCopy.Default(sealedPouch).WithContents([ItemCopy.Default(scroll)]),
+            ItemCopy.Default(ventedCase).WithContents([ItemCopy.Default(scroll)]),
+            ItemCopy.Default(wardedPouch).WithContents([ItemCopy.Default(scroll)]),
+        ];
+        runner.State.Domains.Find(RustyTales.Core.Domains.Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
+    }
+
+    private static void Validate(string root, string rulesDir, string campDir)
+    {
+        using (StringWriter valRules = new())
+        {
+            int rc = TalesCli.Run(["module", "validate", rulesDir, "--json"], valRules, root, TalesDomains.Default);
+            Assert.True(rc == TalesCli.Ok, valRules.ToString());
+        }
+
+        using (StringWriter valCamp = new())
+        {
+            int cc = TalesCli.Run(["module", "validate", campDir, "--json"], valCamp, root, TalesDomains.Default);
+            Assert.True(cc == TalesCli.Ok, valCamp.ToString());
+        }
+    }
+
+    private static void WriteExposureFixture(TempModules scratch, bool includeTransmitHook = false)
+    {
+        scratch.Manifest("tiny-art", """
+            { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+
+        string rulesScriptsProp = includeTransmitHook ? """, "scripts": { "files": ["scripts/transmit.ts"] }""" : "";
+        scratch.Manifest("exp-rules", $$"""
+            {
+              "format": 1,
+              "id": "exp-rules",
+              "kind": "ruleset",
+              "version": "0.1.0",
+              "title": "Exposure Rules",
+              "requires": [],
+              "provenance": "Test."{{rulesScriptsProp}}
+            }
+            """);
+
+        scratch.Write(Path.Combine("exp-rules", "rules.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "item_state", "id": "moisture", "value_type": "number", "initial": "0" },
+              { "type": "slot", "id": "light", "name": "Light Hand", "kinds": ["light"], "count": 1, "exposed": true },
+              { "type": "slot", "id": "cloak", "name": "Cloak", "kinds": ["cloak"], "count": 1 },
+              { "type": "slot", "id": "ring", "name": "Ring", "kinds": ["ring"], "count": 1 },
+              { "type": "class", "id": "delver", "name": "Delver", "levels": [{ "xp": 0, "hp": "20" }] },
+              { "type": "stimulus", "id": "fire", "name": "Fire", "default_track": "hp" },
+              { "type": "stimulus", "id": "smoke", "name": "Smoke", "default_track": "hp" },
+              {
+                "type": "condition",
+                "id": "burning",
+                "name": "Burning",
+                "slot": "combustion",
+                "after_ms": 60000,
+                "every_ms": 3000,
+                "emit": [{ "stimulus": "fire", "amount": 2, "to": "adjacent" }]
+              },
+              {
+                "type": "condition",
+                "id": "heating_contents",
+                "name": "Heating Contents",
+                "after_ms": 60000,
+                "every_ms": 3000,
+                "emit": [{ "stimulus": "fire", "amount": 2, "to": "contents" }]
+              },
+              {
+                "type": "condition",
+                "id": "lit",
+                "name": "Lit",
+                "slot": "combustion",
+                "after_ms": 20000
+              },
+              {
+                "type": "condition",
+                "id": "masked",
+                "name": "Masked",
+                "after_ms": 60000
+              },
+              {
+                "type": "condition",
+                "id": "soaked_tile",
+                "name": "Soaked Tile",
+                "after_ms": 60000,
+                "modifiers": [{ "damage_type": "fire", "multiplier": "0.5" }]
+              },
+              {
+                "type": "material",
+                "id": "flammable",
+                "name": "Flammable",
+                "tag": "wood",
+                "catches": [{ "on": "fire", "at_least": 1, "becomes": "burning" }]
+              },
+              {
+                "type": "material",
+                "id": "paper_mat",
+                "name": "Paper",
+                "tag": "paper",
+                "catches": [{ "on": "fire", "at_least": 1, "becomes": "burning" }]
+              },
+              {
+                "type": "material",
+                "id": "torch_fuel_mat",
+                "name": "Torch Fuel",
+                "tag": "torch_fuel",
+                "catches": [{ "on": "fire", "at_least": 1, "becomes": "lit" }]
+              },
+              {
+                "type": "material",
+                "id": "damp_floor_mat",
+                "name": "Damp Floor",
+                "tag": "damp_floor",
+                "modifiers": [{ "damage_type": "fire", "multiplier": "0.5" }],
+                "catches": []
+              },
+              {
+                "type": "material",
+                "id": "smoke_filter_mat",
+                "name": "Smoke Filter",
+                "tag": "smoke_filter",
+                "catches": [{ "on": "smoke", "at_least": 1, "becomes": "masked" }]
+              },
+              {
+                "type": "interaction",
+                "id": "light_flammable",
+                "verb": "light",
+                "label": "Light",
+                "target": { "tags": ["wood"] },
+                "operations": [{ "op": "deliver_stimulus", "stimulus": "fire", "amount": 2 }]
+              },
+              {
+                "type": "item",
+                "id": "pitch_torch",
+                "name": "Pitch Torch",
+                "kind": "light",
+                "cost": 2,
+                "currency": "gold",
+                "weight": 1,
+                "tags": ["torch_fuel"]
+              },
+              {
+                "type": "item",
+                "id": "fire_ward_ring",
+                "name": "Fire Ward Ring",
+                "kind": "ring",
+                "cost": 10,
+                "currency": "gold",
+                "weight": 0,
+                "modifiers": [{ "damage_type": "fire", "multiplier": "0" }]
+              },
+              {
+                "type": "item",
+                "id": "damp_cloak",
+                "name": "Damp Cloak",
+                "kind": "cloak",
+                "cost": 5,
+                "currency": "gold",
+                "weight": 2,
+                "wearer_tags": ["smoke_filter"],
+                "state": { "moisture": "2" },
+                "modifiers": [{ "damage_type": "smoke", "value": "-item.state.moisture" }]
+              },
+              {
+                "type": "item",
+                "id": "dry_scroll",
+                "name": "Dry Scroll",
+                "kind": "gear",
+                "cost": 1,
+                "currency": "gold",
+                "weight": 0,
+                "tags": ["paper"]
+              },
+              {
+                "type": "item",
+                "id": "open_pouch",
+                "name": "Open Pouch",
+                "kind": "gear",
+                "cost": 1,
+                "currency": "gold",
+                "weight": 1,
+                "container": { "spaces": 2 }
+              },
+              {
+                "type": "item",
+                "id": "sealed_pouch",
+                "name": "Sealed Pouch",
+                "kind": "gear",
+                "cost": 2,
+                "currency": "gold",
+                "weight": 1,
+                "container": { "spaces": 2, "sealed": true }
+              },
+              {
+                "type": "item",
+                "id": "vented_case",
+                "name": "Vented Case",
+                "kind": "gear",
+                "cost": 2,
+                "currency": "gold",
+                "weight": 1,
+                "container": { "spaces": 2, "sealed": true, "transmits": ["fire"] }
+              },
+              {
+                "type": "item",
+                "id": "warded_pouch",
+                "name": "Warded Pouch",
+                "kind": "gear",
+                "cost": 2,
+                "currency": "gold",
+                "weight": 1,
+                "container": { "spaces": 2, "blocks_stimuli": ["fire"] }
+              }
+            ]
+            """);
+
+        if (includeTransmitHook)
+        {
+            scratch.Write(Path.Combine("exp-rules", "scripts", "transmit.ts"), """
+                hook("systemic.transmit", (q) => {
+                  if (q.direction !== "contents") return null;
+                  if (q.boundary_place === "objitem:exp-camp:room@chest:0") return false;
+                  if (q.boundary_place === "objitem:exp-camp:room@chest:1") return true;
+                  return null;
+                });
+                """);
+        }
+
+        scratch.Manifest("exp-camp", """
+            {
+              "format": 1,
+              "id": "exp-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Exposure Camp",
+              "requires": [
+                { "id": "exp-rules", "version": ">=0.1.0" },
+                { "id": "tiny-art", "version": ">=0.1.0" }
+              ],
+              "provenance": "Test.",
+              "scripts": { "files": ["scripts/probes.ts"] }
+            }
+            """);
+
+        scratch.Write(Path.Combine("exp-camp", "world.json"), """
+            [
+              {
+                "type": "area",
+                "id": "room",
+                "name": "Test Room",
+                "clock": { "mode": "real_time" },
+                "map": [
+                  "+--+--+--+--+--+",
+                  "|              |",
+                  "+  +  +  +  +  +",
+                  "|              |",
+                  "+  +  +  +  +  +",
+                  "|              |",
+                  "+  +  +  +  +  +",
+                  "|              |",
+                  "+--+--+--+--+--+"
+                ],
+                "objects": [
+                  { "id": "crate", "name": "Dry Crate", "kind": "prop", "at": [3, 3], "tags": ["wood"] },
+                  { "id": "chest", "name": "Iron Chest", "kind": "container", "at": [1, 3], "container": { "spaces": 6 } }
+                ],
+                "entries": { "start": { "at": [2, 3], "facing": "east" } }
+              },
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "name": "Delver",
+                  "levels": [{ "class": "exp-rules:delver", "gain": 20 }],
+                  "attributes": { "str": 12 },
+                  "tracks": { "hp": { "current": 20, "max": 20 } },
+                  "equipment": ["exp-rules:pitch_torch", "exp-rules:damp_cloak"],
+                  "pack": ["exp-rules:pitch_torch", "exp-rules:fire_ward_ring"]
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "exp",
+                "name": "Exposure Test",
+                "start": { "area": "room", "entry": "start" },
+                "party": { "min": 1, "max": 1 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+
+        scratch.Write(Path.Combine("exp-camp", "scripts", "probes.ts"), """
+            on("stimulus.delivered", (e) => {
+              if (e.stimulus === "exp-rules:smoke" && e.target_place === "party:0") {
+                say("smoke_evt=" + e.raw_amount + "->" + e.effective_amount);
+              }
+              if (e.stimulus === "exp-rules:fire" && e.target_place === "tile:exp-camp:room@2,3") {
+                say("tile_evt=" + e.raw_amount + "->" + e.effective_amount);
+              }
+            });
+
+            command("soak-tile", () => {
+              op({ op: "apply_systemic_condition", condition: "exp-rules:soaked_tile", target: "tile:exp-camp:room@2,3" });
+            });
+
+            command("smoke-party", () => {
+              op({ op: "deliver_stimulus", stimulus: "exp-rules:smoke", target: "party:0", amount: 4 });
+            });
+
+            command("clear-masked", () => {
+              op({ op: "remove_systemic_condition", condition: "exp-rules:masked", target: "party:0" });
+            });
+
+            command("heat-chest", () => {
+              op({ op: "apply_systemic_condition", condition: "exp-rules:heating_contents", target: "object:exp-camp:room@chest" });
+            });
+
+            command("probe-torches", () => {
+              const p = slice("party")[0];
+              if (!p) return;
+              const worn = p.equipment.find(i => i.local_id === "pitch_torch");
+              const pack = slice("pack").items.find(i => i.local_id === "pitch_torch") ?? p.pack.find(i => i.local_id === "pitch_torch");
+              const wc = worn ? systemic_conditions(worn.place).map(c => c.id).join(",") : "missing";
+              const pc = pack ? systemic_conditions(pack.place).map(c => c.id).join(",") : "missing";
+              say("worn=" + wc + "|pack=" + pc + "|");
+            }, { costs_time: false });
+
+            command("probe-all-pack-torches", () => {
+              const p = slice("party")[0];
+              const packItems = (slice("pack").items.length > 0 ? slice("pack").items : (p ? p.pack : [])).filter(i => i.local_id === "pitch_torch");
+              let litCount = 0;
+              for (const item of packItems) {
+                if (systemic_conditions(item.place).some(c => c.id === "exp-rules:lit")) litCount++;
+              }
+              say("torches=" + packItems.length + "|lit_count=" + litCount);
+            }, { costs_time: false });
+
+            command("probe-chest-scrolls", () => {
+              const s0 = systemic_conditions("objitem:exp-camp:room@chest:0/0").map(c => c.id).join(",");
+              const s1 = systemic_conditions("objitem:exp-camp:room@chest:1/0").map(c => c.id).join(",");
+              const s2 = systemic_conditions("objitem:exp-camp:room@chest:2/0").map(c => c.id).join(",");
+              const s3 = systemic_conditions("objitem:exp-camp:room@chest:3/0").map(c => c.id).join(",");
+              say("s0=" + s0 + "|s1=" + s1 + "|s2=" + s2 + "|s3=" + s3 + "|");
+            }, { costs_time: false });
+            """);
+    }
+}

@@ -188,7 +188,7 @@ public sealed class Creature
     /// <summary>General-purpose string tags carried directly on this creature (for example from <see cref="Characters.Character.Tags"/>).</summary>
     public HashSet<string> Tags { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>Whether this creature carries <paramref name="tag"/> directly or through its monster, race, classes, features, conditions or equipped items.</summary>
+    /// <summary>Whether this creature carries <paramref name="tag"/> directly or through its monster, race, classes, features, conditions or equipped items (including <c>wearer_tags</c>).</summary>
     public bool HasTag(RuleSet rules, string tag)
     {
         if (Tags.Contains(tag))
@@ -204,7 +204,33 @@ public sealed class Creature
             }
         }
 
+        foreach (Characters.ItemCopy copy in Equipment.Copies)
+        {
+            if (HasWearerTag(copy.Item, tag))
+            {
+                return true;
+            }
+        }
+
         return Class is not null && !ClassLevels.ContainsKey(Class) && rules.HasTag(Class, tag);
+    }
+
+    internal static bool HasWearerTag(Definition item, string tag)
+    {
+        if (!item.Json.TryGetProperty("wearer_tags", out JsonElement tags) || tags.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
+
+        foreach (JsonElement entry in tags.EnumerateArray())
+        {
+            if (entry.ValueKind == JsonValueKind.String && string.Equals(entry.GetString(), tag, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Makes this creature the monster: its class and level, if it names them, count as one class level.</summary>

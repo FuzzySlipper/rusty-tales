@@ -414,6 +414,10 @@ public static partial class DefinitionTypes
         [
             new("spaces", new IntegerKind(), false, "Maximum number of item copies this container object holds (default 16)."),
             new("max_weight", new NumberKind(), false, "Optional maximum combined item weight this container holds."),
+            new("sealed", new BooleanKind(), false, "If true, blocks systemic stimulus transmission across this container boundary unless overridden by transmits or systemic.transmit (default false)."),
+            new("transmits", new ListKind(new ReferenceKind("stimulus")), false, "Optional allowlist of stimuli permitted to cross this container boundary."),
+            new("blocks_stimuli", new ListKind(new ReferenceKind("stimulus")), false, "Optional denylist of stimuli blocked from crossing this container boundary."),
+            new("exposed_contents", new BooleanKind(), false, "If true, external stimuli delivered directly to this container object also propagate to its contents (subject to sealed/transmits/blocks_stimuli and systemic.transmit; default false)."),
         ]), false, "Optional container capacity turning this object into a persistent item container."),
         new("items", new ListKind(new ReferenceKind("item")), false, "Optional initial item definitions stored inside this container object."),
         new("trap", new ObjectKind(

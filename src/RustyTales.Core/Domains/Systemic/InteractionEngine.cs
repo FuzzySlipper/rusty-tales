@@ -1431,9 +1431,25 @@ public static class InteractionEngine
                 }
 
                 decimal amount = aEl.GetDecimal();
-                foreach (EntityPlace rec in recipients)
+                List<EntityPlace> stimRecipients = to == "contents"
+                    ? StimulusEngine.ResolveEmissionTargets(runner, target, "contents", null, stim, amount, nowMs, dice, facts)
+                    : recipients;
+                HashSet<string> batchVisited = new(StringComparer.Ordinal);
+                foreach (EntityPlace rec in stimRecipients)
                 {
-                    StimulusEngine.DeliverStimulus(runner, stim, amount, rec, subject?.Place, nowMs, dice, index, facts);
+                    StimulusEngine.DeliverStimulusCore(
+                        runner,
+                        stim,
+                        amount,
+                        rec,
+                        subject?.Place,
+                        nowMs,
+                        dice,
+                        index,
+                        facts,
+                        applyCreatureTrackDamage: true,
+                        batchVisited,
+                        skipExternalContainerProp: to == "contents");
                 }
 
                 break;

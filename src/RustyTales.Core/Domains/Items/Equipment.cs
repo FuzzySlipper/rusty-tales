@@ -457,8 +457,12 @@ public sealed class Equipment(CampaignRunner runner)
             worn.Character.Equipment.RemoveAt(EquipmentIndex(worn));
         }
 
+        MarkSystemicClockDirty();
         facts.Add(new DiscardedFact(copy.Item, place.Label, copy.DisplayName));
     }
+
+    private void MarkSystemicClockDirty() =>
+        State.Domains.Find(Domains.Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
 
     /// <summary>Uses a class's authored <c>identify</c> check to identify an unidentified carried or worn item.</summary>
     internal void Identify(int member, string? placeText, DiceRoller dice, List<PlayFact> facts)
@@ -695,6 +699,7 @@ public sealed class Equipment(CampaignRunner runner)
                 pack.Pack.Put(srcCell, occupant);
             }
 
+            MarkSystemicClockDirty();
             facts.Add(new StowedFact(copy.Item, to.Label, copy.DisplayName));
             if (occupant is not null && pack.Pack != to.Pack)
             {
@@ -731,6 +736,7 @@ public sealed class Equipment(CampaignRunner runner)
         }
 
         to.Pack.Put(cell, copy);
+        MarkSystemicClockDirty();
         facts.Add(new EquipmentFact(false, worn.Member, worn.Character.Name, copy.Item, copy.DisplayName));
         if (occupant is not null)
         {
@@ -852,6 +858,7 @@ public sealed class Equipment(CampaignRunner runner)
         }
 
         wearer.Equipment.Replace(worn);
+        MarkSystemicClockDirty();
         if (source is not null && !sameWearer)
         {
             facts.Add(new EquipmentFact(false, source.Member, source.Character.Name, copy.Item, copy.DisplayName));
@@ -1247,6 +1254,7 @@ public sealed class Equipment(CampaignRunner runner)
         // Apply removal from source first, then re-resolve destination root if they shared the same root cell.
         WriteNested(src.RootPack, src.RootCell, src.ContainerSlots, null);
         WriteNested(dst.RootPack, dst.RootCell, [.. dst.ContainerSlots, freeSlot], item);
+        MarkSystemicClockDirty();
         facts.Add(new StowedFact(item.Item, $"{container.DisplayName} (slot {freeSlot + 1})", item.DisplayName));
     }
 
@@ -1345,6 +1353,7 @@ public sealed class Equipment(CampaignRunner runner)
 
         WriteNested(containerRef.RootPack, containerRef.RootCell, [.. containerRef.ContainerSlots, zeroSlot], null);
         targetPack.Put(targetCell, child);
+        MarkSystemicClockDirty();
         facts.Add(new StowedFact(child.Item, targetLabel, child.DisplayName));
     }
 

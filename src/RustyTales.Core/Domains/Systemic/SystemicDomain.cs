@@ -126,6 +126,7 @@ public sealed class SystemicDomain : ITalesDomain
         domain.Command(new VerbsQueryCommand());
 
         domain.HookPoint(SystemicHooks.InteractionHandle);
+        domain.HookPoint(SystemicHooks.SystemicTransmit);
         domain.EventPoint(SystemicHooks.StimulusDelivered);
         domain.ScriptOperation(new ScriptOperation(DeliverStimulusOp, ApplyDeliverStimulusScriptOp));
         domain.ScriptOperation(new ScriptOperation(ApplyConditionOp, ApplyConditionScriptOp));

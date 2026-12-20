@@ -652,11 +652,8 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
             if (state.Features.DynamicObjects.TryGetValue(key, out DynamicWorldObject? dyn))
             {
                 string dynStateKey = $"dyn:{key}";
-                if (!state.Features.ObjectStates.TryGetValue(dynStateKey, out WorldObjectState? dynObjState))
-                {
-                    dynObjState = new WorldObjectState();
-                    state.Features.ObjectStates[dynStateKey] = dynObjState;
-                }
+                state.Features.ObjectStates.TryGetValue(dynStateKey, out WorldObjectState? existingDynState);
+                WorldObjectState dynObjState = existingDynState ?? new WorldObjectState();
 
                 HashSet<string> dynTags = new(dyn.Tags, StringComparer.OrdinalIgnoreCase);
                 string dynName = dyn.Name;
@@ -691,9 +688,21 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
                     AreaId = area.QualifiedId,
                     X = dyn.X,
                     Y = dyn.Y,
+                    CommitConditions = updated =>
+                    {
+                        if (updated.Count > 0 || !string.IsNullOrWhiteSpace(dynObjState.TransformedTo))
+                        {
+                            state.Features.ObjectStates[dynStateKey] = dynObjState;
+                        }
+                        else
+                        {
+                            state.Features.ObjectStates.Remove(dynStateKey);
+                        }
+                    },
                     TransformInto = targetId =>
                     {
                         dynObjState.TransformedTo = targetId;
+                        state.Features.ObjectStates[dynStateKey] = dynObjState;
                         return true;
                     },
                 };

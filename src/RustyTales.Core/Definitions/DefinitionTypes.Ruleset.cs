@@ -418,6 +418,10 @@ public static partial class DefinitionTypes
                 new("spaces", new IntegerKind(), true, "How many item slots this container holds (positive whole number)."),
                 new("max_weight", new NumberKind(), false, "Optional maximum total weight of items stored inside this container (>= 0; omit for no weight limit)."),
                 new("weight_multiplier", new NumberKind(), false, "Optional multiplier applied to the weight of items inside this container when computing carried weight (default 1.0; 0 for weightless bags)."),
+                new("sealed", new BooleanKind(), false, "If true, blocks systemic stimulus transmission across this container boundary unless overridden by transmits or the systemic.transmit hook (default false: open containers transmit)."),
+                new("transmits", new ListKind(new ReferenceKind("stimulus")), false, "Optional allowlist of stimuli permitted to cross this container boundary (overrides sealed for listed stimuli unless also in blocks_stimuli)."),
+                new("blocks_stimuli", new ListKind(new ReferenceKind("stimulus")), false, "Optional denylist of stimuli blocked from crossing this container boundary."),
+                new("exposed_contents", new BooleanKind(), false, "If true, external stimuli delivered directly to this container also propagate to its contents (subject to sealed/transmits/blocks_stimuli and systemic.transmit; default false)."),
             ]), false, "Marks this item as a container (pouch, sack, backpack, chest) that can hold other items, including nested containers."),
             new("cursed", new BooleanKind(), false, "If true, copies start cursed: once equipped they cannot be unequipped, moved off a worn slot, sold or discarded until uncursed."),
             new("spellbook", new BooleanKind(), false, "If true, marks this item as a physical spellbook: whoever carries it (or the party when held in shared inventory) can cast any spell stored in it, and dropping or transferring it moves those spells with the item."),
@@ -433,6 +437,8 @@ public static partial class DefinitionTypes
             new("two_handed_when", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Item), false, "Optional expression determining when this item requires two hands (for example \"skill_tier('spear') < 3\")."),
             new("offhand_when", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Item), false, "Optional expression gating when this item may be equipped in an offhand slot or as a second dual-wielded weapon (for example \"skill_tier('sword') >= 3\")."),
             Shared.Tags,
+            new("wearer_tags", new ListKind(new TextKind()), false, "Optional tags granted to the wearer ONLY while this item is equipped (for example [\"smoke_filter\"] on a damp cloak). Unlike tags (which describe the item's own material identity such as [\"torch_fuel\"]), wearer_tags participate in the wearer's material bindings while equipped, revert on unequip, and persist across save/reload."),
+            new("exposed", new BooleanKind(), false, "If true, external systemic stimuli reaching the wearer also propagate independently to this item while equipped (opt-in; defaults to false unless the item's equipment slot declares exposed: true)."),
             new("modifiers", new ListKind(Shared.ItemModifier), false, "Modifiers while equipped, for example armour lowering \"ac\" or reading item.state.* on the equipped copy."),
             new("each_step", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area | Roots.Item, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse", "set_item_state"])), false, "Operations run on the wearer on each exploration step while this item is equipped (for example healing rings, cursed HP drain or a lamp burning fuel); damage and heal need an explicit track. They may read item (the worn copy) and set_item_state changes it."),
             new("each_turn", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area | Roots.Item, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse", "set_item_state"])), false, "Operations run on the wearer on each exploration action turn (move, pass, use, interact, or mutating command) while this item is equipped; damage and heal need an explicit track. They may read item (the worn copy) and set_item_state changes it."),
@@ -477,6 +483,7 @@ public static partial class DefinitionTypes
             new("kinds", new ListKind(new TextKind()), true, "The item kinds this slot takes (an item's \"kind\"), for example [\"weapon\"] or [\"weapon\", \"shield\"]. When several slots take a kind, an item goes in the first of them with room."),
             new("count", new IntegerKind(), false, "How many items the slot holds, at least 1; without it, 1. Two ring fingers are one slot with count 2."),
             new("offhand", new BooleanKind(), false, "If true, marks this slot as an offhand/shield slot incompatible with two-handed items and checked by item.offhand_when."),
+            new("exposed", new BooleanKind(), false, "If true, items equipped in this slot are exposed to external systemic stimuli reaching the wearer (for example a held light or weapon hand; default false)."),
         ],
         """
         { "type": "slot", "id": "armour", "name": "Armour", "kinds": ["armour"] }

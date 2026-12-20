@@ -185,6 +185,11 @@ public sealed class ItemUse(CampaignRunner runner)
             pack.Put(inventoryIndex, remaining);
         }
 
+        if (remaining is null || decayedTo is not null)
+        {
+            State.Domains.Find(Domains.Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
+        }
+
         facts.Add(new ItemUseFact(member, character.Name, item, copy.DisplayName));
         if (decayedTo is not null || (trackedUses && remaining is null))
         {

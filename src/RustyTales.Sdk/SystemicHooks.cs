@@ -35,6 +35,39 @@ public static class SystemicHooks
         answer => new InteractionHandleAnswer(answer?.Text),
         answerMayBeNull: true);
 
+    /// <summary>Asked (read-only) before a systemic stimulus crosses a containment or worn-equipment boundary.</summary>
+    public static HookPoint<SystemicTransmitQuery, SystemicTransmitAnswer> SystemicTransmit { get; } = new(
+        "systemic.transmit",
+        "Read-only decision hook asked when a systemic stimulus crosses a containment boundary (to: \"contents\", \"container\", \"holder\", or \"worn\" equipment exposure). Return true to allow, false to block, or null/undefined to keep default_allow.",
+        [
+            new("stimulus", ExprType.Text, "Declared stimulus qualified ID (module:id)."),
+            new("amount", ExprType.Number, "Incoming stimulus magnitude before recipient modifiers."),
+            new("direction", ExprType.Text, "Boundary crossing direction: \"contents\", \"container\", \"holder\", or \"worn\"."),
+            new("boundary_place", ExprType.Text, "Canonical opaque EntityPlace of the container or wearer acting as the boundary."),
+            new("boundary_kind", ExprType.Text, "Kind of boundary holder: \"item\", \"object\", \"actor\", or \"party\"."),
+            new("source_place", ExprType.Text, "Canonical opaque EntityPlace of the stimulus source when known, or null.", Nullable: true),
+            new("target_place", ExprType.Text, "Canonical opaque EntityPlace of the candidate recipient across the boundary."),
+            new("default_allow", ExprType.Boolean, "Data-derived default decision before this hook runs (accounting for sealed, transmits, blocks_stimuli, exposed, and exposed_contents)."),
+            new("now_ms", ExprType.Number, "Current unified game time in milliseconds."),
+        ],
+        query =>
+        [
+            ("stimulus", ScriptArg.Of(query.Stimulus)),
+            ("amount", ScriptArg.Of(query.Amount)),
+            ("direction", ScriptArg.Of(query.Direction)),
+            ("boundary_place", ScriptArg.Of(query.BoundaryPlace)),
+            ("boundary_kind", ScriptArg.Of(query.BoundaryKind)),
+            ("source_place", query.SourcePlace is string sp ? ScriptArg.Of(sp) : ScriptArg.Null),
+            ("target_place", ScriptArg.Of(query.TargetPlace)),
+            ("default_allow", ScriptArg.Of(query.DefaultAllow)),
+            ("now_ms", ScriptArg.Of(query.NowMs)),
+        ],
+        ExprType.Boolean,
+        answer => answer is Value v ? new SystemicTransmitAnswer(v.Boolean) : new SystemicTransmitAnswer(null),
+        answerMayBeNull: true,
+        readOnly: true,
+        nullPasses: true);
+
     /// <summary>Raised after one stimulus delivery resolves through the unified DeliverStimulus pipeline.</summary>
     public static EventPoint<StimulusDeliveredRaised> StimulusDelivered { get; } = new(
         "stimulus.delivered",
@@ -78,6 +111,19 @@ public sealed record InteractionHandleQuery(
     long NowMs);
 
 public sealed record InteractionHandleAnswer(string? Text);
+
+public sealed record SystemicTransmitQuery(
+    string Stimulus,
+    decimal Amount,
+    string Direction,
+    string BoundaryPlace,
+    string BoundaryKind,
+    string? SourcePlace,
+    string TargetPlace,
+    bool DefaultAllow,
+    long NowMs);
+
+public sealed record SystemicTransmitAnswer(bool? Allow);
 
 public sealed record StimulusDeliveredRaised(
     string Stimulus,

@@ -398,7 +398,7 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
     /// <summary>
     /// Adjusts an incoming <paramref name="stimulusType"/> amount across <paramref name="sources"/>
     /// (holder definition, bound materials, active conditions, and for creatures their full
-    /// <see cref="Creature.ModifierSources"/>) using the exact same add-then-multiply
+    /// <see cref="Creature.ModifierEntries"/>) using the exact same add-then-multiply
     /// <c>damage_type</c> arithmetic as <see cref="AdjustDamage"/>, WITHOUT integer flooring so
     /// fractional exposure (for example <c>1 * 0.5 = 0.5</c> on a soaked holder) is preserved.
     /// </summary>
@@ -408,6 +408,26 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
         IEnumerable<Definition> sources,
         Creature? creature = null,
         Creature? attacker = null,
+        Func<Definition, IReadOnlyDictionary<string, decimal>?>? conditionValuesLookup = null) =>
+        AdjustStimulus(
+            stimulusType,
+            amount,
+            sources.Select(s => (s, (Characters.ItemCopy?)null)),
+            creature,
+            attacker,
+            conditionValuesLookup);
+
+    /// <summary>
+    /// Adjusts an incoming <paramref name="stimulusType"/> amount across <paramref name="sources"/>
+    /// paired with their live <see cref="Characters.ItemCopy"/> (when coming from equipped gear or
+    /// an item recipient) so <c>item.state.*</c> modifiers evaluate on stimuli as well as direct damage.
+    /// </summary>
+    public decimal AdjustStimulus(
+        string? stimulusType,
+        decimal amount,
+        IEnumerable<(Definition Source, Characters.ItemCopy? Item)> sources,
+        Creature? creature = null,
+        Creature? attacker = null,
         Func<Definition, IReadOnlyDictionary<string, decimal>?>? conditionValuesLookup = null)
     {
         if (stimulusType is null || amount <= 0)
@@ -415,7 +435,7 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             return Math.Max(0, amount);
         }
 
-        (decimal adjusted, _) = ComputeDamageTypeAdjustment(creature, attacker, sources.Select(s => (s, (Characters.ItemCopy?)null)), stimulusType, amount, conditionValuesLookup);
+        (decimal adjusted, _) = ComputeDamageTypeAdjustment(creature, attacker, sources, stimulusType, amount, conditionValuesLookup);
         return Math.Max(0, adjusted);
     }
 
@@ -442,7 +462,7 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
 
                 Scope scope = defender is not null
                     ? ModifierScope(defender, source, itemCopy)
-                    : new Scope(null, null, ConditionValues: conditionValuesLookup?.Invoke(source));
+                    : new Scope(null, null, Item: itemCopy, ConditionValues: conditionValuesLookup?.Invoke(source));
                 if (modifier.Against is not null
                     && (attacker is null || !Evaluate(modifier.Against, scope with { Target = attacker }).Boolean))
                 {
