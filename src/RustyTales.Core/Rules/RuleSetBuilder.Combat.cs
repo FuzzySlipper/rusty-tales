@@ -131,13 +131,19 @@ public sealed partial class RuleSetBuilder
                 }
             }
 
-            if (!elective && !actionSlots)
+            bool hasAnyRolledInitiativeField = combat.Json.TryGetProperty("initiative", out _)
+                || combat.Json.TryGetProperty("initiative_by", out _)
+                || combat.Json.TryGetProperty("initiative_order", out _)
+                || combat.Json.TryGetProperty("initiative_each", out _);
+            if ((!elective && !actionSlots) || (actionSlots && hasAnyRolledInitiativeField))
             {
                 foreach (string field in new[] { "initiative", "initiative_by", "initiative_order", "initiative_each" })
                 {
                     if (!combat.Json.TryGetProperty(field, out _))
                     {
-                        Error(combat, "combat.initiative", $"$.{field}", $"Rolled initiative needs \"{field}\"; use initiative_mode \"elective\" or schedule.mode \"action_slots\" when another schedule drives turn order.");
+                        Error(combat, "combat.initiative", $"$.{field}", actionSlots
+                            ? $"When action_slots specifies rolled initiative fallback fields, \"{field}\" is also required (or omit all four rolled initiative fields to use deterministic listing order)."
+                            : $"Rolled initiative needs \"{field}\"; use initiative_mode \"elective\" or schedule.mode \"action_slots\" when another schedule drives turn order.");
                     }
                 }
             }

@@ -897,6 +897,20 @@ interface CombatOrderInfo {
     readonly action: string | null;
     /** Planned target combatant IDs. */
     readonly targets: readonly (string)[];
+    /** Grid X position (-1 when not on a tactical grid). */
+    readonly x: number;
+    /** Grid Y position (-1 when not on a tactical grid). */
+    readonly y: number;
+    /** Live combat track current values by track ID. */
+    readonly tracks: Readonly<Record<string, number | boolean | string>>;
+    /** Live named resource pool current values by pool ID. */
+    readonly pools: Readonly<Record<string, number | boolean | string>>;
+    /** Live remaining turn action budget by budget ID. */
+    readonly budget: Readonly<Record<string, number | boolean | string>>;
+    /** Qualified IDs of currently active conditions on this combatant. */
+    readonly conditions: readonly (string)[];
+    /** Remaining charges of carried combat items keyed by item qualified ID. */
+    readonly item_charges: Readonly<Record<string, number | boolean | string>>;
 }
 
 /** One active first-class timed combat effect (ward, cloud, barrier, aura, countdown). */
@@ -1042,7 +1056,7 @@ interface Hooks {
     /** Asked at the start of each round when combat.schedule.mode is "action_slots" (after combat.round_start). Handlers may call op({ op: "schedule_slot", ... }) / op({ op: "set_combat_order", ... }) and return "scheduled", OR return a JSON array of slot objects [{ actor, tick, slot?, order?, action?, targets?, tag?, priority? }]. Return null/undefined without scheduling slots to fall back to default initiative-mapped slots. */
     "combat.schedule": (query: { readonly round: number; readonly combat: never; readonly ticks_per_round: number; readonly direction: string; readonly max_slots: number; readonly actors: readonly (string)[]; }, state: State) => string | null | undefined;
     /** Read-only hook asked when evaluating legal actions for a combatant (manual decisions, automatic turns, and action submission). Return a JSON array of permitted choice/action/spell/item IDs, or a JSON object { "allow"?: [...], "deny"?: [...] }, or null/undefined to keep the default legal actions. A query: the handler may only read. */
-    "combat.legal_actions": (query: { readonly round: number; readonly tick: number; readonly slot_index: number; readonly actor_id: string; readonly actor_name: string; readonly side: number; readonly group: number; readonly row: number; readonly depth: number; readonly order: string; readonly stance: string; readonly conditions: readonly (string)[]; readonly equipment: readonly (string)[]; readonly action_ids: readonly (string)[]; readonly action_names: readonly (string)[]; }, state: State) => string | null | undefined;
+    "combat.legal_actions": (query: { readonly round: number; readonly tick: number; readonly slot_index: number; readonly actor_id: string; readonly actor_name: string; readonly side: number; readonly group: number; readonly row: number; readonly depth: number; readonly order: string; readonly stance: string; readonly conditions: readonly (string)[]; readonly equipment: readonly (string)[]; readonly action_ids: readonly (string)[]; readonly action_names: readonly (string)[]; readonly candidates_json: string; }, state: State) => string | null | undefined;
     /** Asked when a combatant's scheduled slot begins (phase: "execute") or when an action is committed (phase: "commit"). Return true if the script fully handled the order/slot (for example activating a PARRY stance, scheduling a counterattack slot, or resolving custom effects via apply/schedule_slot/set_combat_order); return false/null to continue with default turn or action resolution. */
     "combat.order": (query: { readonly phase: string; readonly round: number; readonly tick: number; readonly slot_id: string; readonly slot_index: number; readonly actor_id: string; readonly actor_name: string; readonly side: number; readonly group: number; readonly row: number; readonly order: string; readonly stance: string; readonly action_id: string; readonly action_name: string; readonly targets: readonly (string)[]; readonly tag: string; }, state: State) => boolean | null | undefined;
 }
@@ -1336,6 +1350,7 @@ type Operation = { op: "set_modifier"; source: string; scope: "stat" | "check" |
     | { op: "set_combat_order"; actor: string; order?: string; stance?: string; action?: string; targets?: Array<string>; clear?: boolean; }
     | { op: "apply_combat_effect"; kind: string; tag: string; name?: string; scope: "battlefield" | "side" | "group" | "actor"; target_side?: number; target_group?: number; target_actor?: string; owner?: string; power?: number; rounds: number; tick_at?: number; tick_phase?: "round_start" | "round_end" | "tick"; decay?: number; stack?: "replace" | "max" | "add" | "separate"; }
     | { op: "remove_combat_effect"; id?: string; tag?: string; kind?: string; scope?: "any" | "battlefield" | "side" | "group" | "actor"; target_side?: number; target_group?: number; target_actor?: string; }
+    | { op: "resist_save"; target: string; actor?: string; effect: string; threshold: number; full_threshold?: number; roll?: number; direction?: "under_or_equal" | "over_or_equal"; dice_count?: number; dice_sides?: number; bonus?: number; amount?: number; partial_scale?: number; damage_type?: string; track?: never; }
     | { op: "start_combat"; encounter?: Ids["encounter"]; name?: string; combat?: never; groups?: Array<{ monster: Ids["monster"]; count: number | boolean | string; group?: number; row?: number; level?: number; identified?: boolean; }>; }
     | { op: "advance_roaming"; ticks?: number; }
     | { op: "update_roaming"; party: string; area?: Ids["area"]; at?: Array<number>; location?: string; target_location?: string; activity?: string; state?: "roaming" | "waiting" | "departed" | "defeated" | "joined"; hostile?: boolean; passable?: boolean; faction?: string; health?: number; route_index?: number; wait_remaining?: number; add_item?: string; remove_item?: string; currency_amount?: number; data?: Record<string, number | boolean | string>; append_log?: string; max_log?: number; }

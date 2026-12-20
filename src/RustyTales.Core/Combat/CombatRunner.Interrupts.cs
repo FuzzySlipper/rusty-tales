@@ -1603,19 +1603,17 @@ public sealed partial class CombatRunner
         Combatant target = frame.Target!;
         Definition track = frame.Track!;
         Combatant source = frame.Source;
-        TrackValue value = target.Creature.Track(track.Id);
-        decimal current = value.Current ?? 0;
-        decimal lowered = current - amount;
-        if (_evaluator.TrackMin(target.Creature, track) is decimal floor && lowered < floor)
+        TrackOperations.TrackDamageResult damageResult = TrackOperations.DamageWithAbsorption(
+            _rules, _evaluator, target.Creature, track, amount, frame.DamageType);
+        foreach ((Definition shieldTrack, decimal absorbedAmount, decimal shieldRemaining) in damageResult.Absorbed)
         {
-            lowered = Math.Min(current, floor);
+            Record(new DamageFact(target.DisplayName, shieldTrack, absorbedAmount, shieldRemaining, frame.DamageType), frame.RollsBefore, source, [target]);
         }
 
-        value.Current = lowered;
         if (frame.PendingRolls is IReadOnlyList<DiceRoll> committed)
         {
             Record(
-                new DamageFact(target.DisplayName, track, current - lowered, lowered, frame.DamageType),
+                new DamageFact(target.DisplayName, track, damageResult.PrimaryApplied, damageResult.PrimaryRemaining, frame.DamageType),
                 frame.RollsBefore,
                 source,
                 [target],
@@ -1623,10 +1621,10 @@ public sealed partial class CombatRunner
         }
         else
         {
-            Record(new DamageFact(target.DisplayName, track, current - lowered, lowered, frame.DamageType), frame.RollsBefore, source, [target]);
+            Record(new DamageFact(target.DisplayName, track, damageResult.PrimaryApplied, damageResult.PrimaryRemaining, frame.DamageType), frame.RollsBefore, source, [target]);
         }
         bool fell = CheckDefeated(target);
-        if (amount > 0 && target != source && target.Side != source.Side)
+        if (damageResult.PrimaryApplied > 0 && target != source && target.Side != source.Side)
         {
             React("damaged", target, source);
         }
@@ -2150,6 +2148,26 @@ public sealed partial class CombatRunner
 
     private CombatCommandResult CompleteSuspendedAction()
     {
+        if (_pendingEffectPulse is not null)
+        {
+            try
+            {
+                ResumePendingEffectPulse();
+            }
+            catch (CombatSuspendedException)
+            {
+                return CombatCommandResult.AcceptedResult(Observe());
+            }
+
+            if (_phase == CombatPhase.AwaitingInterrupt)
+            {
+                return CombatCommandResult.AcceptedResult(Observe());
+            }
+
+            _phase = CombatPhase.Advancing;
+            return CombatCommandResult.AcceptedResult(Advance());
+        }
+
         if (_activeActor is null)
         {
             _phase = CombatPhase.Advancing;

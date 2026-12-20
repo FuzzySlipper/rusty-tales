@@ -374,6 +374,18 @@ public sealed record CombatTimedEffectState(
     int PlacedRound = 0,
     int LastTickedRound = 0);
 
+/// <summary>Serializable continuation for an in-progress timed combat effect pulse suspended by a manual reaction.</summary>
+public sealed record CombatPendingEffectPulseState(
+    string EffectId,
+    string Phase,
+    int? Tick,
+    bool FallbackRoundEnd,
+    List<string> AllAffectedIds,
+    int NextTargetIndex,
+    bool NeedsTickEvent = true,
+    bool NeedsDecrement = true,
+    string ContinuationStage = "tick");
+
 /// <summary>Serializable snapshot of an active combat time stop.</summary>
 public sealed record CombatTimeStopState(
     string ActorId,
@@ -696,6 +708,9 @@ public sealed class CombatContinuationState
 
     /// <summary>Active timed combat effects (wards, clouds, barriers, auras, countdowns).</summary>
     public List<CombatTimedEffectState> TimedEffects { get; set; } = [];
+
+    /// <summary>In-progress timed effect pulse suspended on a manual reaction, if any.</summary>
+    public CombatPendingEffectPulseState? PendingEffectPulse { get; set; }
 
     public List<CombatantState> Combatants { get; set; } = [];
 

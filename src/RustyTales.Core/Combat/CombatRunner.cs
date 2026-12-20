@@ -687,13 +687,60 @@ public sealed partial class CombatRunner
     }
 
     /// <summary>The uses a creature could take now, in its list's order, each with its targets.</summary>
-    private List<(UseOption Use, List<Combatant> Targets, IReadOnlyDictionary<string, decimal>? SpellCosts, int? PortionCount)> Options(
+    private IEnumerable<(UseOption Use, List<Combatant> Targets, IReadOnlyDictionary<string, decimal>? SpellCosts, int? PortionCount)> Options(
         Combatant actor,
         bool preview = false,
         bool allCandidates = false,
         IReadOnlyList<UseOption>? excluded = null)
     {
-        List<(UseOption Use, List<Combatant> Targets, IReadOnlyDictionary<string, decimal>? SpellCosts, int? PortionCount)> results = [];
+        if (_hookContext is null || !_rules.Domains.HasHookHandlers(Sdk.RpgHooks.CombatLegalActions, _rules.Scripts))
+        {
+            return EnumerateOptions(actor, preview, allCandidates, excluded);
+        }
+
+        // Inspect candidate targets with preview: true so combat.legal_actions never consumes
+        // random rolls (for example prefer: "1d6") on uses that are filtered out or unselected (R12004-7).
+        List<(UseOption Use, List<Combatant> Targets, IReadOnlyDictionary<string, decimal>? SpellCosts, int? PortionCount)> candidates =
+            EnumerateOptions(actor, preview: true, allCandidates: allCandidates || !preview, excluded).ToList();
+        List<(UseOption Use, List<Combatant> Targets, IReadOnlyDictionary<string, decimal>? SpellCosts, int? PortionCount)> filtered =
+            FilterLegalActionsWithHook(actor, candidates);
+        if (preview || allCandidates)
+        {
+            return filtered;
+        }
+
+        return ResolveFilteredTargets(actor, filtered);
+    }
+
+    private IEnumerable<(UseOption Use, List<Combatant> Targets, IReadOnlyDictionary<string, decimal>? SpellCosts, int? PortionCount)> ResolveFilteredTargets(
+        Combatant actor,
+        List<(UseOption Use, List<Combatant> Targets, IReadOnlyDictionary<string, decimal>? SpellCosts, int? PortionCount)> filtered)
+    {
+        foreach ((UseOption use, _, IReadOnlyDictionary<string, decimal>? spellCosts, int? portionCount) in filtered)
+        {
+            List<Combatant> targets;
+            try
+            {
+                targets = Targets(actor, use, preview: false, allCandidates: false);
+            }
+            catch (RuleFailure)
+            {
+                continue;
+            }
+
+            if (targets.Count > 0)
+            {
+                yield return (use, targets, spellCosts, portionCount);
+            }
+        }
+    }
+
+    private IEnumerable<(UseOption Use, List<Combatant> Targets, IReadOnlyDictionary<string, decimal>? SpellCosts, int? PortionCount)> EnumerateOptions(
+        Combatant actor,
+        bool preview = false,
+        bool allCandidates = false,
+        IReadOnlyList<UseOption>? excluded = null)
+    {
         foreach (UseOption use in actor.Uses)
         {
             if (excluded is not null && excluded.Any(candidate => ReferenceEquals(candidate, use)))
@@ -803,11 +850,9 @@ public sealed partial class CombatRunner
 
             if (!spellUnavailable)
             {
-                results.Add((use, targets, spellCosts, portionCount));
+                yield return (use, targets, spellCosts, portionCount);
             }
         }
-
-        return FilterLegalActionsWithHook(actor, results);
     }
 
     /// <summary>
@@ -1940,39 +1985,7 @@ public sealed partial class CombatRunner
                 Definition track = operation.TryGetProperty("track", out _) ? _rules.Reference(owner, $"{path}.track") : _track;
                 string? damageType = operation.TryGetProperty("damage_type", out JsonElement typeElement) ? typeElement.GetString() : null;
                 decimal amount = Math.Max(0, Number(owner, $"{path}.amount", scope));
-                Combatant damageSource = source ?? actor;
-                if (damageType is not null && amount > 0)
-                {
-                    amount = Located(owner, path, () => _evaluator.AdjustDamage(who.Creature, damageSource.Creature, damageType, amount));
-                }
-
-                if (amount > 0 && who != damageSource && who.Side != damageSource.Side)
-                {
-                    PendingDamage pending = new(who, damageSource, amount);
-                    PendingDamage? previous = _pendingDamage;
-                    _pendingDamage = pending;
-                    try
-                    {
-                        bool physical = scope.ConditionValues?.TryGetValue("physical", out decimal marker) == true && marker > 0;
-                        bool attack = scope.ConditionValues?.TryGetValue("attack", out decimal attackMarker) == true && attackMarker > 0;
-                        BeginDamageContinuation(owner, path, actor, who, damageSource, track, amount, before, physical, attack, damageType);
-                        React("hit", who, damageSource, physical: physical, attack: attack);
-                        amount = pending.Amount;
-                    }
-                    finally
-                    {
-                        EndDamageContinuation();
-                        _pendingDamage = previous;
-                    }
-                }
-
-                TrackOperations.TrackDamageResult damageResult = Located(owner, path, () => TrackOperations.DamageWithAbsorption(_rules, _evaluator, who.Creature, track, amount, damageType));
-                foreach ((Definition shieldTrack, decimal absorbedAmount, decimal shieldRemaining) in damageResult.Absorbed)
-                {
-                    Record(new DamageFact(who.DisplayName, shieldTrack, absorbedAmount, shieldRemaining, damageType), before, damageSource, [who]);
-                }
-
-                Record(new DamageFact(who.DisplayName, track, damageResult.PrimaryApplied, damageResult.PrimaryRemaining, damageType), before, damageSource, [who]);
+                ApplyStandardCombatDamage(owner, path, scope, who, actor, source, track, damageType, amount, before);
                 break;
             }
 

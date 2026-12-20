@@ -953,6 +953,7 @@ public static class RpgHooks
             new("equipment", ExprType.Text, "Qualified IDs of equipped items on this combatant.", List: true),
             new("action_ids", ExprType.Text, "Candidate choice/action/use IDs currently legal before filtering.", List: true),
             new("action_names", ExprType.Text, "Candidate action display names parallel to action_ids.", List: true),
+            new("candidates_json", ExprType.Text, "JSON array of per-use candidate metadata [{ id, action_id, name, range, item_id, item_charges, spell_id, is_move, targets: [{ id, distance, row }] }] for target-, range-, and resource-dependent rules."),
         ],
         query =>
         [
@@ -971,6 +972,7 @@ public static class RpgHooks
             ("equipment", ScriptArg.List(query.Equipment)),
             ("action_ids", ScriptArg.List(query.ActionIds)),
             ("action_names", ScriptArg.List(query.ActionNames)),
+            ("candidates_json", ScriptArg.Of(query.CandidatesJson)),
         ],
         ExprType.Text,
         answer => new CombatLegalActionsAnswer(answer?.Text),
@@ -1627,7 +1629,8 @@ public sealed record CombatLegalActionsQuery(
     IReadOnlyList<string> Conditions,
     IReadOnlyList<string> Equipment,
     IReadOnlyList<string> ActionIds,
-    IReadOnlyList<string> ActionNames);
+    IReadOnlyList<string> ActionNames,
+    string CandidatesJson = "[]");
 
 /// <summary>Optional JSON allow/deny filter returned by <see cref="RpgHooks.CombatLegalActions"/>.</summary>
 public sealed record CombatLegalActionsAnswer(string? FilterJson);

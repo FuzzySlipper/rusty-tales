@@ -251,6 +251,1537 @@ public sealed class CombatScheduleAndEffectsTests
         Assert.DoesNotContain(dispelRes.Observation.TimedEffects, e => e.Tag == "fire_ward");
     }
 
+    [Fact]
+    public void LegalActionsHook_SeesCandidatesJsonAndLiveCombatOrders_AndFiltersPureMoves()
+    {
+        // Covers R12004-1 (candidates_json + live combat_orders fields) and R12004-3 (filtering pure moves).
+        using TempModules scratch = new();
+        scratch.Manifest("la-art", """
+            { "format": 1, "id": "la-art", "kind": "assets", "version": "1.0.0", "title": "LA Art", "requires": [], "provenance": "Test fixture" }
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "la-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "la-rules", "kind": "ruleset", "version": "1.0.0", "title": "LA Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
+              { "type": "class", "id": "ranger", "name": "Ranger", "levels": [ { "xp": 0, "hp": "40" } ] },
+              {
+                "type": "item",
+                "id": "charged_bow",
+                "name": "Charged Bow",
+                "kind": "weapon",
+                "cost": 25,
+                "currency": "gp",
+                "weight": 2,
+                "charges": 2,
+                "combat_use": { "action": { "action": "long_shot" } }
+              },
+              {
+                "type": "action",
+                "id": "long_shot",
+                "name": "Long Shot",
+                "cost": { "act": 1 },
+                "range": 6,
+                "target": "enemy",
+                "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "5" } ]
+              },
+              {
+                "type": "action",
+                "id": "stride",
+                "name": "Stride",
+                "cost": { "move": 1 },
+                "target": "self",
+                "always": [ { "op": "move", "distance": "2" } ]
+              },
+              {
+                "type": "action",
+                "id": "wait",
+                "name": "Wait",
+                "cost": { "act": 1 },
+                "target": "self",
+                "always": []
+              },
+              {
+                "type": "monster",
+                "id": "dummy",
+                "name": "Dummy",
+                "xp": 5,
+                "tracks": { "hp": "50" },
+                "actions": [ { "action": "wait" } ]
+              },
+              {
+                "type": "combat",
+                "id": "grid_fight",
+                "name": "Grid Fight",
+                "field": { "width": 5, "height": 3, "metric": "chebyshev" },
+                "initiative": "10",
+                "initiative_by": "creature",
+                "initiative_order": "highest-first",
+                "initiative_each": "combat",
+                "track": "hp",
+                "round_seconds": 6,
+                "budget": [
+                  { "id": "act", "per_turn": 1 },
+                  { "id": "move", "per_turn": 1 }
+                ],
+                "defeated": "self.hp <= 0",
+                "actions": [
+                  { "action": "stride" },
+                  { "action": "wait" }
+                ]
+              },
+              {
+                "type": "character-creation",
+                "id": "standard",
+                "name": "Standard",
+                "attributes": ["str"],
+                "attribute_roll": "10",
+                "starting": { "ranger": { "gp": "10" } }
+              }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "la-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "la-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "LA Camp",
+              "provenance": "Test fixture",
+              "requires": [
+                { "id": "la-rules", "version": ">=1.0.0" },
+                { "id": "la-art", "version": ">=1.0.0" }
+              ],
+              "scripts": { "files": ["scripts/legal.ts"], "state": {} }
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              { "type": "variable", "id": "probe", "value_type": "text", "initial": "\"\"" },
+              {
+                "type": "area",
+                "id": "yard",
+                "name": "Yard",
+                "map": ["+--+", "|  |", "+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "encounter",
+                "id": "range_test",
+                "name": "Range Test",
+                "terrain": [
+                  ".....",
+                  ".....",
+                  "....."
+                ],
+                "monsters": [ { "monster": "la-rules:dummy", "count": 1 } ]
+              },
+              {
+                "type": "event",
+                "id": "start_range",
+                "kind": "combat",
+                "encounter": "range_test",
+                "combat": "la-rules:grid_fight",
+                "party_start": [0, 1],
+                "monsters_start": [4, 1]
+              },
+              {
+                "type": "npc",
+                "id": "hero",
+                "control": "manual",
+                "character": {
+                  "id": "hero",
+                  "name": "Hero",
+                  "race": "la-rules:human",
+                  "creation": "la-rules:standard",
+                  "levels": [ { "class": "la-rules:ranger", "gain": 40 } ],
+                  "experience": 0,
+                  "attributes": { "str": 12 },
+                  "tracks": { "hp": { "current": 40, "max": 40 } },
+                  "balances": { "gp": 10 },
+                  "equipment": [ { "item": "la-rules:charged_bow" } ],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "LA Camp",
+                "start": { "area": "yard", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "scripts", "legal.ts"), """
+            command("go", () => {
+                op({ op: "run_event", event: "la-camp:start_range" });
+            });
+
+            hook("combat.legal_actions", (q) => {
+                if (q.side !== 0) {
+                    return null;
+                }
+                const cands = JSON.parse(q.candidates_json) as Array<{
+                    id: string;
+                    action_id: string;
+                    name: string;
+                    item_charges: number | null;
+                    is_move: boolean;
+                    targets: Array<{ id: string; distance: number }>;
+                }>;
+                const shot = cands.find(c => c.action_id === "la-rules:long_shot");
+                const moveCand = cands.find(c => c.is_move);
+                const orders = combat_orders();
+                const hero = orders.find(o => o.actor === q.actor_id);
+                const dist = shot && shot.targets.length > 0 ? shot.targets[0]!.distance : -1;
+                const charges = hero ? (hero.item_charges["la-rules:charged_bow"] ?? -1) : -1;
+                const hp = hero ? (hero.tracks["hp"] ?? -1) : -1;
+                const actBudget = hero ? (hero.budget["act"] ?? -1) : -1;
+                const x = hero ? hero.x : -1;
+                const allLiveMatch =
+                    dist === 4
+                    && charges === 2
+                    && (shot?.item_charges ?? -1) === 2
+                    && hp === 40
+                    && actBudget === 1
+                    && x === 0
+                    && moveCand !== undefined;
+                if (!allLiveMatch) {
+                    // Fail loudly if any live candidates_json / combat_orders field is wrong by denying Long Shot instead.
+                    return JSON.stringify({ deny: ["la-rules:long_shot"] });
+                }
+                // Deny pure move actions!
+                return JSON.stringify({ deny: ["la-rules:stride"] });
+            });
+            """);
+
+        using (StringWriter sw = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 11);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        runner.Execute("go", DeterministicRandom.Shared);
+
+        CombatObservation? obs = runner.Fights.ObserveCombat(DeterministicRandom.Shared);
+        Assert.NotNull(obs);
+
+        // Pure move ("Stride") must be stripped from offered actions AND Long Shot kept (proving all live candidates_json + combat_orders fields matched)!
+        Assert.DoesNotContain(obs!.PendingDecision!.Actions, a => a.ActionId == "la-rules:stride");
+        Assert.Contains(obs.PendingDecision.Actions, a => a.ActionId == "la-rules:long_shot");
+        CampaignCombatCommandResult deniedMove = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(obs.ActiveActorId!, "la-rules:stride", [obs.ActiveActorId!], [new Cell(1, 1)]),
+            DeterministicRandom.Shared);
+        Assert.False(deniedMove.Accepted);
+    }
+
+    [Fact]
+    public void ScriptResistSave_AndAutomaticResistSave_RouteThroughShieldAbsorptionAndHitReactions()
+    {
+        // Covers R12004-2 (script op resist_save) and R12004-6 (shield absorption + hit reactions on resist_save damage).
+        using TempModules scratch = new();
+        scratch.Manifest("rs-art", """
+            { "format": 1, "id": "rs-art", "kind": "assets", "version": "1.0.0", "title": "RS Art", "requires": [], "provenance": "Test fixture" }
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "rs-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "rs-rules", "kind": "ruleset", "version": "1.0.0", "title": "RS Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              {
+                "type": "track",
+                "id": "barrier",
+                "name": "Barrier",
+                "min": 0,
+                "max": "20",
+                "start": "10",
+                "absorbs": { "track": "hp", "ratio": "1" }
+              },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
+              { "type": "class", "id": "mage", "name": "Mage", "levels": [ { "xp": 0, "hp": "50" } ] },
+              {
+                "type": "action",
+                "id": "wait",
+                "name": "Wait",
+                "cost": { "act": 1 },
+                "target": "self",
+                "always": []
+              },
+              {
+                "type": "action",
+                "id": "brace",
+                "name": "Brace",
+                "cost": {},
+                "target": "self",
+                "always": [ { "op": "reduce_damage", "amount": "4" } ]
+              },
+              {
+                "type": "reaction",
+                "id": "auto_brace",
+                "name": "Auto Brace",
+                "trigger": "hit",
+                "cost": { "react": 1 },
+                "use": { "action": "brace" }
+              },
+              {
+                "type": "action",
+                "id": "scorch",
+                "name": "Scorch",
+                "cost": { "act": 1 },
+                "target": "enemy",
+                "always": [
+                  {
+                    "op": "resist_save",
+                    "effect": "fire",
+                    "threshold": "10",
+                    "roll": "90",
+                    "amount": "12",
+                    "damage_type": "fire"
+                  }
+                ]
+              },
+              {
+                "type": "action",
+                "id": "script_blast",
+                "name": "Script Blast",
+                "cost": { "act": 1 },
+                "target": "enemy",
+                "always": []
+              },
+              {
+                "type": "monster",
+                "id": "warded_golem",
+                "name": "Warded Golem",
+                "xp": 10,
+                "tracks": { "hp": "50", "barrier": "10" },
+                "reactions": ["auto_brace"],
+                "actions": [ { "action": "wait" } ]
+              },
+              {
+                "type": "combat",
+                "id": "standard",
+                "name": "Standard",
+                "initiative": "10",
+                "initiative_by": "creature",
+                "initiative_order": "highest-first",
+                "initiative_each": "combat",
+                "track": "hp",
+                "round_seconds": 6,
+                "budget": [
+                  { "id": "act", "per_turn": 1 },
+                  { "id": "react", "per_turn": 2 }
+                ],
+                "defeated": "self.hp <= 0",
+                "actions": [
+                  { "action": "scorch" },
+                  { "action": "script_blast" },
+                  { "action": "wait" }
+                ]
+              },
+              {
+                "type": "character-creation",
+                "id": "standard",
+                "name": "Standard",
+                "attributes": ["str"],
+                "attribute_roll": "10",
+                "starting": { "mage": { "gp": "10" } }
+              }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "rs-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "rs-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "RS Camp",
+              "provenance": "Test fixture",
+              "requires": [
+                { "id": "rs-rules", "version": ">=1.0.0" },
+                { "id": "rs-art", "version": ">=1.0.0" }
+              ],
+              "scripts": { "files": ["scripts/rs.ts"], "state": {} }
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              {
+                "type": "area",
+                "id": "arena",
+                "name": "Arena",
+                "map": ["+--+", "|  |", "+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "encounter",
+                "id": "golem_fight",
+                "name": "Golem Fight",
+                "monsters": [ { "monster": "rs-rules:warded_golem", "count": 1 } ]
+              },
+              {
+                "type": "event",
+                "id": "start_golem",
+                "kind": "combat",
+                "encounter": "golem_fight",
+                "combat": "rs-rules:standard"
+              },
+              {
+                "type": "npc",
+                "id": "caster",
+                "control": "manual",
+                "character": {
+                  "id": "caster",
+                  "name": "Caster",
+                  "race": "rs-rules:human",
+                  "creation": "rs-rules:standard",
+                  "levels": [ { "class": "rs-rules:mage", "gain": 50 } ],
+                  "experience": 0,
+                  "attributes": { "str": 10 },
+                  "tracks": { "hp": { "current": 50, "max": 50 }, "barrier": { "current": 10, "max": 20 } },
+                  "balances": { "gp": 10 },
+                  "equipment": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "RS Camp",
+                "start": { "area": "arena", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["caster"]
+              }
+            ]
+            """);
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "scripts", "rs.ts"), """
+            command("go", () => {
+                op({ op: "run_event", event: "rs-camp:start_golem" });
+            });
+
+            hook("combat.order", {
+                when: (q) => q.phase === "commit" && q.action_id === "rs-rules:script_blast",
+                run: (q) => {
+                    const target = q.targets[0];
+                    if (target) {
+                        op({
+                            op: "resist_save",
+                            actor: q.actor_id,
+                            target,
+                            effect: "frost",
+                            threshold: 10,
+                            roll: 90,
+                            amount: 10,
+                            damage_type: "cold",
+                        });
+                    }
+                    return true as const;
+                },
+            });
+            """);
+
+        using (StringWriter sw = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 13);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        runner.Execute("go", DeterministicRandom.Shared);
+
+        CombatObservation obs1 = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        string casterId = obs1.ActiveActorId!;
+        CombatActionChoice scorch = obs1.PendingDecision!.Actions.Single(a => a.Name == "Scorch");
+        string golemId = scorch.Targets.Single().Id;
+
+        // Round 1: Scorch deals 12 fire via automatic resist_save -> Auto Brace reduces by 4 to 8 -> Barrier (10) absorbs all 8 (remaining 2), HP stays 50!
+        CampaignCombatCommandResult r1 = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(casterId, scorch.Id, [golemId], null),
+            DeterministicRandom.Shared);
+        Assert.True(r1.Accepted, r1.Reason ?? "scorch failed");
+        Assert.Contains(r1.Observation.Facts, f => f is ReactionFact { Reaction: "Auto Brace" });
+        CombatantObservation golemAfter1 = r1.Observation.Combatants.Single(c => c.Id == golemId);
+        Assert.Equal(2m, golemAfter1.Tracks["barrier"]);
+        Assert.Equal(50m, golemAfter1.Tracks["hp"]);
+
+        // Round 2: Script Blast calls op({ op: "resist_save", amount: 10 }) directly from TS!
+        // Auto Brace reduces 10 by 4 -> 6; Barrier absorbs 2 (to 0) and HP takes remaining 4 (50 -> 46)!
+        CombatObservation obs2 = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatActionChoice scriptBlast = obs2.PendingDecision!.Actions.Single(a => a.Name == "Script Blast");
+        CampaignCombatCommandResult r2 = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(casterId, scriptBlast.Id, [golemId], null),
+            DeterministicRandom.Shared);
+        Assert.True(r2.Accepted, r2.Reason ?? "script blast failed");
+        Assert.Contains(r2.Observation.Facts, f => f is CombatResistSaveFact { Effect: "frost", Outcome: "full", Magnitude: 10m });
+        CombatantObservation golemAfter2 = r2.Observation.Combatants.Single(c => c.Id == golemId);
+        Assert.Equal(0m, golemAfter2.Tracks["barrier"]);
+        Assert.Equal(46m, golemAfter2.Tracks["hp"]);
+    }
+
+    [Fact]
+    public void TimedEffectPulse_ResumesRemainingTargetsAndDecaysAfterManualReaction()
+    {
+        // Covers R12004-4: manual hit reaction mid-timed-effect pulse resumes remaining targets, fires combat.effect_tick, and decrements duration.
+        using TempModules scratch = new();
+        scratch.Manifest("tp-art", """
+            { "format": 1, "id": "tp-art", "kind": "assets", "version": "1.0.0", "title": "TP Art", "requires": [], "provenance": "Test fixture" }
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "tp-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "tp-rules", "kind": "ruleset", "version": "1.0.0", "title": "TP Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
+              { "type": "class", "id": "fighter", "name": "Fighter", "reactions": ["manual_guard"], "levels": [ { "xp": 0, "hp": "50" } ] },
+              {
+                "type": "action",
+                "id": "wait",
+                "name": "Wait",
+                "cost": { "act": 1 },
+                "target": "self",
+                "always": []
+              },
+              {
+                "type": "action",
+                "id": "ward_block",
+                "name": "Ward Block",
+                "cost": {},
+                "target": "self",
+                "always": [ { "op": "reduce_damage", "amount": "3" } ]
+              },
+              {
+                "type": "reaction",
+                "id": "manual_guard",
+                "name": "Manual Guard",
+                "trigger": "hit",
+                "cost": { "react": 1 },
+                "use": { "action": "ward_block" }
+              },
+              {
+                "type": "action",
+                "id": "cast_miasma",
+                "name": "Cast Miasma",
+                "cost": { "act": 1 },
+                "target": "enemy",
+                "always": [
+                  {
+                    "op": "apply_combat_effect",
+                    "kind": "cloud",
+                    "tag": "miasma",
+                    "name": "Miasma",
+                    "scope": "side",
+                    "power": "3",
+                    "rounds": "2",
+                    "tick_at": "50",
+                    "decay": "1",
+                    "on_tick": [
+                      { "op": "damage", "track": "hp", "to": "target", "amount": "10" }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "monster",
+                "id": "lich",
+                "name": "Lich",
+                "xp": 10,
+                "tracks": { "hp": "80" },
+                "actions": [ { "action": "cast_miasma" }, { "action": "wait" } ]
+              },
+              {
+                "type": "combat",
+                "id": "timeline",
+                "name": "Timeline",
+                "board_width": 2,
+                "schedule": { "mode": "action_slots", "ticks_per_round": 100, "direction": "descending", "max_slots": 2 },
+                "track": "hp",
+                "round_seconds": 6,
+                "budget": [
+                  { "id": "act", "per_turn": 1 },
+                  { "id": "react", "per_turn": 1 }
+                ],
+                "defeated": "self.hp <= 0",
+                "actions": [ { "action": "wait" } ]
+              },
+              {
+                "type": "character-creation",
+                "id": "standard",
+                "name": "Standard",
+                "attributes": ["str"],
+                "attribute_roll": "10",
+                "starting": { "fighter": { "gp": "10" } }
+              }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "tp-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "tp-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "TP Camp",
+              "provenance": "Test fixture",
+              "requires": [
+                { "id": "tp-rules", "version": ">=1.0.0" },
+                { "id": "tp-art", "version": ">=1.0.0" }
+              ],
+              "scripts": { "files": ["scripts/tp.ts"], "state": {} }
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              { "type": "variable", "id": "tick_count", "value_type": "number", "initial": "0" },
+              {
+                "type": "area",
+                "id": "arena",
+                "name": "Arena",
+                "map": ["+--+", "|  |", "+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "encounter",
+                "id": "lich_fight",
+                "name": "Lich Fight",
+                "monsters": [ { "monster": "tp-rules:lich", "count": 1 } ]
+              },
+              {
+                "type": "event",
+                "id": "start_lich",
+                "kind": "combat",
+                "encounter": "lich_fight",
+                "combat": "tp-rules:timeline"
+              },
+              {
+                "type": "npc",
+                "id": "hero1",
+                "control": "manual",
+                "character": {
+                  "id": "hero1",
+                  "name": "Hero One",
+                  "race": "tp-rules:human",
+                  "creation": "tp-rules:standard",
+                  "levels": [ { "class": "tp-rules:fighter", "gain": 50 } ],
+                  "experience": 0,
+                  "attributes": { "str": 10 },
+                  "tracks": { "hp": { "current": 50, "max": 50 } },
+                  "balances": { "gp": 10 },
+                  "equipment": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "npc",
+                "id": "hero2",
+                "control": "manual",
+                "character": {
+                  "id": "hero2",
+                  "name": "Hero Two",
+                  "race": "tp-rules:human",
+                  "creation": "tp-rules:standard",
+                  "levels": [ { "class": "tp-rules:fighter", "gain": 50 } ],
+                  "experience": 0,
+                  "attributes": { "str": 10 },
+                  "tracks": { "hp": { "current": 50, "max": 50 } },
+                  "balances": { "gp": 10 },
+                  "equipment": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "TP Camp",
+                "start": { "area": "arena", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero1", "hero2"]
+              }
+            ]
+            """);
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "scripts", "tp.ts"), """
+            command("go", () => {
+                op({ op: "run_event", event: "tp-camp:start_lich" });
+            });
+
+            hook("combat.schedule", () => {
+                const orders = combat_orders();
+                const lich = orders.find(o => o.name === "Lich");
+                const h1 = orders.find(o => o.name === "Hero One");
+                if (lich) {
+                    op({ op: "schedule_slot", actor: lich.actor, tick: 80, slot: 0 });
+                }
+                if (h1) {
+                    op({ op: "schedule_slot", actor: h1.actor, tick: 20, slot: 0 });
+                }
+                return "ok";
+            });
+
+            on("combat.effect_tick", (e) => {
+                if (e.tag === "miasma") {
+                    const n = Number(read("vars.tick_count"));
+                    op({ op: "set_variable", variable: "tp-camp:tick_count", value: n + 1 });
+                }
+            });
+            """);
+
+        using (StringWriter sw = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 19);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        runner.Execute("go", DeterministicRandom.Shared);
+
+        // Lich acts at tick 80, casts Miasma (tick_at=50); tick 50 pulses on Hero One -> suspends for Manual Guard!
+        CombatObservation obs1 = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        Assert.Equal(CombatPhase.AwaitingInterrupt, obs1.Phase);
+        Assert.Equal(CombatDecisionKind.Interrupt, obs1.PendingDecision!.Kind);
+        string firstOption = obs1.PendingDecision.Options!.Single().Id;
+        CampaignCombatCommandResult r1 = runner.Fights.SubmitCombat(
+            new CombatCommand.Decide(obs1.PendingDecision.Id, firstOption),
+            DeterministicRandom.Shared);
+        Assert.True(r1.Accepted, r1.Reason ?? "interrupt 1 failed");
+
+        // Now pulse MUST resume onto Hero Two and suspend for Hero Two's Manual Guard!
+        CombatObservation obs2 = r1.Observation;
+        Assert.Equal(CombatPhase.AwaitingInterrupt, obs2.Phase);
+        Assert.Equal(CombatDecisionKind.Interrupt, obs2.PendingDecision!.Kind);
+        // Decline Hero Two's guard so Hero Two takes full 10 damage!
+        CampaignCombatCommandResult r2 = runner.Fights.SubmitCombat(
+            new CombatCommand.Decide(obs2.PendingDecision.Id, null),
+            DeterministicRandom.Shared);
+        Assert.True(r2.Accepted, r2.Reason ?? "interrupt 2 failed");
+
+        // Now both heroes took damage (Hero One: 50-7=43, Hero Two: 50-10=40), combat.effect_tick fired once,
+        // and Miasma decayed from power 3/rounds 2 to power 2/rounds 1 before Hero One's turn at tick 20!
+        CombatObservation obs3 = r2.Observation;
+        Assert.Equal(CombatPhase.AwaitingAction, obs3.Phase);
+        Assert.Equal(20, obs3.Clock!.Tick);
+        Assert.Equal(43m, obs3.Combatants.Single(c => c.Name == "Hero One").Tracks["hp"]);
+        Assert.Equal(40m, obs3.Combatants.Single(c => c.Name == "Hero Two").Tracks["hp"]);
+        Assert.Equal(1m, runner.State.Variables["tick_count"].Number);
+        Assert.Contains(obs3.TimedEffects, e => e.Tag == "miasma" && e.RemainingRounds == 1 && e.Power == 2m);
+    }
+
+    [Fact]
+    public void TimedEffectCreatedAtOrAfterTick_DefersToNextRoundWithoutRewindingClock()
+    {
+        // Covers R12004-5: creating tick_at >= currentTick in descending mode defers to round 2; tick 40 still runs in round 1.
+        using TempModules scratch = new();
+        scratch.Manifest("mono-art", """
+            { "format": 1, "id": "mono-art", "kind": "assets", "version": "1.0.0", "title": "Mono Art", "requires": [], "provenance": "Test fixture" }
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "mono-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "mono-rules", "kind": "ruleset", "version": "1.0.0", "title": "Mono Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
+              { "type": "class", "id": "mage", "name": "Mage", "levels": [ { "xp": 0, "hp": "50" } ] },
+              { "type": "action", "id": "wait", "name": "Wait", "cost": { "act": 1 }, "target": "self", "always": [] },
+              {
+                "type": "action",
+                "id": "cast_late_clouds",
+                "name": "Cast Late Clouds",
+                "cost": { "act": 1 },
+                "target": "enemy",
+                "always": [
+                  { "op": "apply_combat_effect", "kind": "cloud", "tag": "same_tick", "name": "Same Tick", "scope": "actor", "power": "1", "rounds": "2", "tick_at": "50" },
+                  { "op": "apply_combat_effect", "kind": "cloud", "tag": "past_tick", "name": "Past Tick", "scope": "actor", "power": "1", "rounds": "2", "tick_at": "60" }
+                ]
+              },
+              {
+                "type": "monster",
+                "id": "slime",
+                "name": "Slime",
+                "xp": 5,
+                "tracks": { "hp": "50" },
+                "actions": [ { "action": "wait" } ]
+              },
+              {
+                "type": "combat",
+                "id": "timeline",
+                "name": "Timeline",
+                "schedule": { "mode": "action_slots", "ticks_per_round": 100, "direction": "descending", "max_slots": 2 },
+                "track": "hp",
+                "round_seconds": 6,
+                "budget": [ { "id": "act", "per_turn": 1 } ],
+                "defeated": "self.hp <= 0",
+                "actions": [ { "action": "cast_late_clouds" }, { "action": "wait" } ]
+              },
+              {
+                "type": "character-creation",
+                "id": "standard",
+                "name": "Standard",
+                "attributes": ["str"],
+                "attribute_roll": "10",
+                "starting": { "mage": { "gp": "10" } }
+              }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "mono-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "mono-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "Mono Camp",
+              "provenance": "Test fixture",
+              "requires": [
+                { "id": "mono-rules", "version": ">=1.0.0" },
+                { "id": "mono-art", "version": ">=1.0.0" }
+              ],
+              "scripts": { "files": ["scripts/mono.ts"], "state": {} }
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              { "type": "variable", "id": "log", "value_type": "text", "initial": "\"\"" },
+              {
+                "type": "area",
+                "id": "arena",
+                "name": "Arena",
+                "map": ["+--+", "|  |", "+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "encounter",
+                "id": "slime_fight",
+                "name": "Slime Fight",
+                "monsters": [ { "monster": "mono-rules:slime", "count": 1 } ]
+              },
+              {
+                "type": "event",
+                "id": "start_slime",
+                "kind": "combat",
+                "encounter": "slime_fight",
+                "combat": "mono-rules:timeline"
+              },
+              {
+                "type": "npc",
+                "id": "hero",
+                "control": "manual",
+                "character": {
+                  "id": "hero",
+                  "name": "Hero",
+                  "race": "mono-rules:human",
+                  "creation": "mono-rules:standard",
+                  "levels": [ { "class": "mono-rules:mage", "gain": 50 } ],
+                  "experience": 0,
+                  "attributes": { "str": 10 },
+                  "tracks": { "hp": { "current": 50, "max": 50 } },
+                  "balances": { "gp": 10 },
+                  "equipment": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Mono Camp",
+                "start": { "area": "arena", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "scripts", "mono.ts"), """
+            function push(s: string): void {
+                const cur = String(read("vars.log"));
+                op({ op: "set_variable", variable: "mono-camp:log", value: cur.length === 0 ? s : `${cur}|${s}` });
+            }
+
+            command("go", () => {
+                op({ op: "run_event", event: "mono-camp:start_slime" });
+            });
+
+            hook("combat.schedule", () => {
+                const orders = combat_orders();
+                const hero = orders.find(o => o.name === "Hero");
+                const slime = orders.find(o => o.name === "Slime");
+                if (hero) {
+                    op({ op: "schedule_slot", actor: hero.actor, tick: 50, slot: 0 });
+                }
+                if (slime) {
+                    op({ op: "schedule_slot", actor: slime.actor, tick: 40, slot: 0 });
+                }
+                return "ok";
+            });
+
+            on("combat.tick", (e) => {
+                push(`r${e.round}:t${e.tick}`);
+            });
+
+            on("combat.effect_tick", (e) => {
+                push(`eff:${e.tag}:r${e.round}:t${e.tick}`);
+            });
+            """);
+
+        using (StringWriter sw = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 23);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        runner.Execute("go", DeterministicRandom.Shared);
+
+        CombatObservation obs1 = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        Assert.Equal(1, obs1.Round);
+        Assert.Equal(50, obs1.Clock!.Tick);
+        CombatActionChoice cast = obs1.PendingDecision!.Actions.Single(a => a.Name == "Cast Late Clouds");
+        string slimeId = cast.Targets.Single().Id;
+
+        // Cast both tick_at=50 and tick_at=60 clouds at tick 50.
+        // Round 1 MUST continue monotonically to tick 40 (Slime), then Round 2 ticks past_tick@60 and same_tick@50!
+        CampaignCombatCommandResult r1 = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(obs1.ActiveActorId!, cast.Id, [slimeId], null),
+            DeterministicRandom.Shared);
+        Assert.True(r1.Accepted, r1.Reason ?? "cast failed");
+        Assert.Equal(2, r1.Observation.Round);
+        Assert.Equal(50, r1.Observation.Clock!.Tick);
+
+        string log = runner.State.Variables["log"].Text;
+        Assert.Equal("r1:t50|r1:t40|eff:past_tick:r2:t60|r2:t60|eff:same_tick:r2:t50|r2:t50", log);
+    }
+
+    [Fact]
+    public void UnscoredAutoActor_DoesNotRollPreferDiceForLaterActions()
+    {
+        // Covers R12004-7: without combat.legal_actions hook, Options() stays lazy so unscored auto actors don't roll prefer on later actions.
+        using TempModules scratch = new();
+        scratch.Manifest("lazy-art", """
+            { "format": 1, "id": "lazy-art", "kind": "assets", "version": "1.0.0", "title": "Lazy Art", "requires": [], "provenance": "Test fixture" }
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "lazy-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "lazy-rules", "kind": "ruleset", "version": "1.0.0", "title": "Lazy Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
+              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [ { "xp": 0, "hp": "50" } ] },
+              {
+                "type": "action",
+                "id": "jab",
+                "name": "Jab",
+                "cost": { "act": 1 },
+                "target": "enemy",
+                "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "2" } ]
+              },
+              {
+                "type": "action",
+                "id": "heavy_swing",
+                "name": "Heavy Swing",
+                "cost": { "act": 1 },
+                "target": "enemy",
+                "prefer": "1d17",
+                "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "5" } ]
+              },
+              {
+                "type": "action",
+                "id": "wait",
+                "name": "Wait",
+                "cost": { "act": 1 },
+                "target": "self",
+                "always": []
+              },
+              {
+                "type": "monster",
+                "id": "orc",
+                "name": "Orc",
+                "xp": 5,
+                "tracks": { "hp": "50" },
+                "actions": [
+                  { "action": "jab" },
+                  { "action": "heavy_swing" }
+                ]
+              },
+              {
+                "type": "combat",
+                "id": "standard",
+                "name": "Standard",
+                "initiative": "10",
+                "initiative_by": "creature",
+                "initiative_order": "highest-first",
+                "initiative_each": "combat",
+                "track": "hp",
+                "round_seconds": 6,
+                "budget": [ { "id": "act", "per_turn": 1 } ],
+                "defeated": "self.hp <= 0",
+                "actions": [ { "action": "wait" } ]
+              },
+              {
+                "type": "character-creation",
+                "id": "standard",
+                "name": "Standard",
+                "attributes": ["str"],
+                "attribute_roll": "10",
+                "starting": { "fighter": { "gp": "10" } }
+              }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "lazy-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "lazy-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "Lazy Camp",
+              "provenance": "Test fixture",
+              "requires": [
+                { "id": "lazy-rules", "version": ">=1.0.0" },
+                { "id": "lazy-art", "version": ">=1.0.0" }
+              ]
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              {
+                "type": "area",
+                "id": "arena",
+                "name": "Arena",
+                "map": ["+--+", "|  |", "+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "encounter",
+                "id": "orc_fight",
+                "name": "Orc Fight",
+                "monsters": [ { "monster": "lazy-rules:orc", "count": 1 } ]
+              },
+              {
+                "type": "event",
+                "id": "start_orc",
+                "kind": "combat",
+                "encounter": "orc_fight",
+                "combat": "lazy-rules:standard"
+              },
+              {
+                "type": "npc",
+                "id": "hero",
+                "control": "manual",
+                "character": {
+                  "id": "hero",
+                  "name": "Hero",
+                  "race": "lazy-rules:human",
+                  "creation": "lazy-rules:standard",
+                  "levels": [ { "class": "lazy-rules:fighter", "gain": 50 } ],
+                  "experience": 0,
+                  "attributes": { "str": 10 },
+                  "tracks": { "hp": { "current": 50, "max": 50 } },
+                  "balances": { "gp": 10 },
+                  "equipment": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Lazy Camp",
+                "start": { "area": "arena", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 29);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        runner.RunEvent(rules.OfType(DefinitionTypes.Event).Single(e => e.QualifiedId == "lazy-camp:start_orc"), DeterministicRandom.Shared);
+
+        CombatObservation obs1 = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatActionChoice wait = obs1.PendingDecision!.Actions.Single(a => a.Name == "Wait");
+        CampaignCombatCommandResult r1 = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(obs1.ActiveActorId!, wait.Id, [obs1.ActiveActorId!], null),
+            DeterministicRandom.Shared);
+        Assert.True(r1.Accepted);
+        // Orc used Jab (first action); Heavy Swing's 1d17 prefer MUST NOT have been rolled!
+        Assert.DoesNotContain(r1.Observation.Facts.SelectMany(f => f.Rolls), roll => roll.Sides == 17);
+        Assert.Equal(48m, r1.Observation.Combatants.Single(c => c.Name == "Hero").Tracks["hp"]);
+    }
+
+    [Fact]
+    public void ScheduledAction_ExpandsEnemyGroup_SkipsStaleTarget_AndPaysBeforeMaxTargets()
+    {
+        // Covers R12004-8 (enemy_group expansion + explicit stale-target skip) and R12010-11 (Spend + PayUse before max_targets while item.use still controls charge).
+        using TempModules scratch = new();
+        scratch.Manifest("sa-art", """
+            { "format": 1, "id": "sa-art", "kind": "assets", "version": "1.0.0", "title": "SA Art", "requires": [], "provenance": "Test fixture" }
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "sa-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "sa-rules", "kind": "ruleset", "version": "1.0.0", "title": "SA Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "track", "id": "mana", "name": "Mana", "min": 0, "max": "10", "start": "2" },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
+              { "type": "class", "id": "mage", "name": "Mage", "levels": [ { "xp": 0, "hp": "50" } ] },
+              { "type": "action", "id": "wait", "name": "Wait", "cost": { "act": 1 }, "target": "self", "always": [] },
+              {
+                "type": "action",
+                "id": "group_wave",
+                "name": "Group Wave",
+                "cost": { "act": 1 },
+                "target": "enemy_group",
+                "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "5" } ]
+              },
+              {
+                "type": "action",
+                "id": "mana_bolt_act",
+                "name": "Mana Bolt",
+                "cost": { "act": 1 },
+                "target": "all_enemies",
+                "max_targets": "self.mana",
+                "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "7" } ]
+              },
+              {
+                "type": "spell",
+                "id": "mana_bolt",
+                "name": "Mana Bolt",
+                "lists": { "mage": 1 },
+                "range": "medium",
+                "duration": "instant",
+                "area": "enemies",
+                "casting_time": "1 action",
+                "description": "Bolts capped by remaining mana.",
+                "cost": { "mana": "1" },
+                "effect": { "action": "mana_bolt_act" }
+              },
+              {
+                "type": "item",
+                "id": "bolt_wand",
+                "name": "Bolt Wand",
+                "kind": "tool",
+                "cost": 50,
+                "currency": "gp",
+                "weight": 1,
+                "charges": 3,
+                "device_spell": { "spell": "mana_bolt", "ignore_known": true, "ignore_costs": false, "contexts": ["combat"] }
+              },
+              {
+                "type": "item",
+                "id": "kept_wand",
+                "name": "Kept Wand",
+                "kind": "tool",
+                "cost": 50,
+                "currency": "gp",
+                "weight": 1,
+                "charges": 3,
+                "device_spell": { "spell": "mana_bolt", "ignore_known": true, "ignore_costs": false, "contexts": ["combat"] }
+              },
+              {
+                "type": "monster",
+                "id": "imp",
+                "name": "Imp",
+                "xp": 5,
+                "tracks": { "hp": "40" },
+                "actions": [ { "action": "wait" } ]
+              },
+              {
+                "type": "combat",
+                "id": "timeline",
+                "name": "Timeline",
+                "board_width": 2,
+                "schedule": { "mode": "action_slots", "ticks_per_round": 100, "direction": "descending", "max_slots": 5 },
+                "track": "hp",
+                "round_seconds": 6,
+                "budget": [ { "id": "act", "per_turn": 5 } ],
+                "defeated": "self.hp <= 0",
+                "actions": [
+                  { "action": "group_wave" },
+                  { "action": "wait" }
+                ]
+              },
+              {
+                "type": "character-creation",
+                "id": "standard",
+                "name": "Standard",
+                "attributes": ["str"],
+                "attribute_roll": "10",
+                "starting": { "mage": { "gp": "10" } }
+              }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "sa-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "sa-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "SA Camp",
+              "provenance": "Test fixture",
+              "requires": [
+                { "id": "sa-rules", "version": ">=1.0.0" },
+                { "id": "sa-art", "version": ">=1.0.0" }
+              ],
+              "scripts": { "files": ["scripts/sa.ts"], "state": {} }
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              { "type": "variable", "id": "kept_seen_charges", "value_type": "number", "initial": "0" },
+              { "type": "variable", "id": "live_charges", "value_type": "text", "initial": "\"\"" },
+              {
+                "type": "area",
+                "id": "arena",
+                "name": "Arena",
+                "map": ["+--+", "|  |", "+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "encounter",
+                "id": "two_imps",
+                "name": "Two Imps",
+                "monsters": [ { "monster": "sa-rules:imp", "count": 2 } ]
+              },
+              {
+                "type": "event",
+                "id": "start_imps",
+                "kind": "combat",
+                "encounter": "two_imps",
+                "combat": "sa-rules:timeline"
+              },
+              {
+                "type": "npc",
+                "id": "hero",
+                "control": "manual",
+                "character": {
+                  "id": "hero",
+                  "name": "Hero",
+                  "race": "sa-rules:human",
+                  "creation": "sa-rules:standard",
+                  "levels": [ { "class": "sa-rules:mage", "gain": 50 } ],
+                  "experience": 0,
+                  "attributes": { "str": 10 },
+                  "tracks": { "hp": { "current": 50, "max": 50 }, "mana": { "current": 3, "max": 10 } },
+                  "balances": { "gp": 10 },
+                  "equipment": [ { "item": "sa-rules:bolt_wand" }, { "item": "sa-rules:kept_wand" } ],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "SA Camp",
+                "start": { "area": "arena", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "scripts", "sa.ts"), """
+            command("go", () => {
+                op({ op: "run_event", event: "sa-camp:start_imps" });
+            });
+
+            hook("item.use", {
+                when: (q) => q.item === "sa-rules:kept_wand",
+                run: (q) => {
+                    op({ op: "set_variable", variable: "sa-camp:kept_seen_charges", value: q.charges });
+                    return true as const;
+                },
+            });
+
+            on("combat.tick", (e) => {
+                if (e.tick === 20) {
+                    const hero = combat_orders().find(o => o.side === 0);
+                    if (hero) {
+                        const kept = hero.item_charges["sa-rules:kept_wand"] ?? -1;
+                        const bolt = hero.item_charges["sa-rules:bolt_wand"] ?? -1;
+                        op({ op: "set_variable", variable: "sa-camp:live_charges", value: `kept=${kept};bolt=${bolt}` });
+                    }
+                }
+            });
+
+            hook("combat.schedule", (q) => {
+                if (q.round > 1) {
+                    const hero = combat_orders().find(o => o.side === 0);
+                    if (hero) {
+                        op({ op: "schedule_slot", actor: hero.actor, tick: 90, slot: 0 });
+                    }
+                    return "ok";
+                }
+                const orders = combat_orders();
+                const hero = orders.find(o => o.side === 0);
+                const imps = orders.filter(o => o.side === 1);
+                if (hero && imps.length === 2) {
+                    // Slot 0 @ tick 90: enemy_group action with 1 target -> must expand to BOTH imps!
+                    op({ op: "schedule_slot", actor: hero.actor, tick: 90, slot: 0, action: "sa-rules:group_wave", targets: [imps[0]!.actor] });
+                    // Slot 1 @ tick 70: stale target ID -> must skip with TurnSkippedFact instead of retargeting!
+                    op({ op: "schedule_slot", actor: hero.actor, tick: 70, slot: 1, action: "sa-rules:group_wave", targets: ["stale-ghost-id"] });
+                    // Slot 2 @ tick 50: kept_wand intercepted by item.use -> pays 1 mana (3->2) before max_targets, item.use sees full 3 charges and returns true so charge stays 3!
+                    op({ op: "schedule_slot", actor: hero.actor, tick: 50, slot: 2, action: "sa-rules:kept_wand", targets: [imps[0]!.actor, imps[1]!.actor] });
+                    // Slot 3 @ tick 40: bolt_wand NOT intercepted -> pays 1 mana (2->1) BEFORE max_targets=self.mana, so cap=1 (hits ONLY imp 0 for 7, imp 1 untouched) and spends 1 charge (3->2)!
+                    op({ op: "schedule_slot", actor: hero.actor, tick: 40, slot: 3, action: "sa-rules:bolt_wand", targets: [imps[0]!.actor, imps[1]!.actor] });
+                    // Slot 4 @ tick 20: manual pause so we can inspect Round 1 results!
+                    op({ op: "schedule_slot", actor: hero.actor, tick: 20, slot: 4 });
+                }
+                return "ok";
+            });
+            """);
+
+        using (StringWriter sw = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 31);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        runner.Execute("go", DeterministicRandom.Shared);
+
+        CombatObservation obs = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        Assert.Equal(20, obs.Clock!.Tick);
+
+        // Both imps took 5 from group_wave (40->35), stale slot skipped explicitly, and mana_bolt paid 1 mana (2->1) BEFORE max_targets so only imp 0 took 7 (35->28)!
+        List<CombatantObservation> imps = obs.Combatants.Where(c => c.Side == 1).ToList();
+        Assert.Equal(2, imps.Count);
+        Assert.Equal(28m, imps[0].Tracks["hp"]);
+        Assert.Equal(35m, imps[1].Tracks["hp"]);
+        Assert.Contains(obs.Facts, f => f is TurnSkippedFact t && t.Reason.Contains("stale-ghost-id", StringComparison.Ordinal));
+        // Mana went 3 -> 2 (kept_wand) -> 1 (bolt_wand); item.use saw full 3 charges on kept_wand and preserved them (3), while bolt_wand spent 1 (3 -> 2)!
+        Assert.Equal(1m, obs.Combatants.Single(c => c.Side == 0).Tracks["mana"]);
+        Assert.Equal(3m, runner.State.Variables["kept_seen_charges"].Number);
+        Assert.Equal("kept=3;bolt=2", runner.State.Variables["live_charges"].Text);
+    }
+
+    [Fact]
+    public void ActionSlots_RejectsPartialRolledInitiative_AndFallsBackWithoutInitiative()
+    {
+        // Covers R12004-9: partial rolled-initiative config fails validation; complete omission falls back cleanly when combat.schedule returns null.
+        using TempModules scratch = new();
+        scratch.Manifest("init-art", """
+            { "format": 1, "id": "init-art", "kind": "assets", "version": "1.0.0", "title": "Init Art", "requires": [], "provenance": "Test fixture" }
+            """);
+
+        string badRulesDir = Path.Combine(scratch.Root, "bad-init-rules");
+        Directory.CreateDirectory(badRulesDir);
+        File.WriteAllText(Path.Combine(badRulesDir, "module.json"), """
+            { "format": 1, "id": "bad-init-rules", "kind": "ruleset", "version": "1.0.0", "title": "Bad Init Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(badRulesDir, "core.json"), """
+            [
+              { "type": "track", "id": "hp", "name": "HP", "min": 0, "max": "50" },
+              { "type": "action", "id": "wait", "name": "Wait", "cost": { "act": 1 }, "target": "self", "always": [] },
+              {
+                "type": "combat",
+                "id": "partial_init",
+                "name": "Partial Init",
+                "schedule": { "mode": "action_slots", "ticks_per_round": 100 },
+                "initiative": "1d10",
+                "track": "hp",
+                "round_seconds": 6,
+                "budget": [ { "id": "act", "per_turn": 1 } ],
+                "defeated": "self.hp <= 0",
+                "actions": [ { "action": "wait" } ]
+              }
+            ]
+            """);
+
+        ModuleSet badSet = ModuleLoader.Load(badRulesDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.False(badSet.IsValid);
+        Assert.Contains(badSet.Diagnostics, d => d.Message.Contains("initiative_by", StringComparison.OrdinalIgnoreCase));
+
+        // Now verify clean fallback when NO rolled-initiative fields AND NO combat.schedule hook are provided:
+        string okRulesDir = Path.Combine(scratch.Root, "ok-init-rules");
+        Directory.CreateDirectory(okRulesDir);
+        File.WriteAllText(Path.Combine(okRulesDir, "module.json"), """
+            { "format": 1, "id": "ok-init-rules", "kind": "ruleset", "version": "1.0.0", "title": "OK Init Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(okRulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
+              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [ { "xp": 0, "hp": "50" } ] },
+              { "type": "action", "id": "wait", "name": "Wait", "cost": { "act": 1 }, "target": "self", "always": [] },
+              { "type": "monster", "id": "rat", "name": "Rat", "xp": 1, "tracks": { "hp": "10" }, "actions": [ { "action": "wait" } ] },
+              {
+                "type": "combat",
+                "id": "no_init",
+                "name": "No Init",
+                "schedule": { "mode": "action_slots", "ticks_per_round": 100 },
+                "track": "hp",
+                "round_seconds": 6,
+                "budget": [ { "id": "act", "per_turn": 1 } ],
+                "defeated": "self.hp <= 0",
+                "actions": [ { "action": "wait" } ]
+              },
+              {
+                "type": "character-creation",
+                "id": "standard",
+                "name": "Standard",
+                "attributes": ["str"],
+                "attribute_roll": "10",
+                "starting": { "fighter": { "gp": "10" } }
+              }
+            ]
+            """);
+
+        string okCampDir = Path.Combine(scratch.Root, "ok-init-camp");
+        Directory.CreateDirectory(okCampDir);
+        File.WriteAllText(Path.Combine(okCampDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "ok-init-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "OK Init Camp",
+              "provenance": "Test fixture",
+              "requires": [
+                { "id": "ok-init-rules", "version": ">=1.0.0" },
+                { "id": "init-art", "version": ">=1.0.0" }
+              ]
+            }
+            """);
+        File.WriteAllText(Path.Combine(okCampDir, "campaign.json"), """
+            [
+              { "type": "area", "id": "arena", "name": "Arena", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
+              { "type": "encounter", "id": "rat_fight", "name": "Rat Fight", "monsters": [ { "monster": "ok-init-rules:rat", "count": 1 } ] },
+              { "type": "event", "id": "start_rat", "kind": "combat", "encounter": "rat_fight", "combat": "ok-init-rules:no_init" },
+              {
+                "type": "npc",
+                "id": "hero",
+                "control": "manual",
+                "character": {
+                  "id": "hero",
+                  "name": "Hero",
+                  "race": "ok-init-rules:human",
+                  "creation": "ok-init-rules:standard",
+                  "levels": [ { "class": "ok-init-rules:fighter", "gain": 50 } ],
+                  "experience": 0,
+                  "attributes": { "str": 10 },
+                  "tracks": { "hp": { "current": 50, "max": 50 } },
+                  "balances": { "gp": 10 },
+                  "equipment": [],
+                  "conditions": []
+                }
+              },
+              { "type": "campaign", "id": "main", "name": "OK Init Camp", "start": { "area": "arena", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] }
+            ]
+            """);
+
+        ModuleSet okSet = ModuleLoader.Load(okCampDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(okSet.IsValid, string.Join(Environment.NewLine, okSet.Diagnostics));
+        RuleSet rules = okSet.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 37);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        runner.RunEvent(rules.OfType(DefinitionTypes.Event).Single(e => e.QualifiedId == "ok-init-camp:start_rat"), DeterministicRandom.Shared);
+
+        CombatObservation? obs = runner.Fights.ObserveCombat(DeterministicRandom.Shared);
+        Assert.NotNull(obs);
+        Assert.Equal(CombatPhase.AwaitingAction, obs!.Phase);
+        Assert.Equal("action_slots", obs.Clock!.ScheduleMode);
+        Assert.Equal(2, obs.ScheduledSlots.Count);
+    }
+
     private static string RepoRoot
     {
         get

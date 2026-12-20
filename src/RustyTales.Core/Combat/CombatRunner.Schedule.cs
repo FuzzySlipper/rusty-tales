@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
@@ -97,6 +98,9 @@ public sealed partial class CombatRunner
     private readonly Dictionary<string, MutableCombatOrder> _combatantOrders = new(StringComparer.Ordinal);
     private int _nextTimedEffectSequence;
     private readonly List<ActiveTimedEffect> _timedEffects = [];
+    private CombatPendingEffectPulseState? _pendingEffectPulse;
+    private int _lastTickEventRound;
+    private int _lastTickEventTick;
 
     /// <summary>Combat schedule mode: <c>"initiative"</c> (default) or <c>"action_slots"</c>.</summary>
     internal string ScheduleMode => _combat.Json.TryGetProperty("schedule", out JsonElement sched)
@@ -469,11 +473,18 @@ public sealed partial class CombatRunner
         _currentTick = IsActionSlotsSchedule
             ? (ScheduleDescending ? TicksPerRound + 1 : 0)
             : 0;
+        _lastTickEventRound = 0;
+        _lastTickEventTick = int.MinValue;
         SetCombatMoment(_round);
 
-        // Tick timed effects configured for round_start.
+        // Tick timed effects configured for round_start (may suspend on manual reaction).
         TickTimedEffects("round_start", null);
 
+        ContinueRoundStartAfterEffects();
+    }
+
+    private void ContinueRoundStartAfterEffects()
+    {
         List<string> livingActors = Everyone
             .Where(member => !member.Defeated && !member.Escaped)
             .Select(member => member.Id)
@@ -527,9 +538,16 @@ public sealed partial class CombatRunner
         }
     }
 
+    private bool HasCompleteRolledInitiativeConfig() =>
+        _combat.Json.TryGetProperty("initiative", out _)
+        && _combat.Json.TryGetProperty("initiative_by", out _)
+        && _combat.Json.TryGetProperty("initiative_order", out _)
+        && _combat.Json.TryGetProperty("initiative_each", out _);
+
     private void PopulateDefaultActionSlots()
     {
-        List<Combatant> ordered = _combat.Json.TryGetProperty("initiative", out _)
+        // Only invoke TurnOrder() when a complete rolled-initiative configuration exists (R12004-9).
+        List<Combatant> ordered = HasCompleteRolledInitiativeConfig()
             ? TurnOrder()
             : Everyone.Where(member => !member.Defeated && !member.Escaped).ToList();
         if (ordered.Count == 0)
@@ -554,7 +572,6 @@ public sealed partial class CombatRunner
         string trimmed = rawJson.Trim();
         if (!trimmed.StartsWith('[') && !trimmed.StartsWith('{'))
         {
-            // Non-JSON truthy sentinel (e.g. "scheduled"): script scheduled slots imperatively via op().
             return;
         }
 
@@ -628,6 +645,21 @@ public sealed partial class CombatRunner
                 return null;
             }
 
+            // If a tick effect suspended on a manual reaction and just resumed, make sure combat.tick
+            // fires once for _currentTick before running any pending slots at _currentTick.
+            if (_lastTickEventRound == _round && _lastTickEventTick == _currentTick)
+            {
+                // Already raised combat.tick for this tick.
+            }
+            else if (_currentTick >= 1 && _currentTick <= TicksPerRound)
+            {
+                RaiseCombatTickIfNeeded(_currentTick);
+                if (Winner() is not null || StandingSides() <= 1)
+                {
+                    return null;
+                }
+            }
+
             ScheduledSlot? nextSlot = PickNextPendingSlot();
             int? nextEffectTick = PickNextPendingEffectTick();
             if (nextSlot is null && nextEffectTick is null)
@@ -657,7 +689,7 @@ public sealed partial class CombatRunner
                 _activeSlot = null;
                 SetCombatMoment(_round);
 
-                // 1. Tick scheduled timed effects at this tick.
+                // 1. Tick scheduled timed effects at this tick (may suspend on manual reaction).
                 TickTimedEffects("tick", nextTick);
                 if (Winner() is not null || StandingSides() <= 1)
                 {
@@ -665,40 +697,7 @@ public sealed partial class CombatRunner
                 }
 
                 // 2. Raise combat.tick so scripts can react to countdowns, blinks, clouds, and ready actors.
-                if (_hookContext is not null)
-                {
-                    List<ScheduledSlot> atTick = _scheduledSlots
-                        .Where(s => !s.Executed && s.Tick == nextTick)
-                        .OrderByDescending(s => s.Priority)
-                        .ThenBy(s => s.SlotIndex)
-                        .ThenBy(s => s.Id, StringComparer.Ordinal)
-                        .ToList();
-                    List<string> readyActors = atTick
-                        .Where(s => !string.IsNullOrEmpty(s.ActorId))
-                        .Select(s => s.ActorId)
-                        .Distinct(StringComparer.Ordinal)
-                        .ToList();
-                    List<string> slotIds = atTick.Select(s => s.Id).ToList();
-                    List<string> tags = atTick
-                        .Where(s => !string.IsNullOrEmpty(s.Tag))
-                        .Select(s => s.Tag!)
-                        .Distinct(StringComparer.Ordinal)
-                        .ToList();
-
-                    List<PlayFact> tickFacts = [];
-                    _rules.Domains.Raise(
-                        Sdk.RpgHooks.CombatTick,
-                        _hookContext(tickFacts),
-                        new Sdk.CombatTickRaised(
-                            _round,
-                            nextTick,
-                            ScheduleDirection,
-                            _combat.QualifiedId,
-                            readyActors,
-                            slotIds,
-                            tags));
-                    PublishHookFacts(tickFacts);
-                }
+                RaiseCombatTickIfNeeded(nextTick);
 
                 // Re-scan after tick effects and combat.tick hooks (they may have added/canceled slots).
                 continue;
@@ -737,6 +736,53 @@ public sealed partial class CombatRunner
         return null;
     }
 
+    private void RaiseCombatTickIfNeeded(int tick)
+    {
+        if (_lastTickEventRound == _round && _lastTickEventTick == tick)
+        {
+            return;
+        }
+
+        _lastTickEventRound = _round;
+        _lastTickEventTick = tick;
+        if (_hookContext is null)
+        {
+            return;
+        }
+
+        List<ScheduledSlot> atTick = _scheduledSlots
+            .Where(s => !s.Executed && s.Tick == tick)
+            .OrderByDescending(s => s.Priority)
+            .ThenBy(s => s.SlotIndex)
+            .ThenBy(s => s.Id, StringComparer.Ordinal)
+            .ToList();
+        List<string> readyActors = atTick
+            .Where(s => !string.IsNullOrEmpty(s.ActorId))
+            .Select(s => s.ActorId)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        List<string> slotIds = atTick.Select(s => s.Id).ToList();
+        List<string> tags = atTick
+            .Where(s => !string.IsNullOrEmpty(s.Tag))
+            .Select(s => s.Tag!)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        List<PlayFact> tickFacts = [];
+        _rules.Domains.Raise(
+            Sdk.RpgHooks.CombatTick,
+            _hookContext(tickFacts),
+            new Sdk.CombatTickRaised(
+                _round,
+                tick,
+                ScheduleDirection,
+                _combat.QualifiedId,
+                readyActors,
+                slotIds,
+                tags));
+        PublishHookFacts(tickFacts);
+    }
+
     private ScheduledSlot? PickNextPendingSlot()
     {
         IEnumerable<ScheduledSlot> pending = _scheduledSlots.Where(s => !s.Executed);
@@ -747,8 +793,12 @@ public sealed partial class CombatRunner
 
     private int? PickNextPendingEffectTick()
     {
+        // Keep timed-effect tick selection strictly monotonic relative to _currentTick (R12004-5).
         IEnumerable<int> ticks = _timedEffects
-            .Where(e => e.TickPhase == "tick" && e.TickAt is not null && e.LastTickedRound < _round)
+            .Where(e => e.TickPhase == "tick"
+                && e.TickAt is int ta
+                && e.LastTickedRound < _round
+                && (ScheduleDescending ? ta < _currentTick : ta > _currentTick))
             .Select(e => e.TickAt!.Value);
         if (!ticks.Any())
         {
@@ -758,60 +808,18 @@ public sealed partial class CombatRunner
         return ScheduleDescending ? ticks.Max() : ticks.Min();
     }
 
-    private List<(UseOption Use, List<Combatant> Targets, IReadOnlyDictionary<string, decimal>? SpellCosts, int? PortionCount)> FilterLegalActionsWithHook(
-        Combatant actor,
-        List<(UseOption Use, List<Combatant> Targets, IReadOnlyDictionary<string, decimal>? SpellCosts, int? PortionCount)> options)
+    private static (HashSet<string>? Allow, HashSet<string>? Deny) ParseLegalActionsFilter(string? filterJson)
     {
-        if (_hookContext is null || options.Count == 0)
+        if (string.IsNullOrWhiteSpace(filterJson))
         {
-            return options;
-        }
-
-        _combatantOrders.TryGetValue(actor.Id, out MutableCombatOrder? orderState);
-        string currentOrder = !string.IsNullOrEmpty(_activeSlot?.Order) ? _activeSlot.Order : (orderState?.Order ?? string.Empty);
-        string currentStance = orderState?.Stance ?? string.Empty;
-
-        List<string> actionIds = [];
-        List<string> actionNames = [];
-        foreach ((UseOption use, _, _, _) in options)
-        {
-            int idx = actor.Uses.IndexOf(use);
-            actionIds.Add(idx >= 0 ? ActionUseId(actor, idx, use) : use.Action.QualifiedId);
-            actionNames.Add(use.Name);
-        }
-
-        List<PlayFact> hookFacts = [];
-        Sdk.CombatLegalActionsAnswer? answer = _rules.Domains.Ask(
-            Sdk.RpgHooks.CombatLegalActions,
-            _hookContext(hookFacts),
-            new Sdk.CombatLegalActionsQuery(
-                _round,
-                _currentTick,
-                _activeSlot?.SlotIndex ?? -1,
-                actor.Id,
-                actor.DisplayName,
-                actor.Side,
-                actor.Group,
-                actor.Row,
-                actor.Depth,
-                currentOrder,
-                currentStance,
-                actor.Creature.Conditions.Select(c => c.QualifiedId).ToList(),
-                actor.Creature.Equipment.Select(e => e.QualifiedId).ToList(),
-                actionIds,
-                actionNames));
-        PublishHookFacts(hookFacts);
-
-        if (string.IsNullOrWhiteSpace(answer?.FilterJson))
-        {
-            return options;
+            return (null, null);
         }
 
         HashSet<string>? allow = null;
         HashSet<string>? deny = null;
         try
         {
-            using JsonDocument doc = JsonDocument.Parse(answer.FilterJson);
+            using JsonDocument doc = JsonDocument.Parse(filterJson);
             if (doc.RootElement.ValueKind == JsonValueKind.Array)
             {
                 allow = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -852,9 +860,113 @@ public sealed partial class CombatRunner
         }
         catch (JsonException)
         {
+            return (null, null);
+        }
+
+        return (allow, deny);
+    }
+
+    private string BuildCandidatesJson(
+        Combatant actor,
+        IReadOnlyList<(string Id, string ActionId, string Name, decimal? Range, string? ItemId, int? ItemCharges, string? SpellId, bool IsMove, IReadOnlyList<Combatant> Targets)> entries)
+    {
+        JsonArray arr = [];
+        foreach (var e in entries)
+        {
+            JsonArray targetsArr = [];
+            foreach (Combatant target in e.Targets)
+            {
+                decimal dist = _field is not null && actor.Creature.Position is not null && target.Creature.Position is not null
+                    ? Distance(actor.Creature, target.Creature)
+                    : 0m;
+                targetsArr.Add((JsonNode?)new JsonObject
+                {
+                    ["id"] = target.Id,
+                    ["distance"] = dist,
+                    ["row"] = target.Row,
+                });
+            }
+
+            arr.Add((JsonNode?)new JsonObject
+            {
+                ["id"] = e.Id,
+                ["action_id"] = e.ActionId,
+                ["name"] = e.Name,
+                ["range"] = e.Range,
+                ["item_id"] = e.ItemId,
+                ["item_charges"] = e.ItemCharges,
+                ["spell_id"] = e.SpellId,
+                ["is_move"] = e.IsMove,
+                ["targets"] = targetsArr,
+            });
+        }
+
+        return arr.ToJsonString();
+    }
+
+    private (HashSet<string>? Allow, HashSet<string>? Deny) AskLegalActionsHook(
+        Combatant actor,
+        List<string> actionIds,
+        List<string> actionNames,
+        string candidatesJson)
+    {
+        if (_hookContext is null || !_rules.Domains.HasHookHandlers(Sdk.RpgHooks.CombatLegalActions, _rules.Scripts))
+        {
+            return (null, null);
+        }
+
+        _combatantOrders.TryGetValue(actor.Id, out MutableCombatOrder? orderState);
+        string currentOrder = !string.IsNullOrEmpty(_activeSlot?.Order) ? _activeSlot.Order : (orderState?.Order ?? string.Empty);
+        string currentStance = orderState?.Stance ?? string.Empty;
+
+        List<PlayFact> hookFacts = [];
+        Sdk.CombatLegalActionsAnswer? answer = _rules.Domains.Ask(
+            Sdk.RpgHooks.CombatLegalActions,
+            _hookContext(hookFacts),
+            new Sdk.CombatLegalActionsQuery(
+                _round,
+                _currentTick,
+                _activeSlot?.SlotIndex ?? -1,
+                actor.Id,
+                actor.DisplayName,
+                actor.Side,
+                actor.Group,
+                actor.Row,
+                actor.Depth,
+                currentOrder,
+                currentStance,
+                actor.Creature.Conditions.Select(c => c.QualifiedId).ToList(),
+                actor.Creature.Equipment.Select(e => e.QualifiedId).ToList(),
+                actionIds,
+                actionNames,
+                candidatesJson));
+        PublishHookFacts(hookFacts);
+
+        return ParseLegalActionsFilter(answer?.FilterJson);
+    }
+
+    private List<(UseOption Use, List<Combatant> Targets, IReadOnlyDictionary<string, decimal>? SpellCosts, int? PortionCount)> FilterLegalActionsWithHook(
+        Combatant actor,
+        List<(UseOption Use, List<Combatant> Targets, IReadOnlyDictionary<string, decimal>? SpellCosts, int? PortionCount)> options)
+    {
+        if (_hookContext is null || options.Count == 0 || !_rules.Domains.HasHookHandlers(Sdk.RpgHooks.CombatLegalActions, _rules.Scripts))
+        {
             return options;
         }
 
+        List<string> actionIds = [];
+        List<string> actionNames = [];
+        List<(string Id, string ActionId, string Name, decimal? Range, string? ItemId, int? ItemCharges, string? SpellId, bool IsMove, IReadOnlyList<Combatant> Targets)> meta = [];
+        foreach ((UseOption use, List<Combatant> targets, _, _) in options)
+        {
+            int idx = actor.Uses.IndexOf(use);
+            string choiceId = idx >= 0 ? ActionUseId(actor, idx, use) : use.Action.QualifiedId;
+            actionIds.Add(choiceId);
+            actionNames.Add(use.Name);
+            meta.Add((choiceId, use.Action.QualifiedId, use.Name, PreviewRange(actor, use), use.Item?.QualifiedId, actor.ItemCharges(use), (use.Spell ?? use.DeviceSpell)?.QualifiedId, IsPureMoveAction(use.Action), targets));
+        }
+
+        (HashSet<string>? allow, HashSet<string>? deny) = AskLegalActionsHook(actor, actionIds, actionNames, BuildCandidatesJson(actor, meta));
         if (allow is null && deny is null)
         {
             return options;
@@ -890,6 +1002,74 @@ public sealed partial class CombatRunner
         return filtered;
     }
 
+    private List<CombatActionChoice> FilterActionChoicesWithHook(
+        Combatant actor,
+        List<CombatActionChoice> choices,
+        List<CombatUnavailableAction> unavailable)
+    {
+        if (_hookContext is null || choices.Count == 0 || !_rules.Domains.HasHookHandlers(Sdk.RpgHooks.CombatLegalActions, _rules.Scripts))
+        {
+            return choices;
+        }
+
+        List<string> actionIds = [];
+        List<string> actionNames = [];
+        List<(string Id, string ActionId, string Name, decimal? Range, string? ItemId, int? ItemCharges, string? SpellId, bool IsMove, IReadOnlyList<Combatant> Targets)> meta = [];
+        foreach (CombatActionChoice ch in choices)
+        {
+            actionIds.Add(ch.Id);
+            actionNames.Add(ch.Name);
+            List<Combatant> resolvedTargets = ch.Targets
+                .Select(t => Find(t.Id))
+                .Where(c => c is not null)
+                .Cast<Combatant>()
+                .ToList();
+            meta.Add((ch.Id, ch.ActionId, ch.Name, ch.Range, ch.ItemId, ch.ItemCharges, ch.SpellId, ch.IsMoveAction, resolvedTargets));
+        }
+
+        (HashSet<string>? allow, HashSet<string>? deny) = AskLegalActionsHook(actor, actionIds, actionNames, BuildCandidatesJson(actor, meta));
+        if (allow is null && deny is null)
+        {
+            return choices;
+        }
+
+        static string LocalPart(string qualified)
+        {
+            int sep = qualified.IndexOf(':');
+            return sep >= 0 && sep + 1 < qualified.Length ? qualified[(sep + 1)..] : qualified;
+        }
+
+        List<CombatActionChoice> kept = [];
+        foreach (CombatActionChoice ch in choices)
+        {
+            bool MatchesAny(HashSet<string> set) =>
+                set.Contains(ch.Id)
+                || set.Contains(ch.ActionId)
+                || set.Contains(LocalPart(ch.ActionId))
+                || set.Contains(ch.Name)
+                || (ch.SpellId is not null && (set.Contains(ch.SpellId) || set.Contains(LocalPart(ch.SpellId))))
+                || (ch.ItemId is not null && (set.Contains(ch.ItemId) || set.Contains(LocalPart(ch.ItemId))));
+
+            if ((allow is not null && !MatchesAny(allow)) || (deny is not null && MatchesAny(deny)))
+            {
+                unavailable.Add(new CombatUnavailableAction(
+                    ch.Id,
+                    ch.ActionId,
+                    ch.Name,
+                    ch.SpellId,
+                    ch.Cost,
+                    ch.TargetKind,
+                    ch.Range,
+                    "Disallowed by combat rules"));
+                continue;
+            }
+
+            kept.Add(ch);
+        }
+
+        return kept;
+    }
+
     private bool AskCombatOrderHook(
         string phase,
         Combatant actor,
@@ -897,7 +1077,7 @@ public sealed partial class CombatRunner
         string? actionName,
         IReadOnlyList<string>? targets)
     {
-        if (_hookContext is null)
+        if (_hookContext is null || !_rules.Domains.HasHookHandlers(Sdk.RpgHooks.CombatOrder, _rules.Scripts))
         {
             return false;
         }
@@ -945,7 +1125,7 @@ public sealed partial class CombatRunner
         }
 
         string wanted = _activeSlot.ActionId.Trim();
-        List<(UseOption Use, List<Combatant> Targets, IReadOnlyDictionary<string, decimal>? SpellCosts, int? PortionCount)> legal = Options(actor, preview: false, allCandidates: true);
+        List<(UseOption Use, List<Combatant> Targets, IReadOnlyDictionary<string, decimal>? SpellCosts, int? PortionCount)> legal = Options(actor, preview: true, allCandidates: true).ToList();
         (UseOption Use, List<Combatant> Targets, IReadOnlyDictionary<string, decimal>? SpellCosts, int? PortionCount)? match = null;
         foreach (var entry in legal)
         {
@@ -956,6 +1136,7 @@ public sealed partial class CombatRunner
                 || string.Equals(entry.Use.Action.Id, wanted, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(entry.Use.Name, wanted, StringComparison.OrdinalIgnoreCase)
                 || (entry.Use.Spell is not null && (string.Equals(entry.Use.Spell.QualifiedId, wanted, StringComparison.OrdinalIgnoreCase) || string.Equals(entry.Use.Spell.Id, wanted, StringComparison.OrdinalIgnoreCase)))
+                || (entry.Use.DeviceSpell is not null && (string.Equals(entry.Use.DeviceSpell.QualifiedId, wanted, StringComparison.OrdinalIgnoreCase) || string.Equals(entry.Use.DeviceSpell.Id, wanted, StringComparison.OrdinalIgnoreCase)))
                 || (entry.Use.Item is not null && (string.Equals(entry.Use.Item.QualifiedId, wanted, StringComparison.OrdinalIgnoreCase) || string.Equals(entry.Use.Item.Id, wanted, StringComparison.OrdinalIgnoreCase))))
             {
                 match = entry;
@@ -969,17 +1150,51 @@ public sealed partial class CombatRunner
             return true;
         }
 
+        string targetKind = chosen.Use.Action.Json.GetProperty("target").GetString()!;
+        bool hasMaxTargets = HasMaximumTargets(chosen.Use.Action);
+        bool hasPortions = chosen.Use.Action.Json.TryGetProperty("portions", out _);
         List<Combatant> targets;
         if (_activeSlot.TargetIds is { Count: > 0 } wantedTargets)
         {
-            targets = wantedTargets
-                .Select(id => chosen.Targets.FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.Ordinal)))
-                .Where(c => c is not null)
-                .Cast<Combatant>()
-                .ToList();
-            if (targets.Count == 0)
+            targets = [];
+            foreach (string wantedId in wantedTargets)
             {
-                targets = Targets(actor, chosen.Use, preview: false, allCandidates: false);
+                Combatant? foundTarget = chosen.Targets.FirstOrDefault(c => string.Equals(c.Id, wantedId, StringComparison.Ordinal));
+                if (foundTarget is null)
+                {
+                    // Explicit stale-target outcome instead of silently retargeting (R12004-8).
+                    Record(new TurnSkippedFact(actor.DisplayName, $"planned target '{wantedId}' for scheduled action '{chosen.Use.Name}' is no longer legal"), subject: actor);
+                    return true;
+                }
+
+                targets.Add(foundTarget);
+            }
+
+            if (targetKind is "enemy_group" or "ally_group" && !hasMaxTargets && !hasPortions && targets.Count == 1)
+            {
+                int chosenGroup = targets[0].Group;
+                targets = chosen.Targets.Where(c => c.Group == chosenGroup).ToList();
+            }
+
+            if (!hasMaxTargets
+                && !hasPortions
+                && targetKind is not ("all_enemies" or "all_allies" or "enemy_group" or "ally_group")
+                && targets.Count != 1)
+            {
+                Record(new TurnSkippedFact(actor.DisplayName, $"scheduled action '{chosen.Use.Name}' accepts exactly one target"), subject: actor);
+                return true;
+            }
+
+            if (hasPortions && chosen.PortionCount is int pc && targets.Count > pc)
+            {
+                Record(new TurnSkippedFact(actor.DisplayName, $"scheduled action '{chosen.Use.Name}' allows at most {pc} target(s)"), subject: actor);
+                return true;
+            }
+
+            if (!TryValidateExplicitTargets(actor, chosen.Use, targets, chosen.Targets, chosen.PortionCount, out string? cardinalityReason))
+            {
+                Record(new TurnSkippedFact(actor.DisplayName, cardinalityReason ?? $"invalid targets for '{chosen.Use.Name}'"), subject: actor);
+                return true;
             }
         }
         else
@@ -1034,6 +1249,35 @@ public sealed partial class CombatRunner
                 return true;
             }
 
+            // Use identical Spend + PayUse(payItem: false) -> max_targets -> Act ordering as manual commands (R12010-11 & R12004-8).
+            if (hasMaxTargets)
+            {
+                int rollsBefore = _dice.Rolls.Count;
+                Spend(actor, chosen.Use.Action);
+                PayUse(actor, chosen.Use, committedSpellCosts, committedSpellPoolCosts, payItem: false);
+                decimal maximum = Number(chosen.Use.Action, "$.max_targets", new Scope(actor.Creature, null, chosen.Use.Parameters, Item: chosen.Use.ItemCopy));
+                int cap = (int)Math.Clamp(decimal.Floor(maximum), 0, targets.Count);
+                if (cap == 0)
+                {
+                    PayItemUse(actor, chosen.Use);
+                    return true;
+                }
+
+                ResolveChosenAction(
+                    actor,
+                    chosen.Use,
+                    targets,
+                    null,
+                    alreadyPaid: true,
+                    committedMaxTargets: cap,
+                    rollsBefore: rollsBefore,
+                    committedPortions: chosen.PortionCount,
+                    committedSpellCosts: committedSpellCosts,
+                    committedSpellPoolCosts: committedSpellPoolCosts,
+                    explicitTargets: _activeSlot.TargetIds is { Count: > 0 });
+                return true;
+            }
+
             ResolveChosenAction(
                 actor,
                 chosen.Use,
@@ -1053,34 +1297,90 @@ public sealed partial class CombatRunner
         }
     }
 
-    private void RunResistSave(Definition owner, JsonElement operation, string path, Scope scope, Combatant actor, Combatant? target, Combatant? source)
+    /// <summary>Shared combat damage helper used by <c>damage</c> and <c>resist_save</c>, preserving shield absorption and hit reactions (R12004-6).</summary>
+    private TrackOperations.TrackDamageResult ApplyStandardCombatDamage(
+        Definition owner,
+        string path,
+        Scope scope,
+        Combatant who,
+        Combatant actor,
+        Combatant? source,
+        Definition track,
+        string? damageType,
+        decimal amount,
+        int before)
     {
-        Combatant who = operation.TryGetProperty("to", out JsonElement to) && to.GetString() == "self" ? actor : target ?? actor;
-        string effect = operation.GetProperty("effect").GetString()!;
-        int before = _dice.Rolls.Count;
+        Combatant damageSource = source ?? actor;
+        if (damageType is not null && amount > 0m)
+        {
+            amount = Located(owner, path, () => _evaluator.AdjustDamage(who.Creature, damageSource.Creature, damageType, amount));
+        }
 
-        decimal threshold = Number(owner, $"{path}.threshold", scope);
-        decimal? fullThreshold = operation.TryGetProperty("full_threshold", out _)
-            ? Number(owner, $"{path}.full_threshold", scope)
-            : null;
-        string direction = operation.TryGetProperty("direction", out JsonElement dirEl) && dirEl.ValueKind == JsonValueKind.String
-            ? dirEl.GetString()!
-            : "under_or_equal";
-        decimal saveRoll = operation.TryGetProperty("roll", out _)
-            ? Number(owner, $"{path}.roll", scope)
-            : _dice.Roll(1, 100);
+        if (amount > 0m && who != damageSource && who.Side != damageSource.Side)
+        {
+            PendingDamage pending = new(who, damageSource, amount);
+            PendingDamage? previous = _pendingDamage;
+            _pendingDamage = pending;
+            try
+            {
+                bool physical = scope.ConditionValues?.TryGetValue("physical", out decimal marker) == true && marker > 0;
+                bool attack = scope.ConditionValues?.TryGetValue("attack", out decimal attackMarker) == true && attackMarker > 0;
+                BeginDamageContinuation(owner, path, actor, who, damageSource, track, amount, before, physical, attack, damageType);
+                React("hit", who, damageSource, physical: physical, attack: attack);
+                amount = pending.Amount;
+            }
+            finally
+            {
+                EndDamageContinuation();
+                _pendingDamage = previous;
+            }
+        }
 
+        TrackOperations.TrackDamageResult damageResult = Located(owner, path, () => TrackOperations.DamageWithAbsorption(_rules, _evaluator, who.Creature, track, amount, damageType));
+        foreach ((Definition shieldTrack, decimal absorbedAmount, decimal shieldRemaining) in damageResult.Absorbed)
+        {
+            Record(new DamageFact(who.DisplayName, shieldTrack, absorbedAmount, shieldRemaining, damageType), before, damageSource, [who]);
+        }
+
+        Record(new DamageFact(who.DisplayName, track, damageResult.PrimaryApplied, damageResult.PrimaryRemaining, damageType), before, damageSource, [who]);
+        return damageResult;
+    }
+
+    private void TriggerPostDamageReactions(Combatant who, Combatant damageSource, decimal dealt)
+    {
+        bool fell = CheckDefeated(who);
+        if (who != damageSource && who.Side != damageSource.Side && dealt > 0m)
+        {
+            React("damaged", who, damageSource);
+        }
+
+        if (fell && who.Side != damageSource.Side)
+        {
+            foreach (Combatant ally in Everyone.Where(member => member.Side == who.Side && member != who).ToList())
+            {
+                React("ally_defeated", ally, damageSource);
+            }
+        }
+    }
+
+    private (string Outcome, decimal SaveRoll, decimal Magnitude) ResolveResistSaveValues(
+        decimal threshold,
+        decimal? fullThreshold,
+        string direction,
+        decimal? explicitRoll,
+        int? diceCount,
+        int? diceSides,
+        decimal bonus,
+        decimal? directAmount,
+        decimal? partialScaleOpt,
+        bool hasOnPartial)
+    {
+        decimal saveRoll = explicitRoll ?? _dice.Roll(1, 100);
         bool Compare(decimal r, decimal t) => direction == "over_or_equal" ? r >= t : r <= t;
-
         bool passedThreshold = Compare(saveRoll, threshold);
-        bool hasDice = operation.TryGetProperty("dice_count", out _) && operation.TryGetProperty("dice_sides", out _);
-        bool hasAmount = operation.TryGetProperty("amount", out _);
-        bool hasPartialScale = operation.TryGetProperty("partial_scale", out _);
-        bool hasOnPartial = operation.TryGetProperty("on_partial", out _);
-
-        decimal partialScale = hasPartialScale
-            ? Math.Max(0m, Number(owner, $"{path}.partial_scale", scope))
-            : 0.5m;
+        bool hasDice = diceCount is not null && diceSides is not null;
+        bool hasAmount = directAmount is not null;
+        decimal partialScale = partialScaleOpt is decimal ps ? Math.Max(0m, ps) : 0.5m;
 
         string outcome;
         if (fullThreshold is decimal ft && Compare(saveRoll, ft))
@@ -1097,16 +1397,13 @@ public sealed partial class CombatRunner
             outcome = "full";
         }
 
-        decimal bonus = operation.TryGetProperty("bonus", out _)
-            ? Number(owner, $"{path}.bonus", scope)
-            : 0m;
         decimal magnitude = 0m;
         if (outcome != "resist")
         {
             if (hasDice)
             {
-                int fullDice = Math.Max(0, (int)decimal.Floor(Number(owner, $"{path}.dice_count", scope)));
-                int sides = Math.Max(1, (int)decimal.Floor(Number(owner, $"{path}.dice_sides", scope)));
+                int fullDice = Math.Max(0, diceCount!.Value);
+                int sides = Math.Max(1, diceSides!.Value);
                 int diceToRoll = outcome == "partial"
                     ? (fullDice == 0 || partialScale <= 0m ? 0 : Math.Max(1, (int)decimal.Floor(fullDice * partialScale)))
                     : fullDice;
@@ -1116,7 +1413,7 @@ public sealed partial class CombatRunner
             }
             else if (hasAmount)
             {
-                decimal fullAmount = Math.Max(0m, Number(owner, $"{path}.amount", scope) + bonus);
+                decimal fullAmount = Math.Max(0m, directAmount!.Value + bonus);
                 magnitude = outcome == "partial"
                     ? (fullAmount <= 0m || partialScale <= 0m ? 0m : Math.Max(1m, decimal.Floor(fullAmount * partialScale)))
                     : fullAmount;
@@ -1129,21 +1426,88 @@ public sealed partial class CombatRunner
             }
         }
 
+        return (outcome, saveRoll, magnitude);
+    }
+
+    /// <summary>Executes the shared <c>resist_save</c> resolver directly from a TypeScript combat hook (R12004-2).</summary>
+    internal void RunScriptResistSave(
+        string targetId,
+        string? actorId,
+        string effect,
+        decimal threshold,
+        decimal? fullThreshold,
+        decimal? explicitRoll,
+        string direction,
+        int? diceCount,
+        int? diceSides,
+        decimal bonus,
+        decimal? directAmount,
+        decimal? partialScale,
+        string? damageType,
+        Definition? track)
+    {
+        Combatant? who = CombatantById(targetId);
+        if (who is null || who.Defeated)
+        {
+            return;
+        }
+
+        Combatant source = (actorId is not null ? CombatantById(actorId) : null) ?? _activeActor ?? who;
+        int before = _dice.Rolls.Count;
+        (string outcome, decimal saveRoll, decimal magnitude) = ResolveResistSaveValues(
+            threshold, fullThreshold, direction, explicitRoll, diceCount, diceSides, bonus, directAmount, partialScale, hasOnPartial: false);
+
+        Record(
+            new CombatResistSaveFact(who.DisplayName, effect, outcome, saveRoll, threshold, magnitude),
+            before,
+            subject: source,
+            targets: [who]);
+
+        if (magnitude > 0m && (diceCount is not null || directAmount is not null || damageType is not null || track is not null))
+        {
+            Definition targetTrack = track ?? _track;
+            int dmgBefore = _dice.Rolls.Count;
+            TrackOperations.TrackDamageResult res = ApplyStandardCombatDamage(
+                _combat, "$", new Scope(source.Creature, who.Creature), who, source, source, targetTrack, damageType, magnitude, dmgBefore);
+            TriggerPostDamageReactions(who, source, res.PrimaryApplied);
+        }
+    }
+
+    private void RunResistSave(Definition owner, JsonElement operation, string path, Scope scope, Combatant actor, Combatant? target, Combatant? source)
+    {
+        Combatant who = operation.TryGetProperty("to", out JsonElement to) && to.GetString() == "self" ? actor : target ?? actor;
+        string effect = operation.GetProperty("effect").GetString()!;
+        int before = _dice.Rolls.Count;
+
+        decimal threshold = Number(owner, $"{path}.threshold", scope);
+        decimal? fullThreshold = operation.TryGetProperty("full_threshold", out _)
+            ? Number(owner, $"{path}.full_threshold", scope)
+            : null;
+        string direction = operation.TryGetProperty("direction", out JsonElement dirEl) && dirEl.ValueKind == JsonValueKind.String
+            ? dirEl.GetString()!
+            : "under_or_equal";
+        decimal? explicitRoll = operation.TryGetProperty("roll", out _)
+            ? Number(owner, $"{path}.roll", scope)
+            : null;
+        bool hasDice = operation.TryGetProperty("dice_count", out _) && operation.TryGetProperty("dice_sides", out _);
+        int? diceCount = hasDice ? (int)decimal.Floor(Number(owner, $"{path}.dice_count", scope)) : null;
+        int? diceSides = hasDice ? (int)decimal.Floor(Number(owner, $"{path}.dice_sides", scope)) : null;
+        bool hasAmount = operation.TryGetProperty("amount", out _);
+        decimal? directAmount = hasAmount ? Number(owner, $"{path}.amount", scope) : null;
+        decimal bonus = operation.TryGetProperty("bonus", out _) ? Number(owner, $"{path}.bonus", scope) : 0m;
+        decimal? partialScale = operation.TryGetProperty("partial_scale", out _) ? Number(owner, $"{path}.partial_scale", scope) : null;
+        bool hasOnPartial = operation.TryGetProperty("on_partial", out _);
+
+        (string outcome, decimal saveRoll, decimal magnitude) = ResolveResistSaveValues(
+            threshold, fullThreshold, direction, explicitRoll, diceCount, diceSides, bonus, directAmount, partialScale, hasOnPartial);
+
         Record(
             new CombatResistSaveFact(who.DisplayName, effect, outcome, saveRoll, threshold, magnitude),
             before,
             subject: actor,
             targets: [who]);
 
-        CheckResult saveResult = new(
-            saveRoll,
-            0m,
-            0m,
-            saveRoll,
-            threshold,
-            magnitude,
-            outcome != "full",
-            outcome);
+        CheckResult saveResult = new(saveRoll, 0m, 0m, saveRoll, threshold, magnitude, outcome != "full", outcome);
         Scope outcomeScope = scope with { Check = saveResult };
 
         string branchName = outcome switch
@@ -1160,43 +1524,16 @@ public sealed partial class CombatRunner
             return;
         }
 
-        // Default automatic damage when dice_count/amount/damage_type was provided and no custom branch overrode it.
+        // Route automatic resist_save damage through ApplyStandardCombatDamage so shields & hit reactions work (R12004-6).
         if (magnitude > 0m && (hasDice || hasAmount || operation.TryGetProperty("damage_type", out _) || operation.TryGetProperty("track", out _)))
         {
             Definition track = operation.TryGetProperty("track", out _) ? _rules.Reference(owner, $"{path}.track") : _track;
             string? damageType = operation.TryGetProperty("damage_type", out JsonElement typeEl) && typeEl.ValueKind == JsonValueKind.String
                 ? typeEl.GetString()
                 : null;
-            Combatant damageSource = source ?? actor;
-            decimal finalDamage = magnitude;
-            if (damageType is not null && finalDamage > 0m)
-            {
-                finalDamage = Located(owner, path, () => _evaluator.AdjustDamage(who.Creature, damageSource.Creature, damageType, finalDamage));
-            }
-
-            if (finalDamage > 0m)
-            {
-                TrackValue value = who.Creature.Track(track.Id);
-                decimal floor = track.Json.TryGetProperty("min", out JsonElement minEl) ? minEl.GetDecimal() : decimal.MinValue;
-                decimal current = _evaluator.TrackCurrent(who.Creature, track);
-                decimal after = Math.Max(floor, current - finalDamage);
-                decimal dealt = Math.Max(0m, current - after);
-                value.Current = after;
-                Record(new DamageFact(who.DisplayName, track, dealt, after, damageType), subject: damageSource, targets: [who]);
-                bool fell = CheckDefeated(who);
-                if (who != damageSource && who.Side != damageSource.Side && dealt > 0m)
-                {
-                    React("damaged", who, damageSource);
-                }
-
-                if (fell && who.Side != damageSource.Side)
-                {
-                    foreach (Combatant ally in Everyone.Where(member => member.Side == who.Side && member != who).ToList())
-                    {
-                        React("ally_defeated", ally, damageSource);
-                    }
-                }
-            }
+            int dmgBefore = _dice.Rolls.Count;
+            TrackOperations.TrackDamageResult res = ApplyStandardCombatDamage(owner, path, scope, who, actor, source, track, damageType, magnitude, dmgBefore);
+            TriggerPostDamageReactions(who, source ?? actor, res.PrimaryApplied);
         }
     }
 
@@ -1311,6 +1648,18 @@ public sealed partial class CombatRunner
             }
         }
 
+        // If a tick-scheduled effect is created on or after its pulse tick in the current round,
+        // defer its first pulse to the next round so the timeline remains strictly monotonic (R12004-5).
+        int initialLastTicked = 0;
+        if (IsActionSlotsSchedule && _roundOpen && tickPhase == "tick" && tickAt is int ta)
+        {
+            bool tickAlreadyReached = ScheduleDescending ? ta >= _currentTick : ta <= _currentTick;
+            if (tickAlreadyReached)
+            {
+                initialLastTicked = _round;
+            }
+        }
+
         string id = $"eff-{++_nextTimedEffectSequence}";
         ActiveTimedEffect created = new()
         {
@@ -1331,7 +1680,7 @@ public sealed partial class CombatRunner
             SourceDefinitionId = sourceDefinitionId,
             TickOperationPath = tickOperationPath,
             PlacedRound = _round,
-            LastTickedRound = 0,
+            LastTickedRound = initialLastTicked,
         };
         _timedEffects.Add(created);
         Record(new CombatEffectFact("applied", created.Name, $"{created.Kind}:{created.Tag}", DescribeEffectScope(created), created.Power, created.RemainingRounds));
@@ -1355,6 +1704,8 @@ public sealed partial class CombatRunner
 
                 if (fallbackRoundEnd)
                 {
+                    // In action_slots mode, a tick-scheduled effect placed on this round after its
+                    // tick already had LastTickedRound = _round; any remaining unticked effect falls back here.
                     return true;
                 }
 
@@ -1379,99 +1730,179 @@ public sealed partial class CombatRunner
                 continue;
             }
 
-            effect.LastTickedRound = _round;
             List<Combatant> affected = Everyone
                 .Where(member => !member.Defeated && !member.Escaped && TimedEffectAffects(effect, member))
                 .ToList();
+            List<string> allAffectedIds = affected.Select(m => m.Id).ToList();
 
             Record(
                 new CombatEffectFact("ticked", effect.Name, $"{effect.Kind}:{effect.Tag}", DescribeEffectScope(effect), effect.Power, effect.RemainingRounds),
                 targets: affected);
 
-            if (effect.SourceDefinitionId is string defId && effect.TickOperationPath is string opPath)
+            RunTimedEffectPulseTargets(effect, phase, tick, fallbackRoundEnd, allAffectedIds, startIndex: 0);
+            FinishTimedEffectPulse(effect, tick, allAffectedIds);
+        }
+    }
+
+    private void RunTimedEffectPulseTargets(
+        ActiveTimedEffect effect,
+        string phase,
+        int? tick,
+        bool fallbackRoundEnd,
+        List<string> allAffectedIds,
+        int startIndex)
+    {
+        if (effect.SourceDefinitionId is not string defId || effect.TickOperationPath is not string opPath)
+        {
+            return;
+        }
+
+        Definition? ownerDef = _rules.Definitions.FirstOrDefault(d => d.QualifiedId == defId);
+        if (ownerDef is null)
+        {
+            return;
+        }
+
+        JsonElement opsEl = JsonAtPath(ownerDef.Json, opPath);
+        if (opsEl.ValueKind != JsonValueKind.Array || opsEl.GetArrayLength() == 0)
+        {
+            return;
+        }
+
+        Combatant? caster = Find(effect.OwnerId);
+        int prevPower = _activeSpellPower;
+        int prevMaxPower = _activeSpellMaxPower;
+        int effectPowerInt = (int)Math.Max(1, decimal.Floor(effect.Power));
+        _activeSpellPower = effectPowerInt;
+        _activeSpellMaxPower = effectPowerInt;
+        try
+        {
+            for (int i = startIndex; i < allAffectedIds.Count; i++)
             {
-                Definition? ownerDef = _rules.Definitions.FirstOrDefault(d => d.QualifiedId == defId);
-                if (ownerDef is not null)
+                Combatant? occupant = Find(allAffectedIds[i]);
+                if (occupant is null || occupant.Defeated || occupant.Escaped)
                 {
-                    JsonElement opsEl = JsonAtPath(ownerDef.Json, opPath);
-                    if (opsEl.ValueKind == JsonValueKind.Array && opsEl.GetArrayLength() > 0)
-                    {
-                        Combatant? caster = Find(effect.OwnerId);
-                        int prevPower = _activeSpellPower;
-                        int prevMaxPower = _activeSpellMaxPower;
-                        int effectPowerInt = (int)Math.Max(1, decimal.Floor(effect.Power));
-                        _activeSpellPower = effectPowerInt;
-                        _activeSpellMaxPower = effectPowerInt;
-                        try
-                        {
-                            foreach (Combatant occupant in affected)
-                            {
-                                if (occupant.Defeated || occupant.Escaped)
-                                {
-                                    continue;
-                                }
-
-                                Combatant sourceActor = caster ?? occupant;
-                                RunOperations(
-                                    ownerDef,
-                                    opsEl,
-                                    opPath,
-                                    new Scope(sourceActor.Creature, occupant.Creature, SpellPower: effectPowerInt, SpellMaxPower: effectPowerInt),
-                                    sourceActor,
-                                    occupant,
-                                    sourceActor);
-                                CheckDefeated(occupant);
-                            }
-                        }
-                        finally
-                        {
-                            _activeSpellPower = prevPower;
-                            _activeSpellMaxPower = prevMaxPower;
-                        }
-                    }
+                    continue;
                 }
+
+                // Persist pulse continuation BEFORE running operations so a manual hit reaction
+                // can suspend and later resume remaining recipients + effect_tick + duration decrement (R12004-4).
+                _pendingEffectPulse = new CombatPendingEffectPulseState(
+                    effect.Id,
+                    phase,
+                    tick,
+                    fallbackRoundEnd,
+                    [.. allAffectedIds],
+                    NextTargetIndex: i + 1,
+                    NeedsTickEvent: true,
+                    NeedsDecrement: true,
+                    ContinuationStage: phase);
+
+                Combatant sourceActor = caster ?? occupant;
+                RunOperations(
+                    ownerDef,
+                    opsEl,
+                    opPath,
+                    new Scope(sourceActor.Creature, occupant.Creature, SpellPower: effectPowerInt, SpellMaxPower: effectPowerInt),
+                    sourceActor,
+                    occupant,
+                    sourceActor);
+                CheckDefeated(occupant);
             }
 
-            if (_hookContext is not null && _timedEffects.Contains(effect))
+            _pendingEffectPulse = null;
+        }
+        finally
+        {
+            _activeSpellPower = prevPower;
+            _activeSpellMaxPower = prevMaxPower;
+        }
+    }
+
+    private void FinishTimedEffectPulse(ActiveTimedEffect effect, int? tick, List<string> allAffectedIds)
+    {
+        effect.LastTickedRound = _round;
+
+        if (_hookContext is not null && _timedEffects.Contains(effect))
+        {
+            List<string> stillStanding = allAffectedIds
+                .Select(Find)
+                .Where(m => m is not null && !m.Defeated && !m.Escaped)
+                .Select(m => m!.Id)
+                .ToList();
+            List<PlayFact> tickFacts = [];
+            _rules.Domains.Raise(
+                Sdk.RpgHooks.CombatEffectTick,
+                _hookContext(tickFacts),
+                new Sdk.CombatEffectTickRaised(
+                    effect.Id,
+                    effect.Kind,
+                    effect.Tag,
+                    effect.Name,
+                    effect.Scope,
+                    effect.TargetSide ?? -1,
+                    effect.TargetGroup ?? -1,
+                    effect.TargetActorId ?? string.Empty,
+                    effect.OwnerId,
+                    effect.Power,
+                    effect.RemainingRounds,
+                    _round,
+                    tick ?? _currentTick,
+                    stillStanding));
+            PublishHookFacts(tickFacts);
+        }
+
+        if (!_timedEffects.Contains(effect))
+        {
+            return;
+        }
+
+        if (effect.DecayPerRound > 0m)
+        {
+            effect.Power = Math.Max(0m, effect.Power - effect.DecayPerRound);
+        }
+
+        effect.RemainingRounds--;
+        if (effect.RemainingRounds <= 0 || (effect.DecayPerRound > 0m && effect.Power <= 0m))
+        {
+            _timedEffects.Remove(effect);
+            Record(new CombatEffectFact("expired", effect.Name, $"{effect.Kind}:{effect.Tag}", DescribeEffectScope(effect), effect.Power, 0));
+        }
+    }
+
+    /// <summary>Resumes a timed combat effect pulse after a manual reaction completes (R12004-4).</summary>
+    private void ResumePendingEffectPulse()
+    {
+        CombatPendingEffectPulseState? pulse = _pendingEffectPulse;
+        if (pulse is null)
+        {
+            return;
+        }
+
+        _pendingEffectPulse = null;
+        ActiveTimedEffect? effect = _timedEffects.FirstOrDefault(e => string.Equals(e.Id, pulse.EffectId, StringComparison.Ordinal));
+        if (effect is not null)
+        {
+            RunTimedEffectPulseTargets(effect, pulse.Phase, pulse.Tick, pulse.FallbackRoundEnd, pulse.AllAffectedIds, pulse.NextTargetIndex);
+            FinishTimedEffectPulse(effect, pulse.Tick, pulse.AllAffectedIds);
+        }
+
+        // Complete any remaining due effects for the same phase/tick.
+        TickTimedEffects(pulse.Phase, pulse.Tick, pulse.FallbackRoundEnd);
+
+        if (pulse.ContinuationStage == "round_start" && !_roundOpen)
+        {
+            ContinueRoundStartAfterEffects();
+            FinishBeginRoundSetup();
+        }
+        else if (pulse.ContinuationStage == "round_end" && _roundOpen)
+        {
+            if (!pulse.FallbackRoundEnd)
             {
-                List<PlayFact> tickFacts = [];
-                _rules.Domains.Raise(
-                    Sdk.RpgHooks.CombatEffectTick,
-                    _hookContext(tickFacts),
-                    new Sdk.CombatEffectTickRaised(
-                        effect.Id,
-                        effect.Kind,
-                        effect.Tag,
-                        effect.Name,
-                        effect.Scope,
-                        effect.TargetSide ?? -1,
-                        effect.TargetGroup ?? -1,
-                        effect.TargetActorId ?? string.Empty,
-                        effect.OwnerId,
-                        effect.Power,
-                        effect.RemainingRounds,
-                        _round,
-                        tick ?? _currentTick,
-                        affected.Where(m => !m.Defeated && !m.Escaped).Select(m => m.Id).ToList()));
-                PublishHookFacts(tickFacts);
+                TickTimedEffects("round_end", null, fallbackRoundEnd: true);
             }
 
-            if (!_timedEffects.Contains(effect))
-            {
-                continue;
-            }
-
-            if (effect.DecayPerRound > 0m)
-            {
-                effect.Power = Math.Max(0m, effect.Power - effect.DecayPerRound);
-            }
-
-            effect.RemainingRounds--;
-            if (effect.RemainingRounds <= 0 || (effect.DecayPerRound > 0m && effect.Power <= 0m))
-            {
-                _timedEffects.Remove(effect);
-                Record(new CombatEffectFact("expired", effect.Name, $"{effect.Kind}:{effect.Tag}", DescribeEffectScope(effect), effect.Power, 0));
-            }
+            FinishRoundAfterEffects();
         }
     }
 
@@ -1528,6 +1959,7 @@ public sealed partial class CombatRunner
         state.CombatantOrders = ObserveCombatantOrders().ToList();
         state.NextTimedEffectSequence = _nextTimedEffectSequence;
         state.TimedEffects = ObserveTimedEffects().ToList();
+        state.PendingEffectPulse = _pendingEffectPulse;
     }
 
     private void RestoreScheduleAndEffects(CombatContinuationState state)
@@ -1595,5 +2027,7 @@ public sealed partial class CombatRunner
                 LastTickedRound = eff.LastTickedRound,
             });
         }
+
+        _pendingEffectPulse = state.PendingEffectPulse;
     }
 }

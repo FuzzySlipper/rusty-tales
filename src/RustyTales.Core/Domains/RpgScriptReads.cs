@@ -242,6 +242,13 @@ internal static class RpgScriptReads
             new("stance", ExprType.Text, "Current rule-defined stance tag."),
             new("action", ExprType.Text, "Planned action ID, or null.", Nullable: true),
             new("targets", ExprType.Text, "Planned target combatant IDs.", List: true),
+            new("x", ExprType.Number, "Grid X position (-1 when not on a tactical grid)."),
+            new("y", ExprType.Number, "Grid Y position (-1 when not on a tactical grid)."),
+            ScriptField.ScalarMap("tracks", "Live combat track current values by track ID."),
+            ScriptField.ScalarMap("pools", "Live named resource pool current values by pool ID."),
+            ScriptField.ScalarMap("budget", "Live remaining turn action budget by budget ID."),
+            new("conditions", ExprType.Text, "Qualified IDs of currently active conditions on this combatant.", List: true),
+            ScriptField.ScalarMap("item_charges", "Remaining charges of carried combat items keyed by item qualified ID."),
         ]);
 
     public static ScriptRecord CombatTimedEffectInfo { get; } = new(
@@ -1407,6 +1414,42 @@ internal static class RpgScriptReads
             foreach (Combatant member in side.Members)
             {
                 orderMap.TryGetValue(member.Id, out CombatOrderState? order);
+                Dictionary<string, Value> trackMap = new(StringComparer.Ordinal);
+                foreach ((string trackId, TrackValue tv) in member.Creature.Tracks)
+                {
+                    if (tv.Current is decimal cur)
+                    {
+                        trackMap[trackId] = Value.Of(cur);
+                    }
+                }
+
+                Dictionary<string, Value> poolMap = new(StringComparer.Ordinal);
+                foreach ((string poolId, ResourcePoolValue pv) in member.Creature.Pools)
+                {
+                    poolMap[poolId] = Value.Of(pv.Current);
+                }
+
+                Dictionary<string, Value> budgetMap = new(StringComparer.Ordinal);
+                foreach ((string budgetId, int rem) in member.Budget)
+                {
+                    budgetMap[budgetId] = Value.Of(rem);
+                }
+
+                Dictionary<string, Value> itemChargesMap = new(StringComparer.Ordinal);
+                foreach (CombatItemCopy itemCopy in member.Items)
+                {
+                    if (itemCopy.Consumed)
+                    {
+                        continue;
+                    }
+
+                    int ch = itemCopy.Copy.Charges ?? itemCopy.Copy.Count;
+                    if (!itemChargesMap.TryGetValue(itemCopy.Item.QualifiedId, out Value existing) || ch > existing.Number)
+                    {
+                        itemChargesMap[itemCopy.Item.QualifiedId] = Value.Of(ch);
+                    }
+                }
+
                 records.Add(
                 [
                     ("actor", ScriptArg.Of(member.Id)),
@@ -1420,6 +1463,13 @@ internal static class RpgScriptReads
                     ("stance", ScriptArg.Of(order?.Stance ?? string.Empty)),
                     ("action", order?.ActionId is not null ? ScriptArg.Of(order.ActionId) : ScriptArg.Null),
                     ("targets", ScriptArg.List(order?.TargetIds ?? [])),
+                    ("x", ScriptArg.Of(member.Creature.Position is Cell pos ? pos.X : -1)),
+                    ("y", ScriptArg.Of(member.Creature.Position is Cell posY ? posY.Y : -1)),
+                    ("tracks", ScriptArg.Map(trackMap)),
+                    ("pools", ScriptArg.Map(poolMap)),
+                    ("budget", ScriptArg.Map(budgetMap)),
+                    ("conditions", ScriptArg.List(member.Creature.Conditions.Select(c => c.QualifiedId).ToList())),
+                    ("item_charges", ScriptArg.Map(itemChargesMap)),
                 ]);
             }
         }

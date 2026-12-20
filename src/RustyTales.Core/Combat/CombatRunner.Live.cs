@@ -1172,7 +1172,7 @@ public sealed partial class CombatRunner
     {
         List<CombatActionChoice> actions = [];
         HashSet<int> includedUses = [];
-        foreach ((UseOption use, List<Combatant> candidates, IReadOnlyDictionary<string, decimal>? spellCosts, int? portionCount) in Options(actor, preview: true, allCandidates: true))
+        foreach ((UseOption use, List<Combatant> candidates, IReadOnlyDictionary<string, decimal>? spellCosts, int? portionCount) in EnumerateOptions(actor, preview: true, allCandidates: true))
         {
             int index = actor.Uses.IndexOf(use);
             if (index < 0)
@@ -1374,6 +1374,8 @@ public sealed partial class CombatRunner
                     reason));
             }
         }
+
+        actions = FilterActionChoicesWithHook(actor, actions, unavailable);
 
         return new CombatDecision(
             $"decision:{actor.Id}:{_round}:{_facts.Count}",
@@ -1985,7 +1987,11 @@ public sealed partial class CombatRunner
         }
 
         RaiseRoundStartAndSchedule();
+        FinishBeginRoundSetup();
+    }
 
+    private void FinishBeginRoundSetup()
+    {
         if (!IsActionSlotsSchedule)
         {
             bool rollEachRound = _combat.Json.TryGetProperty("initiative_each", out JsonElement initiativeEach) && initiativeEach.GetString() == "round";
@@ -2335,6 +2341,11 @@ public sealed partial class CombatRunner
         RunDownedTurnsForLiveRound();
         TickTimedEffects("round_end", null);
         TickTimedEffects("round_end", null, fallbackRoundEnd: true);
+        FinishRoundAfterEffects();
+    }
+
+    private void FinishRoundAfterEffects()
+    {
         TickCellFieldsAtRoundEnd();
         TickCombatLightingAtRoundEnd();
         _roundOpen = false;

@@ -319,6 +319,27 @@ public sealed class RpgScriptsDomain : ITalesDomain
         ],
         """{ "op": "remove_combat_effect", "kind": "cloud", "target_side": 0 }""");
 
+    public static DefinitionType ResistSaveOp { get; } = new(
+        "resist_save",
+        "Runs the shared combat resistance/save resolver from a combat hook (combat.order, combat.tick, combat.effect_tick, etc.) against a live combatant, supporting full, partial (reduced dice_count/amount), and full-resist outcomes with standard shield absorption and hit reactions.",
+        [
+            new("target", new TextKind(), true, "Target combatant ID in the active combat."),
+            new("actor", new TextKind(), false, "Optional source/caster combatant ID (defaults to active actor or target)."),
+            new("effect", new TextKind(), true, "Ruleset-defined effect or resistance key (for example \"fire\", \"poison\", \"mental\")."),
+            new("threshold", new NumberKind(), true, "Resistance/save threshold."),
+            new("full_threshold", new NumberKind(), false, "Optional stronger threshold for full negation (outcome \"resist\" with 0 magnitude)."),
+            new("roll", new NumberKind(), false, "Optional explicit save roll (defaults to rolling 1d100 on the combat dice stream)."),
+            new("direction", new EnumKind(["under_or_equal", "over_or_equal"]), false, "Whether rolling <= threshold resists (\"under_or_equal\", default) or >= threshold resists (\"over_or_equal\")."),
+            new("dice_count", new IntegerKind(), false, "Optional number of dice rolled for magnitude (scaled by partial_scale on partial save)."),
+            new("dice_sides", new IntegerKind(), false, "Die size when dice_count is set (for example 6 for d6)."),
+            new("bonus", new NumberKind(), false, "Optional flat bonus added to magnitude (default 0)."),
+            new("amount", new NumberKind(), false, "Optional direct numeric magnitude (alternative to dice_count/dice_sides)."),
+            new("partial_scale", new NumberKind(), false, "Multiplier applied to dice_count or amount on partial save (default 0.5)."),
+            new("damage_type", new TextKind(), false, "Optional damage type tag for automatic damage application."),
+            new("track", new ReferenceKind("track"), false, "Optional track to damage (defaults to the combat's track)."),
+        ],
+        """{ "op": "resist_save", "target": "goblin-1", "effect": "poison", "threshold": 40, "full_threshold": 20, "dice_count": 4, "dice_sides": 6, "partial_scale": 0.5, "damage_type": "poison" }""");
+
     public static DefinitionType StartCombatOp { get; } = new(
         "start_combat",
         "Starts a turn-based combat from a named encounter OR dynamically composed monster groups (with custom counts, rows, group indices, and level overrides).",
@@ -461,6 +482,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(SetCombatOrderOp, ApplySetCombatOrder));
         domain.ScriptOperation(new ScriptOperation(ApplyCombatEffectOp, ApplyScriptCombatEffect));
         domain.ScriptOperation(new ScriptOperation(RemoveCombatEffectOp, ApplyScriptRemoveCombatEffect));
+        domain.ScriptOperation(new ScriptOperation(ResistSaveOp, ApplyScriptResistSave));
         domain.ScriptOperation(new ScriptOperation(StartCombatOp, ApplyStartCombat));
         domain.ScriptOperation(new ScriptOperation(AdvanceRoamingOp, ApplyAdvanceRoaming));
         domain.ScriptOperation(new ScriptOperation(UpdateRoamingOp, ApplyUpdateRoaming));
@@ -1521,6 +1543,29 @@ public sealed class RpgScriptsDomain : ITalesDomain
         int? targetGroup = json.TryGetProperty("target_group", out JsonElement tgEl) && tgEl.ValueKind == JsonValueKind.Number ? tgEl.GetInt32() : null;
         string? targetActor = json.TryGetProperty("target_actor", out JsonElement taEl) && taEl.ValueKind == JsonValueKind.String ? taEl.GetString() : null;
         combat.RemoveTimedEffects(id, tag, kind, scope, targetSide, targetGroup, targetActor);
+    }
+
+    private static void ApplyScriptResistSave(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Combat.CombatRunner combat = RequireActiveCombat(campaign, "resist_save");
+        string targetId = Text(json, "target");
+        string? actorId = json.TryGetProperty("actor", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String ? aEl.GetString() : null;
+        string effect = Text(json, "effect");
+        decimal threshold = json.GetProperty("threshold").GetDecimal();
+        decimal? fullThreshold = json.TryGetProperty("full_threshold", out JsonElement ftEl) && ftEl.ValueKind == JsonValueKind.Number ? ftEl.GetDecimal() : null;
+        decimal? explicitRoll = json.TryGetProperty("roll", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.Number ? rEl.GetDecimal() : null;
+        string direction = json.TryGetProperty("direction", out JsonElement dEl) && dEl.ValueKind == JsonValueKind.String ? dEl.GetString()! : "under_or_equal";
+        int? diceCount = json.TryGetProperty("dice_count", out JsonElement dcEl) && dcEl.ValueKind == JsonValueKind.Number ? dcEl.GetInt32() : null;
+        int? diceSides = json.TryGetProperty("dice_sides", out JsonElement dsEl) && dsEl.ValueKind == JsonValueKind.Number ? dsEl.GetInt32() : null;
+        decimal bonus = json.TryGetProperty("bonus", out JsonElement bEl) && bEl.ValueKind == JsonValueKind.Number ? bEl.GetDecimal() : 0m;
+        decimal? amount = json.TryGetProperty("amount", out JsonElement amtEl) && amtEl.ValueKind == JsonValueKind.Number ? amtEl.GetDecimal() : null;
+        decimal? partialScale = json.TryGetProperty("partial_scale", out JsonElement psEl) && psEl.ValueKind == JsonValueKind.Number ? psEl.GetDecimal() : null;
+        string? damageType = json.TryGetProperty("damage_type", out JsonElement dtEl) && dtEl.ValueKind == JsonValueKind.String ? dtEl.GetString() : null;
+        Definition? track = json.TryGetProperty("track", out JsonElement trEl) && trEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(trEl.GetString())
+            ? campaign.Rules.Find(DefinitionTypes.Track, trEl.GetString()!, out _)
+            : null;
+        combat.RunScriptResistSave(targetId, actorId, effect, threshold, fullThreshold, explicitRoll, direction, diceCount, diceSides, bonus, amount, partialScale, damageType, track);
     }
 
     private static void ApplyStartCombat(DomainContext context, JsonElement json)
