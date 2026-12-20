@@ -1,4 +1,7 @@
+using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Rusty.Engine.Testing;
 using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
@@ -15,15 +18,49 @@ using Xunit;
 namespace RustyTales.Tests;
 
 /// <summary>
+/// Custom xUnit <see cref="FactAttribute"/> for optional sibling-repository integration proofs:
+/// runs normally when the sibling checkout is present and marks the test visibly skipped
+/// (instead of silently returning green) when the sibling checkout is absent.
+/// </summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
+internal sealed class OptionalSiblingRepoFactAttribute : FactAttribute
+{
+    public OptionalSiblingRepoFactAttribute(string siblingRepoName, string relativeMarker)
+    {
+        string? repoRoot = FindRepoRoot();
+        string markerPath = repoRoot is null
+            ? string.Empty
+            : Path.GetFullPath(Path.Combine(repoRoot, "..", siblingRepoName, relativeMarker));
+        if (string.IsNullOrEmpty(markerPath) || !File.Exists(markerPath))
+        {
+            Skip = $"Optional sibling integration input '../{siblingRepoName}/{relativeMarker}' is not present in this checkout.";
+        }
+    }
+
+    private static string? FindRepoRoot()
+    {
+        DirectoryInfo? dir = new(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "RustyTales.slnx")))
+        {
+            dir = dir.Parent;
+        }
+
+        return dir?.FullName;
+    }
+}
+
+/// <summary>
 /// Proofs for #11981: continuous 3D overworld travel integration over #11999's single shared
 /// movement pipeline, covering Britannia cadence (<c>move_tick</c>, <c>food_upkeep</c>,
 /// <c>moon_tick</c>, <c>wind_tick</c>), transport-guarded <c>step_events</c> (<c>ship_heal</c>,
 /// <c>balloon_drift</c>) and land/sea <c>area.wandering</c>, zero steps on wait/turn/wall-push,
-/// portal/dialogue/combat interrupts, split-save partial-step parity, and live integration against
-/// read-only <c>tales-ultima</c> <c>u4-unified:britannia</c> when present alongside the repo.
+/// portal/dialogue/combat interrupts, exact fixed-input split-save partial-step parity, and live
+/// integration against committed <c>tales-ultima@63795b2</c> <c>u4-unified:britannia</c> when present.
 /// </summary>
 public sealed class ContinuousOverworldTravelTests
 {
+    private const string UltimaBaselineCommit = "63795b2";
+
     [Fact]
     public void ContinuousOverworld_TransportCadence_GuardedWandering_Interrupts_And_SplitSaveParity()
     {
@@ -39,15 +76,36 @@ public sealed class ContinuousOverworldTravelTests
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
         {
-            // 1) Foot cadence (steps 15 vs 16) + split-save partial-step seeded parity:
+            // 1) Foot cadence (steps 15 vs 16) + exact fixed-input split-save partial-step parity:
+            //    Settle residual braking velocity BEFORE taking the split snapshot so baseline and reloaded
+            //    start from identical zero-velocity motion, exact pose, and exact fractional step_progress,
+            //    then replay the EXACT SAME bounded command list on both (no normalizing while-loop on split).
             CampaignRunner baseline = NewRunner(rules, campaign, engine, seed: 4242);
             baseline.Execute("move east 0.6", DeterministicRandom.Shared);
-            baseline.Execute("wait 400ms", DeterministicRandom.Shared); // Settle velocity identically to save/reload!
+            baseline.Execute("wait 400ms", DeterministicRandom.Shared);
+            Assert.Equal(0, baseline.State.ElapsedSteps);
+            double partialProgress = ContinuousWorldDomain.StateOf(baseline.State.Domains).StepDistanceProgress;
+            Assert.True(partialProgress > 0.3 && partialProgress < 1.0);
+
+            string saveJson = SaveFile.ToJson(baseline.State, set);
+            List<ModuleDiagnostic> loadProblems = [];
+            CampaignState? reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(saveJson), "ow-split.json", set, loadProblems);
+            Assert.NotNull(reloaded);
+            Assert.Empty(loadProblems);
+
+            CampaignRunner splitResumed = new(rules, reloaded!)
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            Assert.Equal(partialProgress, ContinuousWorldDomain.StateOf(splitResumed.State.Domains).StepDistanceProgress, 12);
+
+            List<string> postSplitTo15 = ["move east 0.6"];
             baseline.Execute("move east 0.6", DeterministicRandom.Shared);
             Assert.Equal(1, baseline.State.ElapsedSteps);
 
             while (baseline.State.ElapsedSteps < 15)
             {
+                postSplitTo15.Add("move east 1");
                 baseline.Execute("move east 1", DeterministicRandom.Shared);
             }
 
@@ -58,11 +116,37 @@ public sealed class ContinuousOverworldTravelTests
             Assert.Equal(0m, baseline.State.Variables["wind_checks"].Number);
             Assert.Equal(0m, baseline.State.Variables["balloon_drifts"].Number);
 
-            int extraStridesTo16 = 0;
+            // Replay the EXACT same post-split sequence on splitResumed without any while-loop normalization:
+            foreach (string cmd in postSplitTo15)
+            {
+                splitResumed.Execute(cmd, DeterministicRandom.Shared);
+            }
+
+            Assert.Equal(baseline.State.ElapsedSteps, splitResumed.State.ElapsedSteps);
+            Assert.Equal(
+                ContinuousWorldDomain.StateOf(baseline.State.Domains).StepDistanceProgress,
+                ContinuousWorldDomain.StateOf(splitResumed.State.Domains).StepDistanceProgress,
+                9);
+            Assert.Equal(
+                ContinuousWorldDomain.StateOf(baseline.State.Domains).X,
+                ContinuousWorldDomain.StateOf(splitResumed.State.Domains).X,
+                6);
+            Assert.Equal(baseline.State.Variables["moves"].Number, splitResumed.State.Variables["moves"].Number);
+            Assert.Equal(0m, splitResumed.State.Variables["food_eaten"].Number);
+            Assert.Equal(0m, splitResumed.State.Variables["moon_phase"].Number);
+            Assert.Equal(0m, splitResumed.State.Variables["wind_checks"].Number);
+
+            // Record exact strides to cross step 16 and replay identically on splitResumed:
+            List<string> post15To16 = [];
             while (baseline.State.ElapsedSteps < 16)
             {
+                post15To16.Add("move east 1");
                 baseline.Execute("move east 1", DeterministicRandom.Shared);
-                extraStridesTo16++;
+            }
+
+            foreach (string cmd in post15To16)
+            {
+                splitResumed.Execute(cmd, DeterministicRandom.Shared);
             }
 
             Assert.Equal(16, baseline.State.ElapsedSteps);
@@ -72,38 +156,11 @@ public sealed class ContinuousOverworldTravelTests
             Assert.Equal(1m, baseline.State.Variables["wind_checks"].Number);
             decimal baselineWindRoll = baseline.State.Variables["wind_roll"].Number;
 
-            // Split-save right after partial 0.6 stride:
-            CampaignRunner splitStart = NewRunner(rules, campaign, engine, seed: 4242);
-            splitStart.Execute("move east 0.6", DeterministicRandom.Shared);
-            Assert.Equal(0, splitStart.State.ElapsedSteps);
-            double partialProgress = ContinuousWorldDomain.StateOf(splitStart.State.Domains).StepDistanceProgress;
-            Assert.True(partialProgress > 0.3 && partialProgress < 1.0);
-
-            string saveJson = SaveFile.ToJson(splitStart.State, set);
-            List<ModuleDiagnostic> loadProblems = [];
-            CampaignState? reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(saveJson), "ow-split.json", set, loadProblems);
-            Assert.NotNull(reloaded);
-            Assert.Empty(loadProblems);
-
-            CampaignRunner splitResumed = new(rules, reloaded!)
-            {
-                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
-            };
-            Assert.Equal(partialProgress, ContinuousWorldDomain.StateOf(splitResumed.State.Domains).StepDistanceProgress, 6);
-
-            splitResumed.Execute("move east 0.6", DeterministicRandom.Shared);
-            Assert.Equal(1, splitResumed.State.ElapsedSteps);
-            while (splitResumed.State.ElapsedSteps < 15)
-            {
-                splitResumed.Execute("move east 1", DeterministicRandom.Shared);
-            }
-
-            for (int i = 0; i < extraStridesTo16; i++)
-            {
-                splitResumed.Execute("move east 1", DeterministicRandom.Shared);
-            }
-
             Assert.Equal(baseline.State.ElapsedSteps, splitResumed.State.ElapsedSteps);
+            Assert.Equal(
+                ContinuousWorldDomain.StateOf(baseline.State.Domains).StepDistanceProgress,
+                ContinuousWorldDomain.StateOf(splitResumed.State.Domains).StepDistanceProgress,
+                9);
             Assert.Equal(baseline.State.Variables["moves"].Number, splitResumed.State.Variables["moves"].Number);
             Assert.Equal(baseline.State.Variables["food_eaten"].Number, splitResumed.State.Variables["food_eaten"].Number);
             Assert.Equal(baseline.State.Variables["moon_phase"].Number, splitResumed.State.Variables["moon_phase"].Number);
@@ -111,38 +168,43 @@ public sealed class ContinuousOverworldTravelTests
             Assert.Equal(baselineWindRoll, splitResumed.State.Variables["wind_roll"].Number);
 
             // 2) Transport cadence:
-            //    a) ship_heal runs every step while transport == 'ship' and ship_hull < 50, then stops at 50!
+            //    a) ship_heal runs EVERY step while transport == 'ship' and ship_hull < 50:
+            //       step 1 -> 49, step 2 -> 50, steps 3..4 -> stays capped at 50!
             CampaignRunner shipRun = NewRunner(rules, campaign, engine, seed: 77);
             shipRun.Execute("board-damaged-ship", DeterministicRandom.Shared); // transport='ship', ship_hull=48
-            while (shipRun.State.ElapsedSteps < 4)
-            {
-                shipRun.Execute("move east 1", DeterministicRandom.Shared);
-            }
+            Assert.Equal(48m, shipRun.State.Variables["ship_hull"].Number);
 
+            AdvanceToStep(shipRun, 1);
+            Assert.Equal(49m, shipRun.State.Variables["ship_hull"].Number);
+
+            AdvanceToStep(shipRun, 2);
+            Assert.Equal(50m, shipRun.State.Variables["ship_hull"].Number);
+
+            AdvanceToStep(shipRun, 4);
             Assert.Equal(50m, shipRun.State.Variables["ship_hull"].Number);
             Assert.Equal(0m, shipRun.State.Variables["balloon_drifts"].Number);
 
-            //    b) balloon_drift runs every 4 steps ONLY while transport == 'balloon'!
+            //    b) Damaged hull outside ship mode (on foot and on balloon) MUST NOT heal (proving transport guard):
+            CampaignRunner footDamagedHull = NewRunner(rules, campaign, engine, seed: 78);
+            footDamagedHull.Execute("damage-hull-only", DeterministicRandom.Shared); // transport='foot', ship_hull=48
+            AdvanceToStep(footDamagedHull, 4);
+            Assert.Equal(48m, footDamagedHull.State.Variables["ship_hull"].Number);
+
+            //    c) balloon_drift runs every 4 steps ONLY while transport == 'balloon', and damaged hull still does not heal:
             CampaignRunner balloonRun = NewRunner(rules, campaign, engine, seed: 77);
             balloonRun.Execute("board-balloon", DeterministicRandom.Shared);
-            while (balloonRun.State.ElapsedSteps < 3)
-            {
-                balloonRun.Execute("move east 1", DeterministicRandom.Shared);
-            }
-
+            balloonRun.Execute("damage-hull-only", DeterministicRandom.Shared); // transport='balloon', ship_hull=48
+            AdvanceToStep(balloonRun, 3);
             Assert.Equal(0m, balloonRun.State.Variables["balloon_drifts"].Number);
-            while (balloonRun.State.ElapsedSteps < 4)
-            {
-                balloonRun.Execute("move east 1", DeterministicRandom.Shared);
-            }
+            Assert.Equal(48m, balloonRun.State.Variables["ship_hull"].Number);
 
+            AdvanceToStep(balloonRun, 4);
             Assert.Equal(1m, balloonRun.State.Variables["balloon_drifts"].Number);
-            while (balloonRun.State.ElapsedSteps < 8)
-            {
-                balloonRun.Execute("move east 1", DeterministicRandom.Shared);
-            }
+            Assert.Equal(48m, balloonRun.State.Variables["ship_hull"].Number);
 
+            AdvanceToStep(balloonRun, 8);
             Assert.Equal(2m, balloonRun.State.Variables["balloon_drifts"].Number);
+            Assert.Equal(48m, balloonRun.State.Variables["ship_hull"].Number);
 
             // 3) Guarded land vs sea wandering on the same overworld:
             CampaignRunner landEncRun = NewRunner(rules, campaign, engine, seed: 99);
@@ -206,135 +268,287 @@ public sealed class ContinuousOverworldTravelTests
         });
     }
 
-    [Fact]
-    public void ContinuousOverworld_RealU4UnifiedBritannia_IntegrationProof()
+    [OptionalSiblingRepoFact("tales-ultima", "modules/u4-unified/module.json")]
+    public void ContinuousOverworld_RealU4UnifiedBritannia_CommittedBaseline_And_VersionedWanderingProof()
     {
-        // Real downstream integration proof against read-only ../tales-ultima/modules/u4-unified (baseline 63795b2).
-        // Cleanly returns when the sibling checkout is absent (e.g. isolated CI environments).
-        string ultimaModules = Path.GetFullPath(Path.Combine(RepoRoot, "..", "tales-ultima", "modules"));
-        string u4Unified = Path.Combine(ultimaModules, "u4-unified");
-        if (!File.Exists(Path.Combine(u4Unified, "module.json")))
-        {
-            return;
-        }
+        // Reproducible integration proof against committed tales-ultima@63795b2 (never dirty working-tree files):
+        //   Part 1 runs unmodified committed 63795b2 u4-unified for cadence (move_tick, food_upkeep, moon_tick,
+        //   real wind_tick execution at step 16 and absence before step 16), zero steps on wait/turn/obstacle,
+        //   and exact fixed-input split-save partial-step parity.
+        //   Part 2 layers an explicit versioned Britannia wandering policy (referencing committed u4-unified
+        //   encounters) onto a copy of committed 63795b2 u4-unified and verifies Britannia's wandering policy fires.
+        string ultimaRepo = Path.GetFullPath(Path.Combine(RepoRoot, "..", "tales-ultima"));
+        string siblingUltimaModules = Path.Combine(ultimaRepo, "modules");
 
-        ModuleSet set = ModuleLoader.Load(u4Unified, [ultimaModules], domains: TalesDomains.Default);
-        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
-        RuleSet rules = set.Rules!;
-        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        using TempModules snapshot = new();
+        ExportCommittedUltimaBaseline(ultimaRepo, UltimaBaselineCommit, snapshot.Root);
+        string exportedModulesRoot = Path.Combine(snapshot.Root, "modules");
+        Directory.CreateSymbolicLink(
+            Path.Combine(exportedModulesRoot, "ultima-art"),
+            Path.Combine(siblingUltimaModules, "ultima-art"));
+        string committedU4Unified = Path.Combine(exportedModulesRoot, "u4-unified");
+        ValidateSingle(exportedModulesRoot, committedU4Unified);
+
+        ModuleSet committedSet = ModuleLoader.Load(committedU4Unified, [exportedModulesRoot], domains: TalesDomains.Default);
+        Assert.True(committedSet.IsValid, string.Join(Environment.NewLine, committedSet.Diagnostics));
+        RuleSet committedRules = committedSet.Rules!;
+        Definition committedCampaign = committedRules.OfType(DefinitionTypes.Campaign).Single();
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
         {
-            // A) Start u4-unified, complete the 7 gypsy questions -> arrive on Veramocor Island in u4-unified:britannia!
-            CampaignRunner run = NewRunner(rules, campaign, engine, seed: 42);
-            for (int q = 0; q < 7; q++)
-            {
-                run.Execute("1", DeterministicRandom.Shared);
-            }
+            // Part 1: Committed 63795b2 u4-unified cadence, real wind_tick observation, wait/turn/obstacle zero steps,
+            // and exact fixed-input split-save parity.
+            // Pick a deterministic seed where real wind_tick takes its 1-in-4 branch at step 16 and changes wind direction.
+            ulong windSeed = FindDeterministicWindChangeSeed(committedRules, committedCampaign, engine);
 
-            Assert.Equal("u4-unified:britannia", run.State.Area.QualifiedId);
+            CampaignRunner run = StartU4UnifiedOnBritannia(committedRules, committedCampaign, engine, windSeed);
             int initialFood = CountItem(run.State, "food");
-            Assert.True(initialFood >= 2, $"Expected starting food in u4-unified, got {initialFood}.");
+            string initialWind = run.State.Variables["wind"].Text;
+            Assert.True(initialFood >= 2, $"Expected starting food in u4-unified@{UltimaBaselineCommit}, got {initialFood}.");
 
-            // B) Wait at rest & turning in place accrue ZERO travel steps on real Britannia:
+            // Wait at rest & turning in place accrue ZERO travel steps on real Britannia:
             run.Execute("wait 5s", DeterministicRandom.Shared);
             run.Execute("turn right", DeterministicRandom.Shared);
             run.Execute("turn around", DeterministicRandom.Shared);
             Assert.Equal(0, run.State.ElapsedSteps);
             Assert.Equal(0m, run.State.Variables["moves"].Number);
 
-            // C) Snapshot right after partial travel from rest (0 steps completed, fractional step_progress > 0):
+            // Snapshot right after partial travel (0 steps completed, fractional step_progress > 0):
             run.Execute("move south 0.2", DeterministicRandom.Shared);
+            ContinuousPoseState settledPose = ContinuousWorldDomain.StateOf(run.State.Domains);
+            // Match zero-velocity starting motion on turn-clocked Britannia (where wait does not run real-time braking)
+            // so baseline and reloaded splitRun begin post-split replay from identical stationary motion.
+            settledPose.Continuation = default;
             Assert.Equal(0, run.State.ElapsedSteps);
-            double partialProgress = ContinuousWorldDomain.StateOf(run.State.Domains).StepDistanceProgress;
+            double partialProgress = settledPose.StepDistanceProgress;
             Assert.True(partialProgress > 0.1 && partialProgress < 1.0, $"Expected partial progress in (0.1, 1.0), got {partialProgress}.");
 
-            string splitJson = SaveFile.ToJson(run.State, set);
+            string splitJson = SaveFile.ToJson(run.State, committedSet);
             List<ModuleDiagnostic> loadProblems = [];
-            CampaignState? reloadedState = SaveFile.Read(Encoding.UTF8.GetBytes(splitJson), "u4-split.json", set, loadProblems);
+            CampaignState? reloadedState = SaveFile.Read(Encoding.UTF8.GetBytes(splitJson), "u4-split.json", committedSet, loadProblems);
             Assert.NotNull(reloadedState);
             Assert.Empty(loadProblems);
-            CampaignRunner splitRun = new(rules, reloadedState!)
+            CampaignRunner splitRun = new(committedRules, reloadedState!)
             {
                 SpatialBackend = new EngineSpatialBackend(engine.Spatial),
             };
-            Assert.Equal(partialProgress, ContinuousWorldDomain.StateOf(splitRun.State.Domains).StepDistanceProgress, 6);
+            Assert.Equal(partialProgress, ContinuousWorldDomain.StateOf(splitRun.State.Domains).StepDistanceProgress, 12);
 
-            // Advance both baseline and split-reloaded runs identically to step 15 (verify food/moons have NOT ticked yet!),
-            // then step 16 (verify food consumed + moon_phase == 1 + felucca == 1 + identical wind & split-save parity):
-            run.Execute("wait 400ms", DeterministicRandom.Shared); // Settle velocity identically to reload!
+            // Record exact post-split commands on baseline and replay identically on splitRun:
+            List<string> postSplitTo15 = [];
+            List<PlayFact> factsBefore16 = [];
             while (run.State.ElapsedSteps < 15)
             {
-                run.Execute("move south 0.5", DeterministicRandom.Shared);
+                postSplitTo15.Add("move south 0.5");
+                factsBefore16.AddRange(run.Execute("move south 0.5", DeterministicRandom.Shared));
             }
 
+            // Before step 16: food, moon, and real wind_tick MUST NOT have executed!
             Assert.Equal(15, run.State.ElapsedSteps);
             Assert.Equal(15m, run.State.Variables["moves"].Number);
             Assert.Equal(initialFood, CountItem(run.State, "food"));
             Assert.Equal(0m, run.State.Variables["moon_phase"].Number);
+            Assert.Equal(initialWind, run.State.Variables["wind"].Text);
+            Assert.DoesNotContain(factsBefore16.OfType<VariableFact>(), vf =>
+                string.Equals(vf.Variable, "wind_roll", StringComparison.Ordinal)
+                || vf.Variable.EndsWith("wind", StringComparison.Ordinal));
 
-            while (splitRun.State.ElapsedSteps < 15)
+            // Replay the EXACT SAME fixed post-split commands on splitRun (no while-loop normalization!):
+            foreach (string cmd in postSplitTo15)
             {
-                splitRun.Execute("move south 0.5", DeterministicRandom.Shared);
+                splitRun.Execute(cmd, DeterministicRandom.Shared);
             }
 
+            Assert.Equal(run.State.ElapsedSteps, splitRun.State.ElapsedSteps);
+            Assert.Equal(
+                ContinuousWorldDomain.StateOf(run.State.Domains).StepDistanceProgress,
+                ContinuousWorldDomain.StateOf(splitRun.State.Domains).StepDistanceProgress,
+                9);
+            Assert.Equal(
+                ContinuousWorldDomain.StateOf(run.State.Domains).Y,
+                ContinuousWorldDomain.StateOf(splitRun.State.Domains).Y,
+                6);
+            Assert.Equal(run.State.Variables["moves"].Number, splitRun.State.Variables["moves"].Number);
+            Assert.Equal(initialWind, splitRun.State.Variables["wind"].Text);
+
+            // Cross step 16 with exact recorded commands and replay identically on splitRun:
+            List<string> post15To16 = [];
+            List<PlayFact> factsAt16 = [];
             while (run.State.ElapsedSteps < 16)
             {
-                run.Execute("move south 0.5", DeterministicRandom.Shared);
+                post15To16.Add("move south 0.5");
+                factsAt16.AddRange(run.Execute("move south 0.5", DeterministicRandom.Shared));
             }
 
-            while (splitRun.State.ElapsedSteps < 16)
+            foreach (string cmd in post15To16)
             {
-                splitRun.Execute("move south 0.5", DeterministicRandom.Shared);
+                splitRun.Execute(cmd, DeterministicRandom.Shared);
             }
 
+            // Real step 16 cadence MUST have executed food_upkeep, moon_tick, AND wind_tick (with real wind change!):
             Assert.Equal(16, run.State.ElapsedSteps);
             Assert.Equal(16m, run.State.Variables["moves"].Number);
             Assert.Equal(initialFood - 1, CountItem(run.State, "food"));
             Assert.Equal(1m, run.State.Variables["moon_phase"].Number);
             Assert.Equal(1m, run.State.Variables["felucca"].Number);
+            Assert.Contains(factsAt16.OfType<VariableFact>(), vf => string.Equals(vf.Variable, "wind_roll", StringComparison.Ordinal));
+            Assert.Contains(factsAt16.OfType<VariableFact>(), vf => vf.Variable.EndsWith("wind", StringComparison.Ordinal));
+            Assert.NotEqual(initialWind, run.State.Variables["wind"].Text);
 
             Assert.Equal(run.State.ElapsedSteps, splitRun.State.ElapsedSteps);
+            Assert.Equal(
+                ContinuousWorldDomain.StateOf(run.State.Domains).StepDistanceProgress,
+                ContinuousWorldDomain.StateOf(splitRun.State.Domains).StepDistanceProgress,
+                9);
             Assert.Equal(run.State.Variables["moves"].Number, splitRun.State.Variables["moves"].Number);
             Assert.Equal(CountItem(run.State, "food"), CountItem(splitRun.State, "food"));
             Assert.Equal(run.State.Variables["moon_phase"].Number, splitRun.State.Variables["moon_phase"].Number);
             Assert.Equal(run.State.Variables["felucca"].Number, splitRun.State.Variables["felucca"].Number);
+            Assert.Equal(run.State.Variables["wind_roll"].Number, splitRun.State.Variables["wind_roll"].Number);
             Assert.Equal(run.State.Variables["wind"].Text, splitRun.State.Variables["wind"].Text);
 
-            // D) Continue pacing on Veramocor Island to confirm real Britannia wandering encounter fires (chance 0.03):
-            bool sawWanderingFight = false;
-            for (int leg = 0; leg < 6 && !sawWanderingFight; leg++)
+            // Push into Britannia's west world boundary -> zero extra travel steps:
+            ContinuousPoseState edgePose = ContinuousWorldDomain.StateOf(run.State.Domains);
+            edgePose.X = 0.05;
+            edgePose.Continuation = default;
+            run.Execute("move west 1", DeterministicRandom.Shared); // Pin flush against x=0 boundary.
+            long blockedSteps = run.State.ElapsedSteps;
+            decimal blockedMoves = run.State.Variables["moves"].Number;
+            double blockedProgress = edgePose.StepDistanceProgress;
+            IReadOnlyList<PlayFact> again = run.Execute("move west 1", DeterministicRandom.Shared);
+            Assert.Contains(again, f => f is RefusedFact);
+            Assert.Equal(blockedSteps, run.State.ElapsedSteps);
+            Assert.Equal(blockedMoves, run.State.Variables["moves"].Number);
+            Assert.Equal(blockedProgress, edgePose.StepDistanceProgress, 9);
+
+            // Part 2: Explicit versioned Britannia wandering encounter proof over committed 63795b2 u4-unified.
+            // Committed 63795b2 Britannia has no area.wandering policy yet, so attach an explicit versioned
+            // wandering policy referencing committed u4-unified encounters and verify Britannia's policy triggers them.
+            string[] expectedEncounterNames = ["Night Camp Ambush", "Dungeon level 8 wandering orc"];
+            AttachExplicitBritanniaWanderingPolicy(committedU4Unified);
+            ValidateSingle(exportedModulesRoot, committedU4Unified);
+
+            ModuleSet wanderingSet = ModuleLoader.Load(committedU4Unified, [exportedModulesRoot], domains: TalesDomains.Default);
+            Assert.True(wanderingSet.IsValid, string.Join(Environment.NewLine, wanderingSet.Diagnostics));
+            RuleSet wanderingRules = wanderingSet.Rules!;
+            Definition wanderingCampaign = wanderingRules.OfType(DefinitionTypes.Campaign).Single();
+
+            CampaignRunner wanderRun = StartU4UnifiedOnBritannia(wanderingRules, wanderingCampaign, engine, seed: 42);
+            FightFact? triggeredFight = null;
+            for (int leg = 0; leg < 6 && triggeredFight is null; leg++)
             {
-                string dir = leg % 2 == 0 ? "move north 1" : "move south 1";
-                for (int s = 0; s < 10 && !sawWanderingFight; s++)
+                string dir = leg % 2 == 0 ? "move south 1" : "move north 1";
+                for (int s = 0; s < 10 && triggeredFight is null; s++)
                 {
-                    IReadOnlyList<PlayFact> stepFacts = run.Execute(dir, DeterministicRandom.Shared);
-                    if (stepFacts.OfType<FightFact>().Any())
-                    {
-                        sawWanderingFight = true;
-                    }
+                    IReadOnlyList<PlayFact> stepFacts = wanderRun.Execute(dir, DeterministicRandom.Shared);
+                    triggeredFight = stepFacts.OfType<FightFact>().FirstOrDefault();
                 }
             }
 
-            Assert.True(sawWanderingFight, "Expected a live wandering encounter on u4-unified:britannia.");
-
-            // E) Push into terrain obstacle on Veramocor coast -> zero extra travel steps:
-            for (int i = 0; i < 20; i++)
-            {
-                IReadOnlyList<PlayFact> facts = run.Execute("move east 1", DeterministicRandom.Shared);
-                if (facts.Any(f => f is RefusedFact))
-                {
-                    long blockedSteps = run.State.ElapsedSteps;
-                    decimal blockedMoves = run.State.Variables["moves"].Number;
-                    IReadOnlyList<PlayFact> again = run.Execute("move east 1", DeterministicRandom.Shared);
-                    Assert.Contains(again, f => f is RefusedFact);
-                    Assert.Equal(blockedSteps, run.State.ElapsedSteps);
-                    Assert.Equal(blockedMoves, run.State.Variables["moves"].Number);
-                    break;
-                }
-            }
+            Assert.NotNull(triggeredFight);
+            Assert.Contains(triggeredFight!.Encounter, expectedEncounterNames);
         });
+    }
+
+    private static void AdvanceToStep(CampaignRunner runner, long targetStep)
+    {
+        for (int guard = 0; guard < 20 && runner.State.ElapsedSteps < targetStep; guard++)
+        {
+            runner.Execute("move east 1", DeterministicRandom.Shared);
+        }
+
+        Assert.Equal(targetStep, runner.State.ElapsedSteps);
+    }
+
+    private static CampaignRunner StartU4UnifiedOnBritannia(RuleSet rules, Definition campaign, Rusty.Engine.IEngineContext engine, ulong seed)
+    {
+        CampaignRunner run = NewRunner(rules, campaign, engine, seed);
+        for (int q = 0; q < 7; q++)
+        {
+            run.Execute("1", DeterministicRandom.Shared);
+        }
+
+        Assert.Equal("u4-unified:britannia", run.State.Area.QualifiedId);
+        return run;
+    }
+
+    private static ulong FindDeterministicWindChangeSeed(RuleSet rules, Definition campaign, Rusty.Engine.IEngineContext engine)
+    {
+        for (ulong seed = 1; seed <= 64; seed++)
+        {
+            CampaignRunner probe = StartU4UnifiedOnBritannia(rules, campaign, engine, seed);
+            string initialWind = probe.State.Variables["wind"].Text;
+            probe.Execute("wait 5s", DeterministicRandom.Shared);
+            probe.Execute("turn right", DeterministicRandom.Shared);
+            probe.Execute("turn around", DeterministicRandom.Shared);
+            probe.Execute("move south 0.2", DeterministicRandom.Shared);
+            ContinuousWorldDomain.StateOf(probe.State.Domains).Continuation = default;
+            while (probe.State.ElapsedSteps < 16)
+            {
+                probe.Execute("move south 0.5", DeterministicRandom.Shared);
+            }
+
+            if (!string.Equals(probe.State.Variables["wind"].Text, initialWind, StringComparison.Ordinal))
+            {
+                return seed;
+            }
+        }
+
+        throw new InvalidOperationException("Failed to find a deterministic seed where u4-unified wind_tick changes wind at step 16.");
+    }
+
+    private static void ExportCommittedUltimaBaseline(string ultimaRepo, string commit, string destinationDir)
+    {
+        Directory.CreateDirectory(destinationDir);
+        string tarPath = Path.Combine(destinationDir, "baseline.tar");
+        RunProcess("git", ["-C", ultimaRepo, "archive", "--format=tar", "-o", tarPath, commit,
+            "modules/u4-unified", "modules/u4-rules", "modules/ultima-base-rules", "modules/u4-art"]);
+        RunProcess("tar", ["-xf", tarPath, "-C", destinationDir]);
+        File.Delete(tarPath);
+    }
+
+    private static void AttachExplicitBritanniaWanderingPolicy(string u4UnifiedDir)
+    {
+        string areasPath = Path.Combine(u4UnifiedDir, "areas.json");
+        JsonArray areas = JsonNode.Parse(File.ReadAllText(areasPath))!.AsArray();
+        JsonObject britannia = areas
+            .Select(n => n!.AsObject())
+            .Single(o => string.Equals(o["id"]?.GetValue<string>(), "britannia", StringComparison.Ordinal));
+        britannia["wandering"] = JsonNode.Parse("""
+            {
+              "chance": 0.25,
+              "every": 1,
+              "combat": "ultima-base-rules:ultima_battle",
+              "encounters": [
+                { "encounter": "u4_camp_ambush", "weight": 1 },
+                { "encounter": "wander_dng_l8_orc", "weight": 1 }
+              ]
+            }
+            """);
+        File.WriteAllText(areasPath, areas.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    private static void RunProcess(string fileName, IReadOnlyList<string> args)
+    {
+        ProcessStartInfo psi = new(fileName)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (string arg in args)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        using Process proc = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start {fileName}.");
+        string stderr = proc.StandardError.ReadToEnd();
+        proc.WaitForExit();
+        if (proc.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"{fileName} exited with code {proc.ExitCode}: {stderr}");
+        }
     }
 
     private static CampaignRunner NewRunner(RuleSet rules, Definition campaign, Rusty.Engine.IEngineContext engine, ulong seed)
@@ -356,6 +570,12 @@ public sealed class ContinuousOverworldTravelTests
         }
 
         return count;
+    }
+
+    private static void ValidateSingle(string root, string moduleDir)
+    {
+        using StringWriter sw = new();
+        Assert.True(TalesCli.Run(["module", "validate", moduleDir, "--json"], sw, root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
     }
 
     private static void Validate(string root, string rulesDir, string campDir)
@@ -525,6 +745,10 @@ public sealed class ContinuousOverworldTravelTests
         scratch.Write(Path.Combine("ow-camp", "scripts", "transport.ts"), """
             command("board-damaged-ship", () => {
               op({ op: "set_variable", variable: "ow-camp:transport", value: "ship" });
+              op({ op: "set_variable", variable: "ow-camp:ship_hull", value: 48 });
+            });
+
+            command("damage-hull-only", () => {
               op({ op: "set_variable", variable: "ow-camp:ship_hull", value: 48 });
             });
 
