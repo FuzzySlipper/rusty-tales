@@ -211,7 +211,7 @@ public sealed class Trainer(CampaignRunner runner)
                 result.Unequipped.Select(item => item.QualifiedId).ToList()));
 
         List<Definition> allUnequipped = [.. result.Unequipped];
-        runner.Advancement.ReconcileIneligibleEquipment(character, allUnequipped, unequipIneligible: true, forceUnequipCursed: false);
+        runner.Advancement.ReconcileIneligibleEquipment(character, allUnequipped, forceUnequipCursed: false);
 
         facts.Add(new ReclassFact(
             member,

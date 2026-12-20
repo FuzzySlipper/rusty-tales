@@ -213,7 +213,6 @@ public sealed class RpgScriptsDomain : ITalesDomain
             new("keep_hp", new BooleanKind(), false, "Whether to retain the current level-track maximum (defaults to advancement.reclass.keep_hp or true)."),
             new("keep_spells", new BooleanKind(), false, "Whether to retain known spells (defaults to advancement.reclass.keep_spells or true)."),
             new("reset_xp", new BooleanKind(), false, "Whether to reset experience to 0 (default true)."),
-            new("unequip_ineligible", new BooleanKind(), false, "Whether to move equipment forbidden by the new class to pack (default true)."),
             new("force_unequip_cursed", new BooleanKind(), false, "If true, unequips forbidden cursed items instead of refusing (default false)."),
             new("bypass_requirements", new BooleanKind(), false, "If true, skips race/attribute/reclass.when checks while still firing advancement.class_change_check (default false)."),
             new("age_years", new IntegerKind(), false, "Optional explicit age years to add instead of evaluating advancement.reclass.age_years."),
@@ -1198,7 +1197,6 @@ public sealed class RpgScriptsDomain : ITalesDomain
         bool? keepHp = json.TryGetProperty("keep_hp", out JsonElement kh) && kh.ValueKind is JsonValueKind.True or JsonValueKind.False ? kh.GetBoolean() : null;
         bool? keepSpells = json.TryGetProperty("keep_spells", out JsonElement ks) && ks.ValueKind is JsonValueKind.True or JsonValueKind.False ? ks.GetBoolean() : null;
         bool resetXp = !json.TryGetProperty("reset_xp", out JsonElement rx) || rx.ValueKind != JsonValueKind.False;
-        bool unequip = !json.TryGetProperty("unequip_ineligible", out JsonElement ue) || ue.ValueKind != JsonValueKind.False;
         bool forceUnequip = json.TryGetProperty("force_unequip_cursed", out JsonElement fu) && fu.ValueKind == JsonValueKind.True;
         bool bypass = json.TryGetProperty("bypass_requirements", out JsonElement br) && br.ValueKind == JsonValueKind.True;
         int? ageYears = json.TryGetProperty("age_years", out JsonElement ay) && ay.ValueKind == JsonValueKind.Number ? ay.GetInt32() : null;
@@ -1221,7 +1219,6 @@ public sealed class RpgScriptsDomain : ITalesDomain
             KeepHp: keepHp,
             KeepSpells: keepSpells,
             ResetExperience: resetXp,
-            UnequipIneligible: unequip,
             ForceUnequipCursed: forceUnequip,
             AgeYears: ageYears,
             Features: features);

@@ -24,7 +24,6 @@ public sealed record ChangeClassOptions(
     bool? KeepHp = null,
     bool? KeepSpells = null,
     bool ResetExperience = true,
-    bool UnequipIneligible = true,
     bool ForceUnequipCursed = false,
     int? AgeYears = null,
     IReadOnlyList<string>? Features = null);
@@ -517,13 +516,6 @@ public static class CharacterMutations
             ItemCopy copy = character.Equipment.CopyAt(index);
             if (CharacterRules.EquipmentProblem(rules, probe, copy) is not null)
             {
-                if (!options.UnequipIneligible)
-                {
-                    problems.Add(new ModuleDiagnostic("character.reclass",
-                        $"{character.Name} wears {copy.Item.Name}, which {newClass.Name} cannot equip; unequip it first or allow unequip_ineligible."));
-                    return null;
-                }
-
                 if (copy.Cursed && !options.ForceUnequipCursed)
                 {
                     problems.Add(new ModuleDiagnostic("character.reclass",
@@ -633,9 +625,13 @@ public static class CharacterMutations
             }
         }
 
-        // Apply structural mutation.
+        // Apply structural mutation, recording the attribute snapshot when level-1 features were chosen
+        // so post-hook stat changes (e.g. class_changed attribute caps) keep starting choices reloadable (R12002-15).
+        IReadOnlyDictionary<string, decimal>? level1Attributes = targetLevel1Features.Count > 0
+            ? new Dictionary<string, decimal>(character.Attributes, StringComparer.Ordinal)
+            : null;
         character.Levels.Clear();
-        character.Levels.Add(new LevelTaken(newClass, gain, targetLevel1Features));
+        character.Levels.Add(new LevelTaken(newClass, gain, targetLevel1Features) { Attributes = level1Attributes });
         character.LeftClasses.Clear();
         character.UsesFormerClasses = false;
         character.ForfeitsExperience = false;

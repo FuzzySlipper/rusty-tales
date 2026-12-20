@@ -1782,6 +1782,11 @@ public static partial class CharacterRules
                     {
                         if (!Advance(rules, character, each, evaluator, gains, choices, boostChoices, problems, onLevelGained))
                         {
+                            if (onLevelGained is not null && gains.Count > 0)
+                            {
+                                return gains;
+                            }
+
                             return null;
                         }
                     }

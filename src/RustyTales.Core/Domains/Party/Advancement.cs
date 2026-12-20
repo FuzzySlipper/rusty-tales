@@ -612,10 +612,10 @@ public sealed class Advancement(CampaignRunner runner)
                 result.Unequipped.Select(item => item.QualifiedId).ToList()));
 
         // Reconcile equipment again after advancement.class_changed in case the callback lowered stats
-        // (for example capping attributes to racial minimums) and made worn gear ineligible (R12002-2 / R12002-10).
+        // (for example capping attributes to racial minimums) and made worn gear ineligible (R12002-2 / R12002-10 / R12002-13).
         ChangeClassOptions effectiveOptions = options ?? new ChangeClassOptions();
         List<Definition> allUnequipped = [.. result.Unequipped];
-        ReconcileIneligibleEquipment(character, allUnequipped, effectiveOptions.UnequipIneligible, effectiveOptions.ForceUnequipCursed);
+        ReconcileIneligibleEquipment(character, allUnequipped, effectiveOptions.ForceUnequipCursed);
 
         facts.Add(new ReclassFact(
             member,
@@ -632,13 +632,8 @@ public sealed class Advancement(CampaignRunner runner)
         return true;
     }
 
-    internal void ReconcileIneligibleEquipment(Character character, List<Definition> unequipped, bool unequipIneligible = true, bool forceUnequipCursed = false)
+    internal void ReconcileIneligibleEquipment(Character character, List<Definition> unequipped, bool forceUnequipCursed = false)
     {
-        if (!unequipIneligible)
-        {
-            return;
-        }
-
         Pack destination = runner.Packs.Shared ? State.Inventory : character.Pack;
         List<Definition> added = [];
         for (int idx = character.Equipment.Count - 1; idx >= 0; idx--)
@@ -678,7 +673,6 @@ public sealed class Advancement(CampaignRunner runner)
         bool? keepHp = evt.Json.TryGetProperty("keep_hp", out JsonElement kh) ? kh.GetBoolean() : null;
         bool? keepSpells = evt.Json.TryGetProperty("keep_spells", out JsonElement ks) ? ks.GetBoolean() : null;
         bool resetXp = !evt.Json.TryGetProperty("reset_xp", out JsonElement rx) || rx.GetBoolean();
-        bool unequip = !evt.Json.TryGetProperty("unequip_ineligible", out JsonElement ue) || ue.GetBoolean();
         bool forceUnequip = evt.Json.TryGetProperty("force_unequip_cursed", out JsonElement fu) && fu.GetBoolean();
         bool bypass = evt.Json.TryGetProperty("bypass_requirements", out JsonElement br) && br.GetBoolean();
         List<string>? features = null;
@@ -697,7 +691,6 @@ public sealed class Advancement(CampaignRunner runner)
             KeepHp: keepHp,
             KeepSpells: keepSpells,
             ResetExperience: resetXp,
-            UnequipIneligible: unequip,
             ForceUnequipCursed: forceUnequip,
             Features: features);
 

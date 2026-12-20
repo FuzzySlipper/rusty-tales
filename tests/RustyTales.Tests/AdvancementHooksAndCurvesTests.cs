@@ -214,7 +214,15 @@ public sealed class AdvancementHooksAndCurvesTests
                 "type": "feature",
                 "id": "quick_step",
                 "name": "Quick Step",
-                "kind": "choice_feat"
+                "kind": "choice_feat",
+                "requirements": "self.str >= 13"
+              },
+              {
+                "type": "feature",
+                "id": "mighty_stance",
+                "name": "Mighty Stance",
+                "kind": "choice_feat",
+                "requirements": "self.str >= 15"
               },
               {
                 "type": "class",
@@ -301,10 +309,6 @@ public sealed class AdvancementHooksAndCurvesTests
 
             command("award-malformed", () => {
               op({ op: "award_xp", amount: 100, source: "malformed" });
-            });
-
-            command("reclass-keep-gear", () => {
-              op({ op: "change_class", member: "aria", class: "adv-rules:mage", unequip_ineligible: false });
             });
 
             command("advance-cinder", () => {
@@ -433,16 +437,10 @@ public sealed class AdvancementHooksAndCurvesTests
         Assert.Contains(runner.State.Party[0].Spells, s => s.Id == "spark");
 
         // R12002-5c & R12002-9: Target class picky_adept requires a level-1 feat choice -> refuses cleanly without --feature,
-        // and succeeds with `--feature adv-rules:quick_step` with a reloadable save!
+        // and succeeds with `--feature` with a reloadable save!
         IReadOnlyList<PlayFact> pickyRefused = runner.Execute("change_class 1 picky_adept", DeterministicRandom.Shared);
         Assert.Contains(pickyRefused, f => f is RefusedFact);
         Assert.Equal("adv-rules:warrior", runner.State.Party[0].Class!.QualifiedId);
-
-        // R12002-10a: `unequip_ineligible: false` into mage while Aria wears plate_armor refuses BEFORE mutating!
-        IReadOnlyList<PlayFact> keepGearRefused = runner.Execute("reclass-keep-gear", DeterministicRandom.Shared);
-        Assert.Contains(keepGearRefused, f => f.Kind is "script_refused" or "refused");
-        Assert.Equal("adv-rules:warrior", runner.State.Party[0].Class!.QualifiedId);
-        Assert.Contains(runner.State.Party[0].Equipment.Copies, c => c.Item.Id == "plate_armor");
 
         // R12002-10b: Cursed heavy_charm (equip_when self.str >= 15, cursed: true) stays equipped when class_changed lowers str to 14
         // under default flags (`force_unequip_cursed: false`) AND reloads cleanly!
@@ -469,17 +467,19 @@ public sealed class AdvancementHooksAndCurvesTests
         Assert.Contains(reloadedState!.Party[0].Spells, s => s.Id == "spark");
         Assert.Single(reloadedState.Party[0].Equipment.Copies, c => c.Item.Id == "cursed_heavy_charm" && c.Cursed);
 
-        // R12002-9: Now change Borin into `picky_adept` with `--feature adv-rules:quick_step` and verify save round-trip!
-        IReadOnlyList<PlayFact> pickyOk = runner.Execute("change_class 2 picky_adept --feature adv-rules:quick_step", DeterministicRandom.Shared);
+        // R12002-9 & R12002-15: Borin has str 15 -> chooses mighty_stance (requirements: "self.str >= 15") on picky_adept,
+        // class_changed callback lowers str to 14, and SaveFile save/load MUST STILL SUCCEED!
+        IReadOnlyList<PlayFact> pickyOk = runner.Execute("change_class 2 picky_adept --feature adv-rules:mighty_stance", DeterministicRandom.Shared);
         Assert.DoesNotContain(pickyOk, f => f is RefusedFact);
         Assert.Equal("adv-rules:picky_adept", runner.State.Party[1].Class!.QualifiedId);
-        Assert.Contains(runner.State.Party[1].Features, f => f.Id == "quick_step");
+        Assert.Equal(14m, runner.State.Party[1].Attributes["str"]);
+        Assert.Contains(runner.State.Party[1].Features, f => f.Id == "mighty_stance");
         string pickySave = SaveFile.ToJson(runner.State, set);
         List<ModuleDiagnostic> pickyLoadProblems = [];
         CampaignState? pickyReloaded = SaveFile.Read(Encoding.UTF8.GetBytes(pickySave), "picky.json", set, pickyLoadProblems);
         Assert.True(pickyReloaded is not null, string.Join(Environment.NewLine, pickyLoadProblems));
         Assert.Equal("adv-rules:picky_adept", pickyReloaded!.Party[1].Class!.QualifiedId);
-        Assert.Contains(pickyReloaded.Party[1].Features, f => f.Id == "quick_step");
+        Assert.Contains(pickyReloaded.Party[1].Features, f => f.Id == "mighty_stance");
 
         // R12002-11 & R12002-12: Conditional level-3 grant (`when: "self.level == 3 and self.str == 13"`) unlocked by level-2's +1 str hook,
         // then level-3's own +1 str callback raises str to 14 -> immediate save/load MUST succeed!
@@ -521,24 +521,6 @@ public sealed class AdvancementHooksAndCurvesTests
         Assert.Equal(3, runner.State.Party[2].Level);
         Assert.Equal(14m, runner.State.Party[2].Attributes["str"]);
         Assert.Equal(rankBefore + 2m, KeyedState.GetMapValue(rules, runner.State, "character:cinder", "adv", "rank"));
-
-        // R12002-13: `reclass-keep-gear` (`unequip_ineligible: false`) with ONLY uncursed heavy_charm (no plate_armor):
-        // class_changed lowers str 17 -> 14, heavy_charm stays equipped, and SaveFile reloads cleanly!
-        Definition warriorForKeep = rules.Find(DefinitionTypes.Class, "adv-rules:warrior", out _)!;
-        runner.State.Party[0].Levels.Clear();
-        runner.State.Party[0].Levels.Add(new LevelTaken(warriorForKeep, 10m, []));
-        runner.State.Party[0].Attributes["str"] = 17m;
-        runner.State.Party[0].Equipment.Clear();
-        runner.State.Party[0].Equipment.Add(ItemCopy.Default(heavyCharm));
-        IReadOnlyList<PlayFact> keepCharmOk = runner.Execute("reclass-keep-gear", DeterministicRandom.Shared);
-        Assert.DoesNotContain(keepCharmOk, f => f.Kind is "script_refused" or "refused");
-        Assert.Equal("adv-rules:mage", runner.State.Party[0].Class!.QualifiedId);
-        Assert.Single(runner.State.Party[0].Equipment.Copies, c => c.Item.Id == "heavy_charm");
-        string keepCharmSave = SaveFile.ToJson(runner.State, set);
-        List<ModuleDiagnostic> keepCharmProblems = [];
-        CampaignState? keepCharmReloaded = SaveFile.Read(Encoding.UTF8.GetBytes(keepCharmSave), "r9102-keep.json", set, keepCharmProblems);
-        Assert.True(keepCharmReloaded is not null, string.Join(Environment.NewLine, keepCharmProblems));
-        Assert.Single(keepCharmReloaded!.Party[0].Equipment.Copies, c => c.Item.Id == "heavy_charm");
 
         // R12002-4: Importing a level-6 character into same ruleset with AllowHigherLevel=true preserves all 6 levels!
         // Restore Borin to warrior for the level-6 curve test:
