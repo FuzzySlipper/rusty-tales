@@ -56,6 +56,9 @@ public enum Roots
 
     /// <summary>action.charge, action.held_ms: charge fraction (0..1) and hold duration of a timed action with hold_windup.</summary>
     Action = 65536,
+
+    /// <summary>spell.power, spell.max_power, spell.level, spell.id, spell.school: the active spell cast context.</summary>
+    Spell = 131072,
 }
 
 /// <summary>An expression string. <see cref="Expected"/> null means any type (it is inferred).</summary>
@@ -149,6 +152,11 @@ public sealed record ExpressionKind(ExprType? Expected, Roots Roots) : FieldKind
         if (Roots.HasFlag(Roots.Action))
         {
             roots.Add("action");
+        }
+
+        if (Roots.HasFlag(Roots.Spell))
+        {
+            roots.Add("spell");
         }
 
         string reads = roots.Count == 0 ? "no reads" : "may read " + string.Join(", ", roots);

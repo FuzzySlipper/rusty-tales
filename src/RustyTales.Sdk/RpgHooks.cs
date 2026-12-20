@@ -486,10 +486,86 @@ public static class RpgHooks
         nullPasses: true,
         falsePasses: true);
 
-    /// <summary>Raised after any field spell cast finishes resolving.</summary>
+    /// <summary>Asked when a party member casts a spell in any out-of-combat context (field, character, npc, treasure, or custom) after costs and success/backfire rolls.</summary>
+    public static HookPoint<SpellCastContextQuery, SpellCastContextAnswer> SpellCastContext { get; } = new(
+        "spell.cast_context",
+        "Asked when a character casts a spell in any out-of-combat context (\"field\", \"character\", \"npc\", \"treasure\", or custom), after power bounds, costs (tracks/pools/reagents), and power.success/backfire rolls resolve. Return true to handle the effect in TypeScript, or false/null/undefined to fall through to spell.field_cast (for context \"field\") and authored field operations.",
+        [
+            new("context", ExprType.Text, "Cast context name (\"field\", \"character\", \"npc\", \"treasure\", or custom)."),
+            new("caster", ExprType.Text, "Display name of the casting party member."),
+            new("caster_id", ExprType.Text, "Stable character ID of the casting party member."),
+            new("spell", ExprType.Text, "Spell definition qualified ID (module:id).", "spell"),
+            new("power", ExprType.Number, "Effective chosen cast power level (>= 1)."),
+            new("max_power", ExprType.Number, "Maximum allowed cast power level for this cast (>= 1)."),
+            new("succeeded", ExprType.Boolean, "True if cast succeeded (or spell declares no power.success check); false if it fizzled/backfired."),
+            new("backfired", ExprType.Boolean, "True if the cast failed and triggered power.backfire."),
+            new("target", ExprType.Text, "Resolved target label (ally name, direction, or empty string)."),
+            new("arg", ExprType.Text, "Raw trailing target/argument token (empty string when omitted)."),
+            new("area", ExprType.Text, "Current area qualified ID (module:id).", "area"),
+            new("x", ExprType.Number, "Party grid X coordinate."),
+            new("y", ExprType.Number, "Party grid Y coordinate."),
+            new("facing", ExprType.Text, "Party facing (north, east, south, west)."),
+        ],
+        query =>
+        [
+            ("context", ScriptArg.Of(query.Context)),
+            ("caster", ScriptArg.Of(query.Caster)),
+            ("caster_id", ScriptArg.Of(query.CasterId)),
+            ("spell", ScriptArg.Of(query.Spell)),
+            ("power", ScriptArg.Of(query.Power)),
+            ("max_power", ScriptArg.Of(query.MaxPower)),
+            ("succeeded", ScriptArg.Of(query.Succeeded)),
+            ("backfired", ScriptArg.Of(query.Backfired)),
+            ("target", ScriptArg.Of(query.Target)),
+            ("arg", ScriptArg.Of(query.Arg)),
+            ("area", ScriptArg.Of(query.Area)),
+            ("x", ScriptArg.Of(query.X)),
+            ("y", ScriptArg.Of(query.Y)),
+            ("facing", ScriptArg.Of(query.Facing)),
+        ],
+        ExprType.Boolean,
+        answer => new SpellCastContextAnswer(answer?.Boolean),
+        answerMayBeNull: true,
+        nullPasses: true,
+        falsePasses: true);
+
+    /// <summary>Asked when a combatant casts a spell during turn-based combat, after costs and success/backfire rolls.</summary>
+    public static HookPoint<SpellCombatCastQuery, SpellCombatCastAnswer> SpellCombatCast { get; } = new(
+        "spell.combat_cast",
+        "Asked when a combatant casts a spell in turn-based combat after costs and power.success/backfire rolls resolve. Return true to handle the combat spell effect in TypeScript (skipping the authored effect action), or false/null/undefined to run the authored effect action.",
+        [
+            new("caster", ExprType.Text, "Display name of the casting combatant."),
+            new("caster_id", ExprType.Text, "Stable combatant or character ID of the caster."),
+            new("spell", ExprType.Text, "Spell definition qualified ID (module:id).", "spell"),
+            new("power", ExprType.Number, "Effective chosen cast power level (>= 1)."),
+            new("max_power", ExprType.Number, "Maximum allowed cast power level for this cast (>= 1)."),
+            new("succeeded", ExprType.Boolean, "True if cast succeeded (or spell declares no power.success check); false if it fizzled/backfired."),
+            new("backfired", ExprType.Boolean, "True if the cast failed and triggered power.backfire."),
+            new("targets", ExprType.Text, "Target combatant IDs selected for this spell cast.", List: true),
+            new("round", ExprType.Number, "Current combat round."),
+        ],
+        query =>
+        [
+            ("caster", ScriptArg.Of(query.Caster)),
+            ("caster_id", ScriptArg.Of(query.CasterId)),
+            ("spell", ScriptArg.Of(query.Spell)),
+            ("power", ScriptArg.Of(query.Power)),
+            ("max_power", ScriptArg.Of(query.MaxPower)),
+            ("succeeded", ScriptArg.Of(query.Succeeded)),
+            ("backfired", ScriptArg.Of(query.Backfired)),
+            ("targets", ScriptArg.List(query.Targets)),
+            ("round", ScriptArg.Of(query.Round)),
+        ],
+        ExprType.Boolean,
+        answer => new SpellCombatCastAnswer(answer?.Boolean),
+        answerMayBeNull: true,
+        nullPasses: true,
+        falsePasses: true);
+
+    /// <summary>Raised after any field/context spell cast finishes resolving.</summary>
     public static EventPoint<SpellCastRaised> SpellCast { get; } = new(
         "spell.cast",
-        "Raised after a party member finishes casting a field spell (whether resolved by spell.field_cast or authored field operations).",
+        "Raised after a party member finishes casting an out-of-combat spell (whether resolved by spell.cast_context, spell.field_cast, authored field operations, or fizzle/backfire).",
         [
             new("caster", ExprType.Text, "Name of the party member who cast the spell."),
             new("spell", ExprType.Text, "Spell definition qualified ID (module:id).", "spell"),
@@ -499,7 +575,11 @@ public static class RpgHooks
             new("x", ExprType.Number, "Party grid X coordinate."),
             new("y", ExprType.Number, "Party grid Y coordinate."),
             new("facing", ExprType.Text, "Party facing (north, east, south, west)."),
-            new("handled_by_script", ExprType.Boolean, "True when a spell.field_cast hook handled the effect."),
+            new("handled_by_script", ExprType.Boolean, "True when a spell.cast_context or spell.field_cast hook handled the effect."),
+            new("context", ExprType.Text, "Cast context name (\"field\", \"character\", \"npc\", \"treasure\", or custom)."),
+            new("power", ExprType.Number, "Effective chosen cast power level (>= 1)."),
+            new("succeeded", ExprType.Boolean, "True when the cast succeeded; false when power.success failed."),
+            new("backfired", ExprType.Boolean, "True when power.backfire triggered."),
         ],
         raised =>
         [
@@ -512,6 +592,10 @@ public static class RpgHooks
             ("y", ScriptArg.Of(raised.Y)),
             ("facing", ScriptArg.Of(raised.Facing)),
             ("handled_by_script", ScriptArg.Of(raised.HandledByScript)),
+            ("context", ScriptArg.Of(raised.Context)),
+            ("power", ScriptArg.Of(raised.Power)),
+            ("succeeded", ScriptArg.Of(raised.Succeeded)),
+            ("backfired", ScriptArg.Of(raised.Backfired)),
         ]);
 
     /// <summary>Raised after a board object finishes sliding via <c>slide_object</c>.</summary>
@@ -849,7 +933,42 @@ public sealed record SpellFieldCastQuery(
 /// <summary>True when a script handled the field spell effect; false/null falls through to authored field ops.</summary>
 public sealed record SpellFieldCastAnswer(bool? Handled);
 
-/// <summary>Raised after any field spell cast finishes resolving.</summary>
+/// <summary>Asked when a party member casts a spell in any out-of-combat context.</summary>
+public sealed record SpellCastContextQuery(
+    string Context,
+    string Caster,
+    string CasterId,
+    string Spell,
+    int Power,
+    int MaxPower,
+    bool Succeeded,
+    bool Backfired,
+    string Target,
+    string Arg,
+    string Area,
+    int X,
+    int Y,
+    string Facing);
+
+/// <summary>True when a script handled the context spell cast; false/null falls through.</summary>
+public sealed record SpellCastContextAnswer(bool? Handled);
+
+/// <summary>Asked when a combatant casts a spell in turn-based combat.</summary>
+public sealed record SpellCombatCastQuery(
+    string Caster,
+    string CasterId,
+    string Spell,
+    int Power,
+    int MaxPower,
+    bool Succeeded,
+    bool Backfired,
+    IReadOnlyList<string> Targets,
+    int Round);
+
+/// <summary>True when a script handled the combat spell cast; false/null runs the authored effect action.</summary>
+public sealed record SpellCombatCastAnswer(bool? Handled);
+
+/// <summary>Raised after any field/context spell cast finishes resolving.</summary>
 public sealed record SpellCastRaised(
     string Caster,
     string Spell,
@@ -859,7 +978,11 @@ public sealed record SpellCastRaised(
     int X,
     int Y,
     string Facing,
-    bool HandledByScript);
+    bool HandledByScript,
+    string Context = "field",
+    int Power = 1,
+    bool Succeeded = true,
+    bool Backfired = false);
 
 /// <summary>Raised after a grid board object slides via <c>slide_object</c>.</summary>
 public sealed record BoardObjectSlidRaised(

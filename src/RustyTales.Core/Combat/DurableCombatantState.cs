@@ -5,20 +5,32 @@ using RustyTales.Core.Rules;
 
 namespace RustyTales.Core.Combat;
 
+/// <summary>One named per-character/combatant resource pool (current and maximum, e.g. per-realm spell points).</summary>
+public sealed class ResourcePoolValue
+{
+    public decimal Current { get; set; }
+
+    public decimal Max { get; set; }
+}
+
 /// <summary>
 /// What a creature carries from one fight into the next and through saves: its
-/// tracks, active conditions (with their bound values, single-unit expiry, slot,
-/// and periodic emission tick), the casts it has left and, for a monster member,
-/// whether it fell (a party member is out of the fight by <see cref="DefeatedRule"/>,
-/// read live from its tracks, and stores no flag). A party member keeps one on its
-/// <see cref="Characters.Character"/>, a tactics body's member on its
-/// <see cref="Domains.Tactics.BodyMember"/>. The tactics domain acts on it
-/// directly; a fight's own turn state (budgets, the action timeline) is not here.
+/// tracks, named resource pools, active conditions (with their bound values,
+/// single-unit expiry, slot, and periodic emission tick), the casts it has left
+/// and, for a monster member, whether it fell (a party member is out of the fight
+/// by <see cref="DefeatedRule"/>, read live from its tracks, and stores no flag).
+/// A party member keeps one on its <see cref="Characters.Character"/>, a tactics
+/// body's member on its <see cref="Domains.Tactics.BodyMember"/>. The tactics
+/// domain acts on it directly; a fight's own turn state (budgets, the action
+/// timeline) is not here.
 /// </summary>
 public sealed class DurableCombatantState
 {
     /// <summary>Track values by track ID.</summary>
     public Dictionary<string, TrackValue> Tracks { get; } = [];
+
+    /// <summary>Named dynamic per-character/combatant resource pools (e.g. per-realm mana pools), keyed by pool ID.</summary>
+    public SortedDictionary<string, ResourcePoolValue> Pools { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Single source of truth for all active conditions, their values, slots, and timers.</summary>
     public ConditionSet ActiveConditions { get; } = new();
@@ -47,6 +59,12 @@ public sealed class DurableCombatantState
         foreach ((string id, TrackValue value) in Tracks)
         {
             into.Tracks[id] = new TrackValue { Current = value.Current, Max = value.Max };
+        }
+
+        into.Pools.Clear();
+        foreach ((string id, ResourcePoolValue pool) in Pools)
+        {
+            into.Pools[id] = new ResourcePoolValue { Current = pool.Current, Max = pool.Max };
         }
 
         ActiveConditions.CopyInto(into.ActiveConditions);
@@ -78,6 +96,19 @@ public sealed class DurableCombatantState
         }
 
         writer.WriteEndObject();
+        if (Pools.Count > 0)
+        {
+            writer.WriteStartObject("pools");
+            foreach ((string id, ResourcePoolValue pool) in Pools)
+            {
+                writer.WriteStartObject(id);
+                writer.WriteNumber("current", pool.Current);
+                writer.WriteNumber("max", pool.Max);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndObject();
+        }
     }
 
     /// <summary>
@@ -99,7 +130,7 @@ public sealed class DurableCombatantState
     /// <summary>The fields <see cref="WriteTracks"/> and <see cref="WriteConditions"/> write.</summary>
     public static IReadOnlyList<string> Fields { get; } =
     [
-        "tracks", "conditions", "condition_values", "condition_rounds", "condition_expiry_steps",
+        "tracks", "pools", "conditions", "condition_values", "condition_rounds", "condition_expiry_steps",
         "condition_expiry_days", "condition_expiry_ms", "condition_next_emit_ms", "casts_left", "defeated",
     ];
 
@@ -116,8 +147,70 @@ public sealed class DurableCombatantState
     {
         DurableCombatantState state = new();
         state.ReadTracks(json, at, rules, error, gone);
+        state.ReadPools(json, at, error);
         state.ReadConditions(json, at, rules, error, gone ?? error);
         return state;
+    }
+
+    private void ReadPools(JsonElement json, string at, Action<string, string> error)
+    {
+        if (!json.TryGetProperty("pools", out JsonElement pools))
+        {
+            return;
+        }
+
+        if (pools.ValueKind != JsonValueKind.Object)
+        {
+            error($"{at}.pools", "pools must be an object mapping pool IDs to { \"current\", \"max\" }.");
+            return;
+        }
+
+        foreach (JsonProperty entry in pools.EnumerateObject())
+        {
+            string path = $"{at}.pools.{entry.Name}";
+            if (entry.Value.ValueKind != JsonValueKind.Object)
+            {
+                error(path, "A pool entry must be an object { \"current\", \"max\" }.");
+                continue;
+            }
+
+            decimal current = 0m;
+            decimal max = 0m;
+            bool hasCurrent = false;
+            bool hasMax = false;
+            foreach (JsonProperty field in entry.Value.EnumerateObject())
+            {
+                if (field.Name is not ("current" or "max"))
+                {
+                    error($"{path}.{field.Name}", $"'{field.Name}' is not a pool field. Fields: current, max.");
+                }
+                else if (field.Value.ValueKind != JsonValueKind.Number)
+                {
+                    error($"{path}.{field.Name}", $"{field.Name} must be a number.");
+                }
+                else if (field.Name == "current")
+                {
+                    current = field.Value.GetDecimal();
+                    hasCurrent = true;
+                }
+                else
+                {
+                    max = field.Value.GetDecimal();
+                    hasMax = true;
+                }
+            }
+
+            if (!hasMax && hasCurrent)
+            {
+                max = current;
+            }
+            else if (!hasCurrent && hasMax)
+            {
+                current = max;
+            }
+
+            Pools[entry.Name] = new ResourcePoolValue { Current = current, Max = max };
+        }
     }
 
     private void ReadTracks(JsonElement json, string at, RuleSet rules, Action<string, string> error, Action<string, string>? gone)

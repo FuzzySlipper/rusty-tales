@@ -291,7 +291,7 @@ internal static class RpgScriptReads
 
         const string itemCopyType = "{ place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }";
         const string fieldSpellType = "{ id: string; name: string; target: string; can_cast: boolean; reason: string | null }";
-        string partyType = "{ index: number; id: string; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; tags: string[]; spells: string[]; memorised: string[]; memorised_chosen: boolean; prepared: string[]; field_spells: " + fieldSpellType + "[]; equipment: " + itemCopyType + "[]; pack: " + itemCopyType + "[] }[]";
+        string partyType = "{ index: number; id: string; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; pools: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; tags: string[]; spells: string[]; memorised: string[]; memorised_chosen: boolean; prepared: string[]; field_spells: " + fieldSpellType + "[]; equipment: " + itemCopyType + "[]; pack: " + itemCopyType + "[] }[]";
         string packType = "{ shared: boolean; spaces: number; items: " + itemCopyType + "[]; by_member: Record<string, " + itemCopyType + "[]> }";
         const string balancesType = "{ totals: Record<string, number>; by_member: Record<string, Record<string, number>> }";
 
@@ -554,6 +554,12 @@ internal static class RpgScriptReads
                 tracks[t.Key] = new JsonObject { ["current"] = t.Value.Current ?? 0m, ["max"] = t.Value.Max ?? 0m };
             }
 
+            JsonObject pools = [];
+            foreach (KeyValuePair<string, Combat.ResourcePoolValue> p in m.Pools)
+            {
+                pools[p.Key] = new JsonObject { ["current"] = p.Value.Current, ["max"] = p.Value.Max };
+            }
+
             JsonObject attrs = [];
             foreach (KeyValuePair<string, decimal> a in m.Attributes.OrderBy(e => e.Key, StringComparer.Ordinal))
             {
@@ -627,6 +633,7 @@ internal static class RpgScriptReads
                 ["alive"] = !down,
                 ["down"] = down,
                 ["tracks"] = tracks,
+                ["pools"] = pools,
                 ["attributes"] = attrs,
                 ["derived"] = derived,
                 ["skills"] = skills,

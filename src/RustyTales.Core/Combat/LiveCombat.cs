@@ -403,12 +403,13 @@ public sealed record CombatantObservation(
 /// <summary>A command submitted to the one live combat owner.</summary>
 public abstract record CombatCommand
 {
-    /// <summary>Take one action with explicit targets and, when applicable, a path.</summary>
+    /// <summary>Take one action with explicit targets and, when applicable, a path and optional spell cast power level.</summary>
     public sealed record UseAction(
         string ActorId,
         string ActionId,
         IReadOnlyList<string> TargetIds,
-        IReadOnlyList<Cell>? Path = null) : CombatCommand;
+        IReadOnlyList<Cell>? Path = null,
+        int? Power = null) : CombatCommand;
 
     /// <summary>Finish the active actor's turn, even when some budget remains.</summary>
     public sealed record EndTurn(string ActorId) : CombatCommand;
@@ -659,6 +660,9 @@ public sealed class CombatantState
 
     /// <summary>Per-combat maxima kept separately from current track values.</summary>
     public Dictionary<string, decimal> TrackMaximums { get; set; } = [];
+
+    /// <summary>Named dynamic resource pools carried through combat save/load.</summary>
+    public Dictionary<string, ResourcePoolValue> Pools { get; set; } = [];
 
     public Dictionary<string, decimal> Values { get; set; } = [];
 

@@ -733,7 +733,10 @@ public static partial class CharacterRules
             return $"{spell.Name} isn't on the spell list of any of {character.Name}'s classes.";
         }
 
-        if (!spell.Json.TryGetProperty("effect", out _) && !spell.Json.TryGetProperty("field", out _))
+        bool hasContexts = spell.Json.TryGetProperty("contexts", out JsonElement ctxEl)
+            && ctxEl.ValueKind == JsonValueKind.Array
+            && ctxEl.GetArrayLength() > 0;
+        if (!spell.Json.TryGetProperty("effect", out _) && !spell.Json.TryGetProperty("field", out _) && !hasContexts)
         {
             return $"{spell.Name} has no combat effect or field effect to cast.";
         }

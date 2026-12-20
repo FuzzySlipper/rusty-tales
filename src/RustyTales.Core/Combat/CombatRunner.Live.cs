@@ -587,52 +587,79 @@ public sealed partial class CombatRunner
             return Refused($"{actor.Name} has no uses remaining for {use.Name}.");
         }
 
-        CombatActionChoice committedChoice = choice;
-        IReadOnlyDictionary<string, decimal>? committedSpellCosts = choice.SpellCosts;
-        if (use.Spell is Definition
-            && !TryCommitSpellCosts(
-                actor,
-                use,
-                choice,
-                out committedChoice,
-                out committedSpellCosts,
-                out string? spellReason,
-                out bool newlyCommitted,
-                out bool consumedRandomness))
+        Definition? prevSpell = _activeSpell;
+        int prevPower = _activeSpellPower;
+        int prevMaxPower = _activeSpellMaxPower;
+        if (use.Spell is Definition castSpell)
         {
-            if (newlyCommitted || consumedRandomness)
+            RustyTales.Core.Domains.SpellPowerBounds powerBounds = RustyTales.Core.Domains.SpellPower.ResolveBounds(_rules, actor.Creature, castSpell, _dice);
+            if (!RustyTales.Core.Domains.SpellPower.TryChoosePower(powerBounds, command.Power, castSpell, out int chosenPower, out string? powerError))
             {
-                return AcceptedCommittedSpellPrice(
-                    actor,
-                    use,
-                    spellReason!,
-                    removeFailedChoice: (consumedRandomness && committedSpellCosts is null)
-                        || (_resolvingBehavior && newlyCommitted));
+                return Refused(powerError!);
             }
 
-            return Refused(spellReason!);
+            _activeSpell = castSpell;
+            _activeSpellPower = chosenPower;
+            _activeSpellMaxPower = powerBounds.Max;
         }
 
-        if (use.Spell is Definition)
+        try
         {
-            choice = committedChoice;
-        }
+            CombatActionChoice committedChoice = command.Power is not null && use.Spell is not null
+                ? choice with { SpellCosts = null }
+                : choice;
+            IReadOnlyDictionary<string, decimal>? committedSpellCosts = committedChoice.SpellCosts;
+            if (use.Spell is Definition
+                && !TryCommitSpellCosts(
+                    actor,
+                    use,
+                    committedChoice,
+                    out committedChoice,
+                    out committedSpellCosts,
+                    out string? spellReason,
+                    out bool newlyCommitted,
+                    out bool consumedRandomness))
+            {
+                if (newlyCommitted || consumedRandomness)
+                {
+                    return AcceptedCommittedSpellPrice(
+                        actor,
+                        use,
+                        spellReason!,
+                        removeFailedChoice: (consumedRandomness && committedSpellCosts is null)
+                            || (_resolvingBehavior && newlyCommitted));
+                }
 
-        if (HasMaximumTargets(use.Action))
+                return Refused(spellReason!);
+            }
+
+            if (use.Spell is Definition)
+            {
+                choice = committedChoice;
+            }
+
+            if (HasMaximumTargets(use.Action))
+            {
+                return CommitExplicitTargetSelection(actor, use, targets, command.Path, committedSpellCosts, choice.PortionCount);
+            }
+
+            ResolveChosenAction(
+                actor,
+                use,
+                targets,
+                command.Path,
+                committedPortions: choice.PortionCount,
+                committedSpellCosts: committedSpellCosts,
+                explicitTargets: true);
+            _pendingDecision = null;
+            return CombatCommandResult.AcceptedResult(AdvanceAfterAction());
+        }
+        finally
         {
-            return CommitExplicitTargetSelection(actor, use, targets, command.Path, committedSpellCosts, choice.PortionCount);
+            _activeSpell = prevSpell;
+            _activeSpellPower = prevPower;
+            _activeSpellMaxPower = prevMaxPower;
         }
-
-        ResolveChosenAction(
-            actor,
-            use,
-            targets,
-            command.Path,
-            committedPortions: choice.PortionCount,
-            committedSpellCosts: committedSpellCosts,
-            explicitTargets: true);
-        _pendingDecision = null;
-        return CombatCommandResult.AcceptedResult(AdvanceAfterAction());
     }
 
     private CombatCommandResult CommitTargetSelection(Combatant actor, UseOption use, CombatActionChoice choice, IReadOnlyList<Combatant> candidates)

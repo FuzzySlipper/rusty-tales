@@ -90,7 +90,10 @@ public sealed record Scope(
     Func<string, string, string?, int>? KeyedMapCount = null,
     Func<string, string, int, string?, bool>? KeyedBitTest = null,
     Func<string, string, string?, int>? KeyedBitCount = null,
-    Func<string, string, string?, int>? KeyedBitFirst = null);
+    Func<string, string, string?, int>? KeyedBitFirst = null,
+    int SpellPower = 1,
+    int SpellMaxPower = 1,
+    Definition? Spell = null);
 
 /// <summary>
 /// Evaluates checked expressions against creatures. Dice need a
@@ -827,6 +830,19 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 };
             }
 
+            if (path.Root == "spell")
+            {
+                return path.Name switch
+                {
+                    "power" => Value.Of(scope.SpellPower),
+                    "max_power" => Value.Of(scope.SpellMaxPower),
+                    "level" => Value.Of(ResolveSpellLevel(scope.Spell, scope.Self)),
+                    "id" => Value.Of(scope.Spell?.Id ?? ""),
+                    "school" => Value.Of(scope.Spell is Definition sp && sp.Json.TryGetProperty("school", out JsonElement scEl) && scEl.ValueKind == JsonValueKind.String ? scEl.GetString()! : ""),
+                    _ => throw new ExpressionException($"spell.{path.Name} has no value here.", path.Column),
+                };
+            }
+
             if (path.Root == "class")
             {
                 if (scope.Class is not Definition current)
@@ -1058,6 +1074,18 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                     "class_max" => each.Max(),
                     _ => each.Aggregate(0m, (total, value) => Add(total, value, call.Column)),
                 });
+            }
+
+            if (call.Function is "pool_current" or "pool_max")
+            {
+                Creature self = scope.Self ?? throw new ExpressionException($"{call.Function}() needs a self creature, but none was given.", call.Column);
+                string poolId = Evaluate(call.Arguments[0]).Text;
+                if (self.Pools.TryGetValue(poolId, out Combat.ResourcePoolValue? pool))
+                {
+                    return Value.Of(call.Function == "pool_current" ? pool.Current : pool.Max);
+                }
+
+                return Value.Of(0m);
             }
 
             if (call.Function is "skill_level" or "skill_tier")
@@ -1553,6 +1581,50 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             }
 
             return evaluator.Dice.Roll(count, sides, keep ?? count);
+        }
+
+        private decimal ResolveSpellLevel(Definition? spell, Creature? self)
+        {
+            if (spell is null)
+            {
+                return 1m;
+            }
+
+            if (spell.Json.TryGetProperty("lists", out JsonElement lists) && lists.ValueKind == JsonValueKind.Object)
+            {
+                if (self is not null && self.ClassLevels.Count > 0)
+                {
+                    int? best = null;
+                    foreach (JsonProperty entry in lists.EnumerateObject())
+                    {
+                        Definition cls = evaluator.Rules.Reference(spell, $"$.lists.{entry.Name}");
+                        if (self.ClassLevels.ContainsKey(cls) && entry.Value.TryGetInt32(out int lvl))
+                        {
+                            best = best is int current ? Math.Min(current, lvl) : lvl;
+                        }
+                    }
+
+                    if (best is int found)
+                    {
+                        return found;
+                    }
+                }
+
+                foreach (JsonProperty entry in lists.EnumerateObject())
+                {
+                    if (entry.Value.TryGetInt32(out int lvl))
+                    {
+                        return lvl;
+                    }
+                }
+            }
+
+            if (spell.Json.TryGetProperty("tier", out JsonElement tierEl) && tierEl.TryGetInt32(out int tier))
+            {
+                return tier;
+            }
+
+            return 1m;
         }
     }
 }

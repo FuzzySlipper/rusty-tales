@@ -144,6 +144,7 @@ public static class CharacterFile
         new("id", new RustyTales.Kernel.Definitions.TextKind(), false, "Stable deterministic character identifier persisted across saves, party reorders, tavern swaps, and area transitions."),
         new("maps", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.NumberKind())), false, "Persistent character-scoped keyed numeric maps (signed numbers keyed by string or integer key)."),
         new("bitsets", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.IntegerKind())), false, "Persistent character-scoped integer-indexed bitsets (sorted non-negative set bit indices)."),
+        new("pools", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.ObjectKind([new("current", new RustyTales.Kernel.Definitions.NumberKind(), false, "Current pool value."), new("max", new RustyTales.Kernel.Definitions.NumberKind(), false, "Maximum pool value.")])), false, "Persistent character-scoped named resource pools (for example per-realm spell point pools)."),
     ];
 
     private static readonly string[] Fields = ["format", "modules", "npc", .. DataFields.Select(field => field.Name)];

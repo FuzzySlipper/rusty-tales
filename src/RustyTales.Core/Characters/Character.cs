@@ -220,6 +220,9 @@ public sealed class Character
     /// </summary>
     public Dictionary<string, TrackValue> Tracks => Durable.Tracks;
 
+    /// <summary>Named dynamic per-character resource pools (e.g. per-realm spell point pools), persisted across saves and combat.</summary>
+    public SortedDictionary<string, ResourcePoolValue> Pools => Durable.Pools;
+
     /// <summary>What the character carries from fight to fight: tracks, conditions, their values and timers. Tactical play acts on it directly.</summary>
     public DurableCombatantState Durable { get; } = new();
 

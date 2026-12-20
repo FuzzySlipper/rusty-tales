@@ -35,7 +35,10 @@ public sealed class SceneOperations(CampaignRunner runner)
         long? durationSteps = null,
         bool quietBasic = false,
         HeldItem? item = null,
-        Domains.WorldSpellTarget? worldTarget = null)
+        Domains.WorldSpellTarget? worldTarget = null,
+        int spellPower = 1,
+        int spellMaxPower = 1,
+        Definition? spell = null)
     {
         Creature creature = character.ToCreature();
         bool hasCaster = casterCharacter is not null;
@@ -67,7 +70,10 @@ public sealed class SceneOperations(CampaignRunner runner)
             outer: null,
             quietBasic: quietBasic,
             item: item,
-            worldTarget: worldTarget);
+            worldTarget: worldTarget,
+            spellPower: spellPower,
+            spellMaxPower: spellMaxPower,
+            spell: spell);
         Sync(character, creature);
         if (hasCaster && !sameCharacter)
         {
@@ -235,9 +241,12 @@ public sealed class SceneOperations(CampaignRunner runner)
         bool quietBasic,
         HeldItem? item = null,
         Domains.WorldSpellTarget? worldTarget = null,
-        IReadOnlyDictionary<string, CompiledExpression>? useParameters = null)
+        IReadOnlyDictionary<string, CompiledExpression>? useParameters = null,
+        int spellPower = 1,
+        int spellMaxPower = 1,
+        Definition? spell = null)
     {
-        Scope CurrentScope() => Scope(self, target) with { Check = check, Outer = outer, Item = item?.Seen, Use = useParameters };
+        Scope CurrentScope() => Scope(self, target) with { Check = check, Outer = outer, Item = item?.Seen, Use = useParameters, SpellPower = spellPower, SpellMaxPower = spellMaxPower, Spell = spell };
 
         // The list's creatures were made from their characters before it ran; a keyed stat or check modifier
         // set or cleared on a character reaches them, so later operations in the same list see it.
@@ -2105,6 +2114,12 @@ public sealed class SceneOperations(CampaignRunner runner)
             foreach ((string id, TrackValue value) in creature.Tracks)
             {
                 character.Tracks[id] = new TrackValue { Current = value.Current, Max = value.Max };
+            }
+
+            character.Pools.Clear();
+            foreach ((string id, Combat.ResourcePoolValue pool) in creature.Pools)
+            {
+                character.Pools[id] = new Combat.ResourcePoolValue { Current = pool.Current, Max = pool.Max };
             }
 
             creature.ActiveConditions.CopyInto(character.ActiveConditions);

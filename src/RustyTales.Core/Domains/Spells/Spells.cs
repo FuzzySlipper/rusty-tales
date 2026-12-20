@@ -62,12 +62,19 @@ public sealed class Spells(CampaignRunner runner)
             return itemReason;
         }
 
+        Creature creature = character.ToCreature();
+        SpellPowerBounds bounds = SpellPower.ResolveBounds(Rules, creature, spell, null);
+        Dictionary<string, decimal> poolCosts = SpellPower.EvaluatePoolCosts(Rules, creature, spell, bounds.Default, bounds.Max, null);
+        if (!SpellPower.CanPayPools(creature, character.Name, spell, poolCosts, out string? poolReason))
+        {
+            return poolReason;
+        }
+
         if (!spell.Json.TryGetProperty("cost", out JsonElement cost))
         {
             return null;
         }
 
-        Creature creature = character.ToCreature();
         Evaluator evaluator = new(Rules, null);
         foreach (JsonProperty entry in cost.EnumerateObject())
         {
@@ -78,7 +85,7 @@ public sealed class Spells(CampaignRunner runner)
                 continue;
             }
 
-            decimal price = Math.Max(0, evaluator.Evaluate(expression, new Scope(creature, null)).Number);
+            decimal price = Math.Max(0, evaluator.Evaluate(expression, new Scope(creature, null, SpellPower: bounds.Default, SpellMaxPower: bounds.Max, Spell: spell)).Number);
             decimal left = evaluator.TrackCurrent(creature, track);
             if (left < price)
             {
@@ -89,261 +96,355 @@ public sealed class Spells(CampaignRunner runner)
         return null;
     }
 
-    internal void Cast(int member, string spellId, int? targetMember, DiceRoller dice, List<PlayFact> facts, string? targetToken = null)
+    internal bool Cast(
+        int member,
+        string spellId,
+        int? targetMember,
+        DiceRoller dice,
+        List<PlayFact> facts,
+        string? targetToken = null,
+        int? requestedPower = null,
+        string context = "field",
+        bool ignoreKnown = false,
+        bool ignoreCosts = false)
     {
+        string normalizedContext = string.IsNullOrWhiteSpace(context) ? "field" : context.Trim().ToLowerInvariant();
         if (runner.Grid.IsAntiMagicAtParty())
         {
             facts.Add(new RefusedFact("magic fails here: this place is an anti-magic zone."));
-            return;
+            return false;
         }
 
         if (!runner.Equipment.TryPartyMember(member, "cast", out Character caster, facts))
         {
-            return;
+            return false;
         }
 
         if (Rules.Find(DefinitionTypes.Spell, spellId, out string? problem) is not Definition spell)
         {
             facts.Add(new RefusedFact($"{problem ?? $"There is no spell '{spellId}'."} Use cast <member> <spell-id> [target]."));
-            return;
+            return false;
         }
 
-        if (!SpellAccess.HasSpell(Rules, State, caster, spell))
+        if (!ignoreKnown)
         {
-            IReadOnlyList<Definition> available = SpellAccess.EffectiveSpells(Rules, State, caster);
-            if (SpellAccess.RulesetUsesSpellbooks(Rules))
+            if (!SpellAccess.HasSpell(Rules, State, caster, spell))
             {
-                string carried = available.Count == 0
-                    ? $"{caster.Name} carries no castable spells."
-                    : $"{caster.Name}'s spells: {string.Join(", ", available.Select(s => s.Id))}.";
-                facts.Add(new RefusedFact($"{caster.Name} does not have {spell.Name} in a spellbook. {carried}"));
+                IReadOnlyList<Definition> available = SpellAccess.EffectiveSpells(Rules, State, caster);
+                if (SpellAccess.RulesetUsesSpellbooks(Rules))
+                {
+                    string carried = available.Count == 0
+                        ? $"{caster.Name} carries no castable spells."
+                        : $"{caster.Name}'s spells: {string.Join(", ", available.Select(s => s.Id))}.";
+                    facts.Add(new RefusedFact($"{caster.Name} does not have {spell.Name} in a spellbook. {carried}"));
+                }
+                else
+                {
+                    string known = available.Count == 0
+                        ? $"{caster.Name} knows no spells."
+                        : $"{caster.Name}'s spells: {string.Join(", ", available.Select(s => s.Id))}.";
+                    facts.Add(new RefusedFact($"{caster.Name} does not know {spell.Name}. {known}"));
+                }
+
+                return false;
             }
-            else
+
+            if (SpellAccess.LevelProblem(Rules, caster, spell) is string levelReason)
             {
-                string known = available.Count == 0
-                    ? $"{caster.Name} knows no spells."
-                    : $"{caster.Name}'s spells: {string.Join(", ", available.Select(s => s.Id))}.";
-                facts.Add(new RefusedFact($"{caster.Name} does not know {spell.Name}. {known}"));
+                facts.Add(new RefusedFact(levelReason));
+                return false;
             }
-
-            return;
         }
 
-        if (SpellAccess.LevelProblem(Rules, caster, spell) is string levelReason)
+        bool hasField = spell.Json.TryGetProperty("field", out JsonElement field);
+        bool contextAllowed = hasField || SpellPower.SupportsContext(spell, normalizedContext);
+        if (!contextAllowed)
         {
-            facts.Add(new RefusedFact(levelReason));
-            return;
+            facts.Add(new RefusedFact(normalizedContext == "field"
+                ? $"{spell.Name} can't be cast outside combat."
+                : $"{spell.Name} can't be cast in context '{normalizedContext}'."));
+            return false;
         }
 
-        if (!spell.Json.TryGetProperty("field", out JsonElement field))
+        SpellPowerBounds powerBounds = SpellPower.ResolveBounds(Rules, caster.ToCreature(), spell, dice);
+        if (!SpellPower.TryChoosePower(powerBounds, requestedPower, spell, out int chosenPower, out string? powerError))
         {
-            facts.Add(new RefusedFact($"{spell.Name} can't be cast outside combat."));
-            return;
+            facts.Add(new RefusedFact(powerError!));
+            return false;
         }
 
-        string targetMode = field.GetProperty("target").GetString()!;
         List<(Character Character, int Member)> recipients = [];
         int? recordedTargetMember = null;
         string? recordedTargetName = null;
         WorldSpellTarget? worldTarget = null;
 
-        switch (targetMode)
+        if (hasField && normalizedContext == "field")
         {
-            case "ally":
+            string targetMode = field.GetProperty("target").GetString()!;
+            switch (targetMode)
             {
-                if (targetMember is not int chosen)
+                case "ally":
                 {
-                    facts.Add(new RefusedFact($"{spell.Name} needs a target party member: cast {member} {spell.Id} <target>."));
-                    return;
-                }
+                    if (targetMember is not int chosen)
+                    {
+                        facts.Add(new RefusedFact($"{spell.Name} needs a target party member: cast {member} {spell.Id} <target>."));
+                        return false;
+                    }
 
-                if (!runner.Equipment.TryPartyMember(chosen, "cast", out Character recipient, facts))
+                    if (!runner.Equipment.TryPartyMember(chosen, "cast", out Character recipient, facts))
+                    {
+                        return false;
+                    }
+
+                    recipients.Add((recipient, chosen));
+                    recordedTargetMember = chosen;
+                    recordedTargetName = recipient.Name;
+                    break;
+                }
+                case "self":
                 {
-                    return;
-                }
+                    if (targetMember is int chosen && chosen != member)
+                    {
+                        facts.Add(new RefusedFact($"{spell.Name} can only be cast on the caster ({caster.Name})."));
+                        return false;
+                    }
 
-                recipients.Add((recipient, chosen));
-                recordedTargetMember = chosen;
+                    recipients.Add((caster, member));
+                    recordedTargetMember = member;
+                    recordedTargetName = caster.Name;
+                    break;
+                }
+                case "party":
+                {
+                    if (targetMember is not null)
+                    {
+                        facts.Add(new RefusedFact($"{spell.Name} affects the whole party and takes no target member: cast {member} {spell.Id}."));
+                        return false;
+                    }
+
+                    recipients.AddRange(State.Party.Select((partyMember, index) => (partyMember, index + 1)));
+                    recordedTargetName = "the party";
+                    break;
+                }
+                case "none":
+                {
+                    if (targetMember is not null)
+                    {
+                        facts.Add(new RefusedFact($"{spell.Name} takes no target member: cast {member} {spell.Id}."));
+                        return false;
+                    }
+
+                    break;
+                }
+                case "direction":
+                {
+                    string raw = string.IsNullOrWhiteSpace(targetToken) ? "facing" : targetToken.Trim();
+                    string[] parts = raw.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    string dirWord = parts[0].ToLowerInvariant();
+                    string? extraArg = parts.Length > 1 ? parts[1] : null;
+                    Facing? resolvedDir = dirWord switch
+                    {
+                        "n" or "north" => Facing.North,
+                        "e" or "east" => Facing.East,
+                        "s" or "south" => Facing.South,
+                        "w" or "west" => Facing.West,
+                        "facing" or "forward" or "ahead" => State.Facing,
+                        "back" or "behind" => Facings.Turn(State.Facing, 2),
+                        "left" => Facings.Turn(State.Facing, -1),
+                        "right" => Facings.Turn(State.Facing, 1),
+                        _ => null,
+                    };
+                    if (resolvedDir is not Facing dir)
+                    {
+                        facts.Add(new RefusedFact($"{spell.Name} needs a direction (north, east, south, west, facing, back, left, or right), not '{parts[0]}'."));
+                        return false;
+                    }
+
+                    worldTarget = new WorldSpellTarget(WorldTargetKind.Direction, Facings.Name(dir), Key: extraArg, DoorDirection: dir);
+                    recordedTargetName = extraArg is not null ? $"{Facings.Name(dir)} ({extraArg})" : Facings.Name(dir);
+                    break;
+                }
+                case "argument":
+                {
+                    string arg = targetToken?.Trim() ?? string.Empty;
+                    worldTarget = new WorldSpellTarget(WorldTargetKind.Argument, arg, Key: arg.Length > 0 ? arg : null);
+                    recordedTargetName = arg.Length > 0 ? arg : null;
+                    break;
+                }
+                case "object":
+                case "door":
+                case "actor":
+                case "item":
+                case "world":
+                {
+                    Creature previewCaster = caster.ToCreature();
+                    Evaluator previewEval = new(Rules, dice);
+                    int range = field.TryGetProperty("range", out _)
+                        ? Math.Max(0, (int)decimal.Truncate(CampaignRunner.Located(spell, "$.field.range", () => previewEval.Evaluate(
+                            Rules.Expression(spell, "$.field.range"), runner.Operations.Scope(previewCaster) with { SpellPower = chosenPower, SpellMaxPower = powerBounds.Max, Spell = spell }).Number)))
+                        : 1;
+                    bool requiresLos = !field.TryGetProperty("requires_los", out JsonElement losEl) || losEl.GetBoolean();
+                    if (!WorldSpellOperations.TryResolveTarget(runner, spell, targetMode, targetToken, caster, member, range, requiresLos, out WorldSpellTarget resolvedWorld, out string targetRefusal))
+                    {
+                        facts.Add(new RefusedFact(targetRefusal));
+                        return false;
+                    }
+
+                    worldTarget = resolvedWorld;
+                    recordedTargetName = string.IsNullOrWhiteSpace(resolvedWorld.Label) ? null : resolvedWorld.Label;
+                    break;
+                }
+            }
+        }
+        else
+        {
+            if (targetMember is int tm && tm >= 1 && tm <= State.Party.Count)
+            {
+                Character recipient = State.Party[tm - 1];
+                recipients.Add((recipient, tm));
+                recordedTargetMember = tm;
                 recordedTargetName = recipient.Name;
-                break;
             }
-            case "self":
+            else if (!string.IsNullOrWhiteSpace(targetToken))
             {
-                if (targetMember is int chosen && chosen != member)
-                {
-                    facts.Add(new RefusedFact($"{spell.Name} can only be cast on the caster ({caster.Name})."));
-                    return;
-                }
-
-                recipients.Add((caster, member));
-                recordedTargetMember = member;
-                recordedTargetName = caster.Name;
-                break;
+                recordedTargetName = targetToken.Trim();
             }
-            case "party":
-            {
-                if (targetMember is not null)
-                {
-                    facts.Add(new RefusedFact($"{spell.Name} affects the whole party and takes no target member: cast {member} {spell.Id}."));
-                    return;
-                }
-
-                recipients.AddRange(State.Party.Select((partyMember, index) => (partyMember, index + 1)));
-                recordedTargetName = "the party";
-                break;
-            }
-            case "none":
-            {
-                if (targetMember is not null)
-                {
-                    facts.Add(new RefusedFact($"{spell.Name} takes no target member: cast {member} {spell.Id}."));
-                    return;
-                }
-
-                break;
-            }
-            case "direction":
-            {
-                string raw = string.IsNullOrWhiteSpace(targetToken) ? "facing" : targetToken.Trim();
-                string[] parts = raw.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                string dirWord = parts[0].ToLowerInvariant();
-                string? extraArg = parts.Length > 1 ? parts[1] : null;
-                Facing? resolvedDir = dirWord switch
-                {
-                    "n" or "north" => Facing.North,
-                    "e" or "east" => Facing.East,
-                    "s" or "south" => Facing.South,
-                    "w" or "west" => Facing.West,
-                    "facing" or "forward" or "ahead" => State.Facing,
-                    "back" or "behind" => Facings.Turn(State.Facing, 2),
-                    "left" => Facings.Turn(State.Facing, -1),
-                    "right" => Facings.Turn(State.Facing, 1),
-                    _ => null,
-                };
-                if (resolvedDir is not Facing dir)
-                {
-                    facts.Add(new RefusedFact($"{spell.Name} needs a direction (north, east, south, west, facing, back, left, or right), not '{parts[0]}'."));
-                    return;
-                }
-
-                worldTarget = new WorldSpellTarget(WorldTargetKind.Direction, Facings.Name(dir), Key: extraArg, DoorDirection: dir);
-                recordedTargetName = extraArg is not null ? $"{Facings.Name(dir)} ({extraArg})" : Facings.Name(dir);
-                break;
-            }
-            case "argument":
-            {
-                string arg = targetToken?.Trim() ?? string.Empty;
-                worldTarget = new WorldSpellTarget(WorldTargetKind.Argument, arg, Key: arg.Length > 0 ? arg : null);
-                recordedTargetName = arg.Length > 0 ? arg : null;
-                break;
-            }
-            case "object":
-            case "door":
-            case "actor":
-            case "item":
-            case "world":
-            {
-                Creature previewCaster = caster.ToCreature();
-                Evaluator previewEval = new(Rules, dice);
-                int range = field.TryGetProperty("range", out _)
-                    ? Math.Max(0, (int)decimal.Truncate(CampaignRunner.Located(spell, "$.field.range", () => previewEval.Evaluate(
-                        Rules.Expression(spell, "$.field.range"), runner.Operations.Scope(previewCaster)).Number)))
-                    : 1;
-                bool requiresLos = !field.TryGetProperty("requires_los", out JsonElement losEl) || losEl.GetBoolean();
-                if (!WorldSpellOperations.TryResolveTarget(runner, spell, targetMode, targetToken, caster, member, range, requiresLos, out WorldSpellTarget resolvedWorld, out string targetRefusal))
-                {
-                    facts.Add(new RefusedFact(targetRefusal));
-                    return;
-                }
-
-                worldTarget = resolvedWorld;
-                recordedTargetName = string.IsNullOrWhiteSpace(resolvedWorld.Label) ? null : resolvedWorld.Label;
-                break;
-            }
-        }
-
-        bool needsPreparing = CharacterRules.NeedsPreparing(Rules, caster, spell);
-        List<Definition> preparedLeft = needsPreparing ? CharacterRules.PreparedLeft(Rules, caster) : [];
-        if (needsPreparing && !preparedLeft.Contains(spell))
-        {
-            facts.Add(new RefusedFact($"{caster.Name} has no prepared copy of {spell.Name} left."));
-            return;
-        }
-
-        if (!SpellItemCosts.CanPay(Rules, State, caster, spell, out string? itemReason))
-        {
-            facts.Add(new RefusedFact(itemReason!));
-            return;
         }
 
         Creature casterCreature = caster.ToCreature();
         Evaluator evaluator = new(Rules, dice);
-        List<(Definition Track, decimal Amount)> prices = [];
-        if (spell.Json.TryGetProperty("cost", out JsonElement cost))
+        List<(Definition Track, decimal Amount, decimal Left)> spent = [];
+        if (!ignoreCosts)
         {
-            foreach (JsonProperty entry in cost.EnumerateObject())
+            bool needsPreparing = CharacterRules.NeedsPreparing(Rules, caster, spell);
+            List<Definition> preparedLeft = needsPreparing ? CharacterRules.PreparedLeft(Rules, caster) : [];
+            if (needsPreparing && !preparedLeft.Contains(spell))
             {
-                Definition track = Rules.Reference(spell, $"$.cost.{entry.Name}");
-                decimal amount = CampaignRunner.Located(spell, $"$.cost.{entry.Name}", () => Math.Max(0, evaluator.Evaluate(
-                    Rules.Expression(spell, $"$.cost.{entry.Name}"), new Scope(casterCreature, null)).Number));
-                decimal left = evaluator.TrackCurrent(casterCreature, track);
-                if (left < amount)
+                facts.Add(new RefusedFact($"{caster.Name} has no prepared copy of {spell.Name} left."));
+                return false;
+            }
+
+            if (!SpellItemCosts.CanPay(Rules, State, caster, spell, out string? itemReason))
+            {
+                facts.Add(new RefusedFact(itemReason!));
+                return false;
+            }
+
+            Dictionary<string, decimal> poolCosts = SpellPower.EvaluatePoolCosts(Rules, casterCreature, spell, chosenPower, powerBounds.Max, dice);
+            if (!SpellPower.CanPayPools(casterCreature, caster.Name, spell, poolCosts, out string? poolReason))
+            {
+                facts.Add(new RefusedFact(poolReason!));
+                return false;
+            }
+
+            List<(Definition Track, decimal Amount)> prices = [];
+            if (spell.Json.TryGetProperty("cost", out JsonElement cost))
+            {
+                Scope costScope = new(casterCreature, null, SpellPower: chosenPower, SpellMaxPower: powerBounds.Max, Spell: spell);
+                foreach (JsonProperty entry in cost.EnumerateObject())
                 {
-                    facts.Add(new RefusedFact($"{caster.Name} lacks enough {track.Name.ToLowerInvariant()} to cast {spell.Name} ({left} left, needs {amount})."));
-                    return;
+                    Definition track = Rules.Reference(spell, $"$.cost.{entry.Name}");
+                    decimal amount = CampaignRunner.Located(spell, $"$.cost.{entry.Name}", () => Math.Max(0, evaluator.Evaluate(
+                        Rules.Expression(spell, $"$.cost.{entry.Name}"), costScope).Number));
+                    decimal left = evaluator.TrackCurrent(casterCreature, track);
+                    if (left < amount)
+                    {
+                        facts.Add(new RefusedFact($"{caster.Name} lacks enough {track.Name.ToLowerInvariant()} to cast {spell.Name} ({left} left, needs {amount})."));
+                        return false;
+                    }
+
+                    prices.Add((track, amount));
+                }
+            }
+
+            foreach ((Definition track, decimal amount) in prices)
+            {
+                if (amount <= 0)
+                {
+                    continue;
                 }
 
-                prices.Add((track, amount));
+                decimal current = evaluator.TrackCurrent(casterCreature, track);
+                decimal next = current - amount;
+                casterCreature.Track(track.Id).Current = next;
+                spent.Add((track, amount, next));
             }
-        }
 
-        List<(Definition Track, decimal Amount, decimal Left)> spent = [];
-        foreach ((Definition track, decimal amount) in prices)
-        {
-            if (amount <= 0)
+            SpellPower.SpendPools(casterCreature, poolCosts);
+            if (spent.Count > 0 || poolCosts.Count > 0)
             {
-                continue;
+                SceneOperations.Sync(caster, casterCreature);
             }
 
-            decimal current = evaluator.TrackCurrent(casterCreature, track);
-            decimal next = current - amount;
-            casterCreature.Track(track.Id).Current = next;
-            spent.Add((track, amount, next));
-        }
+            if (needsPreparing)
+            {
+                preparedLeft.Remove(spell);
+                caster.Prepared = preparedLeft;
+            }
 
-        if (spent.Count > 0)
-        {
-            SceneOperations.Sync(caster, casterCreature);
+            SpellItemCosts.Spend(Rules, State, caster, spell);
         }
-
-        if (needsPreparing)
-        {
-            preparedLeft.Remove(spell);
-            caster.Prepared = preparedLeft;
-        }
-
-        SpellItemCosts.Spend(Rules, State, caster, spell);
 
         facts.Add(new SpellCastFact(member, caster.Name, spell, recordedTargetMember, recordedTargetName, spent));
         runner.PartyStatus.RecordSpellSkillPractice(caster, spell, dice, facts);
 
+        SpellCastRollOutcome outcome = SpellPower.RollOutcome(Rules, caster.ToCreature(), spell, chosenPower, powerBounds.Max, dice);
+        if (!outcome.Succeeded)
+        {
+            facts.Add(new TextFact(outcome.Backfired
+                ? $"{caster.Name}'s {spell.Name} backfires!"
+                : $"{caster.Name}'s {spell.Name} fizzles."));
+            if (outcome.Backfired
+                && spell.Json.TryGetProperty("power", out JsonElement powerBlock)
+                && powerBlock.TryGetProperty("backfire_operations", out JsonElement backfireOps))
+            {
+                runner.Operations.Apply(spell, "$.power.backfire_operations", backfireOps, caster, member, dice, facts, null, caster, member, spellPower: chosenPower, spellMaxPower: powerBounds.Max, spell: spell);
+            }
+        }
+
         string targetLabel = recordedTargetName ?? "";
         string rawArg = targetToken?.Trim() ?? "";
         string facingName = Facings.Name(State.Facing);
-        bool hookClaimed = runner.Context(dice, facts).TryAsk(
-            Sdk.RpgHooks.SpellFieldCast,
-            new Sdk.SpellFieldCastQuery(caster.Name, spell.QualifiedId, targetLabel, rawArg, State.Area.QualifiedId, State.X, State.Y, facingName),
-            out Sdk.SpellFieldCastAnswer? hookAnswer);
-        if (hookClaimed && hookAnswer is null)
+
+        bool contextHookClaimed = runner.Context(dice, facts).TryAsk(
+            Sdk.RpgHooks.SpellCastContext,
+            new Sdk.SpellCastContextQuery(
+                normalizedContext,
+                caster.Name,
+                caster.EffectiveId,
+                spell.QualifiedId,
+                chosenPower,
+                powerBounds.Max,
+                outcome.Succeeded,
+                outcome.Backfired,
+                targetLabel,
+                rawArg,
+                State.Area.QualifiedId,
+                State.X,
+                State.Y,
+                facingName),
+            out Sdk.SpellCastContextAnswer? contextAnswer);
+        if (contextHookClaimed && contextAnswer is null)
         {
-            // An accepted two-phase spell.field_cast hook failed (ScriptFailedFact already emitted);
-            // abort cleanly without running the authored fallback or firing spell.cast completion.
-            return;
+            return false;
         }
 
-        bool handledByScript = hookAnswer?.Handled == true;
+        bool handledByScript = contextAnswer?.Handled == true;
+        if (!handledByScript && outcome.Succeeded && hasField && normalizedContext == "field")
+        {
+            bool hookClaimed = runner.Context(dice, facts).TryAsk(
+                Sdk.RpgHooks.SpellFieldCast,
+                new Sdk.SpellFieldCastQuery(caster.Name, spell.QualifiedId, targetLabel, rawArg, State.Area.QualifiedId, State.X, State.Y, facingName),
+                out Sdk.SpellFieldCastAnswer? hookAnswer);
+            if (hookClaimed && hookAnswer is null)
+            {
+                return false;
+            }
 
-        if (!handledByScript)
+            handledByScript = hookAnswer?.Handled == true;
+        }
+
+        if (!handledByScript && outcome.Succeeded && hasField && normalizedContext == "field")
         {
             if (field.TryGetProperty("text", out JsonElement textValue) && textValue.GetString() is string text && !string.IsNullOrWhiteSpace(text))
             {
@@ -360,7 +461,7 @@ public sealed class Spells(CampaignRunner runner)
                     {
                         decimal days = evaluator.Evaluate(
                             Rules.Expression(spell, "$.field.duration_days"),
-                            runner.Operations.Scope(updatedCaster)).Number;
+                            runner.Operations.Scope(updatedCaster) with { SpellPower = chosenPower, SpellMaxPower = powerBounds.Max, Spell = spell }).Number;
                         if (days < 0)
                         {
                             throw new ExpressionException("A field spell condition duration must be nonnegative fictional campaign days.", 0);
@@ -378,7 +479,7 @@ public sealed class Spells(CampaignRunner runner)
                     {
                         decimal steps = evaluator.Evaluate(
                             Rules.Expression(spell, "$.field.duration_steps"),
-                            runner.Operations.Scope(updatedCaster)).Number;
+                            runner.Operations.Scope(updatedCaster) with { SpellPower = chosenPower, SpellMaxPower = powerBounds.Max, Spell = spell }).Number;
                         if (steps < 0)
                         {
                             throw new ExpressionException("A field spell step duration must be nonnegative.", 0);
@@ -390,13 +491,13 @@ public sealed class Spells(CampaignRunner runner)
 
                 if (recipients.Count == 0)
                 {
-                    runner.Operations.Apply(spell, "$.field.operations", operations, caster, member, dice, facts, durationDays, caster, member, durationSteps, worldTarget: worldTarget);
+                    runner.Operations.Apply(spell, "$.field.operations", operations, caster, member, dice, facts, durationDays, caster, member, durationSteps, worldTarget: worldTarget, spellPower: chosenPower, spellMaxPower: powerBounds.Max, spell: spell);
                 }
                 else
                 {
                     foreach ((Character recipient, int recipientMember) in recipients)
                     {
-                        runner.Operations.Apply(spell, "$.field.operations", operations, recipient, recipientMember, dice, facts, durationDays, caster, member, durationSteps, worldTarget: worldTarget);
+                        runner.Operations.Apply(spell, "$.field.operations", operations, recipient, recipientMember, dice, facts, durationDays, caster, member, durationSteps, worldTarget: worldTarget, spellPower: chosenPower, spellMaxPower: powerBounds.Max, spell: spell);
                     }
                 }
             }
@@ -412,7 +513,21 @@ public sealed class Spells(CampaignRunner runner)
 
         runner.Context(dice, facts).Raise(
             Sdk.RpgHooks.SpellCast,
-            new Sdk.SpellCastRaised(caster.Name, spell.QualifiedId, targetLabel, rawArg, State.Area.QualifiedId, State.X, State.Y, facingName, handledByScript));
+            new Sdk.SpellCastRaised(
+                caster.Name,
+                spell.QualifiedId,
+                targetLabel,
+                rawArg,
+                State.Area.QualifiedId,
+                State.X,
+                State.Y,
+                facingName,
+                handledByScript,
+                normalizedContext,
+                chosenPower,
+                outcome.Succeeded,
+                outcome.Backfired));
+        return true;
     }
 
     /// <summary>

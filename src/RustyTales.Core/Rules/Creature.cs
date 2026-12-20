@@ -84,6 +84,9 @@ public sealed class Creature
     /// <summary>Per-character ranked skills keyed by local skill ID; read by skill_level(id) and skill_tier(id).</summary>
     public Dictionary<string, Characters.RankedSkill> RankedSkills { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Named dynamic resource pools carried on this creature (backed by <see cref="Durable"/>).</summary>
+    public SortedDictionary<string, Combat.ResourcePoolValue> Pools => Durable.Pools;
+
     /// <summary>Reads an item definition's authored weight (0 when absent).</summary>
     public static decimal WeightOf(Definition item) =>
         item.Json.TryGetProperty("weight", out JsonElement w) && w.ValueKind == JsonValueKind.Number

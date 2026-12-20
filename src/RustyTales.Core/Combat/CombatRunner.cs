@@ -71,6 +71,9 @@ public sealed partial class CombatRunner
     private int _summonSequence;
     /// <summary>How many reactions are resolving: 0 on a turn, 1 in a reaction, 2 in a counter-reaction.</summary>
     private int _reactions;
+    private Definition? _activeSpell;
+    private int _activeSpellPower = 1;
+    private int _activeSpellMaxPower = 1;
 
     private sealed class PendingDamage(Combatant target, Combatant source, decimal amount)
     {
@@ -937,6 +940,45 @@ public sealed partial class CombatRunner
         if (!alreadyPaid)
         {
             PayUse(actor, use, committedSpellCosts);
+        }
+
+        if (use.Spell is Definition castSpell)
+        {
+            int castPower = _activeSpell == castSpell ? _activeSpellPower : 1;
+            int castMaxPower = _activeSpell == castSpell ? _activeSpellMaxPower : 1;
+            RustyTales.Core.Domains.SpellCastRollOutcome outcome = RustyTales.Core.Domains.SpellPower.RollOutcome(_rules, actor.Creature, castSpell, castPower, castMaxPower, _dice);
+            if (!outcome.Succeeded)
+            {
+                Record(new CombatSpellOutcomeFact(actor.DisplayName, castSpell.Name, castPower, false, outcome.Backfired), subject: actor);
+            }
+
+            if (_hookContext is not null)
+            {
+                List<RustyTales.Kernel.Facts.PlayFact> hookFacts = [];
+                Sdk.DomainContext hookCtx = _hookContext(hookFacts);
+                Sdk.SpellCombatCastAnswer? combatCastAnswer = _rules.Domains.Ask(
+                    Sdk.RpgHooks.SpellCombatCast,
+                    hookCtx,
+                    new Sdk.SpellCombatCastQuery(
+                        actor.DisplayName,
+                        actor.Character?.EffectiveId ?? actor.Id,
+                        castSpell.QualifiedId,
+                        castPower,
+                        castMaxPower,
+                        outcome.Succeeded,
+                        outcome.Backfired,
+                        targets.Select(t => t.Id).ToList(),
+                        _round));
+                if (combatCastAnswer?.Handled == true)
+                {
+                    return;
+                }
+            }
+
+            if (!outcome.Succeeded)
+            {
+                return;
+            }
         }
 
         if (action.Json.TryGetProperty("portions", out _))
@@ -2455,7 +2497,10 @@ public sealed partial class CombatRunner
 
     private Value Evaluate(Definition owner, string path, Scope scope)
     {
-        return Located(owner, path, () => _evaluator.Evaluate(_rules.Expression(owner, path), scope));
+        Scope effective = _activeSpell is not null && scope.Spell is null
+            ? scope with { Spell = _activeSpell, SpellPower = _activeSpellPower, SpellMaxPower = _activeSpellMaxPower }
+            : scope;
+        return Located(owner, path, () => _evaluator.Evaluate(_rules.Expression(owner, path), effective));
     }
 
     /// <summary>Runs rule work, turning a failure into one that names the definition, file and path.</summary>
@@ -2500,9 +2545,11 @@ public sealed partial class CombatRunner
             return new Dictionary<string, decimal>(StringComparer.Ordinal);
         }
 
+        int power = _activeSpell == spell ? _activeSpellPower : RustyTales.Core.Domains.SpellPower.ResolveBounds(_rules, caster.Creature, spell, _dice).Default;
+        int maxPower = _activeSpell == spell ? _activeSpellMaxPower : RustyTales.Core.Domains.SpellPower.ResolveBounds(_rules, caster.Creature, spell, _dice).Max;
         return cost.EnumerateObject().ToDictionary(
             entry => entry.Name,
-            entry => Number(spell, $"$.cost.{entry.Name}", new Scope(caster.Creature, null)),
+            entry => Number(spell, $"$.cost.{entry.Name}", new Scope(caster.Creature, null, SpellPower: power, SpellMaxPower: maxPower, Spell: spell)),
             StringComparer.Ordinal);
     }
 
@@ -2519,10 +2566,13 @@ public sealed partial class CombatRunner
             return new Dictionary<string, decimal>(StringComparer.Ordinal);
         }
 
+        RustyTales.Core.Domains.SpellPowerBounds bounds = RustyTales.Core.Domains.SpellPower.ResolveBounds(_rules, caster.Creature, spell, null);
+        int power = _activeSpell == spell ? _activeSpellPower : bounds.Default;
+        int maxPower = _activeSpell == spell ? _activeSpellMaxPower : bounds.Max;
         Dictionary<string, decimal> values = new(StringComparer.Ordinal);
         foreach (JsonProperty entry in cost.EnumerateObject())
         {
-            decimal? amount = PreviewNumber(spell, $"$.cost.{entry.Name}", new Scope(caster.Creature, null));
+            decimal? amount = PreviewNumber(spell, $"$.cost.{entry.Name}", new Scope(caster.Creature, null, SpellPower: power, SpellMaxPower: maxPower, Spell: spell));
             if (amount is not decimal known)
             {
                 return null;
@@ -2534,7 +2584,7 @@ public sealed partial class CombatRunner
         return values;
     }
 
-    /// <summary>Whether the caster's tracks and carried items can pay every cost of the spell.</summary>
+    /// <summary>Whether the caster's tracks, named pools, and carried items can pay every cost of the spell.</summary>
     private bool SpellAffordable(
         Combatant caster,
         Definition spell,
@@ -2546,6 +2596,15 @@ public sealed partial class CombatRunner
         }
 
         if (!RustyTales.Core.Domains.SpellItemCosts.CanPayCombat(_rules, caster, _sides[caster.Side].Members, spell, out _))
+        {
+            return false;
+        }
+
+        RustyTales.Core.Domains.SpellPowerBounds bounds = RustyTales.Core.Domains.SpellPower.ResolveBounds(_rules, caster.Creature, spell, null);
+        int power = _activeSpell == spell ? _activeSpellPower : bounds.Default;
+        int maxPower = _activeSpell == spell ? _activeSpellMaxPower : bounds.Max;
+        Dictionary<string, decimal> poolCosts = RustyTales.Core.Domains.SpellPower.EvaluatePoolCosts(_rules, caster.Creature, spell, power, maxPower, null);
+        if (!RustyTales.Core.Domains.SpellPower.CanPayPools(caster.Creature, caster.DisplayName, spell, poolCosts, out _))
         {
             return false;
         }
@@ -2662,6 +2721,15 @@ public sealed partial class CombatRunner
             return itemReason!;
         }
 
+        RustyTales.Core.Domains.SpellPowerBounds bounds = RustyTales.Core.Domains.SpellPower.ResolveBounds(_rules, actor.Creature, spell, null);
+        int power = _activeSpell == spell ? _activeSpellPower : bounds.Default;
+        int maxPower = _activeSpell == spell ? _activeSpellMaxPower : bounds.Max;
+        Dictionary<string, decimal> poolCosts = RustyTales.Core.Domains.SpellPower.EvaluatePoolCosts(_rules, actor.Creature, spell, power, maxPower, null);
+        if (!RustyTales.Core.Domains.SpellPower.CanPayPools(actor.Creature, actor.DisplayName, spell, poolCosts, out string? poolReason))
+        {
+            return poolReason!;
+        }
+
         List<string> amounts = [];
         foreach ((string trackId, decimal amount) in committedCosts)
         {
@@ -2720,6 +2788,11 @@ public sealed partial class CombatRunner
         {
             RefreshUsesForItemChange(owner, copy);
         }
+
+        int power = _activeSpell == spell ? _activeSpellPower : RustyTales.Core.Domains.SpellPower.ResolveBounds(_rules, caster.Creature, spell, _dice).Default;
+        int maxPower = _activeSpell == spell ? _activeSpellMaxPower : RustyTales.Core.Domains.SpellPower.ResolveBounds(_rules, caster.Creature, spell, _dice).Max;
+        Dictionary<string, decimal> poolCosts = RustyTales.Core.Domains.SpellPower.EvaluatePoolCosts(_rules, caster.Creature, spell, power, maxPower, _dice);
+        RustyTales.Core.Domains.SpellPower.SpendPools(caster.Creature, poolCosts);
 
         if (!spell.Json.TryGetProperty("cost", out JsonElement cost))
         {

@@ -266,6 +266,8 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.HookPoint(RpgHooks.AreaObjectVerb);
         domain.EventPoint(RpgHooks.CombatEnded);
         domain.HookPoint(RpgHooks.SpellFieldCast);
+        domain.HookPoint(RpgHooks.SpellCastContext);
+        domain.HookPoint(RpgHooks.SpellCombatCast);
         domain.EventPoint(RpgHooks.SpellCast);
         domain.EventPoint(RpgHooks.BoardObjectSlid);
         domain.HookPoint(RpgHooks.BoardCellClicked);

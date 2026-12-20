@@ -35,6 +35,73 @@ public sealed class SpellsDomain : ITalesDomain
         ],
         """{ "type": "event", "id": "scroll_reward", "kind": "spell_reward", "text": "The recovered scroll reveals a new lesson.", "member": 1, "next": "road" }""");
 
+    /// <summary>Record shape returned by <c>pool_get</c> and <c>pools_of</c>.</summary>
+    public static ScriptRecord ResourcePoolRecord { get; } = new(
+        "ResourcePoolInfo",
+        "One named per-character resource pool (current and maximum, e.g. a magic realm point pool).",
+        [
+            new("pool", Kernel.Expressions.ExprType.Text, "Pool identifier."),
+            new("current", Kernel.Expressions.ExprType.Number, "Current pool value."),
+            new("max", Kernel.Expressions.ExprType.Number, "Maximum pool value."),
+        ]);
+
+    public static DefinitionType CastSpellOp { get; } = new(
+        "cast_spell",
+        "Casts a spell through the shared out-of-combat spell pipeline with optional power level and context (field, character, npc, treasure, or custom).",
+        [
+            new("member", new TextKind(), true, "Casting party member stable ID, name, or 1-based index."),
+            new("spell", new ReferenceKind("spell"), true, "Spell definition (module:id)."),
+            new("target", new TextKind(), false, "Optional target party member token or target argument string."),
+            new("power", new IntegerKind(), false, "Optional effective cast power level (>= 1; defaults to spell.power.default or 1)."),
+            new("context", new TextKind(), false, "Optional cast context name (default \"field\"; e.g. \"field\", \"character\", \"npc\", \"treasure\")."),
+            new("ignore_known", new BooleanKind(), false, "If true, skips known-spell and level-gate checks (useful for device/scroll casting; default false)."),
+            new("ignore_costs", new BooleanKind(), false, "If true, skips track, pool, preparation, and reagent deductions (default false)."),
+        ],
+        """{ "op": "cast_spell", "member": "aria", "spell": "rules:fireball", "power": 4, "context": "field" }""");
+
+    public static DefinitionType LearnSpellOp { get; } = new(
+        "learn_spell",
+        "Teaches a spell to a party member (adds it to their known spells list, persisting across saves).",
+        [
+            new("member", new TextKind(), true, "Party member stable ID, name, or 1-based index."),
+            new("spell", new ReferenceKind("spell"), true, "Spell definition (module:id)."),
+            new("bypass_checks", new BooleanKind(), false, "If true, bypasses class list/track checks so custom school/realm progression can teach any spell (default false)."),
+        ],
+        """{ "op": "learn_spell", "member": "aria", "spell": "rules:fireball", "bypass_checks": true }""");
+
+    public static DefinitionType ForgetSpellOp { get; } = new(
+        "forget_spell",
+        "Removes a spell from a party member's known, memorised, and prepared spell lists.",
+        [
+            new("member", new TextKind(), true, "Party member stable ID, name, or 1-based index."),
+            new("spell", new ReferenceKind("spell"), true, "Spell definition (module:id)."),
+        ],
+        """{ "op": "forget_spell", "member": "aria", "spell": "rules:fireball" }""");
+
+    public static DefinitionType SetPoolOp { get; } = new(
+        "set_pool",
+        "Creates, sets, or adjusts a named per-character resource pool (current and/or max), persisting across saves and combat.",
+        [
+            new("member", new TextKind(), true, "Party member stable ID, name, or 1-based index."),
+            new("pool", new TextKind(), true, "Named resource pool ID (for example \"fire\", \"water\", \"mental\")."),
+            new("current", new NumberKind(), false, "Absolute current pool value."),
+            new("max", new NumberKind(), false, "Absolute maximum pool value."),
+            new("delta_current", new NumberKind(), false, "Signed delta added to current pool value."),
+            new("delta_max", new NumberKind(), false, "Signed delta added to maximum pool value."),
+            new("clamp", new BooleanKind(), false, "If true (default), clamps current to [0, max] after updates."),
+        ],
+        """{ "op": "set_pool", "member": "aria", "pool": "fire", "delta_max": 4, "delta_current": 4 }""");
+
+    public static DefinitionType RestorePoolsOp { get; } = new(
+        "restore_pools",
+        "Restores one or all named resource pools toward their maximum for one party member or the whole party.",
+        [
+            new("member", new TextKind(), false, "Optional party member stable ID, name, or 1-based index; omit for all party members."),
+            new("pool", new TextKind(), false, "Optional specific pool ID; omit to restore every pool on each targeted member."),
+            new("fraction", new NumberKind(), false, "Fraction of max to restore (0..1; default 1.0 restores to full max)."),
+        ],
+        """{ "op": "restore_pools", "member": "aria" }""");
+
     public string Id => "spells";
 
     public string Description => "Casting outside a fight, memorising spells and spell reward events.";
@@ -52,6 +119,252 @@ public sealed class SpellsDomain : ITalesDomain
         domain.ReadCheck("item", null, "item.spellbook", CheckItemSpellbook);
         domain.SetCheck("event.spell-reward", Check);
         domain.ScriptOperation(new ScriptOperation(OperationTypes.InscribeSpell, ApplyInscribeSpellScript));
+        domain.ScriptOperation(new ScriptOperation(CastSpellOp, ApplyCastSpellScript));
+        domain.ScriptOperation(new ScriptOperation(LearnSpellOp, ApplyLearnSpellScript));
+        domain.ScriptOperation(new ScriptOperation(ForgetSpellOp, ApplyForgetSpellScript));
+        domain.ScriptOperation(new ScriptOperation(SetPoolOp, ApplySetPoolScript));
+        domain.ScriptOperation(new ScriptOperation(RestorePoolsOp, ApplyRestorePoolsScript));
+        domain.ScriptQuery(new ScriptQuery(
+            "pool_get",
+            "Returns one named resource pool ({ pool, current, max }) on a party member (by stable ID, name, or 1-based index), or null if absent.",
+            [("member", Kernel.Expressions.ExprType.Text), ("pool", Kernel.Expressions.ExprType.Text)],
+            ScriptField.RecordOf("pool", ResourcePoolRecord, "The named resource pool, or null if absent.", nullable: true),
+            QueryPoolGet));
+        domain.ScriptQuery(new ScriptQuery(
+            "pools_of",
+            "Returns every named resource pool on a party member (by stable ID, name, or 1-based index) in deterministic ordinal order.",
+            [("member", Kernel.Expressions.ExprType.Text)],
+            ScriptField.RecordOf("pools", ResourcePoolRecord, "All named resource pools on the member.", list: true),
+            QueryPoolsOf));
+    }
+
+    private static int ResolveMemberOrThrow(CampaignContext campaign, JsonElement json, string opName)
+    {
+        string token = json.TryGetProperty("member", out JsonElement mEl)
+            ? mEl.ValueKind switch
+            {
+                JsonValueKind.String => mEl.GetString() ?? "",
+                JsonValueKind.Number => mEl.GetRawText(),
+                _ => throw new ScriptValueException($"{opName} needs member as character ID, name, or 1-based index"),
+            }
+            : throw new ScriptValueException($"{opName} needs member");
+        if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, token, out int member)
+            || member < 1
+            || member > campaign.Campaign.Party.Count)
+        {
+            throw new ScriptValueException($"{opName} could not resolve party member \"{token}\"");
+        }
+
+        return member;
+    }
+
+    private static void ApplyCastSpellScript(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        int member = ResolveMemberOrThrow(campaign, json, "cast_spell");
+        if (!json.TryGetProperty("spell", out JsonElement spellEl) || spellEl.ValueKind != JsonValueKind.String)
+        {
+            throw new ScriptValueException("cast_spell needs spell, as text");
+        }
+
+        string spellId = spellEl.GetString()!;
+        string? targetToken = json.TryGetProperty("target", out JsonElement tEl) && tEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(tEl.GetString())
+            ? tEl.GetString()!.Trim()
+            : null;
+        int? targetMember = targetToken is not null
+            && CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, targetToken, out int resolvedTarget)
+            && resolvedTarget >= 1
+            && resolvedTarget <= campaign.Campaign.Party.Count
+                ? resolvedTarget
+                : null;
+        int? power = json.TryGetProperty("power", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.Number
+            ? pEl.GetInt32()
+            : null;
+        string castContext = json.TryGetProperty("context", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(cEl.GetString())
+            ? cEl.GetString()!
+            : "field";
+        bool ignoreKnown = json.TryGetProperty("ignore_known", out JsonElement ikEl) && ikEl.ValueKind == JsonValueKind.True;
+        bool ignoreCosts = json.TryGetProperty("ignore_costs", out JsonElement icEl) && icEl.ValueKind == JsonValueKind.True;
+
+        List<PlayFact> local = [];
+        bool ok = campaign.Runner.Spells.Cast(member, spellId, targetMember, campaign.Dice, local, targetToken, power, castContext, ignoreKnown, ignoreCosts);
+        if (!ok)
+        {
+            throw new ScriptRefusedException(local.OfType<RefusedFact>().FirstOrDefault()?.Reason ?? $"Could not cast {spellId}.");
+        }
+
+        campaign.FactSink.AddRange(local);
+    }
+
+    private static void ApplyLearnSpellScript(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        int member = ResolveMemberOrThrow(campaign, json, "learn_spell");
+        if (!json.TryGetProperty("spell", out JsonElement spellEl) || spellEl.ValueKind != JsonValueKind.String)
+        {
+            throw new ScriptValueException("learn_spell needs spell, as text");
+        }
+
+        string spellId = spellEl.GetString()!;
+        Definition spell = campaign.Rules.Find(DefinitionTypes.Spell, spellId, out string? problem)
+            ?? throw new ScriptValueException(problem ?? $"learn_spell names unknown spell \"{spellId}\"");
+        bool bypass = json.TryGetProperty("bypass_checks", out JsonElement bEl) && bEl.ValueKind == JsonValueKind.True;
+        Character character = campaign.Campaign.Party[member - 1];
+        if (!bypass && CharacterRules.SpellProblem(campaign.Rules, character, spell) is string refusal)
+        {
+            throw new ScriptRefusedException(refusal);
+        }
+
+        if (!character.Spells.Contains(spell))
+        {
+            character.Spells.Add(spell);
+        }
+    }
+
+    private static void ApplyForgetSpellScript(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        int member = ResolveMemberOrThrow(campaign, json, "forget_spell");
+        if (!json.TryGetProperty("spell", out JsonElement spellEl) || spellEl.ValueKind != JsonValueKind.String)
+        {
+            throw new ScriptValueException("forget_spell needs spell, as text");
+        }
+
+        string spellId = spellEl.GetString()!;
+        Definition spell = campaign.Rules.Find(DefinitionTypes.Spell, spellId, out string? problem)
+            ?? throw new ScriptValueException(problem ?? $"forget_spell names unknown spell \"{spellId}\"");
+        Character character = campaign.Campaign.Party[member - 1];
+        character.Spells.Remove(spell);
+        character.Memorised.RemoveAll(s => s == spell);
+        character.Prepared?.RemoveAll(s => s == spell);
+    }
+
+    private static void ApplySetPoolScript(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        int member = ResolveMemberOrThrow(campaign, json, "set_pool");
+        if (!json.TryGetProperty("pool", out JsonElement poolEl) || poolEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(poolEl.GetString()))
+        {
+            throw new ScriptValueException("set_pool needs a non-empty pool ID");
+        }
+
+        string poolId = poolEl.GetString()!.Trim();
+        Character character = campaign.Campaign.Party[member - 1];
+        if (!character.Pools.TryGetValue(poolId, out Combat.ResourcePoolValue? pool))
+        {
+            pool = new Combat.ResourcePoolValue();
+            character.Pools[poolId] = pool;
+        }
+
+        if (json.TryGetProperty("max", out JsonElement maxEl) && maxEl.ValueKind == JsonValueKind.Number)
+        {
+            pool.Max = Math.Max(0m, maxEl.GetDecimal());
+        }
+
+        if (json.TryGetProperty("delta_max", out JsonElement dmEl) && dmEl.ValueKind == JsonValueKind.Number)
+        {
+            pool.Max = Math.Max(0m, pool.Max + dmEl.GetDecimal());
+        }
+
+        if (json.TryGetProperty("current", out JsonElement curEl) && curEl.ValueKind == JsonValueKind.Number)
+        {
+            pool.Current = curEl.GetDecimal();
+        }
+
+        if (json.TryGetProperty("delta_current", out JsonElement dcEl) && dcEl.ValueKind == JsonValueKind.Number)
+        {
+            pool.Current += dcEl.GetDecimal();
+        }
+
+        bool clamp = !json.TryGetProperty("clamp", out JsonElement clEl) || clEl.ValueKind != JsonValueKind.False;
+        if (clamp)
+        {
+            pool.Current = Math.Clamp(pool.Current, 0m, pool.Max);
+        }
+    }
+
+    private static void ApplyRestorePoolsScript(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        List<Character> targets;
+        if (json.TryGetProperty("member", out JsonElement mEl) && mEl.ValueKind != JsonValueKind.Null && (mEl.ValueKind != JsonValueKind.String || !string.IsNullOrWhiteSpace(mEl.GetString())))
+        {
+            int member = ResolveMemberOrThrow(campaign, json, "restore_pools");
+            targets = [campaign.Campaign.Party[member - 1]];
+        }
+        else
+        {
+            targets = [.. campaign.Campaign.Party];
+        }
+
+        string? poolFilter = json.TryGetProperty("pool", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(pEl.GetString())
+            ? pEl.GetString()!.Trim()
+            : null;
+        decimal fraction = json.TryGetProperty("fraction", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.Number
+            ? Math.Clamp(fEl.GetDecimal(), 0m, 1m)
+            : 1m;
+
+        foreach (Character character in targets)
+        {
+            foreach ((string id, Combat.ResourcePoolValue pool) in character.Pools)
+            {
+                if (poolFilter is not null && !string.Equals(id, poolFilter, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (fraction >= 1m)
+                {
+                    pool.Current = pool.Max;
+                }
+                else
+                {
+                    decimal add = decimal.Floor(pool.Max * fraction);
+                    pool.Current = Math.Min(pool.Max, pool.Current + add);
+                }
+            }
+        }
+    }
+
+    private static ScriptArg QueryPoolGet(DomainContext context, IReadOnlyList<Kernel.Expressions.Value> args)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, args[0].Text, out int member)
+            || member < 1
+            || member > campaign.Campaign.Party.Count)
+        {
+            return ScriptArg.Null;
+        }
+
+        string poolId = args[1].Text;
+        Character character = campaign.Campaign.Party[member - 1];
+        if (!character.Pools.TryGetValue(poolId, out Combat.ResourcePoolValue? pool))
+        {
+            return ScriptArg.Null;
+        }
+
+        return ScriptArg.Record(
+            ("pool", ScriptArg.Of(poolId)),
+            ("current", ScriptArg.Of(pool.Current)),
+            ("max", ScriptArg.Of(pool.Max)));
+    }
+
+    private static ScriptArg QueryPoolsOf(DomainContext context, IReadOnlyList<Kernel.Expressions.Value> args)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, args[0].Text, out int member)
+            || member < 1
+            || member > campaign.Campaign.Party.Count)
+        {
+            return ScriptArg.Records([]);
+        }
+
+        Character character = campaign.Campaign.Party[member - 1];
+        return ScriptArg.Records(character.Pools.Select(kv => (IReadOnlyList<(string, ScriptArg)>)[
+            ("pool", ScriptArg.Of(kv.Key)),
+            ("current", ScriptArg.Of(kv.Value.Current)),
+            ("max", ScriptArg.Of(kv.Value.Max)),
+        ]));
     }
 
     private static void ApplyInscribeSpellScript(DomainContext context, JsonElement json)
@@ -146,7 +459,7 @@ public sealed class SpellsDomain : ITalesDomain
         }
     }
 
-    private sealed class CastCommand : Command<(int Member, string Spell, int? Target, string? TargetToken)>
+    private sealed class CastCommand : Command<(int Member, string Spell, int? Target, string? TargetToken, int? Power, string Context)>
     {
         private static readonly string[] Aims = ["at", "on"];
 
@@ -154,11 +467,11 @@ public sealed class SpellsDomain : ITalesDomain
 
         public override bool Extensible => true;
 
-        public override IReadOnlyList<string> Syntax => ["cast <member> <spell>", "cast <member> <spell> <target>"];
+        public override IReadOnlyList<string> Syntax => ["cast <member> <spell>", "cast <member> <spell> <target>", "cast <member> <spell> [target] [--power <n>] [--context <ctx>]"];
 
-        public override string Description => "The member casts a field spell, on the party, another member or a named target. cast <spell> at <target> casts it at something in the world instead.";
+        public override string Description => "The member casts a spell (optionally at --power <n> or --context <ctx>), on the party, another member or a named target. cast <spell> at <target> casts it at something in the world instead.";
 
-        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string Spell, int? Target, string? TargetToken) payload)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string Spell, int? Target, string? TargetToken, int? Power, string Context) payload)
         {
             payload = default;
             IReadOnlyList<Characters.Character> party = CampaignContext.Of(context).Campaign.Party;
@@ -169,22 +482,47 @@ public sealed class SpellsDomain : ITalesDomain
                 return false;
             }
 
-            if (words.Count == 3)
+            int? power = null;
+            string castContext = "field";
+            List<string> rest = [];
+            for (int index = 3; index < words.Count; index++)
             {
-                payload = (member, words[2], null, null);
+                string word = words[index];
+                if ((word.Equals("--power", StringComparison.OrdinalIgnoreCase) || word.Equals("-p", StringComparison.OrdinalIgnoreCase))
+                    && index + 1 < words.Count
+                    && int.TryParse(words[index + 1], out int parsedPower))
+                {
+                    power = parsedPower;
+                    index++;
+                }
+                else if (word.Equals("--context", StringComparison.OrdinalIgnoreCase)
+                    && index + 1 < words.Count)
+                {
+                    castContext = words[index + 1];
+                    index++;
+                }
+                else
+                {
+                    rest.Add(word);
+                }
+            }
+
+            if (rest.Count == 0)
+            {
+                payload = (member, words[2], null, null, power, castContext);
                 return true;
             }
 
-            string targetToken = words.Count == 4 ? words[3] : string.Join(' ', words.Skip(3));
-            int? target = words.Count == 4 && CampaignRunner.TryResolveMemberToken(party, words[3], out int resolved) ? resolved : null;
-            payload = (member, words[2], target, targetToken);
+            string targetToken = rest.Count == 1 ? rest[0] : string.Join(' ', rest);
+            int? target = rest.Count == 1 && CampaignRunner.TryResolveMemberToken(party, rest[0], out int resolved) ? resolved : null;
+            payload = (member, words[2], target, targetToken, power, castContext);
             return true;
         }
 
-        public override void Run(DomainContext context, (int Member, string Spell, int? Target, string? TargetToken) payload)
+        public override void Run(DomainContext context, (int Member, string Spell, int? Target, string? TargetToken, int? Power, string Context) payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
-            campaign.Runner.Spells.Cast(payload.Member, payload.Spell, payload.Target, context.Dice, campaign.FactSink, payload.TargetToken);
+            campaign.Runner.Spells.Cast(payload.Member, payload.Spell, payload.Target, context.Dice, campaign.FactSink, payload.TargetToken, payload.Power, payload.Context);
         }
     }
 

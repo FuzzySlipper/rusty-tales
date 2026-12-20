@@ -206,6 +206,18 @@ public sealed record CombatItemDecayFact(string Who, string Item, string? Decaye
         : $"{Who}'s {Item} decays into {DecayedTo}.";
 }
 
+/// <summary>A variable-power combat spell fizzled or backfired after spending its cost.</summary>
+public sealed record CombatSpellOutcomeFact(string Who, string Spell, int Power, bool Succeeded, bool Backfired) : CombatFact
+{
+    public override string Kind => "spell_outcome";
+
+    public override string Describe() => Backfired
+        ? $"{Who}'s {Spell} (power {Power}) backfires!"
+        : Succeeded
+            ? $"{Who} casts {Spell} at power {Power}."
+            : $"{Who}'s {Spell} (power {Power}) fizzles.";
+}
+
 /// <summary>A creature reacted out of turn to another.</summary>
 public sealed record ReactionFact(string Who, string Reaction, string To) : CombatFact
 {

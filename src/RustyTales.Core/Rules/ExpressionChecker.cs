@@ -99,6 +99,7 @@ internal sealed class ExpressionChecker(
             "hit" => Roots.Hit,
             "skill" => Roots.Skill,
             "action" => Roots.Action,
+            "spell" => Roots.Spell,
             _ => Roots.None,
         };
         if (root == Roots.None)
@@ -218,6 +219,16 @@ internal sealed class ExpressionChecker(
             {
                 "charge" or "held_ms" => ExprType.Number,
                 _ => throw new ExpressionException($"'action.{path.Name}' is not an action read. Read action.charge (0 to 1 charge fraction) or action.held_ms (milliseconds held in windup).", path.Column),
+            };
+        }
+
+        if (root == Roots.Spell)
+        {
+            return path.Name switch
+            {
+                "power" or "max_power" or "level" => ExprType.Number,
+                "id" or "school" => ExprType.Text,
+                _ => throw new ExpressionException($"'spell.{path.Name}' is not a spell cast read. Read spell.power, spell.max_power, spell.level, spell.id, or spell.school.", path.Column),
             };
         }
 
@@ -453,7 +464,7 @@ internal sealed class ExpressionChecker(
             return CheckEquipped(call, function);
         }
 
-        if (function.Name is "skill_level" or "skill_tier")
+        if (function.Name is "skill_level" or "skill_tier" or "pool_current" or "pool_max")
         {
             if (call.Arguments.Count != 1)
             {

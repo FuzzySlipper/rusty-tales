@@ -2290,9 +2290,9 @@ internal sealed class GameSession(ModuleLibrary library)
     }
 
     /// <summary>Submits an ordinary action through the Core live combat owner.</summary>
-    public void CombatAction(IEngineContext engine, string actorId, string actionId, IReadOnlyList<string> targetIds, IReadOnlyList<Cell>? path)
+    public void CombatAction(IEngineContext engine, string actorId, string actionId, IReadOnlyList<string> targetIds, IReadOnlyList<Cell>? path, int? power = null)
     {
-        SubmitCombat(engine, new CombatCommand.UseAction(actorId, actionId, targetIds, path));
+        SubmitCombat(engine, new CombatCommand.UseAction(actorId, actionId, targetIds, path, power));
     }
 
     /// <summary>Ends the active actor's turn without spending a future action.</summary>

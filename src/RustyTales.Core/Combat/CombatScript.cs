@@ -10,7 +10,7 @@ namespace RustyTales.Core.Combat;
 /// </summary>
 public static class CombatScript
 {
-    public const string Usage = "combat inspect | combat control <actor-id> auto|manual | combat action <actor-id> <action-id> [target-id...] [--target <id>]... [--targets <id>,...] [--path <x,y;x,y>] | combat move <actor-id> <action-id> <target-id> <x,y;x,y> | combat end-turn <actor-id> | combat decide <decision-id> [option-id] | combat auto-step";
+    public const string Usage = "combat inspect | combat control <actor-id> auto|manual | combat action <actor-id> <action-id> [target-id...] [--target <id>]... [--targets <id>,...] [--path <x,y;x,y>] [--power <n>] | combat move <actor-id> <action-id> <target-id> <x,y;x,y> | combat end-turn <actor-id> | combat decide <decision-id> [option-id] | combat auto-step";
 
     public static bool IsCombatCommand(string text) => text.Equals("combat", StringComparison.OrdinalIgnoreCase)
         || text.StartsWith("combat ", StringComparison.OrdinalIgnoreCase);
@@ -165,6 +165,7 @@ public static class CombatScript
 
         List<string> targets = [];
         IReadOnlyList<Cell>? path = null;
+        int? power = null;
         for (int index = 4; index < words.Length; index++)
         {
             string word = words[index];
@@ -202,6 +203,15 @@ public static class CombatScript
                     return (null, pathError ?? "combat action --path must be x,y;x,y.");
                 }
             }
+            else if (word.Equals("--power", StringComparison.Ordinal))
+            {
+                if (++index >= words.Length || !int.TryParse(words[index], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedPower) || parsedPower < 1)
+                {
+                    return (null, "combat action --power needs a positive integer power level.");
+                }
+
+                power = parsedPower;
+            }
             else if (word.StartsWith("--", StringComparison.Ordinal))
             {
                 return (null, $"Unknown combat action option '{word}'. Use: {Usage}");
@@ -212,7 +222,7 @@ public static class CombatScript
             }
         }
 
-        return (new CombatUseActionCommand(words[2], words[3], targets, path), null);
+        return (new CombatUseActionCommand(words[2], words[3], targets, path, power), null);
     }
 
     private static (CombatScriptCommand? Command, string? Error) ParseMove(string[] words)
@@ -305,7 +315,7 @@ public abstract record CombatScriptCommand;
 public sealed record CombatInspectCommand : CombatScriptCommand;
 public sealed record CombatAutoStepCommand : CombatScriptCommand;
 public sealed record CombatControlCommand(string ActorId, CombatControlMode Mode) : CombatScriptCommand;
-public sealed record CombatUseActionCommand(string ActorId, string ActionId, IReadOnlyList<string> TargetIds, IReadOnlyList<Cell>? Path) : CombatScriptCommand;
+public sealed record CombatUseActionCommand(string ActorId, string ActionId, IReadOnlyList<string> TargetIds, IReadOnlyList<Cell>? Path, int? Power = null) : CombatScriptCommand;
 public sealed record CombatMoveCommand(string ActorId, string ActionId, string TargetId, IReadOnlyList<Cell> Path) : CombatScriptCommand;
 public sealed record CombatEndTurnCommand(string ActorId) : CombatScriptCommand;
 public sealed record CombatDecisionCommand(string DecisionId, string? OptionId) : CombatScriptCommand;

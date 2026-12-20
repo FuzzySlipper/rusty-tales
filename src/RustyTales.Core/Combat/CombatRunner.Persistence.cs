@@ -404,6 +404,11 @@ public sealed partial class CombatRunner
             }
         }
 
+        foreach ((string id, ResourcePoolValue pool) in member.Creature.Pools)
+        {
+            state.Pools[id] = new ResourcePoolValue { Current = pool.Current, Max = pool.Max };
+        }
+
         foreach (Conditions.ActiveCondition entry in member.ActiveConditions.Entries)
         {
             decimal? rounds = entry.Expiry.Kind == Conditions.ConditionExpiryKind.Rounds ? entry.Expiry.DecimalValue : null;
@@ -511,6 +516,12 @@ public sealed partial class CombatRunner
             TrackValue track = member.Creature.Track(id);
             track.Current = current;
             track.Max = state.TrackMaximums.TryGetValue(id, out decimal maximum) ? maximum : track.Max;
+        }
+
+        member.Creature.Pools.Clear();
+        foreach ((string id, ResourcePoolValue pool) in state.Pools)
+        {
+            member.Creature.Pools[id] = new ResourcePoolValue { Current = pool.Current, Max = pool.Max };
         }
 
         member.Creature.Position = state.Position;
