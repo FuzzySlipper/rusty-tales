@@ -508,6 +508,13 @@ public static partial class CharacterRules
             }
         }
 
+        // R12007-1: Populate initial evaluated pool budgets before invoking creation.step("skills")
+        // so hook refusals returning { choices, error } also deliver current pool budgets.
+        foreach (EvaluatedSkillPool pool in orderedPools)
+        {
+            observedPoolBudgets[pool.Id] = pool.Budget;
+        }
+
         // R12007-1: Always invoke creation.step("skills"), even when no static skill_pools are declared,
         // so rulesets can publish choices, adjust pool budgets, or apply authored skill math in TS.
         Dictionary<string, decimal> budgetMap = orderedPools.ToDictionary(p => p.Id, p => p.Budget, StringComparer.Ordinal);

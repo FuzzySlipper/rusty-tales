@@ -455,6 +455,25 @@ export function createParty(send, rerender) {
         portraitStrip)] : []),
       choices.rows,
       ...(activeLifepath ? [renderLifepathSection(activeLifepath)] : []),
+      ...(view.creationMetadata ? [(() => {
+        const meta = view.creationMetadata;
+        const lines = [];
+        if (meta.bonusBudget !== null && meta.bonusBudget !== undefined) {
+          lines.push(`Bonus points remaining: ${meta.bonusBudget}${meta.bonusCap != null ? ` (cap ${meta.bonusCap})` : ''}`);
+        }
+        const pools = Object.entries(meta.poolBudgets ?? {});
+        if (pools.length > 0) {
+          lines.push(`Skill pools: ${pools.map(([k, v]) => `${k} ${v}`).join(', ')}`);
+        }
+        for (const [stage, stageChoice] of Object.entries(meta.choices ?? {})) {
+          if (stageChoice !== null && stageChoice !== undefined) {
+            const text = typeof stageChoice === 'string' ? stageChoice : JSON.stringify(stageChoice);
+            lines.push(`Stage ${stage}: ${text}`);
+          }
+        }
+        return element('div', { class: 'gb-hint-bar gb-creation-meta' },
+          ...lines.map((line) => element('div', {}, line)));
+      })()] : []),
       element('div', { class: 'gb-forge-foot' },
         ...(choices.warning ? [element('div', { class: 'gb-inline-warn' }, choices.warning)] : []),
         roll),

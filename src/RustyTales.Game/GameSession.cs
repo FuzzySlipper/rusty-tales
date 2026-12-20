@@ -1683,7 +1683,7 @@ internal sealed class GameSession(ModuleLibrary library)
         RollDraftScores(creation, silent: true);
     }
 
-    /// <summary>Durably marks a stable character entry active or inactive and persists to the character stable (R12007-10).</summary>
+    /// <summary>Durably marks a stable character entry active or inactive and persists to the character stable (R12007-10, R12007-15).</summary>
     public void SetStableActive(IEngineContext engine, string stableId, bool active)
     {
         Notes.Clear();
@@ -1693,7 +1693,8 @@ internal sealed class GameSession(ModuleLibrary library)
             maxActive = CharacterRoster.DefaultMaxActive;
         }
 
-        if (!CharacterRoster.TrySetActive(Stable, stableId, active, out StableEntry? updated, out string? error, maxActive))
+        ModuleStamp? rulesetScope = Set is not null ? Character.RulesetStampOf(Set) : null;
+        if (!CharacterRoster.TrySetActive(Stable, stableId, active, out StableEntry? updated, out string? error, maxActive, rulesetScope))
         {
             Notes.Add(error!);
             return;
@@ -1705,7 +1706,7 @@ internal sealed class GameSession(ModuleLibrary library)
             : $"Moved {updated!.Name} to roster reserve.");
     }
 
-    /// <summary>Loads the persisted active roster selection into the starting party and puts remaining compatible stable entries into reserves (R12007-2).</summary>
+    /// <summary>Loads the persisted active roster selection into the starting party and puts remaining compatible stable entries into reserves (R12007-2, R12007-16).</summary>
     public void LoadActiveRoster()
     {
         Notes.Clear();
@@ -1717,7 +1718,8 @@ internal sealed class GameSession(ModuleLibrary library)
 
         List<ModuleDiagnostic> problems = [];
         List<string> importLog = [];
-        if (CharacterRoster.LoadStartingPartyAndReserves(Set, Campaign, Stable, problems, importLog) is not (List<Character> activeParty, List<Character> reserves))
+        Dictionary<Character, string> stableIds = [];
+        if (CharacterRoster.LoadStartingPartyAndReserves(Set, Campaign, Stable, problems, importLog, stableIds) is not (List<Character> activeParty, List<Character> reserves))
         {
             Notes.AddRange(problems.Select(problem => problem.Message));
             return;
@@ -1725,6 +1727,14 @@ internal sealed class GameSession(ModuleLibrary library)
 
         Party.Clear();
         Party.AddRange(activeParty);
+        foreach (Character member in activeParty)
+        {
+            if (stableIds.TryGetValue(member, out string? stableId))
+            {
+                _stableLinks[member] = stableId;
+            }
+        }
+
         _pendingReserves.Clear();
         _pendingReserves.AddRange(reserves);
         Notes.Add($"Loaded {activeParty.Count} active party member{(activeParty.Count == 1 ? "" : "s")} and {reserves.Count} reserve{(reserves.Count == 1 ? "" : "s")} from the character roster.");

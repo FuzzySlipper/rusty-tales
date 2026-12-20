@@ -275,8 +275,8 @@ public static class CharacterRoster
         return true;
     }
 
-    /// <summary>Marks a roster entry active or inactive while enforcing <paramref name="maxActive"/>.</summary>
-    public static bool TrySetActive(List<StableEntry> entries, string selector, bool active, out StableEntry? updated, out string? error, int maxActive = DefaultMaxActive)
+    /// <summary>Marks a roster entry active or inactive while enforcing <paramref name="maxActive"/> within the compatible ruleset scope.</summary>
+    public static bool TrySetActive(List<StableEntry> entries, string selector, bool active, out StableEntry? updated, out string? error, int maxActive = DefaultMaxActive, ModuleStamp? rulesetScope = null)
     {
         int index = FindIndex(entries, selector);
         if (index < 0)
@@ -287,7 +287,10 @@ public static class CharacterRoster
         }
 
         StableEntry current = entries[index];
-        if (active && !current.Active && entries.Count(e => e.Active) >= maxActive)
+        // R12007-15: Scope active capacity to entries compatible with the target/entry ruleset so active
+        // characters from another ruleset never fill or block an unrelated campaign's roster.
+        ModuleStamp scope = rulesetScope ?? current.RulesetStamp;
+        if (active && !current.Active && entries.Count(e => e.Active && IsCompatibleWith(e, scope)) >= maxActive)
         {
             updated = null;
             error = $"Active party is full ({maxActive}/{maxActive} active members). Deactivate a member first.";
@@ -312,7 +315,8 @@ public static class CharacterRoster
         Definition campaign,
         IReadOnlyList<StableEntry> entries,
         List<ModuleDiagnostic> problems,
-        List<string>? log = null)
+        List<string>? log = null,
+        Dictionary<Character, string>? stableIds = null)
     {
         ModuleStamp? targetRuleset = Character.RulesetStampOf(set);
         if (targetRuleset is null)
@@ -374,6 +378,11 @@ public static class CharacterRoster
             if (string.IsNullOrWhiteSpace(loaded.Id))
             {
                 loaded.Id = entry.Id;
+            }
+
+            if (stableIds is not null)
+            {
+                stableIds[loaded] = entry.Id;
             }
 
             if (entry.Active)

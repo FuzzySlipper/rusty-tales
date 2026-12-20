@@ -316,16 +316,19 @@ public static partial class CharacterRules
             List<Grant> grants = [.. CreationGrants(creation, request.Lifepath is null), .. LevelGrants(rules, character, evaluator)];
             if (!Choose(rules, character, grants, choices, evaluator, problems) || !NoneLeft(choices, problems))
             {
+                metadata = BuildMetadata(character.Attributes);
                 return null;
             }
 
             if (!SpendSkillPoints(rules, creation, character, request.SkillPoints, dice, problems))
             {
+                metadata = BuildMetadata(character.Attributes);
                 return null;
             }
 
             if (!SpendNamedSkillPools(rules, creation, character, classes, request.PoolAllocations, evaluator, hookContext, stageChoices, observedPoolBudgets, problems))
             {
+                metadata = BuildMetadata(character.Attributes);
                 return null;
             }
 

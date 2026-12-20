@@ -300,6 +300,12 @@ public sealed class CharacterCreationTraitsAndRosterTests
                         error: "Valkyrie requires gender=female.",
                     });
                 }
+                if (q.stage === "skills" && q.name === "SkillChoiceNeeded") {
+                    return JSON.stringify({
+                        choices: { required_skills: ["sword", "polearm"] },
+                        error: "Allocate required skills first.",
+                    });
+                }
                 if (q.stage === "skills" && q.class_id === "cc-rules:fighter") {
                     return JSON.stringify({
                         stat_bonuses: { athletics: 1 },
@@ -804,6 +810,25 @@ public sealed class CharacterCreationTraitsAndRosterTests
             Assert.Equal(5m, meta.GetProperty("bonus_budget").GetDecimal());
             Assert.Equal(5m, meta.GetProperty("pool_budgets").GetProperty("personal").GetDecimal());
         }
+
+        // R12007-1 (skills stage refusal): creation.step("skills") returning { choices, error } still delivers creation_metadata!
+        using (StringWriter swSkillFail = new())
+        {
+            int skillFailCode = TalesCli.Run([
+                "character", "new",
+                "--module", campDir, "--modules", scratch.Root,
+                "--name", "SkillChoiceNeeded",
+                "--race", "northfolk",
+                "--class", "fighter",
+                "--trait", "gender=male",
+                "--json",
+            ], swSkillFail, scratch.Root, TalesDomains.Default);
+            Assert.NotEqual(TalesCli.Ok, skillFailCode);
+            using JsonDocument sfDoc = JsonDocument.Parse(swSkillFail.ToString());
+            JsonElement sfMeta = sfDoc.RootElement.GetProperty("creation_metadata");
+            Assert.Equal("sword", sfMeta.GetProperty("choices").GetProperty("skills").GetProperty("required_skills")[0].GetString());
+            Assert.Equal(4m, sfMeta.GetProperty("pool_budgets").GetProperty("weaponry").GetDecimal());
+        }
     }
 
     [Fact]
@@ -1167,6 +1192,25 @@ public sealed class CharacterCreationTraitsAndRosterTests
                 Assert.Equal("female", afterFail["creationMetadata"]?["choices"]?["class"]?["required_gender"]?.GetValue<string>());
                 Assert.Equal(5.0, afterFail["creationMetadata"]?["bonusBudget"]?.GetValue<double>());
 
+                // R12007-1: Failed skills-stage roll also publishes creationMetadata (skills hook choices & poolBudgets)!
+                using (JsonDocument failSkillCmd = JsonDocument.Parse("""
+                    {
+                      "action": "roll",
+                      "name": "SkillChoiceNeeded",
+                      "race": "cc-rules:northfolk",
+                      "class": "cc-rules:fighter",
+                      "traits": { "gender": "male" }
+                    }
+                    """))
+                {
+                    GameCommands.Run(session, engine, failSkillCmd.RootElement);
+                }
+
+                Assert.Empty(session.Party);
+                JsonObject afterSkillFail = SessionProjection.Build(session);
+                Assert.Equal("sword", afterSkillFail["creationMetadata"]?["choices"]?["skills"]?["required_skills"]?[0]?.GetValue<string>());
+                Assert.Equal(4.0, afterSkillFail["creationMetadata"]?["poolBudgets"]?["weaponry"]?.GetValue<double>());
+
                 // Roll via GameCommands ("roll") with traits: { gender: "female" } and NO portrait -> succeeds AND preserves kit portrait!
                 using (JsonDocument rollCmd = JsonDocument.Parse("""
                     {
@@ -1213,19 +1257,39 @@ public sealed class CharacterCreationTraitsAndRosterTests
                     GameCommands.Run(session, engine, rollFighter.RootElement);
                 }
 
-                Assert.Equal(4, session.Stable.Count);
+                // R12007-15: Active entries from an unrelated ruleset must NOT fill or block this campaign's active roster capacity!
+                for (int other = 1; other <= 6; other++)
+                {
+                    session.Stable.Add(new StableEntry(
+                        $"other-{other}",
+                        "other-rules",
+                        new ModuleVersion(1, 0, 0),
+                        "Other Rules",
+                        $"OtherHero{other}",
+                        null,
+                        "Hero",
+                        1,
+                        null,
+                        null,
+                        DateTimeOffset.UtcNow,
+                        new JsonObject { ["format"] = 1, ["name"] = $"OtherHero{other}" },
+                        Active: true));
+                }
+
+                Assert.Equal(10, session.Stable.Count);
                 roster1Id = session.Stable.Single(e => e.Name == "Roster1").Id;
                 roster2Id = session.Stable.Single(e => e.Name == "Roster2").Id;
 
-                // R12007-10: Durably mark Roster1 and Roster2 active via GameCommands("stable-set-active")!
+                // R12007-10 & R12007-15: Durably mark Roster1 and Roster2 active via GameCommands("stable-set-active")
+                // even though 6 entries from another ruleset are already marked active!
                 foreach (string activeId in new[] { roster1Id, roster2Id })
                 {
                     using JsonDocument setActiveCmd = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "stable-set-active", id = activeId, active = true }));
                     GameCommands.Run(session, engine, setActiveCmd.RootElement);
                 }
 
-                // Re-upserting an existing edited member preserves its Active flag!
-                session.SaveMemberToStable(engine, 0);
+                // Both rulesets keep their active selections intact!
+                Assert.Equal(6, session.Stable.Count(e => e.RulesetId == "other-rules" && e.Active));
                 Assert.True(session.Stable.Single(e => e.Id == roster1Id).Active);
                 Assert.True(session.Stable.Single(e => e.Id == roster2Id).Active);
                 Assert.False(session.Stable.Single(e => e.Name == "Roster3").Active);
@@ -1246,7 +1310,8 @@ public sealed class CharacterCreationTraitsAndRosterTests
                 string campaignBundle = Assert.Single(session2.Campaigns).Bundle;
                 session2.Open(campaignBundle, seed: 2);
 
-                Assert.Equal(4, session2.Stable.Count);
+                Assert.Equal(10, session2.Stable.Count);
+                Assert.Equal(6, session2.Stable.Count(e => e.RulesetId == "other-rules" && e.Active));
                 Assert.True(session2.Stable.Single(e => e.Id == roster1Id).Active);
                 Assert.True(session2.Stable.Single(e => e.Id == roster2Id).Active);
 
@@ -1257,6 +1322,31 @@ public sealed class CharacterCreationTraitsAndRosterTests
 
                 Assert.Equal(2, session2.Party.Count);
                 Assert.Equal(["Roster1", "Roster2"], session2.Party.Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
+
+                // R12007-16: Edit a member loaded via Load active roster, save back to stable, and reload active roster:
+                // must update the existing active slot in place (no duplicate!) and reload the new equipment!
+                string editedName = session2.Party[0].Name;
+                int stableCountBeforeEdit = session2.Stable.Count;
+                using (JsonDocument equipCmd = JsonDocument.Parse("""{ "action": "equip", "member": 0, "item": "cc-rules:wand" }"""))
+                {
+                    GameCommands.Run(session2, engine, equipCmd.RootElement);
+                }
+
+                using (JsonDocument saveMemberCmd = JsonDocument.Parse("""{ "action": "stable-save", "member": 0 }"""))
+                {
+                    GameCommands.Run(session2, engine, saveMemberCmd.RootElement);
+                }
+
+                Assert.Equal(stableCountBeforeEdit, session2.Stable.Count);
+                Assert.True(session2.Stable.Single(e => e.Name == editedName).Active);
+
+                using (JsonDocument reloadCmd = JsonDocument.Parse("""{ "action": "stable-load-active" }"""))
+                {
+                    GameCommands.Run(session2, engine, reloadCmd.RootElement);
+                }
+
+                Character reloadedEdited = session2.Party.Single(p => p.Name == editedName);
+                Assert.Contains(reloadedEdited.Equipment.Copies, c => c.Item.Id == "wand");
 
                 // R12007-11: Backing out of party setup and starting a normal campaign must NOT leak the previously loaded reserves!
                 session2.Quit();
