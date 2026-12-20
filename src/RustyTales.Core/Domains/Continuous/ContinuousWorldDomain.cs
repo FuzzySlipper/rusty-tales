@@ -580,7 +580,11 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                                 }
                             }
 
-                            nextSurfaceId = stopSurface?.Id ?? geomSurf ?? activeSurfaceId;
+                            string? fallbackSurf = !IsBoundedSurface(config, activeSurfaceId)
+                                && string.Equals(activeSurfaceId, result.SurfaceId, StringComparison.Ordinal)
+                                ? activeSurfaceId
+                                : null;
+                            nextSurfaceId = stopSurface?.Id ?? geomSurf ?? fallbackSurf;
                         }
 
                         if (!string.Equals(activeSurfaceId, nextSurfaceId, StringComparison.Ordinal))
@@ -597,11 +601,10 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                                 && runner.Rules.References.TryGetValue((area, stopSurface.OnEnterEventPath), out Definition? enterEvent))
                             {
                                 runner.Chain.Run(enterEvent, dice, facts);
-                                if (RelocatedFrom(runner, area, pose, segX, segY, segZ)
-                                    || runner.State.Ended
-                                    || runner.IsAwaitingInput())
+                                bool relocated = RelocatedFrom(runner, area, pose, segX, segY, segZ);
+                                if (relocated || runner.State.Ended || runner.IsAwaitingInput())
                                 {
-                                    if (distanceMode)
+                                    if (distanceMode && !relocated)
                                     {
                                         double prefixProgress = (initialProgress + (stopT * horizDist)) - (executedSteps * stepDist);
                                         pose.StepDistanceProgress = prefixProgress < 1e-12 ? 0.0 : prefixProgress;
@@ -770,6 +773,46 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         }
 
         return entries;
+    }
+
+    private static bool IsBoundedSurface(ContinuousAreaConfig config, string? surfaceId)
+    {
+        if (string.IsNullOrEmpty(surfaceId))
+        {
+            return false;
+        }
+
+        for (int i = 0; i < config.Surfaces.Count; i++)
+        {
+            ContinuousSurfaceRule rule = config.Surfaces[i];
+            if (string.Equals(rule.Id, surfaceId, StringComparison.Ordinal)
+                && rule.Min is not null
+                && rule.Max is not null)
+            {
+                return true;
+            }
+        }
+
+        if (config.Geometry is ContinuousGeometry geo)
+        {
+            for (int i = 0; i < geo.Boxes.Count; i++)
+            {
+                if (string.Equals(geo.Boxes[i].SurfaceId, surfaceId, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            for (int i = 0; i < geo.Ramps.Count; i++)
+            {
+                if (string.Equals(geo.Ramps[i].SurfaceId, surfaceId, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static string? FindGeometrySurfaceId(ContinuousAreaConfig config, double x, double y, double z)

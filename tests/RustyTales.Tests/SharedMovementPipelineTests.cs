@@ -1377,6 +1377,67 @@ public sealed class SharedMovementPipelineTests
             Assert.NotNull(surfStopRun.State.PendingMenu);
             Assert.Null(surfStopRun.State.PendingCombat);
             Assert.Equal("snare", ContinuousWorldDomain.StateOf(surfStopRun.State.Domains).SurfaceId);
+
+            // R11999-9: Exiting a bounded named surface ("mire" ending at x=6.0) onto untagged dry ground:
+            //   - A threshold crossed INSIDE mire (x=5.9 -> 6.1 with progress 0.96 -> threshold at x=5.94) uses mire's wandering table ("Bog Imps").
+            //   - A threshold crossed BEYOND mire (x=5.9 -> 6.1 with progress 0.88 -> threshold at x=6.02) clears mire and uses dry ground ("Dry Scouts").
+            CampaignRunner exitInMire = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 27))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            exitInMire.Begin(DeterministicRandom.Shared);
+            exitInMire.Execute("go-mire-exit-hall", DeterministicRandom.Shared);
+            ContinuousPoseState inMirePose = ContinuousWorldDomain.StateOf(exitInMire.State.Domains);
+            inMirePose.X = 5.9;
+            inMirePose.Y = 2.5;
+            inMirePose.Z = 0.0;
+            inMirePose.Yaw = 90.0;
+            inMirePose.SurfaceId = "mire";
+            inMirePose.StepDistanceProgress = 0.96;
+            IReadOnlyList<PlayFact> inMireFacts = exitInMire.Execute("move east 50ms", DeterministicRandom.Shared);
+            Assert.Equal("Bog Imps", Assert.Single(inMireFacts.OfType<FightFact>()).Encounter);
+
+            CampaignRunner exitDryGround = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 28))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            exitDryGround.Begin(DeterministicRandom.Shared);
+            exitDryGround.Execute("go-mire-exit-hall", DeterministicRandom.Shared);
+            ContinuousPoseState dryPose = ContinuousWorldDomain.StateOf(exitDryGround.State.Domains);
+            dryPose.X = 5.9;
+            dryPose.Y = 2.5;
+            dryPose.Z = 0.0;
+            dryPose.Yaw = 90.0;
+            dryPose.SurfaceId = "mire";
+            dryPose.StepDistanceProgress = 0.88;
+            IReadOnlyList<PlayFact> dryFacts = exitDryGround.Execute("move east 50ms", DeterministicRandom.Shared);
+            Assert.Equal("Dry Scouts", Assert.Single(dryFacts.OfType<FightFact>()).Encounter);
+
+            // R11999-10: Surface on_enter teleport to a second continuous area (step_distance 0.25) MUST NOT overwrite
+            // the destination's reset StepDistanceProgress (0.0) with the source area's 0.7 unfinished remainder.
+            CampaignRunner warpRun = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 29))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            warpRun.Begin(DeterministicRandom.Shared);
+            warpRun.Execute("go-warp-src", DeterministicRandom.Shared);
+            ContinuousPoseState warpPose = ContinuousWorldDomain.StateOf(warpRun.State.Domains);
+            warpPose.X = 1.9;
+            warpPose.Y = 2.5;
+            warpPose.Z = 0.0;
+            warpPose.Yaw = 90.0;
+            warpPose.StepDistanceProgress = 0.7;
+            warpRun.State.ElapsedSteps = 0;
+
+            warpRun.Execute("move east 100ms", DeterministicRandom.Shared); // Crosses into warp_pad at x=2.0 -> teleports to warp_dest!
+            Assert.Equal("r2-camp:warp_dest", warpRun.State.Area.QualifiedId);
+            Assert.Equal(0.0, warpPose.StepDistanceProgress, 9);
+            long stepsAtDestArrival = warpRun.State.ElapsedSteps;
+            // Moving < 0.25m in warp_dest (step_distance=0.25) must accrue ZERO steps (not 3 from leaked 0.7 source remainder!).
+            warpRun.Execute("move east 40ms", DeterministicRandom.Shared);
+            Assert.Equal(stepsAtDestArrival, warpRun.State.ElapsedSteps);
+            Assert.True(warpPose.StepDistanceProgress > 0.01 && warpPose.StepDistanceProgress < 0.25,
+                $"Expected fresh destination progress in (0.01, 0.25), got {warpPose.StepDistanceProgress}.");
         });
     }
 
@@ -1429,6 +1490,9 @@ public sealed class SharedMovementPipelineTests
               { "type": "event", "id": "to_diag_hall", "kind": "teleport", "area": "diag_hall", "entry": "start" },
               { "type": "event", "id": "to_surface_hall", "kind": "teleport", "area": "surface_hall", "entry": "start" },
               { "type": "event", "id": "to_surface_stop_hall", "kind": "teleport", "area": "surface_stop_hall", "entry": "start" },
+              { "type": "event", "id": "to_mire_exit_hall", "kind": "teleport", "area": "mire_exit_hall", "entry": "start" },
+              { "type": "event", "id": "to_warp_src", "kind": "teleport", "area": "warp_src", "entry": "start" },
+              { "type": "event", "id": "warp_to_dest", "kind": "teleport", "area": "warp_dest", "entry": "start" },
               { "type": "event", "id": "noop_evt", "kind": "text", "text": "Continue." },
               {
                 "type": "event",
@@ -1456,6 +1520,12 @@ public sealed class SharedMovementPipelineTests
                 "type": "encounter",
                 "id": "bog_enc",
                 "name": "Bog Imps",
+                "monsters": [{ "monster": "r2-rules:bog_imp", "count": "1" }]
+              },
+              {
+                "type": "encounter",
+                "id": "dry_enc",
+                "name": "Dry Scouts",
                 "monsters": [{ "monster": "r2-rules:bog_imp", "count": "1" }]
               },
               {
@@ -1604,6 +1674,85 @@ public sealed class SharedMovementPipelineTests
                 }
               },
               {
+                "type": "area",
+                "id": "mire_exit_hall",
+                "name": "Mire Exit Hall",
+                "renderer": "place_mesh",
+                "clock": { "mode": "real_time" },
+                "continuous": {
+                  "bounds": { "min": [0, 0, 0], "max": [10, 6, 4] },
+                  "walk_speed": 4.0,
+                  "step_distance": 1.0,
+                  "step_mode": "distance",
+                  "surfaces": [
+                    { "id": "mire", "kind": "hazard", "min": [2.0, 0.0, -1.0], "max": [6.0, 6.0, 2.0] }
+                  ]
+                },
+                "place_mesh": {
+                  "materials": [{ "id": "stone", "color": "#888888" }],
+                  "parts": [{ "id": "floor", "material": "stone", "boxes": [{ "min": [0, 0, -0.5], "max": [10, 6, 0] }] }]
+                },
+                "wandering": {
+                  "chance": 1.0,
+                  "every": 1,
+                  "combat": "r2-rules:skirmish",
+                  "encounters": [{ "encounter": "dry_enc", "weight": 1 }],
+                  "zones": {
+                    "mire": {
+                      "chance": 1.0,
+                      "every": 1,
+                      "encounters": [{ "encounter": "bog_enc", "weight": 1 }]
+                    }
+                  }
+                },
+                "entries": {
+                  "start": { "at": [5, 2], "pos": [5.9, 2.5, 0.0], "facing": "east", "yaw": 90 }
+                }
+              },
+              {
+                "type": "area",
+                "id": "warp_src",
+                "name": "Warp Source",
+                "renderer": "place_mesh",
+                "clock": { "mode": "real_time" },
+                "continuous": {
+                  "bounds": { "min": [0, 0, 0], "max": [10, 6, 4] },
+                  "walk_speed": 5.0,
+                  "step_distance": 1.0,
+                  "step_mode": "distance",
+                  "surfaces": [
+                    { "id": "warp_pad", "kind": "hazard", "min": [2.0, 0.0, -1.0], "max": [4.0, 6.0, 2.0], "on_enter": "warp_to_dest" }
+                  ]
+                },
+                "place_mesh": {
+                  "materials": [{ "id": "stone", "color": "#888888" }],
+                  "parts": [{ "id": "floor", "material": "stone", "boxes": [{ "min": [0, 0, -0.5], "max": [10, 6, 0] }] }]
+                },
+                "entries": {
+                  "start": { "at": [1, 2], "pos": [1.5, 2.5, 0.0], "facing": "east", "yaw": 90 }
+                }
+              },
+              {
+                "type": "area",
+                "id": "warp_dest",
+                "name": "Warp Destination",
+                "renderer": "place_mesh",
+                "clock": { "mode": "real_time" },
+                "continuous": {
+                  "bounds": { "min": [0, 0, 0], "max": [10, 6, 4] },
+                  "walk_speed": 5.0,
+                  "step_distance": 0.25,
+                  "step_mode": "distance"
+                },
+                "place_mesh": {
+                  "materials": [{ "id": "stone", "color": "#888888" }],
+                  "parts": [{ "id": "floor", "material": "stone", "boxes": [{ "min": [0, 0, -0.5], "max": [10, 6, 0] }] }]
+                },
+                "entries": {
+                  "start": { "at": [1, 2], "pos": [1.5, 2.5, 0.0], "facing": "east", "yaw": 90 }
+                }
+              },
+              {
                 "type": "npc",
                 "id": "hero",
                 "character": {
@@ -1629,6 +1778,8 @@ public sealed class SharedMovementPipelineTests
             command("go-diag-hall", () => { op({ op: "run_event", event: "r2-camp:to_diag_hall" }); });
             command("go-surface-hall", () => { op({ op: "run_event", event: "r2-camp:to_surface_hall" }); });
             command("go-surface-stop-hall", () => { op({ op: "run_event", event: "r2-camp:to_surface_stop_hall" }); });
+            command("go-mire-exit-hall", () => { op({ op: "run_event", event: "r2-camp:to_mire_exit_hall" }); });
+            command("go-warp-src", () => { op({ op: "run_event", event: "r2-camp:to_warp_src" }); });
 
             on("movement.committed", (e) => {
               if (e.area === "r2-camp:hook_hall" && Number(read("vars.hook_tp_fired") ?? 0) === 0) {
