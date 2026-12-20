@@ -41,7 +41,11 @@ public sealed class ScriptSet
 
     private readonly Dictionary<string, List<ModuleScriptsLoaded>> _hookChains;
 
-    private readonly Dictionary<string, List<ModuleScriptsLoaded>> _commandExtensions;
+    private readonly Dictionary<(string Verb, string Owner), List<(ModuleScriptsLoaded Module, string? RegisteredOwner)>> _commandExtensions;
+
+    private readonly Dictionary<(string Verb, string GateKey), List<(ModuleScriptsLoaded Module, int FormIndex)>> _commandForms;
+
+    private readonly List<ScriptCommandFormInfo> _commandFormCatalog;
 
     private readonly DomainRegistry _registry;
 
@@ -62,7 +66,9 @@ public sealed class ScriptSet
     private ScriptSet(
         List<ModuleScriptsLoaded> modules,
         Dictionary<string, List<ModuleScriptsLoaded>> hookChains,
-        Dictionary<string, List<ModuleScriptsLoaded>> commandExtensions,
+        Dictionary<(string Verb, string Owner), List<(ModuleScriptsLoaded Module, string? RegisteredOwner)>> commandExtensions,
+        Dictionary<(string Verb, string GateKey), List<(ModuleScriptsLoaded Module, int FormIndex)>> commandForms,
+        List<ScriptCommandFormInfo> commandFormCatalog,
         DomainRegistry registry,
         Dictionary<string, (string Module, ScriptBehavior Behavior)> behaviors)
     {
@@ -71,8 +77,13 @@ public sealed class ScriptSet
         _byId = modules.ToDictionary(module => module.Id, module => module, StringComparer.Ordinal);
         _hookChains = hookChains;
         _commandExtensions = commandExtensions;
+        _commandForms = commandForms;
+        _commandFormCatalog = commandFormCatalog;
         _registry = registry;
     }
+
+    /// <summary>Module-added command syntax forms registered via <c>addCommandForm</c>, for <c>help</c> and <c>tales schema</c>.</summary>
+    public IReadOnlyList<ScriptCommandFormInfo> CommandForms => _commandFormCatalog;
 
     /// <summary>Total fresh Jint evaluations performed by <c>project()</c> views on this <see cref="ScriptSet"/>.</summary>
     public int ViewEvaluationCount { get; private set; }
@@ -151,7 +162,10 @@ public sealed class ScriptSet
         Dictionary<string, HashSet<string>> transitiveRequires = ComputeTransitiveRequires(modules);
         List<ModuleScriptsLoaded> loaded = [];
         Dictionary<string, List<ModuleScriptsLoaded>> hookCandidates = new(StringComparer.Ordinal);
-        Dictionary<string, List<ModuleScriptsLoaded>> extensionCandidates = new(StringComparer.Ordinal);
+        Dictionary<(string Verb, string Owner), List<(ModuleScriptsLoaded Module, string? RegisteredOwner)>> extensionCandidates = [];
+        Dictionary<(string Verb, string GateKey), List<(ModuleScriptsLoaded Module, int FormIndex)>> formCandidates = [];
+        List<ScriptCommandFormInfo> formCatalog = [];
+        Dictionary<string, CommandGate> gatesById = registry.Gates.ToDictionary(g => g.Kind, g => g, StringComparer.Ordinal);
         Dictionary<string, string> commandOwners = new(StringComparer.Ordinal);
         foreach (ModuleManifest manifest in modules)
         {
@@ -258,9 +272,9 @@ public sealed class ScriptSet
                 }
             }
 
-            foreach (string extVerb in handlers.CommandExtensions.Keys)
+            foreach (((string extVerb, string? extOwner), _) in handlers.CommandExtensions)
             {
-                if (!registry.ExtensibleVerbs.Contains(extVerb))
+                if (!registry.ExtensibleOwnersByVerb.TryGetValue(extVerb, out IReadOnlySet<string>? validOwners))
                 {
                     problems.Add(new ModuleDiagnostic(
                         "script.command-not-extensible",
@@ -268,16 +282,109 @@ public sealed class ScriptSet
                         manifest.Id,
                         manifest.Source.Location));
                 }
+                else if (extOwner is not null && !validOwners.Contains(extOwner))
+                {
+                    problems.Add(new ModuleDiagnostic(
+                        "script.command-extend-owner",
+                        $"extendCommand(\"{extVerb}\", {{ owner: \"{extOwner}\", ... }}) names owner \"{extOwner}\", which does not own an extensible \"{extVerb}\" command. Valid owners for \"{extVerb}\": {Names(validOwners.Order(StringComparer.Ordinal))}.",
+                        manifest.Id,
+                        manifest.Source.Location));
+                }
                 else
                 {
                     module.CommandExtensions.Add(extVerb);
-                    if (!extensionCandidates.TryGetValue(extVerb, out List<ModuleScriptsLoaded>? owners))
+                    IEnumerable<string> targetOwners = extOwner is not null ? [extOwner] : validOwners;
+                    foreach (string concreteOwner in targetOwners)
                     {
-                        owners = [];
-                        extensionCandidates[extVerb] = owners;
+                        (string, string) key = (extVerb, concreteOwner);
+                        if (!extensionCandidates.TryGetValue(key, out List<(ModuleScriptsLoaded Module, string? RegisteredOwner)>? entries))
+                        {
+                            entries = [];
+                            extensionCandidates[key] = entries;
+                        }
+
+                        // If the same module registered both a specific owner and a wildcard, prefer the specific owner for that concrete owner.
+                        int existingIdx = entries.FindIndex(e => ReferenceEquals(e.Module, module));
+                        if (existingIdx >= 0)
+                        {
+                            if (extOwner is not null)
+                            {
+                                entries[existingIdx] = (module, extOwner);
+                            }
+                        }
+                        else
+                        {
+                            entries.Add((module, extOwner));
+                        }
+                    }
+                }
+            }
+
+            for (int formIdx = 0; formIdx < handlers.CommandForms.Count; formIdx++)
+            {
+                CommandFormRegistration form = handlers.CommandForms[formIdx];
+                if (!registry.ExtensibleVerbs.Contains(form.Verb))
+                {
+                    problems.Add(new ModuleDiagnostic(
+                        "script.command-not-extensible",
+                        $"addCommandForm(\"{form.Verb}\", ...) targets \"{form.Verb}\", which is not an extensible built-in domain command. Extensible verbs: {Names(registry.ExtensibleVerbs.Order(StringComparer.Ordinal))}.",
+                        manifest.Id,
+                        manifest.Source.Location));
+                    continue;
+                }
+
+                List<string> targetGates = [];
+                if (form.Gate is null)
+                {
+                    targetGates.Add("");
+                }
+                else if (form.Gate == "any")
+                {
+                    targetGates.Add("");
+                    foreach (CommandGate gate in registry.Gates)
+                    {
+                        if (gate.Verbs.Contains(form.Verb))
+                        {
+                            targetGates.Add(gate.Kind);
+                        }
+                    }
+                }
+                else if (!gatesById.TryGetValue(form.Gate, out CommandGate? gateDef))
+                {
+                    problems.Add(new ModuleDiagnostic(
+                        "script.command-form-gate",
+                        $"addCommandForm(\"{form.Verb}\", {{ gate: \"{form.Gate}\", ... }}) names unknown gate \"{form.Gate}\". Valid gates: {Names(gatesById.Keys.Order(StringComparer.Ordinal))} (or \"any\").",
+                        manifest.Id,
+                        manifest.Source.Location));
+                    continue;
+                }
+                else if (!gateDef.Verbs.Contains(form.Verb))
+                {
+                    problems.Add(new ModuleDiagnostic(
+                        "script.command-form-gate",
+                        $"addCommandForm(\"{form.Verb}\", {{ gate: \"{form.Gate}\", ... }}) targets gate \"{form.Gate}\", which does not admit verb \"{form.Verb}\". Gate verbs: {Names(gateDef.Verbs.Order(StringComparer.Ordinal))}.",
+                        manifest.Id,
+                        manifest.Source.Location));
+                    continue;
+                }
+                else
+                {
+                    targetGates.Add(form.Gate);
+                }
+
+                ScriptCommandFormInfo info = new(manifest.Id, form.Verb, form.Syntax, form.Description, form.Gate);
+                module.CommandForms.Add(info);
+                formCatalog.Add(info);
+                foreach (string gateKey in targetGates)
+                {
+                    (string, string) key = (form.Verb, gateKey);
+                    if (!formCandidates.TryGetValue(key, out List<(ModuleScriptsLoaded Module, int FormIndex)>? entries))
+                    {
+                        entries = [];
+                        formCandidates[key] = entries;
                     }
 
-                    owners.Add(module);
+                    entries.Add((module, formIdx));
                 }
             }
 
@@ -531,25 +638,60 @@ public sealed class ScriptSet
             }
         }
 
-        Dictionary<string, List<ModuleScriptsLoaded>> commandExtensions = new(StringComparer.Ordinal);
-        foreach ((string verb, List<ModuleScriptsLoaded> owners) in extensionCandidates)
+        Dictionary<(string Verb, string Owner), List<(ModuleScriptsLoaded Module, string? RegisteredOwner)>> commandExtensions = [];
+        HashSet<(string Verb, string First, string Second)> reportedExtConflicts = [];
+        foreach (((string verb, string concreteOwner), List<(ModuleScriptsLoaded Module, string? RegisteredOwner)> entries) in extensionCandidates)
         {
-            if (TryOrderByRequires(owners, transitiveRequires, out List<ModuleScriptsLoaded> ordered, out (string First, string Second)? unrelated))
+            List<ModuleScriptsLoaded> distinctModules = entries.Select(e => e.Module).ToList();
+            if (TryOrderByRequires(distinctModules, transitiveRequires, out List<ModuleScriptsLoaded> ordered, out (string First, string Second)? unrelated))
             {
-                commandExtensions[verb] = ordered;
+                Dictionary<string, string?> regByMod = entries.ToDictionary(e => e.Module.Id, e => e.RegisteredOwner, StringComparer.Ordinal);
+                commandExtensions[(verb, concreteOwner)] = ordered.Select(m => (m, regByMod[m.Id])).ToList();
             }
-            else if (unrelated is (string first, string second))
+            else if (unrelated is (string first, string second) && reportedExtConflicts.Add((verb, first, second)))
             {
                 ModuleManifest conflicting = manifestsById[second];
                 problems.Add(new ModuleDiagnostic(
                     "script.command-extend-conflict",
-                    $"Built-in verb \"{verb}\" is extended by both '{first}' and '{second}', which have no requires relationship to order them. Have one require the other (dependent runs first).",
+                    $"Built-in verb \"{verb}\" (owner \"{concreteOwner}\") is extended by both '{first}' and '{second}', which have no requires relationship to order them. Have one require the other (dependent runs first), or scope each extension to a distinct owner.",
                     conflicting.Id,
                     conflicting.Source.Location));
             }
         }
 
-        return new ScriptSet(loaded, hookChains, commandExtensions, registry, BehaviorCatalog(modules));
+        Dictionary<(string Verb, string GateKey), List<(ModuleScriptsLoaded Module, int FormIndex)>> commandForms = [];
+        HashSet<(string Verb, string First, string Second)> reportedFormConflicts = [];
+        foreach (((string verb, string gateKey), List<(ModuleScriptsLoaded Module, int FormIndex)> entries) in formCandidates)
+        {
+            List<ModuleScriptsLoaded> distinctModules = entries.Select(e => e.Module).DistinctBy(m => m.Id, StringComparer.Ordinal).ToList();
+            if (TryOrderByRequires(distinctModules, transitiveRequires, out List<ModuleScriptsLoaded> ordered, out (string First, string Second)? unrelated))
+            {
+                List<(ModuleScriptsLoaded Module, int FormIndex)> orderedEntries = [];
+                foreach (ModuleScriptsLoaded mod in ordered)
+                {
+                    foreach ((ModuleScriptsLoaded entryMod, int formIndex) in entries)
+                    {
+                        if (ReferenceEquals(entryMod, mod))
+                        {
+                            orderedEntries.Add((entryMod, formIndex));
+                        }
+                    }
+                }
+
+                commandForms[(verb, gateKey)] = orderedEntries;
+            }
+            else if (unrelated is (string first, string second) && reportedFormConflicts.Add((verb, first, second)))
+            {
+                ModuleManifest conflicting = manifestsById[second];
+                problems.Add(new ModuleDiagnostic(
+                    "script.command-form-conflict",
+                    $"Built-in verb \"{verb}\" has command forms added by both '{first}' and '{second}', which have no requires relationship to order them. Have one require the other (dependent runs first).",
+                    conflicting.Id,
+                    conflicting.Source.Location));
+            }
+        }
+
+        return new ScriptSet(loaded, hookChains, commandExtensions, commandForms, formCatalog, registry, BehaviorCatalog(modules));
     }
 
     private static Dictionary<string, HashSet<string>> ComputeTransitiveRequires(IReadOnlyList<ModuleManifest> modules)
@@ -731,30 +873,32 @@ public sealed class ScriptSet
     }
 
     /// <summary>
-    /// Runs any two-phase script verb extensions registered via <c>extendCommand(verb, { decide, run })</c>
-    /// in dependent-first <c>requires</c> order. Phase 1 (<c>decide</c>) is strictly read-only and dice-free;
-    /// Phase 2 (<c>run</c>) executes only when <c>decide</c> returns <c>"take"</c>. Returns <see langword="false"/>
-    /// when every extension passed (leaving built-in command output, RNG, and turn cost untouched).
+    /// Runs any two-phase script verb extensions registered via <c>extendCommand(verb, { owner?, decide, run })</c>
+    /// matching <paramref name="matchedOwner"/> in dependent-first <c>requires</c> order. Phase 1 (<c>decide</c>)
+    /// is strictly read-only and dice-free; Phase 2 (<c>run</c>) executes only when <c>decide</c> returns
+    /// <c>"take"</c>. Returns <see langword="false"/> when every extension passed (leaving built-in command
+    /// output, RNG, and turn cost untouched).
     /// </summary>
-    public bool TryRunCommandExtension(IReadOnlyList<string> words, DomainContext context, out bool costsTime)
+    public bool TryRunCommandExtension(IReadOnlyList<string> words, string matchedOwner, DomainContext context, out bool costsTime)
     {
         costsTime = false;
         string verb = words.Count == 0 ? "" : words[0].ToLowerInvariant();
-        if (!_commandExtensions.TryGetValue(verb, out List<ModuleScriptsLoaded>? chain) || chain.Count == 0)
+        if (!_commandExtensions.TryGetValue((verb, matchedOwner), out List<(ModuleScriptsLoaded Module, string? RegisteredOwner)>? chain) || chain.Count == 0)
         {
             return false;
         }
 
-        foreach (ModuleScriptsLoaded module in chain)
+        foreach ((ModuleScriptsLoaded module, string? registeredOwner) in chain)
         {
+            (string, string?) handlerKey = (verb, registeredOwner);
             string decisionKind = "pass";
             string? refuseReason = null;
-            Call(context, module, $"extendCommand {verb} (decide)", handlers => handlers.CommandExtensions[verb].Decide, (engine, decideFn, state) =>
+            Call(context, module, $"extendCommand {verb} (decide)", handlers => handlers.CommandExtensions[handlerKey].Decide, (engine, decideFn, state) =>
             {
                 JsArray said = new(engine, words.Select(word => (JsValue)new JsString(word)).ToArray());
                 Freeze(engine, said);
-                JsValue raw = engine.Call(decideFn, JsValue.Undefined, [said, state]);
-                (decisionKind, refuseReason) = ParseCommandExtensionDecision(raw, verb);
+                JsValue raw = engine.Call(decideFn, JsValue.Undefined, [said, state, new JsString(matchedOwner)]);
+                (decisionKind, refuseReason) = ParseCommandExtensionDecision(raw, verb, "extendCommand");
                 return false;
             }, readOnly: $"extendCommand(\"{verb}\") decide phase is read-only");
 
@@ -771,11 +915,11 @@ public sealed class ScriptSet
             }
 
             string? runRefusal = null;
-            bool mutated = Call(context, module, $"extendCommand {verb} (run)", handlers => handlers.CommandExtensions[verb].Run, (engine, runFn, state) =>
+            bool mutated = Call(context, module, $"extendCommand {verb} (run)", handlers => handlers.CommandExtensions[handlerKey].Run, (engine, runFn, state) =>
             {
                 JsArray said = new(engine, words.Select(word => (JsValue)new JsString(word)).ToArray());
                 Freeze(engine, said);
-                JsValue result = engine.Call(runFn, JsValue.Undefined, [said, state]);
+                JsValue result = engine.Call(runFn, JsValue.Undefined, [said, state, new JsString(matchedOwner)]);
                 if (!result.IsUndefined() && !result.IsNull())
                 {
                     runRefusal = result.IsString()
@@ -801,7 +945,82 @@ public sealed class ScriptSet
         return false;
     }
 
-    private static (string Kind, string? Reason) ParseCommandExtensionDecision(JsValue raw, string verb)
+    /// <summary>
+    /// Runs any module-added command syntax forms registered via <c>addCommandForm(verb, { syntax, description, gate?, decide, run })</c>
+    /// when no built-in form of <paramref name="words"/>[0] matched, scoped to <paramref name="activeGateId"/>
+    /// (null when no <see cref="CommandGate"/> is open). Uses the same two-phase read-only <c>decide</c> and
+    /// effectful <c>run</c> semantics as <c>extendCommand</c>; returning <c>"pass"</c> leaves fallback behavior,
+    /// RNG, and turn cost untouched.
+    /// </summary>
+    public bool TryRunCommandForm(IReadOnlyList<string> words, string? activeGateId, DomainContext context, out bool costsTime)
+    {
+        costsTime = false;
+        string verb = words.Count == 0 ? "" : words[0].ToLowerInvariant();
+        string gateKey = activeGateId ?? "";
+        if (!_commandForms.TryGetValue((verb, gateKey), out List<(ModuleScriptsLoaded Module, int FormIndex)>? chain) || chain.Count == 0)
+        {
+            return false;
+        }
+
+        foreach ((ModuleScriptsLoaded module, int formIndex) in chain)
+        {
+            string decisionKind = "pass";
+            string? refuseReason = null;
+            Call(context, module, $"addCommandForm {verb} (decide)", handlers => handlers.CommandForms[formIndex].Decide, (engine, decideFn, state) =>
+            {
+                JsArray said = new(engine, words.Select(word => (JsValue)new JsString(word)).ToArray());
+                Freeze(engine, said);
+                JsValue gateArg = activeGateId is null ? JsValue.Null : new JsString(activeGateId);
+                JsValue raw = engine.Call(decideFn, JsValue.Undefined, [said, state, gateArg]);
+                (decisionKind, refuseReason) = ParseCommandExtensionDecision(raw, verb, "addCommandForm");
+                return false;
+            }, readOnly: $"addCommandForm(\"{verb}\") decide phase is read-only");
+
+            if (decisionKind == "pass")
+            {
+                continue;
+            }
+
+            if (decisionKind == "refuse")
+            {
+                context.Emit(new RefusedFact(refuseReason!));
+                costsTime = false;
+                return true;
+            }
+
+            string? runRefusal = null;
+            bool mutated = Call(context, module, $"addCommandForm {verb} (run)", handlers => handlers.CommandForms[formIndex].Run, (engine, runFn, state) =>
+            {
+                JsArray said = new(engine, words.Select(word => (JsValue)new JsString(word)).ToArray());
+                Freeze(engine, said);
+                JsValue gateArg = activeGateId is null ? JsValue.Null : new JsString(activeGateId);
+                JsValue result = engine.Call(runFn, JsValue.Undefined, [said, state, gateArg]);
+                if (!result.IsUndefined() && !result.IsNull())
+                {
+                    runRefusal = result.IsString()
+                        ? result.AsString()
+                        : throw new ScriptValueException($"addCommandForm(\"{verb}\") run handler returns nothing, or a text refusing it, but gave {result}");
+                }
+
+                return runRefusal is null;
+            });
+            if (runRefusal is not null)
+            {
+                context.Emit(new RefusedFact(runRefusal));
+                costsTime = false;
+            }
+            else
+            {
+                costsTime = mutated;
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private static (string Kind, string? Reason) ParseCommandExtensionDecision(JsValue raw, string verb, string apiName = "extendCommand")
     {
         if (raw.IsString())
         {
@@ -811,7 +1030,7 @@ public sealed class ScriptSet
                 return (text, null);
             }
 
-            throw new ScriptValueException($"extendCommand(\"{verb}\") decide returned '{text}'; expected \"pass\", \"take\", or {{ kind: \"refuse\", reason }}");
+            throw new ScriptValueException($"{apiName}(\"{verb}\") decide returned '{text}'; expected \"pass\", \"take\", or {{ kind: \"refuse\", reason }}");
         }
 
         if (raw.IsObject() && !raw.IsArray() && !raw.IsCallable())
@@ -820,7 +1039,7 @@ public sealed class ScriptSet
             JsValue kindVal = obj.Get("kind");
             if (!kindVal.IsString())
             {
-                throw new ScriptValueException($"extendCommand(\"{verb}\") decide object needs a string \"kind\": \"pass\", \"take\", or \"refuse\"");
+                throw new ScriptValueException($"{apiName}(\"{verb}\") decide object needs a string \"kind\": \"pass\", \"take\", or \"refuse\"");
             }
 
             string kind = kindVal.AsString();
@@ -834,7 +1053,7 @@ public sealed class ScriptSet
                 string propName = propKey.AsString();
                 if (propName != "kind" && !(kind == "refuse" && propName == "reason"))
                 {
-                    throw new ScriptValueException($"extendCommand(\"{verb}\") decide object has unknown property '{propName}' for kind '{kind}'");
+                    throw new ScriptValueException($"{apiName}(\"{verb}\") decide object has unknown property '{propName}' for kind '{kind}'");
                 }
             }
 
@@ -848,16 +1067,16 @@ public sealed class ScriptSet
                 JsValue reasonVal = obj.Get("reason");
                 if (!reasonVal.IsString() || string.IsNullOrWhiteSpace(reasonVal.AsString()))
                 {
-                    throw new ScriptValueException($"extendCommand(\"{verb}\") decide {{ kind: \"refuse\", reason }} requires a non-empty string reason");
+                    throw new ScriptValueException($"{apiName}(\"{verb}\") decide {{ kind: \"refuse\", reason }} requires a non-empty string reason");
                 }
 
                 return ("refuse", reasonVal.AsString());
             }
 
-            throw new ScriptValueException($"extendCommand(\"{verb}\") decide object has unknown kind '{kind}'; expected \"pass\", \"take\", or \"refuse\"");
+            throw new ScriptValueException($"{apiName}(\"{verb}\") decide object has unknown kind '{kind}'; expected \"pass\", \"take\", or \"refuse\"");
         }
 
-        throw new ScriptValueException($"extendCommand(\"{verb}\") decide must return \"pass\", \"take\", or {{ kind: \"refuse\", reason }}, but gave {raw}");
+        throw new ScriptValueException($"{apiName}(\"{verb}\") decide must return \"pass\", \"take\", or {{ kind: \"refuse\", reason }}, but gave {raw}");
     }
 
     /// <summary>
@@ -2570,6 +2789,8 @@ public sealed class ScriptSet
 
     private sealed record CommandExtensionRegistration(JsValue Decide, JsValue Run);
 
+    private sealed record CommandFormRegistration(string Verb, string Syntax, string Description, string? Gate, JsValue Decide, JsValue Run);
+
     private sealed record BehaviorRegistration(CommandExtensionRegistration? Verb, Dictionary<string, JsValue> Timers);
 
     /// <summary>The handlers a module's scripts registered in one engine.</summary>
@@ -2577,7 +2798,9 @@ public sealed class ScriptSet
     {
         public Dictionary<string, HookRegistration> Hooks { get; } = new(StringComparer.Ordinal);
 
-        public Dictionary<string, CommandExtensionRegistration> CommandExtensions { get; } = new(StringComparer.Ordinal);
+        public Dictionary<(string Verb, string? Owner), CommandExtensionRegistration> CommandExtensions { get; } = [];
+
+        public List<CommandFormRegistration> CommandForms { get; } = [];
 
         public Dictionary<string, BehaviorRegistration> Behaviors { get; } = new(StringComparer.Ordinal);
 
@@ -2662,7 +2885,63 @@ public sealed class ScriptSet
                 JsValue second = Arg(args, 1);
                 if (!second.IsObject() || second.IsArray() || second.IsCallable())
                 {
-                    throw new ScriptValueException($"extendCommand(\"{verb}\", {{ decide, run }}) needs an object with decide and run functions");
+                    throw new ScriptValueException($"extendCommand(\"{verb}\", {{ owner?, decide, run }}) needs an object with decide and run functions");
+                }
+
+                ObjectInstance obj = second.AsObject();
+                string? owner = null;
+                foreach (JsValue propKey in obj.GetOwnPropertyKeys(Types.String))
+                {
+                    if (!obj.GetOwnProperty(propKey).Enumerable)
+                    {
+                        continue;
+                    }
+
+                    string propName = propKey.AsString();
+                    if (propName is not ("owner" or "decide" or "run"))
+                    {
+                        throw new ScriptValueException($"extendCommand(\"{verb}\", {{ owner?, decide, run }}) has unknown property '{propName}'; allowed properties: owner, decide, run");
+                    }
+                }
+
+                JsValue ownerVal = obj.Get("owner");
+                if (!ownerVal.IsUndefined() && !ownerVal.IsNull())
+                {
+                    if (!ownerVal.IsString() || string.IsNullOrWhiteSpace(ownerVal.AsString()))
+                    {
+                        throw new ScriptValueException($"extendCommand(\"{verb}\", {{ owner, ... }}) requires a non-empty string for \"owner\"");
+                    }
+
+                    owner = ownerVal.AsString().Trim();
+                }
+
+                JsValue decideFn = obj.Get("decide");
+                JsValue runFn = obj.Get("run");
+                if (!decideFn.IsObject() || decideFn.AsObject() is not Jint.Native.Function.Function)
+                {
+                    throw new ScriptValueException($"extendCommand(\"{verb}\", {{ owner?, decide, run }}) needs a function for \"decide\"");
+                }
+
+                if (!runFn.IsObject() || runFn.AsObject() is not Jint.Native.Function.Function)
+                {
+                    throw new ScriptValueException($"extendCommand(\"{verb}\", {{ owner?, decide, run }}) needs a function for \"run\"");
+                }
+
+                if (!handlers.CommandExtensions.TryAdd((verb, owner), new CommandExtensionRegistration(decideFn, runFn)))
+                {
+                    string scope = owner is null ? "" : $" for owner \"{owner}\"";
+                    throw new ScriptValueException($"extendCommand(\"{verb}\", ...){scope} is registered twice");
+                }
+
+                return JsValue.Undefined;
+            });
+            Function(engine, "addCommandForm", 2, args =>
+            {
+                string verb = Text(args, 0, "addCommandForm's verb").Trim().ToLowerInvariant();
+                JsValue second = Arg(args, 1);
+                if (!second.IsObject() || second.IsArray() || second.IsCallable())
+                {
+                    throw new ScriptValueException($"addCommandForm(\"{verb}\", {{ syntax, description, gate?, decide, run }}) needs an object with syntax, description, decide, and run");
                 }
 
                 ObjectInstance obj = second.AsObject();
@@ -2674,29 +2953,49 @@ public sealed class ScriptSet
                     }
 
                     string propName = propKey.AsString();
-                    if (propName is not ("decide" or "run"))
+                    if (propName is not ("syntax" or "description" or "gate" or "decide" or "run"))
                     {
-                        throw new ScriptValueException($"extendCommand(\"{verb}\", {{ decide, run }}) has unknown property '{propName}'; allowed properties: decide, run");
+                        throw new ScriptValueException($"addCommandForm(\"{verb}\", ...) has unknown property '{propName}'; allowed properties: syntax, description, gate, decide, run");
                     }
+                }
+
+                JsValue syntaxVal = obj.Get("syntax");
+                if (!syntaxVal.IsString() || string.IsNullOrWhiteSpace(syntaxVal.AsString()))
+                {
+                    throw new ScriptValueException($"addCommandForm(\"{verb}\", ...) requires a non-empty string for \"syntax\"");
+                }
+
+                JsValue descVal = obj.Get("description");
+                if (!descVal.IsString() || string.IsNullOrWhiteSpace(descVal.AsString()))
+                {
+                    throw new ScriptValueException($"addCommandForm(\"{verb}\", ...) requires a non-empty string for \"description\"");
+                }
+
+                string? gate = null;
+                JsValue gateVal = obj.Get("gate");
+                if (!gateVal.IsUndefined() && !gateVal.IsNull())
+                {
+                    if (!gateVal.IsString() || string.IsNullOrWhiteSpace(gateVal.AsString()))
+                    {
+                        throw new ScriptValueException($"addCommandForm(\"{verb}\", ...) requires a non-empty string for \"gate\"");
+                    }
+
+                    gate = gateVal.AsString().Trim();
                 }
 
                 JsValue decideFn = obj.Get("decide");
                 JsValue runFn = obj.Get("run");
                 if (!decideFn.IsObject() || decideFn.AsObject() is not Jint.Native.Function.Function)
                 {
-                    throw new ScriptValueException($"extendCommand(\"{verb}\", {{ decide, run }}) needs a function for \"decide\"");
+                    throw new ScriptValueException($"addCommandForm(\"{verb}\", ...) needs a function for \"decide\"");
                 }
 
                 if (!runFn.IsObject() || runFn.AsObject() is not Jint.Native.Function.Function)
                 {
-                    throw new ScriptValueException($"extendCommand(\"{verb}\", {{ decide, run }}) needs a function for \"run\"");
+                    throw new ScriptValueException($"addCommandForm(\"{verb}\", ...) needs a function for \"run\"");
                 }
 
-                if (!handlers.CommandExtensions.TryAdd(verb, new CommandExtensionRegistration(decideFn, runFn)))
-                {
-                    throw new ScriptValueException($"extendCommand(\"{verb}\", ...) is registered twice");
-                }
-
+                handlers.CommandForms.Add(new CommandFormRegistration(verb, syntaxVal.AsString().Trim(), descVal.AsString().Trim(), gate, decideFn, runFn));
                 return JsValue.Undefined;
             });
             Function(engine, "behavior", 2, args =>
@@ -2956,8 +3255,11 @@ public sealed class ModuleScriptsLoaded(string id, ScriptProgram program, Module
     /// <summary>Subset of <see cref="Hooks"/> registered with the two-phase <c>{ when, run }</c> form.</summary>
     public HashSet<string> TwoPhaseHooks { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>Built-in domain command verbs extended via <c>extendCommand(verb, { decide, run })</c>.</summary>
+    /// <summary>Built-in domain command verbs extended via <c>extendCommand(verb, { owner?, decide, run })</c>.</summary>
     public HashSet<string> CommandExtensions { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Module-added command syntax forms registered via <c>addCommandForm(verb, { syntax, description, gate?, decide, run })</c>.</summary>
+    public List<ScriptCommandFormInfo> CommandForms { get; } = [];
 
     public HashSet<string> Events { get; } = new(StringComparer.Ordinal);
 
@@ -3014,3 +3316,6 @@ public sealed class LoadedBehavior(string qualifiedId, ScriptBehavior declared, 
 
 /// <summary>Optional help text registered on a module script command.</summary>
 public sealed record ScriptCommandInfo(string? Usage, string? Description);
+
+/// <summary>Metadata for a module-added command syntax form registered via <c>addCommandForm</c>.</summary>
+public sealed record ScriptCommandFormInfo(string ModuleId, string Verb, string Syntax, string Description, string? Gate);

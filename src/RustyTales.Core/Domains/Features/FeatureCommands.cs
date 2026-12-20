@@ -544,6 +544,9 @@ internal static class FeatureCommands
     {
         public override string Verb => "verbose";
 
+        // Protected host diagnostic verbosity switch, not a gameplay verb.
+        public override bool Extensible => false;
+
         public override bool CostsTime(IReadOnlyList<string> words) => false;
 
         public override IReadOnlyList<string> Syntax => ["verbose [on|off|toggle|default]"];

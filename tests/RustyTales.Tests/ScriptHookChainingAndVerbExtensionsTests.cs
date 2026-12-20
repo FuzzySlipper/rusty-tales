@@ -902,12 +902,14 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
 
         scratch.Write("own-camp/scripts/ext.ts", """
             extendCommand("identify", {
+                owner: "equipment",
                 decide: () => "take",
                 run: () => {
                     say("ext-identify-handled");
                 },
             });
             extendCommand("pass", {
+                owner: "clock",
                 decide: () => "take",
                 run: () => {
                     say("ext-pass-handled");

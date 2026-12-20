@@ -230,6 +230,9 @@ public sealed class ChoicesDomain : ITalesDomain
     {
         public override string Verb => "choose";
 
+        // Protected modal choice input; extending could deadlock pending menus/checks.
+        public override bool Extensible => false;
+
         public override IReadOnlyList<string> Syntax => ["choose <n>"];
 
         public override string Description => "Answers the waiting menu with its option n, or a check or payment with the member who makes it.";
@@ -252,6 +255,9 @@ public sealed class ChoicesDomain : ITalesDomain
     {
         public override string Verb => "answer";
 
+        // Protected modal text-prompt input; extending could deadlock pending prompts.
+        public override bool Extensible => false;
+
         public override IReadOnlyList<string> Syntax => ["answer <text>"];
 
         public override string Description => "Submits a typed answer to the waiting text prompt.";
@@ -273,6 +279,9 @@ public sealed class ChoicesDomain : ITalesDomain
     private sealed class CancelCommand : Command<bool>
     {
         public override string Verb => "cancel";
+
+        // Protected modal text-prompt cancellation; extending could deadlock pending prompts.
+        public override bool Extensible => false;
 
         public override IReadOnlyList<string> Syntax => ["cancel"];
 

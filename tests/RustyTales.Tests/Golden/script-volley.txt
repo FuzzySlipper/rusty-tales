@@ -95,10 +95,16 @@ A script registers handlers at its top level, and does everything else inside th
                                                 the same global hook are a load-time error. For chained mutating hooks that
                                                 need `roll()`, pass `{ when, run }`: `when` runs read-only and `run` executes
                                                 only when `when` returns true.
-  extendCommand(verb, { decide, run })          extends an opted-in built-in domain verb in two phases (dependent-first along
-                                                `requires`): read-only `decide(words, state)` returns "pass" (leaving verb,
-                                                RNG, and turn cost untouched), { kind: "refuse", reason }, or "take";
-                                                effectful `run(words, state)` executes only on "take".
+  extendCommand(verb, { owner?, decide, run })  wraps a matched built-in domain verb in two phases (dependent-first along
+                                                `requires`); ordinary gameplay commands are extensible by default (protected
+                                                modal/meta commands opt out). Optional `owner` scopes shared verbs (such as
+                                                "identify" or "pass") to one owning domain. Read-only `decide(words, state, owner)`
+                                                returns "pass" (leaving verb, RNG, and turn cost untouched),
+                                                { kind: "refuse", reason }, or "take"; effectful `run(words, state, owner)` runs only on "take".
+  addCommandForm(verb, { syntax, description,   adds an alternate syntax form to an extensible built-in verb when no built-in
+                 gate?, decide, run })          form matches (after the active CommandGate allows the verb; omit `gate` for
+                                                outside gates, or pass a gate ID / "any"). Shares two-phase `decide`/`run`
+                                                and surfaces syntax/description in `help` and `tales schema`.
   on(name, (event, state) => { ... })           handles a domain event point (after C# handlers), a directly required module's
                                                 declared exported event ("<module>:<event>"), or a deprecated legacy signal ("signal:<name>");
                                                 every subscribed module's handler runs, in load order.

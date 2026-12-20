@@ -1154,6 +1154,25 @@ public sealed partial class CampaignRunner
 
         string query = topic.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries)[0].ToLowerInvariant();
         (List<string> syntaxes, List<string> descriptions) = SyntaxesForVerb(_rules.Domains, query);
+        List<ScriptCommandFormInfo> extraForms = _rules.Scripts?.CommandForms
+            .Where(form => string.Equals(form.Verb, query, StringComparison.Ordinal))
+            .ToList() ?? [];
+        foreach (ScriptCommandFormInfo form in extraForms)
+        {
+            if (!syntaxes.Contains(form.Syntax, StringComparer.Ordinal))
+            {
+                syntaxes.Add(form.Syntax);
+            }
+
+            string desc = form.Gate is null
+                ? $"{form.Description} (module '{form.ModuleId}')"
+                : $"{form.Description} (module '{form.ModuleId}', gate: {form.Gate})";
+            if (!descriptions.Contains(desc, StringComparer.Ordinal))
+            {
+                descriptions.Add(desc);
+            }
+        }
+
         if (syntaxes.Count > 0)
         {
             facts.Add(new TextFact($"Usage: {string.Join(" | ", syntaxes)}"));

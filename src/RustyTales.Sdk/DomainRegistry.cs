@@ -22,11 +22,35 @@ public sealed class DomainRegistry
         ReadHooks = registrations.SelectMany(registration => registration.ReadHooks).ToList();
         SetChecks = registrations.SelectMany(registration => registration.SetChecks).ToList();
         Sections = registrations.SelectMany(registration => registration.Sections).ToList();
-        Commands = registrations.SelectMany(registration => registration.Commands).ToList();
-        ExtensibleVerbs = Commands
-            .Where(command => command.Extensible)
-            .Select(command => command.Verb)
-            .ToHashSet(StringComparer.Ordinal);
+        CommandEntries = registrations
+            .SelectMany(registration => registration.Commands.Select(command => (registration.Domain.Id, command)))
+            .ToList();
+        Commands = CommandEntries.Select(entry => entry.Command).ToList();
+        Dictionary<string, HashSet<string>> ownersByVerb = new(StringComparer.Ordinal);
+        HashSet<string> allOwners = new(StringComparer.Ordinal);
+        foreach ((string owner, ICommand command) in CommandEntries)
+        {
+            if (!command.Extensible)
+            {
+                continue;
+            }
+
+            if (!ownersByVerb.TryGetValue(command.Verb, out HashSet<string>? owners))
+            {
+                owners = new HashSet<string>(StringComparer.Ordinal);
+                ownersByVerb[command.Verb] = owners;
+            }
+
+            owners.Add(owner);
+            allOwners.Add(owner);
+        }
+
+        ExtensibleOwnersByVerb = ownersByVerb.ToDictionary(
+            entry => entry.Key,
+            entry => (IReadOnlySet<string>)entry.Value,
+            StringComparer.Ordinal);
+        ExtensibleOwners = allOwners;
+        ExtensibleVerbs = ownersByVerb.Keys.ToHashSet(StringComparer.Ordinal);
         Gates = registrations.SelectMany(registration => registration.Gates).ToList();
         Slices = registrations.SelectMany(registration => registration.Slices).ToList();
         Sights = registrations.SelectMany(registration => registration.Sights).ToList();
@@ -72,8 +96,17 @@ public sealed class DomainRegistry
 
     public IReadOnlyList<ICommand> Commands { get; }
 
-    /// <summary>Built-in domain command verbs that explicitly opted into two-phase script extensions (<see cref="ICommand.Extensible"/>).</summary>
+    /// <summary>Every registered command paired with its owning domain ID, in registration order.</summary>
+    public IReadOnlyList<(string Owner, ICommand Command)> CommandEntries { get; }
+
+    /// <summary>Built-in domain command verbs that allow two-phase script extensions and module-added command forms (<see cref="ICommand.Extensible"/>).</summary>
     public IReadOnlySet<string> ExtensibleVerbs { get; }
+
+    /// <summary>For each extensible verb, the domain IDs owning an extensible <see cref="ICommand"/> for that verb.</summary>
+    public IReadOnlyDictionary<string, IReadOnlySet<string>> ExtensibleOwnersByVerb { get; }
+
+    /// <summary>All domain IDs that own at least one extensible <see cref="ICommand"/>.</summary>
+    public IReadOnlySet<string> ExtensibleOwners { get; }
 
     public IReadOnlyList<CommandGate> Gates { get; }
 
@@ -312,10 +345,11 @@ public sealed class DomainRegistry
     public bool TryRun(IReadOnlyList<string> words, DomainContext context) => TryRun(words, context, out _);
 
     /// <summary>
-    /// Runs the first registered command whose syntax the words match, else the
-    /// loaded module script command with their verb. Sets <paramref name="costsTime"/>
-    /// to <see langword="false"/> for pure inspection/meta commands and non-mutating
-    /// script commands (e.g. read-only status printouts).
+    /// Runs the first registered command whose syntax the words match (passing its owning domain ID
+    /// to any matching <c>extendCommand</c> handlers), else any module-added <c>addCommandForm</c>
+    /// handler for the verb permitted by the active <see cref="CommandGate"/>, else the loaded module
+    /// script <c>command(...)</c> with their verb. Sets <paramref name="costsTime"/> to
+    /// <see langword="false"/> for pure inspection/meta commands and non-mutating script commands.
     /// </summary>
     public bool TryRun(IReadOnlyList<string> words, DomainContext context, out bool costsTime)
     {
@@ -326,7 +360,7 @@ public sealed class DomainRegistry
         }
 
         string verb = words[0].ToLowerInvariant();
-        foreach (ICommand command in Commands)
+        foreach ((string owner, ICommand command) in CommandEntries)
         {
             if (command.Verb != verb || !command.Matches(words, context))
             {
@@ -335,7 +369,7 @@ public sealed class DomainRegistry
 
             if (command.Extensible
                 && context.Scripts is ScriptSet extensions
-                && extensions.TryRunCommandExtension(words, context, out bool extensionCostsTime))
+                && extensions.TryRunCommandExtension(words, owner, context, out bool extensionCostsTime))
             {
                 costsTime = extensionCostsTime;
                 return true;
@@ -348,7 +382,18 @@ public sealed class DomainRegistry
             }
         }
 
-        if (context.Scripts is ScriptSet scripts && scripts.TryRunCommand(words, context, out bool mutated))
+        CommandGate? openGate = Gates.FirstOrDefault(gate => gate.Open(context.State) is not null);
+        if ((openGate is null || openGate.Verbs.Contains(verb))
+            && context.Scripts is ScriptSet formScripts
+            && formScripts.TryRunCommandForm(words, openGate?.Kind, context, out bool formCostsTime))
+        {
+            costsTime = formCostsTime;
+            return true;
+        }
+
+        if (openGate is null
+            && context.Scripts is ScriptSet scripts
+            && scripts.TryRunCommand(words, context, out bool mutated))
         {
             costsTime = mutated;
             return true;

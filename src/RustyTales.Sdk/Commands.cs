@@ -28,10 +28,12 @@ public interface ICommand
 
     /// <summary>
     /// Whether module scripts may register two-phase verb extensions (<c>extendCommand(verb, ...)</c>)
-    /// around this built-in domain command (default <see langword="false"/>, keeping core host and
-    /// modal/meta commands protected unless a domain explicitly opts a verb in).
+    /// or module-added syntax forms (<c>addCommandForm(verb, ...)</c>) on this built-in domain command.
+    /// Defaults to <see langword="true"/> so ordinary gameplay commands are extensible without C# PRs;
+    /// protected modal, meta, or internal transport commands override this to <see langword="false"/>
+    /// with a documented reason.
     /// </summary>
-    bool Extensible => false;
+    bool Extensible => true;
 
     /// <summary>
     /// Whether <paramref name="words"/> match this command's syntax and context without running or
@@ -61,7 +63,7 @@ public abstract class Command<TPayload> : ICommand
 
     public virtual bool CostsTime(IReadOnlyList<string> words) => true;
 
-    public virtual bool Extensible => false;
+    public virtual bool Extensible => true;
 
     public bool Matches(IReadOnlyList<string> words, DomainContext context) => TryParse(words, context, out _);
 

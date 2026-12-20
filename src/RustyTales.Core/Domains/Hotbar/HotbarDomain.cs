@@ -1247,6 +1247,9 @@ public sealed class HotbarDomain : ITalesDomain
     {
         public override string Verb => "ui-drop";
 
+        // Protected internal UI drag-and-drop transport command (extensible via the ui.drop hook instead).
+        public override bool Extensible => false;
+
         public override IReadOnlyList<string> Syntax =>
         [
             "ui-drop <source_kind> <source_id> <target_kind> <target_id> [source_member] [source_slot] [x] [y]",

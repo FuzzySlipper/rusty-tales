@@ -189,11 +189,22 @@ public static class ScriptDeclarations
         string extensibleUnion = registry.ExtensibleVerbs.Count == 0
             ? "never"
             : string.Join(" | ", registry.ExtensibleVerbs.Order(StringComparer.Ordinal).Select(Quote));
-        text.AppendLine("/** Built-in domain command verbs that explicitly opted into two-phase script extensions. */");
+        string ownerUnion = registry.ExtensibleOwners.Count == 0
+            ? "never"
+            : string.Join(" | ", registry.ExtensibleOwners.Order(StringComparer.Ordinal).Select(Quote));
+        IEnumerable<string> gateIds = registry.Gates.Select(g => g.Kind).Append("any").Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+        string gateUnion = string.Join(" | ", gateIds.Select(Quote));
+        text.AppendLine("/** Built-in domain command verbs that allow two-phase script extensions and module-added command forms (ordinary gameplay commands are extensible by default; protected modal/meta commands opt out). */");
         text.Append("type ExtensibleCommandVerb = ").Append(extensibleUnion).AppendLine(";");
+        text.AppendLine("/** Domain IDs owning extensible built-in commands (pass as `owner` on extendCommand to scope shared verbs like \"identify\" or \"pass\"). */");
+        text.Append("type CommandOwner = ").Append(ownerUnion).AppendLine(";");
+        text.AppendLine("/** Active CommandGate IDs (or \"any\") for scoping addCommandForm inside modal services like shop or vault. */");
+        text.Append("type CommandGateId = ").Append(gateUnion).AppendLine(";");
         text.AppendLine("type CommandExtensionDecision = \"pass\" | \"take\" | { readonly kind: \"pass\" } | { readonly kind: \"take\" } | { readonly kind: \"refuse\"; readonly reason: string };");
-        text.AppendLine("/** Extends an opted-in built-in domain verb in two phases (dependent-first along requires): read-only `decide(words, state)` returns \"pass\", { kind: \"refuse\", reason }, or \"take\"; effectful `run(words, state)` runs only on \"take\". */");
-        text.AppendLine("declare function extendCommand(verb: ExtensibleCommandVerb, extension: { readonly decide: (words: readonly string[], state: State) => CommandExtensionDecision; readonly run: (words: readonly string[], state: State) => string | void }): void;");
+        text.AppendLine("/** Wraps a matched built-in domain command in two phases (dependent-first along requires): optional `owner` restricts to one owning domain on shared verbs; read-only `decide(words, state, owner)` returns \"pass\", { kind: \"refuse\", reason }, or \"take\"; effectful `run(words, state, owner)` runs only on \"take\". */");
+        text.AppendLine("declare function extendCommand(verb: ExtensibleCommandVerb, extension: { readonly owner?: CommandOwner; readonly decide: (words: readonly string[], state: State, owner: string) => CommandExtensionDecision; readonly run: (words: readonly string[], state: State, owner: string) => string | void }): void;");
+        text.AppendLine("/** Adds an alternate syntax form to an extensible built-in verb, tried when no built-in form matches (after the active CommandGate allows the verb). Omit `gate` to run outside gates; pass a gate ID (or \"any\") to run inside a gate. Shares two-phase read-only `decide(words, state, gate)` and effectful `run(words, state, gate)`; surfaced in help and schema. */");
+        text.AppendLine("declare function addCommandForm(verb: ExtensibleCommandVerb, form: { readonly syntax: string; readonly description: string; readonly gate?: CommandGateId; readonly decide: (words: readonly string[], state: State, gate: string | null) => CommandExtensionDecision; readonly run: (words: readonly string[], state: State, gate: string | null) => string | void }): void;");
         text.AppendLine("/** Handles a domain event, a typed exported module event (\"<module>:<event>\"), or a legacy signal (\"signal:<name>\"). */");
         text.AppendLine("declare function on<K extends keyof Events>(name: K, handler: (event: Events[K], state: State) => void): void;");
         text.AppendLine("declare function on<K extends keyof ExportedEvents>(name: K, handler: (event: ExportedEvents[K], state: State) => void): void;");
