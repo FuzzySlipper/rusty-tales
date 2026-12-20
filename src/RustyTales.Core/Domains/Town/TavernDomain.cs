@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
@@ -62,7 +63,40 @@ public sealed class TavernDomain : ITalesDomain
             Leave,
             context => Show(CampaignContext.Of(context))));
         domain.Fact("tavern", "An open tavern's active party and roster, and the coin they hold.");
+        domain.ProjectionSlice(new ProjectionSlice(
+            "tavern",
+            context => ProjectTavern(CampaignContext.Of(context)),
+            ScriptType: "{ readonly text: string; readonly party: readonly string[]; readonly roster: readonly string[]; readonly stranded: readonly string[]; } | null"));
+        domain.ProjectionSlice(new ProjectionSlice(
+            "strandedHere",
+            context => ProjectStrandedHere(CampaignContext.Of(context)),
+            ScriptType: "readonly ({ readonly number: number; readonly name: string; })[]"));
         domain.SetCheck("event.tavern", Check);
+    }
+
+    private static JsonNode? ProjectTavern(CampaignContext campaign)
+    {
+        if (campaign.Runner.Tavern.Snapshot() is not TavernFact tavern)
+        {
+            return null;
+        }
+
+        return new JsonObject
+        {
+            ["text"] = tavern.Text,
+            ["party"] = new JsonArray(tavern.Party.Select(line => (JsonNode)line).ToArray()),
+            ["roster"] = new JsonArray(tavern.Roster.Select(line => (JsonNode)line).ToArray()),
+            ["stranded"] = new JsonArray(tavern.Stranded.Select(line => (JsonNode)line).ToArray()),
+        };
+    }
+
+    private static JsonNode ProjectStrandedHere(CampaignContext campaign)
+    {
+        return new JsonArray(campaign.Runner.Tavern.StrandedHere().Select((entry, idx) => (JsonNode)new JsonObject
+        {
+            ["number"] = idx + 1,
+            ["name"] = entry.Character.Name,
+        }).ToArray());
     }
 
     /// <summary>A tavern forms the party, so a module set with a tavern needs the party domain.</summary>

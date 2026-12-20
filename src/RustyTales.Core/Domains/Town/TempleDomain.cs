@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
@@ -62,6 +63,30 @@ public sealed class TempleDomain : ITalesDomain
             Leave,
             context => Show(CampaignContext.Of(context))));
         domain.Fact("temple", "An open temple's services and what each costs for each party member.");
+        domain.ProjectionSlice(new ProjectionSlice(
+            "temple",
+            context => ProjectTemple(CampaignContext.Of(context)),
+            ScriptType: "{ readonly text: string; readonly services: readonly ({ readonly number: number; readonly label: string; readonly currency: string; readonly prices: readonly number[]; })[]; } | null"));
+    }
+
+    private static JsonNode? ProjectTemple(CampaignContext campaign)
+    {
+        if (campaign.Runner.Temple.Snapshot() is not TempleFact temple)
+        {
+            return null;
+        }
+
+        return new JsonObject
+        {
+            ["text"] = temple.Text,
+            ["services"] = new JsonArray(temple.Services.Select(service => (JsonNode)new JsonObject
+            {
+                ["number"] = service.Number,
+                ["label"] = service.Label,
+                ["currency"] = service.Currency.QualifiedId,
+                ["prices"] = new JsonArray(service.Prices.Select(price => (JsonNode)JsonValue.Create(price)!).ToArray()),
+            }).ToArray()),
+        };
     }
 
     private static string Refusal(DomainContext context)

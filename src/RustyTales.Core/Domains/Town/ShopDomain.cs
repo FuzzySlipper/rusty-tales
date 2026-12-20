@@ -1,6 +1,7 @@
 using RustyTales.Kernel.Modules;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
@@ -156,6 +157,10 @@ public sealed class ShopDomain : ITalesDomain
         domain.Fact("shop", "What an open shop sells, at what price and how many are left, and what it would pay for the party's items.");
         domain.Fact("item_repaired", "An open shop repaired a damaged or broken carried/equipped item.");
         domain.Fact("shop_theft", "A party member attempted to steal stock from an open shop.");
+        domain.ProjectionSlice(new ProjectionSlice(
+            "shop",
+            context => ProjectShop(CampaignContext.Of(context)),
+            ScriptType: "{ readonly text: string; readonly balances: Readonly<Record<string, number>>; readonly stock: readonly ({ readonly number: number; readonly id: string; readonly name: string; readonly price: number; readonly currency: string; readonly holder: string | null; readonly remaining: number | null; readonly sellable: boolean; readonly refusalReason: string | null; readonly identified: boolean; readonly cursed: boolean; readonly charges: number | null; readonly offer: string | null; readonly place: string | null; readonly cell: number | null; readonly slot: string | null; readonly slot_position: number | null; readonly owner: string | null; readonly state: Readonly<Record<string, string | number | boolean>> | null; })[]; readonly carried: readonly ({ readonly number: number; readonly id: string; readonly name: string; readonly price: number; readonly currency: string; readonly holder: string | null; readonly remaining: number | null; readonly sellable: boolean; readonly refusalReason: string | null; readonly identified: boolean; readonly cursed: boolean; readonly charges: number | null; readonly offer: string | null; readonly place: string | null; readonly cell: number | null; readonly slot: string | null; readonly slot_position: number | null; readonly owner: string | null; readonly state: Readonly<Record<string, string | number | boolean>> | null; })[]; readonly buyingCurrency: string | null; readonly buyingMaxValue: number | null; readonly canIdentify: boolean; readonly canUncurse: boolean; readonly canRepair: boolean; readonly canSteal: boolean; } | null"));
         domain.ClockJump(new ClockJumpHandler("shop.restock", RestockShops));
         domain.ScriptOperation(new ScriptOperation(BuyOfferOp, ApplyBuyOffer));
         domain.ScriptOperation(new ScriptOperation(SellItemOp, ApplySellItem));
@@ -165,6 +170,78 @@ public sealed class ShopDomain : ITalesDomain
             [],
             ScriptField.RecordOf("offers", ShopOffersInfo, "Open shop offers and carried items, or null.", nullable: true),
             (context, _) => QueryShopOffers(CampaignContext.Of(context))));
+    }
+
+    private static JsonNode? ProjectShop(CampaignContext campaign)
+    {
+        if (campaign.Runner.Shop.Snapshot() is not ShopFact shop)
+        {
+            return null;
+        }
+
+        JsonObject balances = [];
+        foreach ((Definition currency, decimal amount) in shop.Balances)
+        {
+            balances[currency.QualifiedId] = amount;
+        }
+
+        return new JsonObject
+        {
+            ["text"] = shop.Text,
+            ["balances"] = balances,
+            ["stock"] = ProjectShopOffers(shop.Stock),
+            ["carried"] = ProjectShopOffers(shop.Carried),
+            ["buyingCurrency"] = shop.BuyingCurrency?.QualifiedId,
+            ["buyingMaxValue"] = shop.MaxBuyValue,
+            ["canIdentify"] = shop.CanIdentify,
+            ["canUncurse"] = shop.CanUncurse,
+            ["canRepair"] = shop.CanRepair,
+            ["canSteal"] = shop.CanSteal,
+        };
+    }
+
+    private static JsonArray ProjectShopOffers(IReadOnlyList<ShopOffer> offers)
+    {
+        return new JsonArray(offers.Select(offer =>
+        {
+            JsonObject? stateObj = null;
+            if (offer.State is not null)
+            {
+                stateObj = [];
+                foreach ((string key, Value val) in offer.State)
+                {
+                    stateObj[key] = val.Type switch
+                    {
+                        ExprType.Boolean => JsonValue.Create(val.Boolean),
+                        ExprType.Number => JsonValue.Create(val.Number),
+                        _ => JsonValue.Create(val.Text),
+                    };
+                }
+            }
+
+            return (JsonNode)new JsonObject
+            {
+                ["number"] = offer.Number,
+                ["id"] = offer.Item.QualifiedId,
+                ["name"] = offer.DisplayName ?? offer.Item.Name,
+                ["price"] = offer.Price,
+                ["currency"] = offer.Currency.QualifiedId,
+                ["holder"] = offer.Holder,
+                ["remaining"] = offer.Remaining,
+                ["sellable"] = offer.Sellable,
+                ["refusalReason"] = offer.RefusalReason,
+                ["identified"] = offer.Identified,
+                ["cursed"] = offer.Cursed,
+                ["charges"] = offer.Charges,
+                ["offer"] = offer.OfferKey,
+                ["place"] = offer.Place,
+                ["cell"] = offer.Cell,
+                ["slot"] = offer.Slot,
+                ["slot_position"] = offer.SlotPosition,
+                ["owner"] = offer.Owner,
+                ["state"] = stateObj,
+            };
+        }).ToArray());
     }
 
     private static void ApplyBuyOffer(DomainContext context, JsonElement json)

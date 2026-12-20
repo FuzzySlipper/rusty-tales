@@ -207,23 +207,23 @@ public sealed class ScriptProjectViewAndShopProofTests
     {
         using TempModules scratch = new();
 
-        // 1. TypeScript rejects Game-only SessionProjection fields (strandedHere, shop) and Map/Set view returns, while accepting interface-typed view results.
+        // 1. TypeScript rejects genuine Game-only SessionProjection fields (log, picture) and Map/Set view returns, while accepting interface-typed view results.
         WriteMinimalBase(
             scratch,
             "bad-reads-rules",
             "bad-reads-camp",
             campScriptsJson: """{ "files": ["scripts/views.ts"], "state": { "x": 1 } }""");
         scratch.Write("bad-reads-camp/scripts/views.ts", """
-            project("bad_game_field", { reads: ["strandedHere"] }, (state, reads) => ({ x: state.x, reads }));
+            project("bad_game_field", { reads: ["log"] }, (state, reads) => ({ x: state.x, reads }));
             project("bad_map_view", (_state) => ({ bag: new Map([["a", 1]]) }));
             """);
 
         (int badTsCode, string badTsOut) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "bad-reads-camp"));
         Assert.NotEqual(0, badTsCode);
-        Assert.Contains("strandedHere", badTsOut, StringComparison.Ordinal);
+        Assert.Contains("log", badTsOut, StringComparison.Ordinal);
         Assert.Contains("Map", badTsOut, StringComparison.Ordinal);
 
-        // 2. Runtime ScriptSet.Load also rejects forged compiled JS naming Game-only fields, panels, or views in reads.
+        // 2. Runtime ScriptSet.Load also rejects forged compiled JS naming genuine Game-only fields, panels, or views in reads.
         scratch.Write("bad-reads-camp/scripts/views.ts", """
             interface OkView {
               readonly x: number;
@@ -239,13 +239,13 @@ public sealed class ScriptProjectViewAndShopProofTests
 
         string compiledJs = Path.Combine(scratch.Root, "bad-reads-camp", "scripts", "out", "views.js");
         File.WriteAllText(compiledJs, """
-            project("bad_game_field", { reads: ["shop"] }, (state, reads) => ({ x: state.x }));
+            project("bad_game_field", { reads: ["picture"] }, (state, reads) => ({ x: state.x }));
             project("bad_panels", { reads: ["panels"] }, (state, reads) => ({ x: state.x }));
             project("bad_views", { reads: ["views"] }, (state, reads) => ({ x: state.x }));
             """);
         ModuleSet forgedLoad = ModuleLoader.Load(Path.Combine(scratch.Root, "bad-reads-camp"), [scratch.Root], domains: BuiltIn);
         Assert.NotEmpty(forgedLoad.Diagnostics);
-        Assert.Contains(forgedLoad.Diagnostics, d => d.Rule == "script.view-read" && d.Message.Contains("shop", StringComparison.Ordinal));
+        Assert.Contains(forgedLoad.Diagnostics, d => d.Rule == "script.view-read" && d.Message.Contains("picture", StringComparison.Ordinal));
         Assert.Contains(forgedLoad.Diagnostics, d => d.Rule == "script.view-read" && d.Message.Contains("panels", StringComparison.Ordinal));
         Assert.Contains(forgedLoad.Diagnostics, d => d.Rule == "script.view-read" && d.Message.Contains("views", StringComparison.Ordinal));
 
@@ -1176,5 +1176,122 @@ public sealed class ScriptProjectViewAndShopProofTests
         string baseProbe = Assert.Single(baseline.Execute("roll-probe", DeterministicRandom.Shared).OfType<ScriptSaidFact>()).Text;
         string afterUiProbe = Assert.Single(runner.Execute("roll-probe", DeterministicRandom.Shared).OfType<ScriptSaidFact>()).Text;
         Assert.Equal(baseProbe, afterUiProbe);
+    }
+
+    [Fact]
+    public void TownServiceProjectionSlices_work_in_project_and_SessionProjection_and_absent_domains_project_cleanly()
+    {
+        using TempModules scratch = new();
+        WriteMinimalBase(
+            scratch,
+            "town-rules",
+            "town-camp",
+            campScriptsJson: """{ "files": ["scripts/town.ts"], "state": {} }""",
+            extraRulesDefs: """
+                  { "type": "economy", "id": "econ", "sell_fraction": 0.5 },
+                  { "type": "item_state", "id": "mark", "value_type": "text", "initial": "'mint'", "description": "Mint mark." },
+                  { "type": "class", "id": "sage", "name": "Sage", "levels": [{ "xp": 0, "hp": "6" }] },
+                  { "type": "advancement", "id": "adv", "name": "Adv", "experience": "class", "training": { "cost": "10", "currency": "gold", "days": "1" }, "reclass": { "cost": "5", "currency": "gold" } },
+                  { "type": "item", "id": "charm", "name": "Charm", "kind": "gear", "weight": 1, "cost": 10, "currency": "gold", "state": { "mark": "'mint'" } }
+                """,
+            extraCampDefs: """
+                  { "type": "event", "id": "town_shop", "kind": "shop", "text": "Market.", "items": [{ "item": "town-rules:charm" }] },
+                  { "type": "event", "id": "town_temple", "kind": "temple", "text": "Shrine.", "services": [{ "label": "Bless", "cost": "5", "currency": "town-rules:gold", "operations": [{ "op": "heal", "track": "town-rules:hp", "amount": "1" }] }] },
+                  { "type": "event", "id": "town_train", "kind": "training", "text": "Guildhall." },
+                  { "type": "event", "id": "town_tavern", "kind": "tavern", "text": "Inn." }
+                """);
+
+        // Read ALL 6 town-service slices directly in a strongly-typed project() view!
+        scratch.Write("town-camp/scripts/town.ts", """
+            project("town_slices", { reads: ["shop", "temple", "training", "reclassClasses", "tavern", "strandedHere"] }, (_state, reads) => ({
+              shop: reads.shop,
+              temple: reads.temple,
+              training: reads.training,
+              reclassClasses: reads.reclassClasses,
+              tavern: reads.tavern,
+              strandedHere: reads.strandedHere,
+            }));
+            """);
+
+        (int valCode, string valOut) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "town-camp"));
+        Assert.True(valCode == 0, valOut);
+
+        (RuleSet rules, CampaignRunner runner) = StartCampaign(scratch, "town-camp");
+        Definition charm = rules.Find(DefinitionTypes.Item, "town-rules:charm", out _)!;
+        runner.State.Party[0].Pack.Put(0, ItemCopy.Default(charm));
+
+        // 1. All closed initially: shop/temple/training/reclassClasses/tavern are null, strandedHere is [].
+        ScriptViewFact closedView = Assert.Single(runner.Execute("view town_slices", DeterministicRandom.Shared).OfType<ScriptViewFact>());
+        Assert.Equal(JsonValueKind.Null, closedView.Data.GetProperty("shop").ValueKind);
+        Assert.Equal(JsonValueKind.Null, closedView.Data.GetProperty("temple").ValueKind);
+        Assert.Equal(JsonValueKind.Null, closedView.Data.GetProperty("training").ValueKind);
+        Assert.Equal(JsonValueKind.Null, closedView.Data.GetProperty("reclassClasses").ValueKind);
+        Assert.Equal(JsonValueKind.Null, closedView.Data.GetProperty("tavern").ValueKind);
+        Assert.Equal(0, closedView.Data.GetProperty("strandedHere").GetArrayLength());
+
+        // 2. Open shop -> shop slice exposes #11983 offer handle, carried place, cell, and full item_state!
+        runner.RunEvent(rules.Find(DefinitionTypes.Event, "town-camp:town_shop", out _)!, DeterministicRandom.Shared);
+        ScriptViewFact shopView = Assert.Single(runner.Execute("view town_slices", DeterministicRandom.Shared).OfType<ScriptViewFact>());
+        var shopSlice = shopView.Data.GetProperty("shop");
+        Assert.Equal("Market.", shopSlice.GetProperty("text").GetString());
+        Assert.Equal("shop:town-camp:town_shop:0", shopSlice.GetProperty("stock")[0].GetProperty("offer").GetString());
+        var carriedCharm = shopSlice.GetProperty("carried")[0];
+        Assert.Equal("pack:0:0", carriedCharm.GetProperty("place").GetString());
+        Assert.Equal(1, carriedCharm.GetProperty("cell").GetInt32());
+        Assert.Equal("mint", carriedCharm.GetProperty("state").GetProperty("mark").GetString());
+        runner.Execute("leave", DeterministicRandom.Shared);
+
+        // 3. Open temple -> temple slice exposes services and prices.
+        runner.RunEvent(rules.Find(DefinitionTypes.Event, "town-camp:town_temple", out _)!, DeterministicRandom.Shared);
+        ScriptViewFact templeView = Assert.Single(runner.Execute("view town_slices", DeterministicRandom.Shared).OfType<ScriptViewFact>());
+        Assert.Equal("Shrine.", templeView.Data.GetProperty("temple").GetProperty("text").GetString());
+        Assert.Equal("Bless", templeView.Data.GetProperty("temple").GetProperty("services")[0].GetProperty("label").GetString());
+        runner.Execute("leave", DeterministicRandom.Shared);
+
+        // 4. Open training -> training + reclassClasses slices populate.
+        runner.RunEvent(rules.Find(DefinitionTypes.Event, "town-camp:town_train", out _)!, DeterministicRandom.Shared);
+        ScriptViewFact trainView = Assert.Single(runner.Execute("view town_slices", DeterministicRandom.Shared).OfType<ScriptViewFact>());
+        Assert.Contains("Guildhall.", trainView.Data.GetProperty("training").GetString());
+        Assert.True(trainView.Data.GetProperty("reclassClasses").GetArrayLength() >= 2);
+        runner.Execute("leave", DeterministicRandom.Shared);
+
+        // 5. Open tavern -> tavern slice populates.
+        runner.RunEvent(rules.Find(DefinitionTypes.Event, "town-camp:town_tavern", out _)!, DeterministicRandom.Shared);
+        ScriptViewFact tavernView = Assert.Single(runner.Execute("view town_slices", DeterministicRandom.Shared).OfType<ScriptViewFact>());
+        Assert.Equal("Inn.", tavernView.Data.GetProperty("tavern").GetProperty("text").GetString());
+        runner.Execute("leave", DeterministicRandom.Shared);
+
+        // 6. SessionProjection.Build succeeds without throwing when NONE of TrainingDomain/TavernDomain/ShopDomain/TempleDomain are registered!
+        WriteMinimalBase(scratch, "bare-rules", "bare-camp");
+        DomainRegistry withoutTownServices = DomainRegistry.Build(
+            TalesDomains.BuiltIn.Where(d => d is not (TrainingDomain or TavernDomain or ShopDomain or TempleDomain)),
+            TalesDomains.DefaultWorld);
+        string rulesPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "bare-rules"), scratch);
+        string artPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "tiny-art"), scratch);
+        string campPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "bare-camp"), scratch);
+        using var host = Rusty.Engine.Testing.EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            var session = new RustyTales.Game.GameSession(new RustyTales.Game.ModuleLibrary(
+                _ =>
+                [
+                    Rusty.Engine.ProductContentBundle.OpenContainer(engine.Content, rulesPak),
+                    Rusty.Engine.ProductContentBundle.OpenContainer(engine.Content, artPak),
+                    Rusty.Engine.ProductContentBundle.OpenContainer(engine.Content, campPak),
+                ],
+                domains: withoutTownServices));
+            session.Refresh();
+            string bundle = Assert.Single(session.Campaigns).Bundle;
+            using JsonDocument open = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "1" }));
+            RustyTales.Game.GameCommands.Run(session, engine, open.RootElement);
+
+            System.Text.Json.Nodes.JsonObject proj = RustyTales.Game.SessionProjection.Build(session);
+            Assert.False(proj.ContainsKey("shop"));
+            Assert.False(proj.ContainsKey("temple"));
+            Assert.False(proj.ContainsKey("training"));
+            Assert.False(proj.ContainsKey("reclassClasses"));
+            Assert.False(proj.ContainsKey("tavern"));
+            Assert.False(proj.ContainsKey("strandedHere"));
+        });
     }
 }

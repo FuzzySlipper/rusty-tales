@@ -732,22 +732,6 @@ internal static partial class SessionProjection
                     ["formatted"] = now.Formatted,
                 };
             }
-            projection["training"] = runner.Trainer.Snapshot()?.Text;
-            projection["reclassClasses"] = TrainingDomain.StateOf(state.Domains).Open is not null
-                && session.Rules!.Advancement?.Json.TryGetProperty("reclass", out _) == true
-                ? new JsonArray(session.Rules.OfType(DefinitionTypes.Class).Select(cls => (JsonNode)new JsonObject
-                {
-                    ["id"] = cls.Id,
-                    ["name"] = cls.Name,
-                }).ToArray())
-                : null;
-            projection["tavern"] = runner.Tavern.Snapshot() is TavernFact tavern ? new JsonObject
-            {
-                ["text"] = tavern.Text,
-                ["party"] = Strings(tavern.Party),
-                ["roster"] = Strings(tavern.Roster),
-                ["stranded"] = Strings(tavern.Stranded),
-            } : null;
             CampaignContext slices = new(runner, null, []);
             foreach (ProjectionSlice slice in runner.Rules.Domains.Slices)
             {
@@ -755,33 +739,6 @@ internal static partial class SessionProjection
             }
             EnrichPanelIcons(runner.Rules, projection, imageUrl);
             EnrichFormationProjection(runner, session.Rules!, state, projection, imageUrl);
-            projection["strandedHere"] = new JsonArray(runner.Tavern.StrandedHere().Select((entry, idx) => (JsonNode)new JsonObject
-            {
-                ["number"] = idx + 1,
-                ["name"] = entry.Character.Name,
-            }).ToArray());
-            projection["shop"] = runner.Shop.Snapshot() is ShopFact shop ? new JsonObject
-            {
-                ["text"] = shop.Text,
-                ["balances"] = Balances(shop.Balances),
-                ["stock"] = Offers(shop.Stock),
-                ["carried"] = Offers(shop.Carried),
-                ["buyingCurrency"] = shop.BuyingCurrency?.QualifiedId,
-                ["buyingMaxValue"] = shop.MaxBuyValue,
-                ["canIdentify"] = shop.CanIdentify,
-                ["canUncurse"] = shop.CanUncurse,
-            } : null;
-            projection["temple"] = runner.Temple.Snapshot() is TempleFact temple ? new JsonObject
-            {
-                ["text"] = temple.Text,
-                ["services"] = new JsonArray(temple.Services.Select(service => (JsonNode)new JsonObject
-                {
-                    ["number"] = service.Number,
-                    ["label"] = service.Label,
-                    ["currency"] = service.Currency.QualifiedId,
-                    ["prices"] = new JsonArray(service.Prices.Select(price => (JsonNode)JsonValue.Create(price)!).ToArray()),
-                }).ToArray()),
-            } : null;
             projection["party"] = new JsonArray(state.Party.Select((character, index) =>
             {
                 JsonObject m = Member(session.Rules!, character, imageUrl, runner);
@@ -1567,38 +1524,6 @@ internal static partial class SessionProjection
     }
 
     private static JsonArray Strings(IEnumerable<string> lines) => new(lines.Select(line => (JsonNode)line).ToArray());
-
-    private static JsonArray Offers(IReadOnlyList<ShopOffer> offers)
-    {
-        return new JsonArray(offers.Select(offer => (JsonNode)new JsonObject
-        {
-            ["number"] = offer.Number,
-            ["id"] = offer.Item.QualifiedId,
-            ["name"] = offer.DisplayName ?? offer.Item.Name,
-            ["price"] = offer.Price,
-            ["currency"] = offer.Currency.QualifiedId,
-            ["holder"] = offer.Holder,
-            ["remaining"] = offer.Remaining,
-            ["sellable"] = offer.Sellable,
-            ["refusalReason"] = offer.RefusalReason,
-            ["identified"] = offer.Identified,
-            ["cursed"] = offer.Cursed,
-            ["charges"] = offer.Charges,
-            ["offer"] = offer.OfferKey,
-            ["place"] = offer.Place,
-        }).ToArray());
-    }
-
-    private static JsonObject Balances(IReadOnlyDictionary<Definition, decimal> balances)
-    {
-        JsonObject result = [];
-        foreach ((Definition currency, decimal amount) in balances)
-        {
-            result[currency.QualifiedId] = amount;
-        }
-
-        return result;
-    }
 
     private static JsonArray RaceChoices(RuleSet rules)
     {

@@ -1,6 +1,7 @@
 using RustyTales.Kernel.Modules;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
@@ -57,6 +58,29 @@ public sealed class TrainingDomain : ITalesDomain
             state => StateOf(state).Open = null,
             Leave,
             context => Show(CampaignContext.Of(context))));
+        domain.ProjectionSlice(new ProjectionSlice(
+            "training",
+            context => CampaignContext.Of(context).Runner.Trainer.Snapshot() is TextFact training ? JsonValue.Create(training.Text) : null,
+            ScriptType: "string | null"));
+        domain.ProjectionSlice(new ProjectionSlice(
+            "reclassClasses",
+            context => ProjectReclassClasses(CampaignContext.Of(context)),
+            ScriptType: "readonly ({ readonly id: string; readonly name: string; })[] | null"));
+    }
+
+    private static JsonNode? ProjectReclassClasses(CampaignContext campaign)
+    {
+        if (StateOf(campaign.State).Open is null
+            || campaign.Rules.Advancement?.Json.TryGetProperty("reclass", out _) != true)
+        {
+            return null;
+        }
+
+        return new JsonArray(campaign.Rules.OfType(DefinitionTypes.Class).Select(cls => (JsonNode)new JsonObject
+        {
+            ["id"] = cls.Id,
+            ["name"] = cls.Name,
+        }).ToArray());
     }
 
     private static void Check(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
