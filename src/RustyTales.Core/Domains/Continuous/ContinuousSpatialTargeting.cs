@@ -69,14 +69,15 @@ internal static class ContinuousSpatialTargeting
     /// Honors <see cref="WorldTarget.SurfaceMargin"/> for doors and surface-mounted props, and samples
     /// vertical extents for volumetric targets so knee-high geometry does not falsely hide tall bodies.
     /// </summary>
-    public static bool HasSight(CampaignRunner runner, Definition area, SpatialVec3 from, WorldTarget target)
+    public static bool HasSight(CampaignRunner runner, Definition area, SpatialVec3 from, WorldTarget target, ISpatialSession? spatialSession = null)
     {
         if (target.Position is not WorldPoint pt)
         {
             return false;
         }
 
-        ISpatialSession? session = runner.SpatialBackend is not null ? runner.Continuous.SyncPlaceCollision(area, out _) : null;
+        ISpatialSession? session = spatialSession
+            ?? (runner.SpatialBackend is not null ? runner.Continuous.SyncPlaceCollision(area, out _) : null);
         if (session is null)
         {
             return true;

@@ -388,31 +388,36 @@ internal static class WorldScriptQueries
             }
         }
 
-        List<(double Distance, string Kind, string Id, IReadOnlyList<(string Name, ScriptArg Value)> Record)> found = [];
+        List<(double SortDistance, string Kind, string Id, IReadOnlyList<(string Name, ScriptArg Value)> Record)> found = [];
+        SpatialVec3 originVec = new(origin.X, origin.Y, origin.Z);
         for (int row = 0; row < candidates.Count; row++)
         {
             (string kind, string id, string name, string? place, double x, double y, double z, WorldTarget? spatialTarget) = candidates[row];
             double dx = x - origin.X;
             double dy = y - origin.Y;
             double dz = z - origin.Z;
-            double distance = Math.Round(Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz)), 3);
-            if (distance > radius)
+            double pointDistance = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+            double admitDistance = continuous && spatialTarget is not null
+                ? ContinuousSpatialTargeting.DistanceToTarget(originVec, spatialTarget)
+                : pointDistance;
+            if (admitDistance > radius + 1e-6)
             {
                 continue;
             }
 
+            double distance = Math.Round(pointDistance, 3);
             WorldPoint target = continuous
                 ? origin with { X = x, Y = y, Z = z }
                 : SightPoint(origin, x, y);
             bool visible = continuous && spatialTarget is not null
-                ? ContinuousSpatialTargeting.HasSight(runner, area, new SpatialVec3(origin.X, origin.Y, origin.Z), spatialTarget)
+                ? ContinuousSpatialTargeting.HasSight(runner, area, originVec, spatialTarget)
                 : runner.World.InSight(origin, target);
             if (sightOnly && !visible)
             {
                 continue;
             }
 
-            found.Add((distance, kind, id,
+            found.Add((admitDistance, kind, id,
             [
                 ("kind", ScriptArg.Of(kind)),
                 ("id", ScriptArg.Of(id)),
@@ -427,7 +432,7 @@ internal static class WorldScriptQueries
         }
 
         return ScriptArg.Records(found
-            .OrderBy(entry => entry.Distance)
+            .OrderBy(entry => entry.SortDistance)
             .ThenBy(entry => entry.Kind, StringComparer.Ordinal)
             .ThenBy(entry => entry.Id, StringComparer.Ordinal)
             .Select(entry => entry.Record));

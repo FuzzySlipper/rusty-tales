@@ -155,6 +155,15 @@ public sealed class AreaObjects(CampaignRunner runner)
         return (at[0].GetInt32(), at[1].GetInt32());
     }
 
+    /// <summary>Returns the owning continuous 3D pose of an <c>area.objects</c> entry (matching targeting and emissions).</summary>
+    public (double X, double Y, double Z, double Radius, double Height) ResolveContinuousPose(Definition area, string id, JsonElement obj)
+    {
+        (int ox, int oy) = EffectiveObjectCell(area, id, obj);
+        string key = $"{area.QualifiedId}@{id}";
+        State.Features.ObjectStates.TryGetValue(key, out WorldObjectState? objState);
+        return Systemic.CoreTargetHelpers.ResolveObjectWorldPose(runner, area, obj, objState, ox, oy);
+    }
+
     internal (JsonElement Object, int Index, string Key)? FindObjectById(Definition area, string objectId)
     {
         if (!area.Json.TryGetProperty("objects", out JsonElement objects))

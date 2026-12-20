@@ -2047,7 +2047,13 @@ internal sealed class SceneView : IDisposable
                 (int objW, int objH) = BoardObjects.ReadFootprint(obj);
                 string objId = obj.GetProperty("id").GetString()!;
                 figure.Play("idle");
-                figure.Place(new FigurePose(new Vector3(objX + (objW * 0.5f), Floor(objX, objY) + (overhead ? 0.05f : 0f), objY + (objH * 0.5f)), 0f, figure.FacesRight));
+                Vector3 initialPos = ContinuousAreaConfig.IsContinuous(area)
+                    && obj.TryGetProperty("pos", out JsonElement objPosEl)
+                    && objPosEl.ValueKind == JsonValueKind.Array
+                    && objPosEl.GetArrayLength() == 3
+                    ? new Vector3((float)objPosEl[0].GetDouble(), (float)objPosEl[2].GetDouble() + (overhead ? 0.05f : 0f), (float)objPosEl[1].GetDouble())
+                    : new Vector3(objX + (objW * 0.5f), Floor(objX, objY) + (overhead ? 0.05f : 0f), objY + (objH * 0.5f));
+                figure.Place(new FigurePose(initialPos, 0f, figure.FacesRight));
                 _props.Add(new Prop(figure, objectIndex, objX, objY, IsAreaObject: true, ObjectId: objId, Width: objW, Height: objH));
             }
         }
@@ -2075,8 +2081,19 @@ internal sealed class SceneView : IDisposable
                 && area.Json.TryGetProperty("objects", out JsonElement objects)
                 && prop.CellIndex >= 0 && prop.CellIndex < objects.GetArrayLength())
             {
-                (px, py) = runner.AreaObjects.EffectiveObjectCell(area, objId, objects[prop.CellIndex]);
-                prop.Figure.Place(new FigurePose(new Vector3(px + (prop.Width * 0.5f), Floor(px, py) + (overhead ? 0.05f : 0f), py + (prop.Height * 0.5f)), 0f, prop.Figure.FacesRight));
+                JsonElement objJson = objects[prop.CellIndex];
+                if (ContinuousAreaConfig.IsContinuous(area))
+                {
+                    (double wx, double wy, double wz, _, _) = runner.AreaObjects.ResolveContinuousPose(area, objId, objJson);
+                    px = (int)Math.Floor(wx);
+                    py = (int)Math.Floor(wy);
+                    prop.Figure.Place(new FigurePose(new Vector3((float)wx, (float)wz + (overhead ? 0.05f : 0f), (float)wy), 0f, prop.Figure.FacesRight));
+                }
+                else
+                {
+                    (px, py) = runner.AreaObjects.EffectiveObjectCell(area, objId, objJson);
+                    prop.Figure.Place(new FigurePose(new Vector3(px + (prop.Width * 0.5f), Floor(px, py) + (overhead ? 0.05f : 0f), py + (prop.Height * 0.5f)), 0f, prop.Figure.FacesRight));
+                }
             }
 
             if (!IsWithinOverheadCull(px, py, state))
@@ -2228,15 +2245,33 @@ internal sealed class SceneView : IDisposable
         Dictionary<string, ActiveActor> active = runner.Actors.InArea(area)
             .ToDictionary(actor => actor.Id, StringComparer.Ordinal);
         bool overheadArea = _isClassicOverhead;
+        bool continuousArea = ContinuousAreaConfig.IsContinuous(area);
         FigureStreamingRing ring = FigureStreamingRing.Resolve(rules, area, active.Count);
+        Dictionary<string, (double X, double Y, double Z)> continuousPoses = [];
+        if (continuousArea)
+        {
+            foreach (ActiveActor a in active.Values)
+            {
+                continuousPoses[a.Id] = runner.Actors.ResolveContinuousPose(area, a);
+            }
+        }
 
         if (ring.Enabled)
         {
             for (int i = _actors.Count - 1; i >= 0; i--)
             {
                 ActorVisual existing = _actors[i];
-                if (!active.TryGetValue(existing.Id, out ActiveActor? live)
-                    || ring.ExceedsEvict(live.X + 0.5f, live.Y + 0.5f, focusX, focusY))
+                if (!active.TryGetValue(existing.Id, out ActiveActor? live))
+                {
+                    existing.Figure.Retire(_retired);
+                    _actors.RemoveAt(i);
+                    continue;
+                }
+
+                (float rx, float ry) = continuousPoses.TryGetValue(live.Id, out (double X, double Y, double Z) cp)
+                    ? ((float)cp.X, (float)cp.Y)
+                    : (live.X + 0.5f, live.Y + 0.5f);
+                if (ring.ExceedsEvict(rx, ry, focusX, focusY))
                 {
                     existing.Figure.Retire(_retired);
                     _actors.RemoveAt(i);
@@ -2257,7 +2292,10 @@ internal sealed class SceneView : IDisposable
                 continue;
             }
 
-            if (ring.Enabled && !ring.WithinActive(dynActor.X + 0.5f, dynActor.Y + 0.5f, focusX, focusY))
+            (float ax, float ay) = continuousPoses.TryGetValue(dynActor.Id, out (double X, double Y, double Z) cp)
+                ? ((float)cp.X, (float)cp.Y)
+                : (dynActor.X + 0.5f, dynActor.Y + 0.5f);
+            if (ring.Enabled && !ring.WithinActive(ax, ay, focusX, focusY))
             {
                 continue;
             }
@@ -2274,56 +2312,69 @@ internal sealed class SceneView : IDisposable
         {
             return;
         }
-        Dictionary<(int X, int Y), int> cellTotals = [];
+        Dictionary<(int X, int Y, int Level), int> cellTotals = [];
         if (!dark)
         {
             for (int i = 0; i < _actors.Count; i++)
             {
-                if (active.TryGetValue(_actors[i].Id, out ActiveActor? actor)
-                    && IsWithinOverheadCull(actor.X, actor.Y, state)
-                    && runner.Lighting.IsCellVisible(actor.X, actor.Y, lighting)
-                    && !(_showingOverhead && runner.Grid.IsRoofVisibleAt(area, actor.X, actor.Y)))
+                if (active.TryGetValue(_actors[i].Id, out ActiveActor? actor))
                 {
-                    (int X, int Y) key = (actor.X, actor.Y);
-                    cellTotals[key] = cellTotals.GetValueOrDefault(key) + 1;
+                    (int cx, int cy, int level) = continuousPoses.TryGetValue(actor.Id, out (double X, double Y, double Z) cp)
+                        ? ((int)Math.Floor(cp.X), (int)Math.Floor(cp.Y), (int)Math.Round(cp.Z * 2.0))
+                        : (actor.X, actor.Y, 0);
+                    if (IsWithinOverheadCull(cx, cy, state)
+                        && runner.Lighting.IsCellVisible(cx, cy, lighting)
+                        && !(_showingOverhead && runner.Grid.IsRoofVisibleAt(area, cx, cy)))
+                    {
+                        (int X, int Y, int Level) key = (cx, cy, level);
+                        cellTotals[key] = cellTotals.GetValueOrDefault(key) + 1;
+                    }
                 }
             }
         }
 
-        Dictionary<(int X, int Y), int> cellSlots = [];
+        Dictionary<(int X, int Y, int Level), int> cellSlots = [];
         for (int i = 0; i < _actors.Count; i++)
         {
             ActorVisual visual = _actors[i];
-            if (!dark
-                && active.TryGetValue(visual.Id, out ActiveActor? actor)
-                && IsWithinOverheadCull(actor.X, actor.Y, state)
-                && runner.Lighting.IsCellVisible(actor.X, actor.Y, lighting)
-                && !(_showingOverhead && runner.Grid.IsRoofVisibleAt(area, actor.X, actor.Y)))
+            if (!dark && active.TryGetValue(visual.Id, out ActiveActor? actor))
             {
-                if (actor.Sprite != visual.Sprite && AreaFigure(rules, set, actor.Sprite, visual.Overhead) is IFigure next)
+                bool hasContinuousPose = continuousPoses.TryGetValue(actor.Id, out (double X, double Y, double Z) cp);
+                (int cx, int cy, int level) = hasContinuousPose
+                    ? ((int)Math.Floor(cp.X), (int)Math.Floor(cp.Y), (int)Math.Round(cp.Z * 2.0))
+                    : (actor.X, actor.Y, 0);
+                if (IsWithinOverheadCull(cx, cy, state)
+                    && runner.Lighting.IsCellVisible(cx, cy, lighting)
+                    && !(_showingOverhead && runner.Grid.IsRoofVisibleAt(area, cx, cy)))
                 {
-                    visual.Figure.Retire(_retired);
-                    next.Play("idle");
-                    visual = new ActorVisual(visual.Id, actor.Sprite, next, visual.Overhead);
-                    _actors[i] = visual;
+                    if (actor.Sprite != visual.Sprite && AreaFigure(rules, set, actor.Sprite, visual.Overhead) is IFigure next)
+                    {
+                        visual.Figure.Retire(_retired);
+                        next.Play("idle");
+                        visual = new ActorVisual(visual.Id, actor.Sprite, next, visual.Overhead);
+                        _actors[i] = visual;
+                    }
+
+                    (int X, int Y, int Level) cellKey = (cx, cy, level);
+                    int slotIndex = cellSlots.GetValueOrDefault(cellKey);
+                    cellSlots[cellKey] = slotIndex + 1;
+                    int slotCount = cellTotals.GetValueOrDefault(cellKey, 1);
+                    (float offsetX, float offsetZ, float scaleFactor) = ActorSubCellSlot(slotIndex, slotCount);
+
+                    Vector3 ground = hasContinuousPose
+                        ? new Vector3((float)cp.X + offsetX, (float)cp.Z + (visual.Overhead ? 0.04f : 0f), (float)cp.Y + offsetZ)
+                        : new Vector3(actor.X + 0.5f + offsetX, GroundUnder(actor.X + 0.5f + offsetX, actor.Y + 0.5f + offsetZ) + (visual.Overhead ? 0.04f : 0f), actor.Y + 0.5f + offsetZ);
+                    // A solid actor turns to face the party.
+                    float lookX = hasContinuousPose ? focusX : state.X + 0.5f;
+                    float lookZ = hasContinuousPose ? focusY : state.Y + 0.5f;
+                    float yaw = MathF.Atan2(lookX - ground.X, lookZ - ground.Z);
+                    visual.Figure.Place(new FigurePose(ground, yaw, visual.Figure.FacesRight, scaleFactor));
+                    visual.Figure.Emit(true, facts);
+                    continue;
                 }
-
-                (int X, int Y) cellKey = (actor.X, actor.Y);
-                int slotIndex = cellSlots.GetValueOrDefault(cellKey);
-                cellSlots[cellKey] = slotIndex + 1;
-                int slotCount = cellTotals.GetValueOrDefault(cellKey, 1);
-                (float offsetX, float offsetZ, float scaleFactor) = ActorSubCellSlot(slotIndex, slotCount);
-
-                Vector3 ground = new(actor.X + 0.5f + offsetX, GroundUnder(actor.X + 0.5f + offsetX, actor.Y + 0.5f + offsetZ) + (visual.Overhead ? 0.04f : 0f), actor.Y + 0.5f + offsetZ);
-                // A solid actor turns to face the party.
-                float yaw = MathF.Atan2(state.X + 0.5f - ground.X, state.Y + 0.5f - ground.Z);
-                visual.Figure.Place(new FigurePose(ground, yaw, visual.Figure.FacesRight, scaleFactor));
-                visual.Figure.Emit(true, facts);
             }
-            else
-            {
-                visual.Figure.Emit(false, facts);
-            }
+
+            visual.Figure.Emit(false, facts);
         }
     }
 

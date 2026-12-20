@@ -51,7 +51,9 @@ public static class WorldInteraction
         FloorItem? FloorPickup = null,
         ActiveActor? AreaActor = null,
         string? AreaObjectId = null,
-        DroppedPickup? DroppedPickup = null);
+        DroppedPickup? DroppedPickup = null,
+        WorldTarget? Target = null,
+        double? Height = null);
 
     public sealed record Evaluation(
         WorldTargetSummary? Focused,
@@ -155,7 +157,7 @@ public static class WorldInteraction
         List<(Candidate Raw, WorldTargetSummary Summary, double Score)> evaluated = [];
         foreach (Candidate c in all)
         {
-            WorldTargetSummary s = Measure(c, eye, pose.Yaw, pose.Pitch, reticle, session, focused: false);
+            WorldTargetSummary s = Measure(runner, area, c, eye, pose.Yaw, pose.Pitch, reticle, session, focused: false);
             if (s.Distance <= reticle.ScanRadius || s.InReach)
             {
                 double score = s.YawDelta + (0.5 * s.PitchDelta) + (s.Distance * 0.25);
@@ -165,10 +167,13 @@ public static class WorldInteraction
 
         // Pick focused target among acquirable candidates.
         string? focusedId = null;
+        string? focusedPlace = null;
         if (!string.IsNullOrEmpty(state.PinnedFocusId)
-            && evaluated.Any(e => e.Summary.Acquirable && string.Equals(e.Raw.Id, state.PinnedFocusId, StringComparison.OrdinalIgnoreCase)))
+            && evaluated.Any(e => e.Summary.Acquirable && MatchesPin(e.Raw, e.Summary, state.PinnedFocusId)))
         {
-            focusedId = evaluated.First(e => string.Equals(e.Raw.Id, state.PinnedFocusId, StringComparison.OrdinalIgnoreCase)).Raw.Id;
+            var pinned = evaluated.First(e => e.Summary.Acquirable && MatchesPin(e.Raw, e.Summary, state.PinnedFocusId));
+            focusedId = pinned.Raw.Id;
+            focusedPlace = pinned.Summary.Place;
         }
         else
         {
@@ -182,15 +187,21 @@ public static class WorldInteraction
             if (best.Raw is not null)
             {
                 focusedId = best.Raw.Id;
+                focusedPlace = best.Summary.Place;
             }
         }
 
+        static bool IsFocusedEntry(Candidate raw, WorldTargetSummary summary, string? fId, string? fPlace) =>
+            !string.IsNullOrEmpty(fPlace)
+                ? string.Equals(summary.Place, fPlace, StringComparison.OrdinalIgnoreCase)
+                : string.Equals(raw.Id, fId, StringComparison.Ordinal);
+
         List<WorldTargetSummary> summaries = evaluated
-            .OrderByDescending(e => string.Equals(e.Raw.Id, focusedId, StringComparison.Ordinal))
+            .OrderByDescending(e => IsFocusedEntry(e.Raw, e.Summary, focusedId, focusedPlace))
             .ThenByDescending(e => e.Summary.Acquirable)
             .ThenBy(e => e.Summary.Distance)
             .ThenBy(e => e.Raw.Id, StringComparer.Ordinal)
-            .Select(e => string.Equals(e.Raw.Id, focusedId, StringComparison.Ordinal) ? e.Summary with { Focused = true } : e.Summary)
+            .Select(e => IsFocusedEntry(e.Raw, e.Summary, focusedId, focusedPlace) ? e.Summary with { Focused = true } : e.Summary)
             .ToList();
 
         WorldTargetSummary? focused = summaries.FirstOrDefault(s => s.Focused);
@@ -251,9 +262,18 @@ public static class WorldInteraction
         }
         else
         {
-            string normArg = AreaObjects.NormalizeNoun(arg);
-            WorldTargetSummary? match = acquirable.FirstOrDefault(c =>
-                    c.Id.Equals(arg, StringComparison.OrdinalIgnoreCase) || c.Name.Equals(arg, StringComparison.OrdinalIgnoreCase))
+            string trimmedArg = arg.Trim();
+            CampaignContext resolveCtx = new(runner, null, []);
+            WorldTarget? resolvedTarget = runner.Rules.Domains.ResolveTarget(resolveCtx, trimmedArg);
+            string normArg = AreaObjects.NormalizeNoun(trimmedArg);
+            WorldTargetSummary? match = (resolvedTarget is not null
+                    ? acquirable.FirstOrDefault(c => !string.IsNullOrWhiteSpace(c.Place)
+                        && c.Place.Equals(resolvedTarget.Place, StringComparison.OrdinalIgnoreCase))
+                    : null)
+                ?? acquirable.FirstOrDefault(c => !string.IsNullOrWhiteSpace(c.Place)
+                    && c.Place.Equals(trimmedArg, StringComparison.OrdinalIgnoreCase))
+                ?? acquirable.FirstOrDefault(c =>
+                    c.Id.Equals(trimmedArg, StringComparison.OrdinalIgnoreCase) || c.Name.Equals(trimmedArg, StringComparison.OrdinalIgnoreCase))
                 ?? (normArg.Length > 0
                     ? acquirable.FirstOrDefault(c =>
                         AreaObjects.NormalizeNoun(c.Id).Equals(normArg, StringComparison.OrdinalIgnoreCase)
@@ -267,7 +287,7 @@ public static class WorldInteraction
                 return false;
             }
 
-            state.PinnedFocusId = match.Id;
+            state.PinnedFocusId = match.Place ?? match.Id;
         }
 
         Evaluation updated = Evaluate(runner);
@@ -626,7 +646,13 @@ public static class WorldInteraction
         }
     }
 
+    private static bool MatchesPin(Candidate raw, WorldTargetSummary summary, string pin) =>
+        (!string.IsNullOrWhiteSpace(summary.Place) && string.Equals(summary.Place, pin, StringComparison.OrdinalIgnoreCase))
+        || string.Equals(raw.Id, pin, StringComparison.OrdinalIgnoreCase);
+
     private static Candidate? MatchCandidate(
+        CampaignRunner runner,
+        Definition area,
         List<Candidate> all,
         string targetToken,
         SpatialVec3 eye,
@@ -635,18 +661,42 @@ public static class WorldInteraction
         ContinuousReticleConfig reticle,
         ISpatialSession? session)
     {
-        if (all.FirstOrDefault(c => c.Id.Equals(targetToken, StringComparison.OrdinalIgnoreCase)) is Candidate exactId)
+        string trimmed = targetToken.Trim();
+        if (trimmed.Length == 0)
+        {
+            return null;
+        }
+
+        // 1. Canonical owner-resolved target lookup (`door:...`, `object:...`, `actor:...`, `interactable:...`, `pickup:...`, `floor:...`, `body:...`, `party:...`).
+        CampaignContext resolveCtx = new(runner, null, []);
+        if (runner.Rules.Domains.ResolveTarget(resolveCtx, trimmed) is WorldTarget resolved
+            && all.FirstOrDefault(c => c.Target is not null && string.Equals(c.Target.Place, resolved.Place, StringComparison.OrdinalIgnoreCase)) is Candidate exactResolved)
+        {
+            return exactResolved;
+        }
+
+        if (all.FirstOrDefault(c => c.Target is not null && string.Equals(c.Target.Place, trimmed, StringComparison.OrdinalIgnoreCase)) is Candidate exactPlace)
+        {
+            return exactPlace;
+        }
+
+        if (all.FirstOrDefault(c => c.Id.Equals(trimmed, StringComparison.OrdinalIgnoreCase)) is Candidate exactId)
         {
             return exactId;
         }
 
-        if (all.FirstOrDefault(c => c.Name.Equals(targetToken, StringComparison.OrdinalIgnoreCase)) is Candidate exactName)
+        if (all.FirstOrDefault(c => c.Target is not null && c.Target.Aliases.Any(a => a.Equals(trimmed, StringComparison.OrdinalIgnoreCase))) is Candidate exactAlias)
+        {
+            return exactAlias;
+        }
+
+        if (all.FirstOrDefault(c => c.Name.Equals(trimmed, StringComparison.OrdinalIgnoreCase)) is Candidate exactName)
         {
             return exactName;
         }
 
-        string stripped = AreaObjects.StripLeadingArticles(targetToken.Trim());
-        string normQuery = AreaObjects.NormalizeNoun(targetToken);
+        string stripped = AreaObjects.StripLeadingArticles(trimmed);
+        string normQuery = AreaObjects.NormalizeNoun(trimmed);
         string normStripped = AreaObjects.NormalizeNoun(stripped);
         if (normQuery.Length == 0 && normStripped.Length == 0)
         {
@@ -666,8 +716,9 @@ public static class WorldInteraction
             }
 
             return matches
-                .Select(c => (Candidate: c, Summary: Measure(c, eye, yaw, pitch, reticle, session, focused: false)))
-                .OrderByDescending(e => e.Summary.InReach)
+                .Select(c => (Candidate: c, Summary: Measure(runner, area, c, eye, yaw, pitch, reticle, session, focused: false)))
+                .OrderByDescending(e => e.Summary.InReach && e.Summary.InSight)
+                .ThenByDescending(e => e.Summary.InReach)
                 .ThenBy(e => e.Summary.Distance)
                 .ThenBy(e => e.Candidate.Id, StringComparer.Ordinal)
                 .First()
@@ -680,7 +731,14 @@ public static class WorldInteraction
             string nId = AreaObjects.NormalizeNoun(c.Id);
             string nName = AreaObjects.NormalizeNoun(c.Name);
             string nStrippedName = AreaObjects.NormalizeNoun(AreaObjects.StripLeadingArticles(c.Name));
-            return (normQuery.Length > 0 && (nId.Equals(normQuery, StringComparison.OrdinalIgnoreCase)
+            bool aliasMatch = c.Target is not null && c.Target.Aliases.Any(a =>
+            {
+                string nAlias = AreaObjects.NormalizeNoun(a);
+                return (normQuery.Length > 0 && nAlias.Equals(normQuery, StringComparison.OrdinalIgnoreCase))
+                    || (normStripped.Length > 0 && nAlias.Equals(normStripped, StringComparison.OrdinalIgnoreCase));
+            });
+            return aliasMatch
+                || (normQuery.Length > 0 && (nId.Equals(normQuery, StringComparison.OrdinalIgnoreCase)
                     || nName.Equals(normQuery, StringComparison.OrdinalIgnoreCase)))
                 || (normStripped.Length > 0 && (nId.Equals(normStripped, StringComparison.OrdinalIgnoreCase)
                     || nName.Equals(normStripped, StringComparison.OrdinalIgnoreCase)
@@ -695,7 +753,8 @@ public static class WorldInteraction
         string needle = normStripped.Length > 0 ? normStripped : normQuery;
         List<Candidate> partial = all.Where(c =>
             AreaObjects.NormalizeNoun(c.Name).Contains(needle, StringComparison.OrdinalIgnoreCase)
-            || AreaObjects.NormalizeNoun(c.Id).Contains(needle, StringComparison.OrdinalIgnoreCase)).ToList();
+            || AreaObjects.NormalizeNoun(c.Id).Contains(needle, StringComparison.OrdinalIgnoreCase)
+            || (c.Target is not null && c.Target.Aliases.Any(a => AreaObjects.NormalizeNoun(a).Contains(needle, StringComparison.OrdinalIgnoreCase)))).ToList();
         return PickNearest(partial);
     }
 
@@ -730,10 +789,10 @@ public static class WorldInteraction
 
         if (!string.IsNullOrWhiteSpace(targetToken))
         {
-            target = MatchCandidate(all, targetToken, eye, pose.Yaw, pose.Pitch, reticle, session);
+            target = MatchCandidate(runner, area, all, targetToken, eye, pose.Yaw, pose.Pitch, reticle, session);
             if (target is not null)
             {
-                summary = Measure(target, eye, pose.Yaw, pose.Pitch, reticle, session, focused: false);
+                summary = Measure(runner, area, target, eye, pose.Yaw, pose.Pitch, reticle, session, focused: false);
             }
 
             // Two-argument `use <item> on <target>`: only a locked/keyed in-reach 3D interactable consumes itemToken
@@ -773,19 +832,45 @@ public static class WorldInteraction
                     return;
                 }
 
-                if (verb == "talk" && Facings.TryParse(targetToken, out _))
+                if (verb == "talk" && Facings.TryParse(targetToken, out Facing talkFacing))
                 {
-                    runner.Actors.Talk(targetToken, dice, facts);
+                    // Directional `talk <facing>` in a continuous 3D area uses the same 3D reach & LOS eligibility.
+                    double dirYaw = talkFacing switch
+                    {
+                        Facing.North => 0.0,
+                        Facing.East => 90.0,
+                        Facing.South => 180.0,
+                        _ => -90.0,
+                    };
+                    var directional = all
+                        .Where(c => c.Kind == "npc")
+                        .Select(c => (Candidate: c, Summary: Measure(runner, area, c, eye, dirYaw, 0.0, reticle, session, focused: false)))
+                        .Where(e => e.Summary.InReach && e.Summary.YawDelta <= 60.0)
+                        .OrderByDescending(e => e.Summary.InSight)
+                        .ThenBy(e => e.Summary.Distance)
+                        .ThenBy(e => e.Candidate.Id, StringComparer.Ordinal)
+                        .FirstOrDefault();
+                    if (directional.Candidate is not null)
+                    {
+                        target = directional.Candidate;
+                        summary = directional.Summary;
+                    }
+                    else
+                    {
+                        facts.Add(new RefusedFact($"there is no one to the {Facings.Name(talkFacing)} to talk to."));
+                        return;
+                    }
+                }
+                else
+                {
+                    if (TryFallbackToSystemicOrAreaObject(runner, area, verb, targetToken, itemToken, rawArgs, dice, facts, reportNearMiss: true))
+                    {
+                        return;
+                    }
+
+                    facts.Add(new RefusedFact($"there is no 3D target '{targetToken}' here."));
                     return;
                 }
-
-                if (TryFallbackToSystemicOrAreaObject(runner, area, verb, targetToken, itemToken, rawArgs, dice, facts, reportNearMiss: true))
-                {
-                    return;
-                }
-
-                facts.Add(new RefusedFact($"there is no 3D target '{targetToken}' here."));
-                return;
             }
 
             // A distant floor item should never shadow an in-reach area.objects entry or carried item.
@@ -815,22 +900,30 @@ public static class WorldInteraction
 
                 if (verb == "talk")
                 {
-                    // Bare `talk` in a continuous area: pick the nearest in-reach NPC/actor before falling back to AreaActors.Talk.
-                    var nearbyNpc = all
+                    // Bare `talk` in a continuous 3D area uses the same 3D reach & LOS eligibility (no 2D grid cell bypass).
+                    var nearbyNpcs = all
                         .Where(c => c.Kind == "npc")
-                        .Select(c => (Candidate: c, Summary: Measure(c, eye, pose.Yaw, pose.Pitch, reticle, session, focused: false)))
-                        .Where(e => e.Summary.InReach && e.Summary.InSight)
-                        .OrderBy(e => e.Summary.Distance)
+                        .Select(c => (Candidate: c, Summary: Measure(runner, area, c, eye, pose.Yaw, pose.Pitch, reticle, session, focused: false)))
+                        .Where(e => e.Summary.InReach)
+                        .OrderByDescending(e => e.Summary.InSight)
+                        .ThenBy(e => e.Summary.Distance)
                         .ThenBy(e => e.Candidate.Id, StringComparer.Ordinal)
-                        .FirstOrDefault();
-                    if (nearbyNpc.Candidate is not null)
+                        .ToList();
+                    var visibleNpc = nearbyNpcs.FirstOrDefault(e => e.Summary.InSight);
+                    if (visibleNpc.Candidate is not null)
                     {
-                        target = nearbyNpc.Candidate;
-                        summary = nearbyNpc.Summary;
+                        target = visibleNpc.Candidate;
+                        summary = visibleNpc.Summary;
+                    }
+                    else if (nearbyNpcs.Count > 0)
+                    {
+                        Candidate blocked = nearbyNpcs[0].Candidate;
+                        facts.Add(new RefusedFact($"{blocked.Name} ({blocked.Id}) is blocked from view."));
+                        return;
                     }
                     else
                     {
-                        runner.Actors.Talk(null, dice, facts);
+                        facts.Add(new RefusedFact("there is no one in reach to talk to."));
                         return;
                     }
                 }
@@ -856,7 +949,10 @@ public static class WorldInteraction
                     return;
                 }
 
-                target = all.First(c => string.Equals(c.Id, pick.Id, StringComparison.Ordinal));
+                target = all.First(c => (!string.IsNullOrWhiteSpace(pick.Place)
+                        && c.Target is not null
+                        && string.Equals(c.Target.Place, pick.Place, StringComparison.OrdinalIgnoreCase))
+                    || string.Equals(c.Id, pick.Id, StringComparison.Ordinal));
                 summary = pick;
             }
         }
@@ -938,7 +1034,10 @@ public static class WorldInteraction
         // 1e3. Active area.objects in continuous 3D areas (delegated after 3D LOS and reach checks above).
         if (target.AreaObjectId is string areaObjId)
         {
-            if (TryFallbackToSystemicOrAreaObject(runner, area, verb, areaObjId, itemToken, rawArgs, dice, facts, reportNearMiss: true))
+            string? objRawArgs = !string.IsNullOrWhiteSpace(itemToken)
+                ? $"{itemToken.Trim()} on {areaObjId}"
+                : null;
+            if (TryFallbackToSystemicOrAreaObject(runner, area, verb, areaObjId, itemToken, objRawArgs, dice, facts, reportNearMiss: true))
             {
                 return;
             }
@@ -1294,6 +1393,17 @@ public static class WorldInteraction
     {
         List<Candidate> result = [];
         HashSet<string> boundDoors = new(StringComparer.OrdinalIgnoreCase);
+        CampaignContext targetCtx = new(runner, null, []);
+        Dictionary<string, WorldTarget> spatialByPlace = new(StringComparer.OrdinalIgnoreCase);
+        foreach (WorldTarget wt in runner.Rules.Domains.EnumerateSpatialTargets(targetCtx, area.QualifiedId))
+        {
+            spatialByPlace.TryAdd(wt.Place, wt);
+        }
+
+        WorldTarget? LookupTarget(string placeKey) =>
+            spatialByPlace.TryGetValue(placeKey, out WorldTarget? wt)
+                ? wt
+                : runner.Rules.Domains.ResolveTarget(targetCtx, placeKey);
 
         if (area.Json.TryGetProperty("interactables", out JsonElement listEl))
         {
@@ -1370,11 +1480,15 @@ public static class WorldInteraction
                     ? lblEl.GetString()!
                     : DefaultLabel(kind, name);
                 string? desc = item.TryGetProperty("description", out JsonElement descEl) ? descEl.GetString() : null;
+                WorldTarget? wt = LookupTarget(WorldInteractionTargetProvider.InteractablePlace(area.QualifiedId, id));
+                double targetHeight = wt?.Extents is (_, _, double eh) ? eh : radius * 2.0;
 
                 result.Add(new Candidate(
                     id, name, kind, pos.X, pos.Y, aimZ, radius, reach, sight,
                     label, desc, doorId, switchId, locked, trapped, opened, once,
-                    currentIdx, item, IsCorpse: false, IsAutoDoor: false));
+                    currentIdx, item, IsCorpse: false, IsAutoDoor: false,
+                    Target: wt,
+                    Height: targetHeight));
             }
         }
 
@@ -1390,11 +1504,12 @@ public static class WorldInteraction
                     continue;
                 }
 
-                if (!TryDoorBoundsTales(mesh, door, pmArea, out SpatialVec3 center, out double radius))
+                if (!TryDoorBoundsTales(mesh, door, pmArea, out SpatialVec3 center, out double radius, out _, out _, out double doorHeight))
                 {
                     continue;
                 }
 
+                WorldTarget? doorTarget = LookupTarget(WorldInteractionTargetProvider.DoorPlace(area.QualifiedId, door.Id));
                 result.Add(new Candidate(
                     door.Id,
                     $"Door ({door.Id})",
@@ -1414,7 +1529,9 @@ public static class WorldInteraction
                     AuthoredIndex: null,
                     Json: default,
                     IsCorpse: false,
-                    IsAutoDoor: true));
+                    IsAutoDoor: true,
+                    Target: doorTarget,
+                    Height: doorHeight));
             }
         }
 
@@ -1481,6 +1598,7 @@ public static class WorldInteraction
                         string label = doorLocked
                             ? (keyName is not null ? $"Locked (requires {keyName})" : "Locked")
                             : (descId is not null ? $"Open {descId}" : "Open Door");
+                        WorldTarget? mapDoorTarget = LookupTarget(WorldInteractionTargetProvider.DoorPlace(area.QualifiedId, id));
                         result.Add(new Candidate(
                             id,
                             name,
@@ -1501,7 +1619,9 @@ public static class WorldInteraction
                             Json: default,
                             IsCorpse: false,
                             IsAutoDoor: true,
-                            MapDoorEdge: canonical));
+                            MapDoorEdge: canonical,
+                            Target: mapDoorTarget,
+                            Height: doorHeight));
                     }
                 }
             }
@@ -1562,6 +1682,7 @@ public static class WorldInteraction
                         double cx = body.WorldX ?? (body.X + 0.5);
                         double cy = body.WorldY ?? (body.Y + 0.5);
                         double cz = (body.WorldZ ?? runner.Grid.GroundAt(area, cx, cy)) + 0.45;
+                        WorldTarget? compTarget = LookupTarget(Conditions.EntityPlace.PartyMember(compIdx).Key);
                         result.Add(new Candidate(
                             body.Id,
                             fallen.Name,
@@ -1582,7 +1703,9 @@ public static class WorldInteraction
                             Json: default,
                             IsCorpse: false,
                             IsAutoDoor: false,
-                            DownedCompanionIndex: compIdx));
+                            DownedCompanionIndex: compIdx,
+                            Target: compTarget,
+                            Height: Math.Max(0.6, placement.Height * 0.5)));
                         continue;
                     }
 
@@ -1605,6 +1728,7 @@ public static class WorldInteraction
                         ? placement.InteractLabel!
                         : $"Talk to {placement.Name}";
 
+                    WorldTarget? bodyTarget = LookupTarget($"body:{area.QualifiedId}@{body.Id}");
                     result.Add(new Candidate(
                         body.Id,
                         placement.Name,
@@ -1626,7 +1750,9 @@ public static class WorldInteraction
                         IsCorpse: false,
                         IsAutoDoor: false,
                         IsTacticalNpc: true,
-                        TacticalInteractEvent: placement.InteractEvent));
+                        TacticalInteractEvent: placement.InteractEvent,
+                        Target: bodyTarget,
+                        Height: placement.Height));
                 }
             }
         }
@@ -1641,6 +1767,7 @@ public static class WorldInteraction
                 continue;
             }
 
+            WorldTarget? actorTarget = LookupTarget(Conditions.EntityPlace.AreaActor(area.QualifiedId, actor.Id).Key);
             (double ax, double ay, double azBase) = Systemic.CoreTargetHelpers.ResolveActorWorldPose(runner, area, actor.Id, actor.X, actor.Y);
             double az = azBase + 0.9;
             result.Add(new Candidate(
@@ -1648,9 +1775,9 @@ public static class WorldInteraction
                 actor.Name,
                 "npc",
                 ax, ay, az,
-                Radius: 0.5,
+                Radius: 0.45,
                 Reach: actorReach,
-                RequiresSight: false,
+                RequiresSight: true,
                 Label: $"Talk to {actor.Name}",
                 Description: null,
                 DoorId: null,
@@ -1663,7 +1790,9 @@ public static class WorldInteraction
                 Json: default,
                 IsCorpse: false,
                 IsAutoDoor: false,
-                AreaActor: actor));
+                AreaActor: actor,
+                Target: actorTarget,
+                Height: 1.8));
             existingIds.Add(actor.Id);
         }
 
@@ -1703,6 +1832,7 @@ public static class WorldInteraction
                 string? oDesc = obj.TryGetProperty("description", out JsonElement odEl) && odEl.ValueKind == JsonValueKind.String
                     ? odEl.GetString()
                     : null;
+                WorldTarget? objTarget = LookupTarget(Conditions.EntityPlace.AreaObject(area.QualifiedId, oid).Key);
                 result.Add(new Candidate(
                     oid,
                     oName,
@@ -1723,7 +1853,9 @@ public static class WorldInteraction
                     Json: default,
                     IsCorpse: false,
                     IsAutoDoor: false,
-                    AreaObjectId: oid));
+                    AreaObjectId: oid,
+                    Target: objTarget,
+                    Height: h));
                 existingIds.Add(oid);
             }
         }
@@ -1739,6 +1871,7 @@ public static class WorldInteraction
             double wy = dyn.Y + (dyn.Height * 0.5);
             double wz = runner.World.Ground(new WorldPoint(area.QualifiedId, wx, wy));
             double rad = Math.Max(0.35, Math.Max(dyn.Width, dyn.Height) * 0.45);
+            WorldTarget? dynTarget = LookupTarget(Conditions.EntityPlace.AreaObject(area.QualifiedId, dyn.Id).Key);
             result.Add(new Candidate(
                 dyn.Id,
                 dyn.Name,
@@ -1759,7 +1892,9 @@ public static class WorldInteraction
                 Json: default,
                 IsCorpse: false,
                 IsAutoDoor: false,
-                AreaObjectId: dyn.Id));
+                AreaObjectId: dyn.Id,
+                Target: dynTarget,
+                Height: 0.9));
             existingIds.Add(dyn.Id);
         }
 
@@ -1771,6 +1906,7 @@ public static class WorldInteraction
                 continue;
             }
 
+            WorldTarget? dropTarget = LookupTarget(WorldInteractionTargetProvider.PickupPlace(area.QualifiedId, dropped.Id));
             result.Add(new Candidate(
                 dropped.Id,
                 dropped.Name,
@@ -1791,15 +1927,21 @@ public static class WorldInteraction
                 Json: default,
                 IsCorpse: false,
                 IsAutoDoor: false,
-                DroppedPickup: dropped));
+                DroppedPickup: dropped,
+                Target: dropTarget,
+                Height: 0.36));
             existingIds.Add(dropped.Id);
         }
 
         // 6. Dropped/tossed continuous 3D floor item stacks (#11876).
         IReadOnlyList<FloorItem> floorItems = runner.Puzzles.FloorItemsInArea(area);
+        Dictionary<(int X, int Y), int> cellFloorCounts = [];
         for (int fi = 0; fi < floorItems.Count; fi++)
         {
             FloorItem stack = floorItems[fi];
+            int cellIdx = cellFloorCounts.GetValueOrDefault((stack.X, stack.Y));
+            cellFloorCounts[(stack.X, stack.Y)] = cellIdx + 1;
+            WorldTarget? floorTarget = LookupTarget(Conditions.EntityPlace.FloorItem(area.QualifiedId, stack.X, stack.Y, cellIdx).Key);
             double fx = stack.WorldX ?? (stack.X + 0.5);
             double fy = stack.WorldY ?? (stack.Y + 0.5);
             double fz = (stack.WorldZ ?? runner.Grid.GroundAt(area, fx, fy)) + 0.18;
@@ -1826,7 +1968,9 @@ public static class WorldInteraction
                 Json: default,
                 IsCorpse: false,
                 IsAutoDoor: false,
-                FloorPickup: stack));
+                FloorPickup: stack,
+                Target: floorTarget,
+                Height: 0.36));
         }
 
         return result;
@@ -1895,7 +2039,38 @@ public static class WorldInteraction
         return true;
     }
 
+    private static WorldTarget FallbackTargetOf(string areaId, Candidate c)
+    {
+        double height = c.Height ?? (c.Radius * 2.0);
+        bool hasSurface = c.DoorId is not null
+            || c.MapDoorEdge is not null
+            || c.SwitchId is not null
+            || string.Equals(c.Kind, "door", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(c.Kind, "switch", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(c.Kind, "lever", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(c.Kind, "button", StringComparison.OrdinalIgnoreCase);
+        double? surfaceMargin = hasSurface
+            ? SurfaceMarginFor(c.Kind, hasDoor: c.DoorId is not null || c.MapDoorEdge is not null, hasSwitch: c.SwitchId is not null, c.Radius)
+            : null;
+        return new WorldTarget
+        {
+            Place = c.Id,
+            Name = c.Name,
+            Kind = c.Kind,
+            DisplayToken = c.Id,
+            LocalId = c.Id,
+            AreaId = areaId,
+            Position = new WorldPoint(areaId, c.X, c.Y, c.Z),
+            Extents = (c.Radius, c.Radius, height),
+            PositionIsCenter = true,
+            SurfaceMargin = surfaceMargin,
+            Tags = new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+        };
+    }
+
     private static WorldTargetSummary Measure(
+        CampaignRunner runner,
+        Definition area,
         Candidate c,
         SpatialVec3 eye,
         double yaw,
@@ -1904,12 +2079,15 @@ public static class WorldInteraction
         ISpatialSession? session,
         bool focused)
     {
-        double dx = c.X - eye.X;
-        double dy = c.Y - eye.Y;
-        double dz = c.Z - eye.Z;
+        WorldTarget effectiveTarget = c.Target ?? FallbackTargetOf(area.QualifiedId, c);
+        ContinuousSpatialTargeting.TargetBounds bounds = ContinuousSpatialTargeting.BoundsOf(effectiveTarget);
+        double effDist = ContinuousSpatialTargeting.DistanceToTarget(eye, effectiveTarget);
+
+        double dx = bounds.Center.X - eye.X;
+        double dy = bounds.Center.Y - eye.Y;
+        double aimZ = Math.Clamp(eye.Z, bounds.Min.Z, bounds.Max.Z);
+        double dz = aimZ - eye.Z;
         double hDist = Math.Sqrt((dx * dx) + (dy * dy));
-        double d3 = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
-        double effDist = Math.Max(0.0, d3 - c.Radius);
 
         double targetYaw = hDist > 1e-4 ? Math.Atan2(dx, -dy) * (180.0 / Math.PI) : yaw;
         double yawDelta = Math.Abs(NormalizeSignedDegrees(targetYaw - yaw));
@@ -1919,24 +2097,23 @@ public static class WorldInteraction
         bool inCone = hDist < 0.15
             || (effDist <= 0.4 && yawDelta <= 85.0)
             || (yawDelta <= reticle.ConeAngle && pitchDelta <= reticle.ElevationTolerance);
-        bool inReach = effDist <= c.Reach;
-        double surfaceMargin = SurfaceMarginFor(c.Kind, hasDoor: c.DoorId is not null || c.MapDoorEdge is not null, hasSwitch: c.SwitchId is not null, c.Radius);
-        bool inSight = !c.RequiresSight || HasLineOfSight(session, eye, new SpatialVec3(c.X, c.Y, c.Z), c.Radius, surfaceMargin);
+        bool inReach = effDist <= c.Reach + 1e-6;
+        bool inSight = !c.RequiresSight || ContinuousSpatialTargeting.HasSight(runner, area, eye, effectiveTarget, session);
         bool acquirable = !IsSpent(c) && inCone && inReach && inSight;
 
         return new WorldTargetSummary(
-            c.Id, c.Name, c.Kind, c.X, c.Y, c.Z,
+            c.Id, c.Name, c.Kind, bounds.Center.X, bounds.Center.Y, bounds.Center.Z,
             effDist, c.Reach, yawDelta, pitchDelta,
             inCone, inReach, inSight, acquirable, focused,
-            c.Locked, c.Trapped, c.Opened, c.Label);
+            c.Locked, c.Trapped, c.Opened, c.Label,
+            Place: c.Target?.Place);
     }
 
     /// <summary>Whether <paramref name="eye"/> sees candidate <paramref name="c"/> of <paramref name="area"/> as targeting does: up to its own surface (a door's slab doesn't hide it).</summary>
     internal static bool InSightOf(CampaignRunner runner, Definition area, SpatialVec3 eye, Candidate c)
     {
-        ISpatialSession? session = runner.SpatialBackend is not null ? runner.Continuous.SyncPlaceCollision(area, out _) : null;
-        double surfaceMargin = SurfaceMarginFor(c.Kind, hasDoor: c.DoorId is not null || c.MapDoorEdge is not null, hasSwitch: c.SwitchId is not null, c.Radius);
-        return HasLineOfSight(session, eye, new SpatialVec3(c.X, c.Y, c.Z), c.Radius, surfaceMargin);
+        WorldTarget effectiveTarget = c.Target ?? FallbackTargetOf(area.QualifiedId, c);
+        return ContinuousSpatialTargeting.HasSight(runner, area, eye, effectiveTarget);
     }
 
     private static bool IsSpent(Candidate c) =>

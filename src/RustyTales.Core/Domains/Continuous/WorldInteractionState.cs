@@ -41,6 +41,9 @@ public sealed class WorldInteractionState
     /// <summary>Persisted systemic conditions on continuous interactables ("area@id") and doors ("door:area@id").</summary>
     public Dictionary<string, Conditions.ConditionSet> Conditions { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Authored interactables whose initial conditions have already been seeded (persisted so expiry or clearing never re-seeds them).</summary>
+    public HashSet<string> InitializedConditions { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Transient manually cycled/pinned focus target ID (not persisted).</summary>
     public string? PinnedFocusId { get; set; }
 
@@ -61,7 +64,7 @@ public sealed class WorldInteractionState
 /// </summary>
 public sealed class WorldInteractionSection : StateSection<WorldInteractionState>
 {
-    private static readonly string[] Fields = ["opened", "unlocked", "disarmed_traps", "discovered_secrets", "dropped_pickups", "conditions"];
+    private static readonly string[] Fields = ["opened", "unlocked", "disarmed_traps", "discovered_secrets", "dropped_pickups", "conditions", "initialized_conditions"];
 
     public override string Id => "world_interaction";
 
@@ -75,6 +78,7 @@ public sealed class WorldInteractionSection : StateSection<WorldInteractionState
         WriteSet(writer, "unlocked", state.Unlocked);
         WriteSet(writer, "disarmed_traps", state.DisarmedTraps);
         WriteSet(writer, "discovered_secrets", state.DiscoveredSecrets);
+        WriteSet(writer, "initialized_conditions", state.InitializedConditions);
         if (state.DroppedPickups.Count > 0)
         {
             writer.WriteStartArray("dropped_pickups");
@@ -133,6 +137,7 @@ public sealed class WorldInteractionSection : StateSection<WorldInteractionState
         ReadSet(json, "unlocked", state.Unlocked, rules, context);
         ReadSet(json, "disarmed_traps", state.DisarmedTraps, rules, context);
         ReadSet(json, "discovered_secrets", state.DiscoveredSecrets, rules, context);
+        ReadSet(json, "initialized_conditions", state.InitializedConditions, rules, context);
         if (json.TryGetProperty("dropped_pickups", out JsonElement dpEl) && dpEl.ValueKind == JsonValueKind.Array)
         {
             foreach (JsonElement item in dpEl.EnumerateArray())
@@ -169,6 +174,7 @@ public sealed class WorldInteractionSection : StateSection<WorldInteractionState
                 if (set.Count > 0)
                 {
                     state.Conditions[entry.Name] = set;
+                    state.InitializedConditions.Add(entry.Name);
                 }
             }
         }

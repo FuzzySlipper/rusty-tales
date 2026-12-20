@@ -242,11 +242,13 @@ public static class StimulusEngine
 
                 string id = item.GetProperty("id").GetString()!;
                 string key = WorldInteractionState.Key(area.QualifiedId, id);
-                if (wiState.Conditions.ContainsKey(key))
+                if (wiState.InitializedConditions.Contains(key) || wiState.Conditions.ContainsKey(key))
                 {
+                    wiState.InitializedConditions.Add(key);
                     continue;
                 }
 
+                wiState.InitializedConditions.Add(key);
                 string placeKey = WorldInteractionTargetProvider.InteractablePlace(area.QualifiedId, id);
                 EntityPlace place = EntityPlace.Custom(placeKey, areaId: area.QualifiedId, targetId: id);
                 List<PlayFact> ignored = [];

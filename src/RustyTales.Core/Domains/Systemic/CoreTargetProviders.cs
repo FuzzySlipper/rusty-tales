@@ -1387,6 +1387,19 @@ internal sealed class AreaActorTargetProvider : IWorldTargetProvider
                 ay = atEl[1].GetInt32();
             }
 
+            double? itemWx = null;
+            double? itemWy = null;
+            double? itemWz = null;
+            if (ContinuousAreaConfig.IsContinuous(area) && ax is int iax && ay is int iay)
+            {
+                (double awx, double awy, double awz) = CoreTargetHelpers.ResolveActorWorldPose(runner, area, parsed.TargetId, iax, iay);
+                itemWx = awx;
+                itemWy = awy;
+                itemWz = awz;
+                ax = (int)Math.Floor(awx);
+                ay = (int)Math.Floor(awy);
+            }
+
             ResolvedEntity resolved = new()
             {
                 Place = parsed,
@@ -1402,6 +1415,9 @@ internal sealed class AreaActorTargetProvider : IWorldTargetProvider
                 AreaId = area.QualifiedId,
                 X = ax,
                 Y = ay,
+                WorldX = itemWx,
+                WorldY = itemWy,
+                WorldZ = itemWz,
                 CommitConditions = updated =>
                 {
                     if (parsed.Index < contents.Count)

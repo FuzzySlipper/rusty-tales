@@ -23,7 +23,8 @@ public sealed record WorldTargetSummary(
     bool Locked,
     bool Trapped,
     bool Opened,
-    string Label);
+    string Label,
+    string? Place = null);
 
 /// <summary>Play fact emitted by <c>targets</c> in a continuous 3D area listing reticle candidates and focus.</summary>
 public sealed record WorldTargetsFact(

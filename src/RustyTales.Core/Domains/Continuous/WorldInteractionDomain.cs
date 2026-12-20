@@ -150,26 +150,35 @@ public sealed class WorldInteractionDomain : ITalesDomain
         return root;
     }
 
-    private static JsonObject SummaryJson(WorldTargetSummary s) => new()
+    private static JsonObject SummaryJson(WorldTargetSummary s)
     {
-        ["id"] = s.Id,
-        ["name"] = s.Name,
-        ["kind"] = s.Kind,
-        ["pos"] = new JsonArray(s.X, s.Y, s.Z),
-        ["distance"] = Math.Round(s.Distance, 3),
-        ["reach"] = s.Reach,
-        ["yaw_delta"] = Math.Round(s.YawDelta, 2),
-        ["pitch_delta"] = Math.Round(s.PitchDelta, 2),
-        ["in_cone"] = s.InCone,
-        ["in_reach"] = s.InReach,
-        ["in_sight"] = s.InSight,
-        ["acquirable"] = s.Acquirable,
-        ["focused"] = s.Focused,
-        ["locked"] = s.Locked,
-        ["trapped"] = s.Trapped,
-        ["opened"] = s.Opened,
-        ["label"] = s.Label,
-    };
+        JsonObject obj = new()
+        {
+            ["id"] = s.Id,
+            ["name"] = s.Name,
+            ["kind"] = s.Kind,
+            ["pos"] = new JsonArray(s.X, s.Y, s.Z),
+            ["distance"] = Math.Round(s.Distance, 3),
+            ["reach"] = s.Reach,
+            ["yaw_delta"] = Math.Round(s.YawDelta, 2),
+            ["pitch_delta"] = Math.Round(s.PitchDelta, 2),
+            ["in_cone"] = s.InCone,
+            ["in_reach"] = s.InReach,
+            ["in_sight"] = s.InSight,
+            ["acquirable"] = s.Acquirable,
+            ["focused"] = s.Focused,
+            ["locked"] = s.Locked,
+            ["trapped"] = s.Trapped,
+            ["opened"] = s.Opened,
+            ["label"] = s.Label,
+        };
+        if (!string.IsNullOrWhiteSpace(s.Place))
+        {
+            obj["place"] = s.Place;
+        }
+
+        return obj;
+    }
 
     private static void CheckInteractables(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
     {

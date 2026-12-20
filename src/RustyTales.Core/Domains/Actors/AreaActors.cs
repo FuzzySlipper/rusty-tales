@@ -58,6 +58,10 @@ public sealed partial class AreaActors(CampaignRunner runner)
         area.Json.TryGetProperty("actors", out JsonElement actors)
         && actors.EnumerateArray().Any(actor => actor.GetProperty("id").GetString() == actorId);
 
+    /// <summary>Returns the owning continuous 3D pose of an active <c>area.actors</c> NPC (matching targeting and emissions).</summary>
+    public (double X, double Y, double Z) ResolveContinuousPose(Definition area, ActiveActor actor) =>
+        Systemic.CoreTargetHelpers.ResolveActorWorldPose(runner, area, actor.Id, actor.X, actor.Y);
+
     /// <summary>
     /// Whether <paramref name="actorId"/> can legitimately appear in <paramref name="area"/>:
     /// either declared there or scheduled there from another area's <c>schedule</c>.
