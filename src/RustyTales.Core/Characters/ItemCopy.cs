@@ -788,6 +788,30 @@ public static class ItemProperties
             return false;
         }
 
+        if (target.InscribedSpells is not null)
+        {
+            if (target.InscribedSpells.Count != source.InscribedSpells!.Count)
+            {
+                return false;
+            }
+
+            for (int index = 0; index < target.InscribedSpells.Count; index++)
+            {
+                if (!string.Equals(target.InscribedSpells[index], source.InscribedSpells[index], StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+        }
+
+        for (int index = 0; index < target.Conditions.Count; index++)
+        {
+            if (!Equals(target.Conditions[index], source.Conditions[index]))
+            {
+                return false;
+            }
+        }
+
         foreach ((string key, Value val) in target.State)
         {
             if (key == ItemStates.Count)
@@ -826,6 +850,11 @@ public static class ItemProperties
             throw new InvalidOperationException($"{source.Item.Name} is not stackable.");
         }
 
+        if (source.Contents.Count > 0)
+        {
+            throw new InvalidOperationException($"{source.Item.Name} holds items and cannot be split.");
+        }
+
         if (takeCount < 1 || takeCount >= source.Count)
         {
             throw new ArgumentOutOfRangeException(nameof(takeCount), $"Split count must be between 1 and {source.Count - 1}.");
@@ -857,6 +886,80 @@ public static class ItemProperties
         && cpc.GetInt32() >= 0
             ? cpc.GetInt32()
             : 1;
+
+    /// <summary>Whether <paramref name="item"/>'s <c>device_spell</c> skips spell knowledge checks (default true).</summary>
+    public static bool DeviceSpellIgnoresKnown(Definition item) =>
+        !item.Json.TryGetProperty("device_spell", out JsonElement dev)
+        || !dev.TryGetProperty("ignore_known", out JsonElement ikEl)
+        || ikEl.ValueKind != JsonValueKind.False;
+
+    /// <summary>Whether <paramref name="item"/>'s <c>device_spell</c> skips caster track/pool/reagent costs (default true).</summary>
+    public static bool DeviceSpellIgnoresCosts(Definition item) =>
+        !item.Json.TryGetProperty("device_spell", out JsonElement dev)
+        || !dev.TryGetProperty("ignore_costs", out JsonElement icEl)
+        || icEl.ValueKind != JsonValueKind.False;
+
+    /// <summary>
+    /// Evaluates <c>device_spell</c> power bounds (<c>min_power</c>, <c>power</c>, <c>max_power</c>)
+    /// consistently across field, direct combat, automatic combat, and two-step target selection,
+    /// supporting integer literals, decimals, and <c>self</c>/<c>item</c> expressions.
+    /// </summary>
+    public static Domains.SpellPowerBounds ResolveDevicePowerBounds(
+        RuleSet rules,
+        Creature caster,
+        ItemCopy copy,
+        DiceRoller? dice = null)
+    {
+        Definition item = copy.Item;
+        if (!item.Json.TryGetProperty("device_spell", out JsonElement devEl) || devEl.ValueKind != JsonValueKind.Object)
+        {
+            return new Domains.SpellPowerBounds(1, 1, 1, false);
+        }
+
+        Evaluator evaluator = new(rules, dice);
+        Scope scope = new(caster, null, Item: copy);
+
+        int minPower = 1;
+        if (devEl.TryGetProperty("min_power", out JsonElement minEl) && minEl.ValueKind == JsonValueKind.Number)
+        {
+            minPower = Math.Max(1, (int)decimal.Floor(minEl.GetDecimal()));
+        }
+
+        int defaultPower = copy.Level is int lvl && lvl >= 1 ? lvl : minPower;
+        if (devEl.TryGetProperty("power", out JsonElement powEl))
+        {
+            if (rules.TryExpression(item, "$.device_spell.power", out CompiledExpression? powExpr))
+            {
+                if (dice is not null || !RuleSetBuilder.ContainsDice(powExpr!.Root))
+                {
+                    defaultPower = Math.Max(1, (int)decimal.Floor(evaluator.Evaluate(powExpr!, scope).Number));
+                }
+            }
+            else if (powEl.ValueKind == JsonValueKind.Number)
+            {
+                defaultPower = Math.Max(1, (int)decimal.Floor(powEl.GetDecimal()));
+            }
+        }
+
+        int maxPower = Math.Max(defaultPower, minPower);
+        if (devEl.TryGetProperty("max_power", out JsonElement maxEl))
+        {
+            if (rules.TryExpression(item, "$.device_spell.max_power", out CompiledExpression? maxExpr))
+            {
+                if (dice is not null || !RuleSetBuilder.ContainsDice(maxExpr!.Root))
+                {
+                    maxPower = Math.Max(minPower, (int)decimal.Floor(evaluator.Evaluate(maxExpr!, scope).Number));
+                }
+            }
+            else if (maxEl.ValueKind == JsonValueKind.Number)
+            {
+                maxPower = Math.Max(minPower, (int)decimal.Floor(maxEl.GetDecimal()));
+            }
+        }
+
+        defaultPower = Math.Clamp(defaultPower, minPower, maxPower);
+        return new Domains.SpellPowerBounds(minPower, maxPower, defaultPower, maxPower > minPower);
+    }
 
     /// <summary>True when <paramref name="item"/>'s <c>device_spell</c> permits casting in <paramref name="context"/>.</summary>
     public static bool DeviceSpellAllowsContext(Definition item, string context)

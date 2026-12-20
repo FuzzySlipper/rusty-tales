@@ -3,6 +3,7 @@ using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
+using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
@@ -205,11 +206,496 @@ public sealed class ItemCopyStateAndServicesTests
             new CombatCommand.UseAction(obs2.ActiveActorId!, bombChoice.Id, [dummyTarget.Id], null),
             DeterministicRandom.Shared);
         Assert.True(bombRes.Accepted, bombRes.Reason ?? "bomb combat use refused");
-        // Hook logged combat item use and consumed the bomb's single charge!
-        Assert.Equal("combat:itm-rules:combat_bomb", reloaded.State.Variables["last_combat_item"].Text);
+        // Hook saw pre-consumption charges=1, rolled dice, updated live combat item via q.place, and consumed the bomb!
+        Assert.StartsWith("combat:itm-rules:combat_bomb:pre=1:roll=", reloaded.State.Variables["last_combat_item"].Text);
         CombatObservation? obs3 = reloaded.Fights.ObserveCombat(DeterministicRandom.Shared);
         Assert.NotNull(obs3);
         Assert.DoesNotContain(obs3!.PendingDecision!.Actions, a => a.Name == "Spark Bomb");
+    }
+
+    [Fact]
+    public void ItemCopyReviewRegressions_R12010()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("reg-art", """
+            { "format": 1, "id": "reg-art", "kind": "assets", "version": "1.0.0", "title": "Reg Art", "requires": [], "provenance": "Test fixture" }
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "reg-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "reg-rules", "kind": "ruleset", "version": "1.0.0", "title": "Reg Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "condition", "id": "blessed", "name": "Blessed" },
+              { "type": "slot", "id": "hand", "name": "Hand", "kinds": ["weapon", "tool"], "count": 1 },
+              { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 20 },
+              {
+                "type": "class",
+                "id": "fighter",
+                "name": "Fighter",
+                "levels": [ { "xp": 0, "hp": "50" } ]
+              },
+              {
+                "type": "action",
+                "id": "wait",
+                "name": "Wait",
+                "cost": { "act": 1 },
+                "target": "self",
+                "always": []
+              },
+              {
+                "type": "action",
+                "id": "zap_act",
+                "name": "Zap",
+                "cost": { "act": 1 },
+                "target": "enemy",
+                "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "spell.power * 3" } ]
+              },
+              {
+                "type": "action",
+                "id": "multi_zap_act",
+                "name": "Multi Zap",
+                "cost": { "act": 1 },
+                "target": "enemy",
+                "max_targets": "1",
+                "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "spell.power * 2" } ]
+              },
+              {
+                "type": "spell",
+                "id": "arc_bolt",
+                "name": "Arc Bolt",
+                "lists": { "fighter": 1 },
+                "range": "medium",
+                "duration": "instant",
+                "area": "1 creature",
+                "casting_time": "1 action",
+                "description": "Deals 3 damage per power.",
+                "pool_costs": { "mana": "spell.power * 2" },
+                "power": { "min": 1, "max": "4", "default": "1" },
+                "effect": { "action": "zap_act" },
+                "field": {
+                  "target": "ally",
+                  "operations": [ { "op": "heal", "track": "hp", "amount": "spell.power * 2" } ]
+                }
+              },
+              {
+                "type": "spell",
+                "id": "chain_bolt",
+                "name": "Chain Bolt",
+                "lists": { "fighter": 1 },
+                "range": "medium",
+                "duration": "instant",
+                "area": "1 creature",
+                "casting_time": "1 action",
+                "description": "Multi-target bolt.",
+                "power": { "min": 1, "max": "5", "default": "1" },
+                "effect": { "action": "multi_zap_act" }
+              },
+              {
+                "type": "item",
+                "id": "known_gated_rod",
+                "name": "Known Gated Rod",
+                "kind": "tool",
+                "weight": 1,
+                "cost": 10,
+                "currency": "gp",
+                "charges": 3,
+                "max_charges": 3,
+                "rechargeable": true,
+                "device_spell": {
+                  "spell": "arc_bolt",
+                  "ignore_known": false,
+                  "ignore_costs": true,
+                  "contexts": ["combat"]
+                }
+              },
+              {
+                "type": "item",
+                "id": "mana_capped_rod",
+                "name": "Mana Capped Rod",
+                "kind": "tool",
+                "weight": 1,
+                "cost": 10,
+                "currency": "gp",
+                "charges": 3,
+                "max_charges": 3,
+                "rechargeable": true,
+                "device_spell": {
+                  "spell": "arc_bolt",
+                  "ignore_known": true,
+                  "ignore_costs": false,
+                  "power": 1,
+                  "min_power": 1,
+                  "max_power": 2,
+                  "contexts": ["combat"]
+                }
+              },
+              {
+                "type": "item",
+                "id": "expr_rod",
+                "name": "Scaled Rod",
+                "kind": "tool",
+                "weight": 1,
+                "cost": 10,
+                "currency": "gp",
+                "charges": 5,
+                "max_charges": 5,
+                "rechargeable": true,
+                "level": 2,
+                "device_spell": {
+                  "spell": "arc_bolt",
+                  "power": "item.level + 1",
+                  "min_power": 2,
+                  "max_power": "item.level + 2",
+                  "contexts": ["field", "combat"]
+                }
+              },
+              {
+                "type": "item",
+                "id": "expr_multi_rod",
+                "name": "Scaled Multi Rod",
+                "kind": "tool",
+                "weight": 1,
+                "cost": 10,
+                "currency": "gp",
+                "charges": 5,
+                "max_charges": 5,
+                "rechargeable": true,
+                "level": 2,
+                "device_spell": {
+                  "spell": "chain_bolt",
+                  "power": "item.level + 1",
+                  "min_power": 2,
+                  "max_power": "item.level + 2",
+                  "contexts": ["combat"]
+                }
+              },
+              {
+                "type": "item",
+                "id": "wide_plank",
+                "name": "Wide Plank",
+                "kind": "misc",
+                "weight": 1,
+                "cost": 5,
+                "currency": "gp",
+                "size": [2, 1]
+              },
+              {
+                "type": "item",
+                "id": "arrows",
+                "name": "Arrows",
+                "kind": "misc",
+                "weight": 0.1,
+                "cost": 5,
+                "currency": "gp",
+                "stackable": true,
+                "initial_count": 10,
+                "max_stack": 20
+              },
+              {
+                "type": "item",
+                "id": "stack_pouch",
+                "name": "Stack Pouch",
+                "kind": "misc",
+                "weight": 0.5,
+                "cost": 5,
+                "currency": "gp",
+                "stackable": true,
+                "initial_count": 3,
+                "max_stack": 5,
+                "container": { "spaces": 2 }
+              },
+              {
+                "type": "item",
+                "id": "finite_potion",
+                "name": "Finite Potion",
+                "kind": "misc",
+                "weight": 0.5,
+                "cost": 5,
+                "currency": "gp",
+                "charges": 1,
+                "max_charges": 3,
+                "use": {
+                  "target": "ally",
+                  "operations": [ { "op": "heal", "track": "hp", "amount": "5" } ]
+                }
+              },
+              {
+                "type": "monster",
+                "id": "dummy",
+                "name": "Training Dummy",
+                "xp": 10,
+                "tracks": { "hp": "100" },
+                "actions": [ { "action": "wait" } ]
+              },
+              {
+                "type": "combat",
+                "id": "standard",
+                "name": "Standard Combat",
+                "track": "hp",
+                "round_seconds": 6,
+                "initiative_by": "creature",
+                "initiative": "10",
+                "initiative_order": "highest-first",
+                "initiative_each": "combat",
+                "budget": [ { "id": "act", "per_turn": 1 } ],
+                "defeated": "self.hp <= 0",
+                "actions": [ { "action": "wait" } ]
+              },
+              {
+                "type": "character-creation",
+                "id": "standard",
+                "name": "Standard",
+                "attributes": ["str"],
+                "attribute_roll": "10",
+                "starting": { "fighter": { "gp": "50" } }
+              }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "reg-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "reg-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "Reg Campaign",
+              "provenance": "Test fixture",
+              "requires": [
+                { "id": "reg-rules", "version": ">=1.0.0" },
+                { "id": "reg-art", "version": ">=1.0.0" }
+              ]
+            }
+            """);
+
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Hall",
+                "map": ["+--+", "|  |", "+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "encounter",
+                "id": "drill",
+                "name": "Drill",
+                "monsters": [ { "monster": "reg-rules:dummy", "count": 1 } ]
+              },
+              {
+                "type": "event",
+                "id": "drill_fight",
+                "kind": "combat",
+                "encounter": "drill",
+                "combat": "reg-rules:standard"
+              },
+              {
+                "type": "spell",
+                "id": "summon_fight_spell",
+                "name": "Summon Drill",
+                "lists": { "reg-rules:fighter": 1 },
+                "range": "self",
+                "duration": "instant",
+                "area": "self",
+                "casting_time": "1 action",
+                "description": "Triggers a fight event.",
+                "field": { "target": "party", "event": "drill_fight" }
+              },
+              {
+                "type": "item",
+                "id": "fight_rod",
+                "name": "Fight Rod",
+                "kind": "tool",
+                "weight": 1,
+                "cost": 10,
+                "currency": "reg-rules:gp",
+                "charges": 2,
+                "max_charges": 2,
+                "rechargeable": true,
+                "device_spell": {
+                  "spell": "summon_fight_spell",
+                  "contexts": ["field"]
+                }
+              },
+              {
+                "type": "npc",
+                "id": "hero",
+                "control": "manual",
+                "character": {
+                  "id": "hero",
+                  "name": "Hero",
+                  "race": "reg-rules:human",
+                  "creation": "reg-rules:standard",
+                  "levels": [ { "class": "reg-rules:fighter", "gain": 50 } ],
+                  "experience": 0,
+                  "attributes": { "str": 10 },
+                  "tracks": { "hp": { "current": 20, "max": 50 } },
+                  "pools": { "mana": { "current": 6, "max": 10 } },
+                  "balances": { "gp": 50 },
+                  "equipment": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Reg Campaign",
+                "start": { "area": "hall", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"],
+                "inventory": { "shared": true, "columns": 4, "spaces": 8 }
+              }
+            ]
+            """);
+
+        ModuleSet loadedSet = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(loadedSet.IsValid, string.Join(Environment.NewLine, loadedSet.Diagnostics));
+        RuleSet rules = loadedSet.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        // R12010-6: CanMerge distinguishes InscribedSpells and Conditions; Split refuses non-empty containers.
+        Definition arrowsDef = rules.Find(DefinitionTypes.Item, "reg-rules:arrows", out _)!;
+        Definition spellDef = rules.Find(DefinitionTypes.Spell, "reg-rules:arc_bolt", out _)!;
+        Definition blessedDef = rules.Find(DefinitionTypes.Condition, "reg-rules:blessed", out _)!;
+        Definition pouchDef = rules.Find(DefinitionTypes.Item, "reg-rules:stack_pouch", out _)!;
+
+        ItemCopy plainArrows = ItemCopy.Default(arrowsDef);
+        ItemCopy inscribedArrows = plainArrows.WithSpells([spellDef.QualifiedId]);
+        ItemCopy blessedArrows = plainArrows.WithConditions([new ActiveCondition(blessedDef, ConditionExpiry.Permanent)]);
+        Assert.False(ItemProperties.CanMerge(plainArrows, inscribedArrows));
+        Assert.False(ItemProperties.CanMerge(plainArrows, blessedArrows));
+        Assert.True(ItemProperties.CanMerge(inscribedArrows, ItemCopy.Default(arrowsDef).WithSpells([spellDef.QualifiedId])));
+        Assert.True(ItemProperties.CanMerge(blessedArrows, ItemCopy.Default(arrowsDef).WithConditions([new ActiveCondition(blessedDef, ConditionExpiry.Permanent)])));
+
+        ItemCopy filledPouch = ItemCopy.Default(pouchDef).PutInContainer(0, plainArrows);
+        Assert.Throws<InvalidOperationException>(() => ItemProperties.Split(filledPouch, 1));
+
+        // R12010-5: Split respects multi-cell 2D pack footprints (2x1 plank at cell 0 occupies cells 0 and 1).
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 101);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        Pack pack = runner.Packs.PackOf(state, state.Party[0]);
+        pack.Put(0, ItemCopy.Default(rules.Find(DefinitionTypes.Item, "reg-rules:wide_plank", out _)!));
+        pack.Put(2, ItemCopy.Default(arrowsDef));
+        IReadOnlyList<PlayFact> splitRes = runner.Execute("split pack/3 4", DeterministicRandom.Shared);
+        Assert.DoesNotContain(splitRes, f => f is RefusedFact);
+        Assert.Equal(6, pack.CopyAt(2)!.Count);
+        Assert.Null(pack.CopyAt(1)); // cell 1 is covered by the 2x1 plank at cell 0!
+        Assert.Equal(4, pack.CopyAt(3)!.Count);
+
+        // R12010-7: Default recharge (no hook, no force) refuses non-rechargeable finite_potion, allows rechargeable fight_rod.
+        pack.Put(4, ItemCopy.Default(rules.Find(DefinitionTypes.Item, "reg-rules:finite_potion", out _)!));
+        IReadOnlyList<PlayFact> finiteRc = runner.Execute("recharge 1 pack/5 1", DeterministicRandom.Shared);
+        Assert.Contains(finiteRc, f => f is RefusedFact);
+        Assert.Equal(1, pack.CopyAt(4)!.Charges);
+
+        pack.Put(5, ItemCopy.Default(rules.Find(DefinitionTypes.Item, "reg-camp:fight_rod", out _)!).WithCharges(1));
+        IReadOnlyList<PlayFact> rodRc = runner.Execute("recharge 1 pack/6 1", DeterministicRandom.Shared);
+        Assert.DoesNotContain(rodRc, f => f is RefusedFact);
+        Assert.Equal(2, pack.CopyAt(5)!.Charges);
+
+        // R12010-4 (field): expr_rod has level=2, power="item.level + 1" (=3), max_power="item.level + 2" (=4).
+        pack.Put(6, ItemCopy.Default(rules.Find(DefinitionTypes.Item, "reg-rules:expr_rod", out _)!));
+        IReadOnlyList<PlayFact> exprField = runner.Execute("use 1 pack/7 1", DeterministicRandom.Shared);
+        Assert.DoesNotContain(exprField, f => f is RefusedFact);
+        // Default power = item.level + 1 = 3 -> heals 3 * 2 = 6 HP (20 -> 26), spends 1 charge (5 -> 4).
+        Assert.Equal(26m, state.Party[0].Tracks["hp"].Current);
+        Assert.Equal(4, pack.CopyAt(6)!.Charges);
+
+        // R12010-2: fight_rod's field.event starts a manual fight; charge MUST be spent BEFORE combat snapshots the pack!
+        IReadOnlyList<PlayFact> startFightUse = runner.Execute("use 1 pack/6", DeterministicRandom.Shared);
+        Assert.DoesNotContain(startFightUse, f => f is RefusedFact);
+        Assert.Equal(1, pack.CopyAt(5)!.Charges);
+        CombatObservation? fightObs = runner.Fights.ObserveCombat(DeterministicRandom.Shared);
+        Assert.NotNull(fightObs);
+        // Save mid-combat and verify the combat snapshot's copy of fight_rod has charges=1 (not 2)!
+        string midSave = SaveFile.ToJson(runner.State, loadedSet);
+        Assert.Contains("\"charges\": 1", midSave, StringComparison.Ordinal);
+
+        // Now test R12010-3 and R12010-4 in combat using fresh campaign with combat rods in pack:
+        CampaignState combatState = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 102);
+        CampaignRunner combatRunner = new(rules, combatState);
+        combatRunner.Begin(DeterministicRandom.Shared);
+        Pack combatPack = combatRunner.Packs.PackOf(combatState, combatState.Party[0]);
+        combatPack.Put(0, ItemCopy.Default(rules.Find(DefinitionTypes.Item, "reg-rules:known_gated_rod", out _)!));
+        combatPack.Put(1, ItemCopy.Default(rules.Find(DefinitionTypes.Item, "reg-rules:mana_capped_rod", out _)!));
+        combatPack.Put(2, ItemCopy.Default(rules.Find(DefinitionTypes.Item, "reg-rules:expr_rod", out _)!));
+        combatPack.Put(3, ItemCopy.Default(rules.Find(DefinitionTypes.Item, "reg-rules:expr_multi_rod", out _)!));
+
+        // Start fight directly via run_event using fight_rod:
+        combatPack.Put(4, ItemCopy.Default(rules.Find(DefinitionTypes.Item, "reg-camp:fight_rod", out _)!));
+        combatRunner.Execute("use 1 pack/5", DeterministicRandom.Shared);
+        CombatObservation? cObs = combatRunner.Fights.ObserveCombat(DeterministicRandom.Shared);
+        Assert.NotNull(cObs);
+        string heroId = cObs!.ActiveActorId!;
+
+        // R12010-3a: known_gated_rod (ignore_known: false, ignore_costs: true) is NOT offered because Hero doesn't know arc_bolt!
+        Assert.DoesNotContain(cObs.PendingDecision!.Actions, a => a.Name == "Known Gated Rod");
+
+        // R12010-3b: mana_capped_rod (ignore_known: true, ignore_costs: false, max_power: 2) IS offered with PowerMax=2 (not spell's 4),
+        // refuses Power=3, and accepts Power=2 spending 4 mana (6 -> 2) and 1 charge!
+        CombatActionChoice manaRod = cObs.PendingDecision.Actions.Single(a => a.Name == "Mana Capped Rod");
+        Assert.Equal(2, manaRod.PowerMax);
+        string dummyId = manaRod.Targets.Single().Id;
+        CampaignCombatCommandResult overCap = combatRunner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(heroId, manaRod.Id, [dummyId], null, Power: 3),
+            DeterministicRandom.Shared);
+        Assert.False(overCap.Accepted);
+
+        CampaignCombatCommandResult validManaRod = combatRunner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(heroId, manaRod.Id, [dummyId], null, Power: 2),
+            DeterministicRandom.Shared);
+        Assert.True(validManaRod.Accepted, validManaRod.Reason ?? "mana_capped_rod failed");
+        Assert.Equal(94m, validManaRod.Observation.Combatants.Single(c => c.Id == dummyId).Tracks["hp"]);
+
+        // On the next round, only 2 mana remain so mana_capped_rod at Power=2 (cost 4 mana) MUST be refused,
+        // proving ignore_costs: false deducted mana on the previous cast!
+        CombatObservation? cObsManaCheck = combatRunner.Fights.ObserveCombat(DeterministicRandom.Shared);
+        CombatActionChoice manaRod2 = cObsManaCheck!.PendingDecision!.Actions.Single(a => a.Name == "Mana Capped Rod");
+        CampaignCombatCommandResult outOfMana = combatRunner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(heroId, manaRod2.Id, [dummyId], null, Power: 2),
+            DeterministicRandom.Shared);
+        Assert.False(outOfMana.Accepted);
+
+        // R12010-4 (combat direct + max_targets): expr_rod has PowerMin=2, PowerDefault=3, PowerMax=4 from item.level=2!
+        CombatActionChoice exprRod = cObsManaCheck.PendingDecision.Actions.Single(a => a.Name == "Scaled Rod");
+        Assert.Equal(2, exprRod.PowerMin);
+        Assert.Equal(3, exprRod.PowerDefault);
+        Assert.Equal(4, exprRod.PowerMax);
+        CampaignCombatCommandResult exprRes = combatRunner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(heroId, exprRod.Id, [dummyId], null, Power: 4),
+            DeterministicRandom.Shared);
+        Assert.True(exprRes.Accepted, exprRes.Reason ?? "expr_rod failed");
+        // Power 4 * 3 = 12 damage (94 -> 82).
+        Assert.Equal(82m, exprRes.Observation.Combatants.Single(c => c.Id == dummyId).Tracks["hp"]);
+
+        // R12010-4 (combat max_targets two-step): expr_multi_rod has PowerDefault=3, PowerMax=4 from item.level=2!
+        CombatObservation? cObs3 = combatRunner.Fights.ObserveCombat(DeterministicRandom.Shared);
+        CombatActionChoice multiRod = cObs3!.PendingDecision!.Actions.Single(a => a.Name == "Scaled Multi Rod");
+        Assert.Equal(2, multiRod.PowerMin);
+        Assert.Equal(3, multiRod.PowerDefault);
+        Assert.Equal(4, multiRod.PowerMax);
+        CampaignCombatCommandResult step1 = combatRunner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(heroId, multiRod.Id, [], null, Power: 4),
+            DeterministicRandom.Shared);
+        Assert.True(step1.Accepted, step1.Reason ?? "multi_rod step1 failed");
+        Assert.Equal(CombatDecisionKind.Targets, step1.Observation.PendingDecision!.Kind);
+        CampaignCombatCommandResult step2 = combatRunner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(heroId, multiRod.Id, [dummyId], null),
+            DeterministicRandom.Shared);
+        Assert.True(step2.Accepted, step2.Reason ?? "multi_rod step2 failed");
+        // Power 4 * 2 = 8 damage (82 -> 74).
+        Assert.Equal(74m, step2.Observation.Combatants.Single(c => c.Id == dummyId).Tracks["hp"]);
     }
 
     private static string RepoRoot
@@ -511,16 +997,18 @@ public sealed class ItemCopyStateAndServicesTests
                 op({ op: "run_event", event: "itm-camp:drill_fight" });
             });
 
-            hook("item.use", (q) => {
-                if (q.item === "itm-rules:relic_key") {
-                    say(`relic:${q.context}:${q.power}`);
-                    return true;
-                }
-                if (q.context === "combat" && q.item === "itm-rules:combat_bomb") {
-                    op({ op: "set_variable", variable: "itm-camp:last_combat_item", value: `${q.context}:${q.item}` });
-                    return true;
-                }
-                return false;
+            hook("item.use", {
+                when: (q) => q.item === "itm-rules:relic_key" || (q.context === "combat" && q.item === "itm-rules:combat_bomb"),
+                run: (q) => {
+                    if (q.item === "itm-rules:relic_key") {
+                        say(`relic:${q.context}:${q.power}`);
+                        return true as const;
+                    }
+                    const r = roll(6);
+                    op({ op: "set_variable", variable: "itm-camp:last_combat_item", value: `${q.context}:${q.item}:pre=${q.charges}:roll=${r}` });
+                    op({ op: "apply", creature: q.actor_id, do: { op: "set_item_state", place: q.place, state: "charges", value: "0" } });
+                    return true as const;
+                },
             });
 
             hook("item.identify", (q) => {

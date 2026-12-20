@@ -759,40 +759,44 @@ public sealed partial class CombatRunner
 
             IReadOnlyDictionary<string, decimal>? spellCosts = null;
             bool spellUnavailable = !actor.CanUseItem(use);
-            if (!spellUnavailable && use.DeviceSpell is not null && _setup?.AntiMagic == true)
+            if (!spellUnavailable && use.DeviceSpell is not null)
             {
-                spellUnavailable = true;
+                if (_setup?.AntiMagic == true || !CanKnowDeviceSpell(actor, use))
+                {
+                    spellUnavailable = true;
+                }
             }
 
-            if (!spellUnavailable && use.Spell is Definition spell)
+            if (!spellUnavailable && use.Spell is Definition knownSpell)
             {
-                spellUnavailable = (_setup?.AntiMagic == true) || !actor.CanCast(spell);
-                if (!spellUnavailable && !actor.CastsLeft.ContainsKey(spell))
-                {
-                    try
-                    {
-                        // Candidate inspection must not consume the shared random stream.
-                        // Variable-power spells stay offered as long as their minimum power
-                        // is affordable (so players can cast at a lower power when default
-                        // power exceeds remaining resources). Default-power deterministic
-                        // costs are previewed for UI display.
-                        RustyTales.Core.Domains.SpellPowerBounds bounds = RustyTales.Core.Domains.SpellPower.ResolveBounds(_rules, actor.Creature, spell, null);
-                        IReadOnlyDictionary<string, decimal>? minTrackCosts = PreviewSpellCostValuesAt(actor, spell, bounds.Min, bounds.Max);
-                        IReadOnlyDictionary<string, decimal>? minPoolCosts = RustyTales.Core.Domains.SpellPower.TryPreviewPoolCosts(_rules, actor.Creature, spell, bounds.Min, bounds.Max);
-                        if (minTrackCosts is not null && minPoolCosts is not null)
-                        {
-                            spellUnavailable = !SpellAffordableAt(actor, spell, bounds.Min, bounds.Max, minTrackCosts, minPoolCosts);
-                        }
+                spellUnavailable = (_setup?.AntiMagic == true) || !actor.CanCast(knownSpell);
+            }
 
-                        if (!spellUnavailable)
-                        {
-                            spellCosts = PreviewSpellCostValuesAt(actor, spell, bounds.Default, bounds.Max);
-                        }
-                    }
-                    catch (RuleFailure)
+            if (!spellUnavailable && PricedSpellOf(use) is Definition spell && !actor.CastsLeft.ContainsKey(spell))
+            {
+                try
+                {
+                    // Candidate inspection must not consume the shared random stream.
+                    // Variable-power spells/devices stay offered as long as their minimum power
+                    // is affordable (so players can cast at a lower power when default
+                    // power exceeds remaining resources). Default-power deterministic
+                    // costs are previewed for UI display.
+                    RustyTales.Core.Domains.SpellPowerBounds bounds = ResolveUsePowerBounds(actor, use, null);
+                    IReadOnlyDictionary<string, decimal>? minTrackCosts = PreviewSpellCostValuesAt(actor, spell, bounds.Min, bounds.Max);
+                    IReadOnlyDictionary<string, decimal>? minPoolCosts = RustyTales.Core.Domains.SpellPower.TryPreviewPoolCosts(_rules, actor.Creature, spell, bounds.Min, bounds.Max);
+                    if (minTrackCosts is not null && minPoolCosts is not null)
                     {
-                        continue;
+                        spellUnavailable = !SpellAffordableAt(actor, spell, bounds.Min, bounds.Max, minTrackCosts, minPoolCosts);
                     }
+
+                    if (!spellUnavailable)
+                    {
+                        spellCosts = PreviewSpellCostValuesAt(actor, spell, bounds.Default, bounds.Max);
+                    }
+                }
+                catch (RuleFailure)
+                {
+                    continue;
                 }
             }
 
@@ -956,11 +960,9 @@ public sealed partial class CombatRunner
             Record(new ActionFact(actor.DisplayName, use.Name, string.Join(", ", targets.Select(target => target.DisplayName)), use.Action, use.Spell, itemDef), subject: actor, targets: targets);
         }
 
-        if (!alreadyPaid)
-        {
-            PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts);
-        }
-
+        // Ask item.use hook BEFORE default item consumption so a hook can roll checks,
+        // update live combat copy count/charges via q.place, and own custom success/failure
+        // costs without default PayItemUse pre-spending the copy (R12010-1).
         if (use.Item is Definition usedItem && _hookContext is not null)
         {
             CombatItemCopy? combatCopy = use.ItemKey is string itemKey
@@ -991,6 +993,11 @@ public sealed partial class CombatRunner
             {
                 return;
             }
+        }
+
+        if (!alreadyPaid)
+        {
+            PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts);
         }
 
         Definition? effectiveSpell = use.Spell ?? use.DeviceSpell;
@@ -1086,22 +1093,133 @@ public sealed partial class CombatRunner
             ConsumeCombatItem(actor, key, chargesToSpend);
         }
 
-        if (use.Spell is not Definition cast)
+        Definition? pricedSpell = PricedSpellOf(use);
+        if (pricedSpell is not null && !actor.CastsLeft.ContainsKey(pricedSpell))
         {
+            PaySpell(actor, pricedSpell, committedSpellCosts, committedSpellPoolCosts);
+        }
+
+        if (use.Spell is Definition cast)
+        {
+            actor.Cast(cast);
+            if (cast.Json.TryGetProperty("skill", out JsonElement spellSkill))
+            {
+                RecordSkillPractice(actor, spellSkill.GetString()!, succeeded: true);
+            }
+        }
+        else if (use.DeviceSpell is Definition devCast && devCast.Json.TryGetProperty("skill", out JsonElement devSkill))
+        {
+            RecordSkillPractice(actor, devSkill.GetString()!, succeeded: true);
+        }
+    }
+
+    private static Definition? PricedSpellOf(UseOption use) =>
+        use.Spell ?? (use.DeviceSpell is Definition devSpell && !use.DeviceIgnoreCosts ? devSpell : null);
+
+    private bool CanKnowDeviceSpell(Combatant actor, UseOption use)
+    {
+        if (use.DeviceSpell is not Definition devSpell || use.DeviceIgnoreKnown)
+        {
+            return true;
+        }
+
+        if (RustyTales.Core.Domains.SpellAccess.LevelProblem(_rules, actor.Name, actor.Creature, devSpell) is not null)
+        {
+            return false;
+        }
+
+        if (actor.Character is Character character)
+        {
+            return RustyTales.Core.Domains.SpellAccess.EffectiveCombatSpells(_rules, character, actor.Items).Contains(devSpell);
+        }
+
+        return actor.Uses.Any(existing => existing.Spell == devSpell);
+    }
+
+    private RustyTales.Core.Domains.SpellPowerBounds ResolveUsePowerBounds(Combatant actor, UseOption use, DiceRoller? dice)
+    {
+        if (use.DeviceSpell is not null && use.Item is not null)
+        {
+            CombatItemCopy? liveCopy = use.ItemKey is string key
+                ? actor.Items.FirstOrDefault(i => i.Key == key)
+                : null;
+            ItemCopy copy = liveCopy?.Copy ?? use.ItemCopy ?? ItemCopy.Default(use.Item);
+            return ItemProperties.ResolveDevicePowerBounds(_rules, actor.Creature, copy, dice);
+        }
+
+        if (use.Spell is Definition spell)
+        {
+            return RustyTales.Core.Domains.SpellPower.ResolveBounds(_rules, actor.Creature, spell, dice);
+        }
+
+        return new RustyTales.Core.Domains.SpellPowerBounds(1, 1, 1, false);
+    }
+
+    /// <summary>Resolves a live combat item copy by combat key (<c>shared:N</c>, <c>pack:N</c>, <c>equip:N</c>, or <c>combat:&lt;actorId&gt;:&lt;key&gt;</c>).</summary>
+    internal (Combatant Owner, CombatItemCopy Item)? FindLiveCombatItem(string placeKey, Combatant? preferred = null)
+    {
+        if (string.IsNullOrWhiteSpace(placeKey))
+        {
+            return null;
+        }
+
+        string trimmed = placeKey.Trim();
+        Combatant? targetOwner = preferred ?? _activeActor;
+        string itemKey = trimmed;
+        if (trimmed.StartsWith("combat:", StringComparison.OrdinalIgnoreCase))
+        {
+            string rest = trimmed[7..];
+            int sep = rest.IndexOf(':');
+            if (sep <= 0 || sep + 1 >= rest.Length)
+            {
+                return null;
+            }
+
+            targetOwner = CombatantById(rest[..sep]);
+            itemKey = rest[(sep + 1)..];
+        }
+
+        if (targetOwner is not null
+            && targetOwner.Items.FirstOrDefault(i => !i.Consumed && string.Equals(i.Key, itemKey, StringComparison.Ordinal)) is CombatItemCopy ownItem)
+        {
+            return (targetOwner, ownItem);
+        }
+
+        foreach (Combatant member in Everyone)
+        {
+            if (member.Items.FirstOrDefault(i => !i.Consumed && string.Equals(i.Key, itemKey, StringComparison.Ordinal)) is CombatItemCopy found)
+            {
+                return (member, found);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Applies an updated <see cref="ItemCopy"/> to a live combat item copy and refreshes uses.</summary>
+    internal void UpdateLiveCombatItem(Combatant owner, CombatItemCopy combatCopy, ItemCopy updated)
+    {
+        combatCopy.Copy = updated;
+        if ((updated.State.TryGetValue(ItemStates.Count, out Value countVal) && countVal.Number <= 0)
+            || (updated.Charges is int remCharges && remCharges <= 0 && !ItemProperties.IsRechargeable(updated.Item)))
+        {
+            MarkCombatItemConsumed(owner, combatCopy);
             return;
         }
 
-        // A spell cast a number of times a day costs nothing else.
-        if (!actor.CastsLeft.ContainsKey(cast))
+        RefreshUsesForItemChange(owner, combatCopy);
+    }
+
+    /// <summary>Marks a live combat item copy consumed (so it is removed when combat finishes) and refreshes uses.</summary>
+    internal void MarkCombatItemConsumed(Combatant owner, CombatItemCopy combatCopy)
+    {
+        combatCopy.Consumed = true;
+        if (combatCopy.IsEquipped)
         {
-            PaySpell(actor, cast, committedSpellCosts, committedSpellPoolCosts);
+            owner.Creature.Equipment.Remove(combatCopy.Item);
         }
 
-        actor.Cast(cast);
-        if (cast.Json.TryGetProperty("skill", out JsonElement spellSkill))
-        {
-            RecordSkillPractice(actor, spellSkill.GetString()!, succeeded: true);
-        }
+        RefreshUsesForItemChange(owner, combatCopy);
     }
 
     /// <summary>Finds a live combatant by stable combat ID, character stable ID, or display name.</summary>
@@ -1731,6 +1849,40 @@ public sealed partial class CombatRunner
     {
         switch (op)
         {
+            case "set_item_state":
+            {
+                string stateKey = operation.GetProperty("state").GetString()!;
+                string? placeKey = operation.TryGetProperty("place", out JsonElement placeEl) && placeEl.ValueKind == JsonValueKind.String
+                    ? placeEl.GetString()
+                    : null;
+                (Combatant Owner, CombatItemCopy Item)? resolved = placeKey is not null
+                    ? FindLiveCombatItem(placeKey, who)
+                    : null;
+                if (resolved is not (Combatant itemOwner, CombatItemCopy combatCopy))
+                {
+                    return false;
+                }
+
+                Scope itemScope = scope with { Item = combatCopy.Copy };
+                Value nextValue = Evaluate(owner, $"{path}.value", itemScope);
+                if (stateKey == ItemStates.Count && nextValue.Type == ExprType.Number && nextValue.Number <= 0m)
+                {
+                    MarkCombatItemConsumed(itemOwner, combatCopy);
+                    return false;
+                }
+
+                if (stateKey == ItemStates.Charges && nextValue.Type == ExprType.Number && nextValue.Number <= 0m
+                    && !ItemProperties.IsRechargeable(combatCopy.Item))
+                {
+                    combatCopy.Copy = combatCopy.Copy.WithCharges(0);
+                    MarkCombatItemConsumed(itemOwner, combatCopy);
+                    return false;
+                }
+
+                ItemCopy updatedCopy = combatCopy.Copy.With(stateKey, nextValue);
+                UpdateLiveCombatItem(itemOwner, combatCopy, updatedCopy);
+                return false;
+            }
             case "damage":
             {
                 Definition track = operation.TryGetProperty("track", out _) ? _rules.Reference(owner, $"{path}.track") : _track;
@@ -2829,7 +2981,8 @@ public sealed partial class CombatRunner
             out committedCosts,
             out committedPoolCosts,
             out reason);
-        if (!hadQuote && committedCosts is not null && committedPoolCosts is not null)
+        consumedRandomness = _dice.NextRandomKey != randomBefore || _dice.Rolls.Count != rollsBefore;
+        if (!hadQuote && committedCosts is not null && committedPoolCosts is not null && (affordable || consumedRandomness))
         {
             Dictionary<int, CombatSpellQuote> quotes = choice.SpellQuotes is not null
                 ? new Dictionary<int, CombatSpellQuote>(choice.SpellQuotes)
@@ -2847,7 +3000,6 @@ public sealed partial class CombatRunner
             newlyCommitted = true;
         }
 
-        consumedRandomness = _dice.NextRandomKey != randomBefore || _dice.Rolls.Count != rollsBefore;
         return affordable;
     }
 
@@ -2866,7 +3018,7 @@ public sealed partial class CombatRunner
         committedPoolCosts = offeredPoolCosts;
         reason = null;
 
-        if (use.Spell is not Definition spell || actor.CastsLeft.ContainsKey(spell))
+        if (PricedSpellOf(use) is not Definition spell || actor.CastsLeft.ContainsKey(spell))
         {
             return true;
         }

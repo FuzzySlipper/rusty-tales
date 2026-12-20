@@ -24,7 +24,9 @@ public sealed record UseOption(
     Definition? Item = null,
     IReadOnlyDictionary<string, ParameterSource>? ParameterSources = null,
     ItemCopy? ItemCopy = null,
-    Definition? DeviceSpell = null);
+    Definition? DeviceSpell = null,
+    bool DeviceIgnoreKnown = true,
+    bool DeviceIgnoreCosts = true);
 
 /// <summary>One carried or equipped item copy tracked through a combat for charges, consumption and decay.</summary>
 public sealed class CombatItemCopy
@@ -635,14 +637,16 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
             && ItemProperties.DeviceSpell(rules, item) is Definition devSpell
             && devSpell.Json.TryGetProperty("effect", out JsonElement devEffect))
         {
-            bool ignoreCosts = !item.Json.GetProperty("device_spell").TryGetProperty("ignore_costs", out JsonElement icEl)
-                || icEl.ValueKind != JsonValueKind.False;
+            bool ignoreKnown = ItemProperties.DeviceSpellIgnoresKnown(item);
+            bool ignoreCosts = ItemProperties.DeviceSpellIgnoresCosts(item);
             return ReadUse(rules, devSpell, devEffect, "$.effect", [])
                 .Select(use => use with
                 {
                     Name = displayName,
-                    Spell = ignoreCosts ? null : devSpell,
+                    Spell = null,
                     DeviceSpell = devSpell,
+                    DeviceIgnoreKnown = ignoreKnown,
+                    DeviceIgnoreCosts = ignoreCosts,
                     ItemKey = itemKey,
                     Item = item,
                 })

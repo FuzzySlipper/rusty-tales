@@ -117,7 +117,8 @@ public sealed class Spells(CampaignRunner runner)
         int? requestedPower = null,
         string context = "field",
         bool ignoreKnown = false,
-        bool ignoreCosts = false)
+        bool ignoreCosts = false,
+        Action? onAdmitted = null)
     {
         string normalizedContext = string.IsNullOrWhiteSpace(context) ? "field" : context.Trim().ToLowerInvariant();
         if (runner.Grid.IsAntiMagicAtParty())
@@ -397,6 +398,11 @@ public sealed class Spells(CampaignRunner runner)
 
             SpellItemCosts.Spend(Rules, State, caster, spell);
         }
+
+        // Commit any caller-owned admission cost (such as device item charges) BEFORE running
+        // spell effects or field.event so a spell that starts combat or moves items sees the
+        // already-spent copy (R12010-2).
+        onAdmitted?.Invoke();
 
         facts.Add(new SpellCastFact(member, caster.Name, spell, recordedTargetMember, recordedTargetName, spent));
         runner.PartyStatus.RecordSpellSkillPractice(caster, spell, dice, facts);

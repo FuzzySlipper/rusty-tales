@@ -512,6 +512,11 @@ public sealed partial class CombatRunner
                 return Refused($"{actor.Name} cannot cast {use.Name}.");
             }
 
+            if (use.DeviceSpell is not null && !CanKnowDeviceSpell(actor, use))
+            {
+                return Refused($"{actor.Name} does not know {use.DeviceSpell.Name}.");
+            }
+
             if (!actor.CanUseItem(use))
             {
                 return Refused($"{actor.Name} has no uses remaining for {use.Name}.");
@@ -537,9 +542,17 @@ public sealed partial class CombatRunner
             }
             else if (use.DeviceSpell is Definition moveDevSpell)
             {
+                RustyTales.Core.Domains.SpellPowerBounds devBounds = ResolveUsePowerBounds(actor, use, _dice);
+                moveChosenPower = command.Power ?? devBounds.Default;
+                if (moveChosenPower < devBounds.Min || moveChosenPower > devBounds.Max)
+                {
+                    return Refused($"{use.Name} can only invoke {moveDevSpell.Name} at power {devBounds.Min}–{devBounds.Max} (requested {moveChosenPower}).");
+                }
+
+                moveChosenMaxPower = devBounds.Max;
                 _activeSpell = moveDevSpell;
-                _activeSpellPower = command.Power ?? 1;
-                _activeSpellMaxPower = Math.Max(1, _activeSpellPower);
+                _activeSpellPower = moveChosenPower;
+                _activeSpellMaxPower = moveChosenMaxPower;
             }
 
             try
@@ -547,7 +560,7 @@ public sealed partial class CombatRunner
                 // Validate path reachability at the chosen power (not power 1) so power-scaled
                 // movement spells like Blink accept legal higher-power destinations and reject
                 // destinations beyond the selected power (R12003-15).
-                bool validPath = use.Spell is not null
+                bool validPath = (use.Spell is not null || use.DeviceSpell is not null)
                     ? FreeMoveChoices(actor, use, preview: false, powerOverride: moveChosenPower, maxPowerOverride: moveChosenMaxPower)
                         .Any(move => move.Path.SequenceEqual(command.Path!))
                     : HasFreeMovementPath(choice, command.Path!);
@@ -559,7 +572,7 @@ public sealed partial class CombatRunner
                 CombatActionChoice moveCommittedChoice = choice;
                 IReadOnlyDictionary<string, decimal>? moveSpellCosts = choice.SpellCosts;
                 IReadOnlyDictionary<string, decimal>? moveSpellPoolCosts = choice.SpellPoolCosts;
-                if (use.Spell is Definition
+                if (PricedSpellOf(use) is not null
                     && !TryCommitSpellCosts(
                         actor,
                         use,
@@ -703,6 +716,11 @@ public sealed partial class CombatRunner
             return Refused($"{actor.Name} cannot cast {use.Name}.");
         }
 
+        if (use.DeviceSpell is not null && !CanKnowDeviceSpell(actor, use))
+        {
+            return Refused($"{actor.Name} does not know {use.DeviceSpell.Name}.");
+        }
+
         if (!actor.CanUseItem(use))
         {
             return Refused($"{actor.Name} has no uses remaining for {use.Name}.");
@@ -726,30 +744,19 @@ public sealed partial class CombatRunner
             _activeSpellPower = chosenPower;
             _activeSpellMaxPower = chosenMaxPower;
         }
-        else if (use.DeviceSpell is Definition devSpell && use.Item is Definition devItem && devItem.Json.TryGetProperty("device_spell", out JsonElement devEl))
+        else if (use.DeviceSpell is Definition devSpell)
         {
-            CombatItemCopy? combatCopy = use.ItemKey is string itemKey
-                ? actor.Items.FirstOrDefault(i => i.Key == itemKey)
-                : null;
-            int minPower = devEl.TryGetProperty("min_power", out JsonElement minEl) && minEl.ValueKind == JsonValueKind.Number
-                ? Math.Max(1, minEl.GetInt32())
-                : 1;
-            int defaultPower = devEl.TryGetProperty("power", out JsonElement powEl) && powEl.ValueKind == JsonValueKind.Number
-                ? Math.Max(1, powEl.GetInt32())
-                : (combatCopy?.Copy.Level is int lvl && lvl >= 1 ? lvl : minPower);
-            int maxPower = devEl.TryGetProperty("max_power", out JsonElement maxEl) && maxEl.ValueKind == JsonValueKind.Number
-                ? Math.Max(minPower, maxEl.GetInt32())
-                : Math.Max(defaultPower, minPower);
-            chosenPower = command.Power ?? defaultPower;
-            if (chosenPower < minPower || chosenPower > maxPower)
+            RustyTales.Core.Domains.SpellPowerBounds devBounds = ResolveUsePowerBounds(actor, use, _dice);
+            chosenPower = command.Power ?? devBounds.Default;
+            if (chosenPower < devBounds.Min || chosenPower > devBounds.Max)
             {
-                return Refused($"{use.Name} can only invoke {devSpell.Name} at power {minPower}–{maxPower} (requested {chosenPower}).");
+                return Refused($"{use.Name} can only invoke {devSpell.Name} at power {devBounds.Min}–{devBounds.Max} (requested {chosenPower}).");
             }
 
-            chosenMaxPower = maxPower;
+            chosenMaxPower = devBounds.Max;
             _activeSpell = devSpell;
             _activeSpellPower = chosenPower;
-            _activeSpellMaxPower = maxPower;
+            _activeSpellMaxPower = chosenMaxPower;
         }
 
         try
@@ -762,7 +769,7 @@ public sealed partial class CombatRunner
             CombatActionChoice committedChoice = choice;
             IReadOnlyDictionary<string, decimal>? committedSpellCosts = choice.SpellCosts;
             IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts = choice.SpellPoolCosts;
-            if (use.Spell is Definition
+            if (PricedSpellOf(use) is not null
                 && !TryCommitSpellCosts(
                     actor,
                     use,
@@ -789,7 +796,7 @@ public sealed partial class CombatRunner
                 return Refused(spellReason!);
             }
 
-            if (use.Spell is Definition)
+            if (PricedSpellOf(use) is not null)
             {
                 choice = committedChoice;
             }
@@ -824,7 +831,7 @@ public sealed partial class CombatRunner
         CombatActionChoice committedChoice = choice;
         IReadOnlyDictionary<string, decimal>? committedSpellCosts = choice.SpellCosts;
         IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts = choice.SpellPoolCosts;
-        if (use.Spell is Definition
+        if (PricedSpellOf(use) is not null
             && !TryCommitSpellCosts(
                 actor,
                 use,
@@ -851,7 +858,7 @@ public sealed partial class CombatRunner
             return Refused(spellReason!);
         }
 
-        if (use.Spell is Definition)
+        if (PricedSpellOf(use) is not null)
         {
             choice = committedChoice;
         }
@@ -901,12 +908,12 @@ public sealed partial class CombatRunner
         int? committedPortions)
     {
         int rollsBefore = _dice.Rolls.Count;
-        Spend(actor, use.Action);
-        PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts);
         decimal maximum = Number(use.Action, "$.max_targets", new Scope(actor.Creature, null, use.Parameters, Item: use.ItemCopy));
         int cap = (int)Math.Clamp(decimal.Floor(maximum), 0, targets.Count);
         if (cap == 0)
         {
+            Spend(actor, use.Action);
+            PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts);
             _pendingDecision = null;
             return CombatCommandResult.AcceptedResult(AdvanceAfterAction());
         }
@@ -916,7 +923,7 @@ public sealed partial class CombatRunner
             use,
             targets,
             path,
-            alreadyPaid: true,
+            alreadyPaid: false,
             committedMaxTargets: cap,
             rollsBefore: rollsBefore,
             committedRolls: null,
@@ -1192,13 +1199,16 @@ public sealed partial class CombatRunner
             int? powerMax = null;
             int? powerDefault = null;
             IReadOnlyDictionary<string, decimal>? spellPoolCosts = null;
-            if (use.Spell is Definition choiceSpell)
+            if (use.Spell is not null || use.DeviceSpell is not null)
             {
-                RustyTales.Core.Domains.SpellPowerBounds bounds = RustyTales.Core.Domains.SpellPower.ResolveBounds(_rules, actor.Creature, choiceSpell, null);
+                RustyTales.Core.Domains.SpellPowerBounds bounds = ResolveUsePowerBounds(actor, use, null);
                 powerMin = bounds.Min;
                 powerMax = bounds.Max;
                 powerDefault = bounds.Default;
-                spellPoolCosts = RustyTales.Core.Domains.SpellPower.TryPreviewPoolCosts(_rules, actor.Creature, choiceSpell, bounds.Default, bounds.Max);
+                if (PricedSpellOf(use) is Definition pricedSpell)
+                {
+                    spellPoolCosts = RustyTales.Core.Domains.SpellPower.TryPreviewPoolCosts(_rules, actor.Creature, pricedSpell, bounds.Default, bounds.Max);
+                }
             }
 
             includedUses.Add(index);
@@ -1552,13 +1562,13 @@ public sealed partial class CombatRunner
             Definition? scopeSpell = use.Spell ?? use.DeviceSpell;
             int scopePower = powerOverride ?? 1;
             int scopeMaxPower = maxPowerOverride ?? scopePower;
-            if (powerOverride is null && use.Spell is Definition moveSpell)
+            if (powerOverride is null && (use.Spell is not null || use.DeviceSpell is not null))
             {
-                RustyTales.Core.Domains.SpellPowerBounds bounds = RustyTales.Core.Domains.SpellPower.ResolveBounds(_rules, actor.Creature, moveSpell, null);
+                RustyTales.Core.Domains.SpellPowerBounds bounds = ResolveUsePowerBounds(actor, use, null);
                 // When previewing selectable destinations on a decision, expose every cell
                 // reachable up to max power; SubmitAction re-checks exact reachability at
                 // the cast's selected power (R12003-15).
-                scopePower = preview ? bounds.Max : (_activeSpell == moveSpell ? _activeSpellPower : bounds.Default);
+                scopePower = preview ? bounds.Max : (_activeSpell == scopeSpell ? _activeSpellPower : bounds.Default);
                 scopeMaxPower = bounds.Max;
             }
 
@@ -2142,9 +2152,12 @@ public sealed partial class CombatRunner
             }
             else if (use.DeviceSpell is Definition autoDevSpell)
             {
+                RustyTales.Core.Domains.SpellPowerBounds autoDevBounds = ResolveUsePowerBounds(actor, use, _dice);
+                autoPower = autoDevBounds.Default;
+                autoMaxPower = autoDevBounds.Max;
                 _activeSpell = autoDevSpell;
-                _activeSpellPower = 1;
-                _activeSpellMaxPower = 1;
+                _activeSpellPower = autoPower;
+                _activeSpellMaxPower = autoMaxPower;
             }
 
             try

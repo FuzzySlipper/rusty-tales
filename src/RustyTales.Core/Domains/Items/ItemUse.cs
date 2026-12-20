@@ -333,24 +333,16 @@ public sealed class ItemUse(CampaignRunner runner)
             return false;
         }
 
-        int minPower = devEl.TryGetProperty("min_power", out JsonElement minEl) && minEl.ValueKind == JsonValueKind.Number
-            ? Math.Max(1, minEl.GetInt32())
-            : 1;
-        int defaultPower = devEl.TryGetProperty("power", out JsonElement powEl) && powEl.ValueKind == JsonValueKind.Number
-            ? Math.Max(1, powEl.GetInt32())
-            : (copy.Level is int lvl && lvl >= 1 ? lvl : minPower);
-        int maxPower = devEl.TryGetProperty("max_power", out JsonElement maxEl) && maxEl.ValueKind == JsonValueKind.Number
-            ? Math.Max(minPower, maxEl.GetInt32())
-            : Math.Max(defaultPower, minPower);
-        int chosenPower = requestedPower ?? defaultPower;
-        if (chosenPower < minPower || chosenPower > maxPower)
+        SpellPowerBounds devBounds = ItemProperties.ResolveDevicePowerBounds(Rules, character.ToCreature(), copy, dice);
+        int chosenPower = requestedPower ?? devBounds.Default;
+        if (chosenPower < devBounds.Min || chosenPower > devBounds.Max)
         {
-            facts.Add(new RefusedFact($"{copy.DisplayName} can only invoke {devSpell.Name} at power {minPower}–{maxPower} (requested {chosenPower})."));
+            facts.Add(new RefusedFact($"{copy.DisplayName} can only invoke {devSpell.Name} at power {devBounds.Min}–{devBounds.Max} (requested {chosenPower})."));
             return false;
         }
 
-        bool ignoreKnown = !devEl.TryGetProperty("ignore_known", out JsonElement ikEl) || ikEl.ValueKind != JsonValueKind.False;
-        bool ignoreCosts = !devEl.TryGetProperty("ignore_costs", out JsonElement icEl) || icEl.ValueKind != JsonValueKind.False;
+        bool ignoreKnown = ItemProperties.DeviceSpellIgnoresKnown(item);
+        bool ignoreCosts = ItemProperties.DeviceSpellIgnoresCosts(item);
 
         bool castOk = runner.Spells.Cast(
             member,
@@ -362,23 +354,19 @@ public sealed class ItemUse(CampaignRunner runner)
             chosenPower,
             context,
             ignoreKnown,
-            ignoreCosts);
-        if (!castOk)
-        {
-            return false;
-        }
-
-        bool trackedUses = copy.Charges is not null || ItemProperties.DecayChance(item) is not null;
-        (ItemCopy? remaining, Definition? decayedTo) = ItemProperties.ConsumeOneUse(Rules, copy, dice, chargesPerCast);
-        ApplyConsumedCopy(character, pack, inventoryIndex, equipmentIndex, fromEquipment, remaining, decayedTo);
-
-        facts.Add(new ItemUseFact(member, character.Name, item, copy.DisplayName));
-        if (decayedTo is not null || (trackedUses && remaining is null))
-        {
-            facts.Add(new ItemDecayFact(character.Name, item, decayedTo));
-        }
-
-        return true;
+            ignoreCosts,
+            onAdmitted: () =>
+            {
+                bool trackedUses = copy.Charges is not null || ItemProperties.DecayChance(item) is not null;
+                (ItemCopy? remaining, Definition? decayedTo) = ItemProperties.ConsumeOneUse(Rules, copy, dice, chargesPerCast);
+                ApplyConsumedCopy(character, pack, inventoryIndex, equipmentIndex, fromEquipment, remaining, decayedTo);
+                facts.Add(new ItemUseFact(member, character.Name, item, copy.DisplayName));
+                if (decayedTo is not null || (trackedUses && remaining is null))
+                {
+                    facts.Add(new ItemDecayFact(character.Name, item, decayedTo));
+                }
+            });
+        return castOk;
     }
 
     private void ApplyConsumedCopy(

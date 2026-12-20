@@ -168,18 +168,42 @@ $ tales character show tor.json --module tests/RustyTales.Tests/Fixtures/degrees
         "gain": 10,
         "features": [
           "degrees:battle_cry"
-        ]
+        ],
+        "attributes": {
+          "brawn": 16,
+          "finesse": 12,
+          "insight": 16,
+          "intellect": 10,
+          "presence": 8,
+          "stamina": 16
+        }
       },
       {
         "class": "degrees:vanguard",
-        "gain": 10
+        "gain": 10,
+        "attributes": {
+          "brawn": 16,
+          "finesse": 12,
+          "insight": 16,
+          "intellect": 10,
+          "presence": 8,
+          "stamina": 16
+        }
       },
       {
         "class": "degrees:vanguard",
         "gain": 10,
         "features": [
           "degrees:steady_stance"
-        ]
+        ],
+        "attributes": {
+          "brawn": 16,
+          "finesse": 12,
+          "insight": 16,
+          "intellect": 10,
+          "presence": 8,
+          "stamina": 16
+        }
       },
       {
         "class": "degrees:vanguard",
@@ -192,7 +216,15 @@ $ tales character show tor.json --module tests/RustyTales.Tests/Fixtures/degrees
           "stamina",
           "insight",
           "finesse"
-        ]
+        ],
+        "attributes": {
+          "brawn": 16,
+          "finesse": 12,
+          "insight": 16,
+          "intellect": 10,
+          "presence": 8,
+          "stamina": 16
+        }
       }
     ],
     "experience": 4000,

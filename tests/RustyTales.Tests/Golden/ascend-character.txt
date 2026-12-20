@@ -207,7 +207,13 @@ $ tales character show ilse.json --module tests/RustyTales.Tests/Fixtures/ascend
         "gain": 10,
         "features": [
           "ascend:improved_initiative"
-        ]
+        ],
+        "attributes": {
+          "grace": 12,
+          "grit": 10,
+          "might": 9,
+          "wit": 16
+        }
       }
     ],
     "experience": 1000,

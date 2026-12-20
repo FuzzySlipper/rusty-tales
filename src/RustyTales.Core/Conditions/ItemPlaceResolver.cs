@@ -227,10 +227,42 @@ internal static class ItemPlaceResolver
         }
     }
 
-    public static ResolvedItemPlace? TryResolve(CampaignRunner runner, string? placeKey) =>
-        EntityPlace.TryParse(placeKey, out EntityPlace? parsed) && parsed is not null
+    public static ResolvedItemPlace? TryResolve(CampaignRunner runner, string? placeKey)
+    {
+        if (string.IsNullOrWhiteSpace(placeKey))
+        {
+            return null;
+        }
+
+        if (runner.Fights.ActiveCombatRunner is Combat.CombatRunner liveCombat
+            && liveCombat.FindLiveCombatItem(placeKey) is (Combat.Combatant combatOwner, Combat.CombatItemCopy combatCopy))
+        {
+            EntityPlace syntheticPlace = EntityPlace.PackItem(
+                combatCopy.IsSharedPack || combatOwner.Character is null
+                    ? -1
+                    : Math.Max(0, runner.State.Party.IndexOf(combatOwner.Character)),
+                combatCopy.SlotIndex);
+            return new ResolvedItemPlace(
+                syntheticPlace,
+                combatCopy.Copy,
+                Read: () => combatCopy.Consumed ? null : combatCopy.Copy,
+                Take: () => liveCombat.MarkCombatItemConsumed(combatOwner, combatCopy),
+                Replace: updated => liveCombat.UpdateLiveCombatItem(combatOwner, combatCopy, updated),
+                HolderLabel: combatCopy.IsSharedPack ? "pack" : $"{combatOwner.DisplayName}'s pack",
+                SourceKind: "combat",
+                SourceId: combatCopy.Key,
+                SourceOwner: combatOwner.DisplayName,
+                TheftPolicy: "free",
+                OnTheft: null,
+                DisplayCell: combatCopy.SlotIndex + 1,
+                DisplayMember: combatCopy.IsSharedPack ? null : combatOwner.DisplayName,
+                DisplaySlot: combatCopy.IsEquipped ? SlotOfItem(runner.Rules, combatCopy.Item) : null);
+        }
+
+        return EntityPlace.TryParse(placeKey, out EntityPlace? parsed) && parsed is not null
             ? TryResolve(runner, parsed)
             : null;
+    }
 
     public static ResolvedItemPlace? TryResolve(CampaignRunner runner, EntityPlace place)
     {

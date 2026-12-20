@@ -854,7 +854,11 @@ public sealed partial class CampaignRunner
                 // Restore the live combat runner before running combat script commands so the first
                 // command after loading a saved fight reads/mutates the live combatant state and
                 // persists it back into PendingCombat.Continuation (R12003-16).
-                Fights.ObserveCombat(DeterministicRandom.Shared);
+                if (_state.PendingCombat.Continuation.RandomScope is not null)
+                {
+                    Fights.ObserveCombat(DeterministicRandom.Shared);
+                }
+
                 if (combatScripts.TryRunCommand(words, Context(dice, facts), out _))
                 {
                     Fights.SyncPendingCombatIfActive();

@@ -663,16 +663,23 @@ public sealed class Equipment(CampaignRunner runner)
             return false;
         }
 
+        if (copy.Contents.Count > 0)
+        {
+            facts.Add(new RefusedFact($"Cannot split {copy.DisplayName} while it holds items; empty it first."));
+            return false;
+        }
+
         if (takeCount < 1 || takeCount >= copy.Count)
         {
             facts.Add(new RefusedFact($"Cannot split {takeCount} from {copy.DisplayName} (count {copy.Count}); choose 1 to {Math.Max(1, copy.Count - 1)}."));
             return false;
         }
 
-        int freeCell = pack.FreeCell(runner.Packs.Spaces);
+        (int width, int height) = PackRules.ItemSize(copy.Item);
+        int freeCell = pack.FindFreeRect(width, height, Math.Max(1, runner.Packs.Columns), runner.Packs.Spaces);
         if (freeCell < 0)
         {
-            facts.Add(new RefusedFact($"{Capital(label)} is full ({runner.Packs.Spaces} spaces); free a space before splitting."));
+            facts.Add(new RefusedFact($"{Capital(label)} has no free {width}x{height} space ({runner.Packs.Spaces} spaces); free space before splitting."));
             return false;
         }
 
@@ -867,6 +874,12 @@ public sealed class Equipment(CampaignRunner runner)
         if (!copy.Carries(ItemStates.Charges))
         {
             facts.Add(new RefusedFact($"{copy.DisplayName} does not track charges and cannot be recharged."));
+            return false;
+        }
+
+        if (!force && !ItemProperties.IsRechargeable(copy.Item))
+        {
+            facts.Add(new RefusedFact($"{copy.DisplayName} is not rechargeable."));
             return false;
         }
 
