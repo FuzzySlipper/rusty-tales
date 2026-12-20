@@ -27,7 +27,8 @@ public sealed record ScriptQuery(
     IReadOnlyList<(string Name, ExprType Type)> Parameters,
     ScriptField Returns,
     Func<DomainContext, IReadOnlyList<Value>, ScriptArg> Call,
-    int OptionalCount = 0);
+    int OptionalCount = 0,
+    IReadOnlySet<int>? AnyScalarParameters = null);
 
 /// <summary>
 /// A read-only query in a namespace, called as <c>&lt;namespace&gt;.&lt;name&gt;(...)</c> (<c>world.cell(x, y)</c>),

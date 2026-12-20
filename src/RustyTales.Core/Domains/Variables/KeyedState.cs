@@ -27,30 +27,29 @@ public static class KeyedState
     public const string ScopeDocumentation =
         "Scope: \"campaign\", \"area\", \"area:<area_id>\", \"faction:<faction_id>\", \"character\", \"character:<character_id>\", or \"auto\"/\"\" (resolves character -> current area -> campaign).";
 
-    /// <summary>Assigns deterministic unique <see cref="Character.Id"/> values to every character in <paramref name="state"/> that lacks one.</summary>
+    /// <summary>Assigns deterministic unique <see cref="Character.Id"/> values to every character in <paramref name="state"/> that lacks one or collides with an earlier character's ID.</summary>
     public static void EnsureStableCharacterIds(CampaignState state)
     {
         HashSet<string> used = new(StringComparer.Ordinal);
-        IEnumerable<Character> all = state.Party
+        List<Character> all = state.Party
             .Concat(state.Roster)
             .Concat(state.AbsentNpcs)
-            .Concat(state.Stranded.Select(s => s.Character));
+            .Concat(state.Stranded.Select(s => s.Character))
+            .ToList();
+        List<Character> needsId = [];
 
         foreach (Character c in all)
         {
-            if (!string.IsNullOrWhiteSpace(c.Id))
-            {
-                used.Add(c.Id);
-            }
-        }
-
-        foreach (Character c in all)
-        {
-            if (!string.IsNullOrWhiteSpace(c.Id))
+            if (!string.IsNullOrWhiteSpace(c.Id) && used.Add(c.Id))
             {
                 continue;
             }
 
+            needsId.Add(c);
+        }
+
+        foreach (Character c in needsId)
+        {
             c.Id = AllocateStableId(c, used);
         }
     }
@@ -58,21 +57,21 @@ public static class KeyedState
     /// <summary>Ensures a single newly added character has a deterministic unique <see cref="Character.Id"/> within <paramref name="state"/>.</summary>
     public static string EnsureStableId(CampaignState state, Character character)
     {
-        if (!string.IsNullOrWhiteSpace(character.Id))
-        {
-            return character.Id;
-        }
-
         HashSet<string> used = new(StringComparer.Ordinal);
         foreach (Character c in state.Party
             .Concat(state.Roster)
             .Concat(state.AbsentNpcs)
             .Concat(state.Stranded.Select(s => s.Character)))
         {
-            if (!string.IsNullOrWhiteSpace(c.Id))
+            if (!ReferenceEquals(c, character) && !string.IsNullOrWhiteSpace(c.Id))
             {
                 used.Add(c.Id);
             }
+        }
+
+        if (!string.IsNullOrWhiteSpace(character.Id) && !used.Contains(character.Id))
+        {
+            return character.Id;
         }
 
         character.Id = AllocateStableId(character, used);
@@ -186,16 +185,32 @@ public static class KeyedState
         return null;
     }
 
+    /// <summary>Formats a numeric key canonically (stripping trailing decimal zeros so 12 and 12.0 both become "12").</summary>
+    public static string NormalizeDecimalKey(decimal number)
+    {
+        if (number == 0m)
+        {
+            return "0";
+        }
+
+        if (decimal.Truncate(number) == number && number >= long.MinValue && number <= long.MaxValue)
+        {
+            return ((long)number).ToString(CultureInfo.InvariantCulture);
+        }
+
+        return number.ToString("0.############################", CultureInfo.InvariantCulture);
+    }
+
     public static string NormalizeKey(Value key) => key.Type switch
     {
-        ExprType.Number => key.Number.ToString(CultureInfo.InvariantCulture),
+        ExprType.Number => NormalizeDecimalKey(key.Number),
         ExprType.Boolean => key.Boolean ? "true" : "false",
         _ => key.Text,
     };
 
     public static string NormalizeJsonKey(JsonElement keyEl) => keyEl.ValueKind switch
     {
-        JsonValueKind.Number when keyEl.TryGetDecimal(out decimal n) => n.ToString(CultureInfo.InvariantCulture),
+        JsonValueKind.Number when keyEl.TryGetDecimal(out decimal n) => NormalizeDecimalKey(n),
         JsonValueKind.True => "true",
         JsonValueKind.False => "false",
         JsonValueKind.String => keyEl.GetString() ?? "",
@@ -209,9 +224,10 @@ public static class KeyedState
         string mapName,
         string key,
         decimal defaultValue = 0m,
-        string? currentCharacterId = null)
+        string? currentCharacterId = null,
+        Definition? currentArea = null)
     {
-        SortedDictionary<string, decimal>? map = ResolveMapForRead(rules, state, scope, mapName, currentCharacterId);
+        SortedDictionary<string, decimal>? map = ResolveMapForRead(rules, state, scope, mapName, currentCharacterId, currentArea);
         return map is not null && map.TryGetValue(key, out decimal val) ? val : defaultValue;
     }
 
@@ -221,9 +237,10 @@ public static class KeyedState
         string? scope,
         string mapName,
         string key,
-        string? currentCharacterId = null)
+        string? currentCharacterId = null,
+        Definition? currentArea = null)
     {
-        SortedDictionary<string, decimal>? map = ResolveMapForRead(rules, state, scope, mapName, currentCharacterId);
+        SortedDictionary<string, decimal>? map = ResolveMapForRead(rules, state, scope, mapName, currentCharacterId, currentArea);
         return map is not null && map.ContainsKey(key);
     }
 
@@ -232,9 +249,10 @@ public static class KeyedState
         CampaignState state,
         string? scope,
         string mapName,
-        string? currentCharacterId = null)
+        string? currentCharacterId = null,
+        Definition? currentArea = null)
     {
-        SortedDictionary<string, decimal>? map = ResolveMapForRead(rules, state, scope, mapName, currentCharacterId);
+        SortedDictionary<string, decimal>? map = ResolveMapForRead(rules, state, scope, mapName, currentCharacterId, currentArea);
         return map?.Count ?? 0;
     }
 
@@ -329,14 +347,15 @@ public static class KeyedState
         string? scope,
         string bitsetName,
         int index,
-        string? currentCharacterId = null)
+        string? currentCharacterId = null,
+        Definition? currentArea = null)
     {
         if (index < 0)
         {
             return false;
         }
 
-        SortedSet<int>? bits = ResolveBitsetForRead(rules, state, scope, bitsetName, currentCharacterId);
+        SortedSet<int>? bits = ResolveBitsetForRead(rules, state, scope, bitsetName, currentCharacterId, currentArea);
         return bits is not null && bits.Contains(index);
     }
 
@@ -345,9 +364,10 @@ public static class KeyedState
         CampaignState state,
         string? scope,
         string bitsetName,
-        string? currentCharacterId = null)
+        string? currentCharacterId = null,
+        Definition? currentArea = null)
     {
-        SortedSet<int>? bits = ResolveBitsetForRead(rules, state, scope, bitsetName, currentCharacterId);
+        SortedSet<int>? bits = ResolveBitsetForRead(rules, state, scope, bitsetName, currentCharacterId, currentArea);
         return bits?.Count ?? 0;
     }
 
@@ -356,9 +376,10 @@ public static class KeyedState
         CampaignState state,
         string? scope,
         string bitsetName,
-        string? currentCharacterId = null)
+        string? currentCharacterId = null,
+        Definition? currentArea = null)
     {
-        SortedSet<int>? bits = ResolveBitsetForRead(rules, state, scope, bitsetName, currentCharacterId);
+        SortedSet<int>? bits = ResolveBitsetForRead(rules, state, scope, bitsetName, currentCharacterId, currentArea);
         return bits is not null && bits.Count > 0 ? bits.Min : -1;
     }
 
@@ -463,9 +484,10 @@ public static class KeyedState
         CampaignState state,
         string? scope,
         string mapName,
-        string? currentCharacterId)
+        string? currentCharacterId,
+        Definition? currentArea = null)
     {
-        Dictionary<string, SortedDictionary<string, decimal>>? container = ResolveMapContainer(rules, state, scope, mapName, create: false, currentCharacterId);
+        Dictionary<string, SortedDictionary<string, decimal>>? container = ResolveMapContainer(rules, state, scope, mapName, create: false, currentCharacterId, currentArea);
         return container is not null && container.TryGetValue(mapName, out SortedDictionary<string, decimal>? map) ? map : null;
     }
 
@@ -474,9 +496,10 @@ public static class KeyedState
         CampaignState state,
         string? scope,
         string mapName,
-        string? currentCharacterId)
+        string? currentCharacterId,
+        Definition? currentArea = null)
     {
-        Dictionary<string, SortedDictionary<string, decimal>> container = ResolveMapContainer(rules, state, scope, mapName, create: true, currentCharacterId)
+        Dictionary<string, SortedDictionary<string, decimal>> container = ResolveMapContainer(rules, state, scope, mapName, create: true, currentCharacterId, currentArea)
             ?? throw new InvalidOperationException($"Could not resolve keyed map scope '{scope ?? "auto"}'.");
         if (!container.TryGetValue(mapName, out SortedDictionary<string, decimal>? map))
         {
@@ -492,9 +515,10 @@ public static class KeyedState
         CampaignState state,
         string? scope,
         string bitsetName,
-        string? currentCharacterId)
+        string? currentCharacterId,
+        Definition? currentArea = null)
     {
-        Dictionary<string, SortedSet<int>>? container = ResolveBitsetContainer(rules, state, scope, bitsetName, create: false, currentCharacterId);
+        Dictionary<string, SortedSet<int>>? container = ResolveBitsetContainer(rules, state, scope, bitsetName, create: false, currentCharacterId, currentArea);
         return container is not null && container.TryGetValue(bitsetName, out SortedSet<int>? bits) ? bits : null;
     }
 
@@ -503,9 +527,10 @@ public static class KeyedState
         CampaignState state,
         string? scope,
         string bitsetName,
-        string? currentCharacterId)
+        string? currentCharacterId,
+        Definition? currentArea = null)
     {
-        Dictionary<string, SortedSet<int>> container = ResolveBitsetContainer(rules, state, scope, bitsetName, create: true, currentCharacterId)
+        Dictionary<string, SortedSet<int>> container = ResolveBitsetContainer(rules, state, scope, bitsetName, create: true, currentCharacterId, currentArea)
             ?? throw new InvalidOperationException($"Could not resolve bitset scope '{scope ?? "auto"}'.");
         if (!container.TryGetValue(bitsetName, out SortedSet<int>? bits))
         {
@@ -522,8 +547,10 @@ public static class KeyedState
         string? rawScope,
         string mapName,
         bool create,
-        string? currentCharacterId)
+        string? currentCharacterId,
+        Definition? currentArea = null)
     {
+        Definition? activeArea = currentArea ?? state.Position.Area;
         string scope = (rawScope ?? "").Trim();
         if (scope.Length == 0 || string.Equals(scope, "auto", StringComparison.OrdinalIgnoreCase))
         {
@@ -536,7 +563,7 @@ public static class KeyedState
                 return curChar.Maps;
             }
 
-            if (state.Position.Area is Definition curArea
+            if (activeArea is Definition curArea
                 && state.Values.AreaMaps.TryGetValue(curArea.QualifiedId, out Dictionary<string, SortedDictionary<string, decimal>>? curAreaMaps)
                 && curAreaMaps.ContainsKey(mapName))
             {
@@ -553,7 +580,7 @@ public static class KeyedState
 
         if (string.Equals(scope, "area", StringComparison.OrdinalIgnoreCase))
         {
-            if (state.Position.Area is not Definition area)
+            if (activeArea is not Definition area)
             {
                 return null;
             }
@@ -608,8 +635,10 @@ public static class KeyedState
         string? rawScope,
         string bitsetName,
         bool create,
-        string? currentCharacterId)
+        string? currentCharacterId,
+        Definition? currentArea = null)
     {
+        Definition? activeArea = currentArea ?? state.Position.Area;
         string scope = (rawScope ?? "").Trim();
         if (scope.Length == 0 || string.Equals(scope, "auto", StringComparison.OrdinalIgnoreCase))
         {
@@ -622,7 +651,7 @@ public static class KeyedState
                 return curChar.Bitsets;
             }
 
-            if (state.Position.Area is Definition curArea
+            if (activeArea is Definition curArea
                 && state.Values.AreaBitsets.TryGetValue(curArea.QualifiedId, out Dictionary<string, SortedSet<int>>? curAreaBits)
                 && curAreaBits.ContainsKey(bitsetName))
             {
@@ -639,7 +668,7 @@ public static class KeyedState
 
         if (string.Equals(scope, "area", StringComparison.OrdinalIgnoreCase))
         {
-            if (state.Position.Area is not Definition area)
+            if (activeArea is not Definition area)
             {
                 return null;
             }

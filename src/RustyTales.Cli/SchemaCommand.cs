@@ -1309,7 +1309,19 @@ internal static class SchemaCommand
                 operations = domains.ScriptOperations.Select(operation => new { name = operation.Shape.Name, description = operation.Shape.Description, example = operation.Shape.Example }),
                 roots = domains.ScriptRoots.Select(root => new { name = root.Name, description = root.Description, members = root.Members }),
                 functions = domains.ScriptFunctions.Select(function => new { name = function.Name, description = function.Description, parameters = function.Parameters.Select(ScriptValues.TypeName), returns = ScriptValues.TypeName(function.Returns) }),
-                queries = domains.ScriptQueries.Select(query => new { name = query.Name, description = query.Description, parameters = query.Parameters.Select(p => new { name = p.Name, type = ScriptValues.TypeName(p.Type) }), returns = ScriptFieldJson(query.Returns) }),
+                queries = domains.ScriptQueries.Select(query => new
+                {
+                    name = query.Name,
+                    description = query.Description,
+                    parameters = query.Parameters.Select((p, idx) => new
+                    {
+                        name = p.Name,
+                        type = query.AnyScalarParameters is not null && query.AnyScalarParameters.Contains(idx)
+                            ? "string | number | boolean"
+                            : ScriptValues.TypeName(p.Type),
+                    }),
+                    returns = ScriptFieldJson(query.Returns),
+                }),
                 namespaceQueries = domains.ScriptNamespaceQueries.Select(query => new
                 {
                     name = query.QualifiedName,
@@ -1405,7 +1417,13 @@ internal static class SchemaCommand
             output.Line("Queries:");
             foreach (ScriptQuery query in domains.ScriptQueries)
             {
-                string parameters = string.Join(", ", query.Parameters.Select(p => $"{p.Name}: {ScriptValues.TypeName(p.Type)}"));
+                string parameters = string.Join(", ", query.Parameters.Select((p, idx) =>
+                {
+                    string typeName = query.AnyScalarParameters is not null && query.AnyScalarParameters.Contains(idx)
+                        ? "string | number | boolean"
+                        : ScriptValues.TypeName(p.Type);
+                    return $"{p.Name}: {typeName}";
+                }));
                 output.Line($"  {query.Name}({parameters}) => {ScriptTypeText(query.Returns)}: {query.Description}");
             }
         }

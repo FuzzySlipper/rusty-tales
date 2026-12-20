@@ -226,7 +226,7 @@ public sealed class VariablesDomain : ITalesDomain
 
         domain.ScriptQuery(new ScriptQuery(
             "map_get",
-            "Reads a signed numeric value from a persistent keyed map (returning default_value or 0 when unset). " + KeyedState.ScopeDocumentation,
+            "Reads a signed numeric value from a persistent keyed map (returning default_value or 0 when unset). Accepts string, integer/numeric, or boolean keys. " + KeyedState.ScopeDocumentation,
             [("scope", ExprType.Text), ("map", ExprType.Text), ("key", ExprType.Text), ("default_value", ExprType.Number)],
             new ScriptField("value", ExprType.Number, "Signed numeric map value or default."),
             (context, args) =>
@@ -234,11 +234,12 @@ public sealed class VariablesDomain : ITalesDomain
                 CampaignContext campaign = CampaignContext.Of(context);
                 string scope = args[0].Text;
                 string map = args[1].Text;
-                string key = args[2].Text;
+                string key = KeyedState.NormalizeKey(args[2]);
                 decimal defVal = args.Count > 3 && args[3].Type == ExprType.Number ? args[3].Number : 0m;
                 return ScriptArg.Of(KeyedState.GetMapValue(campaign.Rules, campaign.Campaign, scope, map, key, defVal));
             },
-            OptionalCount: 1));
+            OptionalCount: 1,
+            AnyScalarParameters: new HashSet<int> { 2 }));
 
         domain.ScriptQuery(new ScriptQuery(
             "map_entries",

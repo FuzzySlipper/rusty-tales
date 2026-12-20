@@ -1881,6 +1881,16 @@ public sealed partial class CombatRunner
                 break;
             }
 
+            case "map_set":
+            case "map_add":
+            case "map_remove":
+            case "bit_set":
+            case "bit_toggle":
+            {
+                ApplyKeyedStateOperation(op, owner, operation, path, scope, actor, who);
+                break;
+            }
+
             case "set_lighting":
             {
                 ApplySetCombatLighting(owner, operation, path, scope, actor, before);

@@ -436,6 +436,187 @@ public sealed partial class CombatRunner
         }
     }
 
+    private void ApplyKeyedStateOperation(
+        string op,
+        Definition owner,
+        JsonElement operation,
+        string path,
+        Scope scope,
+        Combatant actor,
+        Combatant who)
+    {
+        string? scopeText = operation.TryGetProperty("scope", out JsonElement scEl) && scEl.ValueKind == JsonValueKind.String
+            ? scEl.GetString()
+            : null;
+        string? currentCharId = actor.Character?.EffectiveId ?? who.Character?.EffectiveId;
+
+        if (_hookContext is not null)
+        {
+            List<RustyTales.Kernel.Facts.PlayFact> hookFacts = [];
+            RustyTales.Core.Domains.CampaignContext campaign = RustyTales.Core.Domains.CampaignContext.Of(_hookContext(hookFacts));
+            switch (op)
+            {
+                case "map_set":
+                {
+                    string mapName = operation.GetProperty("map").GetString()!;
+                    string key = RustyTales.Core.Domains.KeyedState.NormalizeKey(Evaluate(owner, $"{path}.key", scope));
+                    decimal val = Number(owner, $"{path}.value", scope);
+                    RustyTales.Core.Domains.KeyedState.SetMapValue(_rules, campaign.Campaign, scopeText, mapName, key, val, currentCharId);
+                    break;
+                }
+                case "map_add":
+                {
+                    string mapName = operation.GetProperty("map").GetString()!;
+                    string key = RustyTales.Core.Domains.KeyedState.NormalizeKey(Evaluate(owner, $"{path}.key", scope));
+                    decimal amt = Number(owner, $"{path}.amount", scope);
+                    RustyTales.Core.Domains.KeyedState.AddMapValue(_rules, campaign.Campaign, scopeText, mapName, key, amt, currentCharId);
+                    break;
+                }
+                case "map_remove":
+                {
+                    string mapName = operation.GetProperty("map").GetString()!;
+                    string key = RustyTales.Core.Domains.KeyedState.NormalizeKey(Evaluate(owner, $"{path}.key", scope));
+                    RustyTales.Core.Domains.KeyedState.RemoveMapKey(_rules, campaign.Campaign, scopeText, mapName, key, currentCharId);
+                    break;
+                }
+                case "bit_set":
+                {
+                    string bitsetName = operation.GetProperty("bitset").GetString()!;
+                    int idx = (int)decimal.Truncate(Number(owner, $"{path}.index", scope));
+                    bool val = !operation.TryGetProperty("value", out _)
+                        || Evaluate(owner, $"{path}.value", scope).Boolean;
+                    if (idx >= 0)
+                    {
+                        RustyTales.Core.Domains.KeyedState.SetBit(_rules, campaign.Campaign, scopeText, bitsetName, idx, val, currentCharId);
+                    }
+
+                    break;
+                }
+                case "bit_toggle":
+                {
+                    string bitsetName = operation.GetProperty("bitset").GetString()!;
+                    int idx = (int)decimal.Truncate(Number(owner, $"{path}.index", scope));
+                    if (idx >= 0)
+                    {
+                        RustyTales.Core.Domains.KeyedState.ToggleBit(_rules, campaign.Campaign, scopeText, bitsetName, idx, currentCharId);
+                    }
+
+                    break;
+                }
+            }
+
+            return;
+        }
+
+        // Standalone non-campaign combat: support character-scoped state on backed Characters without crashing.
+        Characters.Character? backed = actor.Character ?? who.Character;
+        if (backed is null || (scopeText is not null && !scopeText.Equals("character", StringComparison.OrdinalIgnoreCase) && !scopeText.Equals("auto", StringComparison.OrdinalIgnoreCase) && scopeText.Length > 0))
+        {
+            return;
+        }
+
+        switch (op)
+        {
+            case "map_set":
+            {
+                string mapName = operation.GetProperty("map").GetString()!;
+                string key = RustyTales.Core.Domains.KeyedState.NormalizeKey(Evaluate(owner, $"{path}.key", scope));
+                decimal val = Number(owner, $"{path}.value", scope);
+                if (!backed.Maps.TryGetValue(mapName, out SortedDictionary<string, decimal>? map))
+                {
+                    map = new SortedDictionary<string, decimal>(StringComparer.Ordinal);
+                    backed.Maps[mapName] = map;
+                }
+
+                map[key] = val;
+                break;
+            }
+            case "map_add":
+            {
+                string mapName = operation.GetProperty("map").GetString()!;
+                string key = RustyTales.Core.Domains.KeyedState.NormalizeKey(Evaluate(owner, $"{path}.key", scope));
+                decimal amt = Number(owner, $"{path}.amount", scope);
+                if (!backed.Maps.TryGetValue(mapName, out SortedDictionary<string, decimal>? map))
+                {
+                    map = new SortedDictionary<string, decimal>(StringComparer.Ordinal);
+                    backed.Maps[mapName] = map;
+                }
+
+                map[key] = map.TryGetValue(key, out decimal cur) ? cur + amt : amt;
+                break;
+            }
+            case "map_remove":
+            {
+                string mapName = operation.GetProperty("map").GetString()!;
+                string key = RustyTales.Core.Domains.KeyedState.NormalizeKey(Evaluate(owner, $"{path}.key", scope));
+                if (backed.Maps.TryGetValue(mapName, out SortedDictionary<string, decimal>? map))
+                {
+                    map.Remove(key);
+                    if (map.Count == 0)
+                    {
+                        backed.Maps.Remove(mapName);
+                    }
+                }
+
+                break;
+            }
+            case "bit_set":
+            {
+                string bitsetName = operation.GetProperty("bitset").GetString()!;
+                int idx = (int)decimal.Truncate(Number(owner, $"{path}.index", scope));
+                bool val = !operation.TryGetProperty("value", out _)
+                    || Evaluate(owner, $"{path}.value", scope).Boolean;
+                if (idx >= 0)
+                {
+                    if (val)
+                    {
+                        if (!backed.Bitsets.TryGetValue(bitsetName, out SortedSet<int>? bits))
+                        {
+                            bits = [];
+                            backed.Bitsets[bitsetName] = bits;
+                        }
+
+                        bits.Add(idx);
+                    }
+                    else if (backed.Bitsets.TryGetValue(bitsetName, out SortedSet<int>? bits))
+                    {
+                        bits.Remove(idx);
+                        if (bits.Count == 0)
+                        {
+                            backed.Bitsets.Remove(bitsetName);
+                        }
+                    }
+                }
+
+                break;
+            }
+            case "bit_toggle":
+            {
+                string bitsetName = operation.GetProperty("bitset").GetString()!;
+                int idx = (int)decimal.Truncate(Number(owner, $"{path}.index", scope));
+                if (idx >= 0)
+                {
+                    if (!backed.Bitsets.TryGetValue(bitsetName, out SortedSet<int>? bits))
+                    {
+                        bits = [];
+                        backed.Bitsets[bitsetName] = bits;
+                    }
+
+                    if (!bits.Add(idx))
+                    {
+                        bits.Remove(idx);
+                        if (bits.Count == 0)
+                        {
+                            backed.Bitsets.Remove(bitsetName);
+                        }
+                    }
+                }
+
+                break;
+            }
+        }
+    }
+
     private void ApplySetCombatLighting(Definition owner, JsonElement operation, string path, Scope scope, Combatant actor, int before)
     {
         bool clear = operation.TryGetProperty("clear", out JsonElement clearEl) && clearEl.GetBoolean();

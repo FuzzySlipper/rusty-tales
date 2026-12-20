@@ -1,13 +1,17 @@
 using System.Text;
 using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
 using Xunit;
 
 namespace RustyTales.Tests;
@@ -108,7 +112,7 @@ public sealed class KeyedStateAndBitsetsTests
         CampaignRunner reloaded = new(rules, loaded!);
         Assert.Equal(id1, reloaded.State.Party[0].EffectiveId);
         Assert.Equal(id0, reloaded.State.Party[1].EffectiveId);
-        // Character 0 (now at party index 1!) kept its exact affinity map + inline map_add (+5 on key 12 -> 20) & map_remove (npc_smith removed)!
+        // Character 0 (now at party index 1!) kept its exact affinity map + inline map_add (+5 on key 12.0 -> 20) & map_remove (npc_smith removed)!
         Assert.Equal(20m, KeyedState.GetMapValue(rules, reloaded.State, $"character:{id0}", "npc_affinity", "12"));
         Assert.False(KeyedState.HasMapKey(rules, reloaded.State, $"character:{id0}", "npc_affinity", "npc_smith"));
         // Faction 2D attitude matrix survived with signed negative value:
@@ -117,11 +121,106 @@ public sealed class KeyedStateAndBitsetsTests
         Assert.Equal([2, 14], KeyedState.ListBits(rules, reloaded.State, "area:ks-camp:hall", "level_flags"));
         Assert.Equal(2, KeyedState.FirstSetBit(rules, reloaded.State, "area:ks-camp:hall", "level_flags"));
         Assert.Equal(2, KeyedState.CountBits(rules, reloaded.State, "area:ks-camp:hall", "level_flags"));
+        // Campaign bitset (world_flags bit 5) persisted across save/load and is readable by script & expression (R12006-6)!
+        Assert.True(KeyedState.TestBit(rules, reloaded.State, "campaign", "world_flags", 5));
+        string worldFlagProbe = string.Join("\n", reloaded.Execute("probe-world-flag", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("world_flag_5=true", worldFlagProbe, StringComparison.Ordinal);
         // Empty bitset returns first = -1 and count = 0:
         Assert.Equal(-1, KeyedState.FirstSetBit(rules, reloaded.State, "campaign", "empty_bits"));
         Assert.Equal(0, KeyedState.CountBits(rules, reloaded.State, "campaign", "empty_bits"));
         // Area-level auto resolution in `vault` (where `layer` isn't on member 0 or vault) falls through to campaign value 10!
         Assert.Equal(10m, KeyedState.GetMapValue(rules, reloaded.State, "auto", "layer", "v"));
+
+        // 6) Area-scoped expression reads the area passed in Scope (hall) rather than the party's current area (vault) (R12006-3):
+        Definition hallArea = rules.Find(DefinitionTypes.Area, "ks-camp:hall", out _)!;
+        Definition vaultArea = rules.Find(DefinitionTypes.Area, "ks-camp:vault", out _)!;
+        Assert.True(reloaded.IsTrue(hallArea, "$.triggers[0].when"));
+        Assert.True(reloaded.IsTrue(hallArea, "$.triggers[1].when"));
+        Assert.False(reloaded.IsTrue(vaultArea, "$.triggers[0].when"));
+        Assert.False(reloaded.IsTrue(vaultArea, "$.triggers[1].when"));
+
+        // 7) Ally-targeted field spell reads and writes the same character context (caster self) for scope="character" (R12006-2):
+        //    Party order is [Bram (1), Ada (2)]. Give Bram affinity 10, Ada affinity 2; Bram casts ally spell on Ada -> Bram becomes 11, Ada stays 2!
+        KeyedState.SetMapValue(rules, reloaded.State, $"character:{id1}", "affinity", "npc", 10m);
+        KeyedState.SetMapValue(rules, reloaded.State, $"character:{id0}", "affinity", "npc", 2m);
+        IReadOnlyList<PlayFact> spellFacts = reloaded.Execute("cast 1 affinity_pulse 2", DeterministicRandom.Shared);
+        Assert.DoesNotContain(spellFacts, f => f is RefusedFact);
+        Assert.Equal(11m, KeyedState.GetMapValue(rules, reloaded.State, $"character:{id1}", "affinity", "npc"));
+        Assert.Equal(2m, KeyedState.GetMapValue(rules, reloaded.State, $"character:{id0}", "affinity", "npc"));
+
+        // 8) Combat action containing keyed inline op (`bit_set` on campaign world_flags bit 7) executes cleanly in turn-based combat (R12006-4):
+        Assert.False(KeyedState.TestBit(rules, reloaded.State, "campaign", "world_flags", 7));
+        reloaded.Execute("act fight_dummy", DeterministicRandom.Shared);
+        CombatObservation? obs = reloaded.Fights.ObserveCombat(DeterministicRandom.Shared);
+        Assert.NotNull(obs);
+        CombatActionChoice markChoice = obs!.PendingDecision!.Actions.Single(a => a.Name == "Mark Flag");
+        CampaignCombatCommandResult markRes = reloaded.Fights.SubmitCombat(
+            new CombatCommand.UseAction(obs.ActiveActorId!, markChoice.Id, [markChoice.Targets.Single().Id], null),
+            DeterministicRandom.Shared);
+        Assert.True(markRes.Accepted, markRes.Reason ?? "combat keyed op refused");
+        Assert.True(KeyedState.TestBit(rules, reloaded.State, "campaign", "world_flags", 7));
+    }
+
+    [Fact]
+    public void ResumingLegacySave_WithDuplicateNamedPcsAndMissingIds_AssignsDistinctStableIds()
+    {
+        using TempModules scratch = new();
+        WriteKeyedStateFixture(scratch);
+        string campDir = Path.Combine(scratch.Root, "ks-camp");
+        using (StringWriter sw = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        // Build two separate PCs both named "Alex" with no explicit Id (simulating a pre-#12006 legacy save):
+        Definition scout = rules.Find(DefinitionTypes.Class, "ks-rules:scout", out _)!;
+        IReadOnlyList<ModuleStamp> stamps = [new ModuleStamp("ks-rules", new ModuleVersion(0, 1, 0))];
+        Character alex1 = new() { Name = "Alex", Id = "", Modules = stamps, Race = null };
+        alex1.Levels.Add(new LevelTaken(scout, 15m, []));
+        alex1.Attributes["str"] = 12;
+        alex1.Tracks["hp"] = new TrackValue { Current = 15, Max = 15 };
+        Character alex2 = new() { Name = "Alex", Id = "", Modules = stamps, Race = null };
+        alex2.Levels.Add(new LevelTaken(scout, 15m, []));
+        alex2.Attributes["str"] = 14;
+        alex2.Tracks["hp"] = new TrackValue { Current = 15, Max = 15 };
+
+        CampaignState legacyState = CampaignRunner.NewState(rules, campaign, [alex1, alex2], seed: 7);
+        // Simulate a pre-#12006 legacy save where neither PC had a persisted "id":
+        legacyState.Party[0].Id = "";
+        legacyState.Party[1].Id = "";
+
+        // Serialize without calling Begin (so both PCs have no "id" in the save JSON), then resume via SaveFile.Read:
+        string legacyJson = SaveFile.ToJson(legacyState, set);
+        List<ModuleDiagnostic> problems = [];
+        CampaignState? resumed = SaveFile.Read(Encoding.UTF8.GetBytes(legacyJson), "legacy.json", set, problems);
+        Assert.True(resumed is not null, string.Join(Environment.NewLine, problems));
+        Assert.Equal(2, resumed!.Party.Count);
+        string firstId = resumed.Party[0].EffectiveId;
+        string secondId = resumed.Party[1].EffectiveId;
+        Assert.NotEqual(firstId, secondId);
+        Assert.Equal(resumed.Party[0].Id, firstId);
+        Assert.Equal(resumed.Party[1].Id, secondId);
+
+        // Write affinity to the second Alex by captured ID, reorder the party, resave, and reload:
+        CampaignRunner runner = new(rules, resumed);
+        KeyedState.SetMapValue(rules, runner.State, $"character:{secondId}", "affinity", "elder", 42m);
+        runner.Execute("reorder 2 1", DeterministicRandom.Shared);
+        Assert.Equal(secondId, runner.State.Party[0].EffectiveId);
+        Assert.Equal(firstId, runner.State.Party[1].EffectiveId);
+
+        string resavedJson = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> problems2 = [];
+        CampaignState? reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(resavedJson), "resaved.json", set, problems2);
+        Assert.True(reloaded is not null, string.Join(Environment.NewLine, problems2));
+        Assert.Equal(secondId, reloaded!.Party[0].EffectiveId);
+        Assert.Equal(firstId, reloaded.Party[1].EffectiveId);
+        Assert.Equal(42m, KeyedState.GetMapValue(rules, reloaded, $"character:{secondId}", "affinity", "elder"));
+        Assert.Equal(0m, KeyedState.GetMapValue(rules, reloaded, $"character:{firstId}", "affinity", "elder"));
     }
 
     private static void WriteKeyedStateFixture(TempModules scratch)
@@ -136,7 +235,65 @@ public sealed class KeyedStateAndBitsetsTests
             [
               { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 18, "default": 10 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0, "hp": "15" }] }
+              { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0, "hp": "15" }], "actions": [{ "action": "mark_flag" }] },
+              {
+                "type": "action",
+                "id": "mark_flag",
+                "name": "Mark Flag",
+                "cost": { "act": 1 },
+                "target": "enemy",
+                "always": [
+                  { "op": "damage", "track": "hp", "to": "target", "amount": "20" },
+                  { "op": "bit_set", "scope": "campaign", "bitset": "world_flags", "index": "7" }
+                ]
+              },
+              {
+                "type": "action",
+                "id": "wait",
+                "name": "Wait",
+                "cost": { "act": 1 },
+                "target": "self",
+                "always": []
+              },
+              {
+                "type": "spell",
+                "id": "affinity_pulse",
+                "name": "Affinity Pulse",
+                "lists": { "scout": 1 },
+                "range": "touch",
+                "duration": "instant",
+                "area": "1 ally",
+                "casting_time": "1 action",
+                "description": "Increments the caster's npc affinity.",
+                "field": {
+                  "target": "ally",
+                  "operations": [
+                    { "op": "map_set", "scope": "character", "map": "affinity", "key": "'npc'", "value": "map_get('character', 'affinity', 'npc') + 1" }
+                  ]
+                }
+              },
+              {
+                "type": "monster",
+                "id": "dummy",
+                "name": "Dummy",
+                "xp": 10,
+                "tracks": { "hp": "10" },
+                "actions": [{ "action": "wait" }]
+              },
+              {
+                "type": "combat",
+                "id": "standard",
+                "name": "Standard",
+                "track": "hp",
+                "round_seconds": 6,
+                "initiative_by": "creature",
+                "initiative": "10",
+                "initiative_order": "highest-first",
+                "initiative_each": "combat",
+                "budget": [{ "id": "act", "per_turn": 1 }],
+                "defeated": "self.hp <= 0",
+                "actions": [{ "action": "wait" }]
+              }
             ]
             """);
         scratch.Manifest("ks-camp", """
@@ -165,7 +322,11 @@ public sealed class KeyedStateAndBitsetsTests
                   "|        |",
                   "+--+--+--+"
                 ],
-                "entries": { "start": { "at": [1, 0], "facing": "east" } }
+                "entries": { "start": { "at": [1, 0], "facing": "east" } },
+                "triggers": [
+                  { "weight_triggered": true, "at": [0, 0], "when": "bit_test('area', 'level_flags', 2)", "text": "Click." },
+                  { "weight_triggered": true, "at": [2, 0], "when": "bit_test('auto', 'level_flags', 2)", "text": "Click." }
+                ]
               },
               {
                 "type": "area",
@@ -176,7 +337,11 @@ public sealed class KeyedStateAndBitsetsTests
                   "|        |",
                   "+--+--+--+"
                 ],
-                "entries": { "start": { "at": [1, 0], "facing": "east" } }
+                "entries": { "start": { "at": [1, 0], "facing": "east" } },
+                "triggers": [
+                  { "weight_triggered": true, "at": [0, 0], "when": "bit_test('area', 'level_flags', 2)", "text": "Click." },
+                  { "weight_triggered": true, "at": [2, 0], "when": "bit_test('auto', 'level_flags', 2)", "text": "Click." }
+                ]
               },
               { "type": "event", "id": "to_vault", "kind": "teleport", "area": "vault", "entry": "start" },
               {
@@ -185,11 +350,24 @@ public sealed class KeyedStateAndBitsetsTests
                 "kind": "effect",
                 "member": 2,
                 "operations": [
-                  { "op": "map_add", "scope": "character", "map": "npc_affinity", "key": "12", "amount": "5" },
+                  { "op": "map_add", "scope": "character", "map": "npc_affinity", "key": "12.0", "amount": "5" },
                   { "op": "map_remove", "scope": "character", "map": "npc_affinity", "key": "'npc_smith'" },
                   { "op": "bit_toggle", "scope": "area:ks-camp:hall", "bitset": "level_flags", "index": "7" }
                 ],
                 "next": "check_gate_ev"
+              },
+              {
+                "type": "encounter",
+                "id": "dummy_enc",
+                "name": "Dummy",
+                "monsters": [{ "monster": "ks-rules:dummy", "count": 1 }]
+              },
+              {
+                "type": "event",
+                "id": "fight_dummy_ev",
+                "kind": "combat",
+                "encounter": "dummy_enc",
+                "combat": "ks-rules:standard"
               },
               {
                 "type": "event",
@@ -218,11 +396,13 @@ public sealed class KeyedStateAndBitsetsTests
               {
                 "type": "npc",
                 "id": "bram",
+                "control": "manual",
                 "character": {
                   "name": "Bram",
                   "levels": [{ "class": "ks-rules:scout", "gain": 15 }],
                   "attributes": { "str": 11 },
-                  "tracks": { "hp": { "current": 15, "max": 15 } }
+                  "tracks": { "hp": { "current": 15, "max": 15 } },
+                  "spells": ["ks-rules:affinity_pulse"]
                 }
               },
               {
@@ -233,7 +413,8 @@ public sealed class KeyedStateAndBitsetsTests
                 "party": { "min": 1, "max": 4 },
                 "actions": [
                   { "id": "go_vault", "label": "Go Vault", "event": "to_vault" },
-                  { "id": "check_ops", "label": "Check Ops", "event": "check_ops_ev" }
+                  { "id": "check_ops", "label": "Check Ops", "event": "check_ops_ev" },
+                  { "id": "fight_dummy", "label": "Fight Dummy", "event": "fight_dummy_ev" }
                 ],
                 "starting_party": ["ada", "bram"]
               }
@@ -256,6 +437,7 @@ public sealed class KeyedStateAndBitsetsTests
               op({ op: "bit_set", scope: "area", bitset: "level_flags", index: 7, value: true });
               op({ op: "bit_set", scope: "area", bitset: "level_flags", index: 9, value: true });
               op({ op: "bit_clear", scope: "area", bitset: "level_flags", index: 9 });
+              op({ op: "bit_set", scope: "campaign", bitset: "world_flags", index: 5, value: true });
 
               // Resolution order layering: campaign=10, area=50, char0=100
               op({ op: "map_set", scope: "campaign", map: "layer", key: "v", value: 10 });
@@ -269,14 +451,19 @@ public sealed class KeyedStateAndBitsetsTests
               if (!first) return;
               const c0 = `character:${first.id}`;
               say(`char0_id=${first.id}`);
-              say(`aff_12=${map_get(c0, "npc_affinity", "12")}`);
-              say(`aff_missing=${map_get(c0, "npc_affinity", "99", -99)}`);
+              // Read integer key 12 directly through typed script map_get (R12006-1):
+              say(`aff_12=${map_get(c0, "npc_affinity", 12)}`);
+              say(`aff_missing=${map_get(c0, "npc_affinity", 99, -99)}`);
               say(`fac_att=${map_get("faction:umpani", "attitude", "t_rang")}`);
               const ents = map_entries(c0, "npc_affinity").map(e => `${e.key}:${e.value}`).join(",");
               say(`entries=${ents}`);
               say(`bits_test=${bit_test("area", "level_flags", 7)}|${bit_test("area", "level_flags", 9)}`);
               say(`bits_stats=count=${bit_count("area", "level_flags")}|first=${bit_first("area", "level_flags")}|list=${bit_list("area", "level_flags").join(",")}`);
               say(`auto_layer=${map_get("auto", "layer", "v")}`);
+            });
+
+            command("probe-world-flag", () => {
+              say(`world_flag_5=${bit_test("campaign", "world_flags", 5)}`);
             });
             """);
     }

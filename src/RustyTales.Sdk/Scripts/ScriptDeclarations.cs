@@ -306,7 +306,13 @@ public static class ScriptDeclarations
             text.Append("/** ").Append(query.Description).AppendLine(" */");
             int requiredCount = Math.Max(0, query.Parameters.Count - query.OptionalCount);
             text.Append("declare function ").Append(query.Name).Append('(')
-                .Append(string.Join(", ", query.Parameters.Select((param, index) => $"{param.Name}{(index >= requiredCount ? "?" : "")}: {ScriptValues.TypeName(param.Type)}")))
+                .Append(string.Join(", ", query.Parameters.Select((param, index) =>
+                {
+                    string tsType = query.AnyScalarParameters is not null && query.AnyScalarParameters.Contains(index)
+                        ? "string | number | boolean"
+                        : ScriptValues.TypeName(param.Type);
+                    return $"{param.Name}{(index >= requiredCount ? "?" : "")}: {tsType}";
+                })))
                 .Append("): ").Append(FieldType(query.Returns, types)).AppendLine(";");
         }
 

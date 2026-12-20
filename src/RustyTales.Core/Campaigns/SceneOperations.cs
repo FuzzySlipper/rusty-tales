@@ -817,7 +817,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                     string mapName = operation.GetProperty("map").GetString()!;
                     string key = Domains.KeyedState.NormalizeKey(CampaignRunner.Located(owner, $"{path}.key", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.key"), CurrentScope())));
                     decimal val = CampaignRunner.Located(owner, $"{path}.value", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.value"), CurrentScope()).Number);
-                    Domains.KeyedState.SetMapValue(Rules, State, scopeText, mapName, key, val, creature.CharacterId);
+                    Domains.KeyedState.SetMapValue(Rules, State, scopeText, mapName, key, val, self.CharacterId);
                     break;
                 }
                 case "map_add":
@@ -826,7 +826,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                     string mapName = operation.GetProperty("map").GetString()!;
                     string key = Domains.KeyedState.NormalizeKey(CampaignRunner.Located(owner, $"{path}.key", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.key"), CurrentScope())));
                     decimal amt = CampaignRunner.Located(owner, $"{path}.amount", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number);
-                    Domains.KeyedState.AddMapValue(Rules, State, scopeText, mapName, key, amt, creature.CharacterId);
+                    Domains.KeyedState.AddMapValue(Rules, State, scopeText, mapName, key, amt, self.CharacterId);
                     break;
                 }
                 case "map_remove":
@@ -834,7 +834,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                     string? scopeText = operation.TryGetProperty("scope", out JsonElement scEl) && scEl.ValueKind == JsonValueKind.String ? scEl.GetString() : null;
                     string mapName = operation.GetProperty("map").GetString()!;
                     string key = Domains.KeyedState.NormalizeKey(CampaignRunner.Located(owner, $"{path}.key", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.key"), CurrentScope())));
-                    Domains.KeyedState.RemoveMapKey(Rules, State, scopeText, mapName, key, creature.CharacterId);
+                    Domains.KeyedState.RemoveMapKey(Rules, State, scopeText, mapName, key, self.CharacterId);
                     break;
                 }
                 case "bit_set":
@@ -845,7 +845,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                     bool val = !operation.TryGetProperty("value", out _) || CampaignRunner.Located(owner, $"{path}.value", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.value"), CurrentScope()).Boolean);
                     if (idx >= 0)
                     {
-                        Domains.KeyedState.SetBit(Rules, State, scopeText, bitsetName, idx, val, creature.CharacterId);
+                        Domains.KeyedState.SetBit(Rules, State, scopeText, bitsetName, idx, val, self.CharacterId);
                     }
 
                     break;
@@ -857,7 +857,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                     int idx = (int)decimal.Truncate(CampaignRunner.Located(owner, $"{path}.index", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.index"), CurrentScope()).Number));
                     if (idx >= 0)
                     {
-                        Domains.KeyedState.ToggleBit(Rules, State, scopeText, bitsetName, idx, creature.CharacterId);
+                        Domains.KeyedState.ToggleBit(Rules, State, scopeText, bitsetName, idx, self.CharacterId);
                     }
 
                     break;
@@ -1961,12 +1961,12 @@ public sealed class SceneOperations(CampaignRunner runner)
             BoardLargestGroup: (filter, areaFilter) => runner.Board.LargestGroup(ResolveBoardArea(activeArea, areaFilter), filter),
             ActorBehaviorState: (actorId, areaFilter) => runner.Actors.BehaviorStateOf(ResolveBoardArea(activeArea, areaFilter), actorId),
             ScriptState: ResolveScriptState,
-            KeyedMapGet: (scope, map, key, defVal, selfId) => Domains.KeyedState.GetMapValue(Rules, State, scope, map, key, defVal, selfId),
-            KeyedMapHas: (scope, map, key, selfId) => Domains.KeyedState.HasMapKey(Rules, State, scope, map, key, selfId),
-            KeyedMapCount: (scope, map, selfId) => Domains.KeyedState.CountMapKeys(Rules, State, scope, map, selfId),
-            KeyedBitTest: (scope, bitset, index, selfId) => Domains.KeyedState.TestBit(Rules, State, scope, bitset, index, selfId),
-            KeyedBitCount: (scope, bitset, selfId) => Domains.KeyedState.CountBits(Rules, State, scope, bitset, selfId),
-            KeyedBitFirst: (scope, bitset, selfId) => Domains.KeyedState.FirstSetBit(Rules, State, scope, bitset, selfId));
+            KeyedMapGet: (scope, map, key, defVal, selfId) => Domains.KeyedState.GetMapValue(Rules, State, scope, map, key, defVal, selfId, activeArea),
+            KeyedMapHas: (scope, map, key, selfId) => Domains.KeyedState.HasMapKey(Rules, State, scope, map, key, selfId, activeArea),
+            KeyedMapCount: (scope, map, selfId) => Domains.KeyedState.CountMapKeys(Rules, State, scope, map, selfId, activeArea),
+            KeyedBitTest: (scope, bitset, index, selfId) => Domains.KeyedState.TestBit(Rules, State, scope, bitset, index, selfId, activeArea),
+            KeyedBitCount: (scope, bitset, selfId) => Domains.KeyedState.CountBits(Rules, State, scope, bitset, selfId, activeArea),
+            KeyedBitFirst: (scope, bitset, selfId) => Domains.KeyedState.FirstSetBit(Rules, State, scope, bitset, selfId, activeArea));
     }
 
     private Kernel.Expressions.Value? ResolveScriptState(string moduleId, string field)

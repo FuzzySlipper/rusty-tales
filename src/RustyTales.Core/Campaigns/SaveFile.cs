@@ -257,6 +257,7 @@ public static class SaveFile
 
             PackRules.Of(state.Campaign, state.Domains).Settle(state);
 
+            Domains.KeyedState.EnsureStableCharacterIds(state);
             Domains.Tactics.TacticsDomain.BindItems(state);
             return state;
         }

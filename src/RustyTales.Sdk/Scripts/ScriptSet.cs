@@ -2049,7 +2049,20 @@ public sealed class ScriptSet
                         break;
                     }
 
-                    values.Add(ScriptValues.FromScript(raw, query.Parameters[index].Type, $"{query.Name}'s argument {query.Parameters[index].Name}"));
+                    if (query.AnyScalarParameters is not null && query.AnyScalarParameters.Contains(index))
+                    {
+                        Value? scalar = ScriptValues.FromAny(raw);
+                        if (scalar is null)
+                        {
+                            throw new ScriptValueException($"{query.Name}'s argument {query.Parameters[index].Name} must be a string, number, or boolean");
+                        }
+
+                        values.Add(scalar.Value);
+                    }
+                    else
+                    {
+                        values.Add(ScriptValues.FromScript(raw, query.Parameters[index].Type, $"{query.Name}'s argument {query.Parameters[index].Name}"));
+                    }
                 }
 
                 return ToScript(engine, query.Call(context, values));
