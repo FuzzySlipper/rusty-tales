@@ -279,6 +279,7 @@ public sealed class SystemicDomain : ITalesDomain
         CampaignContext campaign = CampaignContext.Of(context);
         CampaignRunner runner = campaign.Runner;
         SystemicRuntimeState runtime = StateOf(runner.State.Domains);
+        StimulusEngine.InitializeAreaConditions(runner, runner.State.Area, runtime.ClockIndex);
         long nowMs = StimulusEngine.CurrentGameMs(runner);
         StimulusEngine.AdvanceClock(runner, nowMs, campaign.Dice, runtime.ClockIndex, campaign.FactSink);
     }

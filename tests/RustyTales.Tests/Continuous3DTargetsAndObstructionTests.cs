@@ -242,7 +242,7 @@ public sealed class Continuous3DTargetsAndObstructionTests
             Assert.True(pillarSummary.InSight);
             Assert.True(pillarSummary.Acquirable);
             string pillarNearby = string.Join("\n", runner.Execute("probe-pillar-nearby", DeterministicRandom.Shared).Select(f => f.Describe()));
-            Assert.Contains("pillar:tall_pillar:", pillarNearby, StringComparison.Ordinal);
+            Assert.Contains("pillar:tall_pillar:0.5", pillarNearby, StringComparison.Ordinal);
 
             // R11997-4: Standard area.actors NPC above the solid floor at [8.0, 2.0, 3.5] cannot be talked to
             // via named `talk`, bare `talk`, or directional `talk` from below [8.0, 2.0, 0.0]; same-floor actor works.
@@ -308,6 +308,125 @@ public sealed class Continuous3DTargetsAndObstructionTests
             WorldInteractionState reloadedWi = WorldInteractionDomain.StateOf(reloaded.State.Domains);
             Assert.Contains(brazierKey, reloadedWi.InitializedConditions);
             Assert.False(reloadedWi.Conditions.TryGetValue(brazierKey, out ConditionSet? rbConds) && rbConds.Entries.Any(e => e.Condition.QualifiedId == "c3d-rules:short_burn"));
+
+            // R11997-8: Guarded interactable starting inactive (when = false) is NOT marked initialized while inactive;
+            // once its guard flips true, it seeds its initial condition once, expires, and does not re-seed.
+            string guardedKey = WorldInteractionState.Key("c3d-camp:keep", "guarded_brazier");
+            Assert.DoesNotContain(guardedKey, reloadedWi.InitializedConditions);
+            Assert.False(reloadedWi.Conditions.TryGetValue(guardedKey, out _));
+            reloaded.State.Variables["brazier_ready"] = RustyTales.Kernel.Expressions.Value.Of(true);
+            SystemicDomain.InitializeCurrentArea(reloaded);
+            Assert.Contains(guardedKey, reloadedWi.InitializedConditions);
+            Assert.True(reloadedWi.Conditions.TryGetValue(guardedKey, out ConditionSet? gConds) && gConds.Entries.Any(e => e.Condition.QualifiedId == "c3d-rules:short_burn"));
+            reloaded.Execute("wait 0.1m", DeterministicRandom.Shared);
+            Assert.False(reloadedWi.Conditions.TryGetValue(guardedKey, out gConds) && gConds.Entries.Any(e => e.Condition.QualifiedId == "c3d-rules:short_burn"));
+            reloaded.Execute("wait 0.1m", DeterministicRandom.Shared);
+            Assert.False(reloadedWi.Conditions.TryGetValue(guardedKey, out gConds) && gConds.Entries.Any(e => e.Condition.QualifiedId == "c3d-rules:short_burn"));
+        });
+    }
+
+    [Fact]
+    public void Continuous3D_MapDoor_DirectionalAndBareOpen_Enforces3DHeightAndReach()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("md-rules", """
+            { "format": 1, "id": "md-rules", "kind": "ruleset", "version": "0.1.0", "title": "MapDoor Rules", "requires": [], "provenance": "Test." }
+            """);
+        scratch.Write(Path.Combine("md-rules", "rules.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "class", "id": "delver", "name": "Delver", "levels": [{ "xp": 0, "hp": "10" }] }
+            ]
+            """);
+        scratch.Manifest("tiny-art", """
+            { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+        scratch.Manifest("md-camp", """
+            {
+              "format": 1,
+              "id": "md-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "MapDoor Camp",
+              "requires": [
+                { "id": "md-rules", "version": "^0.1.0" },
+                { "id": "tiny-art", "version": "^0.1.0" }
+              ],
+              "provenance": "Test."
+            }
+            """);
+        scratch.Write(Path.Combine("md-camp", "world.json"), """
+            [
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Map Door Hall",
+                "clock": { "mode": "turn" },
+                "continuous": {
+                  "bounds": { "min": [0, 0, 0], "max": [3, 2, 10] },
+                  "reticle": { "reach": 2.0, "scan_radius": 8.0 }
+                },
+                "map": [
+                  "+--+--+",
+                  "|  D  |",
+                  "+--+--+"
+                ],
+                "entries": {
+                  "start": { "at": [0, 0], "pos": [0.5, 0.5, 0.0], "facing": "east", "yaw": 90 }
+                }
+              },
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "name": "Delver",
+                  "levels": [{ "class": "md-rules:delver", "gain": 10 }],
+                  "attributes": { "str": 10 },
+                  "tracks": { "hp": { "current": 10, "max": 10 } }
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "md",
+                "name": "MapDoor Test",
+                "start": { "area": "hall", "entry": "start" },
+                "party": { "min": 1, "max": 1 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+        Validate(scratch.Root, Path.Combine(scratch.Root, "md-rules"), Path.Combine(scratch.Root, "md-camp"));
+        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "md-camp"), [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 3))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            runner.Begin(DeterministicRandom.Shared);
+            ContinuousPoseState pose = ContinuousWorldDomain.StateOf(runner.State.Domains);
+
+            // Flying high above [0, 0] at Z=5.0: door at Z=0..1.8 is out of reach (reach 2.0).
+            // Both directional `open east` and bare `open` / `use` must refuse and keep the door closed!
+            (pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch) = (0.5, 0.5, 5.0, 90.0, 0.0);
+            Assert.Contains(runner.Execute("open east", DeterministicRandom.Shared), f => f is RefusedFact);
+            Assert.Empty(runner.State.OpenedDoors);
+            runner.Execute("open", DeterministicRandom.Shared);
+            Assert.Empty(runner.State.OpenedDoors);
+            runner.Execute("use", DeterministicRandom.Shared);
+            Assert.Empty(runner.State.OpenedDoors);
+
+            // Descending to Z=0.0 in reach: `open east` opens the map door cleanly!
+            (pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch) = (0.5, 0.5, 0.0, 90.0, 0.0);
+            IReadOnlyList<PlayFact> opened = runner.Execute("open east", DeterministicRandom.Shared);
+            Assert.DoesNotContain(opened, f => f is RefusedFact);
+            Assert.NotEmpty(runner.State.OpenedDoors);
         });
     }
 
@@ -457,7 +576,8 @@ public sealed class Continuous3DTargetsAndObstructionTests
         string extraInteractables = includeReviewCases
             ? """
                   ,
-                  { "id": "finite_brazier", "name": "Finite Brazier", "kind": "fixture", "pos": [16.0, 6.0, 0.5], "conditions": ["c3d-rules:short_burn"] }
+                  { "id": "finite_brazier", "name": "Finite Brazier", "kind": "fixture", "pos": [16.0, 6.0, 0.5], "conditions": ["c3d-rules:short_burn"] },
+                  { "id": "guarded_brazier", "name": "Guarded Brazier", "kind": "fixture", "pos": [16.0, 7.0, 0.5], "when": "campaign.var.brazier_ready", "conditions": ["c3d-rules:short_burn"] }
               """
             : "";
         string extraActors = includeReviewCases
@@ -548,6 +668,7 @@ public sealed class Continuous3DTargetsAndObstructionTests
         scratch.Write(Path.Combine("c3d-camp", "world.json"), $$"""
             [
               { "type": "variable", "id": "switch_pulled", "value_type": "boolean", "initial": false },
+              { "type": "variable", "id": "brazier_ready", "value_type": "boolean", "initial": false },
               { "type": "event", "id": "sage_lower_talk", "kind": "text", "text": "Welcome to the lower hall." },
               { "type": "event", "id": "sage_upper_talk", "kind": "text", "text": "Greetings from the balcony." },
               { "type": "event", "id": "balcony_herald_talk", "kind": "text", "text": "Balcony herald speaks." },

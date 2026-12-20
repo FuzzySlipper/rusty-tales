@@ -824,15 +824,51 @@ public static class WorldInteraction
 
             if (target is null)
             {
-                if (area.Json.TryGetProperty("map", out _)
-                    && verb is "open" or "use" or "pick"
-                    && Facings.TryParse(targetToken, out _))
+                if (verb is "open" or "use" or "pick"
+                    && Facings.TryParse(targetToken, out Facing doorFacing))
                 {
-                    runner.Doors.Open(verb == "use" ? "open" : verb, targetToken, dice, facts);
-                    return;
+                    // Directional `open|use|pick <facing>` in a continuous 3D area resolves through measured
+                    // door candidates (enforcing 3D reach and sight, never bypassing height to 2D grid cells).
+                    AreaEdge canonicalEdge = new AreaEdge(runner.State.X, runner.State.Y, doorFacing).Canonical;
+                    Candidate? edgeDoor = area.Json.TryGetProperty("map", out _)
+                        ? all.FirstOrDefault(c => c.MapDoorEdge is AreaEdge me && me == canonicalEdge)
+                        : null;
+                    if (edgeDoor is not null)
+                    {
+                        target = edgeDoor;
+                        summary = Measure(runner, area, edgeDoor, eye, pose.Yaw, pose.Pitch, reticle, session, focused: false);
+                    }
+                    else
+                    {
+                        double dirYaw = doorFacing switch
+                        {
+                            Facing.North => 0.0,
+                            Facing.East => 90.0,
+                            Facing.South => 180.0,
+                            _ => -90.0,
+                        };
+                        var directionalDoor = all
+                            .Where(c => c.Kind.Equals("door", StringComparison.OrdinalIgnoreCase) || c.DoorId is not null || c.MapDoorEdge is not null)
+                            .Select(c => (Candidate: c, Summary: Measure(runner, area, c, eye, dirYaw, 0.0, reticle, session, focused: false)))
+                            .Where(e => e.Summary.YawDelta <= 60.0)
+                            .OrderByDescending(e => e.Summary.InReach && e.Summary.InSight)
+                            .ThenByDescending(e => e.Summary.InReach)
+                            .ThenBy(e => e.Summary.Distance)
+                            .ThenBy(e => e.Candidate.Id, StringComparer.Ordinal)
+                            .FirstOrDefault();
+                        if (directionalDoor.Candidate is not null)
+                        {
+                            target = directionalDoor.Candidate;
+                            summary = directionalDoor.Summary;
+                        }
+                        else
+                        {
+                            facts.Add(new RefusedFact($"there is no closed door to the {Facings.Name(doorFacing)}."));
+                            return;
+                        }
+                    }
                 }
-
-                if (verb == "talk" && Facings.TryParse(targetToken, out Facing talkFacing))
+                else if (verb == "talk" && Facings.TryParse(targetToken, out Facing talkFacing))
                 {
                     // Directional `talk <facing>` in a continuous 3D area uses the same 3D reach & LOS eligibility.
                     double dirYaw = talkFacing switch
@@ -888,17 +924,26 @@ public static class WorldInteraction
             if (pick is null)
             {
                 // Before failing on a distant/occluded contextual candidate behind a doorway,
-                // check if an adjacent closed area.map door lies directly in front of the party's look direction.
+                // check if an adjacent closed area.map door lies directly in front of the party's look direction
+                // AND satisfies 3D reach & sight through its measured candidate (never bypassing height).
                 if (area.Json.TryGetProperty("map", out _)
                     && verb is "open" or "use" or "pick"
                     && TryAdjacentClosedMapDoorFacing(runner, area, pose.Yaw, out Facing doorFacing))
                 {
-                    runner.Doors.Open(verb == "use" ? "open" : verb, Facings.Name(doorFacing), dice, facts);
-                    runner.Continuous.SyncPlaceCollision(area, out _);
-                    return;
+                    AreaEdge canonicalEdge = new AreaEdge(runner.State.X, runner.State.Y, doorFacing).Canonical;
+                    Candidate? edgeDoor = all.FirstOrDefault(c => c.MapDoorEdge is AreaEdge me && me == canonicalEdge);
+                    if (edgeDoor is not null)
+                    {
+                        WorldTargetSummary edgeSummary = Measure(runner, area, edgeDoor, eye, pose.Yaw, pose.Pitch, reticle, session, focused: false);
+                        if (edgeSummary.InReach && edgeSummary.InSight)
+                        {
+                            target = edgeDoor;
+                            summary = edgeSummary;
+                        }
+                    }
                 }
 
-                if (verb == "talk")
+                if (target is null && verb == "talk")
                 {
                     // Bare `talk` in a continuous 3D area uses the same 3D reach & LOS eligibility (no 2D grid cell bypass).
                     var nearbyNpcs = all
@@ -927,7 +972,7 @@ public static class WorldInteraction
                         return;
                     }
                 }
-                else
+                else if (target is null)
                 {
                     // Default interactive play: empty-space unqualified `use` (`E`) is a silent no-op and never
                     // surfaces distant/occluded targets behind walls. Verbose mode (--verbose / journal.verbose)

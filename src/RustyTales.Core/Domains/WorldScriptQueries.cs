@@ -95,7 +95,8 @@ internal static class WorldScriptQueries
             new("x", ExprType.Number, "X (a cell on a grid, world units in a continuous area)."),
             new("y", ExprType.Number, "Y."),
             new("z", ExprType.Number, "Height: its own in a continuous area; on a grid, the asked point's."),
-            new("distance", ExprType.Number, "Straight-line distance from the asked point, height included, rounded to 3 places."),
+            new("distance", ExprType.Number, "Distance used for radius admission and ordering (bounds surface gap in continuous 3D areas, straight-line distance on grids), rounded to 3 places."),
+            new("anchor_distance", ExprType.Number, "Straight-line Euclidean distance from the asked point to the target's anchor position (x, y, z), rounded to 3 places."),
             new("visible", ExprType.Boolean, "True when it is in line of sight from the asked point."),
         ]);
 
@@ -165,7 +166,7 @@ internal static class WorldScriptQueries
         domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
             Namespace,
             "nearby",
-            "Lists live spatial targets from registered domain providers (objects, actors, tactical bodies/members, custom domain targets), doors and lights (where they are now) within radius of a point, height included, sorted by (distance, kind, id). filter: kinds (default: object, actor, body, door, light, plus custom domain kinds; pass explicit kinds to also query bodymember, party, or item), in_sight (only those in line of sight), area (default the party's).",
+            "Lists live spatial targets from registered domain providers (objects, actors, tactical bodies/members, custom domain targets), doors and lights (where they are now) within radius of a point (using 3D target bounds distance in continuous areas and straight-line distance on grids), sorted by (distance, kind, id). filter: kinds (default: object, actor, body, door, light, plus custom domain kinds; pass explicit kinds to also query bodymember, party, or item), in_sight (only those in line of sight), area (default the party's).",
             "for (const t of world.nearby([2, 2], 3, { kinds: [\"object\", \"actor\"], in_sight: true })) say(`${t.kind} ${t.id} at ${t.distance}`);",
             [
                 new("pos", PointType),
@@ -405,7 +406,8 @@ internal static class WorldScriptQueries
                 continue;
             }
 
-            double distance = Math.Round(pointDistance, 3);
+            double distance = Math.Round(admitDistance, 3);
+            double anchorDistance = Math.Round(pointDistance, 3);
             WorldPoint target = continuous
                 ? origin with { X = x, Y = y, Z = z }
                 : SightPoint(origin, x, y);
@@ -417,7 +419,7 @@ internal static class WorldScriptQueries
                 continue;
             }
 
-            found.Add((admitDistance, kind, id,
+            found.Add((distance, kind, id,
             [
                 ("kind", ScriptArg.Of(kind)),
                 ("id", ScriptArg.Of(id)),
@@ -427,6 +429,7 @@ internal static class WorldScriptQueries
                 ("y", ScriptArg.Of(Round(y))),
                 ("z", ScriptArg.Of(Round(z))),
                 ("distance", ScriptArg.Of((decimal)distance)),
+                ("anchor_distance", ScriptArg.Of((decimal)anchorDistance)),
                 ("visible", ScriptArg.Of(visible)),
             ]));
         }

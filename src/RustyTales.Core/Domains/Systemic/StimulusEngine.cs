@@ -248,9 +248,16 @@ public static class StimulusEngine
                     continue;
                 }
 
-                wiState.InitializedConditions.Add(key);
                 string placeKey = WorldInteractionTargetProvider.InteractablePlace(area.QualifiedId, id);
                 EntityPlace place = EntityPlace.Custom(placeKey, areaId: area.QualifiedId, targetId: id);
+                if (Resolve(runner, place) is null)
+                {
+                    // Inactive/guarded or already-consumed interactable: wait until it becomes eligible
+                    // before marking its initial conditions as seeded.
+                    continue;
+                }
+
+                wiState.InitializedConditions.Add(key);
                 List<PlayFact> ignored = [];
                 foreach (JsonElement cEl in condsEl.EnumerateArray())
                 {

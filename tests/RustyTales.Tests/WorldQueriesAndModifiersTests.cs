@@ -596,14 +596,14 @@ public sealed class WorldQueriesAndModifiersTests
             };
             runner.Begin(DeterministicRandom.Shared);
             List<string> Near(string argsJson) => World(runner, "world.nearby", argsJson).RecordList!
-                .Select(thing => $"{Field(thing, "name").One!.Value.Text}@{Field(thing, "distance").One!.Value.Number}")
+                .Select(thing => $"{Field(thing, "name").One!.Value.Text}@{Field(thing, "distance").One!.Value.Number}/{Field(thing, "anchor_distance").One!.Value.Number}")
                 .ToList();
 
-            // Both points name the same door. The near one is in sight from the west room; the far one, behind
+            // Both points name the same door (default radius 0.5). The near one is in sight from the west room; the far one, behind
             // the closed portcullis and the barrier, is not, and doesn't decide the near one's sight.
-            Assert.Equal(["Portcullis (west)@3.2", "Portcullis (sanctum side)@14"], Near("""[[2, 5, 1.5], 20, { "kinds": ["door"] }]"""));
-            Assert.Equal(["Portcullis (west)@3.2"], Near("""[[2, 5, 1.5], 20, { "kinds": ["door"], "in_sight": true }]"""));
-            Assert.Equal(["Portcullis (west)@3.2"], Near("""[[2, 5, 1.5], 4, { "kinds": ["door"], "in_sight": true }]"""));
+            Assert.Equal(["Portcullis (west)@2.7/3.2", "Portcullis (sanctum side)@13.5/14"], Near("""[[2, 5, 1.5], 20, { "kinds": ["door"] }]"""));
+            Assert.Equal(["Portcullis (west)@2.7/3.2"], Near("""[[2, 5, 1.5], 20, { "kinds": ["door"], "in_sight": true }]"""));
+            Assert.Equal(["Portcullis (west)@2.7/3.2"], Near("""[[2, 5, 1.5], 4, { "kinds": ["door"], "in_sight": true }]"""));
         });
     }
 

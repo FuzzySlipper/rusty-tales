@@ -269,8 +269,10 @@ interface WorldThing {
     readonly y: number;
     /** Height: its own in a continuous area; on a grid, the asked point's. */
     readonly z: number;
-    /** Straight-line distance from the asked point, height included, rounded to 3 places. */
+    /** Distance used for radius admission and ordering (bounds surface gap in continuous 3D areas, straight-line distance on grids), rounded to 3 places. */
     readonly distance: number;
+    /** Straight-line Euclidean distance from the asked point to the target's anchor position (x, y, z), rounded to 3 places. */
+    readonly anchor_distance: number;
     /** True when it is in line of sight from the asked point. */
     readonly visible: boolean;
 }
@@ -1422,6 +1424,6 @@ declare namespace world {
     function raycast(from: readonly number[], to: readonly number[], area?: string | null): WorldRay;
     /** Whether point b can be seen from point a through the spatial world: nothing that blocks sight lies between them. Points are [x, y] or [x, y, z]; area defaults to the party's. Example: `if (world.in_sight([1, 1], [4, 1])) say("seen");` */
     function in_sight(a: readonly number[], b: readonly number[], area?: string | null): boolean;
-    /** Lists live spatial targets from registered domain providers (objects, actors, tactical bodies/members, custom domain targets), doors and lights (where they are now) within radius of a point, height included, sorted by (distance, kind, id). filter: kinds (default: object, actor, body, door, light, plus custom domain kinds; pass explicit kinds to also query bodymember, party, or item), in_sight (only those in line of sight), area (default the party's). Example: `for (const t of world.nearby([2, 2], 3, { kinds: ["object", "actor"], in_sight: true })) say(`${t.kind} ${t.id} at ${t.distance}`);` */
+    /** Lists live spatial targets from registered domain providers (objects, actors, tactical bodies/members, custom domain targets), doors and lights (where they are now) within radius of a point (using 3D target bounds distance in continuous areas and straight-line distance on grids), sorted by (distance, kind, id). filter: kinds (default: object, actor, body, door, light, plus custom domain kinds; pass explicit kinds to also query bodymember, party, or item), in_sight (only those in line of sight), area (default the party's). Example: `for (const t of world.nearby([2, 2], 3, { kinds: ["object", "actor"], in_sight: true })) say(`${t.kind} ${t.id} at ${t.distance}`);` */
     function nearby(pos: readonly number[], radius: number, filter?: { readonly kinds?: readonly string[] | null; readonly in_sight?: boolean | null; readonly area?: string | null; } | null): readonly (WorldThing)[];
 }
