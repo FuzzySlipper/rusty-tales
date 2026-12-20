@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
@@ -144,6 +145,23 @@ public sealed class AreaAwareStimulusAndPlaceTests
         scratch.Manifest("tiny-art", """
             { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
             """);
+        scratch.Write(Path.Combine("tiny-art", "assets.json"), """
+            [
+              {
+                "type": "asset",
+                "id": "token",
+                "media": "sheet",
+                "file": "token.png",
+                "frame_size": [1, 1],
+                "faces": "right",
+                "height": 1.0
+              }
+            ]
+            """);
+        // Minimal valid 1x1 RGBA PNG
+        File.WriteAllBytes(
+            Path.Combine(scratch.Root, "tiny-art", "token.png"),
+            Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
         scratch.Manifest("min-rules", """
             { "format": 1, "id": "min-rules", "kind": "ruleset", "version": "0.1.0", "title": "Minimal Rules", "requires": [], "provenance": "Test." }
             """);
@@ -215,11 +233,453 @@ public sealed class AreaAwareStimulusAndPlaceTests
         Assert.Contains("responder", party[0].Tags);
     }
 
-    private static void WriteTwoFloorUnderworldsStyleFixture(TempModules scratch)
+    [Fact]
+    public void VaultDepositAndWithdraw_MarkSystemicClockDirty_PreservingLiveConditionExpiry()
+    {
+        using TempModules scratch = new();
+        WriteTwoFloorUnderworldsStyleFixture(scratch, includeVaultAndExtras: true);
+        string campDir = Path.Combine(scratch.Root, "uw-camp");
+        string rulesDir = Path.Combine(scratch.Root, "uw-rules");
+
+        using (StringWriter valRules = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", rulesDir, "--json"], valRules, scratch.Root, TalesDomains.Default) == TalesCli.Ok, valRules.ToString());
+        }
+
+        using (StringWriter valCamp = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], valCamp, scratch.Root, TalesDomains.Default) == TalesCli.Ok, valCamp.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        // Case A: ignite pack torch (lit lasts 60s), deposit 1 via numeric Vault command, wait 65s -> expires while in vault!
+        {
+            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+            runner.Begin(DeterministicRandom.Shared);
+            runner.Execute("ignite-pack-torch", DeterministicRandom.Shared);
+            Assert.Contains("uw-rules:lit", string.Join("\n", runner.Execute("probe-pack-torch", DeterministicRandom.Shared).Select(f => f.Describe())), StringComparison.Ordinal);
+
+            runner.Execute("open-vault", DeterministicRandom.Shared);
+            string depOut = string.Join("\n", runner.Execute("deposit 1", DeterministicRandom.Shared).Select(f => f.Describe()));
+            Assert.Contains("deposit", depOut, StringComparison.OrdinalIgnoreCase);
+            runner.Execute("leave", DeterministicRandom.Shared);
+
+            string vaultBefore = string.Join("\n", runner.Execute("probe-vault-0", DeterministicRandom.Shared).Select(f => f.Describe()));
+            Assert.Contains("vault_conds=uw-rules:lit", vaultBefore, StringComparison.Ordinal);
+
+            runner.Execute("wait 65s", DeterministicRandom.Shared);
+            string vaultAfter = string.Join("\n", runner.Execute("probe-vault-0", DeterministicRandom.Shared).Select(f => f.Describe()));
+            Assert.Contains("vault_conds=|", vaultAfter, StringComparison.Ordinal);
+        }
+
+        // Case B: ignite pack torch (60s), deposit 1, wait 30s, withdraw 1 via numeric Vault command, wait 35s -> expires in pack!
+        {
+            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+            runner.Begin(DeterministicRandom.Shared);
+            runner.Execute("ignite-pack-torch", DeterministicRandom.Shared);
+            runner.Execute("open-vault", DeterministicRandom.Shared);
+            runner.Execute("deposit 1", DeterministicRandom.Shared);
+            runner.Execute("leave", DeterministicRandom.Shared);
+            runner.Execute("wait 30s", DeterministicRandom.Shared);
+            Assert.Contains("vault_conds=uw-rules:lit", string.Join("\n", runner.Execute("probe-vault-0", DeterministicRandom.Shared).Select(f => f.Describe())), StringComparison.Ordinal);
+
+            runner.Execute("open-vault", DeterministicRandom.Shared);
+            runner.Execute("withdraw 1", DeterministicRandom.Shared);
+            runner.Execute("leave", DeterministicRandom.Shared);
+            Assert.Contains("pack_conds=uw-rules:lit", string.Join("\n", runner.Execute("probe-pack-torch", DeterministicRandom.Shared).Select(f => f.Describe())), StringComparison.Ordinal);
+
+            runner.Execute("wait 35s", DeterministicRandom.Shared);
+            Assert.Contains("pack_conds=|", string.Join("\n", runner.Execute("probe-pack-torch", DeterministicRandom.Shared).Select(f => f.Describe())), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void FloorStack_SplitsOnSystemicConditionAndTransform_PreservingSiblingsAndWorldCoordsAcrossReload()
+    {
+        using TempModules scratch = new();
+        WriteTwoFloorUnderworldsStyleFixture(scratch, includeVaultAndExtras: true);
+        string campDir = Path.Combine(scratch.Root, "uw-camp");
+        string rulesDir = Path.Combine(scratch.Root, "uw-rules");
+
+        using (StringWriter valRules = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", rulesDir, "--json"], valRules, scratch.Root, TalesDomains.Default) == TalesCli.Ok, valRules.ToString());
+        }
+
+        using (StringWriter valCamp = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], valCamp, scratch.Root, TalesDomains.Default) == TalesCli.Ok, valCamp.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+        runner.Begin(DeterministicRandom.Shared);
+
+        // Place a stacked floor item (Count = 2) with explicit continuous WorldX/Y/Z.
+        Definition torchDef = rules.Find(DefinitionTypes.Item, "uw-rules:pitch_torch", out _)!;
+        runner.State.Features.FloorItems.Add(new FloorItem
+        {
+            Area = runner.State.Area,
+            X = 2,
+            Y = 3,
+            WorldX = 2.5,
+            WorldY = 0.25,
+            WorldZ = 3.75,
+            Copy = ItemCopy.Default(torchDef),
+            Count = 2,
+        });
+
+        // Ignite only index 0 of the floor stack -> splits into (lit, Count=1) and untouched sibling (unlit, Count=1), both keeping WorldX/Y/Z!
+        runner.Execute("ignite-floor-0", DeterministicRandom.Shared);
+        Assert.Equal(2, runner.State.Features.FloorItems.Count);
+        FloorItem litCopy = runner.State.Features.FloorItems[0];
+        FloorItem unlitSibling = runner.State.Features.FloorItems[1];
+        Assert.Equal(1, litCopy.Count);
+        Assert.Equal(1, unlitSibling.Count);
+        Assert.Contains(litCopy.Copy.Conditions, c => c.Condition.Id == "lit");
+        Assert.Empty(unlitSibling.Copy.Conditions);
+        Assert.Equal(2.5, litCopy.WorldX);
+        Assert.Equal(0.25, litCopy.WorldY);
+        Assert.Equal(3.75, litCopy.WorldZ);
+        Assert.Equal(2.5, unlitSibling.WorldX);
+        Assert.Equal(0.25, unlitSibling.WorldY);
+        Assert.Equal(3.75, unlitSibling.WorldZ);
+
+        // Transform a second stacked pair (Count=2) via fire -> only one transforms into ash_pile, sibling remains pitch_torch!
+        runner.State.Features.FloorItems.Add(new FloorItem
+        {
+            Area = runner.State.Area,
+            X = 1,
+            Y = 3,
+            WorldX = 1.25,
+            WorldY = 0.5,
+            WorldZ = 3.5,
+            Copy = ItemCopy.Default(rules.Find(DefinitionTypes.Item, "uw-rules:dry_tinder", out _)!),
+            Count = 2,
+        });
+        runner.Execute("char-floor-tinder", DeterministicRandom.Shared);
+        List<FloorItem> at13 = runner.State.Features.FloorItems.Where(f => f.X == 1 && f.Y == 3).ToList();
+        Assert.Equal(2, at13.Count);
+        Assert.Equal("ash_pile", at13[0].Copy.Item.Id);
+        Assert.Equal(1, at13[0].Count);
+        Assert.Equal(1.25, at13[0].WorldX);
+        Assert.Equal("dry_tinder", at13[1].Copy.Item.Id);
+        Assert.Equal(1, at13[1].Count);
+        Assert.Equal(1.25, at13[1].WorldX);
+
+        // Save and reload preserves both split entries and their WorldX/Y/Z.
+        string savedJson = SaveFile.ToJson(runner.State, set);
+        List<RustyTales.Kernel.Modules.ModuleDiagnostic> loadProblems = [];
+        CampaignState? reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "floor-split.json", set, loadProblems);
+        Assert.NotNull(reloaded);
+        Assert.Empty(loadProblems);
+        List<FloorItem> reloaded23 = reloaded!.Features.FloorItems.Where(f => f.X == 2 && f.Y == 3).ToList();
+        Assert.Equal(2, reloaded23.Count);
+        Assert.Contains(reloaded23[0].Copy.Conditions, c => c.Condition.Id == "lit");
+        Assert.Empty(reloaded23[1].Copy.Conditions);
+        Assert.Equal(2.5, reloaded23[0].WorldX);
+        Assert.Equal(3.75, reloaded23[1].WorldZ);
+    }
+
+    [Fact]
+    public void ConsumeSubject_ConsumesActorItemVaultAndWornSubjectsViaItemPlaceResolver()
+    {
+        using TempModules scratch = new();
+        WriteTwoFloorUnderworldsStyleFixture(scratch, includeVaultAndExtras: true);
+        string campDir = Path.Combine(scratch.Root, "uw-camp");
+        string rulesDir = Path.Combine(scratch.Root, "uw-rules");
+
+        using (StringWriter valRules = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", rulesDir, "--json"], valRules, scratch.Root, TalesDomains.Default) == TalesCli.Ok, valRules.ToString());
+        }
+
+        using (StringWriter valCamp = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], valCamp, scratch.Root, TalesDomains.Default) == TalesCli.Ok, valCamp.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+        runner.Begin(DeterministicRandom.Shared);
+
+        // Move to town where merchant actor stands with oil_flask at actoritem:uw-camp:town@merchant:0.
+        runner.Execute("go-town", DeterministicRandom.Shared);
+        string before = string.Join("\n", runner.Execute("probe-actor-item", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("actor_item_exists=true", before, StringComparison.Ordinal);
+
+        string pourOut = string.Join("\n", runner.Execute("pour actoritem:uw-camp:town@merchant:0 on town_crate", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("burning", pourOut, StringComparison.OrdinalIgnoreCase);
+
+        string after = string.Join("\n", runner.Execute("probe-actor-item", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("actor_item_exists=false", after, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void NestedContainerInVaultAndActorInventory_EmitsToContentsAndToContainer()
+    {
+        using TempModules scratch = new();
+        WriteTwoFloorUnderworldsStyleFixture(scratch, includeVaultAndExtras: true);
+        string campDir = Path.Combine(scratch.Root, "uw-camp");
+        string rulesDir = Path.Combine(scratch.Root, "uw-rules");
+
+        using (StringWriter valRules = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", rulesDir, "--json"], valRules, scratch.Root, TalesDomains.Default) == TalesCli.Ok, valRules.ToString());
+        }
+
+        using (StringWriter valCamp = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], valCamp, scratch.Root, TalesDomains.Default) == TalesCli.Ok, valCamp.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+        runner.Begin(DeterministicRandom.Shared);
+
+        Definition pouchDef = rules.Find(DefinitionTypes.Item, "uw-rules:cloth_pouch", out _)!;
+        Definition torchDef = rules.Find(DefinitionTypes.Item, "uw-rules:pitch_torch", out _)!;
+        ItemCopy pouchWithTorch() => ItemCopy.Default(pouchDef).WithContents([ItemCopy.Default(torchDef)]);
+
+        // 1. Place pouch-with-torch in Vault (vault:0, inner torch at vault:0/0)
+        VaultState vault = VaultDomain.StateOf(runner.State.Domains);
+        vault.Stored.Add(pouchWithTorch());
+        runner.State.Domains.Find(RustyTales.Core.Domains.Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
+
+        // 2. Place pouch-with-torch in Merchant actor's inventory (actoritem:uw-camp:town@merchant:1, inner at .../0)
+        // First trigger lazy init of merchant's inventory via probe, then append the pouch-with-torch.
+        runner.Execute("probe-actor-item", DeterministicRandom.Shared);
+        WorldObjectState merchantState = runner.State.Features.ObjectStates["actor:uw-camp:town@merchant"];
+        Assert.NotNull(merchantState.Contents);
+        int actorPouchIndex = merchantState.Contents!.Count;
+        merchantState.Contents.Add(pouchWithTorch());
+        runner.State.Domains.Find(RustyTales.Core.Domains.Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
+
+        // Apply `smoldering_inside` (emits fire to: "contents" every 2s) on both pouches -> inner torches catch `lit`!
+        runner.Execute("smolder-containers", DeterministicRandom.Shared);
+        runner.Execute("wait 3s", DeterministicRandom.Shared);
+
+        string contentsOut = string.Join("\n", runner.Execute("probe-nested-containers", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.True(contentsOut.Contains("vault_inner=uw-rules:lit", StringComparison.Ordinal), contentsOut);
+        Assert.True(contentsOut.Contains("actor_inner=uw-rules:lit", StringComparison.Ordinal), contentsOut);
+
+        // Now apply `flaring_outward` (emits fire to: "container" every 2s) on both inner torches -> outer pouches catch `burning`!
+        runner.Execute("flare-inner-torches", DeterministicRandom.Shared);
+        runner.Execute("wait 3s", DeterministicRandom.Shared);
+
+        string outerOut = string.Join("\n", runner.Execute("probe-nested-containers", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.True(outerOut.Contains("vault_outer=uw-rules:smoldering_inside,uw-rules:burning", StringComparison.Ordinal), outerOut);
+        Assert.True(outerOut.Contains("actor_outer=uw-rules:smoldering_inside,uw-rules:burning", StringComparison.Ordinal), outerOut);
+        Assert.Equal(1, actorPouchIndex);
+    }
+
+    [Fact]
+    public void ContinuousWorld_FloorDropReportsExactWorldPos_AndFatalPartyHitReportsPreRespawnPose()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("tiny-art", """
+            { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+        scratch.Write(Path.Combine("tiny-art", "assets.json"), """
+            [
+              {
+                "type": "asset",
+                "id": "token",
+                "media": "sheet",
+                "file": "token.png",
+                "frame_size": [1, 1],
+                "faces": "right",
+                "height": 1.0
+              }
+            ]
+            """);
+        // Minimal valid 1x1 RGBA PNG
+        File.WriteAllBytes(
+            Path.Combine(scratch.Root, "tiny-art", "token.png"),
+            Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
+        scratch.Manifest("cont-rules", """
+            {
+              "format": 1,
+              "id": "cont-rules",
+              "kind": "ruleset",
+              "version": "0.1.0",
+              "title": "Continuous Rules",
+              "requires": [],
+              "provenance": "Test.",
+              "scripts": { "files": ["scripts/hooks.ts"] }
+            }
+            """);
+        scratch.Write(Path.Combine("cont-rules", "rules.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "class", "id": "delver", "name": "Delver", "levels": [{ "xp": 0, "hp": "10" }] },
+              { "type": "stimulus", "id": "fire", "name": "Fire", "default_track": "hp" },
+              { "type": "condition", "id": "lit", "name": "Lit", "slot": "combustion", "after_ms": 60000 },
+              {
+                "type": "material",
+                "id": "torch_fuel",
+                "name": "Torch Fuel",
+                "tag": "torch_fuel",
+                "catches": [{ "on": "fire", "at_least": 1, "becomes": "lit" }]
+              },
+              {
+                "type": "item",
+                "id": "pitch_torch",
+                "name": "Pitch Torch",
+                "kind": "light",
+                "cost": 1,
+                "currency": "gold",
+                "weight": 1,
+                "tags": ["torch_fuel"]
+              }
+            ]
+            """);
+        scratch.Write(Path.Combine("cont-rules", "scripts", "hooks.ts"), """
+            hook("party.defeat", () => "cont-camp:safe_room/start");
+
+            on("stimulus.delivered", (e) => {
+              const p = e.pos ? (e.pos.x + "," + e.pos.y + "," + e.pos.z) : "null";
+              say("stim=" + e.target_place + "|area=" + e.target_area + "|pos=" + p);
+            });
+            """);
+        scratch.Manifest("cont-camp", """
+            {
+              "format": 1,
+              "id": "cont-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Continuous Camp",
+              "requires": [
+                { "id": "cont-rules", "version": ">=0.1.0" },
+                { "id": "tiny-art", "version": ">=0.1.0" }
+              ],
+              "provenance": "Test.",
+              "scripts": { "files": ["scripts/cmd.ts"] }
+            }
+            """);
+        scratch.Write(Path.Combine("cont-camp", "world.json"), """
+            [
+              {
+                "type": "area",
+                "id": "arena",
+                "name": "Arena",
+                "continuous": { "bounds": { "min": [0, 0, 0], "max": [30, 30, 8] } },
+                "entries": { "start": { "at": [3, 4], "pos": [3.25, 4.5, 0.5], "facing": "north" } }
+              },
+              {
+                "type": "area",
+                "id": "safe_room",
+                "name": "Safe Room",
+                "continuous": { "bounds": { "min": [0, 0, 0], "max": [20, 20, 8] } },
+                "entries": { "start": { "at": [18, 19], "pos": [18, 19, 0], "facing": "south" } }
+              },
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "name": "Delver",
+                  "levels": [{ "class": "cont-rules:delver", "gain": 10 }],
+                  "attributes": { "str": 10 },
+                  "tracks": { "hp": { "current": 2, "max": 10 } }
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "cont",
+                "name": "Cont Test",
+                "start": { "area": "arena", "entry": "start" },
+                "party": { "min": 1, "max": 1 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+        scratch.Write(Path.Combine("cont-camp", "scripts", "cmd.ts"), """
+            command("burn-floor", () => {
+              op({ op: "deliver_stimulus", stimulus: "cont-rules:fire", target: "floor:cont-camp:arena@12,7:0", amount: 2 });
+            });
+            command("fatal-party", () => {
+              op({ op: "deliver_stimulus", stimulus: "cont-rules:fire", target: "party:0", amount: 10 });
+            });
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "cont-camp");
+        string rulesDir = Path.Combine(scratch.Root, "cont-rules");
+        using (StringWriter valRules = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", rulesDir, "--json"], valRules, scratch.Root, TalesDomains.Default) == TalesCli.Ok, valRules.ToString());
+        }
+
+        using (StringWriter valCamp = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], valCamp, scratch.Root, TalesDomains.Default) == TalesCli.Ok, valCamp.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+        runner.Begin(DeterministicRandom.Shared);
+
+        // Drop a floor item at exact continuous coordinates (12.5, 0.25, 7.75).
+        runner.State.Features.FloorItems.Add(new FloorItem
+        {
+            Area = runner.State.Area,
+            X = 12,
+            Y = 7,
+            WorldX = 12.5,
+            WorldY = 0.25,
+            WorldZ = 7.75,
+            Copy = ItemCopy.Default(rules.Find(DefinitionTypes.Item, "cont-rules:pitch_torch", out _)!),
+            Count = 1,
+        });
+
+        string floorOut = string.Join("\n", runner.Execute("burn-floor", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.True(floorOut.Contains("stim=floor:cont-camp:arena@12,7:0|area=cont-camp:arena|pos=12.5,0.25,7.75", StringComparison.Ordinal), floorOut);
+
+        // Fatal party hit triggers respawn to safe_room (18, 19, 0), yet stimulus.delivered MUST report pre-respawn area & pose (arena @ 3.25, 4.5, 0.5).
+        string fatalOut = string.Join("\n", runner.Execute("fatal-party", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Equal("cont-camp:safe_room", runner.State.Area.QualifiedId);
+        Assert.True(fatalOut.Contains("stim=party:0|area=cont-camp:arena|pos=3.25,4.5,0.5", StringComparison.Ordinal), fatalOut);
+    }
+
+    private static void WriteTwoFloorUnderworldsStyleFixture(TempModules scratch, bool includeVaultAndExtras = false)
     {
         scratch.Manifest("tiny-art", """
             { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
             """);
+        scratch.Write(Path.Combine("tiny-art", "assets.json"), """
+            [
+              {
+                "type": "asset",
+                "id": "token",
+                "media": "sheet",
+                "file": "token.png",
+                "frame_size": [1, 1],
+                "faces": "right",
+                "height": 1.0
+              }
+            ]
+            """);
+        // Minimal valid 1x1 RGBA PNG
+        File.WriteAllBytes(
+            Path.Combine(scratch.Root, "tiny-art", "token.png"),
+            Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
         scratch.Manifest("uw-rules", """
             {
               "format": 1,
@@ -258,11 +718,34 @@ public sealed class AreaAwareStimulusAndPlaceTests
                 "after_ms": 60000
               },
               {
+                "type": "condition",
+                "id": "smoldering_inside",
+                "name": "Smoldering Inside",
+                "after_ms": 30000,
+                "every_ms": 2000,
+                "emit": [{ "stimulus": "fire", "amount": 2, "to": "contents" }]
+              },
+              {
+                "type": "condition",
+                "id": "flaring_outward",
+                "name": "Flaring Outward",
+                "after_ms": 30000,
+                "every_ms": 2000,
+                "emit": [{ "stimulus": "fire", "amount": 2, "to": "container" }]
+              },
+              {
                 "type": "material",
                 "id": "flammable",
                 "name": "Flammable",
                 "tag": "wood",
                 "catches": [{ "on": "fire", "at_least": 1, "becomes": "burning" }]
+              },
+              {
+                "type": "material",
+                "id": "tinder",
+                "name": "Tinder",
+                "tag": "tinder",
+                "catches": [{ "on": "fire", "at_least": 1, "transform_to": "ash_pile" }]
               },
               {
                 "type": "material",
@@ -277,6 +760,16 @@ public sealed class AreaAwareStimulusAndPlaceTests
                 "verb": "light",
                 "label": "Light",
                 "target": { "tags": ["wood"] },
+                "operations": [{ "op": "deliver_stimulus", "stimulus": "fire", "amount": 2 }]
+              },
+              {
+                "type": "interaction",
+                "id": "pour_oil",
+                "verb": "pour",
+                "label": "Pour",
+                "subject": { "tags": ["oil"] },
+                "target": { "tags": ["wood"] },
+                "consume_subject": true,
                 "operations": [{ "op": "deliver_stimulus", "stimulus": "fire", "amount": 2 }]
               },
               {
@@ -296,6 +789,46 @@ public sealed class AreaAwareStimulusAndPlaceTests
                 "currency": "gold",
                 "weight": 1,
                 "tags": ["torch_fuel"]
+              },
+              {
+                "type": "item",
+                "id": "dry_tinder",
+                "name": "Dry Tinder",
+                "kind": "gear",
+                "cost": 1,
+                "currency": "gold",
+                "weight": 1,
+                "tags": ["tinder"]
+              },
+              {
+                "type": "item",
+                "id": "ash_pile",
+                "name": "Ash Pile",
+                "kind": "gear",
+                "cost": 0,
+                "currency": "gold",
+                "weight": 1
+              },
+              {
+                "type": "item",
+                "id": "oil_flask",
+                "name": "Oil Flask",
+                "kind": "gear",
+                "cost": 1,
+                "currency": "gold",
+                "weight": 1,
+                "tags": ["oil"]
+              },
+              {
+                "type": "item",
+                "id": "cloth_pouch",
+                "name": "Cloth Pouch",
+                "kind": "gear",
+                "cost": 1,
+                "currency": "gold",
+                "weight": 1,
+                "tags": ["wood"],
+                "container": { "spaces": 4 }
               },
               {
                 "type": "body",
@@ -368,6 +901,27 @@ public sealed class AreaAwareStimulusAndPlaceTests
                 "entries": { "start": { "at": [2, 3], "facing": "east" } }
               },
               {
+                "type": "area",
+                "id": "town",
+                "name": "Camp Town",
+                "map": [
+                  "+--+--+--+--+",
+                  "|           |",
+                  "+  +  +  +  +",
+                  "|           |",
+                  "+  +  +  +  +",
+                  "|           |",
+                  "+--+--+--+--+"
+                ],
+                "objects": [
+                  { "id": "town_crate", "name": "Town Crate", "kind": "prop", "at": [3, 2], "tags": ["wood"] }
+                ],
+                "actors": [
+                  { "id": "merchant", "name": "Camp Merchant", "at": [2, 2], "sprite": "tiny-art:token", "movement": "script", "items": ["uw-rules:oil_flask"] }
+                ],
+                "entries": { "start": { "at": [2, 2], "facing": "east" } }
+              },
+              {
                 "type": "tactics",
                 "id": "tac_a",
                 "area": "floor_a",
@@ -411,6 +965,19 @@ public sealed class AreaAwareStimulusAndPlaceTests
                 "entry": "start"
               },
               {
+                "type": "event",
+                "id": "go_town_evt",
+                "kind": "teleport",
+                "area": "town",
+                "entry": "start"
+              },
+              {
+                "type": "event",
+                "id": "open_vault_evt",
+                "kind": "vault",
+                "text": "The Vault."
+              },
+              {
                 "type": "npc",
                 "id": "hero",
                 "character": {
@@ -437,6 +1004,14 @@ public sealed class AreaAwareStimulusAndPlaceTests
               op({ op: "run_event", event: "uw-camp:stairs_evt" });
             });
 
+            command("go-town", () => {
+              op({ op: "run_event", event: "uw-camp:go_town_evt" });
+            });
+
+            command("open-vault", () => {
+              op({ op: "run_event", event: "uw-camp:open_vault_evt" });
+            });
+
             command("ignite-worn-torch", () => {
               const p = slice("party")[0];
               if (!p) return;
@@ -444,6 +1019,55 @@ public sealed class AreaAwareStimulusAndPlaceTests
               if (!worn) return;
               op({ op: "deliver_stimulus", stimulus: "uw-rules:fire", target: worn.place, amount: 1 });
             });
+
+            command("ignite-pack-torch", () => {
+              const pack = slice("pack").items.find(i => i.local_id === "pitch_torch") ?? slice("party")[0]?.pack.find(i => i.local_id === "pitch_torch");
+              if (!pack) return;
+              op({ op: "deliver_stimulus", stimulus: "uw-rules:fire", target: pack.place, amount: 1 });
+            });
+
+            command("probe-pack-torch", () => {
+              const pack = slice("pack").items.find(i => i.local_id === "pitch_torch") ?? slice("party")[0]?.pack.find(i => i.local_id === "pitch_torch");
+              if (!pack) { say("pack_conds=missing|"); return; }
+              const c = systemic_conditions(pack.place).map(x => x.id).join(",");
+              say("pack_conds=" + c + "|");
+            }, { costs_time: false });
+
+            command("probe-vault-0", () => {
+              const c = systemic_conditions("vault:0").map(x => x.id).join(",");
+              say("vault_conds=" + c + "|");
+            }, { costs_time: false });
+
+            command("ignite-floor-0", () => {
+              op({ op: "deliver_stimulus", stimulus: "uw-rules:fire", target: "floor:uw-camp:floor_a@2,3:0", amount: 1 });
+            });
+
+            command("char-floor-tinder", () => {
+              op({ op: "deliver_stimulus", stimulus: "uw-rules:fire", target: "floor:uw-camp:floor_a@1,3:0", amount: 1 });
+            });
+
+            command("probe-actor-item", () => {
+              const items = items_in("actor:merchant", "uw-camp:town");
+              say("actor_item_exists=" + (items.length > 0) + "|count=" + items.length);
+            }, { costs_time: false });
+
+            command("smolder-containers", () => {
+              op({ op: "apply_systemic_condition", condition: "uw-rules:smoldering_inside", target: "vault:0" });
+              op({ op: "apply_systemic_condition", condition: "uw-rules:smoldering_inside", target: "actoritem:uw-camp:town@merchant:1" });
+            });
+
+            command("flare-inner-torches", () => {
+              op({ op: "apply_systemic_condition", condition: "uw-rules:flaring_outward", target: "vault:0/0" });
+              op({ op: "apply_systemic_condition", condition: "uw-rules:flaring_outward", target: "actoritem:uw-camp:town@merchant:1/0" });
+            });
+
+            command("probe-nested-containers", () => {
+              const vi = systemic_conditions("vault:0/0").map(x => x.id).join(",");
+              const ai = systemic_conditions("actoritem:uw-camp:town@merchant:1/0").map(x => x.id).join(",");
+              const vo = systemic_conditions("vault:0").map(x => x.id).join(",");
+              const ao = systemic_conditions("actoritem:uw-camp:town@merchant:1").map(x => x.id).join(",");
+              say("vault_inner=" + vi + "|actor_inner=" + ai + "|vault_outer=" + vo + "|actor_outer=" + ao);
+            }, { costs_time: false });
 
             command("probe-torches", () => {
               const p = slice("party")[0];

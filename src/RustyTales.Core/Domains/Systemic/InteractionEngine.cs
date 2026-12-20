@@ -2031,45 +2031,9 @@ public static class InteractionEngine
     private static void ConsumeItemAtPlace(CampaignRunner runner, EntityPlace place, ConditionClockIndex index)
     {
         index.Remove(place);
-        switch (place.Kind)
+        if (ItemPlaceResolver.TryResolve(runner, place) is ResolvedItemPlace resolved)
         {
-            case EntityPlaceKind.PackItem when place.ContainerPath.Count == 0:
-            {
-                Pack? pack = place.MemberIndex < 0
-                    ? runner.State.Inventory
-                    : (place.MemberIndex < runner.State.Party.Count ? runner.State.Party[place.MemberIndex].Pack : null);
-                pack?.RemoveAt(place.Index);
-                break;
-            }
-
-            case EntityPlaceKind.FloorItem when place.ContainerPath.Count == 0:
-            {
-                int seen = 0;
-                for (int i = 0; i < runner.State.Features.FloorItems.Count; i++)
-                {
-                    FloorItem fi = runner.State.Features.FloorItems[i];
-                    if (fi.Area.QualifiedId == place.AreaId && fi.X == place.X && fi.Y == place.Y)
-                    {
-                        if (seen == place.Index)
-                        {
-                            if (fi.Count > 1)
-                            {
-                                fi.Count--;
-                            }
-                            else
-                            {
-                                runner.State.Features.FloorItems.RemoveAt(i);
-                            }
-
-                            break;
-                        }
-
-                        seen++;
-                    }
-                }
-
-                break;
-            }
+            resolved.Take();
         }
     }
 

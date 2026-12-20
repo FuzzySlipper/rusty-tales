@@ -293,6 +293,7 @@ public sealed class VaultDomain : ITalesDomain
             }
 
             StateOf(context.State).Stored.Add(copy);
+            context.State.Find(Domains.Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
             context.Emit(new VaultTransferFact("deposit", copy.DisplayName, who));
             context.Emit(Snapshot(campaign)!);
         }
@@ -434,6 +435,7 @@ public sealed class VaultDomain : ITalesDomain
                 who = recipient.Name;
             }
 
+            context.State.Find(Domains.Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
             context.Emit(new VaultTransferFact("withdraw", copy.DisplayName, who));
             context.Emit(Snapshot(campaign)!);
         }

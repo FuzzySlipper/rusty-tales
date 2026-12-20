@@ -424,38 +424,22 @@ public static class StimulusEngine
                     AreaId = place.AreaId,
                     X = place.X,
                     Y = place.Y,
+                    WorldX = stack.WorldX,
+                    WorldY = stack.WorldY,
+                    WorldZ = stack.WorldZ,
                     CommitConditions = updated =>
                     {
-                        if (globalIndex < state.Features.FloorItems.Count)
-                        {
-                            FloorItem cur = state.Features.FloorItems[globalIndex];
-                            ItemCopy replaced = ReplaceAtContainerPath(cur.Copy, place.ContainerPath, leafCopy => leafCopy.WithConditions(updated));
-                            state.Features.FloorItems[globalIndex] = new FloorItem { Area = cur.Area, X = cur.X, Y = cur.Y, Copy = replaced, Count = cur.Count };
-                        }
+                        WriteFloorCopy(state, place, leafCopy => leafCopy.WithConditions(updated));
                     },
-                    UpdateItemCopy = updater =>
-                    {
-                        if (globalIndex >= state.Features.FloorItems.Count)
-                        {
-                            return false;
-                        }
-
-                        FloorItem cur = state.Features.FloorItems[globalIndex];
-                        ItemCopy replaced = ReplaceAtContainerPath(cur.Copy, place.ContainerPath, updater);
-                        state.Features.FloorItems[globalIndex] = new FloorItem { Area = cur.Area, X = cur.X, Y = cur.Y, Copy = replaced, Count = cur.Count };
-                        return true;
-                    },
+                    UpdateItemCopy = updater => WriteFloorCopy(state, place, updater),
                     TransformInto = targetId =>
                     {
-                        if (rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem || globalIndex >= state.Features.FloorItems.Count)
+                        if (rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem)
                         {
                             return false;
                         }
 
-                        FloorItem cur = state.Features.FloorItems[globalIndex];
-                        ItemCopy replaced = ReplaceAtContainerPath(cur.Copy, place.ContainerPath, _ => ItemCopy.Default(nextItem));
-                        state.Features.FloorItems[globalIndex] = new FloorItem { Area = cur.Area, X = cur.X, Y = cur.Y, Copy = replaced, Count = cur.Count };
-                        return true;
+                        return WriteFloorCopy(state, place, _ => ItemCopy.Default(nextItem));
                     },
                 };
             }
@@ -948,6 +932,20 @@ public static class StimulusEngine
             return 0m;
         }
 
+        // Capture recipient's area & spatial pose BEFORE delivery effects (e.g. fatal party defeat & respawn).
+        string? capturedAreaId = holder.AreaId;
+        double? capturedPosX = holder.WorldX ?? holder.X;
+        double? capturedPosY = holder.WorldY ?? holder.Y;
+        double? capturedPosZ = holder.WorldZ ?? (capturedPosX is not null && capturedPosY is not null ? 0.0 : null);
+        if (holder.Place.Kind is EntityPlaceKind.PartyMember or EntityPlaceKind.WornItem or EntityPlaceKind.PackItem
+            && ContinuousWorldDomain.IsActive(runner.State)
+            && ContinuousWorldDomain.Find(runner.State.Domains) is ContinuousPoseState prePose)
+        {
+            capturedPosX = prePose.X;
+            capturedPosY = prePose.Y;
+            capturedPosZ = prePose.Z;
+        }
+
         RuleSet rules = runner.Rules;
         List<Definition> materials = BoundMaterialsOf(rules, holder.Tags);
 
@@ -1171,17 +1169,6 @@ public static class StimulusEngine
             string targetToken = holder.Place.Kind == EntityPlaceKind.Tile
                 ? $"tile:{holder.Place.X},{holder.Place.Y}"
                 : holder.Place.TargetId ?? holder.Name;
-            double? posX = holder.WorldX ?? holder.X;
-            double? posY = holder.WorldY ?? holder.Y;
-            double? posZ = holder.WorldZ ?? (posX is not null && posY is not null ? 0.0 : null);
-            if (holder.Place.Kind is EntityPlaceKind.PartyMember or EntityPlaceKind.WornItem or EntityPlaceKind.PackItem
-                && ContinuousWorldDomain.IsActive(runner.State)
-                && ContinuousWorldDomain.Find(runner.State.Domains) is ContinuousPoseState continuousPose)
-            {
-                posX = continuousPose.X;
-                posY = continuousPose.Y;
-                posZ = continuousPose.Z;
-            }
 
             new CampaignContext(runner, dice, facts).Raise(
                 SystemicHooks.StimulusDelivered,
@@ -1192,12 +1179,12 @@ public static class StimulusEngine
                     targetToken,
                     holder.Kind,
                     nowMs,
-                    holder.AreaId,
+                    capturedAreaId,
                     holder.Place.Key,
                     sourcePlace?.Key,
-                    posX,
-                    posY,
-                    posZ));
+                    capturedPosX,
+                    capturedPosY,
+                    capturedPosZ));
         }
 
         return effective;
@@ -2033,6 +2020,72 @@ public static class StimulusEngine
         return current.PutInContainer(idx, updatedChild);
     }
 
+    private static bool WriteFloorCopy(CampaignState state, EntityPlace place, Func<ItemCopy, ItemCopy> updateLeaf)
+    {
+        if (place.AreaId is null)
+        {
+            return false;
+        }
+
+        int seen = 0;
+        int globalIndex = -1;
+        for (int i = 0; i < state.Features.FloorItems.Count; i++)
+        {
+            FloorItem fi = state.Features.FloorItems[i];
+            if (fi.Area.QualifiedId == place.AreaId && fi.X == place.X && fi.Y == place.Y)
+            {
+                if (seen == place.Index)
+                {
+                    globalIndex = i;
+                    break;
+                }
+
+                seen++;
+            }
+        }
+
+        if (globalIndex < 0)
+        {
+            return false;
+        }
+
+        FloorItem cur = state.Features.FloorItems[globalIndex];
+        ItemCopy replaced = ReplaceAtContainerPath(cur.Copy, place.ContainerPath, updateLeaf);
+        if (cur.Count > 1)
+        {
+            // Split one addressed copy out of the stack so untouched siblings keep their original state.
+            cur.Count--;
+            state.Features.FloorItems.Insert(globalIndex, new FloorItem
+            {
+                Area = cur.Area,
+                X = cur.X,
+                Y = cur.Y,
+                WorldX = cur.WorldX,
+                WorldY = cur.WorldY,
+                WorldZ = cur.WorldZ,
+                Copy = replaced,
+                Count = 1,
+            });
+            state.Domains.Find(SystemicDomain.Section)?.ClockIndex.MarkDirty();
+        }
+        else
+        {
+            state.Features.FloorItems[globalIndex] = new FloorItem
+            {
+                Area = cur.Area,
+                X = cur.X,
+                Y = cur.Y,
+                WorldX = cur.WorldX,
+                WorldY = cur.WorldY,
+                WorldZ = cur.WorldZ,
+                Copy = replaced,
+                Count = 1,
+            };
+        }
+
+        return true;
+    }
+
     private static EntityPlace ChildItemPlace(EntityPlace parent, int childSlot)
     {
         int[] nextPath = [.. parent.ContainerPath, childSlot];
@@ -2040,7 +2093,9 @@ public static class StimulusEngine
         {
             EntityPlaceKind.WornItem => EntityPlace.WornItem(parent.MemberIndex, parent.Slot!, parent.SlotPosition, nextPath),
             EntityPlaceKind.PackItem => EntityPlace.PackItem(parent.MemberIndex, parent.Index, nextPath),
+            EntityPlaceKind.VaultItem => EntityPlace.VaultItem(parent.Index, nextPath),
             EntityPlaceKind.ObjectItem => EntityPlace.ObjectItem(parent.AreaId!, parent.TargetId!, parent.Index, nextPath),
+            EntityPlaceKind.ActorItem => EntityPlace.ActorItem(parent.AreaId!, parent.TargetId!, parent.Index, nextPath),
             EntityPlaceKind.FloorItem => EntityPlace.FloorItem(parent.AreaId!, parent.X, parent.Y, parent.Index, nextPath),
             _ => parent,
         };
@@ -2055,7 +2110,9 @@ public static class StimulusEngine
             {
                 EntityPlaceKind.WornItem => EntityPlace.WornItem(child.MemberIndex, child.Slot!, child.SlotPosition, parentPath),
                 EntityPlaceKind.PackItem => EntityPlace.PackItem(child.MemberIndex, child.Index, parentPath),
+                EntityPlaceKind.VaultItem => EntityPlace.VaultItem(child.Index, parentPath),
                 EntityPlaceKind.ObjectItem => EntityPlace.ObjectItem(child.AreaId!, child.TargetId!, child.Index, parentPath),
+                EntityPlaceKind.ActorItem => EntityPlace.ActorItem(child.AreaId!, child.TargetId!, child.Index, parentPath),
                 EntityPlaceKind.FloorItem => EntityPlace.FloorItem(child.AreaId!, child.X, child.Y, child.Index, parentPath),
                 _ => null,
             };
@@ -2064,6 +2121,7 @@ public static class StimulusEngine
         return child.Kind switch
         {
             EntityPlaceKind.ObjectItem => EntityPlace.AreaObject(child.AreaId!, child.TargetId!),
+            EntityPlaceKind.ActorItem => EntityPlace.AreaActor(child.AreaId!, child.TargetId!),
             EntityPlaceKind.WornItem or EntityPlaceKind.PackItem when child.MemberIndex >= 0 => EntityPlace.PartyMember(child.MemberIndex),
             _ => null,
         };
