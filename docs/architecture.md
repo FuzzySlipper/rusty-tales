@@ -6,15 +6,15 @@ This describes what exists. [design.md](design.md) describes the intended
 design (Core, the `tales` CLI, modules).
 
 ```text
-modules/<id>/module.json + definition files
-  -> RustyTales.Kernel (pure .NET: manifests, resolve, definition shapes, expressions, DeterministicRandom, grids, IStateStore)
+modules/<id>/module.json + definition files + optional scripts/
+  -> RustyTales.Kernel (pure .NET: manifests, resolve, definition shapes, expressions, DeterministicRandom, grids, IStateStore, Jint script engine)
   -> RustyTales.Sdk (domain contracts and the DomainRegistry)
-  -> RustyTales.Core (pure .NET, the RPG: definitions, check, evaluate, characters, combat, campaigns)
+  -> RustyTales.Core (pure .NET, game runtime & built-in RPG/world/tactics/systemic domains: definitions, check, evaluate, characters, combat, campaigns)
   -> RustyTales.Cli (`tales`: parse arguments, call Core, EngineBridge for .rpak/--store (containers read in process, entry by entry; pack/release identity from `rusty inspect-content`), print text or --json)
 
 modules/<id>/ staged as Engine content bundles (or packed as containers)
-  -> RustyTales.Game (C#: EngineAdapters, ModuleLibrary -> Core; GameSession; SessionProjection; RPG scene renderers)
-  -> RustyTales.Presentation (C#: Core-free sprites, pictures, VDTM/rigged glTF/directional figures, meshes, spatial backend & renderer contracts over the Engine)
+  -> RustyTales.Game (C#: EngineAdapters, ModuleLibrary -> Core; GameSession; SessionProjection; Core-aware area/combat/FX renderers)
+  -> RustyTales.Presentation (C#: Core-free sprites, pictures, VDTM/rigged glTF/Parahuman/directional figures, ragdolls, meshes, spatial backend & renderer contracts over the Engine)
   -> Rusty.Engine safe SDK
   -> SDK-generated bind entry point and ABI
   -> packaged Rust host, input, persistence, UI transport and browser shell
@@ -30,8 +30,8 @@ wrong way doesn't build.
 | --- | --- | --- |
 | `RustyTales.Kernel` | Jint (package) | Platform infrastructure with no RPG types and no `Rusty.Engine`: module manifests, kinds, versions, resolution, sources, containers, fetching and the `tales.json` workspace (`Modules/`); definition shapes (`DefinitionType`, `IDefinition`, `DefinitionIds` and the generic field kinds in `Definitions/`); the expression language (`Expressions/`); `ITalesRandom`, `DeterministicRandom` and `DiceRoller` (`Random/`); `IStateStore` (`Persistence/`); grid topology and search (`Grids/`); the generator canvas, random scopes, expression scope, noises and fixed-point arithmetic (`Generation/`); the `PlayFact` base record with `RefusedFact` and `TextFact` (`Facts/`); and the script engine over Jint (`Scripts/`). |
 | `RustyTales.Sdk` | `Kernel` | The domain contracts a built-in domain, a baked native module domain or a script registers against, and the `DomainRegistry` that holds them: see [Domains](#domains). It also holds `Presentation/` (`RendererKind`, `RendererKinds`, `AssetMedia`, `ISceneResources`, `FigurePalette`), the Core-free presentation contracts shared between domains, Core, and Presentation. They name Kernel types (`PlayFact`, `DiceRoller`, `DefinitionType`, `IDefinition`, `GenCanvas`, `ModuleDiagnostic`), so the Sdk sits above the Kernel, and a native domain compiles against the Sdk and reaches the Kernel through it. |
-| `RustyTales.Core` | `Kernel`, `Sdk` | The RPG: definitions, rules, characters, combat, campaigns and RPG authoring, and the built-in domains (`Domains/`). Files here keep their `RustyTales.Core.*` namespaces. |
-| `RustyTales.Presentation` | `Rusty.Engine`, `Kernel`, `Sdk` | Core-free Engine presentation layer: the scene's renderer contracts and registry (`Scene/`: `IAreaRenderer`, `IFigureRenderer`, `RendererRegistry`, `SceneArt`, `SceneIds`, `SceneFacts`, `BoxFigure`), the built-in figure renderers (`BillboardFigures`, `VdtmFigures`, `RiggedGlbFigures`, `DirectionalStillsFigures`), generic art/mesh helpers (`SpriteArt`, `PictureArt`, `VdtmArt`, `TextureSampling`, `PlaybackFrames`, `BoxMesh`, `GlbMesh`, `GlbMaterialSlot`, `IModuleReader`), and `Spatial/EngineSpatialBackend`. Zero `RustyTales.Core` dependency. |
+| `RustyTales.Core` | `Kernel`, `Sdk` | The built-in game runtime and RPG suite: definitions, rules, characters, combat, tactics, systemic interactions, campaigns, authoring helpers, and built-in domains (`Domains/`). Files here keep their `RustyTales.Core.*` namespaces. |
+| `RustyTales.Presentation` | `Rusty.Engine`, `Kernel`, `Sdk` | Core-free Engine presentation layer: the scene's renderer contracts and registry (`Scene/`: `IAreaRenderer`, `IFigureRenderer`, `RendererRegistry`, `SceneArt`, `SceneIds`, `SceneFacts`, `SceneTweens`, `WorldCamera`, `BoxFigure`, `FigurePartMask`, `RagdollController`), the built-in figure renderers (`BillboardFigures`, `VdtmFigures`, `RiggedGlbFigures`, `ParahumanFigures`, `DirectionalStillsFigures`), generic art/mesh helpers (`SpriteArt`, `PictureArt`, `VdtmArt`, `TextureSampling`, `PlaybackFrames`, `BoxMesh`, `GlbMesh`, `GlbMaterialSlot`, `IModuleReader`), and `Spatial/EngineSpatialBackend`. Zero `RustyTales.Core` dependency. |
 | `RustyTales.Inference` | *(none)* | Opt-in, NativeAOT-clean local specialist inference sidecar (`HelpersConfig`, `HelpersConfigStore`, `LocalInferenceClient`, `LlamaServerSidecar`, `SidecarInstaller`, `SpecialistRouter` for Sir/Osiris/Porter, `HelpersHost`). Disabled by default; keeps HTTP/process management out of `Kernel` and `Core` and stores binaries/weights in user app-data outside `.rpak` bundles. |
 
 Baked native module domains (see [Domains](#domains)) add two:
@@ -117,12 +117,12 @@ What the view window draws is made by renderers chosen by kind, in
   equipment on, and retires its handles. Timed motion is the scene's to add on
   top of `Place`. `BoxFigure` stands in where there is no art.
 - `RendererRegistry` holds the factories by kind; `RendererRegistry.BuiltInFigures()`
-  registers the Core-free figure renderers (`billboard`, `vdtm`, `rigged_glb`
-  and `directional_stills`), and `GameRenderers.BuiltIn()` in `RustyTales.Game`
-  adds the built-in RPG area renderers (`edge_walls`, `tilemap`, `voxels`,
-  `terrain`, `mesh_kit`, `place_mesh` and `continuous`, which the built-in
-  `VoxelDomain`, `TerrainDomain`, `MeshKitDomain`, `PlaceMeshDomain` and
-  `ContinuousWorldDomain` declare). `Open` makes one scene's
+  registers the Core-free figure renderers (`billboard`, `vdtm`, `rigged_glb`,
+  `parahuman`, and `directional_stills`), and `GameRenderers.BuiltIn()` in
+  `RustyTales.Game` adds the built-in area renderers (`edge_walls`, `tilemap`,
+  `voxels`, `terrain`, `mesh_kit`, `place_mesh` and `continuous`, which the
+  built-in `VoxelDomain`, `TerrainDomain`, `MeshKitDomain`, `PlaceMeshDomain`
+  and `ContinuousWorldDomain` declare). `Open` makes one scene's
   `SceneRenderers` over `SceneServices` (the Engine, the scene's `SceneIds`,
   its `SceneArt`, and its `SceneEye`: where the camera stands, which
   `SceneView` sets whenever it moves the camera).

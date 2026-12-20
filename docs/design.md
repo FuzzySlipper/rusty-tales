@@ -1,55 +1,63 @@
 # Rusty Tales design
 
-Rusty Tales is a Gold Box-style RPG engine with authoring, in the spirit of
-Unlimited Adventures / Dungeon Craft
-([grannypron/uaf](https://github.com/grannypron/uaf)). A player runs a
-**campaign module** that is built on a **ruleset module** and dressed by one or
-more **asset modules**. All three are authored, validated and exported
-independently.
+Rusty Tales is a modular, data-and-TypeScript game framework and runtime built
+on [Rusty Engine](https://github.com/FuzzySlipper/rusty-engine). Its richest
+built-in suite is a classic Gold Box / Unlimited Adventures-style RPG layer
+([grannypron/uaf](https://github.com/grannypron/uaf)), and its spatial,
+simulation, scripting, and UI primitives also support non-RPG genres such as
+first-person shooters, immersive sims, tactical games, and puzzle games. A
+player runs a **campaign module** that is built on **ruleset** or **extension**
+modules and dressed by one or more **asset modules** — each authored, validated,
+and exported independently.
 
 It is a downstream [Rusty Engine](https://github.com/FuzzySlipper/rusty-engine)
-product. The Engine provides lifecycle, input, rendering, spatial queries,
-deterministic random, content bundles and containers, persistence and UI
-transport. Rusty Tales owns the module format, rules interpretation, the
-campaign runtime and the authoring CLI.
+product. The Engine provides lifecycle, input, rendering, physics, spatial
+queries, deterministic random, content bundles and containers, persistence, and
+UI transport. Rusty Tales owns the module format, rules and script
+interpretation, the campaign/world runtime, and the authoring CLI.
 
-UA/Dungeon Craft is a reference for features and behavior. We don't port its
-code or copy its data formats. If anything specific is adapted, record where it
-came from in the commit and in the module's provenance.
+For RPG features and behavior, UA/Dungeon Craft is a reference rather than a
+source of code or data formats, and not a ceiling on what genres modules can
+build. If anything specific is adapted, record where it came from in the commit
+and in the module's provenance.
 
 ## Audience and priorities
 
 For the near and middle term, **the author is an agent**. An agent creates
-modules by writing JSON files and checks them with the `tales` CLI. It
-"plays" them through scripted, headless runs that produce readable transcripts.
-The Engine product presents the same runtime to a player; a visual editor
-comes later. Nothing built now should assume an editor, and nothing should
-stand in its way.
+modules by writing JSON definitions and bounded TypeScript scripts and checks
+them with the `tales` CLI. It "plays" them through scripted, headless runs that
+produce readable transcripts. The Engine product presents the same runtime to a
+player; a visual editor comes later. Nothing built now should assume an editor,
+and nothing should stand in its way.
 
 In priority order:
 
-1. A module format that an agent can read, write and diff without help.
-2. A CLI that explains the format, validates modules with precise errors,
-   evaluates rules, simulates combat and plays campaigns from scripts.
-3. A rules and campaign runtime that the CLI and the Engine product both share.
+1. A module format and script surface that an outside author (human or agent,
+   with no PR access to Tales) can read, write, compose, and diff without help.
+2. A CLI that explains the format (`tales schema`), validates modules with
+   precise errors, evaluates rules, simulates combat, and plays campaigns from
+   scripts.
+3. A rules, world, and campaign runtime that the CLI and the Engine product both
+   share.
 4. Independent module export and cross-module references.
-5. Presentation: the first-person view, combat view and UI, which follow the
-   runtime rather than lead it.
+5. Presentation: 2D/3D/voxel/terrain/continuous views, figures, combat views,
+   and customizable UI, which follow the runtime rather than lead it.
 
 ## Repository layout
 
 | Path | Owns |
 | --- | --- |
-| `src/RustyTales.Kernel/` | Platform infrastructure: manifests, kinds, versions and resolution, the expression language, deterministic dice, grids, state stores and the script engine. No RPG type. |
+| `src/RustyTales.Kernel/` | Platform infrastructure: manifests, kinds, versions and resolution, the expression language, deterministic dice, grids, state stores, and the script engine. No game-genre or RPG type. |
 | `src/RustyTales.Sdk/` | The domain contracts every domain registers against, and the `DomainRegistry`. |
-| `src/RustyTales.Core/` | The RPG over the Kernel: definitions and their checks, module set loading, ruleset interpretation, characters, combat, the campaign/event runtime, saves and the built-in domains. No host and no UI. |
-| `src/RustyTales.Game/` | The Engine `IEngineProduct`: opens module bundles, runs Core under Engine update and input, persists saves and publishes projections. |
-| `src/RustyTales.Presentation/` | The Engine renderers the Game composes: area meshes, sprites, figures, FX and the combat scene. |
-| `src/RustyTales.Cli/` | The `tales` authoring and testing CLI over Core. |
+| `src/RustyTales.Core/` | The built-in game runtime and RPG domain suite over the Kernel: definitions and their checks, module set loading, ruleset interpretation, characters, combat, tactics, systemic interactions, campaign/event runtime, saves, and built-in domains. No host and no UI. |
+| `src/RustyTales.Inference/` | Opt-in, NativeAOT-clean local specialist inference client and managed loopback sidecar. Disabled by default; zero dependency from Kernel or Core. |
+| `src/RustyTales.Game/` | The Engine `IEngineProduct`: opens module bundles, runs Core under Engine update and input, persists saves, publishes projections, and hosts Core-aware area/combat/FX renderers. |
+| `src/RustyTales.Presentation/` | Core-free Engine presentation layer the Game composes: renderer contracts and registry, sprites, figures (billboard, VDTM, rigged glTF, directional stills, Parahuman), meshes, physics ragdolls, and the spatial backend. |
+| `src/RustyTales.Cli/` | The `tales` authoring, workbench, and testing CLI over Core. |
 | `src/RustyTales.Bake/`, `src/RustyTales.Baked/`, `src/RustyTales.Baked.Game/` | The build-time native module baking tool and generated baked domain/renderer lists (empty in a normal build; currently shelved in favor of Data + TS modules and promoting shared mechanisms into Tales C#). |
-| `src/ui/` | DOM companion: the panels around the Engine view, laid out for the window's shape. |
+| `src/ui/` | DOM companion: the panels, skins, controls menu, and custom module UI around the Engine view, laid out for the window's shape. |
 | `modules/` | First-party module sources, one directory per module. |
-| `tests/` | Focused checks: module fixtures, expression cases and golden play transcripts. |
+| `tests/` | Focused checks: module fixtures, expression cases, and golden play transcripts. |
 
 This is the intended shape; [architecture.md](architecture.md) records what
 exists. Planned work and its order are tracked as tasks in the

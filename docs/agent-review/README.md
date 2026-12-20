@@ -16,6 +16,7 @@ when the active task or review workflow calls for them.
 | --- | --- |
 | [Engine reuse](lanes/engine-reuse.md) | Always check: existing upstream mechanisms and missing safe capabilities |
 | [Existing product reuse](lanes/existing-product-reuse.md) | Always check: local ownership and competing implementations |
+| [Module surface](lanes/module-surface.md) | New or changed module-facing capabilities, definitions, script ops/queries, hooks, or events |
 | [Ownership and values](lanes/ownership-and-values.md) | Cross-owner changes, authored definitions, or tuning |
 | [Behavior and interoperability](lanes/behavior-and-interoperability.md) | Changed behavior, callers, UI, content, or save contracts |
 | [Requirement and acceptance](lanes/requirement-and-acceptance.md) | Explicit task acceptance clauses |
@@ -54,7 +55,12 @@ Report `no findings`, `findings`, or `unable to verify`. For each finding give:
 
 Separate a verified defect from an upstream gap, an unanswered question, or an
 optional improvement. Do not block on style, missing paperwork, hypothetical
-callers, broad coverage, or a preferred redesign. Passing compilation is not
+internal callers, broad coverage, or a preferred internal redesign. **Carve-out
+for the module-facing surface:** generality for outside module authors (who
+have no PR access to Tales) is not ceremony or a "hypothetical caller" — flag
+hardcoded game/genre vocabulary, closed narrow hooks where a general primitive
+belongs, or missing script/query/schema openings on new module-facing features
+(see [Module surface](lanes/module-surface.md)). Passing compilation is not
 proof of visible interaction; missing browser evidence is not a defect when
 the task only calls for compilation.
 

@@ -1,28 +1,39 @@
 # Rusty Tales
 
-An **offline, data-driven RPG toolkit, authoring workbench, and runtime** built on
-[Rusty Engine](https://github.com/FuzzySlipper/rusty-engine) — inspired by
-Unlimited Adventures / Dungeon Craft, Ultima, Wizardry, and classic 16-bit JRPGs.
+A **modular, offline, data-and-TypeScript game framework, authoring workbench,
+and runtime** built on [Rusty Engine](https://github.com/FuzzySlipper/rusty-engine)
+— with classic RPG systems (Unlimited Adventures / Dungeon Craft, Ultima,
+Wizardry, and 16-bit JRPGs) as its richest built-in suite, alongside composable
+spatial, simulation, scripting, and UI primitives that also support first-person
+shooters, immersive sims, tactical games, and puzzle games.
 
 Players run **campaign modules** built on **ruleset modules** and dressed by
 **asset modules**, each authored, validated, and distributed independently as
-Engine content containers (`.rpak`). Authors (human or AI agents) build
-adventures as readable JSON + expressions, inspect and playtest them in the
-local **Tales Workbench**, verify them headlessly with the `tales` CLI, and play
-or host them in the desktop/browser runtime.
+Engine content containers (`.rpak`). Authors (human or AI agents) build games
+as readable JSON, expressions, and bounded TypeScript scripts, inspect and
+playtest them in the local **Tales Workbench**, verify them headlessly with the
+`tales` CLI, and play or host them in the desktop/browser runtime.
 
-- **Mixed 2D & 3D exploration:** mix classic 3D first-person edge-wall dungeons
-  with Ultima-style 2D overhead auto-tiled towns and overworlds (`tileset` +
-  multi-layer `tilemap` supporting `4bit`, `wall_top`, `blob47`, and
-  coordinate-seeded `variants`) inside the same campaign.
-- **Three combat presentations & canonical spatial grids:** orthographic 3D
-  `tactical` grid (Gold Box / SKALD style with click-to-preview pathfinding,
-  click-to-target reticles, and floating combat text), eye-level `first_person`
-  lineup (Wizardry / Dragon Quest style), and `side_view` formations (JRPG
-  style). All map types (`AreaMap`, `ResolvedTilemap`, `CombatField`) share
-  `IGridTopology` + `GridSearch`, supporting both tilemap-driven tactical
-  obstacles/sight/costs and Ultima IV–style `"layout": "from_area"` projection
-  from 3D dungeon corridors/doorways or 2D overhead slices.
+- **2D, 3D, voxel, terrain, and continuous worlds:** mix classic 3D first-person
+  edge-wall dungeons, 2D overhead auto-tiled maps (`tileset` + multi-layer
+  `tilemap` supporting `4bit`, `wall_top`, `blob47`, and coordinate-seeded
+  `variants`), greedy and Dual-Contouring reconstructed `voxels` with runtime
+  density sculpting, paged `terrain`, kit-based `mesh_kit`, continuous 3D
+  `place_mesh` / sector worlds, and `continuous` free-movement areas inside the
+  same campaign.
+- **Flexible clocks, combat, and simulation:** drive areas with turn-based,
+  stepped, real-time, real-time-with-pause, or movement-driven Superhot clocks.
+  Use on-map tactics bodies (with physics ragdolls, active motor drives, and
+  severable figure parts), structured systemic interactions (substances, tags,
+  and environmental propagation), or event-driven turn-based combat in
+  orthographic 3D `tactical` grids, eye-level `first_person` lineups, and
+  `side_view` formations — all sharing `IGridTopology` + `GridSearch` and
+  `"layout": "from_area"` projection.
+- **Bounded TypeScript & customizable UI:** ship module logic as deterministic
+  TypeScript scripts (`scripts/`, compiled by `tales module validate` and run
+  by Jint) with custom commands, hooks, timers, events, world/physics/voxel
+  queries, and persisted state. Customize HUD panels, skins, rebindable
+  `controls`, and module-owned `title_screen` flows.
 - **Integrated [Asset Studio](https://github.com/FuzzySlipper/asset-studio) pipeline & viewers:**
   [Asset Studio](https://github.com/FuzzySlipper/asset-studio) is built specifically
   to integrate with Rusty Tales — providing the multi-project Studio Hub (cross-project

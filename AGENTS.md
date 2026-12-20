@@ -1,10 +1,17 @@
 # Rusty Tales agent guidance
 
-Rusty Tales is a Gold Box-style RPG engine with authoring, in the spirit of
-Unlimited Adventures / Dungeon Craft. Players run **campaign modules**, which
-are built on **ruleset modules** and dressed by **asset modules**. Every module
-is authored, validated and exported independently. It is a downstream Rusty
-Engine product.
+Rusty Tales is a **modular, data- and TypeScript-driven game framework,
+authoring workbench, and runtime** built on Rusty Engine. It ships a rich
+built-in suite of RPG and dungeon-crawler systems (originally inspired by
+Unlimited Adventures / Dungeon Craft, Ultima, and Wizardry) alongside
+continuous 3D worlds, greedy and Dual-Contouring voxels, `place_mesh`
+environments, paged terrain, multi-layer 2D tilemaps, real-time / stepped /
+turn-based / Superhot clocks, on-map tactics, physics ragdolls, and structured
+systemic interactions — powering RPGs, first-person shooters, tactical squad
+games, puzzles, and open-world simulations alike. Players run **campaign
+modules**, which are built on **ruleset modules** and dressed by **asset
+modules**. Every module is authored, validated and exported independently. It
+is a downstream Rusty Engine product.
 
 > The product decides. The Engine guarantees.
 
@@ -51,14 +58,14 @@ using the CLI**, not someone working in a visual editor. So:
 | --- | --- |
 | `src/RustyTales.Sdk/` | The domain contracts every domain registers against (definition types and kinds, reader and set checks, state sections, commands and gates, facts, projection slices, clock steps, script surface, generator steps, the spatial world, hook points and hooks, event points and handlers) and the `DomainRegistry`. References only `Kernel`, whose types the contracts name. A baked native module domain compiles against it. |
 | `src/RustyTales.Kernel/` | Platform infrastructure: module manifests, kinds, versions, resolution, sources, containers, fetching and the `tales.json` workspace; the expression language; deterministic RNG (`ITalesRandom`, `DeterministicRandom`, `DiceRoller`); `IStateStore`; grid topology and search; the generator canvas, random scopes and noises; definition shapes (`DefinitionType`, `IDefinition`, generic field kinds); the `PlayFact` base; the script engine (Jint, its one package). References no project: no RPG type, no `Rusty.Engine`, host or UI dependency. |
-| `src/RustyTales.Core/` | The RPG over the Kernel: definitions and their checks, module set loading, operations, ruleset interpretation, characters/stable, combat, campaign/event runtime, saves (`SaveSlots`, `CharacterStableStore`), RPG authoring and the built-in domains (`Domains/`: generation, the grid world, the party, events and choices, items, combat, tactics and the rest; [docs/architecture.md](docs/architecture.md#domains) lists them). Zero `Rusty.Engine`, host or UI dependency. Some generic machinery is still here because its vocabulary is closed over RPG names; [docs/architecture.md](docs/architecture.md#assemblies) lists it. |
+| `src/RustyTales.Core/` | The game runtime over the Kernel: definitions and their checks, module set loading, operations, ruleset interpretation, characters/stable, combat, campaign/event runtime, systemic interactions, continuous 3D & grid worlds, saves (`SaveSlots`, `CharacterStableStore`), authoring, and the built-in domains (`Domains/`: generation, grid & continuous worlds, `place_mesh`, voxels, terrain, systemic interactions, events/choices, party, items, combat, tactics, and the rest; [docs/architecture.md](docs/architecture.md#domains) lists them). Zero `Rusty.Engine`, host or UI dependency. Some generic machinery is still here because its vocabulary is closed over RPG names; [docs/architecture.md](docs/architecture.md#assemblies) lists it. |
 | `src/RustyTales.Bake/` | The build step that bakes native module domains: reads the workspaces `TalesWorkspaces` names and writes the generated registration list and source lists. |
 | `src/RustyTales.Baked/` | The native module domains a build bakes in (each baked module's `native/`, compiled against the Sdk) and the generated `BakedDomains` list the CLI and the Game register; `Baking.targets` and the determinism lint (`BannedSymbols.txt`) live here. Empty unless a build names workspaces. |
 | `src/RustyTales.Baked.Game/` | The Game half of baked domains: each module's `native/game/` renderers and the generated `BakedRenderers` list. Only the Game references it. |
 | `src/RustyTales.Inference/` | Opt-in, zero-dependency, NativeAOT-clean local specialist inference client (`LocalInferenceClient`), managed loopback `llama-server` sidecar (`LlamaServerSidecar`), SHA-256 `SidecarInstaller`, `SpecialistRouter` (Sir, Osiris, Porter), and `HelpersHost`. Disabled by default; keeps HTTP/process management strictly out of `Kernel`/`Core` and keeps binaries/GGUF weights in user app-data outside `.rpak` bundles. |
 | `src/RustyTales.Cli/` | `tales` commands. Thin: parse arguments, call Core, print results. No rules logic. Uses the Kernel's `DeterministicRandom.Shared` directly; keeps a small `EngineBridge` strictly for `.rpak` container reads and Engine `--store` save slots. |
-| `src/RustyTales.Game/` | The Engine product: thin Engine adapters (`EngineAdapters.cs`), module bundles, Engine update/input, the session, hosting and recording, persistence and projections over Core, and the RPG scene/audio/video renderers (`Presentation/`: `SceneView.cs`, `GameAudio.cs`, `GameVideo.cs`, `AreaMesh.cs`, `CombatScene.cs`, `Paperdoll.cs`, `PrefabRenderer.cs`, `EnvironmentalFx.cs`, `SocketAttachments.cs`, `VignettePlayer.cs`, and `Presentation/Scene/` built-in RPG area renderers and `GameRenderers`). |
-| `src/RustyTales.Presentation/` | Generic Core-free Engine presentation layer the Game and baked domains compose: sprites, pictures, VDTM puppets, rigged glTF figures, directional stills, meshes (`BoxMesh`, `GlbMesh`), `EngineSpatialBackend`, and the renderer contracts & registry (`Scene/`). References only `Rusty.Engine`, `Kernel`, and `Sdk` (zero `RustyTales.Core`). |
+| `src/RustyTales.Game/` | The Engine product: thin Engine adapters (`EngineAdapters.cs`), module bundles, Engine update/input, the session, hosting and recording, persistence and projections over Core, and the Core-aware scene/audio/video renderers (`Presentation/`: `SceneView.cs`, `GameAudio.cs`, `GameVideo.cs`, `AreaMesh.cs`, `CombatScene.cs`, `Paperdoll.cs`, `PrefabRenderer.cs`, `EnvironmentalFx.cs`, `SocketAttachments.cs`, `VignettePlayer.cs`, and `Presentation/Scene/` built-in area renderers and `GameRenderers`). |
+| `src/RustyTales.Presentation/` | Generic Core-free Engine presentation layer the Game and baked domains compose: sprites, pictures, VDTM puppets, rigged glTF & `parahuman` figures, directional stills, physics ragdolls & severed parts (`RagdollController`), meshes (`BoxMesh`, `GlbMesh`), `EngineSpatialBackend`, and the renderer contracts & registry (`Scene/`). References only `Rusty.Engine`, `Kernel`, and `Sdk` (zero `RustyTales.Core`). |
 | `src/ui/` | DOM companion. Observes projections and submits intents; it owns no game state. |
 | `modules/<id>/` | First-party module sources, each with `module.json`, provenance and, for adapted content, its licence. |
 | `modules/<id>/native/` | A module's own C# domain, baked into Tales at build time (`native/game/`: its Game renderers). Part of the module and its identity. |
@@ -113,8 +120,17 @@ desktop Game and any future web client produce identical seeded rolls and saves.
   bounded TypeScript; **complexity and reuse alone are good reasons to make a
   ruleset or extension module.** Move work into `RustyTales` C# only when a
   shared operation is missing, when Tales must own simulation or resource
-  lifetime (e.g., a generator step, spatial world, or Engine renderer kind),
-  or when measurement proves the scripted implementation is too expensive.
+  lifetime (e.g., a generator step, spatial world, physics ragdolls, or Engine
+  renderer kind), or when measurement proves the scripted implementation is too
+  expensive.
+- **Module-request intake & generality:** when a downstream module asks for a
+  capability that belongs in Tales C#, restate it as the missing game-agnostic
+  primitive (no genre- or game-specific vocabulary, e.g. generic `tween_object`
+  rather than a dedicated door animator, or generic `sculpt_voxels` /
+  `ragdoll_figure` rather than a one-off effect), ship it through every
+  applicable module-facing opening (data definition, script operation/query,
+  hook or event point, and `tales schema`), and prove it works beyond the
+  single requester (an unlike fixture or second ruleset shape).
 - **Tales versioning & module compatibility:** `Directory.Build.props` holds
   the canonical `<TalesVersion>` (`MAJOR.MINOR.PATCH`), exposed by
   `TalesVersion.Current` and `tales --version [--json]`. Rusty Tales release
@@ -202,6 +218,14 @@ domain contract (an interface a domain implements and the Kernel reads, or a
 seam an assembly boundary needs, such as `IModuleReader` between the Game and
 Presentation) is wanted even while one implementation fills it, because
 built-in domains, scripts and native module domains all register against it.
+
+**Generality of the module-facing surface is not ceremony.** The anti-ceremony
+rules above target defensive internal machinery (fences, redundant hashing,
+speculative internal layers), not designing clean, composable primitives for
+unknown downstream authors with no PR access. Exposing a new Tales capability
+generically across data definitions, script operations/queries, hooks/events,
+and `tales schema` — instead of hardcoding a narrow game-specific special case
+— is expected, not over-engineering.
 
 Validate untrusted input once, where it enters: module loading in the Kernel and Core, CLI
 arguments, and save loading. After that, trust it. Prefer plain names (load,
