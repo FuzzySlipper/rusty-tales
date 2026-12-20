@@ -545,6 +545,10 @@ internal static class SchemaCommand
         IReadOnlyList<string> relevantCommands = set.Root!.Kind == ModuleKind.Assets
             ? []
             : RustyTales.Core.Campaigns.CampaignRunner.RelevantVerbsFor(rules, domains);
+        HashSet<string> viewReadSlices = views.SelectMany(v => v.reads).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var scopedDefinitionTypes = ScopedDefinitionTypes(set, rules, domains);
+        var scopedOperations = ScopedOperations(set, rules, domains);
+        var scopedPrimitives = ScopedScriptPrimitives(set, rules, domains, viewReadSlices);
 
         if (output.Json)
         {
@@ -588,6 +592,9 @@ internal static class SchemaCommand
                 commandExtensions,
                 views,
                 relevantCommands,
+                definitionTypes = scopedDefinitionTypes,
+                operations = scopedOperations,
+                scriptPrimitives = scopedPrimitives,
                 authoringTips = new[]
                 {
                     "Group related definitions into JSON arrays in a single .json file (e.g. events.json, monsters.json).",
@@ -637,6 +644,11 @@ internal static class SchemaCommand
         WriteIdList(output, "views", views.Select(v => v.reads.Count == 0 ? $"{v.module}:{v.name}" : $"{v.module}:{v.name} (reads: {string.Join(", ", v.reads)})"));
         WriteIdList(output, "behaviors", behaviors.Select(b => $"{b.id} {b.config}"));
         WriteIdList(output, "exports", exports.Select(e => $"{e.kind} {e.id}"));
+        WriteIdList(output, "def types", scopedDefinitionTypes.Select(t => t.name));
+        WriteIdList(output, "operations", scopedOperations.Select(o => o.op));
+        WriteIdList(output, "script roots", scopedPrimitives.roots);
+        WriteIdList(output, "queries", scopedPrimitives.queries);
+        WriteIdList(output, "slices", scopedPrimitives.slices);
         WriteIdList(output, "play cmds", relevantCommands);
         if (behaviors.Count > 0 || exports.Count > 0)
         {
@@ -657,6 +669,238 @@ internal static class SchemaCommand
         }
 
         output.Line($"  {label,-12} {string.Join(", ", list)}");
+    }
+
+    private sealed record ScopedTypeEntry(string name, string description);
+
+    private sealed record ScopedOpEntry(string op, string description);
+
+    private sealed record ScopedPrimitivesEntry(List<string> roots, List<string> queries, List<string> slices);
+
+    private static List<ScopedTypeEntry> ScopedDefinitionTypes(ModuleSet set, RuleSet rules, DomainRegistry domains)
+    {
+        ModuleKind kind = set.Root!.Kind;
+        List<Definition> areas = rules.OfType(DefinitionTypes.Area).ToList();
+        Definition? campaign = rules.OfType(DefinitionTypes.Campaign).FirstOrDefault();
+        bool hasParty = campaign is not null
+            ? PartyDomain.SizeOf(campaign).Max > 0
+            : rules.OfType(DefinitionTypes.Class).Any() || rules.OfType(DefinitionTypes.Race).Any() || rules.OfType(DefinitionTypes.Npc).Any();
+        bool hasCombats = rules.OfType(DefinitionTypes.Combat).Any() || rules.OfType(DefinitionTypes.Monster).Any();
+        bool hasSpells = rules.OfType(DefinitionTypes.Spell).Any();
+        bool hasTactics = rules.OfType(RustyTales.Core.Domains.Tactics.TacticsTypes.Tactics).Any();
+
+        HashSet<string> allowed = new(StringComparer.Ordinal);
+        foreach (DefinitionType dt in DefinitionTypes.All.Concat(domains.DefinitionTypes))
+        {
+            if (rules.OfType(dt).Any())
+            {
+                allowed.Add(dt.Name);
+            }
+        }
+
+        if (kind == ModuleKind.Assets)
+        {
+            foreach (string t in new[] { "asset", "skin", "sound_bank", "fx", "vignette", "wall_set", "tileset", "portrait" })
+            {
+                allowed.Add(t);
+            }
+        }
+        else if (kind is ModuleKind.Campaign or ModuleKind.Extension)
+        {
+            foreach (string t in new[] { "campaign", "area", "event", "variable", "interaction", "stimulus", "panel", "keybinding" })
+            {
+                allowed.Add(t);
+            }
+
+            if (hasParty)
+            {
+                allowed.Add("npc");
+            }
+
+            if (hasTactics)
+            {
+                allowed.Add("tactics");
+                allowed.Add("body");
+                allowed.Add("timed_action");
+                allowed.Add("formation");
+            }
+
+            if (hasCombats)
+            {
+                allowed.Add("encounter");
+            }
+
+            if (areas.Any(a => a.Json.TryGetProperty("tilemap", out _)))
+            {
+                allowed.Add("tileset");
+            }
+        }
+        else if (kind == ModuleKind.Ruleset)
+        {
+            foreach (string t in new[] { "variable", "track", "condition", "operations", "interaction", "stimulus" })
+            {
+                allowed.Add(t);
+            }
+
+            if (hasParty)
+            {
+                allowed.Add("attribute");
+                allowed.Add("derived");
+                allowed.Add("check");
+            }
+
+            if (hasSpells)
+            {
+                allowed.Add("spell");
+            }
+
+            if (hasCombats)
+            {
+                allowed.Add("combat");
+                allowed.Add("action");
+                allowed.Add("monster");
+            }
+        }
+
+        List<ScopedTypeEntry> result = [];
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (DefinitionType dt in DefinitionTypes.All.Concat(domains.DefinitionTypes))
+        {
+            if (allowed.Contains(dt.Name) && seen.Add(dt.Name))
+            {
+                result.Add(new ScopedTypeEntry(dt.Name, dt.Description));
+            }
+        }
+
+        return result;
+    }
+
+    private static List<ScopedOpEntry> ScopedOperations(ModuleSet set, RuleSet rules, DomainRegistry domains)
+    {
+        if (set.Root!.Kind == ModuleKind.Assets)
+        {
+            return [];
+        }
+
+        List<Definition> areas = rules.OfType(DefinitionTypes.Area).ToList();
+        Definition? campaign = rules.OfType(DefinitionTypes.Campaign).FirstOrDefault();
+        bool hasParty = campaign is not null
+            ? PartyDomain.SizeOf(campaign).Max > 0
+            : rules.OfType(DefinitionTypes.Class).Any() || rules.OfType(DefinitionTypes.Race).Any() || rules.OfType(DefinitionTypes.Npc).Any();
+        bool hasItems = rules.OfType(DefinitionTypes.Item).Any();
+        bool hasCurrencies = rules.OfType(DefinitionTypes.Currency).Any();
+        bool hasSpells = rules.OfType(DefinitionTypes.Spell).Any();
+        bool hasClasses = rules.OfType(DefinitionTypes.Class).Any() || rules.OfType(DefinitionTypes.Advancement).Any();
+        bool hasStats = rules.OfType(DefinitionTypes.Attribute).Any() || rules.OfType(DefinitionTypes.Derived).Any();
+        bool hasTracks = rules.OfType(DefinitionTypes.Track).Any();
+        bool hasConditions = rules.OfType(DefinitionTypes.Condition).Any();
+        bool hasChecks = rules.OfType(DefinitionTypes.Check).Any();
+        bool hasTactics = rules.OfType(RustyTales.Core.Domains.Tactics.TacticsTypes.Tactics).Any();
+        bool hasVoxels = areas.Any(a => a.Json.TryGetProperty("voxels", out _));
+        bool hasPlaceMesh = areas.Any(a => a.Json.TryGetProperty("place_mesh", out _));
+        bool hasShop = rules.OfType(DefinitionTypes.Event).Any(e => e.Json.TryGetProperty("kind", out JsonElement k) && k.GetString() == "shop");
+        bool hasSkills = rules.OfType(SkillsDomain.SkillType).Any();
+
+        bool KeepOp(string name) => name switch
+        {
+            "inscribe_spell" => hasSpells,
+            "alter_level" => hasParty && hasClasses,
+            "alter_stat" or "set_stat" => hasParty && hasStats,
+            "damage" or "heal" or "set_track" => hasParty && hasTracks,
+            "apply_condition" or "remove_condition" or "clear_conditions" => hasConditions,
+            "check" => hasChecks,
+            "set_character_tag" or "set_palette" => hasParty,
+            "give_item" or "take_item" or "transfer_item" or "copy_item" or "enchant_item" or "set_item_state" or "identify" or "uncurse" or "clear_inventory" => hasItems,
+            "give_currency" or "take_currency" => hasParty && hasCurrencies,
+            "buy_offer" or "sell_item" => hasShop,
+            "raise_skill" or "teach_skill" or "grant_skill_points" => hasParty && hasSkills,
+            "start_action" or "step_body" or "turn_body" or "spawn_body" or "despawn_body" or "set_body_faction" or "set_body_disposition" or "set_body_state" or "set_pacing" => hasTactics,
+            "set_voxels" or "sculpt_voxels" or "set_door_surface" => hasVoxels,
+            "set_mesh_part" or "tween_object" => hasPlaceMesh,
+            "grant_vision" => hasSpells || hasParty,
+            "set_transport" => rules.OfType(DefinitionTypes.Transport).Any(),
+            "move_roaming_party" or "set_roaming_state" => campaign?.Json.TryGetProperty("roaming_parties", out _) == true,
+            "set_speaker_attitude" or "unlock_topic" => areas.Any(a => a.Json.TryGetProperty("actors", out _)),
+            _ => true,
+        };
+
+        List<ScopedOpEntry> result = [];
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (DefinitionType op in domains.ScriptOperations.Select(o => o.Shape).Concat(OperationTypes.CampaignSafe))
+        {
+            if (KeepOp(op.Name) && seen.Add(op.Name))
+            {
+                result.Add(new ScopedOpEntry(op.Name, op.Description));
+            }
+        }
+
+        return result;
+    }
+
+    private static ScopedPrimitivesEntry ScopedScriptPrimitives(
+        ModuleSet set,
+        RuleSet rules,
+        DomainRegistry domains,
+        HashSet<string> viewReadSlices)
+    {
+        if (set.Root!.Kind == ModuleKind.Assets)
+        {
+            return new ScopedPrimitivesEntry([], [], []);
+        }
+
+        List<Definition> areas = rules.OfType(DefinitionTypes.Area).ToList();
+        Definition? campaign = rules.OfType(DefinitionTypes.Campaign).FirstOrDefault();
+        bool hasParty = campaign is not null
+            ? PartyDomain.SizeOf(campaign).Max > 0
+            : rules.OfType(DefinitionTypes.Class).Any() || rules.OfType(DefinitionTypes.Race).Any() || rules.OfType(DefinitionTypes.Npc).Any();
+        bool hasItems = rules.OfType(DefinitionTypes.Item).Any();
+        bool hasCurrencies = rules.OfType(DefinitionTypes.Currency).Any();
+        bool hasTactics = rules.OfType(RustyTales.Core.Domains.Tactics.TacticsTypes.Tactics).Any();
+        bool hasGrid = areas.Count == 0 || areas.Any(a => !a.Json.TryGetProperty("continuous", out _));
+        HashSet<string> eventKinds = rules.OfType(DefinitionTypes.Event)
+            .Where(e => e.Json.TryGetProperty("kind", out JsonElement k) && k.ValueKind == JsonValueKind.String)
+            .Select(e => e.Json.GetProperty("kind").GetString()!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        List<string> roots = domains.ScriptRoots.Select(r => r.Name).Distinct(StringComparer.Ordinal).ToList();
+
+        bool KeepQuery(string name) => name switch
+        {
+            "party" => hasParty,
+            "items_in" or "item_at" => hasItems,
+            "shop_offers" => eventKinds.Contains("shop"),
+            "bodies" or "tactical_bodies" or "open_cells" or "formation_positions" or "line_of_sight" => hasTactics,
+            "board_groups" or "area_objects" => hasGrid,
+            _ => true,
+        };
+        List<string> queries = domains.ScriptQueries
+            .Select(q => q.Name)
+            .Where(KeepQuery)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        bool KeepSlice(string key) => viewReadSlices.Contains(key) || key switch
+        {
+            "board" => hasGrid,
+            "party" => hasParty,
+            "pack" => hasParty && hasItems,
+            "balances" => hasParty && hasCurrencies,
+            "shop" => eventKinds.Contains("shop"),
+            "temple" => eventKinds.Contains("temple"),
+            "training" or "reclassClasses" => eventKinds.Contains("training"),
+            "tavern" or "strandedHere" => eventKinds.Contains("tavern"),
+            "vault" => eventKinds.Contains("vault"),
+            "travel_service" => eventKinds.Contains("travel_service") || eventKinds.Contains("travel"),
+            "tactics" or "formation" or "pacing" => hasTactics,
+            _ => true,
+        };
+        List<string> slices = domains.Slices
+            .Select(s => s.Key)
+            .Where(KeepSlice)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        return new ScopedPrimitivesEntry(roots, queries, slices);
     }
 
     private static int Type(Output output, DefinitionType type, DomainRegistry domains)

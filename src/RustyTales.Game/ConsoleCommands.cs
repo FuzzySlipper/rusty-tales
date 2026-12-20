@@ -65,6 +65,18 @@ internal static class ConsoleCommands
 
         if (verb is "help" or "?")
         {
+            if (words.Length == 2 && words[1].Equals("all", StringComparison.OrdinalIgnoreCase) && session.Screen == Screen.Play && session.Runner is CampaignRunner runnerAll)
+            {
+                localNotice = HelpAllFor(session, runnerAll);
+                return true;
+            }
+
+            if (words.Length >= 2 && TryConsoleCommandHelp(words[1].ToLowerInvariant(), out string? consoleTopicHelp))
+            {
+                localNotice = consoleTopicHelp;
+                return true;
+            }
+
             if (words.Length > 1 && session.Screen == Screen.Play)
             {
                 payload = new JsonObject
@@ -1548,6 +1560,11 @@ internal static class ConsoleCommands
                 parts.Add("stable save/export");
             }
 
+            if (session.Table is not null)
+            {
+                parts.Add("pass-lead <seat>");
+            }
+
             parts.Add("save [slot]");
             parts.Add("load [slot]");
             parts.Add("say <msg>");
@@ -1579,5 +1596,43 @@ internal static class ConsoleCommands
             Screen.Combat => "Combat console: inspect, journal, attack [target name or actor-id e.g. 'attack Skeleton 2' / 'attack side-2-member-1'], act <action> [target], move <x,y>, end [actor], auto [actor], manual [actor], combatmode <auto|manual> [member], decide <option|decline>, continue (when fight ends), save [slot], load [slot], say <msg>, or full `combat ...` commands.",
             _ => "Console: save [slot], load [slot], spells/memorise, stable save/export, quit.",
         };
+    }
+
+    private static string HelpAllFor(GameSession session, CampaignRunner runner)
+    {
+        List<string> lines = [$"All commands: {CampaignRunner.CommandListFor(runner.Rules.Domains)}."];
+        lines.Add("Console commands: inv [member|close], combatmode <auto|manual> [member], spells/memorise, stable save/export, pass-lead <seat>, helpers [status|enable|disable], save [slot], load [slot], say <msg>, quit.");
+        IReadOnlyList<string> scriptSummaries = CampaignRunner.FormatScriptCommands(runner.Rules.Scripts);
+        if (scriptSummaries.Count > 0)
+        {
+            lines.Add($"Module commands: {string.Join("; ", scriptSummaries)}.");
+        }
+
+        IReadOnlyList<Sdk.Scripts.ScriptCommandFormInfo> allForms = runner.ActiveCommandForms(all: true);
+        if (allForms.Count > 0)
+        {
+            lines.Add($"Module command forms: {string.Join("; ", allForms.Select(f => f.Gate is null ? $"{f.Syntax} ({f.Description})" : $"{f.Syntax} [{f.Gate}] ({f.Description})"))}.");
+        }
+
+        lines.Add("Type 'help <command>' for usage and details on a specific command.");
+        return string.Join("\n", lines);
+    }
+
+    private static bool TryConsoleCommandHelp(string verb, out string? text)
+    {
+        text = verb switch
+        {
+            "pass-lead" => "Usage: pass-lead <seat-number|player-name>\nPasses the party lead to another connected player seat in a hosted multiplayer game.",
+            "save" => "Usage: save [slot]\nSaves the current campaign into a named save slot (default slot when omitted).",
+            "load" => "Usage: load [slot]\nLoads a campaign from a named save slot (default slot when omitted).",
+            "inv" or "inventory" => "Usage: inv [member|close]\nOpens or closes the inventory panel for a party member.",
+            "combatmode" or "combat-mode" => "Usage: combatmode <auto|manual> [member]\nSwitches combat control between manual and automatic for the party or one member.",
+            "stable" => "Usage: stable save|export\nSaves or exports party characters to the ruleset character stable.",
+            "helpers" => "Usage: helpers [status | enable [bundled|remote] [url] | disable | sir|osiris|porter <on|off>]\nInspects or configures opt-in local inference helpers.",
+            "say" => "Usage: say <message>\nPosts a chat message to the game log (and hosted table players).",
+            "quit" => "Usage: quit\nReturns from the current play session.",
+            _ => null,
+        };
+        return text is not null;
     }
 }

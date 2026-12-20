@@ -1261,6 +1261,11 @@ public sealed partial class CampaignRunner
 
             foreach (string syntax in cmd.Syntax)
             {
+                if (owner == "interaction" && cmd.Verb is "ask" or "tell" && !syntax.Contains("about", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
                 Add(syntax);
             }
         }
@@ -1307,6 +1312,10 @@ public sealed partial class CampaignRunner
             || (campaign?.Json.TryGetProperty("roaming_parties", out JsonElement rp) == true && rp.ValueKind == JsonValueKind.Array && rp.GetArrayLength() > 0);
         bool hasObjects = areas.Any(a => a.Json.TryGetProperty("objects", out JsonElement el) && el.ValueKind == JsonValueKind.Array && el.GetArrayLength() > 0);
         bool hasInteractables = areas.Any(a => a.Json.TryGetProperty("interactables", out JsonElement el) && el.ValueKind == JsonValueKind.Array && el.GetArrayLength() > 0);
+        bool hasInteractiveCells = areas.Any(a =>
+            (a.Json.TryGetProperty("cells", out JsonElement cel) && cel.ValueKind == JsonValueKind.Array && cel.GetArrayLength() > 0)
+            || (a.Json.TryGetProperty("triggers", out JsonElement tel) && tel.ValueKind == JsonValueKind.Array && tel.GetArrayLength() > 0)
+            || (a.Json.TryGetProperty("doors", out JsonElement del) && del.ValueKind == JsonValueKind.Array && del.GetArrayLength() > 0));
         bool hasDoorsOrSearch = areas.Any(a => a.Json.TryGetProperty("doors", out _) || a.Json.TryGetProperty("search", out _)) || hasObjects;
         bool hasTilemap = areas.Any(a => a.Json.TryGetProperty("tilemap", out _));
         bool hasSystemic = rules.OfType(SystemicDefinitions.Interaction).Any() || rules.OfType(SystemicDefinitions.Stimulus).Any();
@@ -1335,6 +1344,7 @@ public sealed partial class CampaignRunner
             HasActors: hasActors,
             HasObjects: hasObjects,
             HasInteractables: hasInteractables,
+            HasInteractiveCells: hasInteractiveCells,
             HasDoorsOrSearch: hasDoorsOrSearch,
             HasTilemap: hasTilemap,
             HasSystemic: hasSystemic,
@@ -1364,7 +1374,7 @@ public sealed partial class CampaignRunner
                 "training" => definedEventKinds.Contains("training"),
                 "tavern" => definedEventKinds.Contains("tavern"),
                 "vault" => definedEventKinds.Contains("vault"),
-                "travel_service" => definedEventKinds.Contains("travel"),
+                "travel_service" => definedEventKinds.Contains("travel_service") || definedEventKinds.Contains("travel"),
                 "choices" => definedEventKinds.Contains("choice") || definedEventKinds.Contains("prompt") || definedEventKinds.Contains("menu"),
                 _ => IsCommandRelevant(owner, cmd.Verb, ctx),
             };
@@ -1403,6 +1413,7 @@ public sealed partial class CampaignRunner
         bool HasActors,
         bool HasObjects,
         bool HasInteractables,
+        bool HasInteractiveCells,
         bool HasDoorsOrSearch,
         bool HasTilemap,
         bool HasSystemic,
@@ -1436,6 +1447,9 @@ public sealed partial class CampaignRunner
         bool hasObjects = (_state.Area.Json.TryGetProperty("objects", out JsonElement oEl) && oEl.ValueKind == JsonValueKind.Array && oEl.GetArrayLength() > 0)
             || Board.AllInArea(_state.Area).Count > 0;
         bool hasInteractables = _state.Area.Json.TryGetProperty("interactables", out JsonElement iEl) && iEl.ValueKind == JsonValueKind.Array && iEl.GetArrayLength() > 0;
+        bool hasInteractiveCells = (_state.Area.Json.TryGetProperty("cells", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.Array && cEl.GetArrayLength() > 0)
+            || (_state.Area.Json.TryGetProperty("triggers", out JsonElement tEl) && tEl.ValueKind == JsonValueKind.Array && tEl.GetArrayLength() > 0)
+            || (_state.Area.Json.TryGetProperty("doors", out JsonElement dEl) && dEl.ValueKind == JsonValueKind.Array && dEl.GetArrayLength() > 0);
         bool hasDoorsOrSearch = _state.Area.Json.TryGetProperty("doors", out _) || _state.Area.Json.TryGetProperty("search", out _) || hasObjects;
         bool hasTilemap = _state.Area.Json.TryGetProperty("tilemap", out _);
         bool hasSystemic = _rules.OfType(SystemicDefinitions.Interaction).Any() || _rules.OfType(SystemicDefinitions.Stimulus).Any();
@@ -1464,6 +1478,7 @@ public sealed partial class CampaignRunner
             hasActors,
             hasObjects,
             hasInteractables,
+            hasInteractiveCells,
             hasDoorsOrSearch,
             hasTilemap,
             hasSystemic,
@@ -1505,10 +1520,11 @@ public sealed partial class CampaignRunner
         "world_camera" => ctx.Has3dCamera,
         "interaction" => verb switch
         {
-            "ask" or "tell" or "topics" or "bye" => false,
+            "topics" or "bye" => false,
+            "ask" or "tell" => ctx.HasActors,
             "cast" => ctx.HasSpells && (ctx.HasObjects || ctx.HasInteractables || ctx.HasActors),
             "use" or "give" => ctx.HasParty && ctx.HasItems && (ctx.HasObjects || ctx.HasInteractables || ctx.HasActors),
-            _ => ctx.HasObjects || ctx.HasInteractables,
+            _ => ctx.HasObjects || ctx.HasInteractables || ctx.HasInteractiveCells,
         },
         "features" => verb switch
         {
@@ -1551,12 +1567,62 @@ public sealed partial class CampaignRunner
 
         string? activeGate = CurrentGateName();
         return forms
-            .Where(form => string.Equals(form.Gate, activeGate, StringComparison.OrdinalIgnoreCase))
+            .Where(form =>
+            {
+                if (activeGate is null)
+                {
+                    return form.Gate is null
+                        || string.Equals(form.Gate, "any", StringComparison.OrdinalIgnoreCase);
+                }
+
+                if (string.Equals(form.Gate, activeGate, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                return string.Equals(form.Gate, "any", StringComparison.OrdinalIgnoreCase)
+                    && CurrentGateAdmitsVerb(form.Verb);
+            })
             .ToList();
+    }
+
+    private bool CurrentGateAdmitsVerb(string verb)
+    {
+        if (OpenGate() is CommandGate gate)
+        {
+            return gate.Verbs.Contains(verb);
+        }
+
+        if (_state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null)
+        {
+            return verb is "choose" or "view" or "status" or "look" or "journal" or "codex" or "inspect";
+        }
+
+        if (_state.PendingPrompt is not null)
+        {
+            return verb is "answer" or "cancel" or "leave" or "bye" or "view" or "status" or "look" or "journal" or "codex" or "inspect";
+        }
+
+        if (_state.PendingAsk is not null)
+        {
+            return verb is "ask" or "tell" or "topics" or "bye" or "leave" or "view" or "status" or "look" or "journal" or "codex" or "inspect";
+        }
+
+        if (_state.PendingCombat is not null)
+        {
+            return verb is "status" or "look";
+        }
+
+        return true;
     }
 
     private string? CurrentGateName()
     {
+        if (_state.PendingCombat is not null)
+        {
+            return "combat";
+        }
+
         if (OpenGate() is CommandGate gate)
         {
             return gate.Kind;
