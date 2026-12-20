@@ -143,6 +143,7 @@ public static class CharacterFile
         new("forfeits_experience", new RustyTales.Kernel.Definitions.BooleanKind(), false, "Experience forfeited this adventure."),
         new("combat_control", new RustyTales.Kernel.Definitions.EnumKind(["automatic", "manual"]), false, "Preferred controller for the next combat; omit to use the campaign or host default."),
         new("tags", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.TextKind()), false, "General-purpose string tags carried on this character (for example \"scout\", \"android\", \"keyholder\"), readable in expressions via self.tag.<tag> and TypeScript scripts via party() / slice(\"party\") and persisted across saves."),
+        new("traits", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.TextKind()), false, "First-class persisted character traits (for example { \"gender\": \"female\" }), readable in expressions via self.trait.<id> and exposed in party(), UI projections, and character files."),
         new("id", new RustyTales.Kernel.Definitions.TextKind(), false, "Stable deterministic character identifier persisted across saves, party reorders, tavern swaps, and area transitions."),
         new("maps", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.NumberKind())), false, "Persistent character-scoped keyed numeric maps (signed numbers keyed by string or integer key)."),
         new("bitsets", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.IntegerKind())), false, "Persistent character-scoped integer-indexed bitsets (sorted non-negative set bit indices)."),
@@ -200,6 +201,17 @@ public static class CharacterFile
             if (character.Tags.Count > 0)
             {
                 WriteStrings(writer, "tags", character.Tags.Order(StringComparer.Ordinal));
+            }
+
+            if (character.Traits.Count > 0)
+            {
+                writer.WriteStartObject("traits");
+                foreach ((string tk, string tv) in character.Traits)
+                {
+                    writer.WriteString(tk, tv);
+                }
+
+                writer.WriteEndObject();
             }
 
             if (character.Maps.Count > 0)
@@ -1019,6 +1031,27 @@ public static class CharacterFile
                         }
 
                         ti++;
+                    }
+                }
+            }
+            if (root.TryGetProperty("traits", out JsonElement traitsEl))
+            {
+                if (traitsEl.ValueKind != JsonValueKind.Object)
+                {
+                    Error("$.traits", "\"traits\" must be an object mapping trait IDs to string values.");
+                }
+                else
+                {
+                    foreach (JsonProperty traitProp in traitsEl.EnumerateObject())
+                    {
+                        if (traitProp.Value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(traitProp.Value.GetString()))
+                        {
+                            Error($"$.traits.{traitProp.Name}", "Each character trait value must be a non-empty string.");
+                        }
+                        else
+                        {
+                            character.Traits[traitProp.Name] = traitProp.Value.GetString()!.Trim();
+                        }
                     }
                 }
             }

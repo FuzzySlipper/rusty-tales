@@ -23,7 +23,8 @@ public sealed record StableEntry(
     string? PortraitId,
     string? OriginCampaign,
     DateTimeOffset UpdatedUtc,
-    JsonObject Data)
+    JsonObject Data,
+    bool Active = false)
 {
     public ModuleStamp RulesetStamp => new(RulesetId, RulesetVersion);
 }
@@ -35,6 +36,8 @@ public sealed record StableEntry(
 public static class CharacterRoster
 {
     public const int CurrentFormat = 1;
+    public const int DefaultMaxSlots = 16;
+    public const int DefaultMaxActive = 6;
 
     private static readonly JsonSerializerOptions WriteOptions = new()
     {
@@ -86,20 +89,29 @@ public static class CharacterRoster
 
     public static byte[] Write(IReadOnlyList<StableEntry> entries)
     {
-        JsonArray list = new(entries.Select(entry => (JsonNode)new JsonObject
+        JsonArray list = new(entries.Select(entry =>
         {
-            ["id"] = entry.Id,
-            ["rulesetId"] = entry.RulesetId,
-            ["rulesetVersion"] = entry.RulesetVersion.ToString(),
-            ["rulesetTitle"] = entry.RulesetTitle,
-            ["name"] = entry.Name,
-            ["race"] = entry.Race,
-            ["classText"] = entry.ClassText,
-            ["level"] = entry.Level,
-            ["portraitId"] = entry.PortraitId,
-            ["originCampaign"] = entry.OriginCampaign,
-            ["updatedUtc"] = entry.UpdatedUtc.ToString("O"),
-            ["data"] = entry.Data.DeepClone(),
+            JsonObject obj = new()
+            {
+                ["id"] = entry.Id,
+                ["rulesetId"] = entry.RulesetId,
+                ["rulesetVersion"] = entry.RulesetVersion.ToString(),
+                ["rulesetTitle"] = entry.RulesetTitle,
+                ["name"] = entry.Name,
+                ["race"] = entry.Race,
+                ["classText"] = entry.ClassText,
+                ["level"] = entry.Level,
+                ["portraitId"] = entry.PortraitId,
+                ["originCampaign"] = entry.OriginCampaign,
+                ["updatedUtc"] = entry.UpdatedUtc.ToString("O"),
+                ["data"] = entry.Data.DeepClone(),
+            };
+            if (entry.Active)
+            {
+                obj["active"] = true;
+            }
+
+            return (JsonNode)obj;
         }).ToArray());
         JsonObject root = new()
         {
@@ -150,7 +162,8 @@ public static class CharacterRoster
                 DateTimeOffset updated = obj["updatedUtc"]?.GetValue<string>() is string stamp && DateTimeOffset.TryParse(stamp, out DateTimeOffset dto)
                     ? dto
                     : DateTimeOffset.UnixEpoch;
-                entries.Add(new StableEntry(id, rulesetId, version, rulesetTitle, name, race, classText, level, portraitId, originCampaign, updated, data.DeepClone().AsObject()));
+                bool active = obj["active"]?.GetValueKind() == JsonValueKind.True;
+                entries.Add(new StableEntry(id, rulesetId, version, rulesetTitle, name, race, classText, level, portraitId, originCampaign, updated, data.DeepClone().AsObject(), active));
             }
         }
         catch (JsonException exception)
@@ -160,6 +173,133 @@ public static class CharacterRoster
 
         return entries;
     }
+
+    /// <summary>Finds a roster entry index by stable ID, 1-based slot index, or exact name (case-insensitive).</summary>
+    public static int FindIndex(IReadOnlyList<StableEntry> entries, string selector)
+    {
+        if (string.IsNullOrWhiteSpace(selector))
+        {
+            return -1;
+        }
+
+        string trimmed = selector.Trim();
+        for (int i = 0; i < entries.Count; i++)
+        {
+            if (string.Equals(entries[i].Id, trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
+        }
+
+        if (int.TryParse(trimmed, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int slot)
+            && slot >= 1 && slot <= entries.Count)
+        {
+            return slot - 1;
+        }
+
+        for (int i = 0; i < entries.Count; i++)
+        {
+            if (string.Equals(entries[i].Name, trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>Adds a new entry to <paramref name="entries"/> while enforcing <paramref name="maxSlots"/> and <paramref name="maxActive"/>.</summary>
+    public static bool TryAdd(List<StableEntry> entries, StableEntry entry, out string? error, int maxSlots = DefaultMaxSlots, int maxActive = DefaultMaxActive)
+    {
+        if (entries.Count >= maxSlots)
+        {
+            error = $"Roster is full ({entries.Count}/{maxSlots} slots). Delete an existing character first.";
+            return false;
+        }
+
+        if (entry.Active && entries.Count(e => e.Active) >= maxActive)
+        {
+            error = $"Active party is full ({maxActive}/{maxActive} active members). Deactivate a member first.";
+            return false;
+        }
+
+        entries.Add(entry);
+        error = null;
+        return true;
+    }
+
+    /// <summary>Removes the entry selected by ID, 1-based slot number, or name.</summary>
+    public static bool TryDelete(List<StableEntry> entries, string selector, out StableEntry? removed, out string? error)
+    {
+        int index = FindIndex(entries, selector);
+        if (index < 0)
+        {
+            removed = null;
+            error = $"No roster character matches '{selector}'.";
+            return false;
+        }
+
+        removed = entries[index];
+        entries.RemoveAt(index);
+        error = null;
+        return true;
+    }
+
+    /// <summary>Renames the selected roster entry and updates its embedded character JSON name.</summary>
+    public static bool TryRename(List<StableEntry> entries, string selector, string newName, out StableEntry? updated, out string? error)
+    {
+        if (string.IsNullOrWhiteSpace(newName))
+        {
+            updated = null;
+            error = "Character name cannot be empty.";
+            return false;
+        }
+
+        int index = FindIndex(entries, selector);
+        if (index < 0)
+        {
+            updated = null;
+            error = $"No roster character matches '{selector}'.";
+            return false;
+        }
+
+        string trimmed = newName.Trim();
+        StableEntry current = entries[index];
+        JsonObject cloned = current.Data.DeepClone().AsObject();
+        cloned["name"] = trimmed;
+        updated = current with { Name = trimmed, Data = cloned, UpdatedUtc = DateTimeOffset.UtcNow };
+        entries[index] = updated;
+        error = null;
+        return true;
+    }
+
+    /// <summary>Marks a roster entry active or inactive while enforcing <paramref name="maxActive"/>.</summary>
+    public static bool TrySetActive(List<StableEntry> entries, string selector, bool active, out StableEntry? updated, out string? error, int maxActive = DefaultMaxActive)
+    {
+        int index = FindIndex(entries, selector);
+        if (index < 0)
+        {
+            updated = null;
+            error = $"No roster character matches '{selector}'.";
+            return false;
+        }
+
+        StableEntry current = entries[index];
+        if (active && !current.Active && entries.Count(e => e.Active) >= maxActive)
+        {
+            updated = null;
+            error = $"Active party is full ({maxActive}/{maxActive} active members). Deactivate a member first.";
+            return false;
+        }
+
+        updated = current with { Active = active, UpdatedUtc = DateTimeOffset.UtcNow };
+        entries[index] = updated;
+        error = null;
+        return true;
+    }
+
+    public static IReadOnlyList<StableEntry> ActiveEntries(IReadOnlyList<StableEntry> entries) =>
+        entries.Where(e => e.Active).ToList();
 
     private static string NewId(string name, IReadOnlyList<StableEntry> existing)
     {

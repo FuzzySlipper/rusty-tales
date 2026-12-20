@@ -1,0 +1,1293 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Characters;
+
+public static partial class CharacterRules
+{
+    private sealed record CreationStepDirective(
+        string? Error = null,
+        Dictionary<string, decimal>? Attributes = null,
+        Dictionary<string, string>? Traits = null,
+        decimal? BonusBudget = null,
+        int? BonusCap = null,
+        Dictionary<string, decimal>? AutoSpend = null,
+        Dictionary<string, decimal>? PoolBudgets = null,
+        List<string>? Equipment = null,
+        List<string>? Pack = null,
+        List<string>? Spells = null,
+        string? Portrait = null);
+
+    private static DomainContext? BuildCreationHookContext(RuleSet rules, DiceRoller dice)
+    {
+        if (rules.Scripts is null)
+        {
+            return null;
+        }
+
+        return new DomainContext(DomainState.New(rules.Domains), rules, rules.Domains, dice, [], rules.Scripts);
+    }
+
+    private static bool ResolveCreationTraits(
+        RuleSet rules,
+        Definition creation,
+        CreationRequest request,
+        Definition? race,
+        Definition? characterClass,
+        Dictionary<string, decimal> scores,
+        Dictionary<string, string> resolvedTraits,
+        Dictionary<string, decimal> traitStatModifiers,
+        HashSet<string> traitTags,
+        DomainContext? hookContext,
+        List<ModuleDiagnostic> problems)
+    {
+        if (request.Traits is not null)
+        {
+            foreach ((string k, string v) in request.Traits)
+            {
+                if (!string.IsNullOrWhiteSpace(k) && !string.IsNullOrWhiteSpace(v))
+                {
+                    resolvedTraits[k.Trim()] = v.Trim();
+                }
+            }
+        }
+
+        if (!RunCreationStepHook(
+            rules, hookContext, "traits", creation, request.Name, race, characterClass,
+            resolvedTraits, scores, null, null, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, null,
+            out CreationStepDirective? directive, problems))
+        {
+            return false;
+        }
+
+        ApplyStepAttributeAndTraitOverrides(directive, scores, resolvedTraits);
+
+        if (!creation.Json.TryGetProperty("traits", out JsonElement traitsEl) || traitsEl.ValueKind != JsonValueKind.Array)
+        {
+            return true;
+        }
+
+        int ti = 0;
+        foreach (JsonElement traitEl in traitsEl.EnumerateArray())
+        {
+            string traitId = traitEl.GetProperty("id").GetString()!;
+            string traitName = traitEl.GetProperty("name").GetString()!;
+            bool required = traitEl.TryGetProperty("required", out JsonElement reqEl) && reqEl.ValueKind == JsonValueKind.True;
+            string? defaultOpt = traitEl.TryGetProperty("default", out JsonElement defEl) && defEl.ValueKind == JsonValueKind.String
+                ? defEl.GetString()
+                : null;
+
+            string? chosen = resolvedTraits.TryGetValue(traitId, out string? given) && !string.IsNullOrWhiteSpace(given)
+                ? given
+                : defaultOpt;
+
+            if (string.IsNullOrWhiteSpace(chosen))
+            {
+                if (required)
+                {
+                    problems.Add(new ModuleDiagnostic(
+                        "character.trait",
+                        $"Character creation '{creation.QualifiedId}' requires choosing trait '{traitId}' ({traitName}).",
+                        creation.Module,
+                        creation.File,
+                        $"$.traits[{ti}]"));
+                }
+
+                ti++;
+                continue;
+            }
+
+            JsonElement? matchedOption = null;
+            List<string> validIds = [];
+            foreach (JsonElement optEl in traitEl.GetProperty("options").EnumerateArray())
+            {
+                string optId = optEl.GetProperty("id").GetString()!;
+                validIds.Add(optId);
+                if (string.Equals(optId, chosen, StringComparison.OrdinalIgnoreCase))
+                {
+                    matchedOption = optEl;
+                    chosen = optId;
+                }
+            }
+
+            if (matchedOption is not JsonElement opt)
+            {
+                problems.Add(new ModuleDiagnostic(
+                    "character.trait",
+                    $"'{chosen}' is not a valid option for trait '{traitId}'. Options: {string.Join(", ", validIds)}.",
+                    creation.Module,
+                    creation.File,
+                    $"$.traits[{ti}].options"));
+                ti++;
+                continue;
+            }
+
+            resolvedTraits[traitId] = chosen;
+            if (opt.TryGetProperty("modifiers", out JsonElement modsEl) && modsEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty mod in modsEl.EnumerateObject())
+                {
+                    if (mod.Value.TryGetDecimal(out decimal delta))
+                    {
+                        traitStatModifiers[mod.Name] = checked(traitStatModifiers.GetValueOrDefault(mod.Name) + delta);
+                    }
+                }
+            }
+
+            if (opt.TryGetProperty("tags", out JsonElement tagsEl) && tagsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement tagItem in tagsEl.EnumerateArray())
+                {
+                    if (tagItem.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(tagItem.GetString()))
+                    {
+                        traitTags.Add(tagItem.GetString()!.Trim());
+                    }
+                }
+            }
+
+            ti++;
+        }
+
+        return problems.Count == 0;
+    }
+
+    private static bool ApplyBonusPointsStage(
+        RuleSet rules,
+        Definition creation,
+        CreationRequest request,
+        Definition? race,
+        IReadOnlyList<Definition> classes,
+        Dictionary<string, decimal> scores,
+        Dictionary<string, string> resolvedTraits,
+        Evaluator evaluator,
+        DomainContext? hookContext,
+        List<ModuleDiagnostic> problems)
+    {
+        bool hasDeclaredBonus = creation.Json.TryGetProperty("bonus_points", out JsonElement bpEl) && bpEl.ValueKind == JsonValueKind.Object;
+        decimal? bonusBudget = null;
+        int? bonusCap = null;
+        bool autoSpend = false;
+
+        if (hasDeclaredBonus)
+        {
+            Creature draftCreature = BuildDraftCreature(race, classes.FirstOrDefault(), scores, resolvedTraits);
+            bonusBudget = evaluator.Evaluate(rules.Expression(creation, "$.bonus_points.roll"), new Scope(draftCreature, null)).Number;
+            if (bonusBudget < 0m)
+            {
+                bonusBudget = 0m;
+            }
+
+            if (bpEl.TryGetProperty("cap", out JsonElement capEl) && capEl.TryGetInt32(out int parsedCap))
+            {
+                bonusCap = parsedCap;
+            }
+
+            autoSpend = bpEl.TryGetProperty("auto_spend", out JsonElement autoEl) && autoEl.ValueKind == JsonValueKind.True;
+        }
+
+        if (!RunCreationStepHook(
+            rules, hookContext, "bonus", creation, request.Name, race, classes.FirstOrDefault(),
+            resolvedTraits, scores, bonusBudget, bonusCap, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, null,
+            out CreationStepDirective? directive, problems))
+        {
+            return false;
+        }
+
+        ApplyStepAttributeAndTraitOverrides(directive, scores, resolvedTraits);
+        if (directive?.BonusBudget is decimal hookBudget)
+        {
+            bonusBudget = Math.Max(0m, hookBudget);
+        }
+
+        if (directive?.BonusCap is int hookCap)
+        {
+            bonusCap = hookCap;
+        }
+
+        bool hasAllocations = request.BonusAllocations is not null && request.BonusAllocations.Count > 0;
+        if (!hasDeclaredBonus && directive?.BonusBudget is null && directive?.AutoSpend is null && !hasAllocations)
+        {
+            return true;
+        }
+
+        decimal remaining = bonusBudget ?? 0m;
+
+        // 1. Apply explicit hook auto_spend or declared class-minimum auto_spend.
+        if (directive?.AutoSpend is Dictionary<string, decimal> hookAuto)
+        {
+            foreach ((string attr, decimal amount) in hookAuto)
+            {
+                if (!scores.ContainsKey(attr))
+                {
+                    problems.Add(new ModuleDiagnostic("character.bonus", $"Bonus auto_spend named unknown attribute '{attr}'.", creation.Module, creation.File, "$.bonus_points"));
+                    return false;
+                }
+
+                if (amount < 0m || amount > remaining)
+                {
+                    problems.Add(new ModuleDiagnostic("character.bonus", $"Bonus auto_spend of {amount} on '{attr}' exceeds available bonus points ({remaining}).", creation.Module, creation.File, "$.bonus_points"));
+                    return false;
+                }
+
+                decimal nextScore = checked(scores[attr] + amount);
+                if (bonusCap is int cap && nextScore > cap)
+                {
+                    problems.Add(new ModuleDiagnostic("character.bonus", $"Bonus auto_spend pushes '{attr}' to {nextScore}, above cap {cap}.", creation.Module, creation.File, "$.bonus_points"));
+                    return false;
+                }
+
+                scores[attr] = nextScore;
+                remaining = checked(remaining - amount);
+            }
+        }
+        else if (autoSpend && classes.Count > 0)
+        {
+            Dictionary<string, decimal> needed = new(StringComparer.Ordinal);
+            foreach (Definition cls in classes)
+            {
+                if (!cls.Json.TryGetProperty("requirements", out JsonElement reqs) || reqs.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                foreach (JsonProperty req in reqs.EnumerateObject())
+                {
+                    if (!scores.TryGetValue(req.Name, out decimal cur))
+                    {
+                        continue;
+                    }
+
+                    decimal min = req.Value.GetDecimal();
+                    if (min > cur)
+                    {
+                        decimal deficit = checked(min - cur);
+                        if (!needed.TryGetValue(req.Name, out decimal existing) || deficit > existing)
+                        {
+                            needed[req.Name] = deficit;
+                        }
+                    }
+                }
+            }
+
+            decimal totalNeeded = needed.Values.Sum();
+            if (totalNeeded > remaining)
+            {
+                problems.Add(new ModuleDiagnostic(
+                    "character.bonus",
+                    $"Class requirements need {totalNeeded} bonus points, but only {remaining} were rolled.",
+                    creation.Module,
+                    creation.File,
+                    "$.bonus_points"));
+                return false;
+            }
+
+            foreach ((string attr, decimal deficit) in needed)
+            {
+                decimal nextScore = checked(scores[attr] + deficit);
+                if (bonusCap is int cap && nextScore > cap)
+                {
+                    problems.Add(new ModuleDiagnostic("character.bonus", $"Class requirement for '{attr}' ({nextScore}) exceeds bonus cap {cap}.", creation.Module, creation.File, "$.bonus_points"));
+                    return false;
+                }
+
+                scores[attr] = nextScore;
+                remaining = checked(remaining - deficit);
+            }
+        }
+
+        // 2. Apply manual caller bonus allocations.
+        if (request.BonusAllocations is not null)
+        {
+            foreach ((string attr, decimal amount) in request.BonusAllocations)
+            {
+                if (!scores.ContainsKey(attr))
+                {
+                    problems.Add(new ModuleDiagnostic("character.bonus", $"Bonus allocation named unknown attribute '{attr}'.", creation.Module, creation.File, "$.bonus_points"));
+                    return false;
+                }
+
+                if (amount < 0m)
+                {
+                    problems.Add(new ModuleDiagnostic("character.bonus", $"Bonus allocation on '{attr}' cannot be negative ({amount}).", creation.Module, creation.File, "$.bonus_points"));
+                    return false;
+                }
+
+                if (amount > remaining)
+                {
+                    problems.Add(new ModuleDiagnostic("character.bonus", $"Bonus allocation of {amount} on '{attr}' exceeds remaining bonus points ({remaining}).", creation.Module, creation.File, "$.bonus_points"));
+                    return false;
+                }
+
+                decimal nextScore = checked(scores[attr] + amount);
+                if (bonusCap is int cap && nextScore > cap)
+                {
+                    problems.Add(new ModuleDiagnostic("character.bonus", $"Bonus allocation pushes '{attr}' to {nextScore}, above cap {cap}.", creation.Module, creation.File, "$.bonus_points"));
+                    return false;
+                }
+
+                if (rules.Stats.TryGetValue(attr, out Stat? statInfo)
+                    && statInfo.Definition.Json.TryGetProperty("max", out JsonElement maxEl)
+                    && maxEl.TryGetDecimal(out decimal attrMax)
+                    && nextScore > attrMax)
+                {
+                    problems.Add(new ModuleDiagnostic("character.bonus", $"Bonus allocation pushes '{attr}' to {nextScore}, above attribute maximum {attrMax}.", creation.Module, creation.File, "$.bonus_points"));
+                    return false;
+                }
+
+                scores[attr] = nextScore;
+                remaining = checked(remaining - amount);
+            }
+        }
+
+        return problems.Count == 0;
+    }
+
+    private sealed class EvaluatedSkillPool
+    {
+        public required string Id { get; init; }
+
+        public decimal Budget { get; set; }
+
+        public decimal? Cap { get; init; }
+
+        public HashSet<string>? AllowedSkills { get; init; }
+
+        public string? AliasPool { get; init; }
+
+        public decimal Spent { get; set; }
+    }
+
+    private static bool SpendNamedSkillPools(
+        RuleSet rules,
+        Definition creation,
+        Character character,
+        IReadOnlyList<Definition> classes,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, decimal>>? allocations,
+        Evaluator evaluator,
+        DomainContext? hookContext,
+        List<ModuleDiagnostic> problems)
+    {
+        bool hasDeclaredPools = creation.Json.TryGetProperty("skill_pools", out JsonElement poolsEl) && poolsEl.ValueKind == JsonValueKind.Array;
+        if (!hasDeclaredPools)
+        {
+            if (allocations is not null && allocations.Count > 0)
+            {
+                problems.Add(new ModuleDiagnostic("character.skill-pools", $"'{creation.QualifiedId}' declares no skill_pools.", creation.Module, creation.File, "$.skill_pools"));
+                return false;
+            }
+
+            return true;
+        }
+
+        Creature self = character.ToCreature();
+        Dictionary<string, EvaluatedSkillPool> pools = new(StringComparer.Ordinal);
+        List<EvaluatedSkillPool> orderedPools = [];
+
+        int pi = 0;
+        foreach (JsonElement poolEl in poolsEl.EnumerateArray())
+        {
+            string poolId = poolEl.GetProperty("id").GetString()!;
+            decimal budget = Math.Max(0m, evaluator.Evaluate(rules.Expression(creation, $"$.skill_pools[{pi}].budget"), new Scope(self, null)).Number);
+            decimal? cap = poolEl.TryGetProperty("cap", out JsonElement capEl) && capEl.TryGetDecimal(out decimal c) ? c : null;
+            string? aliasPool = poolEl.TryGetProperty("alias_pool", out JsonElement alEl) && alEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(alEl.GetString())
+                ? alEl.GetString()!.Trim()
+                : null;
+
+            HashSet<string>? allowed = null;
+            bool matchedClassMask = false;
+            if (poolEl.TryGetProperty("class_skills", out JsonElement classSkillsEl) && classSkillsEl.ValueKind == JsonValueKind.Object)
+            {
+                HashSet<string> classAllowed = new(StringComparer.Ordinal);
+                foreach (Definition cls in classes)
+                {
+                    foreach (JsonProperty prop in classSkillsEl.EnumerateObject())
+                    {
+                        if (string.Equals(prop.Name, cls.Id, StringComparison.Ordinal)
+                            || string.Equals(prop.Name, cls.QualifiedId, StringComparison.Ordinal))
+                        {
+                            matchedClassMask = true;
+                            foreach (JsonElement sk in prop.Value.EnumerateArray())
+                            {
+                                if (sk.GetString() is string sid && !string.IsNullOrWhiteSpace(sid))
+                                {
+                                    classAllowed.Add(sid.Trim());
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (matchedClassMask)
+                {
+                    allowed = classAllowed;
+                }
+            }
+
+            if (!matchedClassMask && poolEl.TryGetProperty("skills", out JsonElement skillsEl) && skillsEl.ValueKind == JsonValueKind.Array)
+            {
+                allowed = new HashSet<string>(StringComparer.Ordinal);
+                foreach (JsonElement sk in skillsEl.EnumerateArray())
+                {
+                    if (sk.GetString() is string sid && !string.IsNullOrWhiteSpace(sid))
+                    {
+                        allowed.Add(sid.Trim());
+                    }
+                }
+            }
+
+            EvaluatedSkillPool evaluated = new()
+            {
+                Id = poolId,
+                Budget = budget,
+                Cap = cap,
+                AllowedSkills = allowed,
+                AliasPool = aliasPool,
+            };
+            pools[poolId] = evaluated;
+            orderedPools.Add(evaluated);
+            pi++;
+        }
+
+        Dictionary<string, decimal> budgetMap = orderedPools.ToDictionary(p => p.Id, p => p.Budget, StringComparer.Ordinal);
+        if (!RunCreationStepHook(
+            rules, hookContext, "skills", creation, character.Name, character.Race, classes.FirstOrDefault(),
+            character.Traits, character.Attributes, null, null, null, budgetMap, allocations, null, null,
+            out CreationStepDirective? directive, problems))
+        {
+            return false;
+        }
+
+        if (directive?.PoolBudgets is Dictionary<string, decimal> hookBudgets)
+        {
+            foreach ((string pid, decimal b) in hookBudgets)
+            {
+                if (pools.TryGetValue(pid, out EvaluatedSkillPool? p))
+                {
+                    p.Budget = Math.Max(0m, b);
+                }
+            }
+        }
+
+        if (allocations is null || allocations.Count == 0)
+        {
+            return true;
+        }
+
+        // First validate all direct pool allocations (excluding pools that are alias targets so unspent aliased budgets can flow in first).
+        HashSet<string> aliasTargets = orderedPools
+            .Where(p => p.AliasPool is not null && pools.ContainsKey(p.AliasPool))
+            .Select(p => p.AliasPool!)
+            .ToHashSet(StringComparer.Ordinal);
+
+        List<string> validationOrder = allocations.Keys
+            .OrderBy(k => aliasTargets.Contains(k) ? 1 : 0)
+            .ThenBy(k => k, StringComparer.Ordinal)
+            .ToList();
+
+        Dictionary<string, decimal> totalPerSkill = new(StringComparer.Ordinal);
+        HashSet<string> rankedSkillIds = rules.OfType(SkillsDomain.SkillType).Select(d => d.Id).ToHashSet(StringComparer.Ordinal);
+
+        // Pass 1: compute direct spends on non-target pools, then roll unspent budget from alias sources into their alias target.
+        foreach (EvaluatedSkillPool pool in orderedPools)
+        {
+            if (pool.AliasPool is not null && pools.TryGetValue(pool.AliasPool, out EvaluatedSkillPool? targetPool))
+            {
+                decimal directInSource = allocations.TryGetValue(pool.Id, out IReadOnlyDictionary<string, decimal>? srcAlloc)
+                    ? srcAlloc.Values.Sum()
+                    : 0m;
+                if (directInSource <= pool.Budget)
+                {
+                    decimal unspent = checked(pool.Budget - directInSource);
+                    targetPool.Budget = checked(targetPool.Budget + unspent);
+                }
+            }
+        }
+
+        foreach (string poolId in validationOrder)
+        {
+            if (!pools.TryGetValue(poolId, out EvaluatedSkillPool? pool))
+            {
+                problems.Add(new ModuleDiagnostic("character.skill-pools", $"Unknown creation skill pool '{poolId}'.", creation.Module, creation.File, "$.skill_pools"));
+                return false;
+            }
+
+            IReadOnlyDictionary<string, decimal> skillSpends = allocations[poolId];
+            EvaluatedSkillPool? aliasTarget = pool.AliasPool is not null ? pools.GetValueOrDefault(pool.AliasPool) : null;
+
+            foreach ((string skillId, decimal amount) in skillSpends)
+            {
+                if (amount < 0m)
+                {
+                    problems.Add(new ModuleDiagnostic("character.skill-pools", $"Skill pool '{poolId}' allocation for '{skillId}' cannot be negative ({amount}).", creation.Module, creation.File, "$.skill_pools"));
+                    return false;
+                }
+
+                if (amount == 0m)
+                {
+                    continue;
+                }
+
+                bool allowedInPool = pool.AllowedSkills is null || pool.AllowedSkills.Contains(skillId);
+                bool allowedInAlias = aliasTarget is not null && (aliasTarget.AllowedSkills is null || aliasTarget.AllowedSkills.Contains(skillId));
+                if (!allowedInPool && !allowedInAlias)
+                {
+                    problems.Add(new ModuleDiagnostic("character.skill-pools", $"Skill '{skillId}' is not eligible in creation skill pool '{poolId}'.", creation.Module, creation.File, "$.skill_pools"));
+                    return false;
+                }
+
+                decimal nextTotal = checked(totalPerSkill.GetValueOrDefault(skillId) + amount);
+                if (pool.Cap is decimal poolCap && nextTotal > poolCap)
+                {
+                    problems.Add(new ModuleDiagnostic("character.skill-pools", $"Skill '{skillId}' total creation spend ({nextTotal}) exceeds pool '{poolId}' cap ({poolCap}).", creation.Module, creation.File, "$.skill_pools"));
+                    return false;
+                }
+
+                pool.Spent = checked(pool.Spent + amount);
+                totalPerSkill[skillId] = nextTotal;
+            }
+
+            if (pool.Spent > pool.Budget)
+            {
+                problems.Add(new ModuleDiagnostic("character.skill-pools", $"Skill pool '{poolId}' spent {pool.Spent}, exceeding its budget of {pool.Budget}.", creation.Module, creation.File, "$.skill_pools"));
+                return false;
+            }
+        }
+
+        foreach ((string skillId, decimal points) in totalPerSkill)
+        {
+            if (rankedSkillIds.Contains(skillId) && !rules.Stats.ContainsKey(skillId))
+            {
+                int addLevels = (int)decimal.Truncate(points);
+                if (addLevels > 0)
+                {
+                    if (character.RankedSkills.TryGetValue(skillId, out RankedSkill? existing))
+                    {
+                        character.RankedSkills[skillId] = existing with { Level = existing.Level + addLevels };
+                    }
+                    else
+                    {
+                        character.RankedSkills[skillId] = new RankedSkill(addLevels, 1);
+                    }
+                }
+            }
+            else
+            {
+                character.StatBonuses[skillId] = checked(character.StatBonuses.GetValueOrDefault(skillId) + points);
+            }
+        }
+
+        return true;
+    }
+
+    private sealed class SpellPickSlot
+    {
+        public required string School { get; init; }
+
+        public int Remaining { get; set; }
+
+        public required HashSet<Definition> Choices { get; init; }
+    }
+
+    private static bool ApplyStartingKitsAndSpellPicks(
+        RuleSet rules,
+        Definition creation,
+        Character character,
+        IReadOnlyList<Definition> classes,
+        IReadOnlyList<string>? spellPicks,
+        string? explicitPortrait,
+        DomainContext? hookContext,
+        List<ModuleDiagnostic> problems)
+    {
+        List<SpellPickSlot> pickSlots = [];
+        if (creation.Json.TryGetProperty("starting_kits", out JsonElement kitsEl) && kitsEl.ValueKind == JsonValueKind.Array)
+        {
+            int ki = 0;
+            foreach (JsonElement kitEl in kitsEl.EnumerateArray())
+            {
+                string kitPath = $"$.starting_kits[{ki}]";
+                bool matches = true;
+
+                if (rules.References.TryGetValue((creation, $"{kitPath}.class"), out Definition? kitClass))
+                {
+                    matches = classes.Contains(kitClass);
+                }
+
+                if (matches && rules.References.TryGetValue((creation, $"{kitPath}.race"), out Definition? kitRace))
+                {
+                    matches = character.Race == kitRace;
+                }
+
+                if (matches && kitEl.TryGetProperty("traits", out JsonElement kitTraits) && kitTraits.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (JsonProperty tp in kitTraits.EnumerateObject())
+                    {
+                        if (!character.Traits.TryGetValue(tp.Name, out string? actual)
+                            || !string.Equals(actual, tp.Value.GetString(), StringComparison.OrdinalIgnoreCase))
+                        {
+                            matches = false;
+                            break;
+                        }
+                    }
+                }
+
+                if (matches)
+                {
+                    if (kitEl.TryGetProperty("equipment", out JsonElement eqEl) && eqEl.ValueKind == JsonValueKind.Array)
+                    {
+                        for (int i = 0; i < eqEl.GetArrayLength(); i++)
+                        {
+                            Definition item = rules.Reference(creation, $"{kitPath}.equipment[{i}]");
+                            character.Equipment.Add(ItemCopy.Default(item));
+                        }
+                    }
+
+                    if (kitEl.TryGetProperty("pack", out JsonElement packEl) && packEl.ValueKind == JsonValueKind.Array)
+                    {
+                        for (int i = 0; i < packEl.GetArrayLength(); i++)
+                        {
+                            Definition item = rules.Reference(creation, $"{kitPath}.pack[{i}]");
+                            character.Pack.Add(ItemCopy.Default(item));
+                        }
+                    }
+
+                    if (kitEl.TryGetProperty("spells", out JsonElement spEl) && spEl.ValueKind == JsonValueKind.Array)
+                    {
+                        for (int i = 0; i < spEl.GetArrayLength(); i++)
+                        {
+                            Definition spell = rules.Reference(creation, $"{kitPath}.spells[{i}]");
+                            if (!character.Spells.Contains(spell))
+                            {
+                                character.Spells.Add(spell);
+                            }
+                        }
+                    }
+
+                    if (kitEl.TryGetProperty("spell_picks", out JsonElement picksEl) && picksEl.ValueKind == JsonValueKind.Array)
+                    {
+                        for (int pi = 0; pi < picksEl.GetArrayLength(); pi++)
+                        {
+                            JsonElement pickEl = picksEl[pi];
+                            string school = pickEl.GetProperty("school").GetString()!;
+                            int count = Math.Max(0, pickEl.GetProperty("count").GetInt32());
+                            HashSet<Definition> choices = [];
+                            JsonElement choicesEl = pickEl.GetProperty("choices");
+                            for (int ci = 0; ci < choicesEl.GetArrayLength(); ci++)
+                            {
+                                choices.Add(rules.Reference(creation, $"{kitPath}.spell_picks[{pi}].choices[{ci}]"));
+                            }
+
+                            pickSlots.Add(new SpellPickSlot { School = school, Remaining = count, Choices = choices });
+                        }
+                    }
+
+                    if (character.Portrait is null
+                        && rules.References.TryGetValue((creation, $"{kitPath}.portrait"), out Definition? kitPortrait))
+                    {
+                        character.Portrait = kitPortrait;
+                    }
+                }
+
+                ki++;
+            }
+        }
+
+        if (!RunCreationStepHook(
+            rules, hookContext, "kits", creation, character.Name, character.Race, classes.FirstOrDefault(),
+            character.Traits, character.Attributes, null, null, null, null, null, spellPicks, character,
+            out CreationStepDirective? directive, problems))
+        {
+            return false;
+        }
+
+        if (directive is not null)
+        {
+            ApplyItemAndSpellAdditions(rules, creation.Module, character, directive.Equipment, directive.Pack, directive.Spells, directive.Portrait, problems);
+            if (problems.Count > 0)
+            {
+                return false;
+            }
+        }
+
+        if (spellPicks is not null && spellPicks.Count > 0)
+        {
+            foreach (string rawSpell in spellPicks)
+            {
+                Definition? spell = ResolveByIdOrLocal(rules, DefinitionTypes.Spell, creation.Module, rawSpell);
+                if (spell is null)
+                {
+                    problems.Add(new ModuleDiagnostic("character.spell-picks", $"Unknown starting spell pick '{rawSpell}'.", creation.Module, creation.File, "$.starting_kits"));
+                    return false;
+                }
+
+                if (pickSlots.Count > 0)
+                {
+                    SpellPickSlot? slot = pickSlots.FirstOrDefault(s => s.Remaining > 0 && s.Choices.Contains(spell));
+                    if (slot is null)
+                    {
+                        problems.Add(new ModuleDiagnostic("character.spell-picks", $"Spell '{spell.QualifiedId}' is not eligible or exceeds the starting spell-pick budget.", creation.Module, creation.File, "$.starting_kits"));
+                        return false;
+                    }
+
+                    slot.Remaining--;
+                }
+
+                if (!character.Spells.Contains(spell))
+                {
+                    character.Spells.Add(spell);
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(explicitPortrait))
+        {
+            Definition? portrait = ResolveByIdOrLocal(rules, DefinitionTypes.Asset, creation.Module, explicitPortrait!);
+            if (portrait is null)
+            {
+                problems.Add(new ModuleDiagnostic("character.portrait", $"Unknown portrait asset '{explicitPortrait}'."));
+                return false;
+            }
+
+            character.Portrait = portrait;
+        }
+
+        return problems.Count == 0;
+    }
+
+    private static bool RunCreationStepHook(
+        RuleSet rules,
+        DomainContext? hookContext,
+        string stage,
+        Definition creation,
+        string name,
+        Definition? race,
+        Definition? characterClass,
+        IReadOnlyDictionary<string, string> traits,
+        IReadOnlyDictionary<string, decimal> attributes,
+        decimal? bonusBudget,
+        int? bonusCap,
+        IReadOnlyDictionary<string, decimal>? bonusAllocations,
+        IReadOnlyDictionary<string, decimal>? poolBudgets,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, decimal>>? poolAllocations,
+        IReadOnlyList<string>? spellPicks,
+        Character? character,
+        out CreationStepDirective? directive,
+        List<ModuleDiagnostic> problems)
+    {
+        directive = null;
+        if (hookContext is null)
+        {
+            return true;
+        }
+
+        JsonObject draft = new()
+        {
+            ["traits"] = DictToJson(traits),
+            ["attributes"] = DecDictToJson(attributes),
+            ["bonus_budget"] = bonusBudget,
+            ["bonus_cap"] = bonusCap,
+            ["bonus_allocations"] = bonusAllocations is not null ? DecDictToJson(bonusAllocations) : new JsonObject(),
+            ["pool_budgets"] = poolBudgets is not null ? DecDictToJson(poolBudgets) : new JsonObject(),
+            ["pool_allocations"] = PoolAllocationsToJson(poolAllocations),
+            ["spell_picks"] = spellPicks is not null ? new JsonArray(spellPicks.Select(s => (JsonNode)s).ToArray()) : new JsonArray(),
+            ["equipment"] = character is not null ? new JsonArray(character.Equipment.Copies.Select(c => (JsonNode)c.Item.QualifiedId).ToArray()) : new JsonArray(),
+            ["pack"] = character is not null ? new JsonArray(character.Pack.Copies.Select(c => (JsonNode)c.Item.QualifiedId).ToArray()) : new JsonArray(),
+            ["spells"] = character is not null ? new JsonArray(character.Spells.Select(s => (JsonNode)s.QualifiedId).ToArray()) : new JsonArray(),
+            ["portrait"] = character?.Portrait?.QualifiedId,
+        };
+
+        CreationStepQuery query = new(
+            stage,
+            creation.QualifiedId,
+            name,
+            race?.QualifiedId ?? "",
+            characterClass?.QualifiedId ?? "",
+            draft.ToJsonString());
+
+        bool claimed = rules.Domains.TryAsk(RpgHooks.CreationStep, hookContext, query, out CreationStepAnswer? answer);
+        if (!claimed)
+        {
+            return true;
+        }
+
+        if (answer is null)
+        {
+            problems.Add(new ModuleDiagnostic("character.creation-hook", $"creation.step ('{stage}') failed during script execution."));
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(answer.ResponseJson))
+        {
+            return true;
+        }
+
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(answer.ResponseJson!);
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                problems.Add(new ModuleDiagnostic("character.creation-hook", $"creation.step ('{stage}') must return a JSON object."));
+                return false;
+            }
+
+            if (root.TryGetProperty("error", out JsonElement errEl) && errEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(errEl.GetString()))
+            {
+                problems.Add(new ModuleDiagnostic("character.creation-hook", errEl.GetString()!));
+                return false;
+            }
+
+            directive = new CreationStepDirective(
+                Attributes: ReadDecMap(root, "attributes"),
+                Traits: ReadStringMap(root, "traits"),
+                BonusBudget: root.TryGetProperty("bonus_budget", out JsonElement bbEl) && bbEl.TryGetDecimal(out decimal bb) ? bb : null,
+                BonusCap: root.TryGetProperty("bonus_cap", out JsonElement bcEl) && bcEl.TryGetInt32(out int bc) ? bc : null,
+                AutoSpend: ReadDecMap(root, "auto_spend"),
+                PoolBudgets: ReadDecMap(root, "pool_budgets"),
+                Equipment: ReadStringList(root, "equipment"),
+                Pack: ReadStringList(root, "pack"),
+                Spells: ReadStringList(root, "spells"),
+                Portrait: root.TryGetProperty("portrait", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String ? pEl.GetString() : null);
+
+            return true;
+        }
+        catch (JsonException ex)
+        {
+            problems.Add(new ModuleDiagnostic("character.creation-hook", $"creation.step ('{stage}') returned invalid JSON: {ex.Message}"));
+            return false;
+        }
+    }
+
+    private static bool RunCreationFinalizeHook(
+        RuleSet rules,
+        Definition creation,
+        Character character,
+        DomainContext? hookContext,
+        List<ModuleDiagnostic> problems)
+    {
+        if (hookContext is null)
+        {
+            return true;
+        }
+
+        JsonObject summary = new()
+        {
+            ["name"] = character.Name,
+            ["race"] = character.Race?.QualifiedId,
+            ["class_id"] = character.Class?.QualifiedId,
+            ["traits"] = DictToJson(character.Traits),
+            ["attributes"] = DecDictToJson(character.Attributes),
+            ["stat_bonuses"] = DecDictToJson(character.StatBonuses),
+            ["ranked_skills"] = RankedSkillsToJson(character.RankedSkills),
+            ["balances"] = DecDictToJson(character.Balances),
+            ["tags"] = new JsonArray(character.Tags.Order(StringComparer.Ordinal).Select(t => (JsonNode)t).ToArray()),
+            ["spells"] = new JsonArray(character.Spells.Select(s => (JsonNode)s.QualifiedId).ToArray()),
+            ["equipment"] = new JsonArray(character.Equipment.Copies.Select(c => (JsonNode)c.Item.QualifiedId).ToArray()),
+            ["pack"] = new JsonArray(character.Pack.Copies.Select(c => (JsonNode)c.Item.QualifiedId).ToArray()),
+            ["portrait"] = character.Portrait?.QualifiedId,
+        };
+
+        CreationFinalizeQuery query = new(
+            creation.QualifiedId,
+            character.Name,
+            character.Race?.QualifiedId ?? "",
+            character.Class?.QualifiedId ?? "",
+            summary.ToJsonString());
+
+        bool claimed = rules.Domains.TryAsk(RpgHooks.CreationFinalize, hookContext, query, out CreationFinalizeAnswer? answer);
+        if (!claimed)
+        {
+            return true;
+        }
+
+        if (answer is null)
+        {
+            problems.Add(new ModuleDiagnostic("character.creation-finalize", "creation.finalize failed during script execution."));
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(answer.ResponseJson))
+        {
+            return true;
+        }
+
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(answer.ResponseJson!);
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                problems.Add(new ModuleDiagnostic("character.creation-finalize", "creation.finalize must return a JSON object."));
+                return false;
+            }
+
+            if (root.TryGetProperty("error", out JsonElement errEl) && errEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(errEl.GetString()))
+            {
+                problems.Add(new ModuleDiagnostic("character.creation-finalize", errEl.GetString()!));
+                return false;
+            }
+
+            if (ReadDecMap(root, "attributes") is Dictionary<string, decimal> attrOverrides)
+            {
+                foreach ((string k, decimal v) in attrOverrides)
+                {
+                    if (character.Attributes.ContainsKey(k))
+                    {
+                        character.Attributes[k] = v;
+                    }
+                }
+            }
+
+            if (ReadDecMap(root, "stat_bonuses") is Dictionary<string, decimal> bonusOverrides)
+            {
+                foreach ((string k, decimal v) in bonusOverrides)
+                {
+                    character.StatBonuses[k] = v;
+                }
+            }
+
+            if (ReadStringMap(root, "traits") is Dictionary<string, string> traitOverrides)
+            {
+                foreach ((string k, string v) in traitOverrides)
+                {
+                    character.Traits[k] = v;
+                }
+            }
+
+            if (ReadStringList(root, "tags") is List<string> tagList)
+            {
+                foreach (string tag in tagList)
+                {
+                    character.Tags.Add(tag);
+                }
+            }
+
+            if (ReadDecMap(root, "balances") is Dictionary<string, decimal> balOverrides)
+            {
+                foreach ((string k, decimal v) in balOverrides)
+                {
+                    character.Balances[k] = v;
+                }
+            }
+
+            ApplyItemAndSpellAdditions(
+                rules,
+                creation.Module,
+                character,
+                ReadStringList(root, "equipment"),
+                ReadStringList(root, "pack"),
+                ReadStringList(root, "spells"),
+                root.TryGetProperty("portrait", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String ? pEl.GetString() : null,
+                problems);
+
+            if (root.TryGetProperty("maps", out JsonElement mapsEl) && mapsEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty mapProp in mapsEl.EnumerateObject())
+                {
+                    if (mapProp.Value.ValueKind != JsonValueKind.Object)
+                    {
+                        continue;
+                    }
+
+                    if (!character.Maps.TryGetValue(mapProp.Name, out SortedDictionary<string, decimal>? map))
+                    {
+                        map = new SortedDictionary<string, decimal>(StringComparer.Ordinal);
+                        character.Maps[mapProp.Name] = map;
+                    }
+
+                    foreach (JsonProperty entry in mapProp.Value.EnumerateObject())
+                    {
+                        if (entry.Value.TryGetDecimal(out decimal val))
+                        {
+                            map[entry.Name] = val;
+                        }
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("bitsets", out JsonElement bitsEl) && bitsEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty bitProp in bitsEl.EnumerateObject())
+                {
+                    if (bitProp.Value.ValueKind != JsonValueKind.Array)
+                    {
+                        continue;
+                    }
+
+                    if (!character.Bitsets.TryGetValue(bitProp.Name, out SortedSet<int>? set))
+                    {
+                        set = [];
+                        character.Bitsets[bitProp.Name] = set;
+                    }
+
+                    foreach (JsonElement idxEl in bitProp.Value.EnumerateArray())
+                    {
+                        if (idxEl.TryGetInt32(out int bit) && bit >= 0)
+                        {
+                            set.Add(bit);
+                        }
+                    }
+                }
+            }
+
+            return problems.Count == 0;
+        }
+        catch (JsonException ex)
+        {
+            problems.Add(new ModuleDiagnostic("character.creation-finalize", $"creation.finalize returned invalid JSON: {ex.Message}"));
+            return false;
+        }
+    }
+
+    private static void ApplyStepAttributeAndTraitOverrides(
+        CreationStepDirective? directive,
+        Dictionary<string, decimal> scores,
+        Dictionary<string, string> resolvedTraits)
+    {
+        if (directive?.Attributes is Dictionary<string, decimal> attrOv)
+        {
+            foreach ((string k, decimal v) in attrOv)
+            {
+                if (scores.ContainsKey(k))
+                {
+                    scores[k] = v;
+                }
+            }
+        }
+
+        if (directive?.Traits is Dictionary<string, string> traitOv)
+        {
+            foreach ((string k, string v) in traitOv)
+            {
+                resolvedTraits[k] = v;
+            }
+        }
+    }
+
+    private static void ApplyItemAndSpellAdditions(
+        RuleSet rules,
+        string defaultModule,
+        Character character,
+        IReadOnlyList<string>? equipment,
+        IReadOnlyList<string>? pack,
+        IReadOnlyList<string>? spells,
+        string? portrait,
+        List<ModuleDiagnostic> problems)
+    {
+        if (equipment is not null)
+        {
+            foreach (string rawItem in equipment)
+            {
+                Definition? item = ResolveByIdOrLocal(rules, DefinitionTypes.Item, defaultModule, rawItem);
+                if (item is null)
+                {
+                    problems.Add(new ModuleDiagnostic("character.kit", $"Creation hook referenced unknown equipment item '{rawItem}'."));
+                }
+                else
+                {
+                    character.Equipment.Add(ItemCopy.Default(item));
+                }
+            }
+        }
+
+        if (pack is not null)
+        {
+            foreach (string rawItem in pack)
+            {
+                Definition? item = ResolveByIdOrLocal(rules, DefinitionTypes.Item, defaultModule, rawItem);
+                if (item is null)
+                {
+                    problems.Add(new ModuleDiagnostic("character.kit", $"Creation hook referenced unknown pack item '{rawItem}'."));
+                }
+                else
+                {
+                    character.Pack.Add(ItemCopy.Default(item));
+                }
+            }
+        }
+
+        if (spells is not null)
+        {
+            foreach (string rawSpell in spells)
+            {
+                Definition? spell = ResolveByIdOrLocal(rules, DefinitionTypes.Spell, defaultModule, rawSpell);
+                if (spell is null)
+                {
+                    problems.Add(new ModuleDiagnostic("character.kit", $"Creation hook referenced unknown spell '{rawSpell}'."));
+                }
+                else if (!character.Spells.Contains(spell))
+                {
+                    character.Spells.Add(spell);
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(portrait))
+        {
+            Definition? asset = ResolveByIdOrLocal(rules, DefinitionTypes.Asset, defaultModule, portrait!);
+            if (asset is null)
+            {
+                problems.Add(new ModuleDiagnostic("character.kit", $"Creation hook referenced unknown portrait asset '{portrait}'."));
+            }
+            else
+            {
+                character.Portrait = asset;
+            }
+        }
+    }
+
+    private static Definition? ResolveByIdOrLocal(RuleSet rules, DefinitionType type, string defaultModule, string rawId)
+    {
+        string trimmed = rawId.Trim();
+        if (rules.Find(type, trimmed, out _) is Definition exact)
+        {
+            return exact;
+        }
+
+        if (!trimmed.Contains(':') && rules.Find(type, $"{defaultModule}:{trimmed}", out _) is Definition qualified)
+        {
+            return qualified;
+        }
+
+        return rules.OfType(type).FirstOrDefault(d => string.Equals(d.Id, trimmed, StringComparison.Ordinal));
+    }
+
+    private static Creature BuildDraftCreature(
+        Definition? race,
+        Definition? characterClass,
+        IReadOnlyDictionary<string, decimal> scores,
+        IReadOnlyDictionary<string, string> traits)
+    {
+        Creature creature = new("self")
+        {
+            Race = race,
+            Class = characterClass,
+            Level = 1,
+        };
+        foreach ((string k, decimal v) in scores)
+        {
+            creature.Values[k] = v;
+        }
+
+        foreach ((string k, string v) in traits)
+        {
+            creature.Traits[k] = v;
+        }
+
+        return creature;
+    }
+
+    private static JsonObject DictToJson(IReadOnlyDictionary<string, string> dict)
+    {
+        JsonObject obj = [];
+        foreach ((string k, string v) in dict.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            obj[k] = v;
+        }
+
+        return obj;
+    }
+
+    private static JsonObject DecDictToJson(IReadOnlyDictionary<string, decimal> dict)
+    {
+        JsonObject obj = [];
+        foreach ((string k, decimal v) in dict.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            obj[k] = v;
+        }
+
+        return obj;
+    }
+
+    private static JsonObject RankedSkillsToJson(IReadOnlyDictionary<string, RankedSkill> skills)
+    {
+        JsonObject obj = [];
+        foreach ((string k, RankedSkill v) in skills.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            obj[k] = new JsonObject { ["level"] = v.Level, ["tier"] = v.Tier };
+        }
+
+        return obj;
+    }
+
+    private static JsonObject PoolAllocationsToJson(IReadOnlyDictionary<string, IReadOnlyDictionary<string, decimal>>? allocs)
+    {
+        JsonObject obj = [];
+        if (allocs is null)
+        {
+            return obj;
+        }
+
+        foreach ((string poolId, IReadOnlyDictionary<string, decimal> spends) in allocs.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            obj[poolId] = DecDictToJson(spends);
+        }
+
+        return obj;
+    }
+
+    private static Dictionary<string, decimal>? ReadDecMap(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out JsonElement el) || el.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        Dictionary<string, decimal> result = new(StringComparer.Ordinal);
+        foreach (JsonProperty p in el.EnumerateObject())
+        {
+            if (p.Value.TryGetDecimal(out decimal val))
+            {
+                result[p.Name] = val;
+            }
+        }
+
+        return result;
+    }
+
+    private static Dictionary<string, string>? ReadStringMap(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out JsonElement el) || el.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        Dictionary<string, string> result = new(StringComparer.Ordinal);
+        foreach (JsonProperty p in el.EnumerateObject())
+        {
+            if (p.Value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(p.Value.GetString()))
+            {
+                result[p.Name] = p.Value.GetString()!.Trim();
+            }
+        }
+
+        return result;
+    }
+
+    private static List<string>? ReadStringList(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out JsonElement el) || el.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        List<string> result = [];
+        foreach (JsonElement item in el.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+            {
+                result.Add(item.GetString()!.Trim());
+            }
+        }
+
+        return result;
+    }
+}

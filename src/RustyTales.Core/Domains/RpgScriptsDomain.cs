@@ -442,6 +442,9 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.EventPoint(RpgHooks.DialogueTopicAsked);
         domain.HookPoint(RpgHooks.DialogueInput);
         domain.HookPoint(RpgHooks.ActionTableOpcode);
+        domain.HookPoint(RpgHooks.CreationStep);
+        domain.HookPoint(RpgHooks.CreationFinalize);
+        domain.HookPoint(RpgHooks.CharacterImportLegacy);
         domain.EventPoint(RpgHooks.VoxelSupportLost);
         domain.HookPoint(RpgHooks.RecipesList);
         domain.HookPoint(RpgHooks.ItemUse);

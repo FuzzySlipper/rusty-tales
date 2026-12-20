@@ -39,7 +39,12 @@ public sealed record CreationRequest(
     IReadOnlyList<string>? Careers = null,
     IReadOnlyList<string>? SkillTables = null,
     IReadOnlyList<string>? Benefits = null,
-    int Terms = 0);
+    int Terms = 0,
+    IReadOnlyDictionary<string, string>? Traits = null,
+    IReadOnlyDictionary<string, decimal>? BonusAllocations = null,
+    IReadOnlyDictionary<string, IReadOnlyDictionary<string, decimal>>? PoolAllocations = null,
+    IReadOnlyList<string>? SpellPicks = null,
+    string? Portrait = null);
 
 /// <summary>A choice a character makes: <see cref="Count"/> features of any of <see cref="Kinds"/>, and what grants it, for messages.</summary>
 public sealed record Grant(IReadOnlyList<string> Kinds, int Count, string From)
@@ -140,11 +145,55 @@ public static partial class CharacterRules
             return null;
         }
 
+        // Stage 1: Resolve declared first-class character traits (for example gender) + creation.step("traits").
+        Sdk.DomainContext? hookContext = BuildCreationHookContext(rules, dice);
+        Dictionary<string, string> resolvedTraits = new(StringComparer.Ordinal);
+        Dictionary<string, decimal> traitStatModifiers = new(StringComparer.Ordinal);
+        HashSet<string> traitTags = new(StringComparer.Ordinal);
+        if (!ResolveCreationTraits(rules, creation, request, race, characterClass, scores, resolvedTraits, traitStatModifiers, traitTags, hookContext, problems))
+        {
+            return null;
+        }
+
         if (race is not null)
         {
             Adjust(race, scores);
+        }
+
+        foreach ((string attr, decimal delta) in traitStatModifiers)
+        {
+            if (scores.ContainsKey(attr))
+            {
+                scores[attr] = checked(scores[attr] + delta);
+            }
+        }
+
+        // Stage 2: creation.step("attributes") + race limits.
+        if (!RunCreationStepHook(rules, hookContext, "attributes", creation, request.Name, race, characterClass, resolvedTraits, scores, null, null, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, null, out CreationStepDirective? attrDirective, problems))
+        {
+            return null;
+        }
+
+        ApplyStepAttributeAndTraitOverrides(attrDirective, scores, resolvedTraits);
+
+        if (race is not null)
+        {
             CheckRaceLimits(race, scores, problems);
         }
+
+        // Stage 3: Bonus attribute points (rolled budget, optional class auto-spend, manual allocation, cap) + creation.step("bonus").
+        if (!ApplyBonusPointsStage(rules, creation, request, race, classes, scores, resolvedTraits, evaluator, hookContext, problems))
+        {
+            return null;
+        }
+
+        // Stage 4: creation.step("class") + race/class & class attribute requirement checks.
+        if (!RunCreationStepHook(rules, hookContext, "class", creation, request.Name, race, characterClass, resolvedTraits, scores, null, null, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, null, out CreationStepDirective? classDirective, problems))
+        {
+            return null;
+        }
+
+        ApplyStepAttributeAndTraitOverrides(classDirective, scores, resolvedTraits);
 
         if (classes.Count > 1)
         {
@@ -166,6 +215,16 @@ public static partial class CharacterRules
         }
 
         Character character = new() { Name = request.Name, Modules = modules, Race = race, Creation = creation };
+        foreach ((string tk, string tv) in resolvedTraits)
+        {
+            character.Traits[tk] = tv;
+        }
+
+        foreach (string tag in traitTags)
+        {
+            character.Tags.Add(tag);
+        }
+
         foreach ((string id, decimal score) in scores)
         {
             character.Attributes[id] = score;
@@ -220,6 +279,11 @@ public static partial class CharacterRules
                 return null;
             }
 
+            if (!SpendNamedSkillPools(rules, creation, character, classes, request.PoolAllocations, evaluator, hookContext, problems))
+            {
+                return null;
+            }
+
             StartTracks(rules, character, evaluator);
             InitializeStartingPoolsAndMaps(rules, character, evaluator);
             foreach ((string currency, decimal amount) in StartingBalances(rules, creation, character, evaluator, problems))
@@ -227,8 +291,18 @@ public static partial class CharacterRules
                 character.Balances[currency] = amount;
             }
 
+            if (!ApplyStartingKitsAndSpellPicks(rules, creation, character, classes, request.SpellPicks, request.Portrait, hookContext, problems))
+            {
+                return null;
+            }
+
             if (request.Lifepath is string lifepath
                 && !RunLifepath(rules, character, lifepath, request.Careers, request.SkillTables, request.Benefits, request.Terms, dice, problems))
+            {
+                return null;
+            }
+
+            if (!RunCreationFinalizeHook(rules, creation, character, hookContext, problems))
             {
                 return null;
             }

@@ -112,6 +112,9 @@ public sealed class Character
     /// <summary>General-purpose string tags carried directly on this character (persisted across saves and readable in expressions and scripts).</summary>
     public HashSet<string> Tags { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>First-class persisted character traits (for example <c>gender</c>, <c>alignment</c>), readable via <c>self.trait.&lt;id&gt;</c> and script queries.</summary>
+    public SortedDictionary<string, string> Traits { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Persistent character-scoped keyed numeric maps (e.g. per-NPC affinity, custom counters) carried across reorders, roster swaps, and saves.</summary>
     public Dictionary<string, SortedDictionary<string, decimal>> Maps { get; } = new(StringComparer.Ordinal);
 
@@ -337,6 +340,11 @@ public sealed class Character
             copy.Tags.Add(tag);
         }
 
+        foreach ((string tk, string tv) in Traits)
+        {
+            copy.Traits[tk] = tv;
+        }
+
         foreach ((string mapName, SortedDictionary<string, decimal> map) in Maps)
         {
             copy.Maps[mapName] = new SortedDictionary<string, decimal>(map, StringComparer.Ordinal);
@@ -413,6 +421,11 @@ public sealed class Character
         foreach (string tag in Tags)
         {
             creature.Tags.Add(tag);
+        }
+
+        foreach ((string tk, string tv) in Traits)
+        {
+            creature.Traits[tk] = tv;
         }
 
         return creature;

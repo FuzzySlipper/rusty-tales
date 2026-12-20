@@ -595,9 +595,63 @@ public static partial class DefinitionTypes
         }
         """);
 
+    private static readonly ObjectKind CreationTraitOption = new(
+    [
+        new("id", new TextKind(), true, "Stable option ID recorded on the character (for example \"male\" or \"female\"), readable via self.trait.<trait_id>."),
+        new("name", new TextKind(), true, "Display name for UI/CLI choice screens."),
+        new("modifiers", new MapKind(new StatKind(true), new NumberKind()), false, "Optional attribute score adjustments applied when this option is selected (for example { \"str\": -1, \"pie\": 1 })."),
+        new("tags", new ListKind(new TextKind()), false, "Optional character tags added when this option is selected."),
+    ]);
+
+    private static readonly ObjectKind CreationTrait = new(
+    [
+        new("id", new TextKind(), true, "Trait key (for example \"gender\" or \"alignment\"), readable via self.trait.<id>."),
+        new("name", new TextKind(), true, "Display name for the trait."),
+        new("required", new BooleanKind(), false, "When true, creation requires selecting one of the declared options."),
+        new("default", new TextKind(), false, "Optional default option ID when the caller omits this trait."),
+        new("options", new ListKind(CreationTraitOption), true, "Selectable options for this trait."),
+    ]);
+
+    private static readonly ObjectKind CreationBonusPoints = new(
+    [
+        new("roll", Shared.SelfNumber, true, "Formula or dice expression for the bonus attribute-point pool (for example \"1d10 + 5\")."),
+        new("cap", new IntegerKind(), false, "Optional maximum attribute score reachable with bonus points (for example 18)."),
+        new("auto_spend", new BooleanKind(), false, "When true, points are automatically spent from the bonus pool to meet the selected class's attribute minima before applying manual bonus allocations."),
+    ]);
+
+    private static readonly ObjectKind CreationSkillPool = new(
+    [
+        new("id", new TextKind(), true, "Pool identifier (for example \"weaponry\", \"physical\", \"academia\", \"personal\")."),
+        new("name", new TextKind(), true, "Display name for the skill pool."),
+        new("budget", Shared.SelfNumber, true, "Formula or dice expression evaluating to this pool's point budget."),
+        new("cap", new NumberKind(), false, "Optional maximum points spendable on any single skill during creation."),
+        new("skills", new ListKind(new TextKind()), false, "Eligible derived stat or ranked skill IDs for this pool (omit to allow any skill named by class_skills or all declared skills)."),
+        new("class_skills", new MapKind(new ReferenceKind("class"), new ListKind(new TextKind())), false, "Optional per-class skill eligibility mask overriding or narrowing `skills`."),
+        new("alias_pool", new TextKind(), false, "Optional pool ID this pool aliases to (for example \"personal\"): unspent points or allocations targeting aliased skills may draw from or forward to that pool."),
+    ]);
+
+    private static readonly ObjectKind CreationSpellPick = new(
+    [
+        new("school", new TextKind(), true, "Logical school/group identifier for this pick budget."),
+        new("count", new IntegerKind(), true, "Number of starting spells to pick from `choices`."),
+        new("choices", new ListKind(new ReferenceKind("spell")), true, "Eligible starting spells for this pick."),
+    ]);
+
+    private static readonly ObjectKind CreationStartingKit = new(
+    [
+        new("class", new ReferenceKind("class"), false, "Optional class filter: applies only to characters taking this class."),
+        new("race", new ReferenceKind("race"), false, "Optional race filter: applies only to characters of this race."),
+        new("traits", new MapKind(new TextKind(), new TextKind()), false, "Optional trait value filter (all named trait values must match)."),
+        new("equipment", new ListKind(new ReferenceKind("item")), false, "Starting equipped items granted by this kit."),
+        new("pack", new ListKind(new ReferenceKind("item")), false, "Starting pack items granted by this kit."),
+        new("spells", new ListKind(new ReferenceKind("spell")), false, "Starting known spells automatically granted by this kit."),
+        new("spell_picks", new ListKind(CreationSpellPick), false, "Optional player-chosen starting spell pick budgets granted by this kit."),
+        new("portrait", new ReferenceKind("asset", "picture"), false, "Optional default portrait asset when no explicit portrait is supplied."),
+    ]);
+
     public static DefinitionType CharacterCreation { get; } = new(
         "character-creation",
-        "How new characters are made: how attribute scores are made (rolled, an arranged array, point buy or boosts), staged profession and personal skill points, the features every character chooses, and starting balances. A ruleset may offer several; one marked default is used when none is named.",
+        "How new characters are made: how attribute scores are made (rolled, an arranged array, point buy or boosts), selectable traits (such as gender), bonus attribute points, staged or multi-pool skill points, starting kits/spell picks, features, and starting balances. A ruleset may offer several; one marked default is used when none is named.",
         [
             new("name", new TextKind(), true, "Display name."),
             new("attributes", new ListKind(new StatKind(true)), true, "Every attribute once, in the order rolls are taken and sheets show them."),
@@ -612,9 +666,13 @@ public static partial class DefinitionTypes
             new("costs", new ReferenceKind("table"), false, "Method point-buy: a table from a score to its total cost from the base, for example rows [8, 0], [9, 1], ..., [18, 16]."),
             new("boost", new IntegerKind(), false, "Method boosts: how much each boost raises an attribute."),
             new("boosts", Shared.Boosts.Kind, false, "Method boosts: boosts every new character has besides those of its race, creation features and class; usually free ones ({})."),
+            new("traits", new ListKind(CreationTrait), false, "Optional selectable first-class character traits (for example gender) with attribute modifiers and tags, readable via self.trait.<id>."),
+            new("bonus_points", CreationBonusPoints, false, "Optional rolled bonus attribute-point stage supporting class-minimum auto-spend and per-attribute caps."),
             new("starting", new MapKind(new ReferenceKind("class"), new MapKind(new ReferenceKind("currency"), Shared.SelfNumber)), false, "Starting balances for each class it names, by currency; a class it doesn't name uses its own \"starting\" map. Without either, characters start with none."),
             new("features", new ListKind(new ObjectKind([Shared.GrantKind, Shared.GrantKinds, Shared.GrantCount])), false, "Features every new character chooses, for example a background and a heritage."),
             new("skill_points", Shared.SkillPoints, false, "Optional second creation step: after attributes and feature choices, spend the profession and personal budgets on the listed derived skills. Profession points are limited by the selected profession's `skills`; personal points may use any listed skill."),
+            new("skill_pools", new ListKind(CreationSkillPool), false, "Optional multiple named creation skill pools with per-class eligibility masks, caps, and optional alias_pool forwarding."),
+            new("starting_kits", new ListKind(CreationStartingKit), false, "Optional ruleset-defined starting equipment, pack items, spells, spell-pick budgets, and default portraits filtered by class, race, or traits."),
             new("lifepath", new ReferenceKind("lifepath"), false, "The optional term-by-term career procedure available to this creation. The CLI or Game supplies the career, table and benefit choices.")
         ],
         """

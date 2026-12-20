@@ -1,10 +1,14 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Characters;
 
@@ -35,6 +39,16 @@ public sealed record CharacterImportResult(Character? Character, IReadOnlyList<s
     public bool Succeeded => Character is not null && Problems.Count == 0;
 }
 
+/// <summary>Outcome of a declared legacy binary/external character import via the <c>character.import</c> hook.</summary>
+public sealed record LegacyCharacterImportResult(
+    Character? Character,
+    IReadOnlyDictionary<string, Value> StoryFlags,
+    IReadOnlyList<string> Log,
+    IReadOnlyList<ModuleDiagnostic> Problems)
+{
+    public bool Succeeded => Character is not null && Problems.Count == 0;
+}
+
 /// <summary>
 /// Best-effort, fail-open character importer: brings a character built under a
 /// baseline ruleset into any campaign (or ruleset + extensions) sharing that
@@ -57,16 +71,208 @@ public static class CharacterImport
         return Import(document.RootElement, path, targetSet, campaign, policy);
     }
 
-    public static CharacterImportResult Import(JsonElement root, string sourceLabel, ModuleSet targetSet, Definition? campaign = null, CharacterImportPolicy? policy = null, ModuleStamp? knownRuleset = null)
+    /// <summary>Imports a legacy binary or external-format character file through the ruleset/campaign's declared <c>character.import</c> hook.</summary>
+    public static LegacyCharacterImportResult ImportLegacyFile(
+        string path,
+        string format,
+        ModuleSet targetSet,
+        Definition? campaign = null,
+        CharacterImportPolicy? policy = null,
+        DiceRoller? dice = null)
+    {
+        if (!File.Exists(path))
+        {
+            return new LegacyCharacterImportResult(
+                null,
+                new Dictionary<string, Value>(StringComparer.Ordinal),
+                [],
+                [new ModuleDiagnostic("character.import.legacy", $"Legacy character file '{path}' was not found.", File: path)]);
+        }
+
+        byte[] raw = File.ReadAllBytes(path);
+        return ImportLegacy(raw, format, path, targetSet, campaign, policy, dice);
+    }
+
+    /// <summary>Decodes raw legacy character bytes via the <c>character.import</c> hook and imports the resulting canonical character record into <paramref name="targetSet"/>.</summary>
+    public static LegacyCharacterImportResult ImportLegacy(
+        byte[] rawBytes,
+        string format,
+        string sourceLabel,
+        ModuleSet targetSet,
+        Definition? campaign = null,
+        CharacterImportPolicy? policy = null,
+        DiceRoller? dice = null)
+    {
+        if (targetSet.Rules is null)
+        {
+            return new LegacyCharacterImportResult(
+                null,
+                new Dictionary<string, Value>(StringComparer.Ordinal),
+                [],
+                [new ModuleDiagnostic("character.import.legacy", "The target module set has no loaded ruleset.", File: sourceLabel)]);
+        }
+
+        ModuleStamp? targetRuleset = Character.RulesetStampOf(targetSet);
+        if (targetRuleset is null)
+        {
+            return new LegacyCharacterImportResult(
+                null,
+                new Dictionary<string, Value>(StringComparer.Ordinal),
+                [],
+                [new ModuleDiagnostic("character.import.legacy", "The target module set does not contain a ruleset module.", File: sourceLabel)]);
+        }
+
+        return ImportLegacy(rawBytes, format, sourceLabel, targetSet.Rules, Character.StampsOf(targetSet), targetRuleset, campaign, policy, dice);
+    }
+
+    /// <summary>Decodes raw legacy character bytes via the <c>character.import</c> hook against a loaded <see cref="RuleSet"/>.</summary>
+    public static LegacyCharacterImportResult ImportLegacy(
+        byte[] rawBytes,
+        string format,
+        string sourceLabel,
+        RuleSet rules,
+        IReadOnlyList<ModuleStamp> targetStamps,
+        ModuleStamp targetRuleset,
+        Definition? campaign = null,
+        CharacterImportPolicy? policy = null,
+        DiceRoller? dice = null)
     {
         List<ModuleDiagnostic> problems = [];
         List<string> log = [];
+        Dictionary<string, Value> storyFlags = new(StringComparer.Ordinal);
+
+        string effectiveFormat = string.IsNullOrWhiteSpace(format) ? "auto" : format.Trim();
+        DomainContext hookContext = new(DomainState.New(rules.Domains), rules, rules.Domains, dice, [], rules.Scripts);
+        CharacterImportLegacyQuery query = new(
+            effectiveFormat,
+            sourceLabel,
+            rawBytes.Length,
+            Convert.ToBase64String(rawBytes),
+            targetRuleset.Id,
+            campaign?.QualifiedId ?? "");
+
+        bool claimed = rules.Domains.TryAsk(RpgHooks.CharacterImportLegacy, hookContext, query, out CharacterImportLegacyAnswer? answer);
+        if (!claimed || string.IsNullOrWhiteSpace(answer?.ResponseJson))
+        {
+            problems.Add(new ModuleDiagnostic(
+                "character.import.legacy",
+                claimed && answer is null
+                    ? $"character.import hook failed while decoding '{sourceLabel}' (format '{effectiveFormat}')."
+                    : $"No character.import handler recognized format '{effectiveFormat}' ({rawBytes.Length} bytes) for '{sourceLabel}'.",
+                File: sourceLabel));
+            return new LegacyCharacterImportResult(null, storyFlags, log, problems);
+        }
+
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(answer!.ResponseJson!);
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                problems.Add(new ModuleDiagnostic("character.import.legacy", "character.import must return a JSON object.", File: sourceLabel));
+                return new LegacyCharacterImportResult(null, storyFlags, log, problems);
+            }
+
+            if (root.TryGetProperty("error", out JsonElement errEl) && errEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(errEl.GetString()))
+            {
+                problems.Add(new ModuleDiagnostic("character.import.legacy", errEl.GetString()!, File: sourceLabel));
+                return new LegacyCharacterImportResult(null, storyFlags, log, problems);
+            }
+
+            if (root.TryGetProperty("log", out JsonElement logEl) && logEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement entry in logEl.EnumerateArray())
+                {
+                    if (entry.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(entry.GetString()))
+                    {
+                        log.Add(entry.GetString()!);
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("story_flags", out JsonElement flagsEl) && flagsEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty fp in flagsEl.EnumerateObject())
+                {
+                    switch (fp.Value.ValueKind)
+                    {
+                        case JsonValueKind.True:
+                        case JsonValueKind.False:
+                            storyFlags[fp.Name] = Value.Of(fp.Value.GetBoolean());
+                            break;
+                        case JsonValueKind.Number when fp.Value.TryGetDecimal(out decimal num):
+                            storyFlags[fp.Name] = Value.Of(num);
+                            break;
+                        case JsonValueKind.String:
+                            storyFlags[fp.Name] = Value.Of(fp.Value.GetString() ?? "");
+                            break;
+                    }
+                }
+            }
+
+            JsonElement charEl = root.TryGetProperty("character", out JsonElement wrapped) && wrapped.ValueKind == JsonValueKind.Object
+                ? wrapped
+                : root;
+
+            CharacterImportResult inner = ImportCore(charEl, sourceLabel, rules, targetStamps, targetRuleset, campaign, policy, knownRuleset: targetRuleset);
+            log.AddRange(inner.Log);
+            problems.AddRange(inner.Problems);
+            if (!inner.Succeeded || inner.Character is null)
+            {
+                return new LegacyCharacterImportResult(null, storyFlags, log, problems);
+            }
+
+            if (root.TryGetProperty("maps", out JsonElement topMaps) && topMaps.ValueKind == JsonValueKind.Object)
+            {
+                ImportMapsElement(topMaps, inner.Character);
+            }
+
+            if (root.TryGetProperty("bitsets", out JsonElement topBits) && topBits.ValueKind == JsonValueKind.Object)
+            {
+                ImportBitsetsElement(topBits, inner.Character);
+            }
+
+            return new LegacyCharacterImportResult(inner.Character, storyFlags, log, problems);
+        }
+        catch (JsonException ex)
+        {
+            problems.Add(new ModuleDiagnostic("character.import.legacy", $"character.import returned invalid JSON: {ex.Message}", File: sourceLabel));
+            return new LegacyCharacterImportResult(null, storyFlags, log, problems);
+        }
+    }
+
+    public static CharacterImportResult Import(JsonElement root, string sourceLabel, ModuleSet targetSet, Definition? campaign = null, CharacterImportPolicy? policy = null, ModuleStamp? knownRuleset = null)
+    {
+        List<ModuleDiagnostic> problems = [];
         RuleSet? rules = targetSet.Rules;
         if (rules is null)
         {
             problems.Add(new ModuleDiagnostic("character.import", "The target module set has no loaded ruleset.", File: sourceLabel));
-            return new CharacterImportResult(null, log, problems);
+            return new CharacterImportResult(null, [], problems);
         }
+
+        ModuleStamp? targetRuleset = Character.RulesetStampOf(targetSet);
+        if (targetRuleset is null)
+        {
+            problems.Add(new ModuleDiagnostic("character.import", "The target module set does not contain a ruleset module.", File: sourceLabel));
+            return new CharacterImportResult(null, [], problems);
+        }
+
+        return ImportCore(root, sourceLabel, rules, Character.StampsOf(targetSet), targetRuleset, campaign, policy, knownRuleset);
+    }
+
+    private static CharacterImportResult ImportCore(
+        JsonElement root,
+        string sourceLabel,
+        RuleSet rules,
+        IReadOnlyList<ModuleStamp> targetStamps,
+        ModuleStamp targetRuleset,
+        Definition? campaign,
+        CharacterImportPolicy? policy,
+        ModuleStamp? knownRuleset)
+    {
+        List<ModuleDiagnostic> problems = [];
+        List<string> log = [];
 
         if (root.ValueKind != JsonValueKind.Object)
         {
@@ -88,12 +294,6 @@ public static class CharacterImport
         }
 
         string name = nameElement.GetString()!;
-        ModuleStamp? targetRuleset = Character.RulesetStampOf(targetSet);
-        if (targetRuleset is null)
-        {
-            problems.Add(new ModuleDiagnostic("character.import", "The target module set does not contain a ruleset module.", File: sourceLabel));
-            return new CharacterImportResult(null, log, problems);
-        }
 
         List<ModuleStamp> sourceStamps = ReadStamps(root);
         if (!CheckRulesetCompatibility(targetRuleset, knownRuleset, sourceStamps, sourceLabel, problems))
@@ -153,7 +353,7 @@ public static class CharacterImport
         Character character = new()
         {
             Name = name,
-            Modules = Character.StampsOf(targetSet),
+            Modules = targetStamps,
             Race = race,
             Creation = creation,
             Lifepath = lifepath,
@@ -177,11 +377,13 @@ public static class CharacterImport
             ImportLifepathTerms(root, lifepath, character, log);
         }
 
-        // 7. Persistent stat bonuses, skill allocations, marks, and milestone features.
+        // 7. Persistent stat bonuses, skill allocations, marks, milestone features, traits, tags, ranked skills, pack, maps, and bitsets.
+        //    (Traits/tags/maps/bitsets run before equipment & tracks so `equip_when` and derived expressions can read `self.trait.*`.)
         ImportStatBonuses(root, rules, character, log);
         ImportSkillAllocations(root, rules, character, log);
         ImportSkillMarks(root, rules, character, log);
         ImportMilestoneFeatures(root, rules, character, log);
+        ImportTraitsTagsAndCollections(root, rules, character, log);
 
         // 8. Balances (keep currencies declared in target ruleset).
         ImportBalances(root, rules, character, log);
@@ -1135,5 +1337,136 @@ public static class CharacterImport
     {
         int colon = reference.IndexOf(':');
         return colon >= 0 ? reference[(colon + 1)..] : reference;
+    }
+
+    private static void ImportTraitsTagsAndCollections(JsonElement root, RuleSet rules, Character character, List<string> log)
+    {
+        if (root.TryGetProperty("traits", out JsonElement traitsEl) && traitsEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty p in traitsEl.EnumerateObject())
+            {
+                if (p.Value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(p.Value.GetString()))
+                {
+                    character.Traits[p.Name] = p.Value.GetString()!.Trim();
+                }
+            }
+        }
+
+        if (root.TryGetProperty("tags", out JsonElement tagsEl) && tagsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in tagsEl.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                {
+                    character.Tags.Add(item.GetString()!.Trim());
+                }
+            }
+        }
+
+        if (root.TryGetProperty("ranked_skills", out JsonElement rankedEl) && rankedEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty p in rankedEl.EnumerateObject())
+            {
+                if (p.Value.ValueKind == JsonValueKind.Object
+                    && p.Value.TryGetProperty("level", out JsonElement lvEl) && lvEl.TryGetInt32(out int lv) && lv >= 1)
+                {
+                    int tier = p.Value.TryGetProperty("tier", out JsonElement trEl) && trEl.TryGetInt32(out int tr) && tr >= 1 ? tr : 1;
+                    character.RankedSkills[p.Name] = new RankedSkill(lv, tier);
+                }
+                else if (p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out int rawLv) && rawLv >= 1)
+                {
+                    character.RankedSkills[p.Name] = new RankedSkill(rawLv, 1);
+                }
+            }
+        }
+
+        if (root.TryGetProperty("pack", out JsonElement packEl) && packEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement itemEl in packEl.EnumerateArray())
+            {
+                if (itemEl.ValueKind == JsonValueKind.Null)
+                {
+                    continue;
+                }
+
+                string? rawItem = itemEl.ValueKind == JsonValueKind.String
+                    ? itemEl.GetString()
+                    : (itemEl.ValueKind == JsonValueKind.Object && itemEl.TryGetProperty("item", out JsonElement idEl) ? idEl.GetString() : null);
+                if (string.IsNullOrWhiteSpace(rawItem))
+                {
+                    continue;
+                }
+
+                Definition? item = ResolveOptional(rules, DefinitionTypes.Item, rawItem, "pack item", log);
+                if (item is not null)
+                {
+                    character.Pack.Add(ItemCopy.Default(item));
+                }
+                else
+                {
+                    log.Add($"Dropped unknown pack item '{rawItem}'.");
+                }
+            }
+        }
+
+        if (root.TryGetProperty("maps", out JsonElement mapsEl) && mapsEl.ValueKind == JsonValueKind.Object)
+        {
+            ImportMapsElement(mapsEl, character);
+        }
+
+        if (root.TryGetProperty("bitsets", out JsonElement bitsEl) && bitsEl.ValueKind == JsonValueKind.Object)
+        {
+            ImportBitsetsElement(bitsEl, character);
+        }
+    }
+
+    private static void ImportMapsElement(JsonElement mapsEl, Character character)
+    {
+        foreach (JsonProperty mapProp in mapsEl.EnumerateObject())
+        {
+            if (mapProp.Value.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            if (!character.Maps.TryGetValue(mapProp.Name, out SortedDictionary<string, decimal>? map))
+            {
+                map = new SortedDictionary<string, decimal>(StringComparer.Ordinal);
+                character.Maps[mapProp.Name] = map;
+            }
+
+            foreach (JsonProperty entry in mapProp.Value.EnumerateObject())
+            {
+                if (entry.Value.TryGetDecimal(out decimal val))
+                {
+                    map[entry.Name] = val;
+                }
+            }
+        }
+    }
+
+    private static void ImportBitsetsElement(JsonElement bitsEl, Character character)
+    {
+        foreach (JsonProperty bitProp in bitsEl.EnumerateObject())
+        {
+            if (bitProp.Value.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            if (!character.Bitsets.TryGetValue(bitProp.Name, out SortedSet<int>? set))
+            {
+                set = [];
+                character.Bitsets[bitProp.Name] = set;
+            }
+
+            foreach (JsonElement idxEl in bitProp.Value.EnumerateArray())
+            {
+                if (idxEl.TryGetInt32(out int bit) && bit >= 0)
+                {
+                    set.Add(bit);
+                }
+            }
+        }
     }
 }

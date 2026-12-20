@@ -84,6 +84,9 @@ public sealed class Creature
     /// <summary>Per-character ranked skills keyed by local skill ID; read by skill_level(id) and skill_tier(id).</summary>
     public Dictionary<string, Characters.RankedSkill> RankedSkills { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Per-character first-class string traits (such as gender or alignment), readable as <c>self.trait.&lt;id&gt;</c> / <c>target.trait.&lt;id&gt;</c>.</summary>
+    public Dictionary<string, string> Traits { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Named dynamic resource pools carried on this creature (backed by <see cref="Durable"/>).</summary>
     public SortedDictionary<string, Combat.ResourcePoolValue> Pools => Durable.Pools;
 

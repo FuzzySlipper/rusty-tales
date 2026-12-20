@@ -891,6 +891,82 @@ public static class RpgHooks
         answerMayBeNull: true,
         nullPasses: true);
 
+    /// <summary>Asked at each stage of character creation to adjust budgets, stat/skill math, auto-spend, validation, or UI choice metadata.</summary>
+    public static HookPoint<CreationStepQuery, CreationStepAnswer> CreationStep { get; } = new(
+        "creation.step",
+        "Asked at each stage of character creation (`traits`, `attributes`, `bonus`, `class`, `skills`, `kits`). Return a JSON object ({ error?, attributes?, traits?, bonus_budget?, bonus_cap?, auto_spend?, pool_budgets?, choices?, equipment?, pack?, spells?, portrait? }) to customize budgets, stat/skill math, auto-spend, validation, or UI choice metadata, or null/undefined for default creation rules.",
+        [
+            new("stage", ExprType.Text, "Creation stage: \"traits\", \"attributes\", \"bonus\", \"class\", \"skills\", or \"kits\"."),
+            new("creation", ExprType.Text, "The character-creation definition (module:id).", "character-creation"),
+            new("name", ExprType.Text, "Character name."),
+            new("race", ExprType.Text, "Selected race (module:id), or \"\"."),
+            new("class_id", ExprType.Text, "Selected primary class (module:id), or \"\"."),
+            new("draft_json", ExprType.Text, "JSON serialization of the live character creation draft (traits, attributes, bonus budget/cap/allocations, skill pools, spell picks, kits)."),
+        ],
+        query =>
+        [
+            ("stage", ScriptArg.Of(query.Stage)),
+            ("creation", ScriptArg.Of(query.Creation)),
+            ("name", ScriptArg.Of(query.Name)),
+            ("race", ScriptArg.Of(query.Race)),
+            ("class_id", ScriptArg.Of(query.ClassId)),
+            ("draft_json", ScriptArg.Of(query.DraftJson)),
+        ],
+        ExprType.Text,
+        answer => new CreationStepAnswer(answer?.Text),
+        answerMayBeNull: true,
+        nullPasses: true);
+
+    /// <summary>Asked right before character creation completes to finalize stats, kits, spells, traits, tags, balances, portraits, maps, or bitsets.</summary>
+    public static HookPoint<CreationFinalizeQuery, CreationFinalizeAnswer> CreationFinalize { get; } = new(
+        "creation.finalize",
+        "Asked at the end of character creation after stats, skills, tracks, balances, and starting kits have been computed. Return a JSON object ({ error?, attributes?, stat_bonuses?, traits?, tags?, balances?, spells?, equipment?, pack?, portrait?, maps?, bitsets? }) to apply final setup (such as karma, per-NPC affinity maps, origin bitsets, or custom starting gear/spells), or null/undefined to leave the character as built.",
+        [
+            new("creation", ExprType.Text, "The character-creation definition (module:id).", "character-creation"),
+            new("name", ExprType.Text, "Character name."),
+            new("race", ExprType.Text, "Selected race (module:id), or \"\"."),
+            new("class_id", ExprType.Text, "Selected primary class (module:id), or \"\"."),
+            new("character_json", ExprType.Text, "Serialized JSON summary of the completed character."),
+        ],
+        query =>
+        [
+            ("creation", ScriptArg.Of(query.Creation)),
+            ("name", ScriptArg.Of(query.Name)),
+            ("race", ScriptArg.Of(query.Race)),
+            ("class_id", ScriptArg.Of(query.ClassId)),
+            ("character_json", ScriptArg.Of(query.CharacterJson)),
+        ],
+        ExprType.Text,
+        answer => new CreationFinalizeAnswer(answer?.Text),
+        answerMayBeNull: true,
+        nullPasses: true);
+
+    /// <summary>Asked when importing a legacy binary or custom-format character file into a target ruleset/campaign.</summary>
+    public static HookPoint<CharacterImportLegacyQuery, CharacterImportLegacyAnswer> CharacterImportLegacy { get; } = new(
+        "character.import",
+        "Asked by `CharacterImport.ImportLegacy` and `tales character import <file> --format <id>` (and `manage_roster` with `import_legacy`) to decode a legacy binary or external character record into canonical Tales character JSON. Return a JSON object (either a canonical CharacterFile object or `{ character, story_flags?, maps?, bitsets?, log?, error? }`), or null/undefined if this handler does not recognize the format.",
+        [
+            new("format", ExprType.Text, "Requested legacy format identifier (for example \"w6-432\" or \"auto\")."),
+            new("source", ExprType.Text, "Source file path or label."),
+            new("byte_length", ExprType.Number, "Exact byte length of the raw input record."),
+            new("data_base64", ExprType.Text, "Base64-encoded raw bytes of the legacy character record."),
+            new("ruleset", ExprType.Text, "Target ruleset module ID."),
+            new("campaign", ExprType.Text, "Target campaign qualified ID (module:id), or \"\"."),
+        ],
+        query =>
+        [
+            ("format", ScriptArg.Of(query.Format)),
+            ("source", ScriptArg.Of(query.Source)),
+            ("byte_length", ScriptArg.Of(query.ByteLength)),
+            ("data_base64", ScriptArg.Of(query.DataBase64)),
+            ("ruleset", ScriptArg.Of(query.Ruleset)),
+            ("campaign", ScriptArg.Of(query.Campaign)),
+        ],
+        ExprType.Text,
+        answer => new CharacterImportLegacyAnswer(answer?.Text),
+        answerMayBeNull: true,
+        nullPasses: true);
+
     /// <summary>Raised whenever runtime wall removal or cell opening removes the supporting wall behind a wall-mounted interactable, light, or tactical body.</summary>
     public static EventPoint<VoxelSupportLostRaised> VoxelSupportLost { get; } = new(
         "voxel.support_lost",
@@ -2026,3 +2102,38 @@ public sealed record ActionTableOpcodeQuery(
 
 /// <summary>Optional JSON control/effect directive returned by <see cref="RpgHooks.ActionTableOpcode"/>.</summary>
 public sealed record ActionTableOpcodeAnswer(string? ResponseJson);
+
+/// <summary>Asked at each stage of character creation.</summary>
+public sealed record CreationStepQuery(
+    string Stage,
+    string Creation,
+    string Name,
+    string Race,
+    string ClassId,
+    string DraftJson);
+
+/// <summary>Optional JSON overrides/validation returned by <see cref="RpgHooks.CreationStep"/>.</summary>
+public sealed record CreationStepAnswer(string? ResponseJson);
+
+/// <summary>Asked at the end of character creation before returning the finalized character.</summary>
+public sealed record CreationFinalizeQuery(
+    string Creation,
+    string Name,
+    string Race,
+    string ClassId,
+    string CharacterJson);
+
+/// <summary>Optional JSON finalization patch returned by <see cref="RpgHooks.CreationFinalize"/>.</summary>
+public sealed record CreationFinalizeAnswer(string? ResponseJson);
+
+/// <summary>Asked when importing a legacy binary or external character record.</summary>
+public sealed record CharacterImportLegacyQuery(
+    string Format,
+    string Source,
+    int ByteLength,
+    string DataBase64,
+    string Ruleset,
+    string Campaign);
+
+/// <summary>Optional canonical character JSON returned by <see cref="RpgHooks.CharacterImportLegacy"/>.</summary>
+public sealed record CharacterImportLegacyAnswer(string? ResponseJson);

@@ -98,6 +98,7 @@ interface String {
     readonly [index: number]: string;
     [Symbol.iterator](): IterableIterator<string>;
     charAt(index: number): string;
+    charCodeAt(index: number): number;
     indexOf(search: string, from?: number): number;
     lastIndexOf(search: string, from?: number): number;
     includes(search: string): boolean;
@@ -169,4 +170,8 @@ declare function isNaN(value: number): boolean;
 declare function isFinite(value: number): boolean;
 declare function parseInt(text: string, radix?: number): number;
 declare function parseFloat(text: string): number;
-declare function String(value?: unknown): string;
+interface StringConstructor {
+    (value?: unknown): string;
+    fromCharCode(...codes: number[]): string;
+}
+declare var String: StringConstructor;

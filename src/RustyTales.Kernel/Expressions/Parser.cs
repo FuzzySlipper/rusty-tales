@@ -227,9 +227,10 @@ public static class Parser
                     return new PathExpr(token.Column, token.Text, name.Text, variable.Text);
                 }
 
-                // A creature's conditions, check counts and tags (self.condition.<id>, self.rolled.<check>,
-                // self.tag.<tag>) and an item's tags and copy state (item.tag.<tag>, item.state.<key>) are read as PathExpr(root, name, key).
-                if (((token.Text is "self" or "target" && name.Text is "condition" or "rolled" or "tag" or "combat_effect")
+                // A creature's conditions, check counts, tags, traits and combat effects (self.condition.<id>,
+                // self.rolled.<check>, self.tag.<tag>, self.trait.<id>, self.combat_effect.<id>) and an item's
+                // tags and copy state (item.tag.<tag>, item.state.<key>) are read as PathExpr(root, name, key).
+                if (((token.Text is "self" or "target" && name.Text is "condition" or "rolled" or "tag" or "trait" or "combat_effect")
                         || (token.Text == "combat" && name.Text == "effect")
                         || (token.Text == "item" && name.Text is "tag" or "state")
                         || (token.Text == "gen" && name.Text is "param" or "count" or "spent" or "cells")
@@ -244,6 +245,7 @@ public static class Parser
                         {
                             "condition" => "a condition ID",
                             "rolled" => "a check ID",
+                            "trait" => "a trait ID",
                             "param" => "a parameter name",
                             "spent" => "a layer ID",
                             "count" or "distance" or "distance_unlocked" or "reachable" or "los" => "a feature name",

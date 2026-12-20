@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
@@ -5,7 +6,10 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Core.Domains;
 
@@ -170,6 +174,518 @@ public sealed class PartyDomain : ITalesDomain
         domain.Fact("level", "A member gains a level, or has the experience for one that waits on choices.");
         domain.ClockStep(new ClockStep(ClockPhase.Effects, "party.expire", (context, tick) => Expire(CampaignContext.Of(context), tick.EndMs)));
         domain.ClockJump(new ClockJumpHandler("party.expire", (context, jump) => Expire(CampaignContext.Of(context), jump.ToMs)));
+        domain.ScriptOperation(new ScriptOperation(SetCharacterTraitOp, ApplySetCharacterTrait));
+        domain.ScriptOperation(new ScriptOperation(ManageRosterOp, ApplyManageRoster));
+        domain.ScriptQuery(new ScriptQuery(
+            "roster_members",
+            "Returns every character across the active party (active: true) and reserve roster (active: false), with stable ID, name, race, class, level, portrait, and first-class traits.",
+            [],
+            ScriptField.RecordOf("members", RosterMemberInfo, "Active party and reserve roster characters.", list: true),
+            (context, _) => QueryRosterMembers(CampaignContext.Of(context))));
+    }
+
+    private static readonly ScriptRecord RosterMemberInfo = new(
+        "RosterMemberInfo",
+        "One character in the campaign's active party or reserve roster.",
+        [
+            new("id", ExprType.Text, "Stable deterministic character ID."),
+            new("name", ExprType.Text, "Character display name."),
+            new("active", ExprType.Boolean, "True when the character is in the active party; false when waiting in the reserve roster."),
+            new("race_id", ExprType.Text, "Qualified ID of the character's race, or null.", Nullable: true),
+            new("class_id", ExprType.Text, "Qualified ID of the character's primary class, or null.", Nullable: true),
+            new("class_text", ExprType.Text, "Human-readable class and level summary."),
+            new("level", ExprType.Number, "Total character level."),
+            new("portrait", ExprType.Text, "Qualified portrait asset ID, or null.", Nullable: true),
+            ScriptField.ScalarMap("traits", "First-class persisted character traits."),
+        ]);
+
+    private static readonly DefinitionType SetCharacterTraitOp = new(
+        "set_character_trait",
+        "Sets or clears a first-class character trait (for example \"gender\" -> \"female\") on an active party or reserve roster member.",
+        [
+            new("member", new TextKind(), true, "Target character (1-based party index, stable ID, or name across active party and roster)."),
+            new("trait", new TextKind(), true, "Trait ID (for example \"gender\" or \"alignment\")."),
+            new("value", new OrNullKind(new TextKind()), false, "New string trait value, or null/empty to remove the trait."),
+        ],
+        """{ "op": "set_character_trait", "member": "1", "trait": "gender", "value": "female" }""");
+
+    private static readonly DefinitionType ManageRosterOp = new(
+        "manage_roster",
+        "Mutates the campaign's active party and reserve roster: create a character via CharacterRules (with traits, bonus points, skill pools, starting kits, and hooks), import a legacy character record via `character.import`, or rename, delete, activate, or deactivate a member while enforcing slot and active-party limits.",
+        [
+            new("action", new EnumKind(["create", "delete", "rename", "activate", "deactivate", "import_legacy"]), true, "Roster action to perform."),
+            new("member", new TextKind(), false, "Target character selector (stable ID, name, or 1-based slot) for delete, rename, activate, or deactivate."),
+            new("name", new TextKind(), false, "New display name for rename (or fallback character name for create)."),
+            new("active", new BooleanKind(), false, "For create or import_legacy: when true, adds directly to the active party (within max_active); default false adds to the reserve roster."),
+            new("max_slots", new IntegerKind(), false, "Optional maximum total characters across active party + reserve roster (default 16)."),
+            new("max_active", new IntegerKind(), false, "Optional maximum active party members (defaults to campaign.party.max or 6)."),
+            new("request_json", new TextKind(), false, "For create: JSON object describing CreationRequest ({ name, class?, race?, attributes?, traits?, bonus_allocations?, pool_allocations?, spell_picks?, portrait?, creation?, features? })."),
+            new("format", new TextKind(), false, "For import_legacy: legacy format identifier passed to `character.import`."),
+            new("data_base64", new TextKind(), false, "For import_legacy: base64-encoded raw bytes of the legacy character record."),
+            new("source", new TextKind(), false, "For import_legacy: optional source label passed to `character.import`."),
+        ],
+        """{ "op": "manage_roster", "action": "rename", "member": "aria", "name": "Aria the Bold" }""");
+
+    private static ScriptArg QueryRosterMembers(CampaignContext campaign)
+    {
+        List<IReadOnlyList<(string Name, ScriptArg Value)>> rows = [];
+        void Append(Character c, bool active)
+        {
+            rows.Add(
+            [
+                ("id", ScriptArg.Of(c.EffectiveId)),
+                ("name", ScriptArg.Of(c.Name)),
+                ("active", ScriptArg.Of(active)),
+                ("race_id", c.Race is Definition r ? ScriptArg.Of(r.QualifiedId) : ScriptArg.Null),
+                ("class_id", c.Class is Definition cls ? ScriptArg.Of(cls.QualifiedId) : ScriptArg.Null),
+                ("class_text", ScriptArg.Of(c.ClassText)),
+                ("level", ScriptArg.Of(c.Level)),
+                ("portrait", c.Portrait is Definition p ? ScriptArg.Of(p.QualifiedId) : ScriptArg.Null),
+                ("traits", ScriptArg.Map(c.Traits.ToDictionary(e => e.Key, e => Value.Of(e.Value), StringComparer.Ordinal))),
+            ]);
+        }
+
+        foreach (Character m in campaign.Campaign.Party)
+        {
+            Append(m, true);
+        }
+
+        foreach (Character r in campaign.Campaign.Roster)
+        {
+            Append(r, false);
+        }
+
+        return ScriptArg.Records(rows);
+    }
+
+    private static void ApplySetCharacterTrait(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        string memberToken = json.GetProperty("member").GetString()!;
+        string trait = json.GetProperty("trait").GetString()!.Trim();
+        string? val = json.TryGetProperty("value", out JsonElement vEl) && vEl.ValueKind == JsonValueKind.String
+            ? vEl.GetString()
+            : null;
+
+        Character? target = FindRosterCharacter(campaign.Campaign, memberToken);
+        if (target is null)
+        {
+            campaign.FactSink.Add(new RefusedFact($"set_character_trait: no character matches '{memberToken}'."));
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(val))
+        {
+            target.Traits.Remove(trait);
+        }
+        else
+        {
+            target.Traits[trait] = val!.Trim();
+        }
+    }
+
+    private static void ApplyManageRoster(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        CampaignState state = campaign.Campaign;
+        string action = json.GetProperty("action").GetString()!;
+        int maxSlots = json.TryGetProperty("max_slots", out JsonElement msEl) && msEl.TryGetInt32(out int ms) && ms >= 1
+            ? ms
+            : CharacterRoster.DefaultMaxSlots;
+        (_, int campMax) = SizeOf(state.Campaign);
+        int defaultActive = campMax > 0 ? campMax : CharacterRoster.DefaultMaxActive;
+        int maxActive = json.TryGetProperty("max_active", out JsonElement maEl) && maEl.TryGetInt32(out int ma) && ma >= 1
+            ? ma
+            : defaultActive;
+        bool addActive = json.TryGetProperty("active", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.True;
+        string? memberToken = json.TryGetProperty("member", out JsonElement memEl) && memEl.ValueKind == JsonValueKind.String ? memEl.GetString() : null;
+        string? nameToken = json.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String ? nameEl.GetString() : null;
+
+        switch (action)
+        {
+            case "create":
+            {
+                if (state.Party.Count + state.Roster.Count >= maxSlots)
+                {
+                    campaign.FactSink.Add(new RefusedFact($"Roster is full ({state.Party.Count + state.Roster.Count}/{maxSlots} slots)."));
+                    return;
+                }
+
+                if (addActive && state.Party.Count >= maxActive)
+                {
+                    campaign.FactSink.Add(new RefusedFact($"Active party is full ({state.Party.Count}/{maxActive} members)."));
+                    return;
+                }
+
+                string? reqJson = json.TryGetProperty("request_json", out JsonElement rjEl) && rjEl.ValueKind == JsonValueKind.String ? rjEl.GetString() : null;
+                CreationRequest? req = ParseCreationRequestJson(reqJson, nameToken, campaign.FactSink);
+                if (req is null)
+                {
+                    return;
+                }
+
+                IReadOnlyList<ModuleStamp> stamps = InferModuleStamps(state, campaign.Rules);
+                List<ModuleDiagnostic> problems = [];
+                Character? created = CharacterRules.Create(campaign.Rules, stamps, req, context.Dice, problems);
+                if (created is null || problems.Count > 0)
+                {
+                    campaign.FactSink.Add(new RefusedFact(string.Join("; ", problems.Select(p => p.Message))));
+                    return;
+                }
+
+                EnsureUniqueCharacterId(state, created);
+                if (addActive)
+                {
+                    state.Party.Add(created);
+                }
+                else
+                {
+                    state.Roster.Add(created);
+                }
+
+                break;
+            }
+            case "import_legacy":
+            {
+                if (state.Party.Count + state.Roster.Count >= maxSlots)
+                {
+                    campaign.FactSink.Add(new RefusedFact($"Roster is full ({state.Party.Count + state.Roster.Count}/{maxSlots} slots)."));
+                    return;
+                }
+
+                if (addActive && state.Party.Count >= maxActive)
+                {
+                    campaign.FactSink.Add(new RefusedFact($"Active party is full ({state.Party.Count}/{maxActive} members)."));
+                    return;
+                }
+
+                string format = json.TryGetProperty("format", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String ? fEl.GetString()! : "auto";
+                string b64 = json.TryGetProperty("data_base64", out JsonElement dEl) && dEl.ValueKind == JsonValueKind.String ? dEl.GetString()! : "";
+                string source = json.TryGetProperty("source", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.String ? sEl.GetString()! : "legacy-import";
+                byte[] rawBytes;
+                try
+                {
+                    rawBytes = Convert.FromBase64String(b64);
+                }
+                catch (FormatException ex)
+                {
+                    campaign.FactSink.Add(new RefusedFact($"manage_roster import_legacy: invalid base64 payload: {ex.Message}"));
+                    return;
+                }
+
+                IReadOnlyList<ModuleStamp> stamps = InferModuleStamps(state, campaign.Rules);
+                ModuleStamp targetRuleset = stamps.FirstOrDefault() ?? new ModuleStamp(state.Campaign.Module, new ModuleVersion(1, 0, 0));
+                LegacyCharacterImportResult imported = CharacterImport.ImportLegacy(
+                    rawBytes,
+                    format,
+                    source,
+                    campaign.Rules,
+                    stamps,
+                    targetRuleset,
+                    state.Campaign,
+                    CharacterImportPolicy.FromCampaign(state.Campaign),
+                    context.Dice);
+                if (!imported.Succeeded || imported.Character is null)
+                {
+                    campaign.FactSink.Add(new RefusedFact(string.Join("; ", imported.Problems.Select(p => p.Message))));
+                    return;
+                }
+
+                EnsureUniqueCharacterId(state, imported.Character);
+                foreach ((string flagKey, Value flagVal) in imported.StoryFlags)
+                {
+                    state.Variables[flagKey] = flagVal;
+                }
+
+                if (addActive)
+                {
+                    state.Party.Add(imported.Character);
+                }
+                else
+                {
+                    state.Roster.Add(imported.Character);
+                }
+
+                break;
+            }
+            case "delete":
+            {
+                Character? target = !string.IsNullOrWhiteSpace(memberToken) ? FindRosterCharacter(state, memberToken!) : null;
+                if (target is null)
+                {
+                    campaign.FactSink.Add(new RefusedFact($"manage_roster delete: no character matches '{memberToken}'."));
+                    return;
+                }
+
+                if (!state.Roster.Remove(target))
+                {
+                    state.Party.Remove(target);
+                }
+
+                break;
+            }
+            case "rename":
+            {
+                Character? target = !string.IsNullOrWhiteSpace(memberToken) ? FindRosterCharacter(state, memberToken!) : null;
+                if (target is null)
+                {
+                    campaign.FactSink.Add(new RefusedFact($"manage_roster rename: no character matches '{memberToken}'."));
+                    return;
+                }
+
+                if (string.IsNullOrWhiteSpace(nameToken))
+                {
+                    campaign.FactSink.Add(new RefusedFact("manage_roster rename requires a non-empty 'name'."));
+                    return;
+                }
+
+                target.Name = nameToken!.Trim();
+                break;
+            }
+            case "activate":
+            {
+                Character? target = !string.IsNullOrWhiteSpace(memberToken) ? FindRosterCharacter(state, memberToken!) : null;
+                if (target is null)
+                {
+                    campaign.FactSink.Add(new RefusedFact($"manage_roster activate: no character matches '{memberToken}'."));
+                    return;
+                }
+
+                if (state.Party.Contains(target))
+                {
+                    return;
+                }
+
+                if (state.Party.Count >= maxActive)
+                {
+                    campaign.FactSink.Add(new RefusedFact($"Active party is full ({state.Party.Count}/{maxActive} members)."));
+                    return;
+                }
+
+                state.Roster.Remove(target);
+                state.Party.Add(target);
+                break;
+            }
+            case "deactivate":
+            {
+                Character? target = !string.IsNullOrWhiteSpace(memberToken) ? FindRosterCharacter(state, memberToken!) : null;
+                if (target is null)
+                {
+                    campaign.FactSink.Add(new RefusedFact($"manage_roster deactivate: no character matches '{memberToken}'."));
+                    return;
+                }
+
+                if (state.Roster.Contains(target))
+                {
+                    return;
+                }
+
+                state.Party.Remove(target);
+                state.Roster.Add(target);
+                break;
+            }
+        }
+    }
+
+    private static Character? FindRosterCharacter(CampaignState state, string selector)
+    {
+        string trimmed = selector.Trim();
+        if (int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out int idx)
+            && idx >= 1 && idx <= state.Party.Count)
+        {
+            return state.Party[idx - 1];
+        }
+
+        foreach (Character c in state.Party)
+        {
+            if (string.Equals(c.EffectiveId, trimmed, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(c.Name, trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                return c;
+            }
+        }
+
+        foreach (Character c in state.Roster)
+        {
+            if (string.Equals(c.EffectiveId, trimmed, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(c.Name, trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                return c;
+            }
+        }
+
+        return null;
+    }
+
+    private static IReadOnlyList<ModuleStamp> InferModuleStamps(CampaignState state, RuleSet rules)
+    {
+        Character? existing = state.Party.FirstOrDefault() ?? state.Roster.FirstOrDefault() ?? state.AbsentNpcs.FirstOrDefault();
+        if (existing is not null && existing.Modules.Count > 0)
+        {
+            return existing.Modules;
+        }
+
+        string? rulesModule = rules.OfType(DefinitionTypes.CharacterCreation).FirstOrDefault()?.Module
+            ?? rules.OfType(DefinitionTypes.Attribute).FirstOrDefault()?.Module
+            ?? state.Campaign.Module;
+        return [new ModuleStamp(rulesModule, new ModuleVersion(1, 0, 0))];
+    }
+
+    private static void EnsureUniqueCharacterId(CampaignState state, Character character)
+    {
+        HashSet<string> used = state.Party.Concat(state.Roster).Concat(state.AbsentNpcs)
+            .Select(c => c.EffectiveId)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(character.Id) && !used.Contains(character.Id!))
+        {
+            return;
+        }
+
+        string baseSlug = new string(character.Name.ToLowerInvariant().Select(ch => char.IsLetterOrDigit(ch) ? ch : '_').ToArray()).Trim('_');
+        if (baseSlug.Length == 0)
+        {
+            baseSlug = "hero";
+        }
+
+        string candidate = baseSlug;
+        int suffix = 2;
+        while (used.Contains(candidate))
+        {
+            candidate = $"{baseSlug}_{suffix}";
+            suffix++;
+        }
+
+        character.Id = candidate;
+    }
+
+    private static CreationRequest? ParseCreationRequestJson(string? requestJson, string? fallbackName, List<PlayFact> facts)
+    {
+        if (string.IsNullOrWhiteSpace(requestJson))
+        {
+            return new CreationRequest(fallbackName ?? "Unnamed", null, null);
+        }
+
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(requestJson!);
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                facts.Add(new RefusedFact("manage_roster create: request_json must be a JSON object."));
+                return null;
+            }
+
+            string name = root.TryGetProperty("name", out JsonElement nEl) && nEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(nEl.GetString())
+                ? nEl.GetString()!.Trim()
+                : (fallbackName ?? "Unnamed");
+            string? cls = root.TryGetProperty("class", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.String ? cEl.GetString() : null;
+            string? race = root.TryGetProperty("race", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.String ? rEl.GetString() : null;
+            string? creation = root.TryGetProperty("creation", out JsonElement crEl) && crEl.ValueKind == JsonValueKind.String ? crEl.GetString() : null;
+            string? portrait = root.TryGetProperty("portrait", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String ? pEl.GetString() : null;
+
+            Dictionary<string, decimal>? attrs = ReadDecimalObject(root, "attributes");
+            Dictionary<string, string>? traits = ReadStringObject(root, "traits");
+            Dictionary<string, decimal>? bonus = ReadDecimalObject(root, "bonus_allocations");
+            List<string>? features = ReadStringList(root, "features");
+            List<string>? spellPicks = ReadStringList(root, "spell_picks");
+
+            Dictionary<string, IReadOnlyDictionary<string, decimal>>? poolAllocs = null;
+            if (root.TryGetProperty("pool_allocations", out JsonElement paEl) && paEl.ValueKind == JsonValueKind.Object)
+            {
+                poolAllocs = new Dictionary<string, IReadOnlyDictionary<string, decimal>>(StringComparer.Ordinal);
+                foreach (JsonProperty poolProp in paEl.EnumerateObject())
+                {
+                    if (poolProp.Value.ValueKind == JsonValueKind.Object)
+                    {
+                        Dictionary<string, decimal> spends = new(StringComparer.Ordinal);
+                        foreach (JsonProperty sp in poolProp.Value.EnumerateObject())
+                        {
+                            if (sp.Value.TryGetDecimal(out decimal val))
+                            {
+                                spends[sp.Name] = val;
+                            }
+                        }
+
+                        poolAllocs[poolProp.Name] = spends;
+                    }
+                }
+            }
+
+            return new CreationRequest(
+                name,
+                cls,
+                race,
+                Attributes: attrs,
+                Creation: creation,
+                Features: features,
+                Traits: traits,
+                BonusAllocations: bonus,
+                PoolAllocations: poolAllocs,
+                SpellPicks: spellPicks,
+                Portrait: portrait);
+        }
+        catch (JsonException ex)
+        {
+            facts.Add(new RefusedFact($"manage_roster create: request_json is invalid JSON: {ex.Message}"));
+            return null;
+        }
+    }
+
+    private static Dictionary<string, decimal>? ReadDecimalObject(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out JsonElement el) || el.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        Dictionary<string, decimal> result = new(StringComparer.Ordinal);
+        foreach (JsonProperty p in el.EnumerateObject())
+        {
+            if (p.Value.TryGetDecimal(out decimal val))
+            {
+                result[p.Name] = val;
+            }
+        }
+
+        return result;
+    }
+
+    private static Dictionary<string, string>? ReadStringObject(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out JsonElement el) || el.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        Dictionary<string, string> result = new(StringComparer.Ordinal);
+        foreach (JsonProperty p in el.EnumerateObject())
+        {
+            if (p.Value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(p.Value.GetString()))
+            {
+                result[p.Name] = p.Value.GetString()!.Trim();
+            }
+        }
+
+        return result;
+    }
+
+    private static List<string>? ReadStringList(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out JsonElement el) || el.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        List<string> result = [];
+        foreach (JsonElement item in el.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+            {
+                result.Add(item.GetString()!.Trim());
+            }
+        }
+
+        return result;
     }
 
     /// <summary>Ends every party member's conditions whose clock-millisecond timer is at or before <paramref name="nowMs"/>.</summary>

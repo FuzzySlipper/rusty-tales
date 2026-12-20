@@ -116,6 +116,7 @@ internal static class RpgScriptReads
             ScriptField.RecordOf("tracks", MemberTrack, "The member's tracks in ID order.", list: true),
             new("conditions", ExprType.Text, "Active condition qualified IDs on the member.", List: true),
             new("tags", ExprType.Text, "General-purpose persisted tags carried by this character.", List: true),
+            ScriptField.ScalarMap("traits", "First-class persisted character traits (for example { gender: \"female\" })."),
             ScriptField.RecordOf("items", EquippedItem, "Equipped item copies in slot order, with tags and item_state.", list: true),
         ]);
 
@@ -436,7 +437,7 @@ internal static class RpgScriptReads
 
         const string itemCopyType = "{ place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; count: number; level: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }";
         const string fieldSpellType = "{ id: string; name: string; target: string; can_cast: boolean; reason: string | null }";
-        string partyType = "{ index: number; id: string; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; pools: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; tags: string[]; spells: string[]; memorised: string[]; memorised_chosen: boolean; prepared: string[]; field_spells: " + fieldSpellType + "[]; equipment: " + itemCopyType + "[]; pack: " + itemCopyType + "[] }[]";
+        string partyType = "{ index: number; id: string; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; pools: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; tags: string[]; traits: Record<string, string>; spells: string[]; memorised: string[]; memorised_chosen: boolean; prepared: string[]; field_spells: " + fieldSpellType + "[]; equipment: " + itemCopyType + "[]; pack: " + itemCopyType + "[] }[]";
         string packType = "{ shared: boolean; spaces: number; items: " + itemCopyType + "[]; by_member: Record<string, " + itemCopyType + "[]> }";
         const string balancesType = "{ totals: Record<string, number>; by_member: Record<string, Record<string, number>> }";
 
@@ -785,6 +786,7 @@ internal static class RpgScriptReads
                 ["balances"] = bals,
                 ["conditions"] = new JsonArray(m.Conditions.Select(c => (JsonNode)c.QualifiedId).ToArray()),
                 ["tags"] = new JsonArray(m.Tags.Order(StringComparer.Ordinal).Select(t => (JsonNode)t).ToArray()),
+                ["traits"] = TraitsToJsonObject(m.Traits),
                 ["spells"] = new JsonArray(effectiveSpells.Select(s => (JsonNode)s.QualifiedId).ToArray()),
                 ["memorised"] = new JsonArray(memorisedPlan.Select(s => (JsonNode)s.QualifiedId).ToArray()),
                 ["memorised_chosen"] = m.Memorised.Count > 0,
@@ -805,6 +807,17 @@ internal static class RpgScriptReads
         }
 
         return members;
+    }
+
+    private static JsonObject TraitsToJsonObject(IReadOnlyDictionary<string, string> traits)
+    {
+        JsonObject obj = [];
+        foreach ((string k, string v) in traits)
+        {
+            obj[k] = v;
+        }
+
+        return obj;
     }
 
     private static JsonNode ProjectPack(CampaignContext campaign)
@@ -1279,6 +1292,7 @@ internal static class RpgScriptReads
                 ("tracks", ScriptArg.Records(tracks)),
                 ("conditions", ScriptArg.List(member.Conditions.Select(condition => condition.QualifiedId))),
                 ("tags", ScriptArg.List(member.Tags.Order(StringComparer.Ordinal).ToList())),
+                ("traits", ScriptArg.Map(member.Traits.ToDictionary(e => e.Key, e => Value.Of(e.Value), StringComparer.Ordinal))),
                 ("items", ScriptArg.Records(items)),
             ]);
         }

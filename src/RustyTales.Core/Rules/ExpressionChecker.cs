@@ -336,6 +336,16 @@ internal sealed class ExpressionChecker(
             return ExprType.Boolean;
         }
 
+        if (path.Key is string creatureTrait && path.Name == "trait")
+        {
+            if (!DefinitionIds.IsValid(creatureTrait))
+            {
+                throw new ExpressionException($"'{creatureTrait}' is not a valid trait ID. Use {DefinitionIds.FormatDescription}.", path.Column);
+            }
+
+            return ExprType.Text;
+        }
+
         if (path.Key is string combatEffectTag && path.Name == "combat_effect")
         {
             if (!DefinitionIds.IsValid(combatEffectTag))
@@ -364,6 +374,11 @@ internal sealed class ExpressionChecker(
         if (path.Name == "tag")
         {
             throw new ExpressionException($"Read creature tags as {path.Root}.tag.<tag>.", path.Column);
+        }
+
+        if (path.Name == "trait")
+        {
+            throw new ExpressionException($"Read creature traits as {path.Root}.trait.<id>.", path.Column);
         }
 
         if (path.Name == "combat_effect")

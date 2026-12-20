@@ -3,6 +3,7 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Persistence;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
 
@@ -14,7 +15,7 @@ internal static class CharacterCommand
     private const string RandomScope = "tales.character";
 
     private const string Usage =
-        "Usage: tales character new --module <path> [--class <id>] [--race <id>] [--name <name>] [--attributes <id>=<n>,...] [--priority <id>,...] [--creation <id>] [--feature <id>,...] [--skill <id>=profession:<n>+personal:<n>,...] [--boosts <id>,...] [--spells <id>,...] [--equipment <id>,...] [--portrait <asset>] [--look <sheet>] [--choices <param>=<choice>,...] [--palette <zone>=#rrggbb,...] [--lifepath <id> --career <id>[,<id>...] [--terms <n>] [--skill-table <id>,...] [--benefit cash|material,...]] [--seed <n>] [--out <file>]\n"
+        "Usage: tales character new --module <path> [--class <id>] [--race <id>] [--name <name>] [--trait <k>=<v>,...] [--attributes <id>=<n>,...] [--bonus <id>=<n>,...] [--priority <id>,...] [--creation <id>] [--feature <id>,...] [--skill <id>=profession:<n>+personal:<n>,...] [--pool <pool>:<skill>=<n>,...] [--spell-pick <id>,...] [--boosts <id>,...] [--spells <id>,...] [--equipment <id>,...] [--portrait <asset>] [--look <sheet>] [--choices <param>=<choice>,...] [--palette <zone>=#rrggbb,...] [--lifepath <id> --career <id>[,<id>...] [--terms <n>] [--skill-table <id>,...] [--benefit cash|material,...]] [--seed <n>] [--out <file>]\n"
         + "       tales character skills <file> --module <path> --skill <id>=profession:<n>+personal:<n>,... [--lifepath <id> --career <id>[,<id>...] [--terms <n>] [--skill-table <id>,...] [--benefit cash|material,...]] [--seed <n>]\n"
         + "       tales character level <file> --module <path> --xp <n> [--trained] [--class <id>] [--feature <id>,...] [--boosts <id>,...] [--seed <n>]\n"
         + "       tales character spells <file> --module <path> [--set <id>,...] [--memorise <id>,...]\n"
@@ -23,7 +24,8 @@ internal static class CharacterCommand
         + "       tales character improve <file> --module <path> [--seed <n>]\n"
         + "       tales character former <file> --module <path> on|off\n"
         + "       tales character npc <file> --module <path> --id <id> --out <npc.json>\n"
-        + "       tales character import <file> --module <path> [--allow-higher-level] [--max-level <n>] [--out <file>]\n"
+        + "       tales character import <file> --module <path> [--format <id>] [--allow-higher-level] [--max-level <n>] [--out <file>]\n"
+        + "       tales character roster list|create|add|inspect|rename|delete|activate|deactivate|import --store <dir> [...]\n"
         + "       tales character show <file> --module <path>\n"
         + "Each also takes [--modules <dir>]... and [--extension <id>,...] (extension modules added to the set).";
 
@@ -46,8 +48,9 @@ internal static class CharacterCommand
             "spells" => Spells(args.Skip(1), output, workingDirectory, domains),
             "npc" => Npc(args.Skip(1), output, workingDirectory, domains),
             "import" => Import(args.Skip(1), output, workingDirectory, domains),
+            "roster" => Roster(args.Skip(1), output, workingDirectory, domains),
             "former" => Former(args.Skip(1), output, workingDirectory, domains),
-            _ => output.UsageError($"Unknown command 'character {args[0]}'. Character commands are new, skills, level, milestone, mark, improve, spells, former, npc, import and show.\n{Usage}"),
+            _ => output.UsageError($"Unknown command 'character {args[0]}'. Character commands are new, skills, level, milestone, mark, improve, spells, former, npc, import, roster and show.\n{Usage}"),
         };
     }
 
@@ -222,7 +225,7 @@ internal static class CharacterCommand
 
     private static int New(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--class", "--race", "--name", "--attributes", "--priority", "--creation", "--feature", "--skill", "--boosts", "--spells", "--equipment", "--portrait", "--look", "--choices", "--palette", "--lifepath", "--career", "--terms", "--skill-table", "--benefit", "--seed", "--out"], []);
+        (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--class", "--race", "--name", "--trait", "--attributes", "--bonus", "--priority", "--creation", "--feature", "--skill", "--pool", "--spell-pick", "--boosts", "--spells", "--equipment", "--portrait", "--look", "--choices", "--palette", "--lifepath", "--career", "--terms", "--skill-table", "--benefit", "--seed", "--out"], []);
         if (error is null && (parsed.Positionals.Count != 0 || parsed.Single("--module") is null))
         {
             error = Usage;
@@ -230,9 +233,18 @@ internal static class CharacterCommand
 
         ulong seed = 1;
         Dictionary<string, decimal>? attributes = null;
+        Dictionary<string, decimal>? bonusAllocations = null;
+        Dictionary<string, string>? traits = null;
+        Dictionary<string, IReadOnlyDictionary<string, decimal>>? poolAllocations = null;
         List<SkillAllocation>? skillPoints = null;
         int terms = 0;
-        error ??= ParseSeed(parsed, ref seed) ?? ParseAttributes(parsed.Single("--attributes"), out attributes) ?? ParseSkillPoints(parsed, out skillPoints) ?? ParseTerms(parsed, ref terms);
+        error ??= ParseSeed(parsed, ref seed)
+            ?? ParseAttributes(parsed.Single("--attributes"), out attributes)
+            ?? ParseAttributes(parsed.Single("--bonus"), out bonusAllocations)
+            ?? ParseTraits(parsed, out traits)
+            ?? ParsePoolAllocations(parsed, out poolAllocations)
+            ?? ParseSkillPoints(parsed, out skillPoints)
+            ?? ParseTerms(parsed, ref terms);
         if (error is not null)
         {
             return output.UsageError(error);
@@ -248,6 +260,7 @@ internal static class CharacterCommand
         // Core asks for a class and race only where the ruleset has them.
         string[] classes = parsed.Single("--class")?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) ?? [];
         List<string> careers = Values(parsed, "--career");
+        List<string> spellPicks = Values(parsed, "--spell-pick");
         CreationRequest request = new(
             parsed.Single("--name") ?? "Unnamed",
             classes.FirstOrDefault(),
@@ -263,7 +276,11 @@ internal static class CharacterCommand
             Careers: careers.Count == 0 ? null : careers,
             SkillTables: Values(parsed, "--skill-table"),
             Benefits: Values(parsed, "--benefit"),
-            Terms: terms);
+            Terms: terms,
+            Traits: traits,
+            BonusAllocations: bonusAllocations,
+            PoolAllocations: poolAllocations,
+            SpellPicks: spellPicks.Count == 0 ? null : spellPicks);
         List<ModuleDiagnostic> problems = [];
         (Character? character, IReadOnlyList<DiceRoll> rolls) = EngineDice.Run(seed, RandomScope, dice =>
             CharacterRules.Create(set.Rules, Character.StampsOf(set), request, dice, problems));
@@ -548,7 +565,7 @@ internal static class CharacterCommand
 
     private static int Import(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--max-level", "--out"], ["--allow-higher-level"]);
+        (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--format", "--max-level", "--out"], ["--allow-higher-level"]);
         if (error is null && (parsed.Positionals.Count != 1 || parsed.Single("--module") is null))
         {
             error = Usage;
@@ -584,37 +601,70 @@ internal static class CharacterCommand
             : CharacterImportPolicy.FromCampaign(campaign);
 
         string sourcePath = Path.GetFullPath(parsed.Positionals[0], workingDirectory);
-        CharacterImportResult result = CharacterImport.ImportFile(sourcePath, set, campaign, policy);
-        if (!result.Succeeded)
+        Character? importedChar;
+        IReadOnlyList<string> importLog;
+        IReadOnlyDictionary<string, Kernel.Expressions.Value>? storyFlags = null;
+
+        if (parsed.Single("--format") is string legacyFormat && !string.IsNullOrWhiteSpace(legacyFormat))
         {
-            return output.Problems(result.Problems.ToList());
+            LegacyCharacterImportResult legacy = CharacterImport.ImportLegacyFile(sourcePath, legacyFormat, set, campaign, policy);
+            if (!legacy.Succeeded)
+            {
+                return output.Problems(legacy.Problems.ToList());
+            }
+
+            importedChar = legacy.Character!;
+            importLog = legacy.Log;
+            storyFlags = legacy.StoryFlags;
+        }
+        else
+        {
+            CharacterImportResult result = CharacterImport.ImportFile(sourcePath, set, campaign, policy);
+            if (!result.Succeeded)
+            {
+                return output.Problems(result.Problems.ToList());
+            }
+
+            importedChar = result.Character!;
+            importLog = result.Log;
         }
 
         string? outPath = parsed.Single("--out") is string outFile ? Path.GetFullPath(outFile, workingDirectory) : null;
-        if (outPath is not null && Save(outPath, result.Character!, output) is int failed)
+        if (outPath is not null && Save(outPath, importedChar, output) is int failed)
         {
             return failed;
         }
 
         if (output.Json)
         {
+            Dictionary<string, object?>? flagsObj = storyFlags is not null && storyFlags.Count > 0
+                ? storyFlags.ToDictionary(e => e.Key, e => e.Value.Type switch
+                {
+                    Kernel.Expressions.ExprType.Boolean => (object?)e.Value.Boolean,
+                    Kernel.Expressions.ExprType.Number => e.Value.Number,
+                    _ => e.Value.Text,
+                }, StringComparer.Ordinal)
+                : null;
             output.WriteJson(new
             {
                 ok = true,
-                name = result.Character!.Name,
-                level = result.Character.Level,
-                class_text = result.Character.ClassText,
+                name = importedChar.Name,
+                level = importedChar.Level,
+                class_text = importedChar.ClassText,
+                traits = importedChar.Traits,
+                portrait = importedChar.Portrait?.QualifiedId,
                 path = outPath,
-                import_log = result.Log,
+                import_log = importLog,
+                story_flags = flagsObj,
             });
         }
         else
         {
-            output.CharacterSheet(set.Rules, result.Character!, outPath, null, [], []);
-            if (result.Log.Count > 0)
+            output.CharacterSheet(set.Rules, importedChar, outPath, null, [], []);
+            if (importLog.Count > 0)
             {
                 output.Line("Import log:");
-                foreach (string entry in result.Log)
+                foreach (string entry in importLog)
                 {
                     output.Line($"  - {entry}");
                 }
@@ -622,6 +672,334 @@ internal static class CharacterCommand
         }
 
         return TalesCli.Ok;
+    }
+
+    private static int Roster(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
+    {
+        List<string> list = args.ToList();
+        if (list.Count == 0)
+        {
+            return output.UsageError(Usage);
+        }
+
+        string sub = list[0];
+        IEnumerable<string> rest = list.Skip(1);
+        (Arguments parsed, string? error) = Arguments.Parse(
+            rest,
+            ["--store", "--module", "--modules", "--extension", "--name", "--class", "--race", "--trait", "--attributes", "--bonus", "--priority", "--creation", "--feature", "--skill", "--pool", "--spell-pick", "--portrait", "--format", "--max-slots", "--max-active", "--seed"],
+            ["--active"]);
+        if (error is not null)
+        {
+            return output.UsageError(error);
+        }
+
+        if (parsed.Single("--store") is not string storeArg || string.IsNullOrWhiteSpace(storeArg))
+        {
+            return output.UsageError("character roster requires --store <dir>.");
+        }
+
+        int maxSlots = CharacterRoster.DefaultMaxSlots;
+        if (parsed.Single("--max-slots") is string msText && (!int.TryParse(msText, NumberStyles.None, CultureInfo.InvariantCulture, out maxSlots) || maxSlots < 1))
+        {
+            return output.UsageError($"--max-slots must be a positive whole number, but was '{msText}'.");
+        }
+
+        int maxActive = CharacterRoster.DefaultMaxActive;
+        if (parsed.Single("--max-active") is string maText && (!int.TryParse(maText, NumberStyles.None, CultureInfo.InvariantCulture, out maxActive) || maxActive < 1))
+        {
+            return output.UsageError($"--max-active must be a positive whole number, but was '{maText}'.");
+        }
+
+        string storeDir = Path.GetFullPath(storeArg, workingDirectory);
+        using FileStateStore store = new(storeDir, CharacterStableStore.Scope);
+        List<string> warnings = [];
+        List<StableEntry> entries = CharacterStableStore.Load(store, warnings);
+
+        switch (sub)
+        {
+            case "list":
+            {
+                if (output.Json)
+                {
+                    output.WriteJson(new
+                    {
+                        ok = true,
+                        count = entries.Count,
+                        active_count = entries.Count(e => e.Active),
+                        max_slots = maxSlots,
+                        max_active = maxActive,
+                        entries = entries.Select((e, i) => new
+                        {
+                            slot = i + 1,
+                            id = e.Id,
+                            name = e.Name,
+                            race = e.Race,
+                            class_text = e.ClassText,
+                            level = e.Level,
+                            portrait = e.PortraitId,
+                            active = e.Active,
+                        }).ToList(),
+                        warnings,
+                    });
+                }
+                else
+                {
+                    for (int i = 0; i < entries.Count; i++)
+                    {
+                        StableEntry e = entries[i];
+                        output.Line($"{i + 1}. {e.Name} [{e.Id}] ({e.ClassText}){(e.Active ? " [ACTIVE]" : "")}");
+                    }
+                }
+
+                return TalesCli.Ok;
+            }
+            case "inspect":
+            {
+                if (parsed.Positionals.Count != 1)
+                {
+                    return output.UsageError("Usage: tales character roster inspect <id|slot> --store <dir>");
+                }
+
+                int idx = CharacterRoster.FindIndex(entries, parsed.Positionals[0]);
+                if (idx < 0)
+                {
+                    return output.UsageError($"No roster character matches '{parsed.Positionals[0]}'.");
+                }
+
+                StableEntry e = entries[idx];
+                if (output.Json)
+                {
+                    output.WriteJson(new { ok = true, slot = idx + 1, id = e.Id, name = e.Name, race = e.Race, class_text = e.ClassText, level = e.Level, portrait = e.PortraitId, active = e.Active, data = e.Data });
+                }
+                else
+                {
+                    output.Line($"{e.Name} [{e.Id}] ({e.ClassText}){(e.Active ? " [ACTIVE]" : "")}");
+                }
+
+                return TalesCli.Ok;
+            }
+            case "rename":
+            {
+                if (parsed.Positionals.Count != 1 || parsed.Single("--name") is not string newName)
+                {
+                    return output.UsageError("Usage: tales character roster rename <id|slot> --name <new-name> --store <dir>");
+                }
+
+                if (!CharacterRoster.TryRename(entries, parsed.Positionals[0], newName, out StableEntry? updated, out string? err))
+                {
+                    return output.UsageError(err!);
+                }
+
+                CharacterStableStore.Save(store, entries);
+                if (output.Json)
+                {
+                    output.WriteJson(new { ok = true, id = updated!.Id, name = updated.Name });
+                }
+                else
+                {
+                    output.Line($"Renamed {updated!.Id} to {updated.Name}.");
+                }
+
+                return TalesCli.Ok;
+            }
+            case "delete":
+            {
+                if (parsed.Positionals.Count != 1)
+                {
+                    return output.UsageError("Usage: tales character roster delete <id|slot> --store <dir>");
+                }
+
+                if (!CharacterRoster.TryDelete(entries, parsed.Positionals[0], out StableEntry? removed, out string? err))
+                {
+                    return output.UsageError(err!);
+                }
+
+                CharacterStableStore.Save(store, entries);
+                if (output.Json)
+                {
+                    output.WriteJson(new { ok = true, removed = removed!.Id, count = entries.Count });
+                }
+                else
+                {
+                    output.Line($"Deleted {removed!.Name} [{removed.Id}].");
+                }
+
+                return TalesCli.Ok;
+            }
+            case "activate":
+            case "deactivate":
+            {
+                if (parsed.Positionals.Count != 1)
+                {
+                    return output.UsageError($"Usage: tales character roster {sub} <id|slot> --store <dir>");
+                }
+
+                bool targetActive = sub == "activate";
+                if (!CharacterRoster.TrySetActive(entries, parsed.Positionals[0], targetActive, out StableEntry? updated, out string? err, maxActive))
+                {
+                    return output.UsageError(err!);
+                }
+
+                CharacterStableStore.Save(store, entries);
+                if (output.Json)
+                {
+                    output.WriteJson(new { ok = true, id = updated!.Id, active = updated.Active, active_count = entries.Count(e => e.Active) });
+                }
+                else
+                {
+                    output.Line($"{updated!.Name} [{updated.Id}] is now {(updated.Active ? "active" : "inactive")}.");
+                }
+
+                return TalesCli.Ok;
+            }
+            case "add":
+            {
+                if (parsed.Positionals.Count != 1 || parsed.Single("--module") is null)
+                {
+                    return output.UsageError("Usage: tales character roster add <character.json> --module <path> --store <dir> [--active]");
+                }
+
+                (ModuleSet set, Character? character, _, int? failure) = LoadCharacter(parsed, output, workingDirectory, domains);
+                if (failure is int code)
+                {
+                    return code;
+                }
+
+                StableEntry entry = CharacterRoster.CreateEntry(set, character!, existing: entries) with { Active = parsed.Has("--active") };
+                if (!CharacterRoster.TryAdd(entries, entry, out string? err, maxSlots, maxActive))
+                {
+                    return output.UsageError(err!);
+                }
+
+                CharacterStableStore.Save(store, entries);
+                if (output.Json)
+                {
+                    output.WriteJson(new { ok = true, id = entry.Id, name = entry.Name, active = entry.Active, count = entries.Count });
+                }
+                else
+                {
+                    output.Line($"Added {entry.Name} [{entry.Id}] to roster ({entries.Count}/{maxSlots}).");
+                }
+
+                return TalesCli.Ok;
+            }
+            case "create":
+            {
+                if (parsed.Single("--module") is null)
+                {
+                    return output.UsageError("Usage: tales character roster create --module <path> --store <dir> [--name <name>] [...]");
+                }
+
+                ulong seed = 1;
+                Dictionary<string, decimal>? attributes = null;
+                Dictionary<string, decimal>? bonusAllocations = null;
+                Dictionary<string, string>? traits = null;
+                Dictionary<string, IReadOnlyDictionary<string, decimal>>? poolAllocations = null;
+                List<SkillAllocation>? skillPoints = null;
+                string? parseErr = ParseSeed(parsed, ref seed)
+                    ?? ParseAttributes(parsed.Single("--attributes"), out attributes)
+                    ?? ParseAttributes(parsed.Single("--bonus"), out bonusAllocations)
+                    ?? ParseTraits(parsed, out traits)
+                    ?? ParsePoolAllocations(parsed, out poolAllocations)
+                    ?? ParseSkillPoints(parsed, out skillPoints);
+                if (parseErr is not null)
+                {
+                    return output.UsageError(parseErr);
+                }
+
+                ModuleSet set = Load(parsed, workingDirectory, domains);
+                if (set.Rules is null || !set.IsValid)
+                {
+                    return output.ModuleErrors(set);
+                }
+
+                string[] classes = parsed.Single("--class")?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) ?? [];
+                List<string> spellPicks = Values(parsed, "--spell-pick");
+                CreationRequest req = new(
+                    parsed.Single("--name") ?? "Unnamed",
+                    classes.FirstOrDefault(),
+                    parsed.Single("--race"),
+                    attributes,
+                    parsed.Single("--priority")?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries),
+                    parsed.Single("--creation"),
+                    Features(parsed),
+                    AlsoClasses: classes.Skip(1).ToList(),
+                    SkillPoints: skillPoints,
+                    Traits: traits,
+                    BonusAllocations: bonusAllocations,
+                    PoolAllocations: poolAllocations,
+                    SpellPicks: spellPicks.Count == 0 ? null : spellPicks,
+                    Portrait: parsed.Single("--portrait"));
+
+                List<ModuleDiagnostic> problems = [];
+                (Character? created, _) = EngineDice.Run(seed, RandomScope, dice =>
+                    CharacterRules.Create(set.Rules, Character.StampsOf(set), req, dice, problems));
+                if (created is null || problems.Count > 0)
+                {
+                    return output.Problems(problems);
+                }
+
+                StableEntry entry = CharacterRoster.CreateEntry(set, created, existing: entries) with { Active = parsed.Has("--active") };
+                if (!CharacterRoster.TryAdd(entries, entry, out string? addErr, maxSlots, maxActive))
+                {
+                    return output.UsageError(addErr!);
+                }
+
+                CharacterStableStore.Save(store, entries);
+                if (output.Json)
+                {
+                    output.WriteJson(new { ok = true, id = entry.Id, name = entry.Name, active = entry.Active, count = entries.Count });
+                }
+                else
+                {
+                    output.Line($"Created {entry.Name} [{entry.Id}] in roster ({entries.Count}/{maxSlots}).");
+                }
+
+                return TalesCli.Ok;
+            }
+            case "import":
+            {
+                if (parsed.Positionals.Count != 1 || parsed.Single("--module") is null)
+                {
+                    return output.UsageError("Usage: tales character roster import <file> --format <id> --module <path> --store <dir> [--active]");
+                }
+
+                ModuleSet set = Load(parsed, workingDirectory, domains);
+                if (set.Rules is null || !set.IsValid)
+                {
+                    return output.ModuleErrors(set);
+                }
+
+                Definition? campaign = set.Rules.OfType(DefinitionTypes.Campaign).FirstOrDefault(definition => definition.Module == set.Root?.Id);
+                string sourcePath = Path.GetFullPath(parsed.Positionals[0], workingDirectory);
+                string format = parsed.Single("--format") ?? "auto";
+                LegacyCharacterImportResult legacy = CharacterImport.ImportLegacyFile(sourcePath, format, set, campaign);
+                if (!legacy.Succeeded)
+                {
+                    return output.Problems(legacy.Problems.ToList());
+                }
+
+                StableEntry entry = CharacterRoster.CreateEntry(set, legacy.Character!, existing: entries) with { Active = parsed.Has("--active") };
+                if (!CharacterRoster.TryAdd(entries, entry, out string? addErr, maxSlots, maxActive))
+                {
+                    return output.UsageError(addErr!);
+                }
+
+                CharacterStableStore.Save(store, entries);
+                if (output.Json)
+                {
+                    output.WriteJson(new { ok = true, id = entry.Id, name = entry.Name, active = entry.Active, count = entries.Count, import_log = legacy.Log });
+                }
+                else
+                {
+                    output.Line($"Imported {entry.Name} [{entry.Id}] into roster ({entries.Count}/{maxSlots}).");
+                }
+
+                return TalesCli.Ok;
+            }
+            default:
+                return output.UsageError($"Unknown roster subcommand '{sub}'. Use list, create, add, inspect, rename, delete, activate, deactivate, or import.");
+        }
     }
 
     private static (ModuleSet Set, Character? Character, string Path, int? Failure) LoadCharacter(Arguments parsed, Output output, string workingDirectory, DomainRegistry domains)
@@ -705,6 +1083,67 @@ internal static class CharacterCommand
             }
         }
 
+        return null;
+    }
+
+    private static string? ParseTraits(Arguments parsed, out Dictionary<string, string>? traits)
+    {
+        traits = null;
+        List<string> raw = Values(parsed, "--trait");
+        if (raw.Count == 0)
+        {
+            return null;
+        }
+
+        traits = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (string pair in raw)
+        {
+            string[] parts = pair.Split('=', 2, StringSplitOptions.TrimEntries);
+            if (parts.Length != 2 || string.IsNullOrWhiteSpace(parts[0]) || string.IsNullOrWhiteSpace(parts[1]))
+            {
+                return $"--trait must be <id>=<value> pairs, like gender=female; '{pair}' isn't.";
+            }
+
+            traits[parts[0]] = parts[1];
+        }
+
+        return null;
+    }
+
+    private static string? ParsePoolAllocations(Arguments parsed, out Dictionary<string, IReadOnlyDictionary<string, decimal>>? allocations)
+    {
+        allocations = null;
+        List<string> raw = Values(parsed, "--pool");
+        if (raw.Count == 0)
+        {
+            return null;
+        }
+
+        Dictionary<string, Dictionary<string, decimal>> mutable = new(StringComparer.Ordinal);
+        foreach (string entry in raw)
+        {
+            string[] eqParts = entry.Split('=', 2, StringSplitOptions.TrimEntries);
+            if (eqParts.Length != 2 || !decimal.TryParse(eqParts[1], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out decimal amount))
+            {
+                return $"--pool must be <pool>:<skill>=<n> pairs, like weaponry:sword=3; '{entry}' isn't.";
+            }
+
+            string[] target = eqParts[0].Split(':', 2, StringSplitOptions.TrimEntries);
+            if (target.Length != 2 || string.IsNullOrWhiteSpace(target[0]) || string.IsNullOrWhiteSpace(target[1]))
+            {
+                return $"--pool must be <pool>:<skill>=<n> pairs, like weaponry:sword=3; '{entry}' isn't.";
+            }
+
+            if (!mutable.TryGetValue(target[0], out Dictionary<string, decimal>? poolMap))
+            {
+                poolMap = new Dictionary<string, decimal>(StringComparer.Ordinal);
+                mutable[target[0]] = poolMap;
+            }
+
+            poolMap[target[1]] = amount;
+        }
+
+        allocations = mutable.ToDictionary(e => e.Key, e => (IReadOnlyDictionary<string, decimal>)e.Value, StringComparer.Ordinal);
         return null;
     }
 

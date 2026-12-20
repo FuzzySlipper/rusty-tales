@@ -991,6 +991,7 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 {
                     "rolled" => Value.Of(creature.Rolled.GetValueOrDefault(key)),
                     "tag" => Value.Of(creature.HasTag(evaluator.Rules, key)),
+                    "trait" => Value.Of(creature.Traits.TryGetValue(key, out string? tv) ? tv : ""),
                     "combat_effect" => Value.Of(evaluator.Combat?.EffectPower?.Invoke(creature, key) ?? 0m),
                     _ => Value.Of(creature.Conditions.Any(held => held.Id == key)),
                 };
