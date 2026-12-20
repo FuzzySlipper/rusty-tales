@@ -278,14 +278,10 @@ public sealed class ContinuousOverworldTravelTests
         //   Part 2 layers an explicit versioned Britannia wandering policy (referencing committed u4-unified
         //   encounters) onto a copy of committed 63795b2 u4-unified and verifies Britannia's wandering policy fires.
         string ultimaRepo = Path.GetFullPath(Path.Combine(RepoRoot, "..", "tales-ultima"));
-        string siblingUltimaModules = Path.Combine(ultimaRepo, "modules");
 
         using TempModules snapshot = new();
         ExportCommittedUltimaBaseline(ultimaRepo, UltimaBaselineCommit, snapshot.Root);
         string exportedModulesRoot = Path.Combine(snapshot.Root, "modules");
-        Directory.CreateSymbolicLink(
-            Path.Combine(exportedModulesRoot, "ultima-art"),
-            Path.Combine(siblingUltimaModules, "ultima-art"));
         string committedU4Unified = Path.Combine(exportedModulesRoot, "u4-unified");
         ValidateSingle(exportedModulesRoot, committedU4Unified);
 
@@ -503,7 +499,18 @@ public sealed class ContinuousOverworldTravelTests
         Directory.CreateDirectory(destinationDir);
         string tarPath = Path.Combine(destinationDir, "baseline.tar");
         RunProcess("git", ["-C", ultimaRepo, "archive", "--format=tar", "-o", tarPath, commit,
-            "modules/u4-unified", "modules/u4-rules", "modules/ultima-base-rules", "modules/u4-art"]);
+            "modules/u4-unified",
+            "modules/u4-rules",
+            "modules/ultima-base-rules",
+            "modules/u4-art",
+            "modules/ultima-art/.rusty-exclude",
+            "modules/ultima-art/module.json",
+            "modules/ultima-art/art.json",
+            "modules/ultima-art/meshes",
+            "modules/ultima-art/people",
+            "modules/ultima-art/surfaces",
+            "modules/ultima-art/terrain",
+            "modules/ultima-art/world"]);
         RunProcess("tar", ["-xf", tarPath, "-C", destinationDir]);
         File.Delete(tarPath);
     }
