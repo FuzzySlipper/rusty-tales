@@ -1,5 +1,7 @@
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Rules;
 using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains.Tactics;
@@ -69,7 +71,7 @@ public sealed class TacticalCorpse
 
     public SortedDictionary<string, decimal> Currency { get; } = new(StringComparer.Ordinal);
 
-    public List<string> Items { get; } = [];
+    public List<ItemCopy> Items { get; } = [];
 }
 
 /// <summary>One deterministically spawned body record persisted for save/load &amp; respawn tracking.</summary>
@@ -241,9 +243,9 @@ public sealed partial class TacticsSection
                 if (c.Items.Count > 0)
                 {
                     writer.WriteStartArray("items");
-                    foreach (string item in c.Items)
+                    foreach (ItemCopy item in c.Items)
                     {
-                        writer.WriteStringValue(item);
+                        CharacterFile.WriteItemCopy(writer, item);
                     }
 
                     writer.WriteEndArray();
@@ -413,7 +415,7 @@ public sealed partial class TacticsSection
         }
     }
 
-    private static void ReadContinuousExtensions(JsonElement json, TacticsState state)
+    private static void ReadContinuousExtensions(JsonElement json, TacticsState state, StateReadContext context)
     {
         if (json.TryGetProperty("pacing", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.Object)
         {
@@ -438,8 +440,12 @@ public sealed partial class TacticsSection
 
         if (json.TryGetProperty("corpses", out JsonElement corpsesEl) && corpsesEl.ValueKind == JsonValueKind.Array)
         {
+            RuleSet rules = CampaignContext.RulesOf(context.Definitions);
+            int cIdx = 0;
             foreach (JsonElement cEl in corpsesEl.EnumerateArray())
             {
+                string cPath = $"$.corpses[{cIdx}]";
+                cIdx++;
                 JsonElement posEl = cEl.GetProperty("pos");
                 TacticalCorpse corpse = new()
                 {
@@ -462,9 +468,15 @@ public sealed partial class TacticsSection
 
                 if (cEl.TryGetProperty("items", out JsonElement itemsEl) && itemsEl.ValueKind == JsonValueKind.Array)
                 {
+                    int iIdx = 0;
                     foreach (JsonElement item in itemsEl.EnumerateArray())
                     {
-                        if (item.ValueKind == JsonValueKind.String) corpse.Items.Add(item.GetString()!);
+                        if (CharacterFile.ReadItemCopy(item, $"{cPath}.items[{iIdx}]", rules, context.Dropped, context.Dropped) is ItemCopy copy)
+                        {
+                            corpse.Items.Add(copy);
+                        }
+
+                        iIdx++;
                     }
                 }
 

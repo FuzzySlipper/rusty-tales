@@ -1525,7 +1525,9 @@ internal sealed class AreaActorTargetProvider : IWorldTargetProvider
         CampaignState state = CampaignContext.Of(context).Campaign;
         foreach ((string key, ConditionSet conds) in state.Features.ActorConditions)
         {
-            if (conds.Count > 0 && !key.StartsWith("body:", StringComparison.Ordinal)
+            if (conds.Count > 0
+                && !key.StartsWith("body:", StringComparison.Ordinal)
+                && !key.StartsWith("corpse:", StringComparison.Ordinal)
                 && StimulusEngine.TrySplitObjectKey(key, out string areaId, out string actorId))
             {
                 yield return EntityPlace.AreaActor(areaId, actorId).Key;

@@ -1060,14 +1060,37 @@ public sealed class TacticsDomain : ITalesDomain
         List<TacticalCorpse> areaCorpses = tacticsState.Corpses.Where(c => c.Area == areaId).ToList();
         if (areaCorpses.Count > 0)
         {
-            result["corpses"] = new JsonArray(areaCorpses.Select(c => (JsonNode)new JsonObject
+            result["corpses"] = new JsonArray(areaCorpses.Select(c =>
             {
-                ["id"] = c.Id,
-                ["name"] = c.Name,
-                ["x"] = c.X,
-                ["y"] = c.Y,
-                ["z"] = c.Z,
-                ["expires_at_ms"] = c.ExpiresAtMs,
+                JsonObject obj = new()
+                {
+                    ["id"] = c.Id,
+                    ["place"] = TacticsTargetProvider.CorpsePlace(c.Area, c.Id),
+                    ["name"] = c.Name,
+                    ["x"] = c.X,
+                    ["y"] = c.Y,
+                    ["z"] = c.Z,
+                    ["expires_at_ms"] = c.ExpiresAtMs,
+                };
+                if (c.Items.Count > 0)
+                {
+                    JsonArray itemsArr = [];
+                    for (int i = 0; i < c.Items.Count; i++)
+                    {
+                        ItemCopy copy = c.Items[i];
+                        itemsArr.Add(new JsonObject
+                        {
+                            ["place"] = Conditions.EntityPlace.CorpseItem(c.Area, c.Id, i).Key,
+                            ["id"] = copy.Item.QualifiedId,
+                            ["local_id"] = copy.Item.Id,
+                            ["name"] = copy.DisplayName,
+                        });
+                    }
+
+                    obj["items"] = itemsArr;
+                }
+
+                return (JsonNode)obj;
             }).ToArray());
         }
 

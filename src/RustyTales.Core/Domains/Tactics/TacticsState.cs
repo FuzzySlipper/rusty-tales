@@ -408,7 +408,7 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
 
         ReadDefeated(json, state, context);
         ReadProjectiles(json, state, context);
-        ReadContinuousExtensions(json, state);
+        ReadContinuousExtensions(json, state, context);
         return state;
     }
 

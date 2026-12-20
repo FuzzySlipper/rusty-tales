@@ -16,6 +16,8 @@ public enum EntityPlaceKind
     VaultItem = 8,
     ActorItem = 9,
     Custom = 10,
+    DroppedPickup = 11,
+    CorpseItem = 12,
 }
 
 /// <summary>
@@ -117,6 +119,14 @@ public sealed record EntityPlace : IComparable<EntityPlace>
     public static EntityPlace ActorItem(string areaId, string actorId, int itemIndex, IReadOnlyList<int>? containerPath = null) =>
         new(EntityPlaceKind.ActorItem, $"actoritem:{areaId}@{actorId}:{itemIndex}{FormatPath(containerPath)}",
             areaId: areaId, targetId: actorId, index: itemIndex, containerPath: containerPath);
+
+    public static EntityPlace DroppedPickup(string areaId, string pickupId, IReadOnlyList<int>? containerPath = null) =>
+        new(EntityPlaceKind.DroppedPickup, $"pickup:{areaId}@{pickupId}{FormatPath(containerPath)}",
+            areaId: areaId, targetId: pickupId, containerPath: containerPath);
+
+    public static EntityPlace CorpseItem(string areaId, string corpseId, int itemIndex, IReadOnlyList<int>? containerPath = null) =>
+        new(EntityPlaceKind.CorpseItem, $"corpseitem:{areaId}@{corpseId}:{itemIndex}{FormatPath(containerPath)}",
+            areaId: areaId, targetId: corpseId, index: itemIndex, containerPath: containerPath);
 
     /// <summary>Wraps any domain-registered opaque place key (for example <c>body:...</c>, <c>bodymember:...</c>, <c>beacon:...</c>).</summary>
     public static EntityPlace Custom(string key, string? areaId = null, string? targetId = null, int x = 0, int y = 0) =>
@@ -270,6 +280,33 @@ public sealed record EntityPlace : IComparable<EntityPlace>
                     && idx >= 0)
                 {
                     place = ActorItem(body[..at], body[(at + 1)..lastColon], idx, containerPath);
+                    return true;
+                }
+
+                return false;
+            }
+
+            case "pickup":
+            {
+                int at = body.IndexOf('@', StringComparison.Ordinal);
+                if (at > 0 && at < body.Length - 1)
+                {
+                    place = DroppedPickup(body[..at], body[(at + 1)..], containerPath);
+                    return true;
+                }
+
+                return false;
+            }
+
+            case "corpseitem":
+            {
+                int at = body.IndexOf('@', StringComparison.Ordinal);
+                int lastColon = body.LastIndexOf(':');
+                if (at > 0 && lastColon > at + 1 && lastColon < body.Length - 1
+                    && int.TryParse(body[(lastColon + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int idx)
+                    && idx >= 0)
+                {
+                    place = CorpseItem(body[..at], body[(at + 1)..lastColon], idx, containerPath);
                     return true;
                 }
 

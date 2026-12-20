@@ -163,6 +163,8 @@ internal static class ItemPlaceResolver
         EntityPlaceKind.ObjectItem => EntityPlace.ObjectItem(parent.AreaId!, parent.TargetId!, parent.Index, childPath),
         EntityPlaceKind.ActorItem => EntityPlace.ActorItem(parent.AreaId!, parent.TargetId!, parent.Index, childPath),
         EntityPlaceKind.FloorItem => EntityPlace.FloorItem(parent.AreaId!, parent.X, parent.Y, parent.Index, childPath),
+        EntityPlaceKind.DroppedPickup => EntityPlace.DroppedPickup(parent.AreaId!, parent.TargetId!, childPath),
+        EntityPlaceKind.CorpseItem => EntityPlace.CorpseItem(parent.AreaId!, parent.TargetId!, parent.Index, childPath),
         _ => parent,
     };
 
@@ -661,6 +663,127 @@ internal static class ItemPlaceResolver
                     sourceKind: "floor",
                     sourceId: $"{place.X},{place.Y}",
                     sourceOwner: cellOwner,
+                    theftPolicy: "allow",
+                    onTheft: null,
+                    displayCell: place.ContainerPath.Count == 0 ? place.Index + 1 : null,
+                    displayMember: null,
+                    displaySlot: null);
+            }
+
+            case EntityPlaceKind.DroppedPickup:
+            {
+                if (string.IsNullOrEmpty(place.AreaId) || string.IsNullOrEmpty(place.TargetId)
+                    || WorldInteractionDomain.Find(state.Domains) is not WorldInteractionState wiState)
+                {
+                    return null;
+                }
+
+                DroppedPickup? initial = wiState.DroppedPickups.FirstOrDefault(p =>
+                    string.Equals(p.AreaId, place.AreaId, StringComparison.Ordinal)
+                    && string.Equals(p.Id, place.TargetId, StringComparison.Ordinal));
+                if (initial is null)
+                {
+                    return null;
+                }
+
+                return WrapNested(
+                    runner,
+                    place,
+                    initial.Copy,
+                    readRoot: () => wiState.DroppedPickups.FirstOrDefault(p =>
+                        string.Equals(p.AreaId, place.AreaId, StringComparison.Ordinal)
+                        && string.Equals(p.Id, place.TargetId, StringComparison.Ordinal))?.Copy,
+                    takeRootWithUndo: () =>
+                    {
+                        int cur = wiState.DroppedPickups.FindIndex(p =>
+                            string.Equals(p.AreaId, place.AreaId, StringComparison.Ordinal)
+                            && string.Equals(p.Id, place.TargetId, StringComparison.Ordinal));
+                        if (cur < 0)
+                        {
+                            return static () => { };
+                        }
+
+                        DroppedPickup removed = wiState.DroppedPickups[cur];
+                        wiState.DroppedPickups.RemoveAt(cur);
+                        DirtySystemicClock(runner);
+                        return () =>
+                        {
+                            wiState.DroppedPickups.Insert(Math.Min(cur, wiState.DroppedPickups.Count), removed);
+                            DirtySystemicClock(runner);
+                        };
+                    },
+                    replaceRoot: updated =>
+                    {
+                        DroppedPickup? live = wiState.DroppedPickups.FirstOrDefault(p =>
+                            string.Equals(p.AreaId, place.AreaId, StringComparison.Ordinal)
+                            && string.Equals(p.Id, place.TargetId, StringComparison.Ordinal));
+                        if (live is not null)
+                        {
+                            live.Copy = updated;
+                            DirtySystemicClock(runner);
+                        }
+                    },
+                    holderLabel: $"pickup ({initial.Id})",
+                    sourceKind: "pickup",
+                    sourceId: initial.Id,
+                    sourceOwner: initial.Owner ?? "none",
+                    theftPolicy: "allow",
+                    onTheft: null,
+                    displayCell: null,
+                    displayMember: null,
+                    displaySlot: null);
+            }
+
+            case EntityPlaceKind.CorpseItem:
+            {
+                if (string.IsNullOrEmpty(place.AreaId) || string.IsNullOrEmpty(place.TargetId)
+                    || Domains.Tactics.TacticsDomain.Find(state.Domains) is not Domains.Tactics.TacticsState tactics)
+                {
+                    return null;
+                }
+
+                Domains.Tactics.TacticalCorpse? corpse = tactics.Corpses.FirstOrDefault(c =>
+                    string.Equals(c.Area, place.AreaId, StringComparison.Ordinal)
+                    && string.Equals(c.Id, place.TargetId, StringComparison.Ordinal));
+                if (corpse is null || place.Index < 0 || place.Index >= corpse.Items.Count)
+                {
+                    return null;
+                }
+
+                return WrapNested(
+                    runner,
+                    place,
+                    corpse.Items[place.Index],
+                    readRoot: () => place.Index >= 0 && place.Index < corpse.Items.Count ? corpse.Items[place.Index] : null,
+                    takeRootWithUndo: () =>
+                    {
+                        if (place.Index < 0 || place.Index >= corpse.Items.Count)
+                        {
+                            return static () => { };
+                        }
+
+                        int idx = place.Index;
+                        ItemCopy removed = corpse.Items[idx];
+                        corpse.Items.RemoveAt(idx);
+                        DirtySystemicClock(runner);
+                        return () =>
+                        {
+                            corpse.Items.Insert(Math.Min(idx, corpse.Items.Count), removed);
+                            DirtySystemicClock(runner);
+                        };
+                    },
+                    replaceRoot: updated =>
+                    {
+                        if (place.Index >= 0 && place.Index < corpse.Items.Count)
+                        {
+                            corpse.Items[place.Index] = updated;
+                            DirtySystemicClock(runner);
+                        }
+                    },
+                    holderLabel: $"{corpse.Name}'s corpse",
+                    sourceKind: "corpse",
+                    sourceId: corpse.Id,
+                    sourceOwner: "none",
                     theftPolicy: "allow",
                     onTheft: null,
                     displayCell: place.ContainerPath.Count == 0 ? place.Index + 1 : null,

@@ -166,23 +166,34 @@ public sealed partial class CampaignRunner
         return Loot.RollLootToStash(tables, dice);
     }
 
-    internal void DeliverCorpseLoot(IReadOnlyDictionary<string, decimal> currencies, IReadOnlyList<string> itemIds, List<PlayFact> facts)
+    internal (int LootedItems, string? Refusal) DeliverCorpseLoot(
+        IReadOnlyDictionary<string, decimal> currencies,
+        List<ItemCopy> items,
+        List<PlayFact> facts)
     {
         if (_state.Party.Count == 0)
         {
-            return;
+            return (0, null);
         }
 
         List<string> itemNames = [];
-        foreach (string itemId in itemIds)
+        List<ItemCopy> remaining = [];
+        string? refusal = null;
+        foreach (ItemCopy copy in items)
         {
-            if (_rules.Find(DefinitionTypes.Item, itemId, out _) is Definition itemDef)
+            if (WorldInteraction.TryStowIntoPartyPack(this, copy, out string? why))
             {
-                ItemCopy copy = new(itemDef);
-                Packs.Stow(_state, copy);
                 itemNames.Add(copy.DisplayName);
             }
+            else
+            {
+                remaining.Add(copy);
+                refusal ??= why;
+            }
         }
+
+        items.Clear();
+        items.AddRange(remaining);
 
         bool emittedItems = false;
         foreach ((string coinId, decimal rawAmount) in currencies)
@@ -201,6 +212,8 @@ public sealed partial class CampaignRunner
         {
             facts.Add(new TreasureFact(null, 0, itemNames));
         }
+
+        return (itemNames.Count, refusal);
     }
 
     /// <summary>

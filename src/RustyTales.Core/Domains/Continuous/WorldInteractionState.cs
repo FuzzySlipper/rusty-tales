@@ -1,21 +1,59 @@
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
 
-/// <summary>A runtime ground pickup spawned at a 3D world pose (for example monster drops).</summary>
-public sealed record DroppedPickup(
-    string Id,
-    string AreaId,
-    double X,
-    double Y,
-    double Z,
-    string ItemId,
-    string Name,
-    double CollectRadius = 1.2);
+/// <summary>A runtime ground pickup spawned at a 3D world pose carrying a full stateful <see cref="ItemCopy"/>.</summary>
+public sealed class DroppedPickup
+{
+    public DroppedPickup(
+        string id,
+        string areaId,
+        double x,
+        double y,
+        double z,
+        ItemCopy copy,
+        string? name = null,
+        double collectRadius = 1.2,
+        string? owner = null)
+    {
+        Id = id;
+        AreaId = areaId;
+        X = x;
+        Y = y;
+        Z = z;
+        Copy = copy;
+        CustomName = name;
+        CollectRadius = collectRadius;
+        Owner = owner;
+    }
+
+    public string Id { get; init; }
+
+    public string AreaId { get; init; }
+
+    public double X { get; init; }
+
+    public double Y { get; init; }
+
+    public double Z { get; init; }
+
+    public ItemCopy Copy { get; set; }
+
+    public string? CustomName { get; init; }
+
+    public string Name => !string.IsNullOrWhiteSpace(CustomName) ? CustomName! : Copy.DisplayName;
+
+    public string ItemId => Copy.Item.QualifiedId;
+
+    public double CollectRadius { get; init; }
+
+    public string? Owner { get; init; }
+}
 
 /// <summary>
 /// Per-campaign saved state for 3D world-space interactables: opened containers/once-fixtures,
@@ -90,9 +128,15 @@ public sealed class WorldInteractionSection : StateSection<WorldInteractionState
                 writer.WriteNumber("x", p.X);
                 writer.WriteNumber("y", p.Y);
                 writer.WriteNumber("z", p.Z);
-                writer.WriteString("item", p.ItemId);
+                writer.WritePropertyName("item");
+                CharacterFile.WriteItemCopy(writer, p.Copy);
                 writer.WriteString("name", p.Name);
                 writer.WriteNumber("radius", p.CollectRadius);
+                if (!string.IsNullOrWhiteSpace(p.Owner))
+                {
+                    writer.WriteString("owner", p.Owner);
+                }
+
                 writer.WriteEndObject();
             }
 
@@ -140,22 +184,41 @@ public sealed class WorldInteractionSection : StateSection<WorldInteractionState
         ReadSet(json, "initialized_conditions", state.InitializedConditions, rules, context);
         if (json.TryGetProperty("dropped_pickups", out JsonElement dpEl) && dpEl.ValueKind == JsonValueKind.Array)
         {
+            int dpIdx = 0;
             foreach (JsonElement item in dpEl.EnumerateArray())
             {
+                string dpPath = $"$.dropped_pickups[{dpIdx}]";
+                dpIdx++;
                 if (item.ValueKind == JsonValueKind.Object
                     && item.TryGetProperty("id", out JsonElement idEl)
                     && item.TryGetProperty("area", out JsonElement areaEl)
                     && item.TryGetProperty("item", out JsonElement itemEl))
                 {
+                    ItemCopy? copy = CharacterFile.ReadItemCopy(itemEl, $"{dpPath}.item", rules, context.Dropped, context.Dropped);
+                    if (copy is null)
+                    {
+                        continue;
+                    }
+
+                    string? explicitName = item.TryGetProperty("name", out JsonElement nEl) && nEl.ValueKind == JsonValueKind.String
+                        ? nEl.GetString()
+                        : null;
+                    string? customName = !string.IsNullOrWhiteSpace(explicitName) && !string.Equals(explicitName, copy.DisplayName, StringComparison.Ordinal)
+                        ? explicitName
+                        : null;
+                    string? owner = item.TryGetProperty("owner", out JsonElement ownEl) && ownEl.ValueKind == JsonValueKind.String
+                        ? ownEl.GetString()
+                        : null;
                     state.DroppedPickups.Add(new DroppedPickup(
                         idEl.GetString()!,
                         areaEl.GetString()!,
                         item.TryGetProperty("x", out JsonElement xEl) ? xEl.GetDouble() : 0,
                         item.TryGetProperty("y", out JsonElement yEl) ? yEl.GetDouble() : 0,
                         item.TryGetProperty("z", out JsonElement zEl) ? zEl.GetDouble() : 0,
-                        itemEl.GetString()!,
-                        item.TryGetProperty("name", out JsonElement nEl) ? nEl.GetString()! : itemEl.GetString()!,
-                        item.TryGetProperty("radius", out JsonElement rEl) ? rEl.GetDouble() : 1.2));
+                        copy,
+                        customName,
+                        item.TryGetProperty("radius", out JsonElement rEl) ? rEl.GetDouble() : 1.2,
+                        owner));
                 }
             }
         }

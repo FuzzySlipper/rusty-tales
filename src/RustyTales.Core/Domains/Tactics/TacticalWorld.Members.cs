@@ -569,16 +569,22 @@ internal sealed partial class TacticalWorld
                 int dropIdx = 0;
                 foreach (string itemId in items)
                 {
-                    string itemName = _context.Rules.Find(DefinitionTypes.Item, itemId, out _) is Definition itemDef ? itemDef.Name : itemId;
+                    if (_context.Rules.Find(DefinitionTypes.Item, itemId, out _) is not Definition itemDef)
+                    {
+                        continue;
+                    }
+
+                    ItemCopy rolledCopy = ItemCopy.Default(itemDef);
                     wiState.DroppedPickups.Add(new DroppedPickup(
                         $"drop_{body.Id}_{NowMs}_{dropIdx++}",
                         Area.QualifiedId,
                         dropPos.X,
                         dropPos.Y,
                         dropPos.Z,
-                        itemId,
-                        itemName));
+                        rolledCopy));
                 }
+
+                Campaign.Domains.Find(Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
             }
             else if (partyInArea)
             {

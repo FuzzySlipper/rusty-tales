@@ -1994,6 +1994,8 @@ public static class StimulusEngine
             EntityPlaceKind.ObjectItem => EntityPlace.ObjectItem(parent.AreaId!, parent.TargetId!, parent.Index, nextPath),
             EntityPlaceKind.ActorItem => EntityPlace.ActorItem(parent.AreaId!, parent.TargetId!, parent.Index, nextPath),
             EntityPlaceKind.FloorItem => EntityPlace.FloorItem(parent.AreaId!, parent.X, parent.Y, parent.Index, nextPath),
+            EntityPlaceKind.DroppedPickup => EntityPlace.DroppedPickup(parent.AreaId!, parent.TargetId!, nextPath),
+            EntityPlaceKind.CorpseItem => EntityPlace.CorpseItem(parent.AreaId!, parent.TargetId!, parent.Index, nextPath),
             _ => parent,
         };
     }
@@ -2011,6 +2013,8 @@ public static class StimulusEngine
                 EntityPlaceKind.ObjectItem => EntityPlace.ObjectItem(child.AreaId!, child.TargetId!, child.Index, parentPath),
                 EntityPlaceKind.ActorItem => EntityPlace.ActorItem(child.AreaId!, child.TargetId!, child.Index, parentPath),
                 EntityPlaceKind.FloorItem => EntityPlace.FloorItem(child.AreaId!, child.X, child.Y, child.Index, parentPath),
+                EntityPlaceKind.DroppedPickup => EntityPlace.DroppedPickup(child.AreaId!, child.TargetId!, parentPath),
+                EntityPlaceKind.CorpseItem => EntityPlace.CorpseItem(child.AreaId!, child.TargetId!, child.Index, parentPath),
                 _ => null,
             };
         }
@@ -2019,6 +2023,7 @@ public static class StimulusEngine
         {
             EntityPlaceKind.ObjectItem => EntityPlace.AreaObject(child.AreaId!, child.TargetId!),
             EntityPlaceKind.ActorItem => EntityPlace.AreaActor(child.AreaId!, child.TargetId!),
+            EntityPlaceKind.CorpseItem => EntityPlace.Custom($"corpse:{child.AreaId}@{child.TargetId}", areaId: child.AreaId, targetId: child.TargetId),
             EntityPlaceKind.WornItem or EntityPlaceKind.PackItem when child.MemberIndex >= 0 => EntityPlace.PartyMember(child.MemberIndex),
             _ => null,
         };

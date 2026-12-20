@@ -102,6 +102,8 @@ public sealed class Puzzles(CampaignRunner runner)
                 && s.Copy.Identified == copy.Identified
                 && s.Copy.Cursed == copy.Cursed
                 && s.Copy.Charges == copy.Charges
+                && string.Equals(s.Copy.Owner, copy.Owner, StringComparison.Ordinal)
+                && (s.Copy.InscribedSpells is null ? copy.InscribedSpells is null : copy.InscribedSpells is not null && s.Copy.InscribedSpells.SequenceEqual(copy.InscribedSpells))
                 && s.Copy.Conditions.Count == 0
                 && s.Copy.Contents.Count == 0
                 && SameItemState(s.Copy, copy))
@@ -306,6 +308,34 @@ public sealed class Puzzles(CampaignRunner runner)
 
     internal void DropItem(int? member, string itemOrPlace, DiceRoller dice, List<PlayFact> facts)
     {
+        if (Conditions.EntityPlace.TryParse(itemOrPlace, out Conditions.EntityPlace? exactPlace)
+            && exactPlace is { Kind: Conditions.EntityPlaceKind.WornItem or Conditions.EntityPlaceKind.PackItem })
+        {
+            if (Conditions.ItemPlaceResolver.TryResolve(runner, exactPlace) is not Conditions.ResolvedItemPlace resolved)
+            {
+                facts.Add(new RefusedFact($"No carried item copy was found at place '{itemOrPlace}'."));
+                return;
+            }
+
+            if (exactPlace.Kind == Conditions.EntityPlaceKind.WornItem
+                && exactPlace.ContainerPath.Count == 0
+                && resolved.Copy.Cursed)
+            {
+                facts.Add(new RefusedFact($"{resolved.Copy.DisplayName} is cursed and cannot be dropped."));
+                return;
+            }
+
+            string who = resolved.DisplayMember
+                ?? (member is int m && m >= 1 && m <= State.Party.Count
+                    ? State.Party[m - 1].Name
+                    : (State.Party.Count > 0 ? State.Party[0].Name : "The party"));
+            ItemCopy exactCopy = resolved.Copy;
+            resolved.Take();
+            DropCopyIntoWorld(exactCopy, who, facts);
+            SyncWeightedTriggers(State.Area, dice, facts);
+            return;
+        }
+
         if (!TryTakePackCopy(member, itemOrPlace, "drop", facts, out Character actor, out Pack pack, out int cellIndex, out ItemCopy copy))
         {
             return;
@@ -367,6 +397,14 @@ public sealed class Puzzles(CampaignRunner runner)
 
     internal void TakeItem(int? member, string? itemToken, DiceRoller dice, List<PlayFact> facts)
     {
+        if (!string.IsNullOrWhiteSpace(itemToken)
+            && Conditions.EntityPlace.TryParse(itemToken, out Conditions.EntityPlace? exactPlace)
+            && exactPlace is { Kind: Conditions.EntityPlaceKind.FloorItem or Conditions.EntityPlaceKind.DroppedPickup or Conditions.EntityPlaceKind.CorpseItem })
+        {
+            TakeByExactPlace(member, exactPlace, dice, facts);
+            return;
+        }
+
         IReadOnlyList<FloorItem> here = FloorItemsAt(State.Area, State.X, State.Y);
         if (here.Count == 0)
         {
@@ -447,6 +485,163 @@ public sealed class Puzzles(CampaignRunner runner)
         targetPack.Add(pickedCopy);
         string who = runner.Packs.Shared ? (recipient?.Name ?? "The party") : recipient!.Name;
         facts.Add(new TextFact($"{who} picks up {pickedCopy.DisplayName}."));
+        SyncWeightedTriggers(State.Area, dice, facts);
+    }
+
+    private void TakeByExactPlace(int? member, Conditions.EntityPlace place, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (!string.Equals(place.AreaId, State.Area.QualifiedId, StringComparison.Ordinal))
+        {
+            facts.Add(new RefusedFact($"'{place.Key}' is not in this area."));
+            return;
+        }
+
+        if (Conditions.ItemPlaceResolver.TryResolve(runner, place) is not Conditions.ResolvedItemPlace resolved)
+        {
+            facts.Add(new RefusedFact($"No item copy was found at place '{place.Key}'."));
+            return;
+        }
+
+        // Enforce spatial reach & 3D sight for world places (continuous 3D reach + LOS or grid cell/corpse reach).
+        bool continuous = ContinuousAreaConfig.IsContinuous(State.Area);
+        ContinuousAreaConfig? contConfig = continuous ? ContinuousAreaConfig.Read(State.Area) : null;
+        ContinuousPoseState? contPose = continuous ? ContinuousWorldDomain.Find(State.Domains) : null;
+        SpatialVec3? contEye = contPose is not null && contConfig is not null
+            ? new SpatialVec3(contPose.X, contPose.Y, contPose.Z + contConfig.EyeHeight)
+            : null;
+        CampaignContext resolveCtx = new(runner, null, []);
+
+        if (place.Kind == Conditions.EntityPlaceKind.FloorItem)
+        {
+            if (continuous && contEye is SpatialVec3 eye && contConfig is not null)
+            {
+                ContinuousReticleConfig reticle = contConfig.Reticle ?? ContinuousReticleConfig.Default;
+                string rootKey = Conditions.EntityPlace.FloorItem(place.AreaId!, place.X, place.Y, place.Index).Key;
+                WorldTarget? wt = Rules.Domains.ResolveTarget(resolveCtx, rootKey);
+                if (wt is null)
+                {
+                    facts.Add(new RefusedFact($"No item copy was found at place '{place.Key}'."));
+                    return;
+                }
+
+                if (ContinuousSpatialTargeting.DistanceToTarget(eye, wt) > reticle.Reach + 0.5)
+                {
+                    facts.Add(new RefusedFact($"{resolved.Copy.DisplayName} is out of reach."));
+                    return;
+                }
+
+                if (!ContinuousSpatialTargeting.HasSight(runner, State.Area, eye, wt))
+                {
+                    facts.Add(new RefusedFact($"{resolved.Copy.DisplayName} is blocked from view."));
+                    return;
+                }
+            }
+            else if (place.X != State.X || place.Y != State.Y)
+            {
+                facts.Add(new RefusedFact($"{resolved.Copy.DisplayName} is not on the floor here."));
+                return;
+            }
+        }
+        else if (place.Kind == Conditions.EntityPlaceKind.DroppedPickup
+            && WorldInteractionDomain.Find(State.Domains) is WorldInteractionState wiState)
+        {
+            DroppedPickup? pickup = wiState.DroppedPickups.FirstOrDefault(p =>
+                string.Equals(p.AreaId, place.AreaId, StringComparison.Ordinal)
+                && string.Equals(p.Id, place.TargetId, StringComparison.Ordinal));
+            if (pickup is null)
+            {
+                facts.Add(new RefusedFact($"No item copy was found at place '{place.Key}'."));
+                return;
+            }
+
+            if (continuous && contEye is SpatialVec3 eye && contConfig is not null)
+            {
+                ContinuousReticleConfig reticle = contConfig.Reticle ?? ContinuousReticleConfig.Default;
+                string rootKey = WorldInteractionTargetProvider.PickupPlace(place.AreaId!, place.TargetId!);
+                WorldTarget? wt = Rules.Domains.ResolveTarget(resolveCtx, rootKey);
+                double maxReach = Math.Max(reticle.Reach, pickup.CollectRadius) + 0.5;
+                if (wt is not null)
+                {
+                    if (ContinuousSpatialTargeting.DistanceToTarget(eye, wt) > maxReach)
+                    {
+                        facts.Add(new RefusedFact($"{resolved.Copy.DisplayName} is out of reach."));
+                        return;
+                    }
+
+                    if (!ContinuousSpatialTargeting.HasSight(runner, State.Area, eye, wt))
+                    {
+                        facts.Add(new RefusedFact($"{resolved.Copy.DisplayName} is blocked from view."));
+                        return;
+                    }
+                }
+            }
+        }
+        else if (place.Kind == Conditions.EntityPlaceKind.CorpseItem
+            && Tactics.TacticsDomain.Find(State.Domains) is Tactics.TacticsState tactics)
+        {
+            Tactics.TacticalCorpse? corpse = tactics.Corpses.FirstOrDefault(c =>
+                string.Equals(c.Area, place.AreaId, StringComparison.Ordinal)
+                && string.Equals(c.Id, place.TargetId, StringComparison.Ordinal));
+            long nowMs = Systemic.StimulusEngine.CurrentGameMs(runner);
+            if (corpse is null || nowMs >= corpse.ExpiresAtMs)
+            {
+                facts.Add(new RefusedFact($"No item copy was found at place '{place.Key}'."));
+                return;
+            }
+
+            if (continuous && contEye is SpatialVec3 eye)
+            {
+                string corpseKey = $"corpse:{place.AreaId}@{place.TargetId}";
+                WorldTarget? wt = Rules.Domains.ResolveTarget(resolveCtx, corpseKey);
+                if (wt is not null)
+                {
+                    if (ContinuousSpatialTargeting.DistanceToTarget(eye, wt) > 3.5)
+                    {
+                        facts.Add(new RefusedFact($"{corpse.Name}'s corpse is too far away to search."));
+                        return;
+                    }
+
+                    if (!ContinuousSpatialTargeting.HasSight(runner, State.Area, eye, wt))
+                    {
+                        facts.Add(new RefusedFact($"{corpse.Name}'s corpse is blocked from view."));
+                        return;
+                    }
+                }
+            }
+            else
+            {
+                double dist = Math.Sqrt(Math.Pow(corpse.X - (State.X + 0.5), 2) + Math.Pow(corpse.Y - (State.Y + 0.5), 2));
+                if (dist > 1.75)
+                {
+                    facts.Add(new RefusedFact($"{corpse.Name}'s corpse is too far away to search."));
+                    return;
+                }
+            }
+        }
+
+        ItemCopy picked = resolved.Copy;
+        if (!WorldInteraction.TryStowIntoPartyPack(runner, picked, out string? refusal, preferredMember: member))
+        {
+            facts.Add(new RefusedFact(refusal ?? "every party member's pack is full."));
+            return;
+        }
+
+        resolved.Take();
+        if (place.Kind == Conditions.EntityPlaceKind.CorpseItem
+            && place.ContainerPath.Count == 0
+            && Tactics.TacticsDomain.Find(State.Domains) is Tactics.TacticsState tState
+            && tState.Corpses.FirstOrDefault(c => string.Equals(c.Area, place.AreaId, StringComparison.Ordinal) && string.Equals(c.Id, place.TargetId, StringComparison.Ordinal)) is Tactics.TacticalCorpse emptyCorpse
+            && emptyCorpse.Items.Count == 0
+            && emptyCorpse.Currency.Count == 0)
+        {
+            tState.Corpses.Remove(emptyCorpse);
+            State.Features.ActorConditions.Remove(Tactics.TacticsTargetProvider.CorpsePlace(emptyCorpse.Area, emptyCorpse.Id));
+        }
+
+        string who = member is int m && m >= 1 && m <= State.Party.Count
+            ? State.Party[m - 1].Name
+            : (State.Party.Count > 0 ? State.Party[0].Name : "The party");
+        facts.Add(new TextFact($"{who} picks up {picked.DisplayName}."));
         SyncWeightedTriggers(State.Area, dice, facts);
     }
 

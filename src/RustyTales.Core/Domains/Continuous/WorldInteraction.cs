@@ -542,17 +542,14 @@ public static class WorldInteraction
                     continue;
                 }
 
-                if (!runner.Equipment.HasRoom())
+                if (!TryStowIntoPartyPack(runner, pickup.Copy, out _))
                 {
                     continue;
                 }
 
                 state.DroppedPickups.RemoveAt(i);
-                if (runner.Rules.Find(DefinitionTypes.Item, pickup.ItemId, out _) is Definition itemDef)
-                {
-                    runner.Packs.Stow(runner.State, Characters.ItemCopy.Default(itemDef));
-                    facts.Add(new WorldInteractionFact(area.QualifiedId, pickup.Id, pickup.Name, "pickup", "collect", $"Picked up {pickup.Name}."));
-                }
+                runner.State.Domains.Find(Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
+                facts.Add(new WorldInteractionFact(area.QualifiedId, pickup.Id, pickup.Name, "pickup", "collect", $"Picked up {pickup.Name}."));
             }
         }
     }
@@ -1056,9 +1053,9 @@ public static class WorldInteraction
                 return;
             }
 
-            if (!runner.Equipment.HasRoom())
+            if (!TryStowIntoPartyPack(runner, dropped.Copy, out string? refusal))
             {
-                facts.Add(new RefusedFact("The party's packs are full."));
+                facts.Add(new RefusedFact(refusal ?? "The party's packs are full."));
                 return;
             }
 
@@ -1066,11 +1063,8 @@ public static class WorldInteraction
             if (idx >= 0)
             {
                 state.DroppedPickups.RemoveAt(idx);
-                if (runner.Rules.Find(DefinitionTypes.Item, dropped.ItemId, out _) is Definition itemDef)
-                {
-                    runner.Packs.Stow(runner.State, Characters.ItemCopy.Default(itemDef));
-                    facts.Add(new WorldInteractionFact(area.QualifiedId, dropped.Id, dropped.Name, "pickup", "collect", $"Picked up {dropped.Name}."));
-                }
+                runner.State.Domains.Find(Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
+                facts.Add(new WorldInteractionFact(area.QualifiedId, dropped.Id, dropped.Name, "pickup", "collect", $"Picked up {dropped.Name}."));
             }
 
             return;
@@ -1682,6 +1676,7 @@ public static class WorldInteraction
                     continue;
                 }
 
+                WorldTarget? corpseTarget = LookupTarget($"corpse:{area.QualifiedId}@{corpse.Id}");
                 result.Add(new Candidate(
                     corpse.Id,
                     corpse.Name,
@@ -1701,7 +1696,9 @@ public static class WorldInteraction
                     AuthoredIndex: null,
                     Json: default,
                     IsCorpse: true,
-                    IsAutoDoor: false));
+                    IsAutoDoor: false,
+                    Target: corpseTarget,
+                    Height: 0.5));
             }
 
             // Auto-discover non-hostile interactive tactical bodies (townsfolk / wandering NPCs with scene/event).
@@ -2591,6 +2588,78 @@ public static class WorldInteraction
             return true;
         }
 
+        return false;
+    }
+
+    internal static bool TryStowIntoPartyPack(CampaignRunner runner, ItemCopy copy, out string? refusal, int? preferredMember = null)
+    {
+        refusal = null;
+        CampaignState state = runner.State;
+        if (runner.Packs.Shared)
+        {
+            if (state.Inventory.FreeCell(runner.Packs.Spaces) < 0)
+            {
+                refusal = "the party pack is full.";
+                return false;
+            }
+
+            Character? recipient = preferredMember is int m && m >= 1 && m <= state.Party.Count
+                ? state.Party[m - 1]
+                : (state.Party.Count > 0 ? state.Party[0] : null);
+            if (runner.Packs.WeightRefusal(runner, recipient, copy.TotalWeight) is string overweight)
+            {
+                refusal = overweight;
+                return false;
+            }
+
+            state.Inventory.Add(copy);
+            return true;
+        }
+
+        if (preferredMember is int explicitMember)
+        {
+            if (explicitMember < 1 || explicitMember > state.Party.Count)
+            {
+                refusal = $"there is no party member {explicitMember}.";
+                return false;
+            }
+
+            Character chosen = state.Party[explicitMember - 1];
+            if (chosen.Pack.FreeCell(runner.Packs.Spaces) < 0)
+            {
+                refusal = $"{chosen.Name}'s pack is full.";
+                return false;
+            }
+
+            if (runner.Packs.WeightRefusal(runner, chosen, copy.TotalWeight) is string overweight)
+            {
+                refusal = overweight;
+                return false;
+            }
+
+            chosen.Pack.Add(copy);
+            return true;
+        }
+
+        string? lastWeightRefusal = null;
+        foreach (Character candidate in state.Party)
+        {
+            if (candidate.Pack.FreeCell(runner.Packs.Spaces) < 0)
+            {
+                continue;
+            }
+
+            if (runner.Packs.WeightRefusal(runner, candidate, copy.TotalWeight) is string overweight)
+            {
+                lastWeightRefusal = overweight;
+                continue;
+            }
+
+            candidate.Pack.Add(copy);
+            return true;
+        }
+
+        refusal = lastWeightRefusal ?? "every party member's pack is full.";
         return false;
     }
 

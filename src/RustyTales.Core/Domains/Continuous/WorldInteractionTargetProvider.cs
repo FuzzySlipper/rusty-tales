@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains.Systemic;
@@ -58,15 +59,18 @@ internal sealed class WorldInteractionTargetProvider : IWorldTargetProvider
 
         if (place.StartsWith("pickup:", StringComparison.Ordinal))
         {
-            if (!TrySplitAreaTarget(place["pickup:".Length..], out string areaId, out string pickupId))
+            if (!EntityPlace.TryParse(place, out EntityPlace? parsed)
+                || parsed?.Kind != EntityPlaceKind.DroppedPickup
+                || parsed.AreaId is null
+                || parsed.TargetId is null)
             {
                 return null;
             }
 
             DroppedPickup? pickup = state.DroppedPickups.FirstOrDefault(p =>
-                string.Equals(p.AreaId, areaId, StringComparison.Ordinal)
-                && string.Equals(p.Id, pickupId, StringComparison.Ordinal));
-            return pickup is null ? null : BuildPickupTarget(runner, pickup);
+                string.Equals(p.AreaId, parsed.AreaId, StringComparison.Ordinal)
+                && string.Equals(p.Id, parsed.TargetId, StringComparison.Ordinal));
+            return pickup is null ? null : BuildPickupTarget(runner, state, pickup, parsed);
         }
 
         return null;
@@ -132,12 +136,32 @@ internal sealed class WorldInteractionTargetProvider : IWorldTargetProvider
 
         foreach (DroppedPickup pickup in state.DroppedPickups)
         {
-            if (string.Equals(pickup.AreaId, area.QualifiedId, StringComparison.Ordinal))
+            if (string.Equals(pickup.AreaId, area.QualifiedId, StringComparison.Ordinal)
+                && BuildPickupTarget(runner, state, pickup, EntityPlace.DroppedPickup(pickup.AreaId, pickup.Id)) is WorldTarget pickupTarget)
             {
-                yield return BuildPickupTarget(runner, pickup);
+                yield return pickupTarget;
             }
         }
     }
+
+    public IEnumerable<string> EnumerateChildren(DomainContext context, string place)
+    {
+        if (place.StartsWith("pickup:", StringComparison.Ordinal)
+            && Resolve(context, place)?.OwnerPayload is ResolvedEntity { ItemCopy: ItemCopy copy, Place: EntityPlace ep }
+            && copy.Contents.Count > 0)
+        {
+            return CoreTargetHelpers.EnumerateNestedItemPlaces(ep, copy);
+        }
+
+        return [];
+    }
+
+    public string? ParentOf(DomainContext context, string place) =>
+        place.StartsWith("pickup:", StringComparison.Ordinal)
+        && EntityPlace.TryParse(place, out EntityPlace? ep)
+        && ep is not null
+            ? StimulusEngine.ParentContainerPlace(ep)?.Key
+            : null;
 
     public IEnumerable<string> EnumerateAllPlaces(DomainContext context)
     {
@@ -160,6 +184,18 @@ internal sealed class WorldInteractionTargetProvider : IWorldTargetProvider
             else
             {
                 yield return $"interactable:{key}";
+            }
+        }
+
+        foreach (DroppedPickup pickup in state.DroppedPickups)
+        {
+            string areaId = pickup.AreaId;
+            string pickupId = pickup.Id;
+            foreach (string key in CoreTargetHelpers.EnumerateItemTreeConditionPlaces(
+                pickup.Copy,
+                path => EntityPlace.DroppedPickup(areaId, pickupId, path)))
+            {
+                yield return key;
             }
         }
     }
@@ -514,44 +550,82 @@ internal sealed class WorldInteractionTargetProvider : IWorldTargetProvider
         }
     }
 
-    private static WorldTarget BuildPickupTarget(CampaignRunner runner, DroppedPickup pickup)
+    private static WorldTarget? BuildPickupTarget(CampaignRunner runner, WorldInteractionState state, DroppedPickup pickup, EntityPlace parsed)
     {
-        Definition? itemDef = runner.Rules.Find(DefinitionTypes.Item, pickup.ItemId, out _);
-        HashSet<string> tags = itemDef is not null
-            ? SystemicDefinitions.ReadTags(itemDef.Json)
-            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        string placeKey = PickupPlace(pickup.AreaId, pickup.Id);
+        ItemCopy? leaf = StimulusEngine.FollowContainerPath(pickup.Copy, parsed.ContainerPath);
+        if (leaf is null)
+        {
+            return null;
+        }
+
+        RuleSet rules = runner.Rules;
+        bool isRoot = parsed.ContainerPath.Count == 0;
+        HashSet<string> tags = SystemicDefinitions.ReadTags(leaf.Item.Json);
         int cellX = (int)Math.Floor(pickup.X);
         int cellY = (int)Math.Floor(pickup.Y);
         List<string> aliases = [];
-        if (!string.Equals(pickup.ItemId, pickup.Id, StringComparison.OrdinalIgnoreCase))
+        if (isRoot)
         {
-            aliases.Add(pickup.ItemId);
+            if (!string.Equals(leaf.Item.QualifiedId, pickup.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                aliases.Add(leaf.Item.QualifiedId);
+            }
+
+            if (!string.Equals(leaf.Item.Id, pickup.Id, StringComparison.OrdinalIgnoreCase) && !aliases.Contains(leaf.Item.Id))
+            {
+                aliases.Add(leaf.Item.Id);
+            }
         }
 
-        if (itemDef is not null && !string.Equals(itemDef.Id, pickup.Id, StringComparison.OrdinalIgnoreCase) && !aliases.Contains(itemDef.Id))
-        {
-            aliases.Add(itemDef.Id);
-        }
+        DroppedPickup? FindLive() => state.DroppedPickups.FirstOrDefault(p =>
+            string.Equals(p.AreaId, pickup.AreaId, StringComparison.Ordinal)
+            && string.Equals(p.Id, pickup.Id, StringComparison.Ordinal));
 
         ResolvedEntity resolved = new()
         {
-            Place = EntityPlace.Custom(placeKey, areaId: pickup.AreaId, targetId: pickup.Id, x: cellX, y: cellY),
-            Name = pickup.Name,
-            Kind = "pickup",
-            DisplayToken = pickup.Id,
-            DefinitionId = itemDef?.QualifiedId ?? pickup.ItemId,
-            LocalId = pickup.Id,
-            Definition = itemDef,
+            Place = parsed,
+            Name = isRoot ? pickup.Name : leaf.DisplayName,
+            Kind = isRoot ? "pickup" : "item",
+            DisplayToken = isRoot ? pickup.Id : leaf.DisplayName,
+            DefinitionId = leaf.Item.QualifiedId,
+            LocalId = isRoot ? pickup.Id : leaf.Item.Id,
+            Definition = leaf.Item,
+            ItemCopy = leaf,
             Tags = tags,
-            Conditions = new ConditionSet(),
+            Conditions = leaf.CopyConditionSet(),
             AreaId = pickup.AreaId,
             X = cellX,
             Y = cellY,
             WorldX = pickup.X,
             WorldY = pickup.Y,
             WorldZ = pickup.Z,
-            CanStoreConditions = false,
+            CommitConditions = updated =>
+            {
+                if (FindLive() is DroppedPickup live)
+                {
+                    live.Copy = StimulusEngine.ReplaceAtContainerPath(live.Copy, parsed.ContainerPath, leafCopy => leafCopy.WithConditions(updated));
+                }
+            },
+            UpdateItemCopy = updater =>
+            {
+                if (FindLive() is not DroppedPickup live)
+                {
+                    return false;
+                }
+
+                live.Copy = StimulusEngine.ReplaceAtContainerPath(live.Copy, parsed.ContainerPath, updater);
+                return true;
+            },
+            TransformInto = targetId =>
+            {
+                if (FindLive() is not DroppedPickup live || rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem)
+                {
+                    return false;
+                }
+
+                live.Copy = StimulusEngine.ReplaceAtContainerPath(live.Copy, parsed.ContainerPath, _ => ItemCopy.Default(nextItem));
+                return true;
+            },
         };
 
         return CoreTargetHelpers.WrapResolved(
