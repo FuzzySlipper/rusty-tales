@@ -289,7 +289,8 @@ internal static class RpgScriptReads
             (context, args) => QueryItemAt(CampaignContext.Of(context), args)));
 
         const string itemCopyType = "{ place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }";
-        string partyType = "{ index: number; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; tags: string[]; spells: string[]; equipment: " + itemCopyType + "[]; pack: " + itemCopyType + "[] }[]";
+        const string fieldSpellType = "{ id: string; name: string; target: string; can_cast: boolean; reason: string | null }";
+        string partyType = "{ index: number; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; tags: string[]; spells: string[]; memorised: string[]; memorised_chosen: boolean; prepared: string[]; field_spells: " + fieldSpellType + "[]; equipment: " + itemCopyType + "[]; pack: " + itemCopyType + "[] }[]";
         string packType = "{ shared: boolean; spaces: number; items: " + itemCopyType + "[]; by_member: Record<string, " + itemCopyType + "[]> }";
         const string balancesType = "{ totals: Record<string, number>; by_member: Record<string, Record<string, number>> }";
 
@@ -606,6 +607,11 @@ internal static class RpgScriptReads
                 bals[b.Key] = b.Value;
             }
 
+            IReadOnlyList<Definition> effectiveSpells = SpellAccess.EffectiveSpells(campaign.Rules, campaign.Campaign, m);
+            IReadOnlyList<Definition> memorisedPlan = CharacterRules.MemorisedPlan(campaign.Rules, m);
+            IReadOnlyList<Definition> preparedLeft = CharacterRules.PreparedLeft(campaign.Rules, m);
+            IReadOnlyList<FieldSpellOffer> fieldSpells = campaign.Runner.Spells.FieldSpellsOf(m);
+
             members.Add((JsonNode?)new JsonObject
             {
                 ["index"] = index + 1,
@@ -625,7 +631,18 @@ internal static class RpgScriptReads
                 ["balances"] = bals,
                 ["conditions"] = new JsonArray(m.Conditions.Select(c => (JsonNode)c.QualifiedId).ToArray()),
                 ["tags"] = new JsonArray(m.Tags.Order(StringComparer.Ordinal).Select(t => (JsonNode)t).ToArray()),
-                ["spells"] = new JsonArray(m.Spells.Select(s => (JsonNode)s.QualifiedId).ToArray()),
+                ["spells"] = new JsonArray(effectiveSpells.Select(s => (JsonNode)s.QualifiedId).ToArray()),
+                ["memorised"] = new JsonArray(memorisedPlan.Select(s => (JsonNode)s.QualifiedId).ToArray()),
+                ["memorised_chosen"] = m.Memorised.Count > 0,
+                ["prepared"] = new JsonArray(preparedLeft.Select(s => (JsonNode)s.QualifiedId).ToArray()),
+                ["field_spells"] = new JsonArray(fieldSpells.Select(offer => (JsonNode)new JsonObject
+                {
+                    ["id"] = offer.Spell.QualifiedId,
+                    ["name"] = offer.Spell.Name,
+                    ["target"] = offer.Target,
+                    ["can_cast"] = offer.CanCast,
+                    ["reason"] = offer.Reason,
+                }).ToArray()),
                 ["equipment"] = new JsonArray(ItemPlaceResolver.EnumerateEquipment(campaign.Rules, m, index)
                     .Select(e => (JsonNode)ProjectItemCopy(campaign.Rules, e.Copy, e.Place.Key, e.DisplayCell, e.DisplayMember, e.DisplaySlot, e.DisplaySlotPosition)).ToArray()),
                 ["pack"] = new JsonArray(ItemPlaceResolver.EnumeratePack(m.Pack, index, m.Name)

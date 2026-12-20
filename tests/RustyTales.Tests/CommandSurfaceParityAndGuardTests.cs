@@ -1,10 +1,13 @@
+using System.Numerics;
 using System.Text.Json;
 using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
 
@@ -238,7 +241,8 @@ public sealed class CommandSurfaceParityAndGuardTests
 
         string campDir = Path.Combine(scratch.Root, "par-camp");
         using StringWriter valOut = new();
-        Assert.Equal(TalesCli.Ok, TalesCli.Run(["module", "validate", campDir, "--json"], valOut, scratch.Root, TalesDomains.Default));
+        int valCode = TalesCli.Run(["module", "validate", campDir, "--json"], valOut, scratch.Root, TalesDomains.Default);
+        Assert.True(valCode == TalesCli.Ok, valOut.ToString());
 
         ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
         Assert.True(set.IsValid);
@@ -249,6 +253,382 @@ public sealed class CommandSurfaceParityAndGuardTests
 
         string outText = string.Join("\n", runner.Execute("probe-slices", DeterministicRandom.Shared).Select(f => f.Describe()));
         Assert.Contains("craft=brew_tonic:true|cont=2.5,3.5,45|pm=null", outText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CraftingSlice_ProjectsPerMemberCanCraftByMember_MatchingMendSelfScenario()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("tiny-art", """
+            {
+              "format": 1,
+              "id": "tiny-art",
+              "kind": "assets",
+              "version": "0.1.0",
+              "title": "Tiny Art",
+              "requires": [],
+              "provenance": "Test."
+            }
+            """);
+        scratch.Manifest("alc-rules", """
+            {
+              "format": 1,
+              "id": "alc-rules",
+              "kind": "ruleset",
+              "version": "0.1.0",
+              "title": "Alchemy Rules",
+              "requires": [],
+              "provenance": "Test."
+            }
+            """);
+        scratch.Write(Path.Combine("alc-rules", "rules.json"), """
+            [
+              { "type": "attribute", "id": "wit", "name": "Wit", "min": 1, "max": 20 },
+              { "type": "track", "id": "life", "name": "Life", "from_levels": true },
+              { "type": "track", "id": "mana", "name": "Mana", "max": "10" },
+              {
+                "type": "class",
+                "id": "alchemist",
+                "name": "Alchemist",
+                "levels": [{ "xp": 0, "hp": "1d6" }]
+              },
+              {
+                "type": "character-creation",
+                "id": "standard",
+                "name": "Standard",
+                "attributes": ["wit"],
+                "attribute_roll": "10",
+                "assignment": "in-order"
+              },
+              {
+                "type": "recipe",
+                "id": "mend_self",
+                "name": "Mend Self",
+                "inputs": [{ "track": "mana", "amount": 3 }],
+                "outputs": [{ "track": "life", "amount": 4 }]
+              }
+            ]
+            """);
+        scratch.Manifest("alc-camp", """
+            {
+              "format": 1,
+              "id": "alc-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Alchemy Camp",
+              "requires": [
+                { "id": "alc-rules", "version": ">=0.1.0" },
+                { "id": "tiny-art", "version": ">=0.1.0" }
+              ],
+              "provenance": "Test.",
+              "scripts": { "files": ["scripts/main.ts"] }
+            }
+            """);
+        scratch.Write(Path.Combine("alc-camp", "world.json"), """
+            [
+              {
+                "type": "area",
+                "id": "lab",
+                "name": "Lab",
+                "map": ["+--+", "|  |", "+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "npc",
+                "id": "aurelia",
+                "character": {
+                  "name": "Aurelia",
+                  "creation": "alc-rules:standard",
+                  "levels": [{ "class": "alc-rules:alchemist", "gain": 12 }],
+                  "experience": 0,
+                  "attributes": { "wit": 12 },
+                  "tracks": { "life": { "current": 8, "max": 12 }, "mana": { "current": 0, "max": 10 } },
+                  "balances": {},
+                  "equipment": [],
+                  "pack": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "npc",
+                "id": "cyrus",
+                "character": {
+                  "name": "Cyrus",
+                  "creation": "alc-rules:standard",
+                  "levels": [{ "class": "alc-rules:alchemist", "gain": 12 }],
+                  "experience": 0,
+                  "attributes": { "wit": 12 },
+                  "tracks": { "life": { "current": 8, "max": 12 }, "mana": { "current": 10, "max": 10 } },
+                  "balances": {},
+                  "equipment": [],
+                  "pack": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "alc",
+                "name": "Alchemy Camp",
+                "start": { "area": "lab", "entry": "start" },
+                "party": { "min": 2, "max": 2 },
+                "starting_party": ["aurelia", "cyrus"]
+              }
+            ]
+            """);
+        scratch.Write(Path.Combine("alc-camp", "scripts", "main.ts"), """
+            command("probe-craft", () => {
+              const c = slice("crafting");
+              const r = c.recipes.find(x => x.id === "mend_self")!;
+              say("can=" + r.can_craft + "|by=" + JSON.stringify(r.can_craft_by_member));
+            }, { costs_time: false });
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "alc-camp");
+        using StringWriter valOut = new();
+        int valCode = TalesCli.Run(["module", "validate", campDir, "--json"], valOut, scratch.Root, TalesDomains.Default);
+        Assert.True(valCode == TalesCli.Ok, valOut.ToString());
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 7));
+        runner.Begin(DeterministicRandom.Shared);
+
+        string outText = string.Join("\n", runner.Execute("probe-craft", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("can=false|by=[false,true]", outText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PlaceMeshSlice_ExposesCompiledPartAndTriggerCountsAndActiveLights_ForPrMesh02Area()
+    {
+        // Build a 2-part PRMESH02 binary mesh: static floor + sliding door.
+        Vector3[] positions =
+        [
+            new(0, 0, 0), new(0, 0, 10), new(10, 0, 10), new(10, 0, 0),
+            new(5, 3, 3), new(5, 6, 3), new(5, 6, 7), new(5, 3, 7),
+        ];
+        Vector3[] normals =
+        [
+            Vector3.UnitY, Vector3.UnitY, Vector3.UnitY, Vector3.UnitY,
+            -Vector3.UnitX, -Vector3.UnitX, -Vector3.UnitX, -Vector3.UnitX,
+        ];
+        Vector2[] uvs =
+        [
+            new(0, 0), new(0, 2), new(2, 2), new(2, 0),
+            new(0, 0), new(0, 1), new(1, 1), new(1, 0),
+        ];
+        Vector3[] travel =
+        [
+            Vector3.Zero, Vector3.Zero, Vector3.Zero, Vector3.Zero,
+            new(0, -3, 0), new(0, -3, 0), new(0, -3, 0), new(0, -3, 0),
+        ];
+        uint[] indices = [0, 1, 2, 0, 2, 3, 0, 1, 2, 0, 2, 3];
+        PlaceMeshBinaryPart[] parts =
+        [
+            new(null, null, false, 0, 4, 0, 6, [new PlaceMeshBinaryGroup(0, 0, 6)]),
+            new(0, null, false, 4, 4, 6, 6, [new PlaceMeshBinaryGroup(0, 0, 6)]),
+        ];
+        byte[] pmeshBytes = new PlaceMeshBinary(positions, normals, uvs, travel, indices, parts).Write();
+
+        using TempModules scratch = new();
+        scratch.Manifest("tiny-art", """
+            { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+        scratch.Manifest("pm-rules", """
+            { "format": 1, "id": "pm-rules", "kind": "ruleset", "version": "0.1.0", "title": "PM Rules", "requires": [], "provenance": "Test." }
+            """);
+        scratch.Manifest("pm-camp", """
+            {
+              "format": 1,
+              "id": "pm-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "PM Camp",
+              "requires": [
+                { "id": "pm-rules", "version": ">=0.1.0" },
+                { "id": "tiny-art", "version": ">=0.1.0" }
+              ],
+              "provenance": "Test.",
+              "scripts": { "files": ["scripts/main.ts"] }
+            }
+            """);
+        string campDir = Path.Combine(scratch.Root, "pm-camp");
+        Directory.CreateDirectory(Path.Combine(campDir, "meshes"));
+        File.WriteAllBytes(Path.Combine(campDir, "meshes", "hall.pmesh"), pmeshBytes);
+
+        scratch.Write(Path.Combine("pm-camp", "world.json"), """
+            [
+              {
+                "type": "event",
+                "id": "ping",
+                "kind": "text",
+                "text": "Trigger tripped."
+              },
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Binary Hall",
+                "renderer": "place_mesh",
+                "continuous": { "bounds": { "min": [0, 0, -2], "max": [10, 10, 8] }, "eye_height": 1.5, "indoor": true },
+                "place_mesh": {
+                  "materials": [{ "id": "stone", "color": "#888888", "double_sided": true }],
+                  "mesh": "meshes/hall.pmesh",
+                  "doors": [{ "id": "gate", "part_index": 0, "duration_ms": 0, "starts_open": false }],
+                  "switches": [{ "id": "bridge", "starts_hidden": true, "starts_ethereal": true }],
+                  "lights": [
+                    { "id": "torch_a", "pos": [2, 2, 2], "color": "#ffaa44", "intensity": 1.0, "range": 8.0, "starts_on": true },
+                    { "id": "torch_b", "pos": [8, 8, 2], "color": "#ffaa44", "intensity": 1.0, "range": 8.0, "starts_on": false }
+                  ],
+                  "triggers": [
+                    { "id": "portal", "kind": "plate", "min": [7, 4, 0], "max": [9, 6, 2], "once": true, "event": "ping" }
+                  ]
+                },
+                "entries": { "start": { "at": [2, 5], "pos": [2.0, 5.0, 0.0], "facing": "east", "yaw": 90 } }
+              },
+              {
+                "type": "campaign",
+                "id": "pm",
+                "name": "PM Test",
+                "start": { "area": "hall", "entry": "start" }
+              }
+            ]
+            """);
+        scratch.Write(Path.Combine("pm-camp", "scripts", "main.ts"), """
+            command("probe-pm", () => {
+              const pm = slice("place_mesh");
+              if (!pm) { say("pm=null"); return; }
+              say("area=" + pm.area + "|name=" + pm.name + "|parts=" + pm.parts_count + "|doors=" + pm.doors.length + "|switches=" + pm.switches.length + "|lights=" + pm.active_lights_count + "/" + pm.lights.length + "|triggers=" + pm.triggers_count + ":" + pm.triggers.map(t => t.id + "/" + t.kind + "/" + t.once).join(","));
+            }, { costs_time: false });
+            """);
+
+        using StringWriter valOut = new();
+        int valCode = TalesCli.Run(["module", "validate", campDir, "--json"], valOut, scratch.Root, TalesDomains.Default);
+        Assert.True(valCode == TalesCli.Ok, valOut.ToString());
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, [], seed: 3));
+        runner.Begin(DeterministicRandom.Shared);
+
+        string placeCmdOut = string.Join("\n", runner.Execute("place", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("Binary Hall: 2 parts, 1 doors, 1 switches, 1/2 lights active, 1 triggers.", placeCmdOut, StringComparison.Ordinal);
+
+        string sliceOut = string.Join("\n", runner.Execute("probe-pm", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("area=pm-camp:hall|name=Binary Hall|parts=2|doors=1|switches=1|lights=1/2|triggers=1:portal/plate/true", sliceOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PartySlice_ProjectsMemorisedPlanPreparedCopiesAndFieldSpellCastability_AndTracksCommandCast()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("tiny-art", """
+            { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+        scratch.Manifest("sp-camp", """
+            {
+              "format": 1,
+              "id": "sp-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Spell Parity Camp",
+              "requires": [
+                { "id": "classic", "version": "^0.1.0" },
+                { "id": "tiny-art", "version": ">=0.1.0" }
+              ],
+              "provenance": "Test.",
+              "scripts": { "files": ["scripts/main.ts"] }
+            }
+            """);
+        scratch.Write(Path.Combine("sp-camp", "world.json"), """
+            [
+              {
+                "type": "area",
+                "id": "sanctuary",
+                "name": "Sanctuary",
+                "map": ["+--+", "|  |", "+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "campaign",
+                "id": "sp",
+                "name": "Spell Parity",
+                "start": { "area": "sanctuary", "entry": "start" },
+                "party": { "min": 1, "max": 2 }
+              }
+            ]
+            """);
+        scratch.Write(Path.Combine("sp-camp", "scripts", "main.ts"), """
+            command("probe-spells", () => {
+              const p = slice("party")[0];
+              if (!p) return;
+              const fs = p.field_spells.find(s => s.id === "classic:cure_light_wounds");
+              say("known=" + p.spells.join(",") + "|mem=" + p.memorised.join(",") + "|chosen=" + p.memorised_chosen + "|prep=" + p.prepared.join(",") + "|can=" + (fs ? fs.can_cast : "none") + "|reason=" + (fs ? (fs.reason ?? "ok") : "none"));
+            }, { costs_time: false });
+
+            command("cast-heal", () => {
+              op({ op: "command", line: "cast 1 classic:cure_light_wounds 1" });
+            });
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "sp-camp");
+        string repoModules = Path.Combine(Rules.RepositoryRoot, "modules");
+        using StringWriter valOut = new();
+        int valCode = TalesCli.Run(["module", "validate", campDir, "--modules", scratch.Root, "--modules", repoModules, "--json"], valOut, scratch.Root, TalesDomains.Default);
+        Assert.True(valCode == TalesCli.Ok, valOut.ToString());
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root, repoModules], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+
+        List<ModuleDiagnostic> problems = [];
+        Character cleric = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("Sister", "cleric", "human", Attributes: new Dictionary<string, decimal>
+            {
+                ["str"] = 12, ["dex"] = 10, ["con"] = 12, ["int"] = 10, ["wis"] = 14, ["cha"] = 10,
+            }),
+            new DiceRoller(DeterministicRandom.Shared, 1, "test.cleric"),
+            problems)!;
+        Assert.Empty(problems);
+        // Give 2 level-1 slots so repeated memorised copies are explicitly tested.
+        cleric.Tracks["spells_1"].Max = 2;
+        cleric.Tracks["spells_1"].Current = 2;
+        cleric.Tracks["hit_points"].Max = 10;
+        cleric.Tracks["hit_points"].Current = 2;
+        Assert.True(CharacterRules.SetSpells(rules, cleric, ["classic:cure_light_wounds"], problems));
+        Assert.True(CharacterRules.SetMemorised(rules, cleric, ["classic:cure_light_wounds", "classic:cure_light_wounds"], problems));
+
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, [cleric], seed: 11));
+        runner.Begin(DeterministicRandom.Shared);
+
+        // Before casting: 2 repeated memorised copies, 2 prepared left, field spell castable.
+        string before = string.Join("\n", runner.Execute("probe-spells", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains(
+            "known=classic:cure_light_wounds|mem=classic:cure_light_wounds,classic:cure_light_wounds|chosen=true|prep=classic:cure_light_wounds,classic:cure_light_wounds|can=true|reason=ok",
+            before,
+            StringComparison.Ordinal);
+
+        // Cast once via op({ op: "command", line: ... }): 1 prepared copy remains, memorised plan still holds 2 copies.
+        runner.Execute("cast-heal", DeterministicRandom.Shared);
+        string afterOne = string.Join("\n", runner.Execute("probe-spells", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains(
+            "mem=classic:cure_light_wounds,classic:cure_light_wounds|chosen=true|prep=classic:cure_light_wounds|can=true|reason=ok",
+            afterOne,
+            StringComparison.Ordinal);
+
+        // Cast second copy: 0 prepared copies left, field spell reports can_cast=false with reason.
+        runner.Execute("cast-heal", DeterministicRandom.Shared);
+        string afterTwo = string.Join("\n", runner.Execute("probe-spells", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains(
+            "mem=classic:cure_light_wounds,classic:cure_light_wounds|chosen=true|prep=|can=false|reason=",
+            afterTwo,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("|reason=ok", afterTwo, StringComparison.Ordinal);
     }
 
     private sealed class LockedGameplayCommandDomain : ITalesDomain

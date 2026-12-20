@@ -392,7 +392,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(SetPlaceSwitchOp, ApplySetPlaceSwitchScript));
         domain.ScriptOperation(new ScriptOperation(SetPlaceLightOp, ApplySetPlaceLightScript));
         domain.ScriptOperation(new ScriptOperation(TravelOp, ApplyTravelScript));
-        const string placeMeshSliceType = "{ area: string; doors: { id: string; open: boolean; progress: number }[]; switches: { id: string; visible: boolean; solid: boolean; material: string | null }[]; lights: { id: string; on: boolean }[] } | null";
+        const string placeMeshSliceType = "{ area: string; name: string; parts_count: number; triggers_count: number; active_lights_count: number; doors: { id: string; open: boolean; progress: number }[]; switches: { id: string; visible: boolean; solid: boolean; material: string | null }[]; lights: { id: string; on: boolean }[]; triggers: { id: string; kind: string; once: boolean }[] } | null";
         domain.ProjectionSlice(new ProjectionSlice("place_mesh", ProjectPlaceMesh, placeMeshSliceType));
 
         domain.Command(new PlaceDoorCommand());
@@ -1823,8 +1823,14 @@ public sealed class PlaceMeshDomain : ITalesDomain
         }
 
         System.Text.Json.Nodes.JsonArray lights = [];
+        int activeLightsCount = 0;
         foreach (AreaLightSnapshot l in InspectLights(campaign.Runner, area))
         {
+            if (l.On)
+            {
+                activeLightsCount++;
+            }
+
             lights.Add((System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
             {
                 ["id"] = l.Id,
@@ -1832,12 +1838,28 @@ public sealed class PlaceMeshDomain : ITalesDomain
             });
         }
 
+        System.Text.Json.Nodes.JsonArray triggers = [];
+        foreach (PlaceTriggerDef t in mesh.Triggers)
+        {
+            triggers.Add((System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
+            {
+                ["id"] = t.Id,
+                ["kind"] = t.Kind,
+                ["once"] = t.Once,
+            });
+        }
+
         return new System.Text.Json.Nodes.JsonObject
         {
             ["area"] = area.QualifiedId,
+            ["name"] = area.Name,
+            ["parts_count"] = mesh.Parts.Count,
+            ["triggers_count"] = mesh.Triggers.Count,
+            ["active_lights_count"] = activeLightsCount,
             ["doors"] = doors,
             ["switches"] = switches,
             ["lights"] = lights,
+            ["triggers"] = triggers,
         };
     }
 

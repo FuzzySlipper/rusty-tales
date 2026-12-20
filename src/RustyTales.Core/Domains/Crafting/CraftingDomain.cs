@@ -70,7 +70,7 @@ public sealed class CraftingDomain : ITalesDomain
         domain.Command(new CraftCommand("craft"));
         domain.Command(new CraftCommand("mix"));
         domain.Command(new RecipesCommand());
-        const string craftingSliceType = "{ recipes: { id: string; qualified_id: string; name: string; description: string | null; available: boolean; can_craft: boolean; has_check: boolean; inputs: string[]; outputs: string[] }[] }";
+        const string craftingSliceType = "{ recipes: { id: string; qualified_id: string; name: string; description: string | null; available: boolean; can_craft: boolean; can_craft_by_member: boolean[]; has_check: boolean; inputs: string[]; outputs: string[] }[] }";
         domain.ProjectionSlice(new ProjectionSlice("crafting", ProjectCrafting, craftingSliceType));
     }
 
@@ -88,6 +88,7 @@ public sealed class CraftingDomain : ITalesDomain
                 ["description"] = r.Description,
                 ["available"] = r.Available,
                 ["can_craft"] = r.CanCraft,
+                ["can_craft_by_member"] = new System.Text.Json.Nodes.JsonArray(r.CanCraftByMember.Select(v => (System.Text.Json.Nodes.JsonNode)v).ToArray()),
                 ["has_check"] = r.HasCheck,
                 ["inputs"] = new System.Text.Json.Nodes.JsonArray(r.Inputs.Select(i => (System.Text.Json.Nodes.JsonNode)i).ToArray()),
                 ["outputs"] = new System.Text.Json.Nodes.JsonArray(r.Outputs.Select(o => (System.Text.Json.Nodes.JsonNode)o).ToArray()),
