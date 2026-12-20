@@ -308,7 +308,71 @@ public sealed record CombatObservation(
 
     /// <summary>Active global lighting override (for example Eclipse), or null under normal lighting.</summary>
     public CombatLightingState? Lighting { get; init; }
+
+    /// <summary>Current combat timeline clock state (round, tick, schedule mode, active slot).</summary>
+    public CombatClockObservation? Clock { get; init; }
+
+    /// <summary>Scheduled action slots in the current round (empty in default initiative mode unless scripts enqueue slots).</summary>
+    public IReadOnlyList<CombatScheduleSlotState> ScheduledSlots { get; init; } = [];
+
+    /// <summary>Per-combatant rule-defined battle orders and stances.</summary>
+    public IReadOnlyList<CombatOrderState> CombatantOrders { get; init; } = [];
+
+    /// <summary>Active first-class timed combat effects (wards, clouds, barriers, auras, countdowns).</summary>
+    public IReadOnlyList<CombatTimedEffectState> TimedEffects { get; init; } = [];
 }
+
+/// <summary>Read-only combat clock snapshot for schedule-driven combat rounds.</summary>
+public sealed record CombatClockObservation(
+    string ScheduleMode,
+    int Round,
+    int Tick,
+    int TicksPerRound,
+    string Direction,
+    string? ActiveSlotId,
+    int ActiveSlotIndex);
+
+/// <summary>Serializable snapshot of one scheduled action/event slot on the combat timeline.</summary>
+public sealed record CombatScheduleSlotState(
+    string Id,
+    string ActorId,
+    int Tick,
+    int SlotIndex,
+    string Order = "",
+    string? ActionId = null,
+    List<string>? TargetIds = null,
+    string? Tag = null,
+    int Priority = 0,
+    bool Executed = false);
+
+/// <summary>Serializable per-combatant battle order and stance state for the current round.</summary>
+public sealed record CombatOrderState(
+    string ActorId,
+    string Order = "",
+    string Stance = "",
+    string? ActionId = null,
+    List<string>? TargetIds = null);
+
+/// <summary>Serializable snapshot of one active timed combat effect (ward, cloud, barrier, aura, countdown).</summary>
+public sealed record CombatTimedEffectState(
+    string Id,
+    string Kind,
+    string Tag,
+    string Name,
+    string Scope,
+    int? TargetSide,
+    int? TargetGroup,
+    string? TargetActorId,
+    string OwnerId,
+    decimal Power,
+    int RemainingRounds,
+    int? TickAt = null,
+    string TickPhase = "round_end",
+    decimal DecayPerRound = 0m,
+    string? SourceDefinitionId = null,
+    string? TickOperationPath = null,
+    int PlacedRound = 0,
+    int LastTickedRound = 0);
 
 /// <summary>Serializable snapshot of an active combat time stop.</summary>
 public sealed record CombatTimeStopState(
@@ -611,6 +675,27 @@ public sealed class CombatContinuationState
 
     /// <summary>Active global combat lighting override, or null under normal lighting.</summary>
     public CombatLightingState? Lighting { get; set; }
+
+    /// <summary>Current timeline tick in action_slots schedule mode (0 in initiative mode).</summary>
+    public int CurrentTick { get; set; }
+
+    /// <summary>Active scheduled slot ID when waiting inside an action_slots turn.</summary>
+    public string? ActiveSlotId { get; set; }
+
+    /// <summary>Next deterministic sequence number for scheduled slot IDs.</summary>
+    public int NextSlotSequence { get; set; }
+
+    /// <summary>Scheduled action/event slots for the active round.</summary>
+    public List<CombatScheduleSlotState> ScheduledSlots { get; set; } = [];
+
+    /// <summary>Per-combatant battle orders and stances.</summary>
+    public List<CombatOrderState> CombatantOrders { get; set; } = [];
+
+    /// <summary>Next deterministic sequence number for timed combat effect IDs.</summary>
+    public int NextTimedEffectSequence { get; set; }
+
+    /// <summary>Active timed combat effects (wards, clouds, barriers, auras, countdowns).</summary>
+    public List<CombatTimedEffectState> TimedEffects { get; set; } = [];
 
     public List<CombatantState> Combatants { get; set; } = [];
 

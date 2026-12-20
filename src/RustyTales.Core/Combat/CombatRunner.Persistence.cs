@@ -66,6 +66,7 @@ public sealed partial class CombatRunner
 
         CaptureBehaviorContinuation(state);
         CaptureInterruptContinuation(state);
+        CaptureScheduleAndEffects(state);
 
         return state;
     }
@@ -220,6 +221,7 @@ public sealed partial class CombatRunner
         RestoreActiveFields(state);
         _timeStop = state.TimeStop;
         _combatLighting = state.Lighting;
+        RestoreScheduleAndEffects(state);
         InitializeOriginalSides();
         _pendingDecision = state.PendingDecision;
         _activeActor = FindSaved(members, state.ActiveActorId);

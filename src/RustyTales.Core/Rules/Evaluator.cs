@@ -27,7 +27,16 @@ public sealed record CheckResult(decimal Roll, decimal Bonus, decimal Modifier, 
 /// is from its nearest standing enemy. Without a field everyone is 1 apart.
 /// </summary>
 /// <param name="AlliesNear">How many of self's allies still fighting (not self) stand within 1 cell of target.</param>
-public sealed record CombatMoment(int Round, bool SurpriseRound, Func<Creature, Creature, decimal> Distance, Func<Creature, decimal> Nearest, Func<Creature, Creature, bool> Sight, Func<Creature, Creature, decimal> AlliesNear);
+public sealed record CombatMoment(
+    int Round,
+    bool SurpriseRound,
+    Func<Creature, Creature, decimal> Distance,
+    Func<Creature, decimal> Nearest,
+    Func<Creature, Creature, bool> Sight,
+    Func<Creature, Creature, decimal> AlliesNear,
+    int Tick = 0,
+    int Slot = 0,
+    Func<Creature?, string, decimal>? EffectPower = null);
 
 /// <summary>The hit location rolled for a combat strike and the defender's armor/defense there.</summary>
 public sealed record HitLocationResult(string Id, string Name, decimal Defense);
@@ -876,10 +885,19 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             if (path.Root == "combat")
             {
                 CombatMoment fight = evaluator.Combat ?? throw new ExpressionException($"combat.{path.Name} has no value outside a fight.", path.Column);
+                if (path.Key is string effectTag && path.Name == "effect")
+                {
+                    return Value.Of(fight.EffectPower?.Invoke(scope.Target ?? scope.Self, effectTag) ?? 0m);
+                }
+
                 switch (path.Name)
                 {
                     case "round":
                         return Value.Of(fight.Round);
+                    case "tick":
+                        return Value.Of(fight.Tick);
+                    case "slot":
+                        return Value.Of(fight.Slot);
                     case "surprise_round":
                         return Value.Of(fight.SurpriseRound);
                     case "nearest":
@@ -973,6 +991,7 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 {
                     "rolled" => Value.Of(creature.Rolled.GetValueOrDefault(key)),
                     "tag" => Value.Of(creature.HasTag(evaluator.Rules, key)),
+                    "combat_effect" => Value.Of(evaluator.Combat?.EffectPower?.Invoke(creature, key) ?? 0m),
                     _ => Value.Of(creature.Conditions.Any(held => held.Id == key)),
                 };
             }

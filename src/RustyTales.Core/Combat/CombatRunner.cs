@@ -687,12 +687,13 @@ public sealed partial class CombatRunner
     }
 
     /// <summary>The uses a creature could take now, in its list's order, each with its targets.</summary>
-    private IEnumerable<(UseOption Use, List<Combatant> Targets, IReadOnlyDictionary<string, decimal>? SpellCosts, int? PortionCount)> Options(
+    private List<(UseOption Use, List<Combatant> Targets, IReadOnlyDictionary<string, decimal>? SpellCosts, int? PortionCount)> Options(
         Combatant actor,
         bool preview = false,
         bool allCandidates = false,
         IReadOnlyList<UseOption>? excluded = null)
     {
+        List<(UseOption Use, List<Combatant> Targets, IReadOnlyDictionary<string, decimal>? SpellCosts, int? PortionCount)> results = [];
         foreach (UseOption use in actor.Uses)
         {
             if (excluded is not null && excluded.Any(candidate => ReferenceEquals(candidate, use)))
@@ -802,9 +803,11 @@ public sealed partial class CombatRunner
 
             if (!spellUnavailable)
             {
-                yield return (use, targets, spellCosts, portionCount);
+                results.Add((use, targets, spellCosts, portionCount));
             }
         }
+
+        return FilterLegalActionsWithHook(actor, results);
     }
 
     /// <summary>
@@ -958,6 +961,11 @@ public sealed partial class CombatRunner
         else
         {
             Record(new ActionFact(actor.DisplayName, use.Name, string.Join(", ", targets.Select(target => target.DisplayName)), use.Action, use.Spell, itemDef), subject: actor, targets: targets);
+        }
+
+        if (AskCombatOrderHook("commit", actor, use.Action.QualifiedId, use.Name, targets.Select(t => t.Id).ToList()))
+        {
+            return;
         }
 
         // Ask item.use hook BEFORE default item consumption so a hook can roll checks,
@@ -1777,6 +1785,24 @@ public sealed partial class CombatRunner
         if (op == "check")
         {
             RunCheck(owner, operation, path, scope, actor, target, source);
+            return;
+        }
+
+        if (op == "resist_save")
+        {
+            RunResistSave(owner, operation, path, scope, actor, target, source);
+            return;
+        }
+
+        if (op == "apply_combat_effect")
+        {
+            ApplyCombatEffectOperation(owner, operation, path, scope, actor, who);
+            return;
+        }
+
+        if (op == "remove_combat_effect")
+        {
+            RemoveCombatEffectOperation(operation, who);
             return;
         }
 

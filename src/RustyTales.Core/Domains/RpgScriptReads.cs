@@ -196,6 +196,74 @@ internal static class RpgScriptReads
             ScriptField.ScalarMap("state", "Persisted key-value state entries on this object."),
         ]);
 
+    public static ScriptRecord CombatClockInfo { get; } = new(
+        "CombatClockInfo",
+        "Current combat timeline clock state (round, tick, schedule mode, active actor, active slot).",
+        [
+            new("active", ExprType.Boolean, "True when a turn-based combat is currently active."),
+            new("schedule_mode", ExprType.Text, "Schedule mode: \"initiative\", \"action_slots\", or \"none\" outside combat."),
+            new("round", ExprType.Number, "Current 1-based combat round (0 outside combat)."),
+            new("tick", ExprType.Number, "Current timeline tick (0 in initiative mode or outside combat)."),
+            new("ticks_per_round", ExprType.Number, "Configured ticks per round (0 in initiative mode or outside combat)."),
+            new("direction", ExprType.Text, "Timeline progression direction: \"descending\" or \"ascending\"."),
+            new("active_actor", ExprType.Text, "Stable ID of the currently acting combatant, or null.", Nullable: true),
+            new("active_slot_id", ExprType.Text, "Active scheduled slot ID, or null.", Nullable: true),
+            new("active_slot_index", ExprType.Number, "Active 0-based slot index (-1 when none)."),
+        ]);
+
+    public static ScriptRecord CombatScheduleSlotInfo { get; } = new(
+        "CombatScheduleSlotInfo",
+        "One scheduled action or event slot on the current combat round's timeline.",
+        [
+            new("id", ExprType.Text, "Stable slot ID."),
+            new("actor", ExprType.Text, "Stable combatant ID (empty string for non-actor event slots)."),
+            new("tick", ExprType.Number, "Timeline tick when this slot executes."),
+            new("slot", ExprType.Number, "0-based action slot index."),
+            new("order", ExprType.Text, "Rule-defined battle order tag."),
+            new("action", ExprType.Text, "Scheduled action ID, or null.", Nullable: true),
+            new("targets", ExprType.Text, "Pre-selected target combatant IDs.", List: true),
+            new("tag", ExprType.Text, "Optional opaque slot tag, or null.", Nullable: true),
+            new("priority", ExprType.Number, "Same-tick tie-breaker priority (higher executes first)."),
+            new("executed", ExprType.Boolean, "True once this slot has executed or been canceled."),
+        ]);
+
+    public static ScriptRecord CombatOrderInfo { get; } = new(
+        "CombatOrderInfo",
+        "One combatant's live formation, order, and stance metadata in the active combat.",
+        [
+            new("actor", ExprType.Text, "Stable combatant ID."),
+            new("name", ExprType.Text, "Combatant display name."),
+            new("side", ExprType.Number, "Side index (0 = party, 1 = enemies)."),
+            new("group", ExprType.Number, "Group index."),
+            new("row", ExprType.Number, "Formation row (1 = front)."),
+            new("depth", ExprType.Number, "Standing allies directly ahead."),
+            new("defeated", ExprType.Boolean, "True when defeated."),
+            new("order", ExprType.Text, "Current rule-defined battle order tag."),
+            new("stance", ExprType.Text, "Current rule-defined stance tag."),
+            new("action", ExprType.Text, "Planned action ID, or null.", Nullable: true),
+            new("targets", ExprType.Text, "Planned target combatant IDs.", List: true),
+        ]);
+
+    public static ScriptRecord CombatTimedEffectInfo { get; } = new(
+        "CombatTimedEffectInfo",
+        "One active first-class timed combat effect (ward, cloud, barrier, aura, countdown).",
+        [
+            new("id", ExprType.Text, "Stable timed effect instance ID."),
+            new("kind", ExprType.Text, "Effect category (ward, cloud, barrier, aura, countdown, ...)."),
+            new("tag", ExprType.Text, "Ruleset-defined effect tag."),
+            new("name", ExprType.Text, "Display name."),
+            new("scope", ExprType.Text, "Effect scope: \"battlefield\", \"side\", \"group\", or \"actor\"."),
+            new("target_side", ExprType.Number, "Target side index (-1 for battlefield)."),
+            new("target_group", ExprType.Number, "Target group index (-1 when not group-scoped)."),
+            new("target_actor", ExprType.Text, "Target combatant ID, or null.", Nullable: true),
+            new("owner", ExprType.Text, "Creator/caster combatant ID."),
+            new("power", ExprType.Number, "Current numeric power/potency."),
+            new("remaining_rounds", ExprType.Number, "Remaining rounds before expiration."),
+            new("tick_at", ExprType.Number, "Scheduled tick number, or null.", Nullable: true),
+            new("tick_phase", ExprType.Text, "Tick phase: \"round_start\", \"tick\", or \"round_end\"."),
+            new("decay", ExprType.Number, "Power decay per tick/round."),
+        ]);
+
     public static void Register(DomainRegistration domain)
     {
         domain.ScriptRoot(new ScriptRoot(
@@ -292,6 +360,35 @@ internal static class RpgScriptReads
             [("place", ExprType.Text)],
             ScriptField.RecordOf("item", ItemCopyInfo, "The item copy at that place, or null.", nullable: true),
             (context, args) => QueryItemAt(CampaignContext.Of(context), args)));
+
+        domain.ScriptQuery(new ScriptQuery(
+            "combat_clock",
+            "Returns the active combat's schedule clock state (round, tick, ticks_per_round, direction, schedule_mode, active_actor, active_slot_id, active_slot_index).",
+            [],
+            ScriptField.RecordOf("clock", CombatClockInfo, "Current combat clock snapshot."),
+            (context, _) => QueryCombatClock(CampaignContext.Of(context))));
+
+        domain.ScriptQuery(new ScriptQuery(
+            "combat_schedule",
+            "Returns all scheduled action and event slots in the active combat's current round.",
+            [],
+            ScriptField.RecordOf("slots", CombatScheduleSlotInfo, "Scheduled timeline slots in the current round.", list: true),
+            (context, _) => QueryCombatSchedule(CampaignContext.Of(context))));
+
+        domain.ScriptQuery(new ScriptQuery(
+            "combat_orders",
+            "Returns all combatants' live formation, battle orders, and stances in the active combat.",
+            [],
+            ScriptField.RecordOf("orders", CombatOrderInfo, "Per-combatant battle orders and stances.", list: true),
+            (context, _) => QueryCombatOrders(CampaignContext.Of(context))));
+
+        domain.ScriptQuery(new ScriptQuery(
+            "combat_effects",
+            "Returns active timed combat effects (wards, clouds, barriers, auras, countdowns), optionally filtered by tag and/or kind.",
+            [("tag", ExprType.Text), ("kind", ExprType.Text)],
+            ScriptField.RecordOf("effects", CombatTimedEffectInfo, "Active timed combat effects.", list: true),
+            (context, args) => QueryCombatEffects(CampaignContext.Of(context), args),
+            OptionalCount: 2));
 
         const string itemCopyType = "{ place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; count: number; level: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }";
         const string fieldSpellType = "{ id: string; name: string; target: string; can_cast: boolean; reason: string | null }";
@@ -1196,5 +1293,149 @@ internal static class RpgScriptReads
         }
 
         return pieces.Count == 0 ? "''" : string.Join(" + ", pieces);
+    }
+
+    private static ScriptArg QueryCombatClock(CampaignContext campaign)
+    {
+        CombatRunner? combat = campaign.Runner.Fights.ActiveCombatRunner;
+        if (combat is null)
+        {
+            return ScriptArg.Record(
+            [
+                ("active", ScriptArg.Of(false)),
+                ("schedule_mode", ScriptArg.Of("none")),
+                ("round", ScriptArg.Of(0)),
+                ("tick", ScriptArg.Of(0)),
+                ("ticks_per_round", ScriptArg.Of(0)),
+                ("direction", ScriptArg.Of("descending")),
+                ("active_actor", ScriptArg.Null),
+                ("active_slot_id", ScriptArg.Null),
+                ("active_slot_index", ScriptArg.Of(-1)),
+            ]);
+        }
+
+        CombatClockObservation clock = combat.ObserveClock();
+        return ScriptArg.Record(
+        [
+            ("active", ScriptArg.Of(true)),
+            ("schedule_mode", ScriptArg.Of(clock.ScheduleMode)),
+            ("round", ScriptArg.Of(clock.Round)),
+            ("tick", ScriptArg.Of(clock.Tick)),
+            ("ticks_per_round", ScriptArg.Of(clock.TicksPerRound)),
+            ("direction", ScriptArg.Of(clock.Direction)),
+            ("active_actor", combat.ActiveActor is not null ? ScriptArg.Of(combat.ActiveActor.Id) : ScriptArg.Null),
+            ("active_slot_id", clock.ActiveSlotId is not null ? ScriptArg.Of(clock.ActiveSlotId) : ScriptArg.Null),
+            ("active_slot_index", ScriptArg.Of(clock.ActiveSlotIndex)),
+        ]);
+    }
+
+    private static ScriptArg QueryCombatSchedule(CampaignContext campaign)
+    {
+        CombatRunner? combat = campaign.Runner.Fights.ActiveCombatRunner;
+        if (combat is null)
+        {
+            return ScriptArg.Records([]);
+        }
+
+        List<IReadOnlyList<(string Name, ScriptArg Value)>> records = [];
+        foreach (CombatScheduleSlotState slot in combat.ObserveScheduledSlots())
+        {
+            records.Add(
+            [
+                ("id", ScriptArg.Of(slot.Id)),
+                ("actor", ScriptArg.Of(slot.ActorId)),
+                ("tick", ScriptArg.Of(slot.Tick)),
+                ("slot", ScriptArg.Of(slot.SlotIndex)),
+                ("order", ScriptArg.Of(slot.Order)),
+                ("action", slot.ActionId is not null ? ScriptArg.Of(slot.ActionId) : ScriptArg.Null),
+                ("targets", ScriptArg.List(slot.TargetIds ?? [])),
+                ("tag", slot.Tag is not null ? ScriptArg.Of(slot.Tag) : ScriptArg.Null),
+                ("priority", ScriptArg.Of(slot.Priority)),
+                ("executed", ScriptArg.Of(slot.Executed)),
+            ]);
+        }
+
+        return ScriptArg.Records(records);
+    }
+
+    private static ScriptArg QueryCombatOrders(CampaignContext campaign)
+    {
+        CombatRunner? combat = campaign.Runner.Fights.ActiveCombatRunner;
+        if (combat is null)
+        {
+            return ScriptArg.Records([]);
+        }
+
+        Dictionary<string, CombatOrderState> orderMap = combat.ObserveCombatantOrders()
+            .ToDictionary(o => o.ActorId, StringComparer.Ordinal);
+        List<IReadOnlyList<(string Name, ScriptArg Value)>> records = [];
+        foreach (CombatSide side in combat.Sides)
+        {
+            foreach (Combatant member in side.Members)
+            {
+                orderMap.TryGetValue(member.Id, out CombatOrderState? order);
+                records.Add(
+                [
+                    ("actor", ScriptArg.Of(member.Id)),
+                    ("name", ScriptArg.Of(member.DisplayName)),
+                    ("side", ScriptArg.Of(member.Side)),
+                    ("group", ScriptArg.Of(member.Group)),
+                    ("row", ScriptArg.Of(member.Row)),
+                    ("depth", ScriptArg.Of(member.Depth)),
+                    ("defeated", ScriptArg.Of(member.Defeated)),
+                    ("order", ScriptArg.Of(order?.Order ?? string.Empty)),
+                    ("stance", ScriptArg.Of(order?.Stance ?? string.Empty)),
+                    ("action", order?.ActionId is not null ? ScriptArg.Of(order.ActionId) : ScriptArg.Null),
+                    ("targets", ScriptArg.List(order?.TargetIds ?? [])),
+                ]);
+            }
+        }
+
+        return ScriptArg.Records(records);
+    }
+
+    private static ScriptArg QueryCombatEffects(CampaignContext campaign, IReadOnlyList<Value> args)
+    {
+        CombatRunner? combat = campaign.Runner.Fights.ActiveCombatRunner;
+        if (combat is null)
+        {
+            return ScriptArg.Records([]);
+        }
+
+        string? tagFilter = args.Count >= 1 && !string.IsNullOrWhiteSpace(args[0].Text) ? args[0].Text.Trim() : null;
+        string? kindFilter = args.Count >= 2 && !string.IsNullOrWhiteSpace(args[1].Text) ? args[1].Text.Trim() : null;
+        List<IReadOnlyList<(string Name, ScriptArg Value)>> records = [];
+        foreach (CombatTimedEffectState eff in combat.ObserveTimedEffects())
+        {
+            if (tagFilter is not null && !string.Equals(eff.Tag, tagFilter, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (kindFilter is not null && !string.Equals(eff.Kind, kindFilter, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            records.Add(
+            [
+                ("id", ScriptArg.Of(eff.Id)),
+                ("kind", ScriptArg.Of(eff.Kind)),
+                ("tag", ScriptArg.Of(eff.Tag)),
+                ("name", ScriptArg.Of(eff.Name)),
+                ("scope", ScriptArg.Of(eff.Scope)),
+                ("target_side", ScriptArg.Of(eff.TargetSide ?? -1)),
+                ("target_group", ScriptArg.Of(eff.TargetGroup ?? -1)),
+                ("target_actor", eff.TargetActorId is not null ? ScriptArg.Of(eff.TargetActorId) : ScriptArg.Null),
+                ("owner", ScriptArg.Of(eff.OwnerId)),
+                ("power", ScriptArg.Of(eff.Power)),
+                ("remaining_rounds", ScriptArg.Of(eff.RemainingRounds)),
+                ("tick_at", eff.TickAt is int ta ? ScriptArg.Of(ta) : ScriptArg.Null),
+                ("tick_phase", ScriptArg.Of(eff.TickPhase)),
+                ("decay", ScriptArg.Of(eff.DecayPerRound)),
+            ]);
+        }
+
+        return ScriptArg.Records(records);
     }
 }

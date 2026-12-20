@@ -154,6 +154,13 @@ public static partial class DefinitionTypes
             new("initiative_order", new EnumKind(["highest-first", "lowest-first"]), false, "Which result acts first; ties keep side and listing order. Required for rolled mode."),
             new("initiative_each", new EnumKind(["round", "combat"]), false, "Whether initiative is rolled again every round or once for the whole combat. Required for rolled mode."),
             new("initiative_mode", new EnumKind(["rolled", "elective"]), false, "The default rolled order, or elective (popcorn) order where the last actor chooses the next unacted creature."),
+            new("schedule", new ObjectKind(
+            [
+                new("mode", new EnumKind(["initiative", "action_slots"]), true, "Combat turn schedule mode: \"initiative\" (default fixed/elective loop) or \"action_slots\" (rules-driven tick timeline with per-combatant action slots, countdown/blink ticks, and combat.schedule/combat.tick/combat.order hooks)."),
+                new("ticks_per_round", new IntegerKind(), false, "Number of ticks per round in action_slots mode (at least 1; default 100)."),
+                new("direction", new EnumKind(["descending", "ascending"]), false, "Timeline progression direction in action_slots mode: \"descending\" (default, e.g. 100 down to 1) or \"ascending\" (1 up to ticks_per_round)."),
+                new("max_slots", new IntegerKind(), false, "Default maximum action slots per combatant per round in action_slots mode (at least 1; default 4)."),
+            ]), false, "Optional alternate combat schedule configuration. Omit (or use mode \"initiative\") to preserve the default initiative loop."),
             new("initiative_score", Shared.CombatNumber, false, "Elective mode's AI policy: after an actor, score each unacted creature as target and choose the highest. Ties keep listing order; without it, choose the first."),
             new("round_seconds", new IntegerKind(), true, "Length of a round in seconds."),
             new("round_limit", new IntegerKind(), false, $"Rounds before a fight nobody can finish is called undecided (at least 1); without it, {RustyTales.Core.Combat.CombatRunner.DefaultRoundLimit}."),

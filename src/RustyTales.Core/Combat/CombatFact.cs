@@ -461,3 +461,42 @@ public sealed record CombatScriptFailedFact(string Module, string Call, string R
 
     public override string Describe() => $"Script error in {Module} ({Call}): {Reason}.";
 }
+
+/// <summary>A combat resistance/save check resolved with full, partial, or resisted outcome.</summary>
+public sealed record CombatResistSaveFact(
+    string Who,
+    string Effect,
+    string Outcome,
+    decimal Roll,
+    decimal Threshold,
+    decimal Magnitude) : CombatFact
+{
+    public override string Kind => "resist_save";
+
+    public override string Describe() => Outcome switch
+    {
+        "resist" => $"{Who} resists {Effect} (rolled {N(Roll)} vs {N(Threshold)}).",
+        "partial" => $"{Who} partially resists {Effect} (rolled {N(Roll)} vs {N(Threshold)}, reduced to {N(Magnitude)}).",
+        _ => $"{Who} fails to resist {Effect} (rolled {N(Roll)} vs {N(Threshold)}, full {N(Magnitude)}).",
+    };
+}
+
+/// <summary>A timed combat effect (ward, cloud, barrier, aura, countdown) was applied, ticked, removed, or expired.</summary>
+public sealed record CombatEffectFact(
+    string Action,
+    string Name,
+    string KindTag,
+    string Scope,
+    decimal Power,
+    int RemainingRounds) : CombatFact
+{
+    public override string Kind => "combat_effect";
+
+    public override string Describe() => Action switch
+    {
+        "applied" => $"{Name} ({KindTag}, power {N(Power)}) takes hold on {Scope} for {RemainingRounds} round{(RemainingRounds == 1 ? "" : "s")}.",
+        "ticked" => $"{Name} ({KindTag}, power {N(Power)}) pulses on {Scope}.",
+        "removed" => $"{Name} ({KindTag}) is dispelled from {Scope}.",
+        _ => $"{Name} ({KindTag}) fades from {Scope}.",
+    };
+}

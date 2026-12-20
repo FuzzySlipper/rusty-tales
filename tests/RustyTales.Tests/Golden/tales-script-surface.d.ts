@@ -53,7 +53,7 @@ interface Definitions {
     "character-creation": DefinitionBase<"character-creation", string> & { readonly name: string; readonly attributes: readonly (string)[]; readonly method?: "roll" | "array" | "point-buy" | "boosts"; readonly default?: boolean; readonly attribute_roll?: string; readonly attribute_rolls?: Readonly<Record<string, string>>; readonly assignment?: "in-order" | "arrange"; readonly array?: readonly (number)[]; readonly base?: number; readonly budget?: number; readonly costs?: string; readonly boost?: number; readonly boosts?: readonly ({ readonly from?: readonly (string)[]; })[]; readonly starting?: Readonly<Record<string, Readonly<Record<string, string>>>>; readonly features?: readonly ({ readonly kind?: string; readonly kinds?: readonly (string)[]; readonly count?: number; })[]; readonly skill_points?: { readonly profession: string; readonly personal: string; readonly skills: Readonly<Record<string, string>>; }; readonly lifepath?: string; };
     "check": DefinitionBase<"check", string> & { readonly name: string; readonly roll: string; readonly bonus?: string; readonly skill?: string; readonly target: string; readonly succeeds: "at-least" | "at-most"; readonly tiers?: readonly ({ readonly name: string; readonly when: string; })[]; readonly post_roll?: readonly ({ readonly name?: string; readonly track: string; readonly cost: string; readonly bonus?: string; readonly reroll?: boolean; readonly score: string; })[]; };
     "class": DefinitionBase<"class", string> & { readonly name: string; readonly requirements?: Readonly<Record<string, number>>; readonly prime_requisites?: readonly (string)[]; readonly levels: readonly ({ readonly xp?: number; readonly hp?: string; readonly hp_bonus?: string; readonly grants?: readonly ({ readonly kind?: string; readonly kinds?: readonly (string)[]; readonly count?: number; })[]; })[]; readonly xp_formula?: string; readonly hp_formula?: string; readonly hp_bonus_formula?: string; readonly max_level?: number; readonly spell_slots?: readonly (readonly (number)[])[]; readonly prepares_spells?: boolean; readonly actions?: readonly (unknown)[]; readonly reactions?: readonly (string)[]; readonly starting?: Readonly<Record<string, string>>; readonly equipment?: string; readonly identify?: string; readonly starting_skills?: readonly (string)[]; readonly skill_caps?: Readonly<Record<string, { readonly max_tier: number | boolean | string; readonly max_level?: number; }>>; readonly promotions?: readonly ({ readonly to: string; readonly stage?: number; readonly when?: string; readonly cost?: number; readonly currency?: Ids["currency"]; readonly exclusive_group?: string; readonly text?: string; })[]; readonly pools?: Readonly<Record<string, string>>; readonly starting_maps?: Readonly<Record<string, Readonly<Record<string, string>>>>; readonly tags?: readonly (string)[]; readonly modifiers?: readonly (unknown)[]; readonly boosts?: readonly ({ readonly from?: readonly (string)[]; })[]; };
-    "combat": DefinitionBase<"combat", string> & { readonly name: string; readonly surprise?: string; readonly surprise_by?: "side" | "creature"; readonly surprise_lead?: string; readonly initiative?: string; readonly initiative_by?: "side" | "creature"; readonly initiative_order?: "highest-first" | "lowest-first"; readonly initiative_each?: "round" | "combat"; readonly initiative_mode?: "rolled" | "elective"; readonly initiative_score?: string; readonly round_seconds: number; readonly round_limit?: number; readonly budget: readonly ({ readonly id: string; readonly per_turn: string; })[]; readonly track: string; readonly behavior?: Ids["combat-behavior"]; readonly defeated: string; readonly flee?: readonly ({ readonly side: "party" | "monsters"; readonly when: string; })[]; readonly field?: { readonly width: number; readonly height: number; readonly mode?: "grid" | "zones"; readonly metric?: "chebyshev" | "manhattan"; readonly terrain?: Readonly<Record<string, { readonly name: string; readonly passable?: boolean; readonly cost?: number; readonly blocks_sight?: boolean; }>>; }; readonly rolled?: "turn" | "round"; readonly actions?: readonly (unknown)[]; readonly downed_conditions?: boolean; readonly presentation?: "tactical" | "first_person" | "side_view"; readonly board_width?: number; readonly layout?: "open" | "from_area"; readonly hit_locations?: { readonly default_defense?: string; readonly locations: readonly ({ readonly id: string; readonly name: string; readonly weight: string; readonly defense?: string; })[]; }; };
+    "combat": DefinitionBase<"combat", string> & { readonly name: string; readonly surprise?: string; readonly surprise_by?: "side" | "creature"; readonly surprise_lead?: string; readonly initiative?: string; readonly initiative_by?: "side" | "creature"; readonly initiative_order?: "highest-first" | "lowest-first"; readonly initiative_each?: "round" | "combat"; readonly initiative_mode?: "rolled" | "elective"; readonly schedule?: { readonly mode: "initiative" | "action_slots"; readonly ticks_per_round?: number; readonly direction?: "descending" | "ascending"; readonly max_slots?: number; }; readonly initiative_score?: string; readonly round_seconds: number; readonly round_limit?: number; readonly budget: readonly ({ readonly id: string; readonly per_turn: string; })[]; readonly track: string; readonly behavior?: Ids["combat-behavior"]; readonly defeated: string; readonly flee?: readonly ({ readonly side: "party" | "monsters"; readonly when: string; })[]; readonly field?: { readonly width: number; readonly height: number; readonly mode?: "grid" | "zones"; readonly metric?: "chebyshev" | "manhattan"; readonly terrain?: Readonly<Record<string, { readonly name: string; readonly passable?: boolean; readonly cost?: number; readonly blocks_sight?: boolean; }>>; }; readonly rolled?: "turn" | "round"; readonly actions?: readonly (unknown)[]; readonly downed_conditions?: boolean; readonly presentation?: "tactical" | "first_person" | "side_view"; readonly board_width?: number; readonly layout?: "open" | "from_area"; readonly hit_locations?: { readonly default_defense?: string; readonly locations: readonly ({ readonly id: string; readonly name: string; readonly weight: string; readonly defense?: string; })[]; }; };
     "combat-behavior": DefinitionBase<"combat-behavior", Ids["combat-behavior"]> & { readonly name: string; readonly parameters?: Readonly<Record<string, string>>; readonly fallback?: "next" | "end-turn" | "flee"; readonly rules: readonly ({ readonly when?: string; readonly priority?: string; readonly score?: string; readonly commit?: "step" | "plan"; readonly steps: readonly ({ readonly action: unknown; readonly target?: "self" | "enemy" | "ally" | "hurt_ally" | "fallen_ally"; readonly target_score?: string; readonly destination?: { readonly kind: "toward" | "away" | "within" | "outside"; readonly distance: string; }; readonly spell?: Ids["spell"]; })[]; readonly fallback?: "next" | "end-turn" | "flee"; })[]; };
     "condition": DefinitionBase<"condition", Ids["condition"]> & { readonly name: string; readonly description?: string; readonly slot?: string; readonly values?: Readonly<Record<string, number>>; readonly tags?: readonly (string)[]; readonly modifiers?: readonly (unknown)[]; readonly prevents_actions?: boolean; readonly each_turn?: readonly (unknown)[]; readonly end_of_turn?: readonly (unknown)[]; readonly each_step?: readonly (unknown)[]; readonly each_action_turn?: readonly (unknown)[]; readonly on_apply?: readonly (unknown)[]; readonly rounds_end?: "turn_end" | "turn_start"; readonly clear_on_rest?: boolean; readonly instant?: boolean; readonly light_radius?: number; readonly map_glyph?: string; readonly map_priority?: number; readonly every_ms?: number; readonly every_seconds?: number; readonly every_minutes?: number; readonly after_ms?: number; readonly after_seconds?: number; readonly after_minutes?: number; readonly after_value?: string; readonly after_value_unit?: "ms" | "seconds" | "minutes"; readonly emit?: readonly ({ readonly stimulus: Ids["stimulus"]; readonly amount: number; readonly to: "contents" | "container" | "holder" | "cell" | "adjacent" | "touching"; readonly radius?: number; readonly respect?: "passability" | "open_edges" | "line_of_sight"; readonly when?: string; })[]; readonly ends?: readonly ({ readonly on: Ids["stimulus"]; readonly at_least: number; readonly becomes?: Ids["condition"]; readonly transform_to?: string; readonly text?: string; })[]; readonly on_expire?: { readonly becomes?: Ids["condition"]; readonly transform_to?: string; readonly text?: string; }; };
     "currency": DefinitionBase<"currency", Ids["currency"]> & { readonly name: string; };
@@ -827,6 +827,110 @@ interface ItemCopyInfo {
     readonly states: readonly (ItemStateEntry)[];
 }
 
+/** Current combat timeline clock state (round, tick, schedule mode, active actor, active slot). */
+interface CombatClockInfo {
+    /** True when a turn-based combat is currently active. */
+    readonly active: boolean;
+    /** Schedule mode: "initiative", "action_slots", or "none" outside combat. */
+    readonly schedule_mode: string;
+    /** Current 1-based combat round (0 outside combat). */
+    readonly round: number;
+    /** Current timeline tick (0 in initiative mode or outside combat). */
+    readonly tick: number;
+    /** Configured ticks per round (0 in initiative mode or outside combat). */
+    readonly ticks_per_round: number;
+    /** Timeline progression direction: "descending" or "ascending". */
+    readonly direction: string;
+    /** Stable ID of the currently acting combatant, or null. */
+    readonly active_actor: string | null;
+    /** Active scheduled slot ID, or null. */
+    readonly active_slot_id: string | null;
+    /** Active 0-based slot index (-1 when none). */
+    readonly active_slot_index: number;
+}
+
+/** One scheduled action or event slot on the current combat round's timeline. */
+interface CombatScheduleSlotInfo {
+    /** Stable slot ID. */
+    readonly id: string;
+    /** Stable combatant ID (empty string for non-actor event slots). */
+    readonly actor: string;
+    /** Timeline tick when this slot executes. */
+    readonly tick: number;
+    /** 0-based action slot index. */
+    readonly slot: number;
+    /** Rule-defined battle order tag. */
+    readonly order: string;
+    /** Scheduled action ID, or null. */
+    readonly action: string | null;
+    /** Pre-selected target combatant IDs. */
+    readonly targets: readonly (string)[];
+    /** Optional opaque slot tag, or null. */
+    readonly tag: string | null;
+    /** Same-tick tie-breaker priority (higher executes first). */
+    readonly priority: number;
+    /** True once this slot has executed or been canceled. */
+    readonly executed: boolean;
+}
+
+/** One combatant's live formation, order, and stance metadata in the active combat. */
+interface CombatOrderInfo {
+    /** Stable combatant ID. */
+    readonly actor: string;
+    /** Combatant display name. */
+    readonly name: string;
+    /** Side index (0 = party, 1 = enemies). */
+    readonly side: number;
+    /** Group index. */
+    readonly group: number;
+    /** Formation row (1 = front). */
+    readonly row: number;
+    /** Standing allies directly ahead. */
+    readonly depth: number;
+    /** True when defeated. */
+    readonly defeated: boolean;
+    /** Current rule-defined battle order tag. */
+    readonly order: string;
+    /** Current rule-defined stance tag. */
+    readonly stance: string;
+    /** Planned action ID, or null. */
+    readonly action: string | null;
+    /** Planned target combatant IDs. */
+    readonly targets: readonly (string)[];
+}
+
+/** One active first-class timed combat effect (ward, cloud, barrier, aura, countdown). */
+interface CombatTimedEffectInfo {
+    /** Stable timed effect instance ID. */
+    readonly id: string;
+    /** Effect category (ward, cloud, barrier, aura, countdown, ...). */
+    readonly kind: string;
+    /** Ruleset-defined effect tag. */
+    readonly tag: string;
+    /** Display name. */
+    readonly name: string;
+    /** Effect scope: "battlefield", "side", "group", or "actor". */
+    readonly scope: string;
+    /** Target side index (-1 for battlefield). */
+    readonly target_side: number;
+    /** Target group index (-1 when not group-scoped). */
+    readonly target_group: number;
+    /** Target combatant ID, or null. */
+    readonly target_actor: string | null;
+    /** Creator/caster combatant ID. */
+    readonly owner: string;
+    /** Current numeric power/potency. */
+    readonly power: number;
+    /** Remaining rounds before expiration. */
+    readonly remaining_rounds: number;
+    /** Scheduled tick number, or null. */
+    readonly tick_at: number | null;
+    /** Tick phase: "round_start", "tick", or "round_end". */
+    readonly tick_phase: string;
+    /** Power decay per tick/round. */
+    readonly decay: number;
+}
+
 /** The decisions domains let a script make: hook(name, (query, state) => answer). */
 interface Hooks {
     /** Asked when an authored `interaction` rule with a "handler" ID executes. Check `handler` to dispatch to your module's handler logic, perform bounded `op(...)` effects, and optionally return narration text (or null/undefined). */
@@ -885,6 +989,12 @@ interface Hooks {
     "item.identify": (query: { readonly context: string; readonly actor: string; readonly actor_id: string; readonly item: Ids["item"]; readonly place: string; readonly identified: boolean; readonly cursed: boolean; readonly charges: number; readonly count: number; readonly level: number; readonly cost: number; readonly state: Readonly<Record<string, number | boolean | string>>; }, state: State) => boolean | null | undefined;
     /** Asked when recharging a charged item copy in any context ("field", "shop", "spell", "script", or custom). Return true if the script handled the recharge attempt (including failure or destroying the item), or false/null/undefined to run the default recharge. */
     "item.recharge": (query: { readonly context: string; readonly actor: string; readonly actor_id: string; readonly item: Ids["item"]; readonly place: string; readonly charges: number; readonly max_charges: number; readonly level: number; readonly add: number; readonly state: Readonly<Record<string, number | boolean | string>>; }, state: State) => boolean | null | undefined;
+    /** Asked at the start of each round when combat.schedule.mode is "action_slots" (after combat.round_start). Handlers may call op({ op: "schedule_slot", ... }) / op({ op: "set_combat_order", ... }) and return "scheduled", OR return a JSON array of slot objects [{ actor, tick, slot?, order?, action?, targets?, tag?, priority? }]. Return null/undefined without scheduling slots to fall back to default initiative-mapped slots. */
+    "combat.schedule": (query: { readonly round: number; readonly combat: never; readonly ticks_per_round: number; readonly direction: string; readonly max_slots: number; readonly actors: readonly (string)[]; }, state: State) => string | null | undefined;
+    /** Read-only hook asked when evaluating legal actions for a combatant (manual decisions, automatic turns, and action submission). Return a JSON array of permitted choice/action/spell/item IDs, or a JSON object { "allow"?: [...], "deny"?: [...] }, or null/undefined to keep the default legal actions. A query: the handler may only read. */
+    "combat.legal_actions": (query: { readonly round: number; readonly tick: number; readonly slot_index: number; readonly actor_id: string; readonly actor_name: string; readonly side: number; readonly group: number; readonly row: number; readonly depth: number; readonly order: string; readonly stance: string; readonly conditions: readonly (string)[]; readonly equipment: readonly (string)[]; readonly action_ids: readonly (string)[]; readonly action_names: readonly (string)[]; }, state: State) => string | null | undefined;
+    /** Asked when a combatant's scheduled slot begins (phase: "execute") or when an action is committed (phase: "commit"). Return true if the script fully handled the order/slot (for example activating a PARRY stance, scheduling a counterattack slot, or resolving custom effects via apply/schedule_slot/set_combat_order); return false/null to continue with default turn or action resolution. */
+    "combat.order": (query: { readonly phase: string; readonly round: number; readonly tick: number; readonly slot_id: string; readonly slot_index: number; readonly actor_id: string; readonly actor_name: string; readonly side: number; readonly group: number; readonly row: number; readonly order: string; readonly stance: string; readonly action_id: string; readonly action_name: string; readonly targets: readonly (string)[]; readonly tag: string; }, state: State) => boolean | null | undefined;
 }
 
 /** The events domains raise: on(name, (event, state) => { ... }). */
@@ -939,6 +1049,12 @@ interface Events {
     "dialogue.topic_asked": { readonly speaker: string; readonly topic: string; readonly query: string; readonly table: string; readonly area: Ids["area"]; readonly attitude: number; readonly first_time: boolean; };
     /** Raised when set_walls or cell opening removes the solid wall backing a wall-mounted interactable, light, or tactical body (declared with mount: "wall" or wall_mount), letting a module script drop, extinguish, break, or relocate it. */
     "voxel.support_lost": { readonly id: string; readonly kind: string; readonly area: Ids["area"]; readonly x: number; readonly y: number; readonly z: number; readonly wall_x: number; readonly wall_y: number; readonly face: string; };
+    /** Raised at the start of every combat round, before initiative turns or action-slot ticks execute. Handlers may roll dice, inspect combat_clock()/combat_orders()/combat_effects(), update stances/orders, enqueue or adjust action slots, and apply/remove timed combat effects. */
+    "combat.round_start": { readonly round: number; readonly combat: never; readonly schedule_mode: string; readonly ticks_per_round: number; readonly actors: readonly (string)[]; readonly active_effects: number; };
+    /** Raised as an action_slots combat advances to each active tick (in descending or ascending timeline order), before scheduled actor slots at that tick execute. Handlers may roll dice, handle countdown/blink events, schedule counterattacks, delay/cancel later slots, or trigger timed effects. */
+    "combat.tick": { readonly round: number; readonly tick: number; readonly direction: string; readonly combat: never; readonly ready_actors: readonly (string)[]; readonly slot_ids: readonly (string)[]; readonly tags: readonly (string)[]; };
+    /** Raised each time a timed combat effect (ward, cloud, barrier, aura, countdown) ticks on round start, scheduled tick, or round end, after any inline on_tick operations run and before remaining_rounds decrements. */
+    "combat.effect_tick": { readonly id: string; readonly kind: string; readonly tag: string; readonly name: string; readonly scope: string; readonly target_side: number; readonly target_group: number; readonly target_actor: string; readonly owner: string; readonly power: number; readonly remaining_rounds: number; readonly round: number; readonly tick: number; readonly affected_actors: readonly (string)[]; };
 }
 
 /** Pure read-only queries declared in this module's scripts.exports.queries (implement with exportQuery). */
@@ -1163,6 +1279,11 @@ type Operation = { op: "set_modifier"; source: string; scope: "stat" | "check" |
     | { op: "change_class"; member: string; class: never; keep_hp?: boolean; keep_spells?: boolean; reset_xp?: boolean; force_unequip_cursed?: boolean; bypass_requirements?: boolean; age_years?: number; features?: Array<never>; }
     | { op: "grant_feature"; member: string; feature: never; force?: boolean; }
     | { op: "remove_feature"; member: string; feature: never; }
+    | { op: "schedule_slot"; actor?: string; tick: number; slot?: number; order?: string; action?: string; targets?: Array<string>; tag?: string; priority?: number; }
+    | { op: "adjust_slot"; id?: string; actor?: string; tag?: string; tick?: number; order?: string; action?: string; priority?: number; cancel?: boolean; }
+    | { op: "set_combat_order"; actor: string; order?: string; stance?: string; action?: string; targets?: Array<string>; clear?: boolean; }
+    | { op: "apply_combat_effect"; kind: string; tag: string; name?: string; scope: "battlefield" | "side" | "group" | "actor"; target_side?: number; target_group?: number; target_actor?: string; owner?: string; power?: number; rounds: number; tick_at?: number; tick_phase?: "round_start" | "round_end" | "tick"; decay?: number; stack?: "replace" | "max" | "add" | "separate"; }
+    | { op: "remove_combat_effect"; id?: string; tag?: string; kind?: string; scope?: "any" | "battlefield" | "side" | "group" | "actor"; target_side?: number; target_group?: number; target_actor?: string; }
     | { op: "set_atmosphere"; fog?: { mode: "off" | "linear" | "exponential" | "exponential_squared"; color?: string; start?: number; end?: number; density?: number; }; bloom?: { threshold?: number; intensity?: number; }; wind?: { direction?: Array<number>; strength?: number; gust?: number; }; precipitation?: { drops: number; shape?: "streak" | "flake"; velocity?: Array<number>; size?: number; streak_seconds?: number; color?: string; additive?: boolean; radius?: number; height?: number; pixel_size?: number; }; sky?: { color?: string; horizon?: string; }; transition?: number; clear?: Array<"fog" | "bloom" | "wind" | "precipitation" | "sky">; reset?: boolean; area?: Ids["area"]; }
     | { op: "set_decal"; id: string; fx?: Ids["fx"]; at?: Array<number>; rotation?: number; remove?: boolean; area?: Ids["area"]; }
     | { op: "camera_cue"; cue: "shake"; strength?: number; duration?: number; }
@@ -1233,8 +1354,8 @@ interface ViewSlices {
     "balances": BalancesSlice;
 }
 
-type NullPassingHook = "systemic.transmit" | "ui.drop" | "party.defeat" | "shop.theft" | "shop.price_multiplier" | "loot.currency_multiplier" | "progression.xp_multiplier" | "progression.xp_distribute" | "advancement.class_change_check" | "area.object_verb" | "spell.field_cast" | "spell.cast_context" | "spell.combat_cast" | "board.cell_clicked" | "item.use" | "item.identify" | "item.recharge";
-type FalsePassingHook = "area.object_verb" | "spell.field_cast" | "spell.cast_context" | "spell.combat_cast" | "board.cell_clicked" | "item.use" | "item.identify" | "item.recharge";
+type NullPassingHook = "systemic.transmit" | "ui.drop" | "party.defeat" | "shop.theft" | "shop.price_multiplier" | "loot.currency_multiplier" | "progression.xp_multiplier" | "progression.xp_distribute" | "advancement.class_change_check" | "area.object_verb" | "spell.field_cast" | "spell.cast_context" | "spell.combat_cast" | "board.cell_clicked" | "item.use" | "item.identify" | "item.recharge" | "combat.schedule" | "combat.legal_actions" | "combat.order";
+type FalsePassingHook = "area.object_verb" | "spell.field_cast" | "spell.cast_context" | "spell.combat_cast" | "board.cell_clicked" | "item.use" | "item.identify" | "item.recharge" | "combat.order";
 type HookQueryOf<F> = F extends (query: infer Q, state: State) => any ? Q : never;
 type HookAnswerOf<K extends keyof Hooks> = Hooks[K] extends (query: any, state: State) => infer R ? (K extends FalsePassingHook ? true : K extends NullPassingHook ? (R extends null | undefined ? never : R) : (R extends undefined ? never : R)) : never;
 /** Answers a hook point, before any C# hook and the domain's own rule; returning undefined (or null/false on fallback-delegating hooks) passes the question on (dependent-first along requires, then C#) and discards queued effects. A read-only query hook may not mutate or roll; for chained or fallback-delegating mutating hooks that need roll(), pass { when, run } so the read-only when guard decides before run rolls dice and returns a concrete terminal answer. */
@@ -1550,6 +1671,14 @@ declare function lights(area?: string): readonly (AreaLightInfo)[];
 declare function items_in(holder: string, area?: string): readonly (ItemCopyInfo)[];
 /** Inspects one existing item copy by its opaque place handle (returned by pack/party/items_in/shop_offers), or returns null if nothing is currently at that place. */
 declare function item_at(place: string): ItemCopyInfo | null;
+/** Returns the active combat's schedule clock state (round, tick, ticks_per_round, direction, schedule_mode, active_actor, active_slot_id, active_slot_index). */
+declare function combat_clock(): CombatClockInfo;
+/** Returns all scheduled action and event slots in the active combat's current round. */
+declare function combat_schedule(): readonly (CombatScheduleSlotInfo)[];
+/** Returns all combatants' live formation, battle orders, and stances in the active combat. */
+declare function combat_orders(): readonly (CombatOrderInfo)[];
+/** Returns active timed combat effects (wards, clouds, barriers, auras, countdowns), optionally filtered by tag and/or kind. */
+declare function combat_effects(tag?: string, kind?: string): readonly (CombatTimedEffectInfo)[];
 /** Read-only world queries: they read live state and change nothing, so they are safe in read-only hooks and decide phases. */
 declare namespace world {
     /** Returns one grid cell as it is now (passability, sight, tile label, the four edges with locks, ground height, light, and who stands on it), or null outside the area's map. area defaults to the party's area. Example: `const c = world.cell(3, 4); if (c && c.edges.north.crossable) say("the way north is open");` */

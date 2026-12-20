@@ -114,13 +114,30 @@ public sealed partial class RuleSetBuilder
             }
 
             bool elective = combat.Json.TryGetProperty("initiative_mode", out JsonElement mode) && mode.GetString() == "elective";
-            if (!elective)
+            bool actionSlots = combat.Json.TryGetProperty("schedule", out JsonElement scheduleEl)
+                && scheduleEl.ValueKind == JsonValueKind.Object
+                && scheduleEl.TryGetProperty("mode", out JsonElement schedModeEl)
+                && schedModeEl.GetString() == "action_slots";
+            if (combat.Json.TryGetProperty("schedule", out JsonElement schedCheck) && schedCheck.ValueKind == JsonValueKind.Object)
+            {
+                if (schedCheck.TryGetProperty("ticks_per_round", out JsonElement ticksEl) && ticksEl.GetInt32() < 1)
+                {
+                    Error(combat, "combat.schedule", "$.schedule.ticks_per_round", "schedule.ticks_per_round must be at least 1.");
+                }
+
+                if (schedCheck.TryGetProperty("max_slots", out JsonElement maxSlotsEl) && maxSlotsEl.GetInt32() < 1)
+                {
+                    Error(combat, "combat.schedule", "$.schedule.max_slots", "schedule.max_slots must be at least 1.");
+                }
+            }
+
+            if (!elective && !actionSlots)
             {
                 foreach (string field in new[] { "initiative", "initiative_by", "initiative_order", "initiative_each" })
                 {
                     if (!combat.Json.TryGetProperty(field, out _))
                     {
-                        Error(combat, "combat.initiative", $"$.{field}", $"Rolled initiative needs \"{field}\"; use initiative_mode \"elective\" when the last actor chooses the next creature.");
+                        Error(combat, "combat.initiative", $"$.{field}", $"Rolled initiative needs \"{field}\"; use initiative_mode \"elective\" or schedule.mode \"action_slots\" when another schedule drives turn order.");
                     }
                 }
             }

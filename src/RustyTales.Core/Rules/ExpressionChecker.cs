@@ -244,11 +244,22 @@ internal sealed class ExpressionChecker(
 
         if (root == Roots.Combat)
         {
+            if (path.Key is string effectTag && path.Name == "effect")
+            {
+                if (!DefinitionIds.IsValid(effectTag))
+                {
+                    throw new ExpressionException($"'{effectTag}' is not a valid combat effect tag. Use {DefinitionIds.FormatDescription}.", path.Column);
+                }
+
+                return ExprType.Number;
+            }
+
             return path.Name switch
             {
-                "round" or "distance" or "nearest" or "allies_near" => ExprType.Number,
+                "round" or "tick" or "slot" or "distance" or "nearest" or "allies_near" => ExprType.Number,
                 "surprise_round" or "sight" => ExprType.Boolean,
-                _ => throw new ExpressionException($"'combat.{path.Name}' is not something a fight gives. Read combat.round, combat.surprise_round, combat.distance (self to target, in cells), combat.sight (whether self can see target), combat.nearest (self to its nearest enemy) or combat.allies_near (self's allies within 1 cell of target).", path.Column),
+                "effect" => throw new ExpressionException("Read timed combat effect power as combat.effect.<tag>.", path.Column),
+                _ => throw new ExpressionException($"'combat.{path.Name}' is not something a fight gives. Read combat.round, combat.tick, combat.slot, combat.surprise_round, combat.effect.<tag>, combat.distance (self to target, in cells), combat.sight (whether self can see target), combat.nearest (self to its nearest enemy) or combat.allies_near (self's allies within 1 cell of target).", path.Column),
             };
         }
 
@@ -325,6 +336,16 @@ internal sealed class ExpressionChecker(
             return ExprType.Boolean;
         }
 
+        if (path.Key is string combatEffectTag && path.Name == "combat_effect")
+        {
+            if (!DefinitionIds.IsValid(combatEffectTag))
+            {
+                throw new ExpressionException($"'{combatEffectTag}' is not a valid combat effect tag. Use {DefinitionIds.FormatDescription}.", path.Column);
+            }
+
+            return ExprType.Number;
+        }
+
         if (path.Key is string conditionId)
         {
             if (rules.Find(DefinitionTypes.Condition, conditionId, out string? problem) is not Definition condition)
@@ -343,6 +364,11 @@ internal sealed class ExpressionChecker(
         if (path.Name == "tag")
         {
             throw new ExpressionException($"Read creature tags as {path.Root}.tag.<tag>.", path.Column);
+        }
+
+        if (path.Name == "combat_effect")
+        {
+            throw new ExpressionException($"Read timed combat effect power as {path.Root}.combat_effect.<tag>.", path.Column);
         }
 
         if (RuleSet.BuiltInStats.TryGetValue(path.Name, out ExprType builtIn))

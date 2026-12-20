@@ -200,6 +200,10 @@ public sealed partial class CombatRunner
             ActiveFields = ObserveActiveFields(),
             TimeStop = _timeStop,
             Lighting = _combatLighting,
+            Clock = ObserveClock(),
+            ScheduledSlots = ObserveScheduledSlots(),
+            CombatantOrders = ObserveCombatantOrders(),
+            TimedEffects = ObserveTimedEffects(),
         };
     }
 
@@ -1978,10 +1982,15 @@ public sealed partial class CombatRunner
             }
         }
 
-        bool rollEachRound = _combat.Json.TryGetProperty("initiative_each", out JsonElement initiativeEach) && initiativeEach.GetString() == "round";
-        if (!ElectiveInitiative && (_order.Count == 0 || rollEachRound))
+        RaiseRoundStartAndSchedule();
+
+        if (!IsActionSlotsSchedule)
         {
-            _order = TurnOrder();
+            bool rollEachRound = _combat.Json.TryGetProperty("initiative_each", out JsonElement initiativeEach) && initiativeEach.GetString() == "round";
+            if (!ElectiveInitiative && (_order.Count == 0 || rollEachRound))
+            {
+                _order = TurnOrder();
+            }
         }
 
         _tookTurns.Clear();
@@ -1991,6 +2000,11 @@ public sealed partial class CombatRunner
 
     private Combatant? NextActor()
     {
+        if (IsActionSlotsSchedule)
+        {
+            return NextScheduledActor();
+        }
+
         if (ElectiveInitiative)
         {
             if (TakeResumedInitiative(out Combatant? resumed))
@@ -2047,36 +2061,46 @@ public sealed partial class CombatRunner
             return;
         }
 
+        bool firstSlotThisRound = !IsActionSlotsSchedule || !_tookTurns.Contains(actor);
         _turnPrepared = true;
-        if (!RolledByRound)
+        if (firstSlotThisRound)
         {
-            actor.Creature.Rolled.Clear();
-        }
-
-        CountDown(actor, atStart: true);
-        if (actor.SurprisedRounds > 0)
-        {
-            Record(new TurnSkippedFact(actor.DisplayName, "surprised"), subject: actor);
-            FinishCurrentTurn();
-            return;
-        }
-
-        foreach (Definition condition in actor.Creature.Conditions.ToList())
-        {
-            if (condition.Json.TryGetProperty("each_turn", out JsonElement operations))
+            if (!RolledByRound)
             {
-                RunOperations(condition, operations, "$.each_turn", ConditionScope(actor, condition), actor, null);
-                if (actor.Defeated)
+                actor.Creature.Rolled.Clear();
+            }
+
+            CountDown(actor, atStart: true);
+            if (actor.SurprisedRounds > 0)
+            {
+                Record(new TurnSkippedFact(actor.DisplayName, "surprised"), subject: actor);
+                FinishCurrentTurn();
+                return;
+            }
+
+            foreach (Definition condition in actor.Creature.Conditions.ToList())
+            {
+                if (condition.Json.TryGetProperty("each_turn", out JsonElement operations))
                 {
-                    FinishCurrentTurn();
-                    return;
+                    RunOperations(condition, operations, "$.each_turn", ConditionScope(actor, condition), actor, null);
+                    if (actor.Defeated)
+                    {
+                        FinishCurrentTurn();
+                        return;
+                    }
                 }
             }
-        }
 
-        TriggerCellFieldsOnTurnStart(actor);
-        if (actor.Defeated)
+            TriggerCellFieldsOnTurnStart(actor);
+            if (actor.Defeated)
+            {
+                FinishCurrentTurn();
+                return;
+            }
+        }
+        else if (actor.SurprisedRounds > 0)
         {
+            Record(new TurnSkippedFact(actor.DisplayName, "surprised"), subject: actor);
             FinishCurrentTurn();
             return;
         }
@@ -2098,6 +2122,18 @@ public sealed partial class CombatRunner
         }
 
         Refill(actor);
+        if (AskCombatOrderHook("execute", actor, _activeSlot?.ActionId, null, _activeSlot?.TargetIds))
+        {
+            FinishCurrentTurn();
+            return;
+        }
+
+        if (IsActionSlotsSchedule && TryExecuteScheduledAction(actor))
+        {
+            FinishCurrentTurn();
+            return;
+        }
+
         if (actor.Controller == CombatControlMode.Automatic)
         {
             ResolveAutomaticTurn(actor);
@@ -2258,9 +2294,15 @@ public sealed partial class CombatRunner
             return;
         }
 
-        if (_turnPrepared)
+        if (_turnPrepared && !IsActionSlotsSchedule)
         {
             EndTurn(_activeActor);
+        }
+
+        if (_activeSlot is not null)
+        {
+            _activeSlot.Executed = true;
+            _activeSlot = null;
         }
 
         _tookTurns.Add(_activeActor);
@@ -2273,10 +2315,28 @@ public sealed partial class CombatRunner
 
     private void FinishRound()
     {
+        if (IsActionSlotsSchedule)
+        {
+            foreach (Combatant actedMember in _tookTurns.ToList())
+            {
+                if (!actedMember.Defeated && !actedMember.Escaped)
+                {
+                    _activeActor = actedMember;
+                    _turn = actedMember;
+                    EndTurn(actedMember);
+                    _turn = null;
+                    _activeActor = null;
+                }
+            }
+        }
+
         RunDownedTurnsForLiveRound();
+        TickTimedEffects("round_end", null);
+        TickTimedEffects("round_end", null, fallbackRoundEnd: true);
         TickCellFieldsAtRoundEnd();
         TickCombatLightingAtRoundEnd();
         _roundOpen = false;
+        _activeSlot = null;
         _order = ElectiveInitiative ? [] : _order;
         _tookTurns.Clear();
         int? winner = Winner();
@@ -2321,7 +2381,16 @@ public sealed partial class CombatRunner
 
     private void SetCombatMoment(int round)
     {
-        CombatMoment moment = new(round, Everyone.Any(member => member.SurprisedRounds > 0), Distance, Nearest, CanSee, AlliesNear);
+        CombatMoment moment = new(
+            round,
+            Everyone.Any(member => member.SurprisedRounds > 0),
+            Distance,
+            Nearest,
+            CanSee,
+            AlliesNear,
+            Tick: _currentTick,
+            Slot: _activeSlot?.SlotIndex ?? 0,
+            EffectPower: TimedEffectPowerFor);
         _evaluator.Combat = moment;
         _previewEvaluator.Combat = moment;
     }

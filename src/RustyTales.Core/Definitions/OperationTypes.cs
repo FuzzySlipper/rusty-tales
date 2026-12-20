@@ -261,6 +261,59 @@ public static class OperationTypes
         ],
         """{ "op": "dispel_field", "radius": "2" }""");
 
+    public static DefinitionType ResistSave { get; } = new(
+        "resist_save",
+        "Generic combat resistance/save test keyed by an effect/status tag. Compares a roll against threshold (and optional full_threshold), supports full, partial (reduced dice_count or scaled amount), and full-resist (no effect) outcomes, and runs matching branch operations or automatic scaled damage.",
+        [
+            new("effect", new TextKind(), true, "Ruleset-defined effect or resistance key (for example \"fire\", \"mental\", \"poison\", \"sleep\", \"death\")."),
+            new("threshold", new ExpressionKind(ExprType.Number, ActionRoots), true, "Resistance/save threshold expression (for example \"target.resist_fire + target.combat_effect.fire_ward * 10\")."),
+            new("full_threshold", new ExpressionKind(ExprType.Number, ActionRoots), false, "Optional stronger threshold for full negation (outcome \"resist\" with 0 magnitude). When omitted, passing threshold yields \"partial\" when partial_scale or on_partial is configured, else \"resist\"."),
+            new("roll", new ExpressionKind(ExprType.Number, ActionRoots), false, "Save roll expression compared against threshold (default \"1d100\")."),
+            new("direction", new EnumKind(["under_or_equal", "over_or_equal"]), false, "Whether rolling <= threshold resists (\"under_or_equal\", default, e.g. percentile saves) or >= threshold resists (\"over_or_equal\", e.g. d20 saves)."),
+            new("dice_count", new ExpressionKind(ExprType.Number, ActionRoots), false, "Optional number of dice rolled for magnitude (for example \"spell.power\"); on partial save, dice count is scaled by partial_scale before rolling."),
+            new("dice_sides", new ExpressionKind(ExprType.Number, ActionRoots), false, "Die size when dice_count is set (for example \"6\" for d6)."),
+            new("bonus", new ExpressionKind(ExprType.Number, ActionRoots), false, "Optional flat bonus added to rolled magnitude (scaled on partial save when using dice_count/amount; default 0)."),
+            new("amount", new ExpressionKind(ExprType.Number, ActionRoots), false, "Optional direct numeric magnitude expression (alternative to dice_count/dice_sides)."),
+            new("partial_scale", new ExpressionKind(ExprType.Number, ActionRoots), false, "Multiplier applied to dice_count or amount on a partial save (default 0.5; rounded down, at least 1 when full magnitude/dice > 0 and scale > 0)."),
+            new("damage_type", new TextKind(), false, "Optional damage type tag when applying automatic damage from dice_count/amount."),
+            OnTrack,
+            new("on_full", new ListKind(new OperationKind(ActionRoots | Roots.Check)), false, "Operations run when the target fails to resist (full effect). check.outcome is \"full\", check.total is the save roll, check.target is threshold, check.margin is the resulting magnitude."),
+            new("on_partial", new ListKind(new OperationKind(ActionRoots | Roots.Check)), false, "Operations run on partial resistance (reduced dice/amount). check.outcome is \"partial\", check.margin is the reduced magnitude."),
+            new("on_resist", new ListKind(new OperationKind(ActionRoots | Roots.Check)), false, "Operations run on full resistance (negated). check.outcome is \"resist\", check.margin is 0."),
+            To,
+        ],
+        """{ "op": "resist_save", "effect": "fire", "threshold": "target.resist_fire", "full_threshold": "target.resist_fire / 2", "dice_count": "spell.power * 2", "dice_sides": "6", "partial_scale": "0.5", "damage_type": "fire" }""");
+
+    public static DefinitionType ApplyCombatEffect { get; } = new(
+        "apply_combat_effect",
+        "Applies a first-class timed combat effect (ward, cloud, barrier, aura, or countdown) scoped to the battlefield, a side, a combat group, or a single combatant. Persists across mid-combat saves, ticks on the combat schedule (round start, scheduled tick, or round end), runs optional on_tick operations and raises combat.effect_tick, and is readable via target.combat_effect.<tag> and combat_effects().",
+        [
+            new("kind", new TextKind(), true, "Ruleset-defined effect category (for example \"ward\", \"cloud\", \"barrier\", \"aura\", \"countdown\")."),
+            new("tag", new TextKind(), true, "Ruleset-defined effect identifier tag (for example \"magic_screen\", \"poison_cloud\", \"fire_shield\")."),
+            new("name", new TextKind(), false, "Optional display name for combat logs and queries (defaults to tag)."),
+            new("scope", new EnumKind(["battlefield", "side", "group", "actor"]), true, "Who this timed effect covers: \"battlefield\", \"side\" (target's side), \"group\" (target's side + group), or \"actor\" (target combatant)."),
+            new("power", new ExpressionKind(ExprType.Number, ActionRoots), false, "Numeric potency/strength expression (default \"spell.power\" or 1)."),
+            new("rounds", new ExpressionKind(ExprType.Number, ActionRoots), true, "Duration in rounds (>= 1)."),
+            new("tick_at", new ExpressionKind(ExprType.Number, ActionRoots), false, "Optional tick number on the action_slots timeline when this effect ticks each round."),
+            new("tick_phase", new EnumKind(["round_start", "round_end", "tick"]), false, "When this effect ticks each round: \"tick\" (default when tick_at is set), \"round_start\", or \"round_end\" (default when tick_at is omitted)."),
+            new("decay", new ExpressionKind(ExprType.Number, ActionRoots), false, "Optional power reduction applied after each tick/round (default 0; effect expires early if decay > 0 reduces power to <= 0)."),
+            new("stack", new EnumKind(["replace", "max", "add", "separate"]), false, "How applying the same (tag, scope, target) combines with an existing effect: \"replace\" (default), \"max\" (keep highest power/rounds), \"add\" (add power and refresh rounds), or \"separate\" (coexist as distinct instance)."),
+            new("on_tick", new ListKind(new OperationKind(ActionRoots)), false, "Optional combat operations run on every living combatant inside this effect's scope whenever it ticks (self is the effect's creator, target is each affected combatant)."),
+            To,
+        ],
+        """{ "op": "apply_combat_effect", "kind": "cloud", "tag": "poison_cloud", "name": "Poison Cloud", "scope": "group", "power": "spell.power", "rounds": "3", "tick_at": "50", "on_tick": [ { "op": "resist_save", "effect": "poison", "threshold": "target.resist_poison", "dice_count": "1", "dice_sides": "6", "damage_type": "poison" } ] }""");
+
+    public static DefinitionType RemoveCombatEffect { get; } = new(
+        "remove_combat_effect",
+        "Removes active timed combat effects matching optional tag, kind, and scope/target filters (useful for dispels, ward breaks, and clearing clouds).",
+        [
+            new("tag", new TextKind(), false, "Optional effect tag filter."),
+            new("kind", new TextKind(), false, "Optional effect kind filter."),
+            new("scope", new EnumKind(["any", "battlefield", "side", "group", "actor"]), false, "Optional scope filter (default \"any\")."),
+            To,
+        ],
+        """{ "op": "remove_combat_effect", "kind": "ward", "scope": "side" }""");
+
     public static DefinitionType SwitchSide { get; } = new(
         "switch_side",
         "Temporarily or permanently switches a combatant's active side in combat (for example mind control / charm), updating targeting and AI behavior while preserving original side membership for rewards and party sync.",
@@ -857,7 +910,7 @@ public static class OperationTypes
         MoveActor, PushParty, SetActorState, SetCharacterTag, InscribeSpell, SetPalette,
     ];
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, SetTrack, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, SetStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetModifier, ClearModifier, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, MapSet, MapAdd, MapRemove, BitSet, BitToggle, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty, MoveActor, PushParty, SetActorState, SetCharacterTag, InscribeSpell, SetPalette];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, SetTrack, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, SetStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, ResistSave, ApplyCombatEffect, RemoveCombatEffect, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetModifier, ClearModifier, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, MapSet, MapAdd, MapRemove, BitSet, BitToggle, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty, MoveActor, PushParty, SetActorState, SetCharacterTag, InscribeSpell, SetPalette];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

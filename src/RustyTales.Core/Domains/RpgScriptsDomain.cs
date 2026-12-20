@@ -241,6 +241,84 @@ public sealed class RpgScriptsDomain : ITalesDomain
         ],
         """{ "op": "remove_feature", "member": "aria", "feature": "rules:iron_will" }""");
 
+    public static DefinitionType ScheduleSlotOp { get; } = new(
+        "schedule_slot",
+        "Enqueues a scheduled action or event slot on the active combat round's timeline (used in combat.round_start, combat.schedule, combat.tick, and combat.order hooks).",
+        [
+            new("actor", new TextKind(), false, "Stable combatant ID (omit or empty string for a non-actor timeline marker/countdown/cloud slot)."),
+            new("tick", new IntegerKind(), true, "Tick on the round timeline when this slot executes."),
+            new("slot", new IntegerKind(), false, "Optional 0-based action slot index for this combatant."),
+            new("order", new TextKind(), false, "Optional rule-defined battle order tag (for example \"fight\", \"parry\", \"hide\", \"spell\", \"counter\")."),
+            new("action", new TextKind(), false, "Optional scheduled choice/action/spell/item ID to execute when this slot resolves."),
+            new("targets", new ListKind(new TextKind()), false, "Optional list of target combatant IDs for this slot."),
+            new("tag", new TextKind(), false, "Optional opaque metadata tag readable in combat.tick and combat.order."),
+            new("priority", new IntegerKind(), false, "Optional tie-breaker priority for slots sharing the same tick (higher executes first; default 0)."),
+        ],
+        """{ "op": "schedule_slot", "actor": "hero-1", "tick": 85, "slot": 0, "order": "fight", "action": "rules:slash", "priority": 10 }""");
+
+    public static DefinitionType AdjustSlotOp { get; } = new(
+        "adjust_slot",
+        "Modifies or cancels one or more pending scheduled slots on the active combat round's timeline (matching by id, actor, and/or tag).",
+        [
+            new("id", new TextKind(), false, "Optional exact slot ID (from combat_schedule() or combat.tick)."),
+            new("actor", new TextKind(), false, "Optional combatant ID filter."),
+            new("tag", new TextKind(), false, "Optional slot tag filter."),
+            new("tick", new IntegerKind(), false, "Optional new timeline tick."),
+            new("order", new TextKind(), false, "Optional new battle order tag."),
+            new("action", new TextKind(), false, "Optional new action ID (empty string clears)."),
+            new("priority", new IntegerKind(), false, "Optional new tie-breaker priority."),
+            new("cancel", new BooleanKind(), false, "When true, cancels matching pending slots so they will not execute (default false)."),
+        ],
+        """{ "op": "adjust_slot", "actor": "goblin-1", "tick": 25 }""");
+
+    public static DefinitionType SetCombatOrderOp { get; } = new(
+        "set_combat_order",
+        "Sets, updates, or clears a combatant's persisted rule-defined battle order and stance metadata in the active combat (readable by combat.legal_actions, combat.order, and combat_orders()).",
+        [
+            new("actor", new TextKind(), true, "Stable combatant ID."),
+            new("order", new TextKind(), false, "Optional rule-defined battle order tag (for example \"fight\", \"parry\", \"hide\", \"spell\")."),
+            new("stance", new TextKind(), false, "Optional rule-defined stance tag (for example \"parrying\", \"hidden\", \"blinking\")."),
+            new("action", new TextKind(), false, "Optional planned action ID."),
+            new("targets", new ListKind(new TextKind()), false, "Optional planned target combatant IDs."),
+            new("clear", new BooleanKind(), false, "When true, clears the combatant's stored order and stance (default false)."),
+        ],
+        """{ "op": "set_combat_order", "actor": "hero-1", "order": "parry", "stance": "parrying" }""");
+
+    public static DefinitionType ApplyCombatEffectOp { get; } = new(
+        "apply_combat_effect",
+        "Applies a first-class timed combat effect (ward, cloud, barrier, aura, countdown) in the active combat. Persists across mid-combat saves, ticks on round_start / tick / round_end, raises combat.effect_tick, and is readable via combat_effects() and target.combat_effect.<tag>.",
+        [
+            new("kind", new TextKind(), true, "Ruleset-defined effect category (for example \"ward\", \"cloud\", \"barrier\", \"aura\", \"countdown\")."),
+            new("tag", new TextKind(), true, "Ruleset-defined effect tag (for example \"magic_screen\", \"poison_cloud\")."),
+            new("name", new TextKind(), false, "Optional display name (defaults to tag)."),
+            new("scope", new EnumKind(["battlefield", "side", "group", "actor"]), true, "Who the effect covers: \"battlefield\", \"side\", \"group\", or \"actor\"."),
+            new("target_side", new IntegerKind(), false, "Target side index (0 = party, 1 = enemies) for side/group scope."),
+            new("target_group", new IntegerKind(), false, "Target group index for group scope."),
+            new("target_actor", new TextKind(), false, "Target combatant ID for actor scope (also infers target_side/target_group if omitted)."),
+            new("owner", new TextKind(), false, "Optional creator/caster combatant ID (defaults to active actor)."),
+            new("power", new NumberKind(), false, "Numeric potency/power (default 1)."),
+            new("rounds", new IntegerKind(), true, "Duration in rounds (>= 1)."),
+            new("tick_at", new IntegerKind(), false, "Optional action_slots tick when this effect ticks each round."),
+            new("tick_phase", new EnumKind(["round_start", "round_end", "tick"]), false, "When this effect ticks: \"tick\" (default when tick_at is set), \"round_start\", or \"round_end\"."),
+            new("decay", new NumberKind(), false, "Optional power decay applied after each tick (default 0)."),
+            new("stack", new EnumKind(["replace", "max", "add", "separate"]), false, "Stacking policy for matching (tag, scope, target): \"replace\" (default), \"max\", \"add\", or \"separate\"."),
+        ],
+        """{ "op": "apply_combat_effect", "kind": "ward", "tag": "magic_screen", "name": "Magic Screen", "scope": "side", "target_side": 0, "power": 3, "rounds": 4, "tick_at": 50 }""");
+
+    public static DefinitionType RemoveCombatEffectOp { get; } = new(
+        "remove_combat_effect",
+        "Removes active timed combat effects in the active combat matching optional id, tag, kind, scope, and target filters.",
+        [
+            new("id", new TextKind(), false, "Optional exact timed effect ID."),
+            new("tag", new TextKind(), false, "Optional effect tag filter."),
+            new("kind", new TextKind(), false, "Optional effect kind filter."),
+            new("scope", new EnumKind(["any", "battlefield", "side", "group", "actor"]), false, "Optional scope filter (default \"any\")."),
+            new("target_side", new IntegerKind(), false, "Optional target side index filter."),
+            new("target_group", new IntegerKind(), false, "Optional target group index filter."),
+            new("target_actor", new TextKind(), false, "Optional target combatant ID filter."),
+        ],
+        """{ "op": "remove_combat_effect", "kind": "cloud", "target_side": 0 }""");
+
     public string Id => "rpg-scripts";
 
     public string Description => "The RPG's hook and event points (authored campaign events, combat behavior guards and ranks), operations definitions, and the script operations that act on the game: set_variable, run_operations, run_event and start_action.";
@@ -278,6 +356,12 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.HookPoint(RpgHooks.ItemUse);
         domain.HookPoint(RpgHooks.ItemIdentify);
         domain.HookPoint(RpgHooks.ItemRecharge);
+        domain.EventPoint(RpgHooks.CombatRoundStart);
+        domain.HookPoint(RpgHooks.CombatSchedule);
+        domain.EventPoint(RpgHooks.CombatTick);
+        domain.HookPoint(RpgHooks.CombatLegalActions);
+        domain.HookPoint(RpgHooks.CombatOrder);
+        domain.EventPoint(RpgHooks.CombatEffectTick);
         domain.DefinitionType(Operations);
         domain.ScriptOperation(new ScriptOperation(SetVariable, ApplySetVariable));
         domain.ScriptOperation(new ScriptOperation(RunOperationsOp, (context, json) =>
@@ -306,6 +390,11 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(ChangeClassOp, ApplyChangeClass));
         domain.ScriptOperation(new ScriptOperation(GrantFeatureOp, ApplyGrantFeature));
         domain.ScriptOperation(new ScriptOperation(RemoveFeatureOp, ApplyRemoveFeature));
+        domain.ScriptOperation(new ScriptOperation(ScheduleSlotOp, ApplyScheduleSlot));
+        domain.ScriptOperation(new ScriptOperation(AdjustSlotOp, ApplyAdjustSlot));
+        domain.ScriptOperation(new ScriptOperation(SetCombatOrderOp, ApplySetCombatOrder));
+        domain.ScriptOperation(new ScriptOperation(ApplyCombatEffectOp, ApplyScriptCombatEffect));
+        domain.ScriptOperation(new ScriptOperation(RemoveCombatEffectOp, ApplyScriptRemoveCombatEffect));
         PresentationCues.Register(domain);
         domain.ScriptOperation(new ScriptOperation(OperationTypes.MoveActor, ApplyMoveActor));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.PushParty, ApplyPushParty));
@@ -1258,5 +1347,109 @@ public sealed class RpgScriptsDomain : ITalesDomain
             ?? throw new ScriptValueException($"remove_feature names \"{featureId}\", which isn't a loaded feature");
         Characters.Character character = campaign.Campaign.Party[member - 1];
         character.MilestoneFeatures.Remove(feature);
+    }
+
+    private static Combat.CombatRunner RequireActiveCombat(CampaignContext campaign, string opName)
+    {
+        return campaign.Runner.Fights.ActiveCombatRunner
+            ?? throw new ScriptRefusedException($"{opName} requires an active combat.");
+    }
+
+    private static List<string>? OptionalStringList(JsonElement json, string property)
+    {
+        if (!json.TryGetProperty(property, out JsonElement el) || el.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        List<string> items = [];
+        foreach (JsonElement entry in el.EnumerateArray())
+        {
+            if (entry.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(entry.GetString()))
+            {
+                items.Add(entry.GetString()!);
+            }
+        }
+
+        return items;
+    }
+
+    private static void ApplyScheduleSlot(DomainContext context, JsonElement json)
+    {
+        Combat.CombatRunner combat = RequireActiveCombat(CampaignContext.Of(context), "schedule_slot");
+        string actor = json.TryGetProperty("actor", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String ? aEl.GetString()! : string.Empty;
+        int tick = json.GetProperty("tick").GetInt32();
+        int? slot = json.TryGetProperty("slot", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.Number ? sEl.GetInt32() : null;
+        string? order = json.TryGetProperty("order", out JsonElement oEl) && oEl.ValueKind == JsonValueKind.String ? oEl.GetString() : null;
+        string? action = json.TryGetProperty("action", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.String ? actEl.GetString() : null;
+        List<string>? targets = OptionalStringList(json, "targets");
+        string? tag = json.TryGetProperty("tag", out JsonElement tEl) && tEl.ValueKind == JsonValueKind.String ? tEl.GetString() : null;
+        int priority = json.TryGetProperty("priority", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.Number ? pEl.GetInt32() : 0;
+        combat.ScheduleSlot(actor, tick, slot, order, action, targets, tag, priority);
+    }
+
+    private static void ApplyAdjustSlot(DomainContext context, JsonElement json)
+    {
+        Combat.CombatRunner combat = RequireActiveCombat(CampaignContext.Of(context), "adjust_slot");
+        string? id = json.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
+        string? actor = json.TryGetProperty("actor", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String ? aEl.GetString() : null;
+        string? tag = json.TryGetProperty("tag", out JsonElement tEl) && tEl.ValueKind == JsonValueKind.String ? tEl.GetString() : null;
+        int? tick = json.TryGetProperty("tick", out JsonElement tickEl) && tickEl.ValueKind == JsonValueKind.Number ? tickEl.GetInt32() : null;
+        string? order = json.TryGetProperty("order", out JsonElement oEl) && oEl.ValueKind == JsonValueKind.String ? oEl.GetString() : null;
+        string? action = json.TryGetProperty("action", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.String ? actEl.GetString() : null;
+        int? priority = json.TryGetProperty("priority", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.Number ? pEl.GetInt32() : null;
+        bool cancel = json.TryGetProperty("cancel", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.True;
+        combat.AdjustScheduledSlot(id, actor, tag, tick, order, action, priority, cancel);
+    }
+
+    private static void ApplySetCombatOrder(DomainContext context, JsonElement json)
+    {
+        Combat.CombatRunner combat = RequireActiveCombat(CampaignContext.Of(context), "set_combat_order");
+        string actor = Text(json, "actor");
+        string? order = json.TryGetProperty("order", out JsonElement oEl) && oEl.ValueKind == JsonValueKind.String ? oEl.GetString() : null;
+        string? stance = json.TryGetProperty("stance", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.String ? sEl.GetString() : null;
+        string? action = json.TryGetProperty("action", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String ? aEl.GetString() : null;
+        List<string>? targets = OptionalStringList(json, "targets");
+        bool clear = json.TryGetProperty("clear", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.True;
+        combat.SetCombatantOrder(actor, order, stance, action, targets, clear);
+    }
+
+    private static void ApplyScriptCombatEffect(DomainContext context, JsonElement json)
+    {
+        Combat.CombatRunner combat = RequireActiveCombat(CampaignContext.Of(context), "apply_combat_effect");
+        string kind = Text(json, "kind");
+        string tag = Text(json, "tag");
+        string? name = json.TryGetProperty("name", out JsonElement nEl) && nEl.ValueKind == JsonValueKind.String ? nEl.GetString() : null;
+        string scope = Text(json, "scope");
+        int? targetSide = json.TryGetProperty("target_side", out JsonElement tsEl) && tsEl.ValueKind == JsonValueKind.Number ? tsEl.GetInt32() : null;
+        int? targetGroup = json.TryGetProperty("target_group", out JsonElement tgEl) && tgEl.ValueKind == JsonValueKind.Number ? tgEl.GetInt32() : null;
+        string? targetActor = json.TryGetProperty("target_actor", out JsonElement taEl) && taEl.ValueKind == JsonValueKind.String ? taEl.GetString() : null;
+        if (targetActor is not null && combat.CombatantById(targetActor) is Combat.Combatant resolvedTarget)
+        {
+            targetSide ??= resolvedTarget.Side;
+            targetGroup ??= resolvedTarget.Group;
+        }
+
+        string? owner = json.TryGetProperty("owner", out JsonElement owEl) && owEl.ValueKind == JsonValueKind.String ? owEl.GetString() : null;
+        decimal power = json.TryGetProperty("power", out JsonElement pwEl) && pwEl.ValueKind == JsonValueKind.Number ? pwEl.GetDecimal() : 1m;
+        int rounds = json.GetProperty("rounds").GetInt32();
+        int? tickAt = json.TryGetProperty("tick_at", out JsonElement tickEl) && tickEl.ValueKind == JsonValueKind.Number ? tickEl.GetInt32() : null;
+        string? tickPhase = json.TryGetProperty("tick_phase", out JsonElement tpEl) && tpEl.ValueKind == JsonValueKind.String ? tpEl.GetString() : null;
+        decimal decay = json.TryGetProperty("decay", out JsonElement dEl) && dEl.ValueKind == JsonValueKind.Number ? dEl.GetDecimal() : 0m;
+        string stack = json.TryGetProperty("stack", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.String ? stEl.GetString()! : "replace";
+        combat.ApplyTimedEffectFromScript(kind, tag, name, scope, targetSide, targetGroup, targetActor, owner, power, rounds, tickAt, tickPhase, decay, stack);
+    }
+
+    private static void ApplyScriptRemoveCombatEffect(DomainContext context, JsonElement json)
+    {
+        Combat.CombatRunner combat = RequireActiveCombat(CampaignContext.Of(context), "remove_combat_effect");
+        string? id = json.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
+        string? tag = json.TryGetProperty("tag", out JsonElement tEl) && tEl.ValueKind == JsonValueKind.String ? tEl.GetString() : null;
+        string? kind = json.TryGetProperty("kind", out JsonElement kEl) && kEl.ValueKind == JsonValueKind.String ? kEl.GetString() : null;
+        string? scope = json.TryGetProperty("scope", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.String ? sEl.GetString() : null;
+        int? targetSide = json.TryGetProperty("target_side", out JsonElement tsEl) && tsEl.ValueKind == JsonValueKind.Number ? tsEl.GetInt32() : null;
+        int? targetGroup = json.TryGetProperty("target_group", out JsonElement tgEl) && tgEl.ValueKind == JsonValueKind.Number ? tgEl.GetInt32() : null;
+        string? targetActor = json.TryGetProperty("target_actor", out JsonElement taEl) && taEl.ValueKind == JsonValueKind.String ? taEl.GetString() : null;
+        combat.RemoveTimedEffects(id, tag, kind, scope, targetSide, targetGroup, targetActor);
     }
 }

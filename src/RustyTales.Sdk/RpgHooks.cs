@@ -861,6 +861,208 @@ public static class RpgHooks
         nullPasses: true,
         falsePasses: true);
 
+    /// <summary>Raised at the start of each combat round, before turns or action-slot ticks begin.</summary>
+    public static EventPoint<CombatRoundStartRaised> CombatRoundStart { get; } = new(
+        "combat.round_start",
+        "Raised at the start of every combat round, before initiative turns or action-slot ticks execute. Handlers may roll dice, inspect combat_clock()/combat_orders()/combat_effects(), update stances/orders, enqueue or adjust action slots, and apply/remove timed combat effects.",
+        [
+            new("round", ExprType.Number, "The 1-based combat round number."),
+            new("combat", ExprType.Text, "The combat definition (module:id).", "combat"),
+            new("schedule_mode", ExprType.Text, "The combat schedule mode: \"initiative\" or \"action_slots\"."),
+            new("ticks_per_round", ExprType.Number, "Ticks per round (0 in initiative mode)."),
+            new("actors", ExprType.Text, "Stable IDs of all living (non-defeated, non-escaped) combatants in deterministic order.", List: true),
+            new("active_effects", ExprType.Number, "Number of currently active timed combat effects."),
+        ],
+        raised =>
+        [
+            ("round", ScriptArg.Of(raised.Round)),
+            ("combat", ScriptArg.Of(raised.Combat)),
+            ("schedule_mode", ScriptArg.Of(raised.ScheduleMode)),
+            ("ticks_per_round", ScriptArg.Of(raised.TicksPerRound)),
+            ("actors", ScriptArg.List(raised.Actors)),
+            ("active_effects", ScriptArg.Of(raised.ActiveEffects)),
+        ]);
+
+    /// <summary>Asked at the start of each round in action_slots combat mode to build or adjust the round's tick schedule.</summary>
+    public static HookPoint<CombatScheduleQuery, CombatScheduleAnswer> CombatSchedule { get; } = new(
+        "combat.schedule",
+        "Asked at the start of each round when combat.schedule.mode is \"action_slots\" (after combat.round_start). Handlers may call op({ op: \"schedule_slot\", ... }) / op({ op: \"set_combat_order\", ... }) and return \"scheduled\", OR return a JSON array of slot objects [{ actor, tick, slot?, order?, action?, targets?, tag?, priority? }]. Return null/undefined without scheduling slots to fall back to default initiative-mapped slots.",
+        [
+            new("round", ExprType.Number, "The 1-based combat round number."),
+            new("combat", ExprType.Text, "The combat definition (module:id).", "combat"),
+            new("ticks_per_round", ExprType.Number, "Configured ticks per round."),
+            new("direction", ExprType.Text, "Timeline progression direction: \"descending\" or \"ascending\"."),
+            new("max_slots", ExprType.Number, "Configured maximum default action slots per combatant per round."),
+            new("actors", ExprType.Text, "Stable IDs of all living (non-defeated, non-escaped) combatants in deterministic order.", List: true),
+        ],
+        query =>
+        [
+            ("round", ScriptArg.Of(query.Round)),
+            ("combat", ScriptArg.Of(query.Combat)),
+            ("ticks_per_round", ScriptArg.Of(query.TicksPerRound)),
+            ("direction", ScriptArg.Of(query.Direction)),
+            ("max_slots", ScriptArg.Of(query.MaxSlots)),
+            ("actors", ScriptArg.List(query.Actors)),
+        ],
+        ExprType.Text,
+        answer => new CombatScheduleAnswer(answer?.Text),
+        answerMayBeNull: true,
+        nullPasses: true);
+
+    /// <summary>Raised when an action_slots combat timeline advances to a new active tick, before the slots at that tick execute.</summary>
+    public static EventPoint<CombatTickRaised> CombatTick { get; } = new(
+        "combat.tick",
+        "Raised as an action_slots combat advances to each active tick (in descending or ascending timeline order), before scheduled actor slots at that tick execute. Handlers may roll dice, handle countdown/blink events, schedule counterattacks, delay/cancel later slots, or trigger timed effects.",
+        [
+            new("round", ExprType.Number, "The 1-based combat round number."),
+            new("tick", ExprType.Number, "The current tick on the round timeline."),
+            new("direction", ExprType.Text, "Timeline direction: \"descending\" or \"ascending\"."),
+            new("combat", ExprType.Text, "The combat definition (module:id).", "combat"),
+            new("ready_actors", ExprType.Text, "Stable IDs of combatants with pending slots at this tick.", List: true),
+            new("slot_ids", ExprType.Text, "IDs of pending scheduled slots at this tick.", List: true),
+            new("tags", ExprType.Text, "Non-empty metadata tags carried by pending slots at this tick.", List: true),
+        ],
+        raised =>
+        [
+            ("round", ScriptArg.Of(raised.Round)),
+            ("tick", ScriptArg.Of(raised.Tick)),
+            ("direction", ScriptArg.Of(raised.Direction)),
+            ("combat", ScriptArg.Of(raised.Combat)),
+            ("ready_actors", ScriptArg.List(raised.ReadyActors)),
+            ("slot_ids", ScriptArg.List(raised.SlotIds)),
+            ("tags", ScriptArg.List(raised.Tags)),
+        ]);
+
+    /// <summary>Read-only hook asked when computing legal actions for a combatant in combat.</summary>
+    public static HookPoint<CombatLegalActionsQuery, CombatLegalActionsAnswer> CombatLegalActions { get; } = new(
+        "combat.legal_actions",
+        "Read-only hook asked when evaluating legal actions for a combatant (manual decisions, automatic turns, and action submission). Return a JSON array of permitted choice/action/spell/item IDs, or a JSON object { \"allow\"?: [...], \"deny\"?: [...] }, or null/undefined to keep the default legal actions.",
+        [
+            new("round", ExprType.Number, "The 1-based combat round number."),
+            new("tick", ExprType.Number, "Current timeline tick (0 in initiative mode)."),
+            new("slot_index", ExprType.Number, "Current 0-based action slot index (-1 in initiative mode)."),
+            new("actor_id", ExprType.Text, "Stable combatant ID."),
+            new("actor_name", ExprType.Text, "Combatant display name."),
+            new("side", ExprType.Number, "Combatant side index (0 = party, 1 = enemies)."),
+            new("group", ExprType.Number, "Combatant group index."),
+            new("row", ExprType.Number, "Combatant formation row (1 = front)."),
+            new("depth", ExprType.Number, "Number of standing allies directly ahead of this combatant."),
+            new("order", ExprType.Text, "Current rule-defined battle order tag for this combatant (empty if unset)."),
+            new("stance", ExprType.Text, "Current rule-defined stance tag for this combatant (empty if unset)."),
+            new("conditions", ExprType.Text, "Qualified IDs of active conditions on this combatant.", List: true),
+            new("equipment", ExprType.Text, "Qualified IDs of equipped items on this combatant.", List: true),
+            new("action_ids", ExprType.Text, "Candidate choice/action/use IDs currently legal before filtering.", List: true),
+            new("action_names", ExprType.Text, "Candidate action display names parallel to action_ids.", List: true),
+        ],
+        query =>
+        [
+            ("round", ScriptArg.Of(query.Round)),
+            ("tick", ScriptArg.Of(query.Tick)),
+            ("slot_index", ScriptArg.Of(query.SlotIndex)),
+            ("actor_id", ScriptArg.Of(query.ActorId)),
+            ("actor_name", ScriptArg.Of(query.ActorName)),
+            ("side", ScriptArg.Of(query.Side)),
+            ("group", ScriptArg.Of(query.Group)),
+            ("row", ScriptArg.Of(query.Row)),
+            ("depth", ScriptArg.Of(query.Depth)),
+            ("order", ScriptArg.Of(query.Order)),
+            ("stance", ScriptArg.Of(query.Stance)),
+            ("conditions", ScriptArg.List(query.Conditions)),
+            ("equipment", ScriptArg.List(query.Equipment)),
+            ("action_ids", ScriptArg.List(query.ActionIds)),
+            ("action_names", ScriptArg.List(query.ActionNames)),
+        ],
+        ExprType.Text,
+        answer => new CombatLegalActionsAnswer(answer?.Text),
+        readOnly: true,
+        answerMayBeNull: true,
+        nullPasses: true);
+
+    /// <summary>Asked when resolving a scheduled combat slot or committed battle order/action.</summary>
+    public static HookPoint<CombatOrderQuery, CombatOrderAnswer> CombatOrder { get; } = new(
+        "combat.order",
+        "Asked when a combatant's scheduled slot begins (phase: \"execute\") or when an action is committed (phase: \"commit\"). Return true if the script fully handled the order/slot (for example activating a PARRY stance, scheduling a counterattack slot, or resolving custom effects via apply/schedule_slot/set_combat_order); return false/null to continue with default turn or action resolution.",
+        [
+            new("phase", ExprType.Text, "Lifecycle phase: \"execute\" (start of a scheduled slot/turn) or \"commit\" (right before an action executes)."),
+            new("round", ExprType.Number, "The 1-based combat round number."),
+            new("tick", ExprType.Number, "Current timeline tick (0 in initiative mode)."),
+            new("slot_id", ExprType.Text, "Current scheduled slot ID (empty in initiative mode)."),
+            new("slot_index", ExprType.Number, "Current 0-based slot index (-1 in initiative mode)."),
+            new("actor_id", ExprType.Text, "Stable combatant ID."),
+            new("actor_name", ExprType.Text, "Combatant display name."),
+            new("side", ExprType.Number, "Combatant side index (0 = party, 1 = enemies)."),
+            new("group", ExprType.Number, "Combatant group index."),
+            new("row", ExprType.Number, "Combatant formation row (1 = front)."),
+            new("order", ExprType.Text, "Rule-defined battle order tag for this slot or combatant."),
+            new("stance", ExprType.Text, "Rule-defined stance tag for this combatant."),
+            new("action_id", ExprType.Text, "Scheduled or chosen action ID (empty if none)."),
+            new("action_name", ExprType.Text, "Chosen action display name (empty if none)."),
+            new("targets", ExprType.Text, "Stable IDs of scheduled or chosen target combatants.", List: true),
+            new("tag", ExprType.Text, "Optional metadata tag carried by the scheduled slot."),
+        ],
+        query =>
+        [
+            ("phase", ScriptArg.Of(query.Phase)),
+            ("round", ScriptArg.Of(query.Round)),
+            ("tick", ScriptArg.Of(query.Tick)),
+            ("slot_id", ScriptArg.Of(query.SlotId)),
+            ("slot_index", ScriptArg.Of(query.SlotIndex)),
+            ("actor_id", ScriptArg.Of(query.ActorId)),
+            ("actor_name", ScriptArg.Of(query.ActorName)),
+            ("side", ScriptArg.Of(query.Side)),
+            ("group", ScriptArg.Of(query.Group)),
+            ("row", ScriptArg.Of(query.Row)),
+            ("order", ScriptArg.Of(query.Order)),
+            ("stance", ScriptArg.Of(query.Stance)),
+            ("action_id", ScriptArg.Of(query.ActionId)),
+            ("action_name", ScriptArg.Of(query.ActionName)),
+            ("targets", ScriptArg.List(query.Targets)),
+            ("tag", ScriptArg.Of(query.Tag)),
+        ],
+        ExprType.Boolean,
+        answer => new CombatOrderAnswer(answer?.Boolean),
+        answerMayBeNull: true,
+        nullPasses: true,
+        falsePasses: true);
+
+    /// <summary>Raised whenever a timed combat effect (ward, cloud, barrier, aura, countdown) ticks on the combat schedule.</summary>
+    public static EventPoint<CombatEffectTickRaised> CombatEffectTick { get; } = new(
+        "combat.effect_tick",
+        "Raised each time a timed combat effect (ward, cloud, barrier, aura, countdown) ticks on round start, scheduled tick, or round end, after any inline on_tick operations run and before remaining_rounds decrements.",
+        [
+            new("id", ExprType.Text, "Stable timed effect instance ID."),
+            new("kind", ExprType.Text, "Effect kind (for example \"ward\", \"cloud\", \"barrier\", \"aura\", \"countdown\")."),
+            new("tag", ExprType.Text, "Ruleset-defined effect tag (for example \"fire_shield\", \"poison_cloud\")."),
+            new("name", ExprType.Text, "Display name of the timed effect."),
+            new("scope", ExprType.Text, "Effect scope: \"battlefield\", \"side\", \"group\", or \"actor\"."),
+            new("target_side", ExprType.Number, "Target side index (0 = party, 1 = enemies, -1 for battlefield)."),
+            new("target_group", ExprType.Number, "Target group index (-1 when not group-scoped)."),
+            new("target_actor", ExprType.Text, "Target combatant ID (empty when not actor-scoped)."),
+            new("owner", ExprType.Text, "Creator/caster combatant ID."),
+            new("power", ExprType.Number, "Current numeric potency/power of the effect."),
+            new("remaining_rounds", ExprType.Number, "Remaining rounds before expiration (before this tick's decrement)."),
+            new("round", ExprType.Number, "Current 1-based combat round."),
+            new("tick", ExprType.Number, "Current timeline tick (0 in initiative mode or round boundary)."),
+            new("affected_actors", ExprType.Text, "Stable IDs of all living combatants currently inside this effect's scope.", List: true),
+        ],
+        raised =>
+        [
+            ("id", ScriptArg.Of(raised.Id)),
+            ("kind", ScriptArg.Of(raised.Kind)),
+            ("tag", ScriptArg.Of(raised.Tag)),
+            ("name", ScriptArg.Of(raised.Name)),
+            ("scope", ScriptArg.Of(raised.Scope)),
+            ("target_side", ScriptArg.Of(raised.TargetSide)),
+            ("target_group", ScriptArg.Of(raised.TargetGroup)),
+            ("target_actor", ScriptArg.Of(raised.TargetActor)),
+            ("owner", ScriptArg.Of(raised.Owner)),
+            ("power", ScriptArg.Of(raised.Power)),
+            ("remaining_rounds", ScriptArg.Of(raised.RemainingRounds)),
+            ("round", ScriptArg.Of(raised.Round)),
+            ("tick", ScriptArg.Of(raised.Tick)),
+            ("affected_actors", ScriptArg.List(raised.AffectedActors)),
+        ]);
+
     private static IReadOnlyList<ScriptField> RuleQuery(ScriptField own) =>
     [
         new("behavior", ExprType.Text, "The combat behavior (module:id).", "combat-behavior"),
@@ -1216,3 +1418,94 @@ public sealed record ItemRechargeQuery(
 
 /// <summary>True when a script handled the recharge attempt; false/null falls through.</summary>
 public sealed record ItemRechargeAnswer(bool? Handled);
+
+/// <summary>Raised at the start of every combat round.</summary>
+public sealed record CombatRoundStartRaised(
+    int Round,
+    string Combat,
+    string ScheduleMode,
+    int TicksPerRound,
+    IReadOnlyList<string> Actors,
+    int ActiveEffects);
+
+/// <summary>Asked at round start in action_slots combat mode to populate or adjust the round's tick schedule.</summary>
+public sealed record CombatScheduleQuery(
+    int Round,
+    string Combat,
+    int TicksPerRound,
+    string Direction,
+    int MaxSlots,
+    IReadOnlyList<string> Actors);
+
+/// <summary>Optional JSON schedule payload or sentinel returned by <see cref="RpgHooks.CombatSchedule"/>.</summary>
+public sealed record CombatScheduleAnswer(string? ScheduleJson);
+
+/// <summary>Raised when an action_slots combat timeline advances to a new active tick.</summary>
+public sealed record CombatTickRaised(
+    int Round,
+    int Tick,
+    string Direction,
+    string Combat,
+    IReadOnlyList<string> ReadyActors,
+    IReadOnlyList<string> SlotIds,
+    IReadOnlyList<string> Tags);
+
+/// <summary>Read-only query asked to filter legal actions for a combatant.</summary>
+public sealed record CombatLegalActionsQuery(
+    int Round,
+    int Tick,
+    int SlotIndex,
+    string ActorId,
+    string ActorName,
+    int Side,
+    int Group,
+    int Row,
+    int Depth,
+    string Order,
+    string Stance,
+    IReadOnlyList<string> Conditions,
+    IReadOnlyList<string> Equipment,
+    IReadOnlyList<string> ActionIds,
+    IReadOnlyList<string> ActionNames);
+
+/// <summary>Optional JSON allow/deny filter returned by <see cref="RpgHooks.CombatLegalActions"/>.</summary>
+public sealed record CombatLegalActionsAnswer(string? FilterJson);
+
+/// <summary>Asked when resolving a scheduled slot or committed battle order/action.</summary>
+public sealed record CombatOrderQuery(
+    string Phase,
+    int Round,
+    int Tick,
+    string SlotId,
+    int SlotIndex,
+    string ActorId,
+    string ActorName,
+    int Side,
+    int Group,
+    int Row,
+    string Order,
+    string Stance,
+    string ActionId,
+    string ActionName,
+    IReadOnlyList<string> Targets,
+    string Tag);
+
+/// <summary>True when a script handled the combat order/slot; false/null falls through.</summary>
+public sealed record CombatOrderAnswer(bool? Handled);
+
+/// <summary>Raised whenever a timed combat effect ticks on the combat schedule.</summary>
+public sealed record CombatEffectTickRaised(
+    string Id,
+    string Kind,
+    string Tag,
+    string Name,
+    string Scope,
+    int TargetSide,
+    int TargetGroup,
+    string TargetActor,
+    string Owner,
+    decimal Power,
+    int RemainingRounds,
+    int Round,
+    int Tick,
+    IReadOnlyList<string> AffectedActors);
