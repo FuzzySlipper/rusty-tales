@@ -849,11 +849,17 @@ public sealed partial class CampaignRunner
         bool plainLook = verb == "look" && words.Length == 1;
         if (_state.PendingCombat is not null && !plainLook && verb is not ("status" or "help"))
         {
-            if (_rules.Scripts is RustyTales.Sdk.Scripts.ScriptSet combatScripts
-                && combatScripts.TryRunCommand(words, Context(dice, facts), out _))
+            if (_rules.Scripts is RustyTales.Sdk.Scripts.ScriptSet combatScripts)
             {
-                Fights.SyncPendingCombatIfActive();
-                return facts;
+                // Restore the live combat runner before running combat script commands so the first
+                // command after loading a saved fight reads/mutates the live combatant state and
+                // persists it back into PendingCombat.Continuation (R12003-16).
+                Fights.ObserveCombat(DeterministicRandom.Shared);
+                if (combatScripts.TryRunCommand(words, Context(dice, facts), out _))
+                {
+                    Fights.SyncPendingCombatIfActive();
+                    return facts;
+                }
             }
 
             facts.Add(new RefusedFact("combat is waiting for a combat command; inspect the live combat and submit its typed action first."));

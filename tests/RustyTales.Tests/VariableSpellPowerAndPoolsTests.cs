@@ -1256,14 +1256,25 @@ public sealed class VariableSpellPowerAndPoolsTests
         CombatActionChoice hexA = Assert.Single(obsA.PendingDecision!.Actions, a => a.SpellId == "mag3-rules:rebate_hex");
         Assert.True(hexA.Cost.ContainsKey("act_a"), $"Expected combat_a budget 'act_a', got: {string.Join(",", hexA.Cost.Keys)}");
 
-        // R12003-14: Mutating live combat pool via custom script command while combat stays pending
-        // persists immediately into PendingCombat.Continuation and survives SaveFile save/reload!
+        // R12003-14 & R12003-16: Mutating live combat pool via custom script command while combat stays pending
+        // persists immediately into PendingCombat.Continuation and survives SaveFile save/reload — EVEN as the
+        // very first command on a freshly-loaded CampaignRunner before ObserveCombat has been called!
         runner.Execute("boost-ada-pool", DeterministicRandom.Shared); // 8 + 3 = 11 fire in live combat
         string midPoolSave = SaveFile.ToJson(runner.State, set);
         List<ModuleDiagnostic> midPoolProblems = [];
         CampaignState? midPoolReloaded = SaveFile.Read(Encoding.UTF8.GetBytes(midPoolSave), "r9103-pool.json", set, midPoolProblems);
         Assert.True(midPoolReloaded is not null, string.Join(Environment.NewLine, midPoolProblems));
         Assert.Equal(11m, midPoolReloaded!.PendingCombat!.Continuation.Combatants.Single(c => c.Id == obsA.ActiveActorId).Pools!["fire"].Current);
+
+        // R12003-16: Fresh runner after load -> run boost-ada-pool FIRST (no prior ObserveCombat) -> 11 + 3 = 14, survives immediate re-save!
+        CampaignRunner freshAfterLoad = new(rules, midPoolReloaded);
+        freshAfterLoad.Execute("boost-ada-pool", DeterministicRandom.Shared);
+        Assert.Equal(14m, freshAfterLoad.State.PendingCombat!.Continuation.Combatants.Single(c => c.Id == obsA.ActiveActorId).Pools!["fire"].Current);
+        string reSaved = SaveFile.ToJson(freshAfterLoad.State, set);
+        List<ModuleDiagnostic> reSaveProblems = [];
+        CampaignState? reSavedState = SaveFile.Read(Encoding.UTF8.GetBytes(reSaved), "r9105-pool.json", set, reSaveProblems);
+        Assert.True(reSavedState is not null, string.Join(Environment.NewLine, reSaveProblems));
+        Assert.Equal(14m, reSavedState!.PendingCombat!.Continuation.Combatants.Single(c => c.Id == obsA.ActiveActorId).Pools!["fire"].Current);
 
         // R12003-15: Power-scaled pure-movement spell (`blink_spell`, distance = spell.power, max 3):
         // 1) FreeMoves exposes 3-cell destinations.
