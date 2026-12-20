@@ -454,4 +454,408 @@ public sealed class VariableSpellPowerAndPoolsTests
         });
         """);
     }
+
+    [Fact]
+    public void VariablePower_ReviewRegressions_CoverCombatHooksBackfireQuotesSaveAndValidation()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("tiny-art", """
+            { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "mag2-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "mag2-rules",
+          "title": "Magic2 Rules",
+          "kind": "ruleset",
+          "version": "1.0.0",
+          "requires": [],
+          "provenance": "Test."
+        }
+        """);
+        File.WriteAllText(Path.Combine(rulesDir, "rules.json"), """
+        [
+          { "type": "attribute", "id": "int", "name": "Intelligence", "min": 3, "max": 20, "default": 12 },
+          { "type": "track", "id": "hp", "name": "Hit Points", "from_levels": true, "min": 0 },
+          { "type": "track", "id": "mp", "name": "Mana", "max": "30", "min": 0 },
+          { "type": "currency", "id": "gold", "name": "Gold" },
+          {
+            "type": "race",
+            "id": "elf",
+            "name": "Elf",
+            "pools": { "earth": "6" },
+            "starting_maps": { "school_picks": { "earth": "1" } }
+          },
+          {
+            "type": "class",
+            "id": "mage",
+            "name": "Mage",
+            "pools": { "fire": "self.int" },
+            "starting_maps": { "school_picks": { "fire": "2" } },
+            "levels": [
+              { "xp": 0, "hp": "20" },
+              { "xp": 100, "hp": "10" }
+            ],
+            "actions": [ { "action": "poke" } ]
+          },
+          {
+            "type": "action",
+            "id": "poke",
+            "name": "Poke",
+            "cost": { "action": 1 },
+            "target": "enemy",
+            "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "1" } ]
+          },
+          {
+            "type": "action",
+            "id": "bolt_action",
+            "name": "Bolt",
+            "parameters": ["damage"],
+            "cost": { "action": 1 },
+            "target": "enemy",
+            "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "use.damage" } ]
+          },
+          {
+            "type": "action",
+            "id": "multi_bolt",
+            "name": "Multi Bolt",
+            "parameters": ["damage"],
+            "cost": { "action": 1 },
+            "target": "enemy",
+            "max_targets": "2",
+            "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "use.damage" } ]
+          },
+          {
+            "type": "spell",
+            "id": "nested_heal",
+            "name": "Nested Heal",
+            "school": "fire",
+            "tier": 1,
+            "lists": { "mage": 1 },
+            "range": "Touch",
+            "duration": "Instant",
+            "area": "One ally",
+            "casting_time": "1 action",
+            "power": { "min": 1, "max": "5", "default": 1 },
+            "pool_costs": { "fire": "spell.power" },
+            "field": {
+              "target": "ally",
+              "operations": [
+                {
+                  "op": "if",
+                  "when": "spell.power >= 3",
+                  "then": [ { "op": "heal", "track": "hp", "amount": "spell.power * 4" } ],
+                  "else": [ { "op": "heal", "track": "hp", "amount": "spell.power" } ]
+                }
+              ]
+            },
+            "description": "Tests nested if branch seeing spell.power."
+          },
+          {
+            "type": "spell",
+            "id": "hook_curse",
+            "name": "Hook Curse",
+            "school": "mental",
+            "tier": 1,
+            "lists": { "mage": 1 },
+            "range": "Sight",
+            "duration": "Instant",
+            "area": "One foe",
+            "casting_time": "1 action",
+            "contexts": ["combat"],
+            "power": { "min": 1, "max": "4", "default": 2 },
+            "description": "Combat-context-only spell handled solely by spell.combat_cast."
+          },
+          {
+            "type": "spell",
+            "id": "volatile_blast",
+            "name": "Volatile Blast",
+            "school": "fire",
+            "tier": 1,
+            "lists": { "mage": 1 },
+            "range": "Medium",
+            "duration": "Instant",
+            "area": "One foe",
+            "casting_time": "1 action",
+            "power": {
+              "min": 1,
+              "max": "5",
+              "default": 4,
+              "success": "spell.power <= 2",
+              "backfire": "spell.power >= 3",
+              "backfire_operations": [
+                { "op": "damage", "track": "hp", "to": "self", "amount": "spell.power * 2" }
+              ]
+            },
+            "pool_costs": { "fire": "spell.power * 3" },
+            "effect": { "action": "bolt_action", "damage": "spell.power * 5" },
+            "description": "High default power, affordable at min power, backfires at power >= 3."
+          },
+          {
+            "type": "spell",
+            "id": "chain_spark",
+            "name": "Chain Spark",
+            "school": "fire",
+            "tier": 1,
+            "lists": { "mage": 1 },
+            "range": "Medium",
+            "duration": "Instant",
+            "area": "Up to 2 foes",
+            "casting_time": "1 action",
+            "power": { "min": 1, "max": "5", "default": 1 },
+            "pool_costs": { "fire": "1d4 + spell.power" },
+            "effect": { "action": "multi_bolt", "damage": "spell.power * 3" },
+            "description": "Two-step max_targets spell with rolled pool cost."
+          },
+          {
+            "type": "monster",
+            "id": "imp",
+            "name": "Imp",
+            "tracks": { "hp": "40" },
+            "actions": [ { "action": "poke" } ],
+            "xp": 10
+          },
+          {
+            "type": "combat",
+            "id": "standard",
+            "name": "Standard",
+            "track": "hp",
+            "defeated": "self.hp <= 0",
+            "initiative": "self.int",
+            "initiative_by": "creature",
+            "initiative_order": "highest-first",
+            "initiative_each": "combat",
+            "round_seconds": 6,
+            "budget": [ { "id": "action", "per_turn": 1 } ]
+          },
+          {
+            "type": "character-creation",
+            "id": "standard",
+            "name": "Standard",
+            "attributes": ["int"],
+            "attribute_roll": "14",
+            "starting": { "mage": { "gold": "10" } }
+          }
+        ]
+        """);
+
+        string campDir = Path.Combine(scratch.Root, "mag2-camp");
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "mag2-camp",
+          "title": "Magic2 Camp",
+          "kind": "campaign",
+          "version": "1.0.0",
+          "provenance": "Test.",
+          "requires": [
+            { "id": "mag2-rules", "version": ">=1.0.0" },
+            { "id": "tiny-art", "version": ">=0.1.0" }
+          ],
+          "scripts": {
+            "files": ["scripts/hooks.ts"],
+            "state": { "rolls": 0 }
+          }
+        }
+        """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+        [
+          {
+            "type": "campaign",
+            "id": "main",
+            "name": "Magic2",
+            "start": { "area": "hall", "entry": "start" },
+            "party": { "min": 1, "max": 4 },
+            "starting_party": ["vera"]
+          },
+          {
+            "type": "npc",
+            "id": "vera",
+            "control": "manual",
+            "character": {
+              "id": "vera",
+              "name": "Vera",
+              "race": "mag2-rules:elf",
+              "creation": "mag2-rules:standard",
+              "levels": [ { "class": "mag2-rules:mage", "gain": 20 }, { "class": "mag2-rules:mage", "gain": 10 } ],
+              "experience": 100,
+              "attributes": { "int": 16 },
+              "tracks": { "hp": { "current": 15, "max": 30 }, "mp": { "current": 30, "max": 30 } },
+              "pools": { "fire": { "current": 10, "max": 20 } },
+              "spells": ["mag2-rules:nested_heal", "mag2-rules:hook_curse", "mag2-rules:volatile_blast", "mag2-rules:chain_spark"],
+              "balances": { "gold": 10 },
+              "equipment": [],
+              "conditions": []
+            }
+          },
+          {
+            "type": "encounter",
+            "id": "two_imps",
+            "name": "Two Imps",
+            "monsters": [ { "monster": "mag2-rules:imp", "count": 2 } ]
+          },
+          {
+            "type": "event",
+            "id": "fight_imps",
+            "kind": "combat",
+            "encounter": "two_imps",
+            "combat": "mag2-rules:standard"
+          },
+          {
+            "type": "area",
+            "id": "hall",
+            "name": "Hall",
+            "map": ["+--+", "|  |", "+--+"],
+            "entries": { "start": { "at": [0, 0], "facing": "north" } }
+          }
+        ]
+        """);
+        File.WriteAllText(Path.Combine(campDir, "scripts", "hooks.ts"), """
+        hook("spell.combat_cast", {
+          when: (q) => q.spell === "mag2-rules:hook_curse",
+          run: (q) => {
+            const extra = roll(4);
+            const dmg = q.power * 3 + extra;
+            op({ op: "apply", creature: q.targets[0], do: { op: "damage", track: "mag2-rules:hp", amount: String(dmg) } });
+            op({ op: "set_pool", member: "vera", pool: "fire", current: 20, max: 20 });
+            say(`curse_hit=${dmg}|p=${q.power}|r=${extra}`);
+            return true as const;
+          }
+        });
+
+        command("start-imps", () => {
+          op({ op: "run_event", event: "mag2-camp:fight_imps" });
+        });
+        """);
+
+        foreach (string dir in new[] { rulesDir, campDir })
+        {
+            using StringWriter sw = new();
+            Assert.True(TalesCli.Run(["module", "validate", dir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+
+        // R12003-2: Character creation initializes pools and starting_maps declared on race & class:
+        List<ModuleDiagnostic> createDiag = [];
+        Character? created = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("Novice", "mag2-rules:mage", "mag2-rules:elf", Creation: "mag2-rules:standard"),
+            new DiceRoller(DeterministicRandom.Shared, 7, "create-pools", 0),
+            createDiag);
+        Assert.True(created is not null, string.Join(Environment.NewLine, createDiag));
+        Assert.Equal(6m, created!.Pools["earth"].Current);
+        Assert.Equal(6m, created.Pools["earth"].Max);
+        Assert.Equal(14m, created.Pools["fire"].Current);
+        Assert.Equal(14m, created.Pools["fire"].Max);
+        Assert.Equal(1m, created.Maps["school_picks"]["earth"]);
+        Assert.Equal(2m, created.Maps["school_picks"]["fire"]);
+
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 99));
+        runner.Begin(DeterministicRandom.Shared);
+        Character vera = runner.State.Party[0];
+
+        // R12003-7: Malformed --power / missing --context / undeclared context refuse cleanly before spending costs:
+        IReadOnlyList<PlayFact> badPower = runner.Execute("cast 1 nested_heal 1 --power nope", DeterministicRandom.Shared);
+        Assert.Contains(badPower, f => f is RefusedFact);
+        IReadOnlyList<PlayFact> missingCtx = runner.Execute("cast 1 nested_heal 1 --context", DeterministicRandom.Shared);
+        Assert.Contains(missingCtx, f => f is RefusedFact);
+        IReadOnlyList<PlayFact> badCtx = runner.Execute("cast 1 nested_heal 1 --context treasure", DeterministicRandom.Shared);
+        Assert.Contains(badCtx, f => f is RefusedFact);
+        Assert.Equal(10m, vera.Pools["fire"].Current);
+
+        // R12003-8: Nested `if` branch in field operations sees `spell.power` (3 >= 3 -> heals 3 * 4 = 12, 15 -> 27):
+        IReadOnlyList<PlayFact> nestedHeal = runner.Execute("cast 1 nested_heal 1 --power 3", DeterministicRandom.Shared);
+        Assert.DoesNotContain(nestedHeal, f => f is RefusedFact);
+        Assert.Equal(27m, vera.Tracks["hp"].Current);
+        Assert.Equal(7m, vera.Pools["fire"].Current);
+
+        // Start combat against 2 imps. Vera now has fire=7 (volatile_blast default power 4 costs 12 > 7, min power 1 costs 3 <= 7!).
+        runner.Execute("start-imps", DeterministicRandom.Shared);
+        CombatObservation obs = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        Assert.NotNull(obs.PendingDecision);
+
+        // R12003-5: volatile_blast stays offered despite default power 4 being unaffordable, and exposes PowerMin/Max/Default:
+        CombatActionChoice volatileChoice = Assert.Single(obs.PendingDecision!.Actions, a => a.SpellId == "mag2-rules:volatile_blast");
+        Assert.Equal(1, volatileChoice.PowerMin);
+        Assert.Equal(5, volatileChoice.PowerMax);
+        Assert.Equal(4, volatileChoice.PowerDefault);
+        string imp1Id = volatileChoice.Targets[0].Id;
+
+        // Requesting unaffordable power 4 refuses without deducting pool:
+        CampaignCombatCommandResult tooHigh = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(obs.ActiveActorId!, volatileChoice.Id, [imp1Id], null, Power: 4),
+            DeterministicRandom.Shared);
+        Assert.False(tooHigh.Accepted);
+
+        // R12003-3: Combat-context-only spell (`hook_curse`, no `effect`) is offered,
+        // rolls seeded dice inside `spell.combat_cast`, publishes `say(...)` into combat facts,
+        // damages live imp via `op({ op: "apply", ... })`, and refills live fire pool via `set_pool`!
+        CombatActionChoice curseChoice = Assert.Single(obs.PendingDecision.Actions, a => a.SpellId == "mag2-rules:hook_curse");
+        CampaignCombatCommandResult curseRes = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(obs.ActiveActorId!, curseChoice.Id, [imp1Id], null, Power: 3),
+            DeterministicRandom.Shared);
+        Assert.True(curseRes.Accepted, curseRes.Reason ?? "hook_curse refused");
+        CombatObservation afterCurse = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        string allCurseFacts = string.Join(" | ", afterCurse.Facts.Select(f => $"{f.Kind}:{f.Describe()}"));
+        Assert.True(
+            afterCurse.Facts.Any(f => f.Describe().Contains("curse_hit=", StringComparison.Ordinal) && f.Describe().Contains("|p=3|", StringComparison.Ordinal)),
+            $"Expected curse_hit fact, got: {allCurseFacts}");
+        CombatantObservation imp1AfterCurse = afterCurse.Combatants.Single(c => c.Id == imp1Id);
+        Assert.True(imp1AfterCurse.Tracks["hp"] < 40m, "hook_curse op(apply) should damage live imp");
+
+        // R12003-4: Next turn, Vera has fire=20 (refilled by `set_pool` inside the combat hook) and casts volatile_blast at power 3 -> backfires!
+        // Backfire damages Vera (self) by 3 * 2 = 6 HP and suppresses normal 15 damage on imp1:
+        decimal imp1HpBeforeBackfire = imp1AfterCurse.Tracks["hp"]!.Value;
+        decimal veraHpBeforeBackfire = afterCurse.Combatants.Single(c => c.Id == afterCurse.ActiveActorId).Tracks["hp"]!.Value;
+        CombatActionChoice volatileChoice2 = afterCurse.PendingDecision!.Actions.Single(a => a.SpellId == "mag2-rules:volatile_blast");
+        CampaignCombatCommandResult backfireRes = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(afterCurse.ActiveActorId!, volatileChoice2.Id, [imp1Id], null, Power: 3),
+            DeterministicRandom.Shared);
+        Assert.True(backfireRes.Accepted, backfireRes.Reason ?? "backfire cast refused");
+        Assert.Contains(backfireRes.Observation.Facts, f => f.Kind == "spell_outcome" && f.Describe().Contains("backfires", StringComparison.Ordinal));
+        // Imp1 did NOT take the 15 normal damage:
+        Assert.Equal(imp1HpBeforeBackfire, backfireRes.Observation.Combatants.Single(c => c.Id == imp1Id).Tracks["hp"]);
+        // Vera took 6 backfire damage (+ up to 2 imp pokes = at least 6 less than before):
+        Assert.True(backfireRes.Observation.Combatants.Single(c => c.Id == afterCurse.ActiveActorId).Tracks["hp"] <= veraHpBeforeBackfire - 6m);
+
+        // R12003-6: Two-step `max_targets` spell (`chain_spark`, with rolled pool cost `1d4 + spell.power`)
+        // preserves chosen `--power 4` across SaveFile save/load and target completion!
+        // Remaining fire pool after volatile_blast (20 - 9 = 11) easily pays `1d4 + 4` (max 8)!
+        CombatObservation beforeChain = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        string beforeChainActions = string.Join(", ", beforeChain.PendingDecision!.Actions.Select(a => $"{a.Name}({a.SpellId})"));
+        CombatActionChoice? chainChoice = beforeChain.PendingDecision.Actions.FirstOrDefault(a => a.SpellId == "mag2-rules:chain_spark");
+        Assert.True(chainChoice is not null, $"chain_spark missing from actions (phase={beforeChain.Phase}): [{beforeChainActions}]");
+        CampaignCombatCommandResult commitTargets = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(beforeChain.ActiveActorId!, chainChoice.Id, [], null, Power: 4),
+            DeterministicRandom.Shared);
+        Assert.True(commitTargets.Accepted, commitTargets.Reason ?? "commit max_targets refused");
+        Assert.Equal(CombatDecisionKind.Targets, commitTargets.Observation.PendingDecision!.Kind);
+
+        // Save and reload mid-target-selection:
+        string midSave = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> midProblems = [];
+        CampaignState? reloadedState = SaveFile.Read(Encoding.UTF8.GetBytes(midSave), "mid-targets.json", set, midProblems);
+        Assert.True(reloadedState is not null, string.Join(Environment.NewLine, midProblems));
+        CampaignRunner reloadedRunner = new(rules, reloadedState!);
+        CombatObservation afterReload = reloadedRunner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        Assert.Equal(CombatDecisionKind.Targets, afterReload.PendingDecision!.Kind);
+        string imp2Id = afterReload.PendingDecision.Actions[0].Targets[1].Id;
+        decimal imp2HpBefore = afterReload.Combatants.Single(c => c.Id == imp2Id).Tracks["hp"]!.Value;
+
+        CampaignCombatCommandResult finishTargets = reloadedRunner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(afterReload.ActiveActorId!, afterReload.PendingDecision.ActionId!, [imp2Id], null),
+            DeterministicRandom.Shared);
+        Assert.True(finishTargets.Accepted, finishTargets.Reason ?? "finish max_targets refused");
+        // Power 4 * 3 = 12 damage on imp2 (would be 3 if power were lost across save/load!):
+        Assert.Equal(imp2HpBefore - 12m, finishTargets.Observation.Combatants.Single(c => c.Id == imp2Id).Tracks["hp"]);
+    }
 }

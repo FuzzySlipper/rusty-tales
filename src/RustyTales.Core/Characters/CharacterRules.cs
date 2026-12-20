@@ -221,6 +221,7 @@ public static partial class CharacterRules
             }
 
             StartTracks(rules, character, evaluator);
+            InitializeStartingPoolsAndMaps(rules, character, evaluator);
             foreach ((string currency, decimal amount) in StartingBalances(rules, creation, character, evaluator, problems))
             {
                 character.Balances[currency] = amount;
@@ -2488,6 +2489,58 @@ public static partial class CharacterRules
             TrackValue value = character.Tracks.TryGetValue(track.Id, out TrackValue? existing) ? existing : new TrackValue();
             value.Current ??= creature.Track(track.Id).Current;
             character.Tracks[track.Id] = value;
+        }
+    }
+
+    /// <summary>Initializes declared starting named resource pools and character-scoped keyed maps from the character's race and starting classes (R12003-2).</summary>
+    internal static void InitializeStartingPoolsAndMaps(RuleSet rules, Character character, Evaluator evaluator)
+    {
+        Creature creature = character.ToCreature();
+        IEnumerable<Definition> sources = (character.Race is Definition race ? new[] { race } : Array.Empty<Definition>())
+            .Concat(character.ClassLevels().Keys);
+        foreach (Definition source in sources)
+        {
+            if (source.Json.TryGetProperty("pools", out JsonElement poolsEl) && poolsEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty entry in poolsEl.EnumerateObject())
+                {
+                    decimal amount = Math.Max(0m, Located(source, $"$.pools.{entry.Name}", () =>
+                        evaluator.Evaluate(rules.Expression(source, $"$.pools.{entry.Name}"), new Scope(creature, null)).Number));
+                    if (character.Pools.TryGetValue(entry.Name, out Combat.ResourcePoolValue? existing))
+                    {
+                        existing.Max += amount;
+                        existing.Current += amount;
+                    }
+                    else
+                    {
+                        character.Pools[entry.Name] = new Combat.ResourcePoolValue { Current = amount, Max = amount };
+                    }
+                }
+            }
+
+            if (source.Json.TryGetProperty("starting_maps", out JsonElement mapsEl) && mapsEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty mapProp in mapsEl.EnumerateObject())
+                {
+                    if (mapProp.Value.ValueKind != JsonValueKind.Object)
+                    {
+                        continue;
+                    }
+
+                    if (!character.Maps.TryGetValue(mapProp.Name, out SortedDictionary<string, decimal>? map))
+                    {
+                        map = new SortedDictionary<string, decimal>(StringComparer.Ordinal);
+                        character.Maps[mapProp.Name] = map;
+                    }
+
+                    foreach (JsonProperty kv in mapProp.Value.EnumerateObject())
+                    {
+                        decimal val = Located(source, $"$.starting_maps.{mapProp.Name}.{kv.Name}", () =>
+                            evaluator.Evaluate(rules.Expression(source, $"$.starting_maps.{mapProp.Name}.{kv.Name}"), new Scope(creature, null)).Number);
+                        map[kv.Name] = map.TryGetValue(kv.Name, out decimal cur) ? cur + val : val;
+                    }
+                }
+            }
         }
     }
 

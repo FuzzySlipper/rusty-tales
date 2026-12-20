@@ -23,6 +23,7 @@ export function createControls(send, ui) {
   const node = element('nav', { class: 'gb-panel gb-controls', 'aria-label': 'Controls', 'data-rusty-ui-interactive': '' }, pad, commands, hudDock);
   let selectedAction = null;
   let selectedUnavailable = null;
+  let selectedPower = null;
   // Keep target IDs in click order.  Portion actions use that order to map
   // each authored portion to a target, and may intentionally repeat an ID.
   let selectedTargets = [];
@@ -54,7 +55,16 @@ export function createControls(send, ui) {
   };
 
   const submitAction = (actorId, action, targets, path = undefined) => {
-    send({ action: 'combat-action', actor: actorId, choice: action.id, targets, ...(path ? { path } : {}) });
+    const hasVariablePower = Number.isInteger(action?.powerMin) && Number.isInteger(action?.powerMax) && action.powerMax > action.powerMin;
+    const power = hasVariablePower ? (selectedPower ?? action.powerDefault ?? action.powerMin) : undefined;
+    send({
+      action: 'combat-action',
+      actor: actorId,
+      choice: action.id,
+      targets,
+      ...(path ? { path } : {}),
+      ...(power !== undefined ? { power } : {}),
+    });
   };
 
   const renderCombat = (view) => {
@@ -77,11 +87,18 @@ export function createControls(send, ui) {
       const preferred = actions.find((choice) => !choice.isMove) ?? actions[0] ?? null;
       selectedAction = preferred?.id ?? null;
       selectedUnavailable = null;
+      selectedPower = null;
       selectedTargets = [];
       selectedMoveKey = null;
       previewMove = null;
     }
     const action = actions.find((choice) => choice.id === selectedAction) ?? null;
+    const hasVariablePower = Boolean(action && Number.isInteger(action.powerMin) && Number.isInteger(action.powerMax) && action.powerMax > action.powerMin);
+    if (!hasVariablePower) {
+      selectedPower = null;
+    } else if (selectedPower === null || selectedPower < action.powerMin || selectedPower > action.powerMax) {
+      selectedPower = action.powerDefault ?? action.powerMin;
+    }
     const unavailable = unavailableActions.find((choice) => choice.id === selectedUnavailable) ?? null;
     const isTacticalMove = Boolean(action?.isMove && fight.presentation === 'tactical' && fight.field?.hasGrid);
     if (!isTacticalMove) {
@@ -153,6 +170,9 @@ export function createControls(send, ui) {
       btn.addEventListener('click', () => {
         selectedAction = choice.id;
         selectedUnavailable = null;
+        selectedPower = Number.isInteger(choice.powerMin) && Number.isInteger(choice.powerMax) && choice.powerMax > choice.powerMin
+          ? (choice.powerDefault ?? choice.powerMin)
+          : null;
         selectedTargets = [];
         selectedMoveKey = null;
         previewMove = null;
@@ -313,11 +333,29 @@ export function createControls(send, ui) {
       ? button('Continue', () => send({ action: 'continue' }), { 'data-focus-key': 'combat:continue' })
       : element('span', { class: 'gb-muted' }, decision ? 'Choose a combat decision.' : 'Combat is advancing.');
 
+    const powerButtons = hasVariablePower
+      ? [
+        element('span', { class: 'gb-combat-label' }, `Power (${action.powerMin}–${action.powerMax})`),
+        ...Array.from({ length: action.powerMax - action.powerMin + 1 }, (_, offset) => {
+          const level = action.powerMin + offset;
+          return button(String(level), () => {
+            selectedPower = level;
+            render(view);
+          }, {
+            'aria-pressed': String(selectedPower === level),
+            class: selectedPower === level ? 'gb-selected' : '',
+            'data-focus-key': `combat:power:${action.id}:${level}`,
+          });
+        }),
+      ]
+      : [];
+
     const body = [summary,
       ...(control ? [control] : []),
       ...(actionButtons.length || unavailableButtons.length
         ? [element('span', { class: 'gb-combat-label' }, 'Actions'), ...actionButtons, ...unavailableButtons]
         : []),
+      ...powerButtons,
       ...tacticalMoveControls,
       ...targetButtons,
       ...use,

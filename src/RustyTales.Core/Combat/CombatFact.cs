@@ -218,6 +218,14 @@ public sealed record CombatSpellOutcomeFact(string Who, string Spell, int Power,
             : $"{Who}'s {Spell} (power {Power}) fizzles.";
 }
 
+/// <summary>A play fact emitted by a script hook during combat.</summary>
+public sealed record CombatHookFact(string HookKind, string Text) : CombatFact
+{
+    public override string Kind => HookKind;
+
+    public override string Describe() => Text;
+}
+
 /// <summary>A creature reacted out of turn to another.</summary>
 public sealed record ReactionFact(string Who, string Reaction, string To) : CombatFact
 {

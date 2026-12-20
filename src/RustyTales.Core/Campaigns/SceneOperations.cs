@@ -1647,7 +1647,10 @@ public sealed class SceneOperations(CampaignRunner runner)
                             quietBasic: false,
                             item: item,
                             worldTarget: worldTarget,
-                            useParameters: useParameters);
+                            useParameters: useParameters,
+                            spellPower: spellPower,
+                            spellMaxPower: spellMaxPower,
+                            spell: spell);
                     }
 
                     break;
@@ -1700,7 +1703,10 @@ public sealed class SceneOperations(CampaignRunner runner)
                                 quietBasic: false,
                                 item: item,
                                 worldTarget: worldTarget,
-                                useParameters: useParameters);
+                                useParameters: useParameters,
+                                spellPower: spellPower,
+                                spellMaxPower: spellMaxPower,
+                                spell: spell);
                         }
                     }
 

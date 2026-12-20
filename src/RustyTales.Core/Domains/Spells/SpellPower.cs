@@ -107,6 +107,44 @@ public static class SpellPower
         return costs;
     }
 
+    /// <summary>
+    /// Evaluates deterministic pool costs without touching any random stream.
+    /// Returns <see langword="null"/> if any pool cost expression rolls dice,
+    /// signalling that the cost must be committed with a live <see cref="DiceRoller"/>.
+    /// </summary>
+    public static Dictionary<string, decimal>? TryPreviewPoolCosts(
+        RuleSet rules,
+        Creature caster,
+        Definition spell,
+        int power,
+        int maxPower)
+    {
+        Dictionary<string, decimal> costs = new(StringComparer.Ordinal);
+        if (!spell.Json.TryGetProperty("pool_costs", out JsonElement poolCosts) || poolCosts.ValueKind != JsonValueKind.Object)
+        {
+            return costs;
+        }
+
+        Evaluator eval = new(rules, null);
+        Scope scope = new(caster, null, SpellPower: power, SpellMaxPower: maxPower, Spell: spell);
+        foreach (JsonProperty entry in poolCosts.EnumerateObject())
+        {
+            CompiledExpression expr = rules.Expression(spell, $"$.pool_costs.{entry.Name}");
+            if (RuleSetBuilder.ContainsDice(expr.Root))
+            {
+                return null;
+            }
+
+            decimal amount = Math.Max(0m, eval.Evaluate(expr, scope).Number);
+            if (amount > 0m)
+            {
+                costs[entry.Name] = amount;
+            }
+        }
+
+        return costs;
+    }
+
     public static bool CanPayPools(Creature caster, string casterName, Definition spell, IReadOnlyDictionary<string, decimal> poolCosts, out string? reason)
     {
         foreach ((string poolId, decimal amount) in poolCosts)

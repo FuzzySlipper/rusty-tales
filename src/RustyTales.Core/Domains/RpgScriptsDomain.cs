@@ -420,6 +420,17 @@ public sealed class RpgScriptsDomain : ITalesDomain
             return;
         }
 
+        if (campaign.Runner.Fights.ActiveCombatRunner is Combat.CombatRunner liveCombat
+            && liveCombat.CombatantById(creature) is Combat.Combatant liveTarget)
+        {
+            liveCombat.ApplyScriptOperationsToCombatant(
+                liveTarget,
+                synthetic,
+                "$.operations",
+                synthetic.Json.GetProperty("operations"));
+            return;
+        }
+
         Characters.Character? member = CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, creature, out int resolvedMemberNum)
             && resolvedMemberNum >= 1
             && resolvedMemberNum <= campaign.Campaign.Party.Count

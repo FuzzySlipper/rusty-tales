@@ -43,7 +43,10 @@ public sealed partial class CombatRunner
         IReadOnlyList<Combatant>? Targets = null,
         int TargetIndex = 0,
         bool AlreadyPaid = false,
-        int OperationFrameStart = 0);
+        int OperationFrameStart = 0,
+        Definition? Spell = null,
+        int SpellPower = 1,
+        int SpellMaxPower = 1);
 
     private sealed record CheckOperationContext(
         Definition Owner,
@@ -178,7 +181,14 @@ public sealed partial class CombatRunner
 
     private void BeginActionContinuation(Combatant actor, UseOption use, Combatant target)
     {
-        Scope scope = new(actor.Creature, target.Creature, use.Parameters, Item: use.ItemCopy);
+        Scope scope = new(
+            actor.Creature,
+            target.Creature,
+            use.Parameters,
+            Item: use.ItemCopy,
+            Spell: _activeSpell,
+            SpellPower: _activeSpellPower,
+            SpellMaxPower: _activeSpellMaxPower);
         ActionContinuation? previous = _actionContinuation;
         _actionContinuation = new ActionContinuation(
             actor,
@@ -188,7 +198,10 @@ public sealed partial class CombatRunner
             previous?.Targets,
             previous?.TargetIndex ?? 0,
             previous?.AlreadyPaid ?? false,
-            _operationFrames.Count);
+            _operationFrames.Count,
+            _activeSpell,
+            _activeSpellPower,
+            _activeSpellMaxPower);
         CombatOperationState operation = new(
             use.Action.QualifiedId,
             "$.action",
@@ -199,7 +212,10 @@ public sealed partial class CombatRunner
             UseId: UseId(actor, use),
             TargetIds: _actionContinuation?.Targets?.Select(member => member.Id).ToList(),
             TargetIndex: _actionContinuation?.TargetIndex ?? 0,
-            AlreadyPaid: _actionContinuation?.AlreadyPaid ?? false);
+            AlreadyPaid: _actionContinuation?.AlreadyPaid ?? false,
+            SpellId: _activeSpell?.QualifiedId,
+            SpellPower: _activeSpell is not null ? _activeSpellPower : null,
+            SpellMaxPower: _activeSpell is not null ? _activeSpellMaxPower : null);
         _pendingOperation = operation;
         _operationStack.RemoveAll(frame => frame.Path == "$.action" && frame.ActorId == actor.Id);
         _operationStack.Add(operation);
@@ -212,10 +228,20 @@ public sealed partial class CombatRunner
             actor,
             use,
             target,
-            new Scope(actor.Creature, target.Creature, use.Parameters, Item: use.ItemCopy),
+            new Scope(
+                actor.Creature,
+                target.Creature,
+                use.Parameters,
+                Item: use.ItemCopy,
+                Spell: _activeSpell,
+                SpellPower: _activeSpellPower,
+                SpellMaxPower: _activeSpellMaxPower),
             targets,
             index,
-            alreadyPaid);
+            alreadyPaid,
+            Spell: _activeSpell,
+            SpellPower: _activeSpellPower,
+            SpellMaxPower: _activeSpellMaxPower);
     }
 
     private void EndActionContinuation()
@@ -554,7 +580,10 @@ public sealed partial class CombatRunner
             UseId: UseId(action.Actor, action.Use),
             TargetIds: action.Targets?.Select(member => member.Id).ToList(),
             TargetIndex: action.TargetIndex,
-            AlreadyPaid: action.AlreadyPaid);
+            AlreadyPaid: action.AlreadyPaid,
+            SpellId: action.Spell?.QualifiedId,
+            SpellPower: action.Spell is not null ? action.SpellPower : null,
+            SpellMaxPower: action.Spell is not null ? action.SpellMaxPower : null);
     }
 
     private static CombatScopeCheckState? ToScopeCheck(CheckResult? result)
@@ -653,7 +682,10 @@ public sealed partial class CombatRunner
             Check: ToScopeCheck(frame.Scope.Check),
             Outer: ToScopeCheck(frame.Scope.Outer),
             ConditionValues: frame.Scope.ConditionValues,
-            IsCursor: true)));
+            IsCursor: true,
+            SpellId: frame.Scope.Spell?.QualifiedId,
+            SpellPower: frame.Scope.Spell is not null ? frame.Scope.SpellPower : null,
+            SpellMaxPower: frame.Scope.Spell is not null ? frame.Scope.SpellMaxPower : null)));
     }
 
     private void RestoreOperationFrames(CombatContinuationState state)
@@ -678,6 +710,9 @@ public sealed partial class CombatRunner
             IReadOnlyDictionary<string, CompiledExpression>? use = saved.UseId is string useId
                 ? FindUseById(useId)?.Use.Parameters
                 : null;
+            Definition? frameSpell = saved.SpellId is string frameSpellId
+                ? _rules.Find(DefinitionTypes.Spell, frameSpellId, out _)
+                : null;
             _operationFrames.Add(new OperationFrame
             {
                 Owner = owner,
@@ -689,7 +724,10 @@ public sealed partial class CombatRunner
                     use,
                     FromScopeCheck(saved.Check),
                     Outer: FromScopeCheck(saved.Outer),
-                    ConditionValues: saved.ConditionValues),
+                    ConditionValues: saved.ConditionValues,
+                    Spell: frameSpell,
+                    SpellPower: saved.SpellPower ?? 1,
+                    SpellMaxPower: saved.SpellMaxPower ?? 1),
                 Actor = actor,
                 Target = target,
                 Source = source,
@@ -884,11 +922,23 @@ public sealed partial class CombatRunner
             : null;
         int targetIndex = actionOperation?.TargetIndex ?? 0;
         bool alreadyPaid = actionOperation?.AlreadyPaid ?? false;
+        Definition? restoredSpell = actionOperation?.SpellId is string actionSpellId
+            ? _rules.Find(DefinitionTypes.Spell, actionSpellId, out _)
+            : (use.Spell ?? use.DeviceSpell);
+        int restoredPower = actionOperation?.SpellPower ?? 1;
+        int restoredMaxPower = actionOperation?.SpellMaxPower ?? 1;
         Scope scope = _operationFrames.FirstOrDefault(frame =>
                 frame.Actor == actor
                 && frame.Target == target
                 && frame.UseId == UseId(actor, use))?.Scope
-            ?? new Scope(actor.Creature, target.Creature, use.Parameters, Item: use.ItemCopy);
+            ?? new Scope(
+                actor.Creature,
+                target.Creature,
+                use.Parameters,
+                Item: use.ItemCopy,
+                Spell: restoredSpell,
+                SpellPower: restoredPower,
+                SpellMaxPower: restoredMaxPower);
         return new ActionContinuation(
             actor,
             use,
@@ -897,7 +947,10 @@ public sealed partial class CombatRunner
             targets,
             targetIndex,
             alreadyPaid,
-            OperationFrameStart(actor, use, target));
+            OperationFrameStart(actor, use, target),
+            restoredSpell,
+            restoredPower,
+            restoredMaxPower);
     }
 
     private void RestorePostRoll(CombatCheckState saved, CombatContinuationState state)
@@ -1913,6 +1966,16 @@ public sealed partial class CombatRunner
 
     private void ContinueAction(ActionContinuation action, CheckResult? checkedResult = null)
     {
+        Definition? prevSpell = _activeSpell;
+        int prevPower = _activeSpellPower;
+        int prevMaxPower = _activeSpellMaxPower;
+        if (action.Spell is not null)
+        {
+            _activeSpell = action.Spell;
+            _activeSpellPower = action.SpellPower;
+            _activeSpellMaxPower = action.SpellMaxPower;
+        }
+
         _actionContinuation = action;
         CombatOperationState operation = new(
             action.Use.Action.QualifiedId,
@@ -1924,7 +1987,10 @@ public sealed partial class CombatRunner
             UseId: UseId(action.Actor, action.Use),
             TargetIds: action.Targets?.Select(member => member.Id).ToList(),
             TargetIndex: action.TargetIndex,
-            AlreadyPaid: action.AlreadyPaid);
+            AlreadyPaid: action.AlreadyPaid,
+            SpellId: action.Spell?.QualifiedId,
+            SpellPower: action.Spell is not null ? action.SpellPower : null,
+            SpellMaxPower: action.Spell is not null ? action.SpellMaxPower : null);
         _pendingOperation = operation;
         _operationStack = [operation];
         try
@@ -1976,6 +2042,9 @@ public sealed partial class CombatRunner
         }
         finally
         {
+            _activeSpell = prevSpell;
+            _activeSpellPower = prevPower;
+            _activeSpellMaxPower = prevMaxPower;
             if (!_suspending)
             {
                 _pendingOperation = null;
@@ -1992,19 +2061,38 @@ public sealed partial class CombatRunner
             return;
         }
 
-        for (int index = action.TargetIndex + 1; index < targets.Count; index++)
+        Definition? prevSpell = _activeSpell;
+        int prevPower = _activeSpellPower;
+        int prevMaxPower = _activeSpellMaxPower;
+        if (action.Spell is not null)
         {
-            Combatant target = targets[index];
-            if (target.Defeated && target != action.Actor && action.Use.Action.Json.GetProperty("target").GetString() != "fallen_ally")
-            {
-                continue;
-            }
+            _activeSpell = action.Spell;
+            _activeSpellPower = action.SpellPower;
+            _activeSpellMaxPower = action.SpellMaxPower;
+        }
 
-            SetActionTargetContinuation(action.Actor, action.Use, targets, index, action.AlreadyPaid);
-            if (!Resolve(action.Actor, action.Use, target))
+        try
+        {
+            for (int index = action.TargetIndex + 1; index < targets.Count; index++)
             {
-                return;
+                Combatant target = targets[index];
+                if (target.Defeated && target != action.Actor && action.Use.Action.Json.GetProperty("target").GetString() != "fallen_ally")
+                {
+                    continue;
+                }
+
+                SetActionTargetContinuation(action.Actor, action.Use, targets, index, action.AlreadyPaid);
+                if (!Resolve(action.Actor, action.Use, target))
+                {
+                    return;
+                }
             }
+        }
+        finally
+        {
+            _activeSpell = prevSpell;
+            _activeSpellPower = prevPower;
+            _activeSpellMaxPower = prevMaxPower;
         }
     }
 

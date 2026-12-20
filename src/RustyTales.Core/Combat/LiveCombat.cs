@@ -82,7 +82,12 @@ public sealed record CombatActionChoice(
     string? ItemId = null,
     int? ItemCharges = null,
     bool IsEquipmentUse = false,
-    int? SwingCount = null);
+    int? SwingCount = null,
+    IReadOnlyDictionary<string, decimal>? SpellPoolCosts = null,
+    int? CommittedSpellPower = null,
+    int? PowerMin = null,
+    int? PowerMax = null,
+    int? PowerDefault = null);
 
 /// <summary>An action owned by the active actor that is currently unavailable (out of range, unaffordable, etc.).</summary>
 public sealed record CombatUnavailableAction(
@@ -215,7 +220,10 @@ public sealed record CombatOperationState(
     CombatScopeCheckState? Outer = null,
     IReadOnlyDictionary<string, decimal>? ConditionValues = null,
     bool IsCursor = false,
-    string? DamageType = null);
+    string? DamageType = null,
+    string? SpellId = null,
+    int? SpellPower = null,
+    int? SpellMaxPower = null);
 
 /// <summary>
 /// A suspended interrupt frame beneath the currently offered decision. The
@@ -548,6 +556,12 @@ public sealed class CombatContinuationState
     public string? CommittedActorId { get; set; }
 
     public int? CommittedMaximumTargets { get; set; }
+
+    public string? CommittedSpellId { get; set; }
+
+    public int? CommittedSpellPower { get; set; }
+
+    public int? CommittedSpellMaxPower { get; set; }
 
     public long? CommittedTargetRollStart { get; set; }
 

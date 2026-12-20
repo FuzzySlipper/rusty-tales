@@ -28,6 +28,7 @@ export function createSpellbook(send, ui, dragDrop = null) {
   let memberIndex = 0;
   let lastMemberIndex = -1;
   let targetingSpellId = null;
+  const selectedPowerBySpell = new Map();
   let lastView = null;
   let isOpen = false;
   let shownKey = '';
@@ -314,6 +315,12 @@ export function createSpellbook(send, ui, dragDrop = null) {
           ...(spell.description ? [element('div', { class: 'gb-sb-desc' }, spell.description)] : []),
           ...(spell.reason ? [element('div', { class: 'gb-sb-reason' }, spell.reason)] : [])));
 
+      const hasVariablePower = Number.isInteger(spell.powerMin) && Number.isInteger(spell.powerMax) && spell.powerMax > spell.powerMin;
+      const chosenPower = hasVariablePower
+        ? Math.max(spell.powerMin, Math.min(spell.powerMax, selectedPowerBySpell.get(spell.id) ?? spell.powerDefault ?? spell.powerMin))
+        : null;
+      const powerSuffix = hasVariablePower ? ` --power ${chosenPower}` : '';
+
       const triggerCast = () => {
         if (!canCast) {
           return;
@@ -324,8 +331,26 @@ export function createSpellbook(send, ui, dragDrop = null) {
           render(view, openState);
           return;
         }
-        play(`cast ${memberNum} ${spell.id}`);
+        play(`cast ${memberNum} ${spell.id}${powerSuffix}`);
       };
+
+      const powerRow = hasVariablePower
+        ? element('div', { class: 'gb-sb-power-row' },
+          element('span', { class: 'gb-sb-power-label' }, `Power ${chosenPower}/${spell.powerMax}`),
+          ...Array.from({ length: spell.powerMax - spell.powerMin + 1 }, (_, offset) => {
+            const level = spell.powerMin + offset;
+            const pBtn = button(String(level), (ev) => {
+              ev.stopPropagation();
+              selectedPowerBySpell.set(spell.id, level);
+              shownKey = '';
+              render(view, openState);
+            }, {
+              class: `gb-sb-power-btn${chosenPower === level ? ' gb-selected' : ''}`,
+              'aria-pressed': String(chosenPower === level),
+            });
+            return pBtn;
+          }))
+        : null;
 
       card.addEventListener('click', triggerCast);
       card.addEventListener('keydown', (ev) => {
@@ -358,14 +383,14 @@ export function createSpellbook(send, ui, dragDrop = null) {
           ...party.map((recipient, targetIdx) => {
             const targetBtn = button(recipient.name, () => {
               targetingSpellId = null;
-              play(`cast ${memberNum} ${spell.id} ${targetIdx + 1}`);
+              play(`cast ${memberNum} ${spell.id} ${targetIdx + 1}${powerSuffix}`);
             }, { class: 'gb-sb-ally-btn' });
             return targetBtn;
           }));
-        return element('div', { class: 'gb-sb-entry' }, card, allyRow);
+        return element('div', { class: 'gb-sb-entry' }, card, ...(powerRow ? [powerRow] : []), allyRow);
       }
 
-      return card;
+      return powerRow ? element('div', { class: 'gb-sb-entry' }, card, powerRow) : card;
     }));
 
     body.replaceChildren(grid);

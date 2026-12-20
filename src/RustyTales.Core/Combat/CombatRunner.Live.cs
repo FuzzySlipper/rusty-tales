@@ -27,6 +27,9 @@ public sealed partial class CombatRunner
     private Combatant? _pendingTargetActor;
     private List<Combatant> _pendingTargetCandidates = [];
     private int? _pendingTargetCap;
+    private Definition? _pendingTargetSpell;
+    private int _pendingTargetSpellPower = 1;
+    private int _pendingTargetSpellMaxPower = 1;
     private int? _pendingTargetRollStart;
     private IReadOnlyList<DiceRoll> _pendingTargetRolls = [];
     private bool _pendingTargetRollsRestored;
@@ -325,21 +328,43 @@ public sealed partial class CombatRunner
         }
 
         List<Combatant> candidates = _pendingTargetCandidates.ToList();
+        Definition? committedSpell = _pendingTargetSpell;
+        int committedPower = _pendingTargetSpellPower;
+        int committedMaxPower = _pendingTargetSpellMaxPower;
         int? rollsBefore = _pendingTargetRollStart;
         bool restoredRolls = _pendingTargetRollsRestored;
         IReadOnlyList<DiceRoll>? committedRolls = restoredRolls ? _pendingTargetRolls : null;
         ClearPendingTargetSelection();
         _pendingDecision = null;
-        ResolveChosenAction(
-            actor,
-            use,
-            candidates,
-            path: null,
-            alreadyPaid: true,
-            committedMaxTargets: cap,
-            rollsBefore: restoredRolls ? null : rollsBefore,
-            committedRolls: committedRolls,
-            explicitTargets: false);
+        Definition? prevSpell = _activeSpell;
+        int prevPower = _activeSpellPower;
+        int prevMaxPower = _activeSpellMaxPower;
+        if (committedSpell is not null)
+        {
+            _activeSpell = committedSpell;
+            _activeSpellPower = committedPower;
+            _activeSpellMaxPower = committedMaxPower;
+        }
+        try
+        {
+            ResolveChosenAction(
+                actor,
+                use,
+                candidates,
+                path: null,
+                alreadyPaid: true,
+                committedMaxTargets: cap,
+                rollsBefore: restoredRolls ? null : rollsBefore,
+                committedRolls: committedRolls,
+                explicitTargets: false);
+        }
+        finally
+        {
+            _activeSpell = prevSpell;
+            _activeSpellPower = prevPower;
+            _activeSpellMaxPower = prevMaxPower;
+        }
+
         ResolveAutomaticTurn(actor);
     }
 
@@ -530,46 +555,46 @@ public sealed partial class CombatRunner
             targets.Add(target);
         }
 
-        if (targets.Count == 0)
+        if (targets.Count == 0 && !HasMaximumTargets(use.Action))
         {
-            if (HasMaximumTargets(use.Action))
-            {
-                if (command.Path is not null && !ActionHasMove(use.Action))
-                {
-                    return Refused($"Action '{use.Name}' does not move.");
-                }
-
-                if (command.Path is not null)
-                {
-                    return Refused("Choose targets before selecting a movement path.");
-                }
-
-                return CommitTargetSelection(actor, use, choice, candidates);
-            }
-
             return Refused($"Action '{use.Name}' needs at least one target.");
         }
 
-        if (targetKind is "enemy_group" or "ally_group" && !hasMaximumTargets && !hasPortions && targets.Count == 1)
+        if (targets.Count == 0)
         {
-            int chosenGroup = targets[0].Group;
-            targets = candidates.Where(candidate => candidate.Group == chosenGroup).ToList();
-        }
+            if (command.Path is not null && !ActionHasMove(use.Action))
+            {
+                return Refused($"Action '{use.Name}' does not move.");
+            }
 
-        if (!TryValidateExplicitTargets(actor, use, targets, candidates, choice.PortionCount, out string? cardinalityReason))
-        {
-            return Refused(cardinalityReason!);
+            if (command.Path is not null)
+            {
+                return Refused("Choose targets before selecting a movement path.");
+            }
         }
-
-        if (command.Path is not null && !ActionHasMove(use.Action))
+        else
         {
-            return Refused($"Action '{use.Name}' does not move.");
-        }
+            if (targetKind is "enemy_group" or "ally_group" && !hasMaximumTargets && !hasPortions && targets.Count == 1)
+            {
+                int chosenGroup = targets[0].Group;
+                targets = candidates.Where(candidate => candidate.Group == chosenGroup).ToList();
+            }
 
-        if (command.Path is not null
-            && !HasMovementPath(choice, targets[0].Id, command.Path))
-        {
-            return Refused("The requested movement path is obstructed, out of range or unaffordable for the selected target.");
+            if (!TryValidateExplicitTargets(actor, use, targets, candidates, choice.PortionCount, out string? cardinalityReason))
+            {
+                return Refused(cardinalityReason!);
+            }
+
+            if (command.Path is not null && !ActionHasMove(use.Action))
+            {
+                return Refused($"Action '{use.Name}' does not move.");
+            }
+
+            if (command.Path is not null
+                && !HasMovementPath(choice, targets[0].Id, command.Path))
+            {
+                return Refused("The requested movement path is obstructed, out of range or unaffordable for the selected target.");
+            }
         }
 
         if (!Affordable(actor, use.Action))
@@ -595,25 +620,23 @@ public sealed partial class CombatRunner
         Definition? prevSpell = _activeSpell;
         int prevPower = _activeSpellPower;
         int prevMaxPower = _activeSpellMaxPower;
+        int chosenPower = 1;
+        int chosenMaxPower = 1;
         if (use.Spell is Definition castSpell)
         {
             RustyTales.Core.Domains.SpellPowerBounds powerBounds = RustyTales.Core.Domains.SpellPower.ResolveBounds(_rules, actor.Creature, castSpell, _dice);
-            if (!RustyTales.Core.Domains.SpellPower.TryChoosePower(powerBounds, command.Power, castSpell, out int chosenPower, out string? powerError))
+            if (!RustyTales.Core.Domains.SpellPower.TryChoosePower(powerBounds, command.Power, castSpell, out chosenPower, out string? powerError))
             {
                 return Refused(powerError!);
             }
 
+            chosenMaxPower = powerBounds.Max;
             _activeSpell = castSpell;
             _activeSpellPower = chosenPower;
-            _activeSpellMaxPower = powerBounds.Max;
+            _activeSpellMaxPower = chosenMaxPower;
         }
         else if (use.DeviceSpell is Definition devSpell && use.Item is Definition devItem && devItem.Json.TryGetProperty("device_spell", out JsonElement devEl))
         {
-            if (_setup?.AntiMagic == true)
-            {
-                return Refused("Magic fails in an anti-magic zone.");
-            }
-
             CombatItemCopy? combatCopy = use.ItemKey is string itemKey
                 ? actor.Items.FirstOrDefault(i => i.Key == itemKey)
                 : null;
@@ -626,12 +649,13 @@ public sealed partial class CombatRunner
             int maxPower = devEl.TryGetProperty("max_power", out JsonElement maxEl) && maxEl.ValueKind == JsonValueKind.Number
                 ? Math.Max(minPower, maxEl.GetInt32())
                 : Math.Max(defaultPower, minPower);
-            int chosenPower = command.Power ?? defaultPower;
+            chosenPower = command.Power ?? defaultPower;
             if (chosenPower < minPower || chosenPower > maxPower)
             {
                 return Refused($"{use.Name} can only invoke {devSpell.Name} at power {minPower}–{maxPower} (requested {chosenPower}).");
             }
 
+            chosenMaxPower = maxPower;
             _activeSpell = devSpell;
             _activeSpellPower = chosenPower;
             _activeSpellMaxPower = maxPower;
@@ -639,17 +663,24 @@ public sealed partial class CombatRunner
 
         try
         {
-            CombatActionChoice committedChoice = command.Power is not null && use.Spell is not null
-                ? choice with { SpellCosts = null }
-                : choice;
-            IReadOnlyDictionary<string, decimal>? committedSpellCosts = committedChoice.SpellCosts;
+            if (targets.Count == 0 && HasMaximumTargets(use.Action))
+            {
+                return CommitTargetSelection(actor, use, choice, candidates, chosenPower, chosenMaxPower);
+            }
+
+            CombatActionChoice committedChoice = choice;
+            IReadOnlyDictionary<string, decimal>? committedSpellCosts = choice.SpellCosts;
+            IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts = choice.SpellPoolCosts;
             if (use.Spell is Definition
                 && !TryCommitSpellCosts(
                     actor,
                     use,
                     committedChoice,
+                    chosenPower,
+                    chosenMaxPower,
                     out committedChoice,
                     out committedSpellCosts,
+                    out committedSpellPoolCosts,
                     out string? spellReason,
                     out bool newlyCommitted,
                     out bool consumedRandomness))
@@ -674,7 +705,7 @@ public sealed partial class CombatRunner
 
             if (HasMaximumTargets(use.Action))
             {
-                return CommitExplicitTargetSelection(actor, use, targets, command.Path, committedSpellCosts, choice.PortionCount);
+                return CommitExplicitTargetSelection(actor, use, targets, command.Path, committedSpellCosts, committedSpellPoolCosts, choice.PortionCount);
             }
 
             ResolveChosenAction(
@@ -684,6 +715,7 @@ public sealed partial class CombatRunner
                 command.Path,
                 committedPortions: choice.PortionCount,
                 committedSpellCosts: committedSpellCosts,
+                committedSpellPoolCosts: committedSpellPoolCosts,
                 explicitTargets: true);
             _pendingDecision = null;
             return CombatCommandResult.AcceptedResult(AdvanceAfterAction());
@@ -696,37 +728,21 @@ public sealed partial class CombatRunner
         }
     }
 
-    private CombatCommandResult CommitTargetSelection(Combatant actor, UseOption use, CombatActionChoice choice, IReadOnlyList<Combatant> candidates)
+    private CombatCommandResult CommitTargetSelection(Combatant actor, UseOption use, CombatActionChoice choice, IReadOnlyList<Combatant> candidates, int chosenPower, int chosenMaxPower)
     {
-        if (!Affordable(actor, use.Action))
-        {
-            return Refused($"{actor.Name} cannot afford {use.Name}.");
-        }
-
-        if ((use.Spell is not null || use.DeviceSpell is not null) && _setup?.AntiMagic == true)
-        {
-            return Refused("Magic fails in an anti-magic zone.");
-        }
-
-        if (use.Spell is Definition spell && !actor.CanCast(spell))
-        {
-            return Refused($"{actor.Name} cannot cast {use.Name}.");
-        }
-
-        if (!actor.CanUseItem(use))
-        {
-            return Refused($"{actor.Name} has no uses remaining for {use.Name}.");
-        }
-
         CombatActionChoice committedChoice = choice;
         IReadOnlyDictionary<string, decimal>? committedSpellCosts = choice.SpellCosts;
+        IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts = choice.SpellPoolCosts;
         if (use.Spell is Definition
             && !TryCommitSpellCosts(
                 actor,
                 use,
                 choice,
+                chosenPower,
+                chosenMaxPower,
                 out committedChoice,
                 out committedSpellCosts,
+                out committedSpellPoolCosts,
                 out string? spellReason,
                 out bool newlyCommitted,
                 out bool consumedRandomness))
@@ -751,7 +767,7 @@ public sealed partial class CombatRunner
 
         int rollsBefore = _dice.Rolls.Count;
         Spend(actor, use.Action);
-        PayUse(actor, use, committedSpellCosts);
+        PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts);
         decimal maximum = Number(use.Action, "$.max_targets", new Scope(actor.Creature, null, use.Parameters, Item: use.ItemCopy));
         int cap = (int)Math.Clamp(decimal.Floor(maximum), 0, candidates.Count);
         if (cap == 0)
@@ -764,6 +780,9 @@ public sealed partial class CombatRunner
         _pendingTargetActor = actor;
         _pendingTargetCandidates = candidates.ToList();
         _pendingTargetCap = cap;
+        _pendingTargetSpell = _activeSpell;
+        _pendingTargetSpellPower = _activeSpellPower;
+        _pendingTargetSpellMaxPower = _activeSpellMaxPower;
         _pendingTargetRollStart = rollsBefore;
         _pendingTargetRolls = _dice.Rolls.Skip(rollsBefore).ToList();
         _pendingTargetRollsRestored = false;
@@ -787,11 +806,12 @@ public sealed partial class CombatRunner
         List<Combatant> targets,
         IReadOnlyList<Cell>? path,
         IReadOnlyDictionary<string, decimal>? committedSpellCosts,
+        IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts,
         int? committedPortions)
     {
         int rollsBefore = _dice.Rolls.Count;
         Spend(actor, use.Action);
-        PayUse(actor, use, committedSpellCosts);
+        PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts);
         decimal maximum = Number(use.Action, "$.max_targets", new Scope(actor.Creature, null, use.Parameters, Item: use.ItemCopy));
         int cap = (int)Math.Clamp(decimal.Floor(maximum), 0, targets.Count);
         if (cap == 0)
@@ -811,6 +831,7 @@ public sealed partial class CombatRunner
             committedRolls: null,
             committedPortions: committedPortions,
             committedSpellCosts: committedSpellCosts,
+            committedSpellPoolCosts: committedSpellPoolCosts,
             explicitTargets: true);
         _pendingDecision = null;
         return CombatCommandResult.AcceptedResult(AdvanceAfterAction());
@@ -859,11 +880,32 @@ public sealed partial class CombatRunner
 
         Combatant actor = _pendingTargetActor;
         UseOption use = _pendingTargetUse;
+        Definition? committedSpell = _pendingTargetSpell;
+        int committedPower = _pendingTargetSpellPower;
+        int committedMaxPower = _pendingTargetSpellMaxPower;
         int? rollsBefore = _pendingTargetRollStart;
         bool restoredRolls = _pendingTargetRollsRestored;
         IReadOnlyList<DiceRoll>? committedRolls = restoredRolls ? _pendingTargetRolls : null;
         ClearPendingTargetSelection();
-        ResolveChosenAction(actor, use, targets, command.Path, alreadyPaid: true, committedMaxTargets: cap, rollsBefore: restoredRolls ? null : rollsBefore, committedRolls: committedRolls, explicitTargets: true);
+        Definition? prevSpell = _activeSpell;
+        int prevPower = _activeSpellPower;
+        int prevMaxPower = _activeSpellMaxPower;
+        if (committedSpell is not null)
+        {
+            _activeSpell = committedSpell;
+            _activeSpellPower = committedPower;
+            _activeSpellMaxPower = committedMaxPower;
+        }
+        try
+        {
+            ResolveChosenAction(actor, use, targets, command.Path, alreadyPaid: true, committedMaxTargets: cap, rollsBefore: restoredRolls ? null : rollsBefore, committedRolls: committedRolls, explicitTargets: true);
+        }
+        finally
+        {
+            _activeSpell = prevSpell;
+            _activeSpellPower = prevPower;
+            _activeSpellMaxPower = prevMaxPower;
+        }
         _pendingDecision = null;
         return CombatCommandResult.AcceptedResult(AdvanceAfterAction());
     }
@@ -874,6 +916,9 @@ public sealed partial class CombatRunner
         _pendingTargetActor = null;
         _pendingTargetCandidates = [];
         _pendingTargetCap = null;
+        _pendingTargetSpell = null;
+        _pendingTargetSpellPower = 1;
+        _pendingTargetSpellMaxPower = 1;
         _pendingTargetRollStart = null;
         _pendingTargetRolls = [];
         _pendingTargetRollsRestored = false;
@@ -1052,6 +1097,19 @@ public sealed partial class CombatRunner
                 ? PreviewSwingCount(actor, use, candidates.FirstOrDefault())
                 : null;
 
+            int? powerMin = null;
+            int? powerMax = null;
+            int? powerDefault = null;
+            IReadOnlyDictionary<string, decimal>? spellPoolCosts = null;
+            if (use.Spell is Definition choiceSpell)
+            {
+                RustyTales.Core.Domains.SpellPowerBounds bounds = RustyTales.Core.Domains.SpellPower.ResolveBounds(_rules, actor.Creature, choiceSpell, null);
+                powerMin = bounds.Min;
+                powerMax = bounds.Max;
+                powerDefault = bounds.Default;
+                spellPoolCosts = RustyTales.Core.Domains.SpellPower.TryPreviewPoolCosts(_rules, actor.Creature, choiceSpell, bounds.Default, bounds.Max);
+            }
+
             includedUses.Add(index);
             actions.Add(new CombatActionChoice(
                 ActionUseId(actor, index, use),
@@ -1071,7 +1129,11 @@ public sealed partial class CombatRunner
                 use.Item?.QualifiedId,
                 actor.ItemCharges(use),
                 use.FromItem is not null,
-                swingCount));
+                swingCount,
+                SpellPoolCosts: spellPoolCosts,
+                PowerMin: powerMin,
+                PowerMax: powerMax,
+                PowerDefault: powerDefault));
         }
 
         // Also offer affordable pure move actions (Stride / Move / Close) for free
@@ -1926,25 +1988,65 @@ public sealed partial class CombatRunner
             }
 
             (UseOption use, List<Combatant> targets, IReadOnlyDictionary<string, decimal>? spellCosts, int? portionCount) = selected;
-            if (!TryResolveSpellCosts(actor, use, spellCosts, out IReadOnlyDictionary<string, decimal>? committedSpellCosts, out _))
+            Definition? prevSpell = _activeSpell;
+            int prevPower = _activeSpellPower;
+            int prevMaxPower = _activeSpellMaxPower;
+            int autoPower = 1;
+            int autoMaxPower = 1;
+            if (use.Spell is Definition autoSpell)
             {
-                // A random price belongs to the selected action. Once this
-                // selection proves unaffordable, skip this exact use for the
-                // current automatic turn and let the normal ordering choose
-                // a different action without drawing it again.
-                rejectedPrices.Add(use);
-                continue;
+                RustyTales.Core.Domains.SpellPowerBounds autoBounds = RustyTales.Core.Domains.SpellPower.ResolveBounds(_rules, actor.Creature, autoSpell, _dice);
+                autoPower = autoBounds.Default;
+                autoMaxPower = autoBounds.Max;
+                _activeSpell = autoSpell;
+                _activeSpellPower = autoPower;
+                _activeSpellMaxPower = autoMaxPower;
+            }
+            else if (use.DeviceSpell is Definition autoDevSpell)
+            {
+                _activeSpell = autoDevSpell;
+                _activeSpellPower = 1;
+                _activeSpellMaxPower = 1;
             }
 
-            ResolveChosenAction(
-                actor,
-                use,
-                targets,
-                null,
-                committedPortions: portionCount,
-                committedSpellCosts: committedSpellCosts,
-                explicitTargets: false);
-            acted = true;
+            try
+            {
+                if (!TryResolveSpellCosts(
+                    actor,
+                    use,
+                    autoPower,
+                    autoMaxPower,
+                    spellCosts,
+                    offeredPoolCosts: null,
+                    out IReadOnlyDictionary<string, decimal>? committedSpellCosts,
+                    out IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts,
+                    out _))
+                {
+                    // A random price belongs to the selected action. Once this
+                    // selection proves unaffordable, skip this exact use for the
+                    // current automatic turn and let the normal ordering choose
+                    // a different action without drawing it again.
+                    rejectedPrices.Add(use);
+                    continue;
+                }
+
+                ResolveChosenAction(
+                    actor,
+                    use,
+                    targets,
+                    null,
+                    committedPortions: portionCount,
+                    committedSpellCosts: committedSpellCosts,
+                    committedSpellPoolCosts: committedSpellPoolCosts,
+                    explicitTargets: false);
+                acted = true;
+            }
+            finally
+            {
+                _activeSpell = prevSpell;
+                _activeSpellPower = prevPower;
+                _activeSpellMaxPower = prevMaxPower;
+            }
         }
 
         if (!acted && !actor.Defeated)
@@ -1964,6 +2066,7 @@ public sealed partial class CombatRunner
         IReadOnlyList<DiceRoll>? committedRolls = null,
         int? committedPortions = null,
         IReadOnlyDictionary<string, decimal>? committedSpellCosts = null,
+        IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts = null,
         bool explicitTargets = false)
     {
         if (!alreadyPaid)
@@ -1986,7 +2089,8 @@ public sealed partial class CombatRunner
                 alreadyPaid,
                 committedRolls,
                 committedPortions,
-                committedSpellCosts);
+                committedSpellCosts,
+                committedSpellPoolCosts);
         }
         finally
         {

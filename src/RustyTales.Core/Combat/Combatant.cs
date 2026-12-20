@@ -385,9 +385,7 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
         // Known spells (sheet + carried spellbook items) come first, so a caster casts while it can pay.
         IReadOnlyList<Definition> effectiveSpells = Domains.SpellAccess.EffectiveCombatSpells(rules, character, items);
         List<UseOption> spells = effectiveSpells
-            .Where(spell => spell.Json.TryGetProperty("effect", out _))
-            .SelectMany(spell => ReadUse(rules, spell, spell.Json.GetProperty("effect"), "$.effect", creature.Equipment)
-                .Select(use => use with { Name = spell.Name, Spell = spell }))
+            .SelectMany(spell => ReadSpellCombatUses(rules, spell, creature.Equipment))
             .ToList();
         List<UseOption> uses = spells;
         uses.AddRange(creature.ClassLevels.Keys
@@ -436,9 +434,7 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
 
         IReadOnlyList<Definition> effectiveSpells = Domains.SpellAccess.EffectiveCombatSpells(rules, character, Items);
         List<UseOption> rebuilt = effectiveSpells
-            .Where(spell => spell.Json.TryGetProperty("effect", out _))
-            .SelectMany(spell => ReadUse(rules, spell, spell.Json.GetProperty("effect"), "$.effect", Creature.Equipment)
-                .Select(use => use with { Name = spell.Name, Spell = spell }))
+            .SelectMany(spell => ReadSpellCombatUses(rules, spell, Creature.Equipment))
             .ToList();
         rebuilt.AddRange(Creature.ClassLevels.Keys
             .Concat(Creature.Features.Distinct())
@@ -472,8 +468,7 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
             for (int index = 0; index < spells.GetArrayLength(); index++)
             {
                 Definition spell = rules.Reference(monster, $"$.spells[{index}].spell");
-                rebuilt.AddRange(ReadUse(rules, spell, spell.Json.GetProperty("effect"), "$.effect", [])
-                    .Select(use => use with { Name = spell.Name, Spell = spell }));
+                rebuilt.AddRange(ReadSpellCombatUses(rules, spell, []));
             }
         }
 
@@ -484,6 +479,67 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
         Uses.AddRange(rebuilt);
         Reactions.Clear();
         AddReactions(rules, [monster]);
+    }
+
+    private static IEnumerable<UseOption> ReadSpellCombatUses(RuleSet rules, Definition spell, IReadOnlyList<Definition> equipment)
+    {
+        if (spell.Json.TryGetProperty("effect", out JsonElement effect))
+        {
+            return ReadUse(rules, spell, effect, "$.effect", equipment)
+                .Select(use => use with { Name = spell.Name, Spell = spell });
+        }
+
+        if (!Domains.SpellPower.SupportsContext(spell, "combat"))
+        {
+            return [];
+        }
+
+        string targetKind = "enemy";
+        if (spell.Json.TryGetProperty("field", out JsonElement fieldEl)
+            && fieldEl.ValueKind == JsonValueKind.Object
+            && fieldEl.TryGetProperty("target", out JsonElement targetEl)
+            && targetEl.ValueKind == JsonValueKind.String)
+        {
+            targetKind = targetEl.GetString() switch
+            {
+                "party" => "all_allies",
+                "ally" => "ally",
+                "self" or "none" => "self",
+                _ => "enemy",
+            };
+        }
+
+        string costJson = "{}";
+        Definition? combat = rules.OfType(DefinitionTypes.Combat).FirstOrDefault();
+        if (combat is not null
+            && combat.Json.TryGetProperty("budget", out JsonElement budgetEl))
+        {
+            if (budgetEl.ValueKind == JsonValueKind.Array && budgetEl.GetArrayLength() > 0
+                && budgetEl[0].TryGetProperty("id", out JsonElement budgetIdEl)
+                && budgetIdEl.ValueKind == JsonValueKind.String
+                && !string.IsNullOrEmpty(budgetIdEl.GetString()))
+            {
+                costJson = $"{{\"{JsonEncodedText.Encode(budgetIdEl.GetString()!)}\":1}}";
+            }
+            else if (budgetEl.ValueKind == JsonValueKind.Object)
+            {
+                JsonProperty firstBudget = budgetEl.EnumerateObject().FirstOrDefault();
+                if (!string.IsNullOrEmpty(firstBudget.Name))
+                {
+                    costJson = $"{{\"{JsonEncodedText.Encode(firstBudget.Name)}\":1}}";
+                }
+            }
+        }
+
+        string actionId = $"{spell.Id}__combat";
+        string wrapped = $"{{\"type\":\"action\",\"id\":\"{JsonEncodedText.Encode(actionId)}\",\"name\":\"{JsonEncodedText.Encode(spell.Name)}\",\"cost\":{costJson},\"target\":\"{targetKind}\",\"always\":[]}}";
+        Definition synthetic = rules.CompileInlineDefinition("action", wrapped, out string? error);
+        if (error is not null)
+        {
+            return [];
+        }
+
+        return [new UseOption(synthetic, spell.Name, new Dictionary<string, CompiledExpression>(StringComparer.Ordinal), Spell: spell)];
     }
 
     private static List<UseOption> ReadItemCombatUse(RuleSet rules, CombatItemCopy copy) =>
@@ -559,7 +615,7 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
             for (int index = 0; index < spells.GetArrayLength(); index++)
             {
                 Definition spell = rules.Reference(monster, $"$.spells[{index}].spell");
-                uses.AddRange(ReadUse(rules, spell, spell.Json.GetProperty("effect"), "$.effect", []).Select(use => use with { Name = spell.Name, Spell = spell }));
+                uses.AddRange(ReadSpellCombatUses(rules, spell, []));
                 if (spells[index].TryGetProperty("per_day", out JsonElement perDay))
                 {
                     casts[spell] = perDay.GetInt32();
@@ -596,7 +652,7 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
             for (int index = 0; index < spells.GetArrayLength(); index++)
             {
                 Definition spell = rules.Reference(monster, $"$.spells[{index}].spell");
-                uses.AddRange(ReadUse(rules, spell, spell.Json.GetProperty("effect"), "$.effect", []).Select(use => use with { Name = spell.Name, Spell = spell }));
+                uses.AddRange(ReadSpellCombatUses(rules, spell, []));
                 if (spells[index].TryGetProperty("per_day", out JsonElement perDay))
                 {
                     casts[spell] = perDay.GetInt32();

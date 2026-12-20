@@ -186,6 +186,69 @@ public sealed class SpellsDomain : ITalesDomain
         bool ignoreKnown = json.TryGetProperty("ignore_known", out JsonElement ikEl) && ikEl.ValueKind == JsonValueKind.True;
         bool ignoreCosts = json.TryGetProperty("ignore_costs", out JsonElement icEl) && icEl.ValueKind == JsonValueKind.True;
 
+        // When a turn-based combat is active (or context is explicitly "combat"), route through the combat command owner (R12003-1).
+        if (campaign.Campaign.PendingCombat is not null || string.Equals(castContext, "combat", StringComparison.OrdinalIgnoreCase))
+        {
+            if (campaign.Campaign.PendingCombat is null)
+            {
+                throw new ScriptRefusedException("cast_spell in combat context requires an active turn-based combat.");
+            }
+
+            Definition? resolvedSpell = campaign.Rules.Find(DefinitionTypes.Spell, spellId, out string? spellProblem);
+            if (resolvedSpell is null)
+            {
+                throw new ScriptValueException(spellProblem ?? $"cast_spell names unknown spell \"{spellId}\"");
+            }
+
+            Combat.CombatObservation? obs = campaign.Runner.Fights.ObserveCombat(RustyTales.Kernel.Random.DeterministicRandom.Shared);
+            if (obs?.PendingDecision is null)
+            {
+                throw new ScriptRefusedException("Combat is not currently awaiting a live action decision.");
+            }
+
+            Combat.CombatActionChoice? choice = obs.PendingDecision.Actions.FirstOrDefault(a =>
+                string.Equals(a.SpellId, resolvedSpell.QualifiedId, StringComparison.OrdinalIgnoreCase));
+            if (choice is null)
+            {
+                throw new ScriptRefusedException($"{resolvedSpell.Name} is not an available combat action for the active actor.");
+            }
+
+            List<string> targetIds = [];
+            if (targetToken is not null)
+            {
+                Combat.CombatTargetChoice? matched = choice.Targets.FirstOrDefault(t =>
+                    string.Equals(t.Id, targetToken, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(t.Name, targetToken, StringComparison.OrdinalIgnoreCase));
+                if (matched is not null)
+                {
+                    targetIds.Add(matched.Id);
+                }
+                else
+                {
+                    targetIds.Add(targetToken);
+                }
+            }
+            else if (choice.Targets.Count == 1)
+            {
+                targetIds.Add(choice.Targets[0].Id);
+            }
+            else if (choice.TargetMode is "all" or "group")
+            {
+                targetIds.AddRange(choice.Targets.Select(t => t.Id));
+            }
+
+            Campaigns.CampaignCombatCommandResult combatResult = campaign.Runner.Fights.SubmitCombat(
+                new Combat.CombatCommand.UseAction(obs.PendingDecision.ActorId, choice.Id, targetIds, null, Power: power),
+                RustyTales.Kernel.Random.DeterministicRandom.Shared);
+            if (!combatResult.Accepted)
+            {
+                throw new ScriptRefusedException(combatResult.Reason ?? $"Combat cast of {resolvedSpell.Name} was refused.");
+            }
+
+            campaign.FactSink.AddRange(combatResult.Facts);
+            return;
+        }
+
         List<PlayFact> local = [];
         bool ok = campaign.Runner.Spells.Cast(member, spellId, targetMember, campaign.Dice, local, targetToken, power, castContext, ignoreKnown, ignoreCosts);
         if (!ok)
@@ -286,6 +349,15 @@ public sealed class SpellsDomain : ITalesDomain
         {
             pool.Current = Math.Clamp(pool.Current, 0m, pool.Max);
         }
+
+        if (campaign.Runner.Fights.ActiveCombatRunner?.CombatantById(character.EffectiveId) is Combat.Combatant liveCombatant)
+        {
+            liveCombatant.Creature.Pools[poolId] = new Combat.ResourcePoolValue
+            {
+                Current = pool.Current,
+                Max = pool.Max,
+            };
+        }
     }
 
     private static void ApplyRestorePoolsScript(DomainContext context, JsonElement json)
@@ -326,6 +398,15 @@ public sealed class SpellsDomain : ITalesDomain
                 {
                     decimal add = decimal.Floor(pool.Max * fraction);
                     pool.Current = Math.Min(pool.Max, pool.Current + add);
+                }
+
+                if (campaign.Runner.Fights.ActiveCombatRunner?.CombatantById(character.EffectiveId) is Combat.Combatant liveCombatant)
+                {
+                    liveCombatant.Creature.Pools[id] = new Combat.ResourcePoolValue
+                    {
+                        Current = pool.Current,
+                        Max = pool.Max,
+                    };
                 }
             }
         }
@@ -493,16 +574,23 @@ public sealed class SpellsDomain : ITalesDomain
             for (int index = 3; index < words.Count; index++)
             {
                 string word = words[index];
-                if ((word.Equals("--power", StringComparison.OrdinalIgnoreCase) || word.Equals("-p", StringComparison.OrdinalIgnoreCase))
-                    && index + 1 < words.Count
-                    && int.TryParse(words[index + 1], out int parsedPower))
+                if (word.Equals("--power", StringComparison.OrdinalIgnoreCase) || word.Equals("-p", StringComparison.OrdinalIgnoreCase))
                 {
+                    if (index + 1 >= words.Count || !int.TryParse(words[index + 1], out int parsedPower))
+                    {
+                        return false;
+                    }
+
                     power = parsedPower;
                     index++;
                 }
-                else if (word.Equals("--context", StringComparison.OrdinalIgnoreCase)
-                    && index + 1 < words.Count)
+                else if (word.Equals("--context", StringComparison.OrdinalIgnoreCase))
                 {
+                    if (index + 1 >= words.Count || string.IsNullOrWhiteSpace(words[index + 1]))
+                    {
+                        return false;
+                    }
+
                     castContext = words[index + 1];
                     index++;
                 }

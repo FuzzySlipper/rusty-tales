@@ -27,6 +27,9 @@ public sealed class Fights(CampaignRunner runner)
     private CombatRunner? _combat;
     private DiceRoller? _combatDice;
 
+    /// <summary>The live combat runner while a campaign fight is active, or null outside combat.</summary>
+    internal CombatRunner? ActiveCombatRunner => _combat;
+
     private CampaignState State => runner.State;
 
     private RuleSet Rules => runner.Rules;
@@ -179,7 +182,7 @@ public sealed class Fights(CampaignRunner runner)
         _combat = CombatRunner.Restore(Rules, pending.Combat, sides, _combatDice, pending.Continuation, pending.Encounter, Setup(pending.Event), projected);
         _combat.CollectBehaviorTraces = runner.CollectCombatBehaviorTraces;
         _combat.Domains = State.Domains;
-        _combat.HookContext = hookFacts => new CampaignContext(runner, null, hookFacts);
+        _combat.HookContext = hookFacts => new CampaignContext(runner, _combatDice, hookFacts);
     }
 
     /// <summary>
@@ -349,7 +352,7 @@ public sealed class Fights(CampaignRunner runner)
         _combat = CombatRunner.Create(Rules, combat, sides, combatDice, encounter, setup, projected);
         _combat.CollectBehaviorTraces = runner.CollectCombatBehaviorTraces;
         _combat.Domains = State.Domains;
-        _combat.HookContext = hookFacts => new CampaignContext(runner, null, hookFacts);
+        _combat.HookContext = hookFacts => new CampaignContext(runner, _combatDice, hookFacts);
         ApplyDefaultControllers(_combat);
         PendingCombatState pending = new()
         {

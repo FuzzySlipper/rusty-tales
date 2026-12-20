@@ -657,8 +657,13 @@ internal static class GameCommands
                     return emittedControlLines;
                 }
                 case "combat-action":
-                    session.CombatAction(engine, Text(payload, "actor"), CombatActionId(payload), CombatTargets(payload), CombatPath(payload));
+                {
+                    int? power = payload.TryGetProperty("power", out JsonElement powerEl) && powerEl.ValueKind == JsonValueKind.Number && powerEl.TryGetInt32(out int parsedPower)
+                        ? parsedPower
+                        : null;
+                    session.CombatAction(engine, Text(payload, "actor"), CombatActionId(payload), CombatTargets(payload), CombatPath(payload), power);
                     break;
+                }
                 case "combat-end-turn":
                     session.CombatEndTurn(engine, Text(payload, "actor"));
                     break;

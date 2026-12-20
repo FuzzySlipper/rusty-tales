@@ -10,8 +10,15 @@ using RustyTales.Kernel.Random;
 
 namespace RustyTales.Core.Domains;
 
-/// <summary>One out-of-combat spell a character knows, its target mode and whether it can be cast right now.</summary>
-public sealed record FieldSpellOffer(Definition Spell, string Target, bool CanCast, string? Reason);
+/// <summary>One out-of-combat spell a character knows, its target mode, optional variable power bounds, and whether it can be cast right now.</summary>
+public sealed record FieldSpellOffer(
+    Definition Spell,
+    string Target,
+    bool CanCast,
+    string? Reason,
+    int PowerMin = 1,
+    int PowerMax = 1,
+    int PowerDefault = 1);
 
 /// <summary>Casting outside a fight: which field spells a member can cast, and casting one on the party, a member or a target.</summary>
 public sealed class Spells(CampaignRunner runner)
@@ -33,7 +40,8 @@ public sealed class Spells(CampaignRunner runner)
 
             string target = field.GetProperty("target").GetString()!;
             string? reason = FieldSpellProblem(character, spell);
-            offers.Add(new FieldSpellOffer(spell, target, reason is null, reason));
+            SpellPowerBounds bounds = SpellPower.ResolveBounds(Rules, character.ToCreature(), spell, null);
+            offers.Add(new FieldSpellOffer(spell, target, reason is null, reason, bounds.Min, bounds.Max, bounds.Default));
         }
 
         return offers;
@@ -157,7 +165,9 @@ public sealed class Spells(CampaignRunner runner)
         }
 
         bool hasField = spell.Json.TryGetProperty("field", out JsonElement field);
-        bool contextAllowed = hasField || SpellPower.SupportsContext(spell, normalizedContext);
+        bool contextAllowed = normalizedContext == "field"
+            ? (hasField || SpellPower.SupportsContext(spell, "field"))
+            : SpellPower.SupportsContext(spell, normalizedContext);
         if (!contextAllowed)
         {
             facts.Add(new RefusedFact(normalizedContext == "field"

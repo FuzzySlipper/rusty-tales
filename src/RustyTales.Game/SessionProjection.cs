@@ -1404,6 +1404,9 @@ internal static partial class SessionProjection
             ["targetKind"] = choice.TargetKind,
             ["targetMode"] = choice.TargetMode,
             ["portionCount"] = choice.PortionCount,
+            ["powerMin"] = choice.PowerMin,
+            ["powerMax"] = choice.PowerMax,
+            ["powerDefault"] = choice.PowerDefault,
             ["isMove"] = choice.IsMoveAction,
             ["range"] = choice.Range is decimal rangeValue ? (double)rangeValue : null,
             ["targets"] = new JsonArray(choice.Targets.Select(target => new JsonObject
@@ -2703,6 +2706,17 @@ internal static partial class SessionProjection
             bool canCast = fieldOffer is not null ? fieldOffer.CanCast : canAfford;
             string? reason = fieldOffer is not null ? fieldOffer.Reason : affordReason;
 
+            int powerMin = fieldOffer?.PowerMin ?? 1;
+            int powerMax = fieldOffer?.PowerMax ?? 1;
+            int powerDefault = fieldOffer?.PowerDefault ?? 1;
+            if (fieldOffer is null && creature is not null && spell.Json.TryGetProperty("power", out _))
+            {
+                SpellPowerBounds bounds = SpellPower.ResolveBounds(rules, creature, spell, null);
+                powerMin = bounds.Min;
+                powerMax = bounds.Max;
+                powerDefault = bounds.Default;
+            }
+
             return (JsonNode)new JsonObject
             {
                 ["id"] = spell.QualifiedId,
@@ -2717,6 +2731,9 @@ internal static partial class SessionProjection
                 ["hasCombat"] = hasCombat,
                 ["canCast"] = canCast,
                 ["reason"] = reason,
+                ["powerMin"] = powerMin,
+                ["powerMax"] = powerMax,
+                ["powerDefault"] = powerDefault,
                 ["iconPicture"] = rules.SpellIcons.TryGetValue(spell, out Definition? icon) ? Picture(rules, icon, imageUrl) : null,
             };
         }).ToArray());

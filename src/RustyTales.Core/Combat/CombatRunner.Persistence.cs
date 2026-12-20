@@ -38,6 +38,9 @@ public sealed partial class CombatRunner
             CommittedUse = _pendingTargetUse is UseOption committedUse ? CaptureUse(committedUse) : null,
             CommittedActorId = _pendingTargetActor?.Id,
             CommittedMaximumTargets = _pendingTargetCap,
+            CommittedSpellId = _pendingTargetSpell?.QualifiedId,
+            CommittedSpellPower = _pendingTargetSpell is not null ? _pendingTargetSpellPower : null,
+            CommittedSpellMaxPower = _pendingTargetSpell is not null ? _pendingTargetSpellMaxPower : null,
             CommittedTargetRollStart = _pendingTargetRollStart,
             CommittedTargetRolls = _pendingTargetRolls.ToList(),
             ReactionDepth = _reactions,
@@ -246,6 +249,11 @@ public sealed partial class CombatRunner
             _pendingTargetUse = use;
             _pendingTargetCandidates = Targets(actor, use, preview: true);
             _pendingTargetCap = state.CommittedMaximumTargets;
+            _pendingTargetSpell = state.CommittedSpellId is string committedSpellId
+                ? _rules.Find(DefinitionTypes.Spell, committedSpellId, out _)
+                : null;
+            _pendingTargetSpellPower = state.CommittedSpellPower ?? 1;
+            _pendingTargetSpellMaxPower = state.CommittedSpellMaxPower ?? 1;
             _pendingTargetRollStart = state.CommittedTargetRollStart is long rollStart ? (int)rollStart : null;
             _pendingTargetRolls = state.CommittedTargetRolls ?? [];
             _pendingTargetRollsRestored = true;

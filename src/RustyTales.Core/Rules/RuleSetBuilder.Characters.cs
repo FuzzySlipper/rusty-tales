@@ -62,9 +62,11 @@ public sealed partial class RuleSetBuilder
         for (int index = 0; index < spells.GetArrayLength(); index++)
         {
             string path = $"$.spells[{index}]";
-            if (_rules.References.TryGetValue((monster, $"{path}.spell"), out Definition? spell) && !spell.Json.TryGetProperty("effect", out _))
+            if (_rules.References.TryGetValue((monster, $"{path}.spell"), out Definition? spell)
+                && !spell.Json.TryGetProperty("effect", out _)
+                && !Domains.SpellPower.SupportsContext(spell, "combat"))
             {
-                Error(monster, "monster.spell", $"{path}.spell", $"{spell.Name} has no effect to cast in combat. Give the spell an \"effect\" or leave it out.");
+                Error(monster, "monster.spell", $"{path}.spell", $"{spell.Name} has no effect to cast in combat. Give the spell an \"effect\" or \"contexts\": [\"combat\"] or leave it out.");
             }
 
             if (spells[index].TryGetProperty("per_day", out JsonElement perDay) && perDay.GetInt32() < 1)

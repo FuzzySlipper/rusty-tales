@@ -987,6 +987,31 @@ internal static class ConsoleCommands
             targetArgs = words[(actionIndex + consumedWords)..];
         }
 
+        int? power = null;
+        if (targetArgs.Length > 0)
+        {
+            List<string> remainingTargetArgs = [];
+            for (int argIndex = 0; argIndex < targetArgs.Length; argIndex++)
+            {
+                if (targetArgs[argIndex].Equals("--power", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (argIndex + 1 >= targetArgs.Length || !int.TryParse(targetArgs[argIndex + 1], out int parsedPower))
+                    {
+                        notice = "Option '--power' requires an integer power level.";
+                        return false;
+                    }
+
+                    power = parsedPower;
+                    argIndex++;
+                    continue;
+                }
+
+                remainingTargetArgs.Add(targetArgs[argIndex]);
+            }
+
+            targetArgs = [.. remainingTargetArgs];
+        }
+
         // Allow `act <move-action> <x,y>` or `act <move-action> <x> <y>` (including Blink/step actions).
         if (choice.IsMoveAction && choice.FreeMoves is { Count: > 0 } && targetArgs.Length is 1 or 2
             && TryParseCellArgs(targetArgs, out int destX, out int destY))
@@ -1053,7 +1078,7 @@ internal static class ConsoleCommands
             path = move?.Path;
         }
 
-        payload = BuildCombatActionPayload(decision.ActorId, choice.Id, targets, path);
+        payload = BuildCombatActionPayload(decision.ActorId, choice.Id, targets, path, power);
         return true;
     }
 
@@ -1061,7 +1086,8 @@ internal static class ConsoleCommands
         string actorId,
         string choiceId,
         IReadOnlyList<string> targets,
-        IReadOnlyList<Cell>? path)
+        IReadOnlyList<Cell>? path,
+        int? power = null)
     {
         JsonObject payload = new()
         {
@@ -1077,6 +1103,11 @@ internal static class ConsoleCommands
                 ["x"] = cell.X,
                 ["y"] = cell.Y,
             }).ToArray());
+        }
+
+        if (power is int chosenPower)
+        {
+            payload["power"] = chosenPower;
         }
 
         return payload;
