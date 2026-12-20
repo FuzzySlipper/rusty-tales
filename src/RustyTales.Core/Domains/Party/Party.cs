@@ -52,6 +52,7 @@ public sealed class PartyMembers(CampaignRunner runner)
             {
                 character = Rules.Npcs[npc].Copy();
                 character.Perception = null;
+                KeyedState.EnsureStableId(State, character);
             }
 
             State.Party.Add(character);

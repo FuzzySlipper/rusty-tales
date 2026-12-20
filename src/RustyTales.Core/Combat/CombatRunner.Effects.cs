@@ -448,7 +448,7 @@ public sealed partial class CombatRunner
         string? scopeText = operation.TryGetProperty("scope", out JsonElement scEl) && scEl.ValueKind == JsonValueKind.String
             ? scEl.GetString()
             : null;
-        string? currentCharId = actor.Character?.EffectiveId ?? who.Character?.EffectiveId;
+        string? currentCharId = actor.Character?.EffectiveId;
 
         if (_hookContext is not null)
         {
@@ -509,7 +509,7 @@ public sealed partial class CombatRunner
         }
 
         // Standalone non-campaign combat: support character-scoped state on backed Characters without crashing.
-        Characters.Character? backed = actor.Character ?? who.Character;
+        Characters.Character? backed = actor.Character;
         if (backed is null || (scopeText is not null && !scopeText.Equals("character", StringComparison.OrdinalIgnoreCase) && !scopeText.Equals("auto", StringComparison.OrdinalIgnoreCase) && scopeText.Length > 0))
         {
             return;

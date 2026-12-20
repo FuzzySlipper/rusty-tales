@@ -223,6 +223,147 @@ public sealed class KeyedStateAndBitsetsTests
         Assert.Equal(0m, KeyedState.GetMapValue(rules, reloaded, $"character:{firstId}", "affinity", "elder"));
     }
 
+    [Fact]
+    public void RecruitedNpcWithDuplicateEmbeddedId_And_MonsterAutoScopeCombatOp_ResolveCorrectly()
+    {
+        using TempModules scratch = new();
+        WriteKeyedStateFixture(scratch);
+        string rulesDir = Path.Combine(scratch.Root, "ks-rules");
+        string campDir = Path.Combine(scratch.Root, "ks-camp");
+
+        // Add a monster action that targets a non-leader party member with map_add scope="auto" (R12006-8):
+        File.WriteAllText(Path.Combine(rulesDir, "monster_auto.json"), """
+            [
+              {
+                "type": "action",
+                "id": "alarm_bite",
+                "name": "Alarm Bite",
+                "cost": { "act": 1 },
+                "target": "enemy",
+                "always": [
+                  { "op": "damage", "track": "hp", "to": "target", "amount": "1" },
+                  { "op": "map_add", "scope": "auto", "map": "encounters", "key": "'alarm'", "amount": "1" }
+                ]
+              },
+              {
+                "type": "monster",
+                "id": "alarm_hound",
+                "name": "Alarm Hound",
+                "xp": 5,
+                "tracks": { "hp": "100" },
+                "actions": [{ "action": "alarm_bite" }]
+              }
+            ]
+            """);
+
+        // Add a second NPC definition (`ada_clone`) whose embedded character carries the SAME persisted id "ks-camp:ada",
+        // plus a join event and an alarm_hound encounter:
+        string worldPath = Path.Combine(campDir, "world.json");
+        string world = File.ReadAllText(worldPath).TrimEnd();
+        world = world[..^1] + """
+            ,
+              {
+                "type": "npc",
+                "id": "ada_clone",
+                "character": {
+                  "id": "ks-camp:ada",
+                  "name": "Ada Twin",
+                  "levels": [{ "class": "ks-rules:scout", "gain": 15 }],
+                  "attributes": { "str": 10 },
+                  "tracks": { "hp": { "current": 15, "max": 15 } }
+                }
+              },
+              { "type": "event", "id": "join_clone", "kind": "join", "npc": "ada_clone" },
+              {
+                "type": "encounter",
+                "id": "hound_enc",
+                "name": "Hound",
+                "monsters": [{ "monster": "ks-rules:alarm_hound", "count": 1 }]
+              },
+              {
+                "type": "event",
+                "id": "fight_hound",
+                "kind": "combat",
+                "encounter": "hound_enc",
+                "combat": "ks-rules:standard"
+              }
+            ]
+            """;
+        File.WriteAllText(worldPath, world);
+
+        File.AppendAllText(Path.Combine(campDir, "scripts", "ks.ts"), """
+
+            command("recruit-clone", () => {
+              op({ op: "run_event", event: "ks-camp:join_clone" });
+            });
+
+            command("fight-hound", () => {
+              op({ op: "run_event", event: "ks-camp:fight_hound" });
+            });
+            """);
+
+        foreach (string dir in new[] { rulesDir, campDir })
+        {
+            using StringWriter sw = new();
+            Assert.True(TalesCli.Run(["module", "validate", dir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 42));
+        runner.Begin(DeterministicRandom.Shared);
+
+        // R12006-7: Recruiting `ada_clone` (whose embedded character has id "ks-camp:ada") MUST immediately assign a distinct ID!
+        string origAdaId = runner.State.Party[0].EffectiveId;
+        IReadOnlyList<PlayFact> joinFacts = runner.Execute("recruit-clone", DeterministicRandom.Shared);
+        Assert.DoesNotContain(joinFacts, f => f is RefusedFact);
+        Assert.Equal(3, runner.State.Party.Count);
+        string cloneId = runner.State.Party[2].EffectiveId;
+        Assert.NotEqual(origAdaId, cloneId);
+
+        // Write affinity to cloneId, reorder clone to slot 1, resave & reload -> affinity stays on clone, orig Ada untouched!
+        KeyedState.SetMapValue(rules, runner.State, $"character:{cloneId}", "affinity", "guide", 77m);
+        runner.Execute("reorder 3 1 2", DeterministicRandom.Shared);
+        Assert.Equal(cloneId, runner.State.Party[0].EffectiveId);
+        Assert.Equal(origAdaId, runner.State.Party[1].EffectiveId);
+        string savedJson = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> probs = [];
+        CampaignState? reloadedState = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "clone.json", set, probs);
+        Assert.True(reloadedState is not null, string.Join(Environment.NewLine, probs));
+        Assert.Equal(77m, KeyedState.GetMapValue(rules, reloadedState!, $"character:{cloneId}", "affinity", "guide"));
+        Assert.Equal(0m, KeyedState.GetMapValue(rules, reloadedState, $"character:{origAdaId}", "affinity", "guide"));
+
+        // R12006-8: Seed `encounters` map on leader (`cloneId` at Party[0]) ONLY; put non-leader (`bram` at Party[2]) at lowest HP
+        // so Alarm Hound targets the non-leader -> `map_add` with `scope: "auto"` MUST resolve against leader (not target `who`)!
+        CampaignRunner reloaded = new(rules, reloadedState);
+        KeyedState.SetMapValue(rules, reloaded.State, $"character:{cloneId}", "encounters", "alarm", 10m);
+        reloaded.State.Party[2].Tracks["hp"].Current = 3m;
+        reloaded.Execute("fight-hound", DeterministicRandom.Shared);
+        // Pass each party member's turn until Alarm Hound acts on non-leader Bram:
+        for (int turn = 0; turn < 5; turn++)
+        {
+            CombatObservation? obs = reloaded.Fights.ObserveCombat(DeterministicRandom.Shared);
+            if (obs?.PendingDecision is null)
+            {
+                break;
+            }
+
+            CombatActionChoice wait = obs.PendingDecision.Actions.Single(a => a.Name == "Wait");
+            reloaded.Fights.SubmitCombat(new CombatCommand.UseAction(obs.ActiveActorId!, wait.Id, [obs.ActiveActorId!], null), DeterministicRandom.Shared);
+            if (KeyedState.GetMapValue(rules, reloaded.State, $"character:{cloneId}", "encounters", "alarm") > 10m)
+            {
+                break;
+            }
+        }
+
+        // Leader's `encounters.alarm` was incremented from 10 -> 11 (and campaign-level was NOT created)!
+        Assert.Equal(11m, KeyedState.GetMapValue(rules, reloaded.State, $"character:{cloneId}", "encounters", "alarm"));
+        Assert.False(KeyedState.HasMapKey(rules, reloaded.State, "campaign", "encounters", "alarm"));
+    }
+
     private static void WriteKeyedStateFixture(TempModules scratch)
     {
         scratch.Manifest("tiny-art", """
@@ -277,7 +418,7 @@ public sealed class KeyedStateAndBitsetsTests
                 "id": "dummy",
                 "name": "Dummy",
                 "xp": 10,
-                "tracks": { "hp": "10" },
+                "tracks": { "hp": "100" },
                 "actions": [{ "action": "wait" }]
               },
               {
